@@ -1,16 +1,12 @@
-//! The built-in World types and a searchable list of the campaign’s own types.
-//! A form only changes a field. A direct creation previews the file and checks it first.
 use super::{Button, MenuButton, MenuItem, Picker, TextField, menu, picker};
 use crate::gui::{SplatRoot, icons, theme::Density};
 use crate::lookup::ContentIndex;
-use crate::matching::choices::ChoiceList;
 use crate::world::{self, WorldType};
 use gpui::{AnyElement, Context, IntoElement, Window, px};
 use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// A proposed parent may be left empty. Only an unambiguous location may be assigned.
 pub enum Place<'a> {
     Id(Option<Uuid>),
     Suggested(Option<&'a world::SuggestedPlace>),
@@ -24,44 +20,37 @@ pub fn place(
     cx: &mut Context<SplatRoot>,
     pick: impl Fn(&mut SplatRoot, Option<Uuid>) + 'static,
 ) -> AnyElement {
+    let name = |id| {
+        let at = index.position(id);
+        at.map_or_else(|| "Unavailable place".to_owned(), |at| index.shown_name(at))
+    };
+    let (words, chosen) = match current {
+        Place::Suggested(None) | Place::Id(None) => ("Choose a place".to_owned(), None),
+        Place::Suggested(Some(place)) => (place.name.clone(), place.id(index)),
+        Place::Id(Some(id)) => (name(id), Some(id)),
+    };
     let picker = Picker::new(id, "Place for new note", source, cx);
     let picker = match current {
-        Place::Suggested(Some(place)) if place.id(index).is_none() => {
-            picker.placeholder(format!("{} · Unavailable", place.name))
+        Place::Suggested(Some(_)) if chosen.is_none() => {
+            picker.placeholder(format!("{words} · Unavailable"))
         }
-        Place::Suggested(place) => picker.chosen(
-            place
-                .map_or("Choose a place", |place| place.name.as_str())
-                .to_owned(),
-            place.and_then(|place| place.id(index)),
-        ),
-        Place::Id(id) => {
-            let label = match id {
-                Some(id) => index
-                    .position(id)
-                    .map_or_else(|| "Unavailable place".to_owned(), |at| index.shown_name(at)),
-                None => "Choose a place".to_owned(),
-            };
-            picker.chosen(label, id)
-        }
+        _ => picker.chosen(words, chosen),
     };
     picker
         .search_name("Find a location")
         .clear("Clear place")
         .on_pick(move |root, choice, _, cx| {
-            let place =
-                match choice {
-                    super::Pick::Row(id) => {
-                        if !root.app.lookup.index().is_some_and(|index| {
-                            world::SuggestedPlace::picked(&index, id).is_some()
-                        }) {
-                            return super::Answer::Refused("Choose a location.".into());
-                        }
-                        Some(id)
-                    }
-                    super::Pick::Clear => None,
-                    super::Pick::Create(_) => return super::Answer::Took,
-                };
+            let index = root.app.lookup.index();
+            let place = match choice {
+                super::Pick::Row(id) => index
+                    .and_then(|index| world::SuggestedPlace::picked(&index, id))
+                    .map(|_| id),
+                super::Pick::Clear => None,
+                super::Pick::Create(_) => return super::Answer::Took,
+            };
+            if place.is_none() && matches!(choice, super::Pick::Row(_)) {
+                return super::Answer::Refused("Choose a location.".into());
+            }
             pick(root, place);
             cx.notify();
             super::Answer::Took
@@ -69,8 +58,8 @@ pub fn place(
         .into_any_element()
 }
 
-type PickType<V> = dyn Fn(&mut V, WorldType, &mut Window, &mut Context<V>) -> super::Answer;
-type CustomTypes<V> = fn(&V) -> Option<(u64, &ChoiceList<WorldType>)>;
+type PickType =
+    dyn Fn(&mut SplatRoot, WorldType, &mut Window, &mut Context<SplatRoot>) -> super::Answer;
 
 pub enum Action<'a> {
     Field(Box<TextField>),
@@ -82,25 +71,6 @@ pub enum Action<'a> {
     },
 }
 
-pub fn choose(
-    id: &'static str,
-    label: &'static str,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-    pick: impl Fn(&mut SplatRoot, WorldType, &mut Window, &mut Context<SplatRoot>) + 'static,
-) -> AnyElement {
-    menu_for(
-        id,
-        Action::Choose(label),
-        window,
-        cx,
-        move |root, kind, window, cx| {
-            pick(root, kind, window, cx);
-            super::Answer::Took
-        },
-    )
-}
-
 pub fn menu_for(
     id: &'static str,
     action: Action<'_>,
@@ -109,24 +79,6 @@ pub fn menu_for(
     pick: impl Fn(&mut SplatRoot, WorldType, &mut Window, &mut Context<SplatRoot>) -> super::Answer
     + 'static,
 ) -> AnyElement {
-    with_source(
-        id,
-        action,
-        |root| root.app.lookup.custom_types(),
-        window,
-        cx,
-        pick,
-    )
-}
-
-pub fn with_source<V: 'static>(
-    id: &'static str,
-    action: Action<'_>,
-    read: CustomTypes<V>,
-    window: &Window,
-    cx: &mut Context<V>,
-    pick: impl Fn(&mut V, WorldType, &mut Window, &mut Context<V>) -> super::Answer + 'static,
-) -> AnyElement {
     let other = (id, 1u32);
     let label = match &action {
         Action::Field(_) => "Choose note type",
@@ -134,7 +86,7 @@ pub fn with_source<V: 'static>(
         Action::Create { .. } => "Create by type",
     };
     if menu::is_open(&other.into(), window, cx) {
-        let mut source = picker::Indexed::new(read);
+        let mut source = picker::Indexed::new(|root: &SplatRoot| root.app.lookup.custom_types());
         if let Action::Create { index, name, .. } = &action {
             let index = Arc::clone(index);
             let name = name.to_string();
@@ -169,23 +121,32 @@ pub fn with_source<V: 'static>(
             .into_any_element();
     }
     let trigger = if matches!(&action, Action::Field(_)) {
-        Button::quiet((id, 0u32), "").icon(icons::DOWN).name(label)
+        Button::quiet((id, 0u32), "").icon(icons::DOWN)
     } else {
-        Button::quiet((id, 0u32), label)
-            .icon_after(icons::DOWN)
-            .name(label)
+        Button::quiet((id, 0u32), label).icon_after(icons::DOWN)
     };
-    let mut menu = MenuButton::new(id, trigger.density(Density::Read));
-    if !menu::is_open(&id.into(), window, cx) {
-        if let Action::Field(field) = action {
-            menu = menu.in_field(*field);
-        }
-        return menu.into_any_element();
+    let menu = MenuButton::new(id, trigger.name(label).density(Density::Read));
+    let mut menu = if menu::is_open(&id.into(), window, cx) {
+        with_types(menu, &action, other, cx, Rc::new(pick))
+    } else {
+        menu
+    };
+    if let Action::Field(field) = action {
+        menu = menu.in_field(*field);
     }
-    let pick: Rc<PickType<V>> = Rc::new(pick);
+    menu.into_any_element()
+}
+
+fn with_types(
+    mut menu: MenuButton,
+    action: &Action<'_>,
+    other: (&'static str, u32),
+    cx: &mut Context<SplatRoot>,
+    pick: Rc<PickType>,
+) -> MenuButton {
     let item = |kind: WorldType, title: &str, description: &'static str, command: &'static str| {
         let mut item = MenuItem::new(title.to_owned());
-        if let Action::Create { index, name, .. } = &action {
+        if let Action::Create { index, name, .. } = action {
             let path = world::new_entry_path(Some(index), name, &kind);
             let folder = path
                 .rsplit_once('/')
@@ -203,26 +164,19 @@ pub fn with_source<V: 'static>(
         } else {
             item = item.detail(description);
         }
-        let pick = pick.clone();
+        let pick = Rc::clone(&pick);
         item.on_click(cx.listener(move |root, _, window, cx| {
             pick(root, kind.clone(), window, cx);
             cx.notify();
         }))
     };
-    if matches!(
-        action,
-        Action::Create { plain: true, .. } | Action::Field(_)
-    ) {
-        menu = menu.item(item(
-            WorldType::NONE,
-            "Plain note",
-            if matches!(action, Action::Create { .. }) {
-                "No type or place"
-            } else {
-                "No type"
-            },
-            "Create note",
-        ));
+    let plain = match action {
+        Action::Create { plain: true, .. } => Some("No type or place"),
+        Action::Field(_) => Some("No type"),
+        _ => None,
+    };
+    if let Some(words) = plain {
+        menu = menu.item(item(WorldType::NONE, "Plain note", words, "Create note"));
     }
     for entry in world::BUILTINS {
         menu = menu.item(item(
@@ -232,14 +186,7 @@ pub fn with_source<V: 'static>(
             entry.command,
         ));
     }
-    menu = menu.item(
-        MenuItem::new("Another type…")
-            .rule_before()
-            .detail("Find or enter a type")
-            .on_click(move |_, window, cx| picker::open(other, window, cx)),
-    );
-    if let Action::Field(field) = action {
-        menu = menu.in_field(*field);
-    }
-    menu.into_any_element()
+    let another = MenuItem::new("Another type…").rule_before();
+    let another = another.detail("Find or enter a type");
+    menu.item(another.on_click(move |_, window, cx| picker::open(other, window, cx)))
 }

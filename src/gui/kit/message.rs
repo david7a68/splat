@@ -1,0 +1,334 @@
+//! One message: a bar and an icon in the tone's colour, the words, and the actions. The tone
+//! comes from what happened, never from taste.
+use super::{Button, Copied, Link, MenuButton, MenuItem, flex_row, v_flex, wrapping_row};
+use crate::design::DraftChoice;
+use crate::gui::theme::{
+    Density, L, LIST_MEASURE, MARK_WIDTH, S, Type, TypeExt, TypeFace, XS, colors,
+};
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, Styled, Window, div, prelude::*, px,
+};
+use std::{rc::Rc, sync::Arc};
+
+pub use crate::design::Tone;
+
+/// An erased element cannot say whether a press loses work.
+pub trait MessageAction: IntoElement + Sized {
+    fn is_destructive(&self) -> bool {
+        false
+    }
+
+    fn at_text_edge(self) -> Self {
+        self
+    }
+
+    /// How far it hangs left of its place at the text edge.
+    fn hang(&self) -> Pixels {
+        px(0.)
+    }
+}
+
+impl MessageAction for Button {
+    fn is_destructive(&self) -> bool {
+        Button::is_destructive(self)
+    }
+
+    fn at_text_edge(self) -> Self {
+        Button::at_text_edge(self)
+    }
+
+    fn hang(&self) -> Pixels {
+        Button::hang(self)
+    }
+}
+
+impl MessageAction for MenuButton {
+    fn at_text_edge(self) -> Self {
+        MenuButton::at_text_edge(self)
+    }
+
+    fn hang(&self) -> Pixels {
+        self.button_trigger().map_or(px(0.), Button::hang)
+    }
+}
+
+impl MessageAction for Link {}
+impl MessageAction for CopyDraft {}
+
+/// Choices after a message or in a dialog: the safe ones first, then `L`, then the one that
+/// loses something.
+pub(super) struct Choices<T> {
+    pub(super) safe: Vec<T>,
+    destructive: Vec<T>,
+}
+
+impl<T: IntoElement> Choices<T> {
+    pub(super) fn new() -> Self {
+        Self {
+            safe: Vec::new(),
+            destructive: Vec::new(),
+        }
+    }
+
+    pub(super) fn push<A: MessageAction>(&mut self, action: A, draw: impl FnOnce(A) -> T) {
+        let group = match action.is_destructive() {
+            true => &mut self.destructive,
+            false => &mut self.safe,
+        };
+        group.push(draw(action));
+    }
+
+    fn is_empty(&self) -> bool {
+        self.safe.is_empty() && self.destructive.is_empty()
+    }
+
+    /// The gap is between the groups: a losing choice that wraps starts at the text edge.
+    pub(super) fn row(self) -> Div {
+        if self.destructive.is_empty() {
+            return wrapping_row().gap(S).children(self.safe);
+        }
+        let safe = (!self.safe.is_empty()).then(|| wrapping_row().gap(S).children(self.safe));
+        wrapping_row()
+            .gap_x(L)
+            .gap_y(S)
+            .children(safe)
+            .children(self.destructive)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Message {
+    tone: Tone,
+    words: SharedString,
+    small: bool,
+    actions_under: bool,
+    details: Vec<AnyElement>,
+    choices: Choices<AnyElement>,
+    after: Vec<AnyElement>,
+    dismiss: Option<AnyElement>,
+    whole: Option<(ElementId, SharedString)>,
+    hang: Pixels,
+}
+
+impl Message {
+    pub fn new(tone: Tone, words: impl Into<SharedString>) -> Self {
+        Self {
+            tone,
+            words: words.into(),
+            small: false,
+            actions_under: false,
+            details: Vec::new(),
+            choices: Choices::new(),
+            after: Vec::new(),
+            dismiss: None,
+            whole: None,
+            hang: px(0.),
+        }
+    }
+
+    properties! {
+        /// A row's own fault.
+        small,
+        /// The actions wrap under the words, even when they fit beside them.
+        actions_under,
+    }
+
+    /// The words are a shorter form of `whole`: their name and their hover.
+    pub fn whole(mut self, id: impl Into<ElementId>, whole: impl Into<SharedString>) -> Self {
+        self.whole = Some((id.into(), whole.into()));
+        self
+    }
+
+    /// A line under the words, before the actions.
+    pub fn detail(mut self, detail: impl IntoElement) -> Self {
+        self.details.push(detail.into_any_element());
+        self
+    }
+
+    pub fn action(mut self, action: impl MessageAction) -> Self {
+        let action = if self.choices.safe.is_empty() && !action.is_destructive() {
+            let first = action.at_text_edge();
+            self.hang = first.hang();
+            first
+        } else {
+            action
+        };
+        self.choices.push(action, IntoElement::into_any_element);
+        let losing = self.choices.destructive.len();
+        assert!(losing <= 1, "a message has one losing choice");
+        self
+    }
+
+    /// Take the file or write the draft. A choice with no Undo asks first, with Cancel at the
+    /// top. The owner still checks the bytes that the DM reviewed.
+    pub fn draft_choices(
+        self,
+        keep: (impl Into<ElementId>, impl Into<SharedString>),
+        discard: (impl Into<ElementId>, impl Into<SharedString>),
+        risk: DraftRisk,
+        choose: impl Fn(&DraftChoice, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let help = match risk {
+            DraftRisk::Undo => "You can undo a reload.",
+            DraftRisk::Missing => "You can undo a discard.",
+            DraftRisk::Write => "You can undo a reload. Replacing the file cannot be undone.",
+        };
+        let keep_choose = Rc::new(choose);
+        let discard_choose = keep_choose.clone();
+        let button = |id: ElementId, label: SharedString| {
+            Button::secondary(id, label).density(Density::Read)
+        };
+        let id: ElementId = keep.0.into();
+        let write = button(id.clone(), keep.1.into());
+        let replace = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            keep_choose(&DraftChoice::Keep, window, cx);
+        };
+        let message = self.detail(super::secondary_text(help)).action(
+            button(discard.0.into(), discard.1.into()).on_click(move |_, window, cx| {
+                discard_choose(&DraftChoice::Discard, window, cx);
+            }),
+        );
+        if risk != DraftRisk::Write {
+            return message.action(write.on_click(replace));
+        }
+        let confirm = ElementId::NamedChild(Arc::new(id), "confirm".into());
+        message.action(
+            MenuButton::new(confirm, write)
+                .heading("You cannot undo this.")
+                .item(MenuItem::new("Cancel").on_click(|_, _, _| {}))
+                .item(
+                    MenuItem::new("Replace file")
+                        .destructive()
+                        .on_click(replace),
+                ),
+        )
+    }
+
+    /// Copies exactly the version in the comparison.
+    pub fn copy_draft(self, id: impl Into<ElementId>, draft: impl Into<SharedString>) -> Self {
+        self.action(CopyDraft {
+            id: id.into(),
+            draft: draft.into(),
+        })
+    }
+
+    /// A line under the actions, at the words' edge.
+    pub fn after(mut self, line: impl IntoElement) -> Self {
+        self.after.push(line.into_any_element());
+        self
+    }
+
+    /// The `×` at the right end of the first line.
+    pub fn dismiss(mut self, control: impl IntoElement) -> Self {
+        self.dismiss = Some(control.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for Message {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (icon, color) = self.tone.parts_in(colors().result);
+        let ty = if self.small { Type::Small } else { Type::Body };
+        let words = div().ty(ty).text_color(colors().text).min_w_0();
+        #[cfg(test)]
+        let words = super::shown_text(words, &self.words);
+        let words = words.child(self.words.clone());
+        let text = match self.whole {
+            Some((id, whole)) => {
+                let words = words
+                    .id(id)
+                    .role(gpui::Role::Label)
+                    .aria_label(whole.clone());
+                let hover = super::WithTooltip::with_tooltip(words, whole.clone());
+                super::target(div().min_w_0().child(hover), whole).into_any_element()
+            }
+            None => super::target(words, self.words).into_any_element(),
+        };
+        let band = (!self.choices.is_empty()).then(|| self.choices.row());
+        // With no actions, the Dismiss stays beside the words.
+        let full_width = self.dismiss.is_some() && band.is_some();
+        let body = v_flex()
+            .min_w_0()
+            .when(self.dismiss.is_none() || full_width, |body| body.flex_1());
+        let body = if self.details.is_empty() && !self.actions_under {
+            // The actions start `L` after the last letter when they fit on the words' line. A
+            // column gap lies only between parts on one line, so a wrapped band starts at the
+            // edge. The controls are taller than the line, so the band reaches above it.
+            let overhang = (Density::Read.control() - ty.line_px()) / 2.0;
+            body.child(
+                flex_row()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_x(L + self.hang)
+                    .gap_y(XS + overhang)
+                    .child(text)
+                    .children(band.map(|band| band.min_w_0().mt(-overhang))),
+            )
+        } else {
+            body.gap(XS)
+                .child(text)
+                .children(self.details)
+                .children(band)
+        };
+        let body = body
+            .when(!self.after.is_empty(), |body| body.gap(XS))
+            .children(self.after)
+            .when(full_width, |body| body.max_w(LIST_MEASURE));
+        let icon = div()
+            .icon_font(ty)
+            .text_color(color)
+            .flex_none()
+            .child(SharedString::new_static(icon));
+        let message = flex_row().items_start().min_w_0();
+        match full_width {
+            true => message.w_full(),
+            false => message.max_w(LIST_MEASURE),
+        }
+        .border_l(MARK_WIDTH)
+        .border_color(color)
+        .pl(S - MARK_WIDTH + px(1.0))
+        .gap(XS)
+        .child(icon)
+        .child(body)
+        .children(self.dismiss.map(|dismiss| {
+            flex_row()
+                .flex_none()
+                .when(full_width, |close| close.ml_auto())
+                .items_center()
+                .h(ty.line_px())
+                .child(dismiss)
+        }))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum DraftRisk {
+    /// Both choices can be undone.
+    Undo,
+    /// No file to reload. A discard can be undone.
+    Missing,
+    /// Only a reload can be undone.
+    Write,
+}
+
+#[derive(IntoElement)]
+struct CopyDraft {
+    id: ElementId,
+    draft: SharedString,
+}
+
+impl RenderOnce for CopyDraft {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let receipt = ElementId::NamedChild(Arc::new(self.id.clone()), "receipt".into());
+        let state = window.use_keyed_state(receipt, cx, |_, _| None::<Copied<SharedString>>);
+        let copied = state.read(cx).as_ref().and_then(Copied::owner) == Some(&self.draft);
+        Button::secondary(self.id, "Copy my draft")
+            .copied(copied)
+            .density(Density::Read)
+            .on_click(move |_, window, cx| {
+                let receipt = Copied::write(self.draft.clone(), self.draft.to_string(), window, cx);
+                state.update(cx, |state, _| *state = Some(receipt));
+            })
+    }
+}

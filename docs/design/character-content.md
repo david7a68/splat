@@ -11,7 +11,7 @@ simulation format. Fresh responses and cached records go through
 `content_notes()` when published. Campaign Markdown never embeds that snapshot.
 The provider cache retains choices, custom fields, and source data for future
 conversion; incomplete semantics are reported rather than inferred from prose.
-The [rule conversion registry](character-rule-conversion.md) now supplies typed
+The [rule conversion registry](character-rule-conversion.md) supplies typed
 behavior for the source definitions in the cached party.
 
 ## Character fields
@@ -256,7 +256,7 @@ file and its personal notes when rebuilding that definition. Check links in othe
 sheets before removing an old file.
 
 The report is separate from the SRD catalogue's `splat_conversion` field.
-Import metadata cannot enable execution. The proof compiler rejects it.
+Import metadata cannot enable execution.
 
 All generated entries are parsed and their references validated against local
 definitions plus the shared catalogue before publication. The app already loads
@@ -268,7 +268,7 @@ per file. Personal notes survive refresh, and edited generated content blocks th
 whole character's publication. A disk failure or an editor racing the writes can
 still leave some updated dependencies; this is not a multi-file transaction.
 
-**Force read** uses the same checks and order. It saves each edited note as an
+**Replace with D&D Beyond sheet** uses the same checks and order. It saves each edited note as an
 `.md.splat-archive` file before replacing it. The content reader skips these files.
 If an archive already holds the same words, Splat reuses it. For different words,
 Splat uses the next free name, `.md.splat-archive.1` and so on.
@@ -288,4 +288,4 @@ storage keys and UUID columns. Those columns remain in Markdown source because
 they carry the inventory schema. Tables without item names retain all columns.
 The Party viewer groups spells by level, keeps casting details visible under each
 name, and opens full descriptions on demand. Source and conversion details remain
-on the Source & parity tab.
+under **Technical details**.

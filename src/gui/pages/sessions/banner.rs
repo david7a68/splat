@@ -1,211 +1,230 @@
-//! The session banner (`Sessions::banner`): what cannot wait, on every page. The shell places it
-//! below the page. Note decisions stay here while the DM compares changes.
-//! Recording alerts and other notices stay here. At most a third of the window, then it scrolls.
-use crate::design::outcome::plain::ChoiceForm as Kind;
+//! What cannot wait, below every page: the recorder, the job, and drafts that need a choice.
+use crate::design::{OVERWRITE_DRAFT, RELOAD_DRAFT, Tone};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::gpui_facade::{BannerAct, BannerChoice, BannerMessage};
+use crate::sessions::page::{DraftAct, Notice};
+use crate::sessions::{Clip, Draft, DraftState};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window,
 };
-use splat_content_ui::note_editor::history::BodyRevision;
-use theme::{S, XS};
+use theme::{Density, S, XS};
 
-/// Prepare once per frame. The note can draw in either pane, or neither.
-pub(crate) fn prepare(root: &mut SplatRoot) {
-    root.pages.sessions.banner = root.app.sessions.gv_banner(&root.app.processing);
+use super::recordings::open_settings;
+
+fn id(at: usize, label: &str) -> ElementId {
+    ElementId::Name(SharedString::from(format!("banner-{at}-{label}")))
 }
 
-/// The warnings below every page.
+fn button(
+    at: usize,
+    label: impl Into<String>,
+    primary: bool,
+    cx: &Context<SplatRoot>,
+    press: impl Fn(&mut SplatRoot) + 'static,
+) -> kit::Button {
+    let label = label.into();
+    kit::Button::primary_when(primary, id(at, &label), label)
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, press))
+}
+
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let banner = root.pages.sessions.banner.take()?;
-    let copied = root
-        .pages
-        .sessions
-        .copied_draft
-        .as_ref()
-        .and_then(kit::Copied::owner)
-        .copied();
-    let panel = root.app.sessions.notes_open
-        && root.app.page != crate::Page::Sessions
-        && root.app.lookup.place() != crate::lookup::Place::Panel;
-    let inset = if panel {
-        let width = root.side_width(window, cx).unwrap_or_default();
-        (root.page_width(window, cx) + width - width.max(theme::FORM_WIDTH)).max(gpui::px(0.))
+    let mut rows = Vec::new();
+    recorder(root, &mut rows, cx);
+    for found in root.app.sessions.notices_elsewhere() {
+        let at = rows.len();
+        rows.push(notice(found, at, cx));
+    }
+    files(root, &mut rows, cx);
+    let sessions = &root.app.sessions;
+    let draft = if sessions.on_page && sessions.gv_templates_shown() {
+        sessions.editor_draft(true).map(|draft| (draft, true))
     } else {
-        gpui::px(0.)
+        None
     };
-    let messages = banner
-        .messages
-        .into_iter()
-        .enumerate()
-        .map(|(at, message)| {
-            let note = message.choices.iter().any(|choice| {
-                matches!(
-                    choice.act,
-                    BannerAct::CopyDraft {
-                        template: false,
-                        ..
-                    }
-                )
-            });
-            let row = self::message(at, message, copied, cx);
-            if note {
-                div().pl(inset).child(row).into_any_element()
-            } else {
-                row
-            }
-        })
-        .collect::<Vec<_>>();
-    if messages.is_empty() {
+    let draft = draft
+        .filter(|(draft, _)| draft.needs_attention())
+        .or_else(|| sessions.unsaved_note().map(|draft| (draft, false)));
+    if let Some((draft, template)) = draft {
+        let warning = draft_warning(root, draft, template, rows.len(), cx);
+        rows.extend(warning.into_iter().map(IntoElement::into_any_element));
+    }
+    if rows.is_empty() {
         return None;
     }
-    let most = window.viewport_size().height / 3.0;
-    Some(
-        kit::status::page_notice()
-            .max_h(most)
-            .child(kit::scroll_column(
-                "session-banner",
-                kit::v_flex().gap(S).py(XS).children(messages),
-            ))
-            .into_any_element(),
-    )
+    let rows = kit::v_flex().gap(S).py(XS).children(rows);
+    let notice = kit::status::page_notice()
+        .max_h(window.viewport_size().height / 3.0)
+        .child(kit::scroll_column("session-banner", rows));
+    Some(notice.into_any_element())
 }
 
-fn message(
-    at: usize,
-    message: BannerMessage,
-    copied: Option<BodyRevision>,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let BannerMessage {
-        tone: words_tone,
-        words,
-        hover,
-        choices,
-    } = message;
-    let mut shown = kit::Message::new(words_tone, words.clone());
-    let mut dismiss = None;
-    for choice in choices {
-        let BannerChoice {
-            words: label,
-            kind,
-            blocked,
-            act,
-        } = choice;
-        let mut name = None;
-        if let BannerAct::AlertRetry {
-            session,
-            path,
-            destination,
-            settings_link,
-        } = &act
-        {
-            let clip = crate::sessions::recording_title(path);
-            name = Some(format!("{label}: {clip}"));
-            shown = shown.detail(kit::secondary_text(clip));
-            if let Some(destination) = destination {
-                shown = shown.detail(kit::help(destination.clone())).after(
-                    super::recordings::preview_button(
-                        format!("retry-preview-{at}").into(),
-                        *session,
-                        cx,
-                    ),
-                );
+fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) {
+    let sessions = &root.app.sessions;
+    let Some(live) = sessions.stalled_elsewhere() else {
+        return;
+    };
+    let session = live.session;
+    let mut words = format!("The recording of “{}” stopped saving audio.", live.label);
+    let mut choices = Vec::new();
+    if sessions.recording_file_gone() {
+        words.push_str(" Stop recording and check the session folder.");
+    } else {
+        let kept = live.length();
+        words.push_str(&format!(" The first {kept} are kept. "));
+        match root.app.processing.ready_recorder() {
+            Ok(_) => {
+                words.push_str("Record again starts a new file.");
+                choices.push(button(0, "Record again", true, cx, |root| {
+                    let app = &mut root.app;
+                    app.sessions.record_again(&app.processing, &root.ctx);
+                }));
             }
-            if let Some(link) = settings_link {
-                let link = link.clone();
-                shown = shown.after(
-                    kit::Link::new(format!("retry-settings-{at}"), link.words().to_owned())
-                        .small()
-                        .wrap()
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.app.sessions.gv_open_processing_settings(link.clone());
-                        })),
-                );
-            } else if let Some(why) = &blocked {
-                shown = shown.after(kit::help(why.clone()));
-            }
-        }
-        let copy = match &act {
-            BannerAct::CopyDraft { revision, .. } => Some(copied == Some(*revision)),
-            _ => None,
-        };
-        let id = ElementId::Name(SharedString::from(format!("banner-{at}-{label}")));
-        let click = cx.listener(move |root, _, window, cx| {
-            let app = &mut root.app;
-            if let Some(note) =
-                app.sessions
-                    .gv_banner_act(act.clone(), &root.ctx, &app.processing, &app.timeline)
-            {
-                root.pages.sessions.copied_draft = Some(kit::Copied::write(
-                    note.revision,
-                    note.words.to_string(),
-                    window,
-                    cx,
-                ));
-            }
-            cx.notify();
-        });
-        match (kind, copy) {
-            (Kind::Dismiss, _) => {
-                dismiss = Some(kit::IconButton::new(id, icons::CLOSE, label).on_click(click));
-            }
-            (Kind::Lose, _) => {
-                shown = shown.action(
-                    kit::Button::destructive(id, label)
-                        .density(theme::Density::Read)
-                        .blocked(blocked)
-                        .on_click(click),
-                );
-            }
-            (_, Some(copied)) => {
-                shown = shown.action(
-                    kit::Button::secondary(id, label)
-                        .copied(copied)
-                        .icon(if copied { icons::OK } else { icons::COPY })
-                        .density(theme::Density::Read)
-                        .blocked(blocked)
-                        .on_click(click),
-                );
-            }
-            _ => {
-                let mut button = kit::Button::primary_when(kind == Kind::Primary, id, label);
-                if let Some(name) = name {
-                    button = button.name(name);
-                }
-                shown = shown.action(
-                    button
-                        .density(theme::Density::Read)
-                        .blocked(blocked)
-                        .on_click(click),
-                );
+            Err(reason) => {
+                words.push_str(reason);
+                choices.push(button(0, "Choose an input", true, cx, open_settings));
             }
         }
     }
-    let words = div().flex_1().min_w_0().child(shown);
-    let words = match hover {
-        Some(hover) => div()
-            .id(ElementId::Name(SharedString::from(format!(
-                "banner-words-{at}"
-            ))))
-            .flex_1()
-            .min_w_0()
-            .child(words)
-            .with_tooltip(hover)
-            .into_any_element(),
-        None => words.into_any_element(),
-    };
-    kit::flex_row()
-        .items_start()
-        .gap(S)
-        .child(words)
-        .children(dismiss)
-        .into_any_element()
+    if !sessions.on_page || sessions.gv_selected() != Some(session) {
+        choices.push(button(0, "Open in Session", false, cx, |root| {
+            root.app.sessions.open_live_recording();
+        }));
+    }
+    if !sessions.on_page {
+        choices.push(button(0, "Stop recording", false, cx, |root| {
+            root.app.sessions.stop_recording(&root.ctx);
+        }));
+    }
+    let message = kit::Message::new(Tone::Error, words);
+    let message = choices.into_iter().fold(message, kit::Message::action);
+    rows.push(message.into_any_element());
 }
 
-use kit::WithTooltip as _;
+/// The recording's row has every way to go on.
+fn notice(notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
+    let tone = match notice.clip {
+        Clip::Cancelled => Tone::Warning,
+        _ => Tone::Error,
+    };
+    let (session, path) = (notice.session, notice.recording.clone());
+    let open = button(at, "Open in Session", at == 0, cx, move |root| {
+        root.app.sessions.open_recording(session, path.clone());
+    });
+    let (name, path) = ("Dismiss this message", notice.recording.clone());
+    let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name)
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.sessions.dismiss_notice(&path)
+        }));
+    let message = kit::Message::new(tone, notice.words.clone()).action(open);
+    message.dismiss(dismiss).into_any_element()
+}
+
+fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) {
+    let sessions = &root.app.sessions;
+    if !sessions.notebook_visible() {
+        return;
+    }
+    let name = |path: &std::path::Path| crate::sessions::path_name(path);
+    if let Some(note) = sessions.gv_selected_note() {
+        let session = note.id;
+        for copy in &note.also {
+            let words = format!(
+                "{} and {} claim to be the same session.",
+                name(&note.path),
+                name(copy)
+            );
+            let label = format!("Make {} a separate session", name(copy));
+            let path = copy.clone();
+            let separate = button(rows.len(), label, false, cx, move |root| {
+                root.app.sessions.separate_copy(session, &path);
+            });
+            let message = kit::Message::new(Tone::Warning, words).action(separate);
+            rows.push(message.into_any_element());
+        }
+    }
+    let unreadable = sessions.unreadable();
+    if !unreadable.is_empty() {
+        let words = format!(
+            "Splat cannot read the properties of {}, so it is not listed. The file is safe. Repair it to bring it back.",
+            unreadable.join(", ")
+        );
+        rows.push(kit::Message::new(Tone::Warning, words).into_any_element());
+    }
+}
+
+fn draft_warning(
+    root: &SplatRoot,
+    draft: &Draft,
+    template: bool,
+    at: usize,
+    cx: &Context<SplatRoot>,
+) -> Vec<kit::Message> {
+    let subject = match root.app.sessions.note_name().filter(|_| !template) {
+        Some(name) => format!("The note of {name}"),
+        None => format!("Template “{}”", crate::sessions::file_stem(&draft.path)),
+    };
+    let revision = draft.revision();
+    let act = |label: String, act| {
+        button(at, label, false, cx, move |root| {
+            root.app.sessions.draft_act(template, revision, act);
+        })
+    };
+    let warning = |words: String| kit::Message::new(Tone::Warning, words);
+    let message = match &draft.state {
+        DraftState::Conflict { .. } => {
+            let words = match template {
+                true => "Compare both copies. You can undo a reload.",
+                false => {
+                    "Keep writing in your local draft. You can undo a reload. Choose before you open another session."
+                }
+            };
+            warning(format!("{subject} changed on disk. {words}"))
+                .copy_draft(id(at, "Copy my draft"), draft.body.shared())
+                .action(act(RELOAD_DRAFT.to_owned(), DraftAct::Reload))
+                .action(act(OVERWRITE_DRAFT.to_owned(), DraftAct::Overwrite))
+        }
+        DraftState::Missing { .. } if draft.dropped.is_some() => {
+            warning(format!("{subject} is gone from the folder. The editor shows its last saved words. Save them as a new file to keep them."))
+                .action(act("Save these words as a new file".to_owned(), DraftAct::SaveAgain))
+        }
+        DraftState::Missing { moved_to, .. } => {
+            let message = match moved_to {
+                Some(path) => {
+                    let path = path.strip_prefix(&draft.search_folder).unwrap_or(path).display();
+                    warning(format!(
+                        "{subject} was moved or renamed. It is now {path}. Your draft is still here."
+                    ))
+                    .action(act(format!("Save my draft to {path}"), DraftAct::SaveMoved))
+                }
+                None => warning(format!("{subject} is gone from the folder. Your draft is still here. Choose where to save it, or discard it.")),
+            };
+            let discard = kit::Button::destructive(id(at, "Discard"), "Discard")
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app
+                        .sessions
+                        .draft_act(template, revision, DraftAct::Discard);
+                }));
+            message
+                .action(act("Save my draft as a new file".to_owned(), DraftAct::SaveAgain))
+                .action(discard)
+        }
+        DraftState::Failed(_) => {
+            let problem = draft.problem().unwrap_or_default();
+            let words = match problem.strip_prefix("Not saved. ") {
+                Some(why) => format!("{subject} was not saved. {why}"),
+                None => format!("{subject}: {problem}"),
+            };
+            kit::Message::new(Tone::Error, words)
+                .action(act("Try to save again".to_owned(), DraftAct::Save))
+        }
+        _ => return Vec::new(),
+    };
+    let refused = draft.save_again_error();
+    let refused = refused.map(|why| kit::Message::new(Tone::Error, format!("{subject}: {why}")));
+    refused.into_iter().chain([message]).collect()
+}

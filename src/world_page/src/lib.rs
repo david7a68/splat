@@ -6,11 +6,5 @@ use splat_content_ui::{
     content_workspace, design, library, lookup, matching, npc_generator, persistence, world,
 };
 
-#[cfg(test)]
-use splat_character::character;
-#[cfg(test)]
-#[path = "../../trackers/reader.rs"]
-mod tracker_reader;
-
 #[path = "../../world/page.rs"]
 pub mod page;

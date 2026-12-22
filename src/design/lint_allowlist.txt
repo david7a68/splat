@@ -1,187 +1,120 @@
-# path rule count. Shrink only. See src/design/lint.rs.
-# File content: the initiative rule note's YAML and the NPC generator's note text.
-src/encounter_settings.rs straight-apostrophe 1
-src/npc_generator.rs straight-apostrophe 3
-# Phrases outside their owner: the stat block's printed XP (core) is the creature's, not an
-# encounter's; the others move to their owner in Wave 2.
-crates/content/src/content/stat_blocks.rs phrase-owner 2
-src/content_ui/src/roster.rs phrase-owner 2
-src/session_records/src/rewards.rs phrase-owner 2
-# Facts (ruling M5): local copies of `design::fact`, found by their parsed bodies and format
-# strings (`fact-owner`). Party's sheet is a caller of `design::fact` (M-Y0.1) and holds none.
-# The run's `turn_reminders` builds `Reminders for <name>: a · b` (lane R0). World's
-# `line` builds `<label>: <cells>` as a line's search words, not drawn (lane W0 decides).
-src/encounter_run/notice.rs fact-owner 1
-src/world/lines.rs fact-owner 1
-# Suppressions of the Clippy bans in clippy.toml (`ban-allow`): each is one reviewed call of a
-# banned owner path on its function. A file, module, `impl` or trait may hold none
-# (`ban-allow-wide`).
-# The file write bans (#1028): `file_batch.rs` holds the one conditional write and its moves (9),
-# `file_batch/owned.rs` the files that hold no words of a person (2), `file_batch/wav.rs` a WAV
-# header's lengths written through the handle that measured the file (1); the character cache, the
-# device id, the UI state and the processing settings are outside every campaign folder, and so
-# is a GUI test process's cache folder in the temp folder (`gui/harness.rs`: made, swept; #1043).
-# The GUI harness creates images, layout reports and optional timing reports under
-# artifacts/screenshots, outside the campaign. All three use capture::create_output.
-# `markdown_events::offset_events` is the one offset parse of Markdown: it corrects the start of a
-# tab-indented list item that pulldown-cmark puts on the line before.
-# A World note with an open draft goes through Texts. Other writers name the draft or file they own.
-crates/campaign/src/file_batch.rs ban-allow 9
+# `path rule count`, each a decision with its reason. See src/design/lint.rs.
+
+# Each suppression of a ban gives its reason in the code: the files of `file_batch`, the writers
+# outside every campaign folder, one parse of Markdown, and the owners of an open draft or a new note.
+crates/campaign/src/file_batch.rs ban-allow 4
 crates/campaign/src/file_batch/owned.rs ban-allow 2
-crates/campaign/src/file_batch/trash.rs ban-allow 3
+crates/campaign/src/file_batch/trash.rs ban-allow 1
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 2
 crates/content/src/markdown_events.rs ban-allow 1
-src/campaign_content.rs ban-allow 5
-src/campaigns.rs ban-allow 2
-src/combat_sync.rs ban-allow 1
-src/content_ui/src/file_act.rs ban-allow 3
-src/content_ui/src/roster.rs ban-allow 1
-src/content_ui/src/session_notes.rs ban-allow 1
+src/content_ui/src/file_act.rs ban-allow 2
 src/content_workspace.rs ban-allow 2
-src/encounter_run/view.rs ban-allow 1
-src/encounters.rs ban-allow 6
-src/encounters/groups.rs ban-allow 1
-src/gui/harness.rs ban-allow 2
-src/gui/harness/capture.rs ban-allow 1
+src/encounters/creature.rs ban-allow 1
+src/encounters/list.rs ban-allow 1
 src/hermetic.rs ban-allow 1
-src/library.rs ban-allow 3
-src/library/catalogue.rs ban-allow 2
-src/library/model.rs ban-allow 1
+src/library/entry.rs ban-allow 1
+src/library/files.rs ban-allow 1
+src/library/forms.rs ban-allow 1
 src/link_rename.rs ban-allow 1
 src/note_draft.rs ban-allow 2
-src/party.rs ban-allow 1
 src/party_support/members.rs ban-allow 1
-src/processing/settings.rs ban-allow 1
 src/sessions.rs ban-allow 3
-src/sessions/page.rs ban-allow 1
-src/sessions/plan.rs ban-allow 1
-src/test_support.rs ban-allow 1
-src/timeline/page.rs ban-allow 1
-src/trackers.rs ban-allow 2
 src/ui_state.rs ban-allow 2
-src/world.rs ban-allow 2
-src/world/repair.rs ban-allow 1
+src/world.rs ban-allow 1
 src/world/texts.rs ban-allow 1
-# Raw file writes by their spelling (`raw-write`, #1028): only the files of `file_batch` (its
-# swaps, moves, creations and the test builds' outside write; the owned list; the WAV lengths; the
-# system Trash: its new records, a record that a refused move takes back, its probe's own file) and
-# the writers outside every campaign folder (the character cache, the device id, the UI state and
-# its lock, the processing settings, a GUI test process's cache folder: its lock file, its rename
-# into place, its removal by the next process). The GUI test outputs above share one
-# call to File::create in gui/harness/capture.rs.
-crates/campaign/src/file_batch.rs raw-write 12
+crates/campaign/src/file_batch.rs raw-write 7
 crates/campaign/src/file_batch/owned.rs raw-write 2
-crates/campaign/src/file_batch/trash.rs raw-write 3
+crates/campaign/src/file_batch/trash.rs raw-write 1
 crates/campaign/src/file_batch/wav.rs raw-write 1
 crates/character/src/character/cache.rs raw-write 2
-src/gui/harness.rs raw-write 3
-src/gui/harness/capture.rs raw-write 1
 src/hermetic.rs raw-write 1
 src/ui_state.rs raw-write 2
-# Focus places inside a page (`page-focus`): none is around a page's content; each is a control's
-# own place of the keyboard, so the keyboard there is with that control, not with the page.
-# A handle's or an element's `.tab_stop(true)` counts as well: in these files each is on a handle
-# or an element counted on the same line or made focusable just before it.
-# Lookup: its frame in the side panel or its tile, so a press in Lookup gives it its keys.
-src/gui/pages/lookup/mod.rs page-focus 2
-# Party bar: the `N more` count, a Tab stop that shows the hidden members.
-src/gui/pages/party/bar.rs page-focus 2
-# Reader: each control in an entry (a link, a dice number) is a Tab stop with its own handle.
-src/gui/pages/reader/entry/mod.rs page-focus 2
-# Reader: the armed action's buttons under a tile row (Roll, Stop), made by the tile row
-# with no `Out`; Tab reaches them, and they stand right under the tile that armed them.
-# Run: a participant's plain name, staged (`plain-name`): the accessible names of a row's
-# controls (`Heal Guard 2`, `Initiative for Guard 2`), which tests find the row's controls by,
-# the roster plan's hash, and Setup's rows. What the DM reads shows the tag (`shown_name`).
-src/gui/pages/run/panel.rs plain-name 7
-src/gui/pages/run/roster.rs plain-name 9
-src/gui/pages/run/setup.rs plain-name 4
-# Run: Begin combat's button (Enter after the last initiative goes there) and the first
-# Conditions toggle (C moves the keyboard there).
-src/gui/pages/run/mod.rs page-focus 2
-# DM screen: the types a tile kind may keep from frame to frame (`tile::ViewState`): handles that
-# live while the tile lives, caches keyed by revisions and `Stamped` values, each named whole. The
-# shared ones (the encounters' rows, the tab strip's scroll, measure and reveal, the picker's
-# scroll) are in `tile.rs`; a kind's own are beside its type.
-src/gui/pages/screen/tile.rs hand-view-state 5
-src/gui/pages/screen/tiles/due.rs hand-view-state 1
-src/gui/pages/screen/tiles/entries.rs hand-view-state 1
-src/gui/pages/screen/tiles/mod.rs hand-view-state 1
-src/gui/pages/screen/tiles/party.rs hand-view-state 2
-src/gui/pages/screen/tiles/quick.rs hand-view-state 1
-src/gui/pages/screen/tiles/section.rs hand-view-state 5
-# DM screen: the band's grid dots (Tab stops), each tile's box and its rows' parts (the tile
-# contract's focus rule), and the shared strip's unselected tabs (Tab stops).
-src/gui/pages/screen/band.rs page-focus 2
-src/gui/pages/screen/mod.rs page-focus 1
-# The live roster retains keyboard focus for F6 while Amount lives on the selected card.
-src/gui/pages/run/live.rs page-focus 3
-src/gui/pages/screen/tile.rs page-focus 9
-# Session page: the plan column beside the note (the Notes panel is
-# never beside the Session page, which has the note itself).
-# Session plan: the Add strip's Fight button's handle, so a new session's keyboard starts there,
-# and each movable row's menu button handle, so a row that Alt+Up or Alt+Down moved keeps the
-# keyboard at its new place.
-src/gui/pages/sessions/plan.rs page-focus 2
-# World: the boxes of an entry's text, Status and Log fields, so Escape there leaves the field.
-src/gui/pages/world/panes.rs page-focus 1
-src/gui/pages/world/reader.rs page-focus 3
-# A system error turned straight into words (`raw-io-error`): the GUI tests' fixtures stop a
-# test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
+
+# `splat check` prints to the terminal.
 src/commands.rs raw-io-error 1
-src/fixtures.rs raw-io-error 11
-# Underlined words that are no link (`hand-link`): a run row's act (HP, a condition) acts in
-# place; a status word's underline marks its hover words.
+
+# File content (YAML, a note's text) and prompts for a language model.
+src/encounter_settings.rs straight-apostrophe 1
+src/npc_generator.rs straight-apostrophe 3
+src/processing.rs straight-apostrophe 2
+
+# XP of a stat block, of a group of creatures, and of the foes at 0 HP.
+crates/content/src/content/challenge.rs xp-words 1
+crates/content/src/content/stat_blocks.rs xp-words 1
+src/content_ui/src/roster.rs xp-words 2
+src/session_records/src/rewards.rs xp-words 2
+
+# The mark of an unsaved row, and an event's line, which saves by itself and has no Save.
+src/timeline/page.rs save-words 2
+
+# A sentence that names the participant.
+src/encounter_run/view.rs fact-by-hand 1
+
+# The accessible names of a row's controls and a key; the DM reads the name with its tag.
+src/gui/pages/run/correct.rs plain-name 3
+src/gui/pages/run/panel.rs plain-name 1
+src/gui/pages/run/roster.rs plain-name 8
+src/gui/pages/run/setup.rs plain-name 5
+
+# An act in place (HP, a condition) and a word with a hover card: neither is a link.
 src/gui/kit/status.rs hand-link 1
 src/gui/pages/run/roster.rs hand-link 1
-# The lint found 19 drop-downs in 15 files with choices built from data (`dropdown-from-data`).
-# None lists a kind from the scale table. The fixed sets are the ways to resolve a change
-# (`changes.rs`), new-entry kinds (`forms.rs`), sections in the current scope (`list.rs`),
-# and recording services (`recording.rs`).
-# A recording has up to four views (summary, clean transcript, check and raw transcript).
-# Lists that grow with data and stay small by what they hold:
-# - Inspiration rule (`run_settings.rs` 1): one choice for each house rule note in play, in the
-#   campaign or its packages, that sets an Inspiration rule. It grows with rule notes the DM
-#   writes by hand and puts in play: a few, not a campaign's notes.
-# - Put in (Party inventory): the usable containers in one shared inventory, never the catalogue.
-# - Session template (`sessions/form.rs`): the built-in templates and one for each template note
-#   in the campaign's template folder. It grows with notes the DM writes as templates: a few.
-# - The sides of one fight (`encounters/common.rs`, World's `reader.rs`, `run/panel.rs`): the
-#   sides named by the creatures of one encounter, which AGENTS.md calls small.
-# - The Library's scope (`list.rs` 1), its places (`forms.rs` 1) and Copy's destinations
-#   (`copy.rs`): the DM's campaigns (a few) and the packages (AGENTS.md calls them small).
-# - A recording's parts (`sessions/recordings.rs` 1): one for each part of one recording, tens.
-# - The machine's recording inputs (`recording.rs` 1): its audio devices.
-# - D&D Beyond campaign link (`campaign_list.rs`) and Active campaign (`rail.rs`): the DM's
-#   campaigns on D&D Beyond, and in Splat.
+
+# A control's own place of the keyboard: none is around a page's content.
+src/gui/pages/lookup/mod.rs page-focus 2
+src/gui/pages/reader/entry/mod.rs page-focus 2
+src/gui/pages/run/live.rs page-focus 3
+src/gui/pages/run/mod.rs page-focus 2
+src/gui/pages/screen/band.rs page-focus 2
+src/gui/pages/screen/mod.rs page-focus 1
+src/gui/pages/screen/tile.rs page-focus 2
+src/gui/pages/sessions/plan.rs page-focus 2
+src/gui/pages/world/reader.rs page-focus 3
+
+# Keys that a text field or an open form gives, and the field's own editing keys.
+src/gui/kit/markdown_source.rs key-by-hand 4
+src/gui/pages/sessions/form.rs key-by-hand 1
+src/gui/pages/world/mod.rs key-by-hand 1
+
+# Fixed sets built with a method, and data that stays small: house rules and session templates,
+# the sides of a fight, containers, campaigns and packages, a recording's parts, audio inputs.
+src/gui/pages/campaigns/link.rs dropdown-from-data 1
 src/gui/pages/campaigns/run_settings.rs dropdown-from-data 1
-src/gui/pages/encounters/changes.rs dropdown-from-data 1
-src/gui/pages/encounters/common.rs dropdown-from-data 1
+src/gui/pages/encounters/row.rs dropdown-from-data 2
 src/gui/pages/library/copy.rs dropdown-from-data 1
 src/gui/pages/library/forms.rs dropdown-from-data 2
 src/gui/pages/library/list.rs dropdown-from-data 2
 src/gui/pages/party/inventory.rs dropdown-from-data 1
-src/gui/pages/run/panel.rs dropdown-from-data 1
+src/gui/pages/run/arrivals.rs dropdown-from-data 1
+src/gui/pages/run/ended.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
 src/gui/pages/sessions/recordings.rs dropdown-from-data 2
-src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 2
-src/gui/pages/world/reader.rs dropdown-from-data 1
+src/gui/pages/timeline/detail.rs dropdown-from-data 1
+src/gui/pages/world/reader/values.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
-# Page lists not on `kit::Keys` (`list-row-by-hand`: a pressed row that is not `listed`, the
-# key list's mark made by hand, or a page's own column of rows). The named exceptions:
-# - Campaign → Packages' review of a change (`packages.rs` 1): a measured column of the rows of
-#   one review, each with its own controls; a small list, not one the DM picks from.
-# - An encounter's loot suggestions (`loot/items.rs` 1): the add field's Up, Down and Enter choose
-#   them, and the field keeps the keyboard.
-# - The run's Arrivals panel (`run/panel.rs` 1): a measured column of its form and its groups,
-#   each group a block with its own controls (Add, a count, a drag handle); no row is picked.
-# - The DM screen section settings' heading picker (`screen/settings.rs` 1): its state is the
-#   open dialog's draft, which a window owns, so no `Keys` owner function reaches it.
-# - A DM screen tile's rows (`screen/tile.rs` 4): Row::steady, two columns of rows whose arrows
-#   and row focus are the tile's, per window.
-src/gui/pages/encounters/loot/items.rs list-row-by-hand 1
-src/gui/pages/run/panel.rs list-row-by-hand 1
+
+# Rows whose arrows are not the page's: a dialog's draft, a tile's grid, and
+# World's checks, where each link and button of a row is its own control.
 src/gui/pages/screen/settings.rs list-row-by-hand 1
-src/gui/pages/screen/tile.rs list-row-by-hand 4
+src/gui/pages/screen/tile.rs list-row-by-hand 1
+src/gui/pages/screen/tiles/entries.rs list-row-by-hand 1
+src/gui/pages/world/checks.rs list-row-by-hand 1
+src/gui/pages/run/panel.rs list-row-by-hand 1
+
+# Sizes that no token has.
+src/gui/theme.rs theme-size 8
+
+# Column widths for the app, a map by window, and the app's state.
+src/gui/kit/edge.rs window-state 1
+src/gui/kit/markdown/mod.rs window-state 1
+
+# The start of a timer, and the update that ends it.
+src/gui/recovery.rs frame-clock 2
+src/recording.rs frame-clock 3
+src/sessions/page.rs frame-clock 1
+src/timeline.rs frame-clock 2
+
+# The links hold the event list, so its address is its own while they live.
+src/gui/links.rs pointer-key 1

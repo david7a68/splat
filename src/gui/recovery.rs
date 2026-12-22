@@ -1,69 +1,55 @@
-//! Poll only live editors. Close takes the same snapshot immediately. A button or
-//! submission key can retire a draft before the next timer tick.
-use super::SplatRoot;
+//! When the window writes local drafts: once a second, after a submit, and before it leaves.
+use super::{SplatRoot, kit, theme};
 use crate::state_context::Slot;
+use gpui::{ParentElement, Styled};
+use kit::v_flex;
 use splat_design::frame_clock;
 use std::time::Duration;
 
 pub(super) const SUBMITTED: Slot<()> = Slot::new("checkpoint-after-action");
 
-/// The rail and close prompt identify each local file and give the same remedy.
 pub(super) fn fault_details(
     app: &crate::Splat,
-    copied: Option<&super::kit::Copied<String>>,
+    copied: Option<&kit::Copied<String>>,
     cx: &gpui::Context<SplatRoot>,
 ) -> gpui::Div {
-    use super::{kit, theme};
-    use gpui::{InteractiveElement, ParentElement, Styled, div};
-    use kit::WithTooltip;
-    let mut details = kit::v_flex().min_w_0().gap(theme::S);
-    for fault in app.recovery.faults() {
-        let (name, key) = if fault.campaign {
-            (app.campaigns.switcher_label(), "campaign")
-        } else if app.recovery.campaign.is_some() {
-            ("Settings", "global")
-        } else {
-            ("Settings and the Library", "global")
+    let copied = copied.and_then(kit::Copied::owner);
+    let faults = app.recovery.files().flat_map(|file| {
+        let reasons = [file.failure(), file.unread.as_deref()];
+        reasons
+            .into_iter()
+            .flatten()
+            .map(move |reason| (file, reason))
+    });
+    let faults = faults.map(|(file, reason)| {
+        let (name, key) = match file.drafts.campaign() {
+            Some(_) => (app.campaigns.switcher_label(), "campaign"),
+            None => ("Settings", "global"),
         };
-        let words = if fault.writing { "save" } else { "read" };
-        let path = fault.path.display().to_string();
-        let reason = format!("{path} · {}", fault.reason);
-        let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path.clone())
-            .id(format!("draft-path-{key}"))
-            .with_tooltip(reason.clone());
-        let copied = copied.and_then(kit::Copied::owner) == Some(&path);
-        details = details.child(
-            kit::v_flex()
-                .min_w_0()
-                .child(kit::body_text(format!(
-                    "Splat cannot {words} drafts for {name}."
-                )))
-                .child(
-                    kit::h_flex()
-                        .gap(theme::S)
-                        .child(div().flex_1().min_w_0().child(line))
-                        .child(
-                            kit::Button::secondary(format!("copy-{key}-draft"), "Copy path")
-                                .copied(copied)
-                                .name(format!("Copy {key} draft path"))
-                                .hint(reason)
-                                .density(theme::Density::Read)
-                                .on_click(cx.listener(move |root, _, window, cx| {
-                                    root.copied_draft = Some(kit::Copied::write(
-                                        path.clone(),
-                                        path.clone(),
-                                        window,
-                                        cx,
-                                    ));
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-        );
-    }
-    details.child(kit::secondary_text(app.recovery.advice()))
+        let path = file.path.display().to_string();
+        let copy = kit::Button::secondary(format!("copy-{key}-draft"), "Copy path")
+            .copied(copied == Some(&path))
+            .name(format!("Copy {key} draft path"))
+            .density(theme::Density::Read)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                root.copied = Some(kit::Copied::write(path.clone(), path.clone(), window, cx));
+                cx.notify();
+            }));
+        let words = v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(kit::body_text(format!("Drafts for {name}")))
+            .child(kit::secondary_text(reason.to_owned()));
+        kit::h_flex().gap(theme::S).child(words).child(copy)
+    });
+    v_flex()
+        .min_w_0()
+        .gap(theme::S)
+        .children(faults)
+        .child(kit::secondary_text(app.recovery.advice()))
 }
 
+#[derive(PartialEq)]
 enum Checkpoint {
     Poll,
     Save,
@@ -72,37 +58,32 @@ enum Checkpoint {
 }
 
 impl SplatRoot {
-    /// Both the rail and Settings can leave this campaign. Open forms which
-    /// allow that move must reach the old campaign file before its pages reset.
+    /// Save the open forms to the campaign's draft file. False when that copy is not safe.
     pub(crate) fn can_leave_campaign(&mut self) -> bool {
         self.collect_drafts(Checkpoint::Switch);
         !self.app.recovery.would_lose_campaign()
     }
 
     pub(super) fn poll_drafts(&mut self) {
-        let now = frame_clock::now();
-        let changed = self.app.recovery.follow(
-            &self.app.ui_store,
-            self.app.campaigns.active_campaign().as_ref(),
-        );
+        let app = &mut self.app;
+        self.draft_review.acts.campaign(app.campaigns.active_id());
+        let campaign = app.campaigns.active_campaign();
+        let changed = app.recovery.follow(&app.ui_store, campaign.as_ref());
         if changed {
-            self.app.library.release_forms();
+            app.library.release_forms();
         }
-        let ready = (
-            self.app.library.loaded() && !self.app.library.loading(),
-            self.app.encounters.loaded(),
-        );
-        let loaded = self.app.recovery.ready != ready;
-        self.app.recovery.ready = ready;
+        let library = app.library.loaded.is_some() && !app.library.loading();
+        let ready = (library, app.encounters.is_read());
+        let loaded = std::mem::replace(&mut app.recovery.ready, ready) != ready;
+        let now = frame_clock::now();
         if self.ctx.take(SUBMITTED).is_some() || loaded || changed {
             self.checkpoint();
         } else if now >= self.app.recovery.next {
             self.collect_drafts(Checkpoint::Poll);
         }
-        // Another part can take the shared wake early. Re-arm for the original time.
-        self.ctx.request_repaint_after(Duration::from_secs_f64(
-            (self.app.recovery.next - now).max(0.),
-        ));
+        let left = (self.app.recovery.next - now).max(0.);
+        self.ctx
+            .request_repaint_after(Duration::from_secs_f64(left));
     }
 
     pub(crate) fn checkpoint(&mut self) {
@@ -119,24 +100,12 @@ impl SplatRoot {
         } = self;
         app.recovery.next = frame_clock::now() + 1.;
         app.collect_drafts(pages, ctx);
-        for file in app
-            .recovery
-            .global
-            .iter_mut()
-            .chain(&mut app.recovery.campaign)
-        {
-            file.save(matches!(when, Checkpoint::Poll).then_some(ctx));
-            if matches!(when, Checkpoint::Close)
-                || matches!(when, Checkpoint::Switch) && file.drafts.campaign().is_some()
-            {
+        for file in app.recovery.files_mut() {
+            file.save((when == Checkpoint::Poll).then_some(ctx));
+            let campaign = file.drafts.campaign().is_some();
+            if when == Checkpoint::Close || when == Checkpoint::Switch && campaign {
                 file.confirm_copy();
             }
         }
-        let failed = app.recovery.files().any(crate::recovery::File::at_risk);
-        app.recovery.at_risk = if failed {
-            app.local_drafts(pages, true)
-        } else {
-            Vec::new()
-        };
     }
 }

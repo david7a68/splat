@@ -1,14 +1,13 @@
-//! D&D Beyond's shared equipment. The party reader owns this state, so a change of
+//! The party's shared equipment on D&D Beyond. The party reader owns this state, so a change of
 //! campaign, link or sign-in drops the view, the catalogue and any late replies together.
 #[path = "inventory/wire.rs"]
 mod wire;
 
-use crate::design::memo::{Changed, Revised, Revision};
-use crate::{auth::Session, party_sync::Reader, state_context::StateContext};
+use crate::{auth::Session, design::Acts, party_sync::Reader, state_context::StateContext};
 use splat_content::matching::{NameList, Shown};
 use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, mpsc},
+    collections::{BTreeMap, HashSet},
+    sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
 
@@ -29,7 +28,6 @@ pub struct Item {
     pub detail: String,
     pub blocked: Option<String>,
     pub definition: Option<Definition>,
-    // The whole mapping matters. A rename, charge or note can change under an open question.
     raw: Arc<serde_json::Value>,
 }
 
@@ -39,6 +37,20 @@ impl Item {
             id: self.id,
             name: self.name.clone(),
         })
+    }
+
+    /// `now` is this stack after a count of `left`, in the same place.
+    fn left_as(&self, now: &Item, left: u32) -> bool {
+        now.id == self.id
+            && now.quantity == left
+            && now.location == self.location
+            && now.definition == self.definition
+    }
+
+    pub fn place(&self) -> &str {
+        self.location
+            .as_ref()
+            .map_or("Loose items", |bag| &bag.name)
     }
 }
 
@@ -59,123 +71,105 @@ impl Definition {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Add(Definition, u32, Option<Bag>),
-    Remove(Item, u32),
-    /// The new total of a single stack, independent of catalogue bundle sizes.
-    Set(Item, u32),
+    Leave(Item, u32),
 }
 
 impl Change {
+    /// To leave all of a stack changes nothing: the question only shows its facts.
+    pub fn only_facts(&self) -> bool {
+        matches!(self, Self::Leave(item, left) if *left == item.quantity)
+    }
+
     pub fn name(&self) -> &str {
         match self {
-            Self::Add(d, _, _) => &d.name,
-            Self::Remove(item, _) | Self::Set(item, _) => &item.name,
+            Self::Add(definition, ..) => &definition.name,
+            Self::Leave(item, _) => &item.name,
         }
     }
 
-    pub fn quantity(&self) -> u32 {
+    /// The stack or the new item, whose last result shows.
+    fn object(&self) -> String {
         match self {
-            Self::Add(_, n, _) | Self::Remove(_, n) | Self::Set(_, n) => *n,
+            Self::Add(definition, ..) => definition.name.clone(),
+            Self::Leave(item, _) => item.id.to_string(),
         }
     }
 
     pub fn pieces(&self) -> u64 {
         match self {
-            Self::Add(d, n, _) => u64::from(*n) * u64::from(d.bundle),
-            Self::Remove(_, n) | Self::Set(_, n) => u64::from(*n),
-        }
-    }
-
-    pub fn limit(&self) -> u32 {
-        match self {
-            Self::Add(..) => 10,
-            Self::Remove(item, _) => item.quantity,
-            Self::Set(..) => u32::MAX,
-        }
-    }
-
-    pub fn location(&self) -> Option<&Bag> {
-        match self {
-            Self::Add(_, _, bag) => bag.as_ref(),
-            Self::Remove(item, _) | Self::Set(item, _) => item.location.as_ref(),
-        }
-    }
-
-    /// The same target drives the preview, the write and its readback. A target of
-    /// zero always means deleting the mapping, never writing a zero quantity.
-    fn stack_target(&self) -> Option<(&Item, u32)> {
-        match self {
-            Self::Set(item, n) if item.can_adjust() && *n != 0 && *n != item.quantity => {
-                Some((item, *n))
-            }
-            Self::Remove(item, n) if item.blocked.is_none() && *n > 0 => {
-                let remaining = item.quantity.checked_sub(*n)?;
-                (remaining == 0 || !item.whole_only()).then_some((item, remaining))
-            }
-            _ => None,
+            Self::Add(definition, count, _) => u64::from(*count) * u64::from(definition.bundle),
+            Self::Leave(item, left) => item.quantity.abs_diff(*left).into(),
         }
     }
 
     fn allowed(&self, items: &[Item]) -> bool {
-        (1..=self.limit()).contains(&self.quantity())
-            && match self {
-                Self::Remove(..) | Self::Set(..) => self
-                    .stack_target()
-                    .is_some_and(|(item, _)| items.contains(item)),
-                Self::Add(d, _, Some(bag)) => {
-                    !d.loose_only()
-                        && items
-                            .iter()
-                            .any(|i| i.can_store && i.id == bag.id && i.name == bag.name)
-                }
-                Self::Add(_, _, None) => true,
+        match self {
+            Self::Leave(item, left) => {
+                let whole = *left == 0 || item.can_adjust();
+                item.blocked.is_none() && whole && *left != item.quantity && items.contains(item)
             }
+            Self::Add(definition, count, bag) => {
+                (1..=MOST).contains(count)
+                    && bag.as_ref().is_none_or(|bag| {
+                        let mut bags = items.iter().filter_map(Item::bag);
+                        !definition.loose_only() && bags.any(|now| now == *bag)
+                    })
+            }
+        }
     }
 
     fn confirmed(&self, before: &[Item], after: &[Item], added: &[u64]) -> bool {
         match self {
-            Self::Add(d, _, _) if d.pack => {
-                // A pack expands into its contents. Verify the new mappings returned by Beyond.
-                let mut fresh = after.iter().map(|i| i.id).collect::<HashSet<_>>();
-                for item in before {
-                    fresh.remove(&item.id);
-                }
-                !added.is_empty() && added.iter().all(|id| fresh.contains(id))
+            Self::Add(definition, ..) if definition.pack => {
+                let has = |items: &[Item], id| items.iter().any(|item| item.id == id);
+                let new = |&id: &u64| has(after, id) && !has(before, id);
+                !added.is_empty() && added.iter().all(new)
             }
-            Self::Add(d, _, destination) => {
-                // Beyond can combine stacks or make one mapping per copy.
+            // D&D Beyond can combine stacks, or make one for each copy.
+            Self::Add(definition, _, bag) => {
+                let bag = bag.as_ref().map(|bag| bag.id);
                 let total = |items: &[Item]| {
-                    items
-                        .iter()
-                        .filter(|i| {
-                            i.location.as_ref().map(|b| b.id) == destination.as_ref().map(|b| b.id)
-                                && i.definition
-                                    .as_ref()
-                                    .is_some_and(|v| (v.kind, v.id) == (d.kind, d.id))
-                        })
-                        .map(|i| u64::from(i.quantity))
-                        .sum::<u64>()
+                    let here = |item: &&Item| item.location.as_ref().map(|bag| bag.id) == bag;
+                    copies(items.iter().filter(here), definition)
                 };
                 total(after) == total(before) + self.pieces()
             }
-            Self::Remove(..) | Self::Set(..) => {
-                self.stack_target().is_some_and(|(item, target)| {
-                    let left = after.iter().find(|i| i.id == item.id);
-                    if target == 0 {
-                        left.is_none()
-                    } else {
-                        left.is_some_and(|i| {
-                            i.location == item.location
-                                && i.definition == item.definition
-                                && i.quantity == target
-                        })
-                    }
-                })
+            Self::Leave(item, left) => match after.iter().find(|now| now.id == item.id) {
+                None => *left == 0,
+                Some(now) => item.left_as(now, *left),
+            },
+        }
+    }
+
+    fn done(&self) -> String {
+        match self {
+            Self::Leave(item, left) if *left > 0 => {
+                format!("Set {} in {} to {left}.", item.name, item.place())
+            }
+            Self::Leave(item, _) => {
+                let bag = in_bag(" from", &item.location);
+                format!("Removed {} × {}{bag}.", item.quantity, item.name)
+            }
+            Self::Add(definition, _, bag) => {
+                let bag = in_bag(" to", bag);
+                format!("Added {} × {}{bag}.", self.pieces(), definition.name)
             }
         }
     }
+}
+
+fn in_bag(joint: &str, bag: &Option<Bag>) -> String {
+    bag.as_ref()
+        .map_or(String::new(), |bag| format!("{joint} {}", bag.name))
+}
+
+fn copies<'a>(items: impl Iterator<Item = &'a Item>, wanted: &Definition) -> u64 {
+    let same = |d: &Definition| (d.kind, d.id) == (wanted.kind, wanted.id);
+    let items = items.filter(|item| item.definition.as_ref().is_some_and(same));
+    items.map(|item| u64::from(item.quantity)).sum()
 }
 
 trait Service {
@@ -185,401 +179,220 @@ trait Service {
     fn write(&mut self, character: u64, change: &Change) -> Result<Vec<u64>, String>;
 }
 
-struct Rows<T> {
-    entries: Vec<T>,
-    index: NameList,
-}
-
-impl<T> Rows<T> {
-    fn new(entries: Vec<T>, name: impl Fn(&T) -> &str) -> Self {
-        let index = NameList::new(entries.iter().map(name));
-        Self { entries, index }
-    }
-}
-
-/// Positions in the shared inventory. Only the Loose items heading has no stack.
-pub type StackOrder = Vec<Option<usize>>;
-
-struct Stock {
-    rows: Rows<Item>,
-    loose: usize,
-    containers: usize,
-    visible: Arc<StackOrder>,
-    bags: Arc<[Bag]>,
-    totals: HashMap<(u64, u64), u64>,
-}
-
-impl Stock {
-    fn new(entries: Vec<Item>) -> Self {
-        let mut bags = Vec::new();
-        let mut totals = HashMap::new();
-        let names = entries
-            .iter()
-            .map(|item| {
-                if let Some(bag) = item.bag() {
-                    bags.push(bag);
-                }
-                if let Some(d) = &item.definition {
-                    *totals.entry((d.kind, d.id)).or_default() += u64::from(item.quantity);
-                }
-                match &item.location {
-                    Some(bag) => format!("{}\n{}", item.name, bag.name),
-                    None => item.name.clone(),
-                }
-            })
-            .collect::<Vec<_>>();
-        let index = NameList::new(names.iter().map(String::as_str));
-        Self {
-            loose: entries.iter().take_while(|i| i.contents.is_none()).count(),
-            containers: entries.iter().filter(|i| i.contents.is_some()).count(),
-            visible: Arc::default(),
-            rows: Rows { entries, index },
-            bags: bags.into(),
-            totals,
-        }
-    }
-}
-
 #[derive(Clone)]
 enum Request {
     Refresh,
     Catalog,
-    Send(u64, Arc<Change>),
+    Send(u64, Box<Change>),
 }
 
 enum Reply {
-    Items(Stock, Option<Result<String, String>>),
-    Catalog(Rows<Definition>),
+    Items(Vec<Item>, Option<Result<(), String>>),
+    Catalog(Result<(Vec<Definition>, NameList), String>),
 }
 
-fn run(
-    service: &mut impl Service,
-    request: Request,
-    gate: &Mutex<crate::party_sync::Gate>,
-) -> Result<Reply, String> {
-    match request {
-        Request::Refresh => Ok(Reply::Items(Stock::new(service.read()?), None)),
-        Request::Catalog => Ok(Reply::Catalog(Rows::new(service.catalog()?, |d| &d.name))),
-        Request::Send(character, change) => {
-            service.check_character(character)?;
-            let before = service.read()?;
-            if !change.allowed(&before) {
-                return Ok(Reply::Items(
-                    Stock::new(before),
-                    Some(Err(
-                        "The item or container changed on D&D Beyond. Check the inventory and try again."
-                            .into(),
-                    )),
-                ));
-            }
-            if !gate.lock().is_ok_and(|active| active.open) {
-                return Err("The campaign or sign-in changed.".into());
-            }
-            // An add is not idempotent. Read again even if the reply was lost. Never replay it.
-            let place = change
-                .location()
-                .map_or("Loose items", |bag| bag.name.as_str());
-            let target = format!("{} in {place}", change.name());
-            let sent = service
-                .write(character, &change)
-                .map_err(|why| format!("{target}. {why}"));
-            let after = service.read().map_err(|_| {
-                format!(
-                    "Could not check the change to {target}. Refresh the party before trying again."
-                )
-            })?;
-            let result = sent.and_then(|added| {
-                if !change.confirmed(&before, &after, &added) {
-                    return Err(format!("D&D Beyond has not confirmed the change to {target}. Check the quantity before trying again."));
-                }
-                let (verb, preposition) = match change.as_ref() {
-                    Change::Set(_, n) => return Ok(format!("Set {target} to {n}.")),
-                    Change::Add(..) => ("Added", "to"),
-                    Change::Remove(..) => ("Removed", "from"),
-                };
-                let place = change.location().map_or(String::new(), |bag| {
-                    format!(" {preposition} {}", bag.name)
-                });
-                Ok(format!("{verb} {} × {}{place}.", change.pieces(), change.name()))
-            });
-            Ok(Reply::Items(Stock::new(after), Some(result)))
+pub const MOST: u32 = 10;
+const REFRESH: &str = "Refresh the party to check the inventory.";
+
+fn changed(name: &str) -> String {
+    format!("{name} or its container changed on D&D Beyond. Check the inventory and try again.")
+}
+
+fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result<Reply, String> {
+    let (character, change) = match request {
+        Request::Refresh => return Ok(Reply::Items(service.read()?, None)),
+        Request::Catalog => {
+            return Ok(Reply::Catalog(service.catalog().map(|catalog| {
+                let names = NameList::new(catalog.iter().map(|definition| &*definition.name));
+                (catalog, names)
+            })));
         }
+        Request::Send(character, change) => (character, change),
+    };
+    service.check_character(character)?;
+    let before = service.read()?;
+    if !change.allowed(&before) {
+        return Ok(Reply::Items(before, Some(Err(changed(change.name())))));
     }
+    if alive.strong_count() == 0 {
+        return Err("The campaign or sign-in changed.".into());
+    }
+    // An add is not idempotent. Read again even if the reply was lost. Never replay it.
+    let sent = service.write(character, &change);
+    let name = change.name();
+    let after = service.read().map_err(|_| {
+        format!("Could not check the change to {name}. Refresh the party before trying again.")
+    })?;
+    let result = match sent {
+        Err(why) => Err(format!(
+            "{name}. {why} Check the quantity before trying again."
+        )),
+        Ok(added) if change.confirmed(&before, &after, &added) => Ok(()),
+        Ok(_) => Err(format!(
+            "D&D Beyond has not confirmed the change to {name}. Check the quantity before trying again."
+        )),
+    };
+    Ok(Reply::Items(after, Some(result)))
 }
 
-/// The catalogue belongs to one visit. Asking about an item keeps that visit alive.
+/// A count that the DM set, until D&D Beyond took it. `from` is the stack it was set on.
+struct Count {
+    from: Item,
+    left: u32,
+    at: Instant,
+}
+
+pub struct Review {
+    pub change: Change,
+    pub rejected: Option<String>,
+}
+
 #[derive(Default)]
-struct Catalog {
+struct Visit {
     query: String,
     bag: Option<Bag>,
     matches: Option<Shown>,
 }
 
-pub enum Visit {
-    Resume,
-    LeaveCatalog,
-    Close,
-}
-
-#[derive(Default)]
-enum Pane {
-    #[default]
-    Closed,
-    Items,
-    Catalog(Catalog),
-    Confirm(Revised<Review>, Option<Catalog>),
-    Adjust(Revised<Review>),
-    /// Back to the roster hides a proposed count without submitting or cancelling it.
-    Paused(Revised<Review>),
-}
-
-/// Keep bad input with the proposal. A hidden stack cannot leave a valid
-/// prefix in the confirmation bar after the DM has typed a larger number.
-pub struct Review {
-    pub change: Arc<Change>,
-    pub rejected: Option<String>,
-}
-
-/// A button keeps the version it displayed, including the count and destination.
-pub struct InventorySend(Revision);
-
-impl From<Change> for Revised<Review> {
-    fn from(change: Change) -> Self {
-        Self::new(Review {
-            change: Arc::new(change),
-            rejected: None,
-        })
-    }
-}
+pub type StackOrder = Vec<Option<usize>>;
 
 #[derive(Default)]
 pub struct Inventory {
-    pane: Pane,
-    items: Option<Stock>,
-    catalog: Option<Rows<Definition>>,
+    pub open: bool,
+    adding: Option<Visit>,
+    question: Option<Review>,
+    counts: BTreeMap<u64, Count>,
+    items: Option<Vec<Item>>,
+    visible: Arc<StackOrder>,
+    catalog: Option<(Vec<Definition>, NameList)>,
     query: String,
     collapsed: HashSet<u64>,
     next: Option<Instant>,
-    pending: Option<Pending>,
+    pending: Option<(Request, mpsc::Receiver<Result<Reply, String>>)>,
     pub error: Option<String>,
-    pub result: Option<Result<String, String>>,
+    pub acts: Acts<Inventory>,
     #[cfg(any(test, feature = "test-support"))]
     fixture: Option<fixture::Shop>,
 }
 
 impl Inventory {
     pub fn question(&self) -> Option<&Review> {
-        match &self.pane {
-            Pane::Confirm(review, _) => Some(review),
-            _ => None,
-        }
+        self.question.as_ref()
     }
 
     pub fn browsing_items(&self) -> bool {
-        matches!(self.pane, Pane::Items)
+        self.open && !self.adding() && self.question.is_none()
     }
 
-    fn valid_review(&self) -> Option<&Revised<Review>> {
-        let (Pane::Confirm(review, _) | Pane::Adjust(review)) = &self.pane else {
-            return None;
-        };
-        review.rejected.is_none().then_some(review)
+    pub fn adding(&self) -> bool {
+        self.adding.is_some()
     }
 
-    pub fn proposal(&self) -> Option<InventorySend> {
-        Some(InventorySend(self.valid_review()?.revision()))
+    pub fn show(&mut self) {
+        self.open = true;
+        self.refilter();
     }
 
-    fn take_proposal(&mut self, shown: &InventorySend, character: u64) -> Option<Request> {
-        let current = self.valid_review()?;
-        if current.revision() != shown.0 {
-            return None;
-        }
-        let request = Request::Send(character, current.change.clone());
-        self.cancel();
-        self.result = None;
-        Some(request)
+    pub fn close(&mut self) {
+        self.open = false;
+        self.question = None;
+        self.adding = None;
+        self.query.clear();
     }
 
-    pub fn open(&self) -> bool {
-        !matches!(self.pane, Pane::Closed | Pane::Paused(_))
-    }
-
-    /// The roster and history use the same transitions. Showing a sheet leaves the
-    /// visit alone. A different owner replaces the entire reader, including this state.
-    pub fn visit(&mut self, visit: Visit) {
-        self.pane = match (visit, std::mem::take(&mut self.pane)) {
-            (Visit::Resume, Pane::Closed) | (Visit::LeaveCatalog, Pane::Catalog(_)) => Pane::Items,
-            (Visit::Resume, Pane::Paused(review)) => Pane::Adjust(review),
-            (Visit::Close, Pane::Adjust(review) | Pane::Paused(review)) => Pane::Paused(review),
-            (Visit::Close, _) => {
-                self.query.clear();
-                Pane::Closed
-            }
-            (_, unchanged) => {
-                self.pane = unchanged;
-                return;
-            }
-        };
+    pub fn leave_catalog(&mut self) {
+        self.adding = None;
         self.refilter();
     }
 
     fn enter_catalog(&mut self, bag: Option<Bag>) {
-        self.pane = Pane::Catalog(Catalog {
+        self.adding = Some(Visit {
             bag,
             ..Default::default()
         });
         self.refilter();
     }
 
-    fn catalog_view(&self) -> Option<&Catalog> {
-        match &self.pane {
-            Pane::Catalog(view) | Pane::Confirm(_, Some(view)) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub fn adding(&self) -> bool {
-        self.catalog_view().is_some()
-    }
-
     pub fn catalog_matches(&self) -> Option<&Shown> {
-        self.catalog_view()?.matches.as_ref()
+        self.adding.as_ref()?.matches.as_ref()
+    }
+
+    pub fn catalog_bag(&self) -> Option<&Bag> {
+        self.adding.as_ref()?.bag.as_ref()
     }
 
     pub fn confirm(&mut self, change: Change) {
-        self.pane = match (std::mem::take(&mut self.pane), &change) {
-            (Pane::Items, Change::Remove(..)) => Pane::Confirm(change.into(), None),
-            (Pane::Catalog(view), Change::Add(..)) => Pane::Confirm(change.into(), Some(view)),
-            (unchanged, _) => unchanged,
-        };
+        let rejected = None;
+        self.question = self.open.then_some(Review { change, rejected });
     }
 
-    pub fn adjustment(&self) -> Option<(&Item, u32)> {
-        let (Pane::Adjust(review) | Pane::Paused(review)) = &self.pane else {
-            return None;
-        };
-        if review.rejected.is_some()
-            && let Change::Set(item, _) = &*review.change
-        {
-            return Some((item, item.quantity));
-        }
-        review.change.stack_target()
+    pub fn amount(&self, item: &Item) -> u32 {
+        let count = self.counts.get(&item.id);
+        count.map_or(item.quantity, |count| count.left)
     }
 
-    pub fn rejected_count(&self) -> Option<&str> {
-        match &self.pane {
-            Pane::Adjust(review) | Pane::Confirm(review, _) => review.rejected.as_deref(),
-            _ => None,
-        }
-    }
-
-    pub fn review_stack(&mut self, item: Item, amount: &Result<i64, String>) {
-        if !matches!(self.pane, Pane::Items | Pane::Adjust(_)) || !item.can_adjust() {
-            return;
-        }
-        let original = match self.adjustment() {
-            Some((original, _)) if original.id == item.id => original.clone(),
-            Some(_) => return,
-            None => item,
-        };
-        let quantity = original.quantity;
-        self.pane = match amount {
-            Err(words) => Pane::Adjust(Revised::new(Review {
-                change: Change::Set(original, quantity).into(),
-                rejected: Some(words.clone()),
-            })),
-            Ok(target) if *target == i64::from(quantity) => Pane::Items,
-            Ok(0) => Pane::Adjust(Change::Remove(original, quantity).into()),
-            Ok(target) => {
-                let Ok(target) = u32::try_from(*target) else {
-                    return;
-                };
-                Pane::Adjust(Change::Set(original, target).into())
-            }
-        };
+    pub fn set_count(&mut self, item: &Item, left: u32) {
+        let count = self.counts.entry(item.id).or_insert_with(|| Count {
+            from: item.clone(),
+            left,
+            at: Instant::now(),
+        });
+        (count.left, count.at) = (left, Instant::now());
     }
 
     pub fn review_quantity(&mut self, amount: &Result<i64, String>) {
-        match amount {
-            Ok(n) => self.set_quantity(*n as u32),
-            Err(words) => {
-                if let Pane::Confirm(review, _) = &mut self.pane {
-                    review.revise(|review| {
-                        let previous = review.rejected.replace(words.clone());
-                        Changed::from(previous.as_ref() != Some(words))
-                    });
-                }
-            }
+        if let Some(review) = &mut self.question
+            && let Change::Add(_, quantity, _) = &mut review.change
+        {
+            review.rejected = amount.as_ref().err().cloned();
+            *quantity = amount.as_ref().map_or(*quantity, |count| *count as u32);
         }
     }
 
-    #[cfg(test)]
-    fn adjust(&mut self, item: Item, target: u32) {
-        self.review_stack(item, &Ok(target.into()));
+    pub fn destination(&mut self, bag: Option<Bag>) {
+        let review = self.question.as_mut();
+        if let Some(Change::Add(_, _, into)) = review.map(|review| &mut review.change) {
+            *into = bag;
+        }
     }
 
     pub fn cancel(&mut self) {
-        self.pane = match std::mem::take(&mut self.pane) {
-            Pane::Confirm(_, Some(view)) => Pane::Catalog(view),
-            Pane::Confirm(_, None) | Pane::Adjust(_) => Pane::Items,
-            Pane::Paused(_) => Pane::Closed,
-            unchanged => unchanged,
-        };
-    }
-
-    pub fn set_quantity(&mut self, quantity: u32) {
-        if let Pane::Confirm(review, _) = &mut self.pane {
-            review.revise(|review| {
-                let quantity = quantity.clamp(1, review.change.limit());
-                let changed =
-                    review.rejected.take().is_some() || quantity != review.change.quantity();
-                match Arc::make_mut(&mut review.change) {
-                    Change::Add(_, n, _) | Change::Remove(_, n) | Change::Set(_, n) => {
-                        *n = quantity
-                    }
-                }
-                Changed::from(changed)
-            });
-        }
+        self.question = None;
     }
 
     pub fn query(&self) -> &str {
-        self.catalog_view().map_or(&self.query, |view| &view.query)
+        self.adding
+            .as_ref()
+            .map_or(&self.query, |visit| &visit.query)
     }
 
     pub fn filter(&mut self, query: &str) {
-        match &mut self.pane {
-            Pane::Catalog(view) | Pane::Confirm(_, Some(view)) => view.query = query.to_owned(),
-            _ => self.query = query.to_owned(),
-        }
+        let visit = self.adding.as_mut();
+        *visit.map_or(&mut self.query, |visit| &mut visit.query) = query.to_owned();
         self.refilter();
     }
 
     fn refilter(&mut self) {
         let query = self.query().trim().to_lowercase();
-        if let Pane::Catalog(view) | Pane::Confirm(_, Some(view)) = &mut self.pane {
-            view.matches = self.catalog.as_ref().map(|r| r.index.holding(&query));
-        } else if let Some(stock) = &mut self.items {
-            let matches = stock.rows.index.holding(&query);
-            let mut visible = Vec::with_capacity(matches.len() + 1);
-            if query.is_empty() && stock.loose > 0 && stock.containers > 0 {
-                visible.push(None);
-            }
-            for place in (0..matches.len()).filter_map(|i| matches.at(i)) {
-                let item = &stock.rows.entries[place];
-                if query.is_empty()
-                    && item
-                        .location
-                        .as_ref()
-                        .is_some_and(|b| self.collapsed.contains(&b.id))
-                {
-                    continue;
-                }
-                visible.push(Some(place));
-            }
-            stock.visible = Arc::new(visible);
+        if let Some(visit) = &mut self.adding {
+            let catalog = self.catalog.as_ref();
+            visit.matches = catalog.map(|(_, names)| names.holding(&query));
+            return;
         }
+        let items = self.items.as_deref().unwrap_or_default();
+        let shows = |item: &Item| match &item.location {
+            _ if !query.is_empty() => {
+                let name = item.name.to_lowercase();
+                let bag = item.location.as_ref().map(|bag| bag.name.to_lowercase());
+                name.contains(&query) || bag.is_some_and(|bag| bag.contains(&query))
+            }
+            Some(bag) => !self.collapsed.contains(&bag.id),
+            None => true,
+        };
+        let loose = items.first().is_some_and(|item| item.contents.is_none());
+        let heading = query.is_empty() && loose && self.containers() > 0;
+        let shown = (0..items.len()).filter(|at| shows(&items[*at])).map(Some);
+        self.visible = Arc::new(heading.then_some(None).into_iter().chain(shown).collect());
     }
 
     pub fn collapsed(&self, id: u64) -> bool {
@@ -594,89 +407,50 @@ impl Inventory {
     }
 
     pub fn containers(&self) -> usize {
-        self.items.as_ref().map_or(0, |stock| stock.containers)
+        let items = self.items.iter().flatten();
+        items.filter(|item| item.contents.is_some()).count()
     }
 
-    pub fn bags(&self) -> Arc<[Bag]> {
-        self.items
-            .as_ref()
-            .map(|stock| stock.bags.clone())
-            .unwrap_or_default()
+    pub fn bags(&self) -> Vec<Bag> {
+        self.items.iter().flatten().filter_map(Item::bag).collect()
     }
 
-    pub fn held(&self, d: &Definition) -> u64 {
-        self.items
-            .as_ref()
-            .and_then(|stock| stock.totals.get(&(d.kind, d.id)))
-            .copied()
-            .unwrap_or_default()
-    }
-
-    pub fn catalog_bag(&self) -> Option<&Bag> {
-        self.catalog_view()?.bag.as_ref()
-    }
-
-    pub fn destination(&mut self, bag: Option<Bag>) {
-        if let Pane::Confirm(review, _) = &mut self.pane {
-            review.revise(|review| {
-                let Change::Add(_, _, selected) = Arc::make_mut(&mut review.change) else {
-                    return Changed::No;
-                };
-                let changed = *selected != bag;
-                *selected = bag;
-                Changed::from(changed)
-            });
-        }
+    pub fn held(&self, definition: &Definition) -> u64 {
+        copies(self.items.iter().flatten(), definition)
     }
 
     pub fn count(&self) -> Option<usize> {
-        self.items.as_ref().map(|r| r.rows.entries.len())
+        self.items.as_ref().map(Vec::len)
     }
 
-    pub fn stacks(&self) -> Option<(&Arc<StackOrder>, &[Item])> {
-        if self.adding() {
-            return None;
-        }
-        let stock = self.items.as_ref()?;
-        Some((&stock.visible, &stock.rows.entries))
+    pub fn stacks(&self) -> (&Arc<StackOrder>, &[Item]) {
+        (&self.visible, self.items.as_deref().unwrap_or_default())
     }
 
     pub fn visible(&self) -> usize {
-        if self.adding() {
-            self.catalog_matches().map_or(0, Shown::len)
-        } else {
-            self.items.as_ref().map_or(0, |stock| stock.visible.len())
+        match &self.adding {
+            Some(visit) => visit.matches.as_ref().map_or(0, Shown::len),
+            None => self.visible.len(),
         }
     }
 
-    pub fn row(&self, at: usize) -> Option<Change> {
-        Some(if self.adding() {
-            let i = self.catalog_matches()?.at(at)?;
-            Change::Add(
-                self.catalog.as_ref()?.entries[i].clone(),
-                1,
-                self.catalog_bag().cloned(),
-            )
-        } else {
-            let stock = self.items.as_ref()?;
-            let item = &stock.rows.entries[(*stock.visible.get(at)?)?];
-            Change::Remove(
-                item.clone(),
-                if item.whole_only() { item.quantity } else { 1 },
-            )
-        })
+    pub fn stack(&self, at: usize) -> Option<&Item> {
+        self.items.as_ref()?.get((*self.visible.get(at)?)?)
+    }
+
+    pub fn definition(&self, at: usize) -> Option<&Definition> {
+        self.catalog
+            .as_ref()?
+            .0
+            .get(self.catalog_matches()?.at(at)?)
     }
 
     pub fn refreshing(&self) -> bool {
-        self.items.is_some()
-            && self
-                .pending
-                .as_ref()
-                .is_some_and(|job| matches!(job.task, Request::Refresh))
+        self.items.is_some() && matches!(self.pending, Some((Request::Refresh, _)))
     }
 
     pub fn progress(&self) -> Option<&'static str> {
-        self.pending.as_ref().map(|job| match &job.task {
+        self.pending.as_ref().map(|(task, _)| match task {
             Request::Refresh => "Refreshing inventory…",
             Request::Catalog => "Loading items…",
             Request::Send(..) => "Sending the inventory change…",
@@ -684,9 +458,7 @@ impl Inventory {
     }
 
     pub fn writing(&self) -> bool {
-        self.pending
-            .as_ref()
-            .is_some_and(|job| matches!(job.task, Request::Send(..)))
+        !self.counts.is_empty() || matches!(self.pending, Some((Request::Send(..), _)))
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -694,98 +466,120 @@ impl Inventory {
     }
 
     fn accept(&mut self, reply: Result<Reply, String>) {
-        let task = self.pending.take().map(|job| job.task);
-        if let Some(Request::Send(_, change)) = &task
-            && let Change::Add(_, _, destination) = change.as_ref()
-            && matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))))
-        {
-            // Make the uncertain write visible without opening unrelated containers.
-            self.query.clear();
-            if let Some(bag) = destination {
-                self.collapsed.remove(&bag.id);
-            }
-        }
-        if reply.is_err() {
-            self.next = Some(Instant::now() + Duration::from_secs(60));
-            // A background read can fail while the DM is reviewing an add.
-            // Only a failed catalogue load or a submitted write ends that visit.
-            if self.adding() && !matches!(task, Some(Request::Refresh)) {
-                self.pane = Pane::Items;
-            }
+        let sent = match self.pending.take().map(|(task, _)| task) {
+            Some(Request::Send(_, change)) => Some(*change),
+            _ => None,
+        };
+        let refused = matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))));
+        if refused && matches!(sent, Some(Change::Add(..))) {
+            self.adding = None;
         }
         match reply {
+            Ok(Reply::Catalog(Ok(catalog))) => self.catalog = Some(catalog),
+            Ok(Reply::Catalog(Err(why))) => {
+                self.adding = None;
+                self.question = None;
+                let why = format!("Could not load items to add. {why}");
+                self.acts.refuse(why);
+            }
             Ok(Reply::Items(items, result)) => {
-                if let Some((item, _)) = self.adjustment()
-                    && !items.rows.entries.contains(item)
-                {
-                    self.result = Some(Err(format!(
-                        "{} changed on D&D Beyond. Check the stack and set the quantity again.",
-                        item.name
-                    )));
-                    self.cancel();
-                }
-                if !self.collapsed.is_empty() {
-                    self.collapsed = items
-                        .rows
-                        .entries
-                        .iter()
-                        .filter(|i| {
-                            i.contents.is_some_and(|n| n > 0) && self.collapsed.contains(&i.id)
-                        })
-                        .map(|i| i.id)
-                        .collect();
-                }
+                self.settle(&items, sent.as_ref().filter(|_| !refused));
                 self.items = Some(items);
                 self.error = None;
-                if let Some(result) = result {
-                    if result.is_err() && self.adding() {
-                        self.pane = Pane::Items;
-                    }
-                    self.result = Some(result);
+                match (sent, result) {
+                    (Some(change), Some(Ok(()))) => self.say(&change),
+                    (Some(change), Some(Err(why))) => self.refuse(&change, why),
+                    _ => {}
                 }
             }
-            Ok(Reply::Catalog(catalog)) => self.catalog = Some(catalog),
-            Err(error) if matches!(task, Some(Request::Catalog)) => {
-                self.result = Some(Err(format!("Could not load items to add. {error}")));
+            Err(why) => {
+                self.next = Some(Instant::now() + Duration::from_secs(60));
+                self.error = Some(match sent {
+                    Some(change) => {
+                        self.refuse(&change, why);
+                        REFRESH.into()
+                    }
+                    None => why,
+                });
             }
-            Err(error) if matches!(task, Some(Request::Send(..))) => {
-                self.result = Some(Err(error));
-                self.error = Some("Refresh the party to check the inventory.".into());
-            }
-            Err(error) => self.error = Some(error),
         }
         self.refilter();
     }
+
+    /// A count stays while its stack is as the DM saw it, or as Splat's own change left it. A
+    /// count set after that change went is the next change.
+    fn settle(&mut self, items: &[Item], sent: Option<&Change>) {
+        let acts = &mut self.acts;
+        self.counts.retain(|id, count| {
+            let now = items.iter().find(|item| item.id == *id);
+            if let (Some(Change::Leave(item, left)), Some(now)) = (sent, now)
+                && item.id == *id
+            {
+                count.from = now.clone();
+                return count.left != *left;
+            }
+            let same = now == Some(&count.from);
+            if !same {
+                acts.say(refused(id), changed(&count.from.name));
+            }
+            same
+        });
+    }
+
+    /// The last good change and its Undo stay beside the reason.
+    fn refuse(&mut self, change: &Change, why: String) {
+        if let Change::Leave(item, _) = change {
+            self.counts.remove(&item.id);
+        }
+        self.acts.say(refused(change.object()), why);
+    }
+
+    fn say(&mut self, change: &Change) {
+        self.acts.changed(refused(change.object()));
+        let (item, left) = match change {
+            Change::Leave(item, left) if *left > 0 => (item.clone(), *left),
+            _ => return self.acts.say(change.object(), change.done()),
+        };
+        let undo = format!("Undo set {}", item.name);
+        self.acts.done(item.id, change.done(), undo, move |inv| {
+            let mut items = inv.items.iter().flatten();
+            let now = items.find(|now| item.left_as(now, left));
+            let now = now.filter(|_| !inv.counts.contains_key(&item.id)).cloned();
+            let now = now.ok_or("Not put back. The stack changed since then.")?;
+            inv.set_count(&now, item.quantity);
+            Ok(())
+        });
+    }
 }
 
-struct Pending {
-    task: Request,
-    rx: mpsc::Receiver<Result<Reply, String>>,
+fn refused(object: impl std::fmt::Display) -> String {
+    format!("{object} refused")
 }
 
 impl Reader {
-    /// The API requires a character context even for campaign equipment. Use a live,
-    /// editable member, independently of which sheet the DM last viewed.
     fn inventory_character(&self) -> Option<u64> {
         #[cfg(any(test, feature = "test-support"))]
         if self.inventory.fixture.is_some() {
             return Some(1);
         }
-        self.online_ids.iter().find_map(|id| {
-            (self.sheet(id)?.source.raw["canEdit"] == true && !self.errors.contains_key(id))
-                .then(|| id.parse().ok())
-                .flatten()
-        })
+        let editable = |id: &&String| {
+            let sheet = self.sheet(id).filter(|_| !self.errors.contains_key(*id));
+            sheet.is_some_and(|sheet| sheet.source.raw["canEdit"] == true)
+        };
+        self.online_ids.iter().find(editable)?.parse().ok()
     }
 
     pub fn inventory_blocked(&self) -> Option<&'static str> {
-        if let Some(progress) = self.inventory.progress()
-            && !self.inventory.refreshing()
-        {
-            return Some(progress);
+        let inventory = &self.inventory;
+        if !inventory.refreshing() && inventory.pending.is_some() {
+            return inventory.progress();
         }
+        self.counts_blocked()
+    }
+
+    pub fn counts_blocked(&self) -> Option<&'static str> {
         if self.inventory.error.is_some() || self.inventory.items.is_none() {
-            return Some("Refresh the party to check the inventory.");
+            return Some(REFRESH);
         }
         self.inventory_character().is_none().then_some(
             "To change the inventory, you need permission to edit a character in this campaign.",
@@ -793,89 +587,85 @@ impl Reader {
     }
 
     pub fn open_catalog(&mut self, session: Session, ctx: &StateContext, bag: Option<Bag>) -> bool {
-        if !self.inventory.browsing_items() || self.inventory_blocked().is_some() {
-            return false;
+        let free = self.inventory.browsing_items() && self.inventory_blocked().is_none();
+        if free {
+            self.inventory.enter_catalog(bag);
+            if self.inventory.catalog.is_none() {
+                self.request_inventory(session, ctx, Request::Catalog);
+            }
         }
-        self.inventory.enter_catalog(bag);
-        if self.inventory.catalog.is_none() && !self.inventory.refreshing() {
-            self.request_inventory(session, ctx, Request::Catalog);
-        }
-        true
+        free
     }
 
-    pub fn send_inventory(
-        &mut self,
-        shown: &InventorySend,
-        session: Session,
-        ctx: &StateContext,
-    ) -> bool {
-        if self.inventory.pending.is_some() || self.inventory_blocked().is_some() {
-            return false;
+    pub fn send_inventory(&mut self, session: Session, ctx: &StateContext) -> bool {
+        let ready = self.inventory.pending.is_none() && self.inventory_blocked().is_none();
+        let review = self.inventory.question.as_ref();
+        let review = review.filter(|review| ready && review.rejected.is_none());
+        let change = review.map(|review| review.change.clone());
+        if let Some(change) = &change {
+            self.inventory.question = None;
+            self.send_change(change.clone(), session, ctx);
         }
-        let Some(character) = self.inventory_character() else {
-            return false;
-        };
-        let Some(request) = self.inventory.take_proposal(shown, character) else {
-            return false;
-        };
-        self.request_inventory(session, ctx, request);
-        true
+        change.is_some()
+    }
+
+    fn send_change(&mut self, change: Change, session: Session, ctx: &StateContext) {
+        if let Some(character) = self.inventory_character() {
+            self.request_inventory(session, ctx, Request::Send(character, change.into()));
+        }
     }
 
     pub(crate) fn tick_inventory(&mut self, session: &Session, ctx: &StateContext) {
-        if let Some(job) = &self.inventory.pending {
-            match job.rx.try_recv() {
-                Ok(reply) => self.inventory.accept(reply),
-                Err(mpsc::TryRecvError::Disconnected) => self
-                    .inventory
-                    .accept(Err("Could not check the party inventory.".into())),
+        if let Some((_, reply)) = &self.inventory.pending {
+            let reply = match reply.try_recv() {
+                Ok(reply) => reply,
                 Err(mpsc::TryRecvError::Empty) => return,
-            }
+                Err(_) => Err("Could not check the party inventory.".into()),
+            };
+            self.inventory.accept(reply);
         }
-        if self.on_page
-            && self.inventory.open()
-            && self.inventory.next.is_none_or(|t| Instant::now() >= t)
-        {
+        let blocked = self.inventory_blocked().is_some();
+        let inventory = &mut self.inventory;
+        let counts = &mut inventory.counts;
+        counts.retain(|_, count| count.left != count.from.quantity);
+        // The presses of one moment are one change.
+        let mut counts = counts.values();
+        let ready = counts.find(|count| !blocked && count.at.elapsed().as_millis() >= 500);
+        if let Some(count) = ready {
+            let change = Change::Leave(count.from.clone(), count.left);
+            self.send_change(change, session.clone(), ctx);
+        } else if !self.on_page || !inventory.open {
+        } else if inventory.next.is_none_or(|next| Instant::now() >= next) {
             self.request_inventory(session.clone(), ctx, Request::Refresh);
-        } else if self.on_page && self.inventory.adding() && self.inventory.catalog.is_none() {
+        } else if inventory.adding() && inventory.catalog.is_none() {
             self.request_inventory(session.clone(), ctx, Request::Catalog);
         }
     }
 
     fn request_inventory(&mut self, session: Session, ctx: &StateContext, request: Request) {
-        let Some(campaign) = self
-            .remote_campaign()
-            .and_then(|s| s.parse::<u64>().ok())
-            .filter(|id| *id > 0)
-        else {
+        let campaign = self.remote_campaign().and_then(|id| id.parse::<u64>().ok());
+        let (Some(campaign), None) = (campaign, &self.inventory.pending) else {
             return;
         };
-        if self.inventory.pending.is_some() {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.inventory.fixture.is_none() {
             return;
         }
         if !matches!(request, Request::Catalog) {
-            self.inventory.next = Some(
-                Instant::now() + Duration::from_secs(if self.stream_open() { 60 } else { 15 }),
-            );
+            let wait = if self.stream_open() { 60 } else { 15 };
+            self.inventory.next = Some(Instant::now() + Duration::from_secs(wait));
         }
         let (tx, rx) = mpsc::channel();
-        self.inventory.pending = Some(Pending {
-            task: request.clone(),
-            rx,
-        });
-        let gate = self.gate.clone();
-        if cfg!(any(test, feature = "test-support")) {
-            #[cfg(any(test, feature = "test-support"))]
-            if let Some(shop) = &mut self.inventory.fixture {
-                let _ = tx.send(run(shop, request, &gate));
-            }
+        self.inventory.pending = Some((request.clone(), rx));
+        let (alive, wake) = (Arc::downgrade(&self.alive), ctx.waker());
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(shop) = &mut self.inventory.fixture {
+            let _ = tx.send(run(shop, request, &alive));
             return;
         }
-        let wake = ctx.waker();
         std::thread::spawn(move || {
-            let reply = wire::Live::new(session, campaign)
-                .and_then(|mut live| run(&mut live, request, &gate));
-            let _ = tx.send(reply);
+            let live = wire::Live::new(session, campaign);
+            let _ = tx.send(live.and_then(|mut live| run(&mut live, request, &alive)));
             wake.request_repaint();
         });
     }
@@ -968,8 +758,7 @@ mod fixture {
                         self.items.push(row);
                     }
                 }
-                Change::Remove(..) | Change::Set(..) => {
-                    let (item, target) = change.stack_target().unwrap();
+                Change::Leave(item, target) => {
                     let found = self.items.iter_mut().find(|i| i["id"] == item.id).unwrap();
                     found["quantity"] = json!(target);
                     self.items.retain(|i| i["quantity"] != 0);
@@ -1057,35 +846,26 @@ mod tests {
         renamed.iter_mut().find(|i| i.id == bag.id).unwrap().name = "Other".into();
         assert!(!add.allowed(&renamed), "the target changed");
 
-        let gate = Mutex::new(crate::party_sync::Gate::opened());
+        let alive = Arc::new(());
+        let gate = Arc::downgrade(&alive);
         shop.lose_reply = true;
         let send = Request::Send(1, add.into());
         let reply = run(shop, send.clone(), &gate);
-        inv.toggle(201);
-        inv.toggle(202);
-        inv.filter("Chalk");
+        inv.show();
         inv.enter_catalog(None);
-        inv.confirm(Change::Add(rope, 1, None));
-        let loose = inv.proposal().unwrap();
+        inv.confirm(Change::Add(rope.clone(), 1, None));
         inv.destination(Some(bag.clone()));
-        assert!(inv.take_proposal(&loose, 1).is_none());
-        let single = inv.proposal().unwrap();
         inv.review_quantity(&Err("11".into()));
-        assert!(inv.take_proposal(&single, 1).is_none());
-        inv.set_quantity(2);
-        assert!(inv.take_proposal(&single, 1).is_none());
+        assert!(inv.question().unwrap().rejected.is_some());
+        inv.review_quantity(&Ok(2));
         inv.filter("Rope");
-        let pair = inv.proposal().unwrap();
         let mut reader = Reader::default();
         let read = |inv: &mut Inventory| {
             let refresh = run(inv.fixture.as_mut().unwrap(), Request::Refresh, &gate);
             inv.accept(refresh);
         };
         read(&mut inv);
-        inv.pending = Some(Pending {
-            task: Request::Refresh,
-            rx: mpsc::channel().1,
-        });
+        inv.pending = Some((Request::Refresh, mpsc::channel().1));
         inv.accept(Err("No reply.".into()));
         reader.inventory = inv;
         assert_eq!(
@@ -1105,120 +885,140 @@ mod tests {
             "Rope",
             "the catalogue search survives a failed read"
         );
-        assert!(
-            matches!(inv.take_proposal(&pair, 1), Some(Request::Send(_, change))
-            if change.quantity() == 2 && change.location() == Some(&bag))
-        );
-        assert!(inv.take_proposal(&pair, 1).is_none());
-        inv.pending = Some(Pending {
-            task: send,
-            rx: mpsc::channel().1,
-        });
+        let question = inv.question().unwrap();
+        assert_eq!(question.change, Change::Add(rope, 2, Some(bag.clone())));
+        inv.pending = Some((send, mpsc::channel().1));
         inv.accept(reply);
-        assert!(matches!(&inv.pane, Pane::Items) && inv.query().is_empty());
         assert!(
-            !inv.collapsed(201) && inv.collapsed(202),
-            "expose only the uncertain destination"
+            !inv.adding(),
+            "the DM sees the inventory after an uncertain add"
         );
-        assert!((0..inv.visible()).any(|row| matches!(inv.row(row),
-            Some(Change::Remove(item, _)) if item.name == "Rope" && item.location.as_ref() == Some(&bag) && item.quantity == 2
-        )));
+        assert!(
+            (0..inv.visible())
+                .filter_map(|row| inv.stack(row))
+                .any(|item| item.name == "Rope"
+                    && item.location.as_ref() == Some(&bag)
+                    && item.quantity == 2)
+        );
+    }
 
-        let mut shop = inv.fixture.take().unwrap();
-        shop.lose_reply = false;
-        let before = shop.read().unwrap();
-        let rope = before
-            .iter()
-            .find(|i| i.name == "Rope" && i.location.as_ref() == Some(&bag))
-            .unwrap();
-        inv.adjust(rope.clone(), 0);
-        assert_eq!(inv.adjustment(), Some((rope, 0)));
-        inv.adjust(rope.clone(), rope.quantity);
-        assert!(matches!(&inv.pane, Pane::Items), "no change to send");
-        inv.adjust(rope.clone(), 7);
-        // A stale stepper, menu or Back action cannot replace a pending count.
-        let other = before.iter().find(|i| i.id == 11).unwrap();
-        inv.adjust(other.clone(), 9);
-        inv.confirm(Change::Remove(other.clone(), 1));
-        inv.visit(Visit::LeaveCatalog);
-        assert_eq!(inv.adjustment(), Some((rope, 7)));
-        inv.toggle(201);
-        inv.filter("Chalk");
-        assert_eq!(
-            inv.adjustment(),
-            Some((rope, 7)),
-            "a hidden item keeps its proposal"
-        );
-        inv.visit(Visit::Close);
-        assert!(!inv.open());
-        inv.visit(Visit::Resume);
-        assert!(inv.open());
-        assert_eq!(inv.query(), "Chalk");
-        assert_eq!(inv.adjustment(), Some((rope, 7)));
-        inv.filter("");
-        inv.toggle(201);
-        inv.accept(run(&mut shop, Request::Refresh, &gate));
-        assert_eq!(
-            inv.adjustment(),
-            Some((rope, 7)),
-            "a refresh preserves the original mapping"
-        );
-        let Pane::Adjust(review) = &inv.pane else {
-            panic!("expected a staged quantity")
+    fn open(names: &[&str]) -> (Reader, impl Fn(&mut Reader)) {
+        let mut reader = Reader::default();
+        reader.link_for_test("12");
+        reader.inventory.simulate(names);
+        reader.inventory.show();
+        let session = Session::for_test(Duration::from_secs(9), Duration::from_secs(9));
+        let ctx = StateContext::new();
+        let tick = move |reader: &mut Reader| {
+            for count in reader.inventory.counts.values_mut() {
+                count.at -= Duration::from_secs(1);
+            }
+            reader.tick_inventory(&session, &ctx);
         };
-        let change = &review.change;
-        let send = Request::Send(1, change.clone());
-        let mut moved = rope.clone();
-        moved.quantity = 7;
-        moved.location = None;
-        assert!(!change.confirmed(&before, &[moved], &[]));
-        inv.cancel();
-        inv.accept(run(&mut shop, send.clone(), &gate));
-        assert_eq!(
-            inv.result.as_ref().unwrap().as_deref().unwrap(),
-            "Set Rope in Backpack #201 to 7."
-        );
-        let after = shop.read().unwrap();
-        let updated = after.iter().find(|i| i.id == rope.id).unwrap();
-        assert_eq!(updated.quantity, 7);
-        assert_eq!(
-            after.iter().find(|i| i.id == 11).unwrap().quantity,
-            4,
-            "the loose copy is unchanged"
-        );
-        let writes = shop.writes;
-        inv.accept(run(&mut shop, send, &gate));
-        assert_eq!(
-            shop.writes, writes,
-            "a stale quantity cannot overwrite the new one"
-        );
+        tick(&mut reader);
+        tick(&mut reader);
+        (reader, tick)
+    }
 
-        inv.adjust(updated.clone(), 3);
-        shop.write(1, &Change::Set(updated.clone(), 9)).unwrap();
-        inv.accept(run(&mut shop, Request::Refresh, &gate));
-        assert!(matches!(&inv.pane, Pane::Items));
-        assert!(inv.result.unwrap().unwrap_err().contains("Rope changed"));
+    fn held(reader: &Reader) -> Vec<u32> {
+        let items = reader.inventory.items.iter().flatten();
+        items.map(|item| item.quantity).collect()
+    }
+
+    fn undo(reader: &mut Reader, id: u64) {
+        let act = reader.inventory.acts.of(id).unwrap().id;
+        crate::design::acts::undo(&mut reader.inventory, |inv| &mut inv.acts, act);
+    }
+
+    #[test]
+    fn a_count_set_while_another_is_on_its_way_still_goes() {
+        let (mut reader, tick) = open(&["Oil", "Rope"]);
+        let [oil, rope] = [0, 1].map(|at| reader.inventory.stack(at).unwrap().clone());
+        reader.inventory.set_count(&oil, 4);
+        tick(&mut reader);
+        reader.inventory.set_count(&oil, 6);
+        reader.inventory.set_count(&rope, 2);
+        tick(&mut reader);
+        assert_eq!(
+            (held(&reader), reader.inventory.amount(&oil)),
+            (vec![4, 3], 6)
+        );
+        while reader.inventory.writing() {
+            tick(&mut reader);
+        }
+        assert_eq!(held(&reader), [6, 2]);
+        // The same stack in a bag is another place, so Undo leaves it.
+        let items = reader.inventory.items.as_mut().unwrap();
+        items[0].location = Some(Bag {
+            id: 201,
+            name: "Backpack".into(),
+        });
+        undo(&mut reader, oil.id);
+        assert!(reader.inventory.acts.of(oil.id).unwrap().refused.is_some());
+        reader.inventory.items.as_mut().unwrap()[0].location = None;
+        undo(&mut reader, oil.id);
+        while reader.inventory.writing() {
+            tick(&mut reader);
+        }
+        assert_eq!(held(&reader), [4, 2], "Undo takes back the last count only");
+        let shop = reader.inventory.fixture.as_mut().unwrap();
+        shop.write(1, &Change::Leave(rope.clone(), 9)).unwrap();
+        reader.inventory.next = None;
+        tick(&mut reader);
+        tick(&mut reader);
+        undo(&mut reader, rope.id);
+        assert!(reader.inventory.acts.of(rope.id).unwrap().refused.is_some());
+        assert_eq!(held(&reader), [4, 9]);
+    }
+
+    #[test]
+    fn a_refused_count_leaves_the_others_and_the_newer_stack() {
+        let (mut reader, tick) = open(&["Oil", "Rope"]);
+        let [oil, rope] = [0, 1].map(|at| reader.inventory.stack(at).unwrap().clone());
+        reader.inventory.set_count(&oil, 5);
+        reader.inventory.set_count(&rope, 5);
+        let shop = reader.inventory.fixture.as_mut().unwrap();
+        shop.write(1, &Change::Leave(oil.clone(), 9)).unwrap();
+        while reader.inventory.writing() {
+            tick(&mut reader);
+        }
+        assert_eq!(
+            held(&reader),
+            [9, 5],
+            "the newer count stays, and Rope still goes"
+        );
+        let acts = &reader.inventory.acts;
+        let refused = acts.of(refused(oil.id)).unwrap();
+        assert!(
+            refused.words.contains("Oil or its container changed"),
+            "{}",
+            refused.words
+        );
+        assert!(
+            acts.of(rope.id).is_some(),
+            "each stack keeps its own result"
+        );
+        let shop = reader.inventory.fixture.as_ref().unwrap();
+        assert_eq!(shop.writes, 2);
     }
 
     #[test]
     fn one_write_even_when_the_reply_is_lost() {
         let mut shop = fixture::Shop::new(&["Rope", "Rope"]);
-        let gate = Mutex::new(crate::party_sync::Gate::opened());
+        let alive = Arc::new(());
+        let gate = Arc::downgrade(&alive);
         let mut inv = Inventory::default();
-        inv.visit(Visit::Resume);
+        inv.show();
         inv.accept(run(&mut shop, Request::Refresh, &gate));
         inv.enter_catalog(None);
-        inv.pending = Some(Pending {
-            task: Request::Catalog,
-            rx: mpsc::channel().1,
-        });
-        inv.accept(Err("No catalogue.".into()));
+        inv.pending = Some((Request::Catalog, mpsc::channel().1));
+        inv.accept(Ok(Reply::Catalog(Err("No catalogue.".into()))));
         assert!(
-            inv.error.is_none() && matches!(&inv.pane, Pane::Items),
+            inv.error.is_none() && inv.browsing_items(),
             "a catalogue error leaves removal available"
         );
-        let first = inv.row(0).unwrap();
-        let other = inv.row(1).unwrap();
+        let first = Change::Leave(inv.stack(0).unwrap().clone(), 2);
+        let other = Change::Leave(inv.stack(1).unwrap().clone(), 2);
         let mut pack = shop.catalog().unwrap()[0].clone();
         pack.pack = true;
         let items = shop.read().unwrap();
@@ -1234,44 +1034,36 @@ mod tests {
         let add = Change::Add(shop.catalog().unwrap()[0].clone(), 2, None);
         inv.enter_catalog(None);
         shop.lose_reply = true;
-        inv.accept(run(&mut shop, Request::Send(1, add.into()), &gate));
+        let send = |inv: &mut Inventory, shop: &mut fixture::Shop, change: Change| {
+            let send = Request::Send(1, change.into());
+            inv.pending = Some((send.clone(), mpsc::channel().1));
+            inv.accept(run(shop, send, &gate));
+        };
+        send(&mut inv, &mut shop, add);
         assert!(
-            matches!(inv.result, Some(Err(_))),
+            inv.acts.of(refused("Rope")).is_some(),
             "a lost reply is not success"
         );
         assert_eq!(
-            inv.row(0).unwrap().limit(),
+            inv.stack(0).unwrap().quantity,
             5,
             "read back after a lost reply"
         );
         inv.accept(run(&mut shop, Request::Refresh, &gate));
         shop.lose_reply = false;
-        inv.accept(run(&mut shop, Request::Send(1, first.into()), &gate));
+        send(&mut inv, &mut shop, first);
         assert_eq!(shop.writes, 1, "never replay or remove a changed stack");
-        assert!(
-            inv.result
-                .as_ref()
-                .unwrap()
-                .as_ref()
-                .unwrap_err()
-                .contains("changed")
-        );
-        inv.accept(run(&mut shop, Request::Send(1, other.into()), &gate));
+        let said = &inv.acts.newest_first().next().unwrap().words;
+        assert!(said.contains("changed"));
+        send(&mut inv, &mut shop, other);
         assert_eq!(
-            inv.row(1).unwrap().limit(),
+            inv.stack(1).unwrap().quantity,
             2,
             "only the other mapping changes"
         );
-        assert_eq!(inv.row(0).unwrap().limit(), 5);
-        let remove = inv.row(0).unwrap();
-        assert!(
-            run(
-                &mut shop,
-                Request::Send(1, remove.into()),
-                &Mutex::new(crate::party_sync::Gate::default())
-            )
-            .is_err()
-        );
+        assert_eq!(inv.stack(0).unwrap().quantity, 5);
+        let remove = Change::Leave(inv.stack(0).unwrap().clone(), 0);
+        assert!(run(&mut shop, Request::Send(1, remove.into()), &Weak::new()).is_err());
         assert_eq!(shop.writes, 2, "a closed campaign cannot write");
     }
 }

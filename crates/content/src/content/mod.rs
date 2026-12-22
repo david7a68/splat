@@ -1,19 +1,13 @@
 //! Read-only schema reader. Parsing/reference validation never implies execution support.
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The properties that say which note a file is and where it came from: its identity, kind,
-/// name and provenance. Only Splat writes them, for the note it makes; a copy of them in
-/// another file (a template made from a note) would make a second note with the same
-/// identity. Markdown data markers may not set them, and a template may not hold them
-/// (`note_template::note_from`).
 pub const IDENTITY_FIELDS: [&str; 7] = [
     "splat_schema",
     "splat_id",
@@ -24,10 +18,8 @@ pub const IDENTITY_FIELDS: [&str; 7] = [
     "splat_sources",
 ];
 
-/// A note's line that makes the table below it rollable. It holds no entry data.
 pub const ROLLS_MARKER: &str = "<!-- splat:rolls ";
 
-/// True if a note's text has a marker that holds entry data.
 pub fn has_data_marker(text: &str) -> bool {
     text.match_indices("<!-- splat:")
         .any(|(at, _)| !text[at..].starts_with(ROLLS_MARKER))
@@ -36,6 +28,7 @@ pub fn has_data_marker(text: &str) -> bool {
 pub mod adapters;
 pub mod art;
 pub mod builtin;
+pub mod challenge;
 pub mod character;
 pub mod contracts;
 pub mod creature_filter;
@@ -52,6 +45,7 @@ pub mod sides;
 pub mod work;
 pub use reading::Reading;
 mod fields;
+use fields::Yaml;
 pub use fields::{ConversionHeading, Fields};
 pub mod formats;
 pub mod generated;
@@ -65,7 +59,7 @@ pub mod spell;
 pub mod spell_list;
 pub mod spell_rolls;
 pub mod uses;
-pub use markdown::{body_text, inline_text, note_events, source_events};
+pub use markdown::{DataFence, body_text, inline_text, note_events, source_events};
 mod shared;
 mod shared_text;
 pub use shared_text::SharedText;
@@ -84,7 +78,6 @@ mod tests;
 #[serde(try_from = "Arc<EntryData>")]
 pub struct Entry(Arc<EntryData>);
 
-/// All views of a parsed note share one record. Editing a view gives it a private copy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename(deserialize = "EntryWire"))]
 pub struct EntryData {
@@ -95,7 +88,6 @@ pub struct EntryData {
     pub kind: String,
     pub fields: Fields,
     pub body: SharedText,
-    /// Physical source line of the body, for flags resolved after all notes load.
     #[serde(skip, default = "first_line")]
     pub body_line: usize,
     pub inventory: Vec<InventoryRow>,
@@ -107,6 +99,13 @@ pub struct EntryData {
 impl From<EntryData> for Entry {
     fn from(data: EntryData) -> Self {
         Self(Arc::new(data))
+    }
+}
+
+/// The same entry in memory. Equal words from another read are another entry.
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -130,7 +129,7 @@ fn first_line() -> usize {
 }
 
 fn check_schema(fields: &Mapping) -> Result<(), String> {
-    match fields.get("splat_schema").and_then(Value::as_u64) {
+    match fields.field("splat_schema").as_u64() {
         Some(2) => Ok(()),
         _ => Err("Unsupported content schema; expected 2".into()),
     }
@@ -188,35 +187,35 @@ pub struct Report {
     pub limitations: Vec<String>,
 }
 
+fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
+    Value::Mapping(items.into_iter().map(|(k, v)| (k.into(), v)).collect())
+}
+
 fn sequence<'a>(value: &'a Value, key: &str) -> &'a [Value] {
-    value
-        .get(key)
-        .and_then(Value::as_sequence)
+    value[key]
+        .as_sequence()
         .map(Vec::as_slice)
         .unwrap_or_default()
 }
 
 fn string<'a>(map: &'a Mapping, name: &str) -> Result<&'a str, String> {
-    map.get(name)
-        .and_then(Value::as_str)
+    map.field(name)
+        .as_str()
         .ok_or_else(|| format!("{name} must be a string"))
 }
-fn local_key(value: &str) -> bool {
-    value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && value
+fn valid_part(word: &str) -> bool {
+    !word.is_empty()
+        && word
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
 }
+fn local_key(value: &str) -> bool {
+    value.as_bytes().first().is_some_and(u8::is_ascii_lowercase) && valid_part(value)
+}
 pub fn resource_key(value: &str) -> bool {
-    let Some((ns, tail)) = value.split_once(':') else {
-        return false;
-    };
-    let valid = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
-    };
-    valid(ns) && tail.split('/').all(valid)
+    value
+        .split_once(':')
+        .is_some_and(|(ns, tail)| valid_part(ns) && tail.split('/').all(valid_part))
 }
 fn reference(value: &str) -> Result<Reference, String> {
     if let Ok(id) = Uuid::parse_str(value) {
@@ -228,8 +227,6 @@ fn reference(value: &str) -> Result<Reference, String> {
     }
 }
 
-/// One table for the kinds a note can declare and the field each requires.
-/// Saved copies of entries also check known shapes, but keep their raw kind.
 fn required_field(kind: &str) -> Option<&'static str> {
     match kind {
         "package" | "campaign" => Some("splat_namespace"),
@@ -250,7 +247,6 @@ fn required_field(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// What every note must name. The reader and the writer check it the same way.
 struct Identity {
     id: Uuid,
     name: String,
@@ -286,7 +282,6 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
     })
 }
 
-/// A note's text with one line ending, its properties, and where they end after the first line.
 struct Front<'a> {
     text: std::borrow::Cow<'a, str>,
     fields: Mapping,
@@ -310,20 +305,14 @@ fn front(text: &str) -> Result<Front<'_>, String> {
     Ok(Front { text, fields, end })
 }
 
-/// The id a file names in its properties (`file_id`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileId {
-    /// The properties read whole and name this id.
     Id(Uuid),
-    /// The file has no properties, or they name no `splat_id`.
     NoId,
-    /// The properties do not read whole. The id their `splat_id` line names, when it names one:
-    /// another broken property does not hide it.
     Unreadable(Option<Uuid>),
 }
 
 impl FileId {
-    /// The id the file names, also when another property is broken: whose file it is.
     pub fn named(self) -> Option<Uuid> {
         match self {
             Self::Id(id) | Self::Unreadable(Some(id)) => Some(id),
@@ -331,8 +320,6 @@ impl FileId {
         }
     }
 
-    /// The id, only when the properties read whole. A write that replaces a note's bytes asks
-    /// this: bytes whose id cannot be read give no write.
     pub fn whole(self) -> Option<Uuid> {
         match self {
             Self::Id(id) => Some(id),
@@ -341,10 +328,6 @@ impl FileId {
     }
 }
 
-/// The one reader of "the id this file names", for a note that loads and for one that does
-/// not: its properties as `Entry::parse` reads them, else line by line. The id may have hyphens
-/// or none, in any case. Words below the properties never count: no caller searches a file's
-/// text for an id's words.
 pub fn file_id(text: &str) -> FileId {
     let id = |raw: &str| Uuid::parse_str(raw.trim()).ok().filter(|id| !id.is_nil());
     if let Ok(front) = front(text) {
@@ -370,13 +353,9 @@ pub fn file_id(text: &str) -> FileId {
     FileId::Unreadable(named)
 }
 
-/// A note that failed a check: why, and what Splat could still read of it (#973).
 #[derive(Debug, Clone)]
 pub struct Failed {
     pub message: String,
-    /// The note as a valid one would read, when only a check after the reading failed and the
-    /// reading was whole ([`Entry::whole`]): its id, name, kind, key and every field, and each
-    /// thing it requires by id. None otherwise: then it may be any note and require anything.
     pub known: Option<Box<Entry>>,
 }
 
@@ -390,7 +369,6 @@ impl Failed {
 }
 
 impl Entry {
-    /// The whole number in a stat, when the note supplies one.
     pub fn stat(&self, key: &str) -> Option<i64> {
         self.fields.stat(key)
     }
@@ -399,40 +377,10 @@ impl Entry {
         Self::read(path, text).map_err(|failed| failed.message)
     }
 
-    /// A generated note is checked before it is written. A test window can
-    /// reuse that check when it reads the exact same file in its folder.
     pub fn parse_generated(path: &str, text: &str) -> Result<Self, String> {
-        #[cfg(not(feature = "test-support"))]
-        {
-            Self::parse(path, text)
-        }
-        #[cfg(feature = "test-support")]
-        {
-            Self::read_cached(path, &Arc::from(text), &Default::default())
-                .map_err(|failed| failed.message)
-        }
+        Self::parse(path, text)
     }
 
-    // Only the parse is shared. A folder resolves references against its own
-    // neighbours after this step, including for an entry found in the cache.
-    #[cfg(feature = "test-support")]
-    fn read_cached(
-        path: &str,
-        text: &Arc<str>,
-        fields: &fields::FieldPool,
-    ) -> Result<Self, Failed> {
-        static RECENT: crate::memo::Memo<Result<Entry, Failed>> = crate::memo::Memo::new(256);
-        RECENT.get_or(&[path.as_bytes(), text.as_bytes()], || {
-            let source = SharedText::from(Arc::clone(text));
-            let mut entry = Self::read_text(path, text, Some(&source))?;
-            if !list_formats::resolves_fields(&entry) {
-                entry.fields.pack(fields, false);
-            }
-            Ok(entry)
-        })
-    }
-
-    /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
     pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
         Self::read_text(path, text, None)
     }
@@ -463,12 +411,15 @@ impl Entry {
             &kind,
             fields.contains_key("splat_character") || body.contains("path=splat_payload"),
         );
-        if tables {
-            markdown::read(&stat_blocks::without_marked_stats(body, &kind), &mut fields)
-                .map_err(Failed::unknown)?;
+        let clean;
+        let source_body = if tables {
+            clean = stat_blocks::without_marked_stats(body, &kind);
+            &clean
         } else {
-            markdown::read(body, &mut fields).map_err(Failed::unknown)?;
-        }
+            body
+        };
+        let (inventory, inventory_containers) =
+            markdown::read(source_body, &mut fields).map_err(Failed::unknown)?;
         let mut flags = formats::read(&text, &mut fields);
         if kind == "spell" && flags.is_empty() {
             let source = body
@@ -484,7 +435,6 @@ impl Entry {
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
-        let (inventory, inventory_containers) = inventory(body).map_err(Failed::unknown)?;
         let entry = Self::from(EntryData {
             path: path.into(),
             id,
@@ -508,24 +458,21 @@ impl Entry {
             flags,
         });
         // Every field is read: a fault from here on leaves the note's facts known.
-        let checked = entry
-            .validate_shape()
-            .and_then(|()| entry.reading())
-            .and_then(|_| character::validate(&entry))
-            .and_then(|()| definitions::conversion(&entry));
-        match checked {
-            Ok(_) => Ok(entry),
+        match entry.validate() {
+            Ok(()) => Ok(entry),
             Err(message) => Err(Failed {
                 message,
                 known: entry.whole().then(|| Box::new(entry)),
             }),
         }
     }
-
-    /// Whether a note's reading kept everything: no field or item was dropped or skipped (any
-    /// flag), it is not the campaign's manifest (whose rule choices are read later), and each
-    /// thing it requires is named by id, which needs no other note to read. Only such a broken
-    /// note's facts are known (#973); when in doubt it may require anything.
+    fn validate(&self) -> Result<(), String> {
+        self.validate_shape()?;
+        self.reading()?;
+        character::validate(self)?;
+        definitions::conversion(self)?;
+        Ok(())
+    }
     fn whole(&self) -> bool {
         self.flags.is_empty()
             && self.kind != "campaign"
@@ -535,9 +482,7 @@ impl Entry {
                     .all(|reference| matches!(reference, Reference::Id(_))))
     }
     pub fn reference_metadata(&self) -> Option<&Mapping> {
-        self.fields
-            .get("splat_reference")
-            .and_then(Value::as_mapping)
+        self.fields.field("splat_reference").as_mapping()
     }
     pub fn category(&self) -> &str {
         self.reference_metadata()
@@ -561,17 +506,13 @@ impl Entry {
             }
         }
         if self.kind == "encounter"
-            && let Some(roster) = self
-                .fields
-                .get("splat_encounter")
-                .and_then(|encounter| encounter.get("roster"))
-                .and_then(Value::as_sequence)
+            && let Some(roster) = self.fields.field("splat_encounter")["roster"].as_sequence()
         {
             for slot in roster {
                 let Some(block) = slot.get("overrides") else {
                     continue;
                 };
-                let key = slot.get("key").and_then(Value::as_str).unwrap_or("A slot");
+                let key = slot["key"].as_str().unwrap_or("A slot");
                 let block = block
                     .as_mapping()
                     .ok_or_else(|| format!("{key}: overrides must be a mapping."))?;
@@ -584,7 +525,7 @@ impl Entry {
                 .ok_or("splat_reference must be a mapping")?;
             string(meta, "source")?;
             string(meta, "category")?;
-            if meta.get("executable").and_then(Value::as_bool) != Some(false) {
+            if meta.field("executable").as_bool() != Some(false) {
                 return Err("Reference notes must explicitly be non-executable".into());
             }
         }
@@ -652,190 +593,30 @@ impl Entry {
     }
 }
 
-fn inventory(body: &str) -> Result<(Vec<InventoryRow>, Vec<String>), String> {
-    // The parser only recognizes this literal marker. Avoid a second Markdown
-    // pass for notes without one; code examples containing it still go through
-    // the parser so they cannot become inventory data.
-    if !body.contains("<!-- splat:inventory") {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let mut result = Vec::new();
-    let mut keys = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    let mut pending: Option<Option<String>> = None;
-    let mut current: Option<Option<String>> = None;
-    let mut headers = Vec::<String>::new();
-    let mut cells = Vec::<String>::new();
-    let mut cell = String::new();
-    let mut in_head = false;
-    let mut in_cell = false;
-    for event in Parser::new_ext(body, Options::ENABLE_TABLES) {
-        match event {
-            Event::Html(ref s) | Event::InlineHtml(ref s)
-                if s.trim().starts_with("<!-- splat:inventory") =>
-            {
-                if pending.is_some() {
-                    return Err("Inventory marker without table".into());
-                }
-                let marker = s.trim();
-                let target = if marker == "<!-- splat:inventory -->" {
-                    None
-                } else {
-                    let key = marker
-                        .strip_prefix("<!-- splat:inventory container=")
-                        .and_then(|s| s.strip_suffix(" -->"))
-                        .ok_or("Invalid inventory marker")?;
-                    if !local_key(key) {
-                        return Err("Invalid container row key".into());
-                    }
-                    Some(key.to_owned())
-                };
-                if !targets.insert(target.clone()) {
-                    return Err("Duplicate inventory table target".into());
-                }
-                pending = Some(target);
-            }
-            Event::Start(Tag::Table(_)) => {
-                current = pending.take();
-                headers.clear();
-            }
-            Event::Start(Tag::TableHead) if current.is_some() => {
-                in_head = true;
-                cells.clear();
-            }
-            Event::Start(Tag::TableRow) if current.is_some() => {
-                cells.clear();
-            }
-            Event::Start(Tag::TableCell) if current.is_some() => {
-                in_cell = true;
-                cell.clear();
-            }
-            Event::Text(s) | Event::Code(s) if in_cell => cell.push_str(&s),
-            Event::End(TagEnd::TableCell) if current.is_some() => {
-                cells.push(cell.trim().to_owned());
-                in_cell = false;
-            }
-            Event::End(TagEnd::TableHead) if current.is_some() => {
-                headers = cells.clone();
-                in_head = false;
-                if headers.iter().collect::<BTreeSet<_>>().len() != headers.len() {
-                    return Err("Duplicate inventory column".into());
-                }
-                for name in ["Key", "Item", "Quantity", "Equipment"] {
-                    if !headers.iter().any(|h| h == name) {
-                        return Err(format!("Missing inventory column {name}"));
-                    }
-                }
-                if headers.iter().any(|h| {
-                    !["Key", "Item", "Quantity", "Equipment", "Attuned", "Link"]
-                        .contains(&h.as_str())
-                }) {
-                    return Err("Unknown inventory column".into());
-                }
-            }
-            Event::End(TagEnd::TableRow) if current.is_some() && !in_head => {
-                let get = |name: &str| {
-                    headers
-                        .iter()
-                        .position(|h| h == name)
-                        .and_then(|i| cells.get(i))
-                        .map(String::as_str)
-                        .unwrap_or("")
-                };
-                let key = get("Key");
-                if !local_key(key) || !keys.insert(key.to_owned()) {
-                    return Err(format!("Invalid or duplicate inventory key {key}"));
-                }
-                let quantity = get("Quantity")
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|q| *q > 0)
-                    .ok_or("Quantity must be a positive integer")?;
-                let equipment = get("Equipment");
-                if !["carried", "worn", "wielded", "stored"].contains(&equipment) {
-                    return Err("Invalid equipment state".into());
-                }
-                let attuned = match get("Attuned") {
-                    "" | "false" => false,
-                    "true" => true,
-                    _ => return Err("Attuned must be true or false".into()),
-                };
-                result.push(InventoryRow {
-                    key: key.into(),
-                    item: reference(get("Item"))?,
-                    quantity,
-                    equipment: equipment.into(),
-                    attuned,
-                    container: current.clone().flatten(),
-                });
-            }
-            Event::End(TagEnd::Table) => {
-                current = None;
-            }
-            Event::Start(_) if pending.is_some() => {
-                return Err("Inventory marker must immediately precede a table".into());
-            }
-            _ => (),
-        }
-    }
-    if pending.is_some() {
-        return Err("Inventory marker without table".into());
-    }
-    let containers: Vec<_> = targets.into_iter().flatten().collect();
-    for key in &containers {
-        if !keys.contains(key) {
-            return Err(format!("Missing container row {key}"));
-        }
-    }
-    for row in &result {
-        let mut seen = BTreeSet::new();
-        let mut parent = row.container.as_deref();
-        while let Some(key) = parent {
-            if key == row.key || !seen.insert(key) {
-                return Err("Inventory containment cycle".into());
-            }
-            parent = result
-                .iter()
-                .find(|r| r.key == key)
-                .ok_or_else(|| format!("Missing container row {key}"))?
-                .container
-                .as_deref();
-        }
-    }
-    Ok((result, containers))
-}
-
 fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
     match value {
         Value::Mapping(map) => {
             if !map.is_empty()
-                && map.keys().all(|k| {
-                    k.as_str()
-                        .is_some_and(|s| ["id", "key", "link"].contains(&s))
-                })
+                && map
+                    .keys()
+                    .all(|k| matches!(k.as_str(), Some("id" | "key" | "link")))
             {
-                let id = map.get("id");
-                let key = map.get("key");
-                if id.is_some() && key.is_some() {
-                    return Err("Reference has both id and key".into());
-                }
-                if let Some(id) = id {
-                    out.push(Reference::Id(
+                let target = match (map.get("id"), map.get("key")) {
+                    (Some(_), Some(_)) => return Err("Reference has both id and key".into()),
+                    (Some(id), None) => Reference::Id(
                         Uuid::parse_str(id.as_str().ok_or("Reference id must be string")?)
                             .map_err(|_| "Invalid reference UUID")?,
-                    ));
-                } else if let Some(key) = key {
-                    out.push(reference(
-                        key.as_str().ok_or("Reference key must be string")?,
-                    )?);
-                } else {
-                    return Err("Reference requires id or key".into());
-                }
-                if let Some(link) = map.get("link")
-                    && !link.is_string()
-                {
+                    ),
+                    (None, Some(key)) => {
+                        reference(key.as_str().ok_or("Reference key must be string")?)?
+                    }
+                    _ => return Err("Reference requires id or key".into()),
+                };
+                out.push(target);
+                if map.get("link").is_some_and(|v| !v.is_string()) {
                     return Err("Reference link must be string".into());
                 }
+                return Ok(());
             }
             for v in map.values() {
                 references(v, out)?
@@ -851,10 +632,6 @@ fn references(value: &Value, out: &mut Vec<Reference>) -> Result<(), String> {
     Ok(())
 }
 
-/// What a note requires (`required_references`): the list, or unknown and why. Unknown is not
-/// nothing: such a note may require anything, so it stops each answer that needs all of a
-/// campaign's requirements, and the answer names its file. It has no `ok()`: a caller says
-/// what unknown means for its answer.
 #[derive(Clone, Debug, PartialEq)]
 #[must_use]
 pub enum Requirements {
@@ -863,7 +640,6 @@ pub enum Requirements {
 }
 
 impl Requirements {
-    /// For a caller that stops on unknown with its reason, as an error.
     pub fn or_stop(self) -> Result<Vec<Reference>, String> {
         match self {
             Self::Known(references) => Ok(references),
@@ -872,9 +648,6 @@ impl Requirements {
     }
 }
 
-/// Required content references, excluding provenance and optional selections.
-/// Engine contract names are not content entry references. The one answer for a valid note,
-/// a broken note whose fields were read, and a note whose `splat_requires` was not read.
 pub fn required_references(entry: &Entry) -> Requirements {
     if let Some(flag) = entry
         .flags
@@ -883,7 +656,7 @@ pub fn required_references(entry: &Entry) -> Requirements {
     {
         return Requirements::Unknown(format!("{}: {}", entry.path, flag.message));
     }
-    match entry.fields.references() {
+    match field_references(&entry.fields) {
         Ok(mut result) => {
             result.extend(entry.inventory.iter().map(|row| row.item.clone()));
             Requirements::Known(result)
@@ -894,8 +667,8 @@ pub fn required_references(entry: &Entry) -> Requirements {
 
 fn field_references(fields: &Mapping) -> Result<Vec<Reference>, String> {
     if let Some(raw) = fields
-        .get("splat_requires")
-        .and_then(Value::as_sequence)
+        .field("splat_requires")
+        .as_sequence()
         .and_then(|values| values.iter().find_map(Value::as_str))
     {
         return Err(format!("Requirement {raw} needs a catalogue match"));
@@ -935,7 +708,6 @@ pub fn validate(entries: &[Entry]) -> Report {
     validate_all(&entries.iter().collect::<Vec<_>>())
 }
 
-/// [`validate`] for entries that are not held in one slice, such as the Library's notes.
 pub fn validate_all(entries: &[&Entry]) -> Report {
     let mut report = Report {
         entries: entries.len(),
@@ -953,7 +725,7 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             .is_some_and(|key| keys.insert(key.clone(), e).is_some());
         validate_identity(e, later_id, later_key, &mut report);
         if matches!(e.kind.as_str(), "package" | "campaign") {
-            match e.fields.get("splat_namespace").and_then(Value::as_str) {
+            match e.fields.field("splat_namespace").as_str() {
                 Some(ns) if namespaces.insert(ns) => {}
                 Some(ns) => report.error(e, format!("Duplicate namespace {ns}")),
                 None => report.error(e, "splat_namespace must be a string".into()),
@@ -965,11 +737,10 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
         Reference::Key(k) => keys.get(k).copied(),
     };
     validate_contents(entries, resolve, &mut report);
-    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics; executable_entries is zero. Use verify-content --executable for the bounded execution profiles.".into());
+    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics; executable_entries is zero.".into());
     report
 }
 
-/// A duplicate is reported on each file after the first, in catalogue order.
 pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report: &mut Report) {
     if later_id {
         report.error(entry, format!("Duplicate UUID {}", entry.id));
@@ -979,49 +750,6 @@ pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report:
     }
 }
 
-/// Validation of a note's own fields. The catalogue that resolves the
-/// references can change even when the fields are still the same.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct FieldChecks {
-    errors: Vec<String>,
-    targets: Vec<Reference>,
-}
-
-fn check_fields(fields: &Mapping) -> FieldChecks {
-    let mut checks = FieldChecks::default();
-    let mut required_fields: Vec<_> = fields
-        .iter()
-        .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
-        .collect();
-    // Provenance is optional: deleting the original must not invalidate a copy.
-    // These removals keep Mapping::remove's order: the last field takes the gap.
-    for name in ["splat_optional", "splat_reading", "splat_origin"] {
-        if let Some(at) = required_fields
-            .iter()
-            .position(|(key, _)| key.as_str() == Some(name))
-        {
-            required_fields.swap_remove(at);
-        }
-    }
-    for key in ["splat_origin", "splat_optional"] {
-        if let Some(value) = fields.get(key)
-            && let Err(msg) = references(value, &mut Vec::new())
-        {
-            checks.errors.push(msg);
-        }
-    }
-    // The fields are named splat_*, so the top level is never a reference itself.
-    if let Err(msg) = required_fields
-        .into_iter()
-        .try_for_each(|(_, value)| references(value, &mut checks.targets))
-    {
-        checks.errors.push(msg)
-    }
-    checks
-}
-
-/// Check one file against the same catalogue as a full validation. The caller keeps the
-/// identity, key and namespace checks, which belong to the catalogue rather than its bodies.
 pub fn validate_contents<'a>(
     entries: &[&Entry],
     resolve: impl Fn(&Reference) -> Option<&'a Entry>,
@@ -1030,18 +758,27 @@ pub fn validate_contents<'a>(
     let has_containment = |entry: &Entry| {
         entry
             .fields
-            .get("splat_item")
-            .and_then(Value::as_mapping)
-            .is_some_and(|item| item.contains_key("containment"))
+            .field("splat_item")
+            .get("containment")
+            .is_some()
     };
     for &e in entries {
         let mut error = |message| report.error(e, message);
-        let checks = e.fields.validation();
-        for message in &checks.errors {
-            error(message.clone());
+        let mut targets = vec![];
+        for (key, value) in e.fields.iter() {
+            let Some(name) = key.as_str().and_then(|s| s.strip_prefix("splat_")) else {
+                continue;
+            };
+            let result = match name {
+                "reading" => continue,
+                "origin" | "optional" => references(value, &mut vec![]),
+                _ => references(value, &mut targets),
+            };
+            if let Err(msg) = result {
+                error(msg);
+            }
         }
-        for r in checks
-            .targets
+        for r in targets
             .iter()
             .chain(e.inventory.iter().map(|row| &row.item))
         {
@@ -1068,20 +805,20 @@ pub fn validate_contents<'a>(
                 ));
             }
         }
-        if let Some(character) = e.fields.get("splat_character") {
-            match serde_yaml_ng::from_value::<character::Sheet>(character.clone()) {
-                Ok(sheet) => {
-                    for spell in sheet.spells.values() {
-                        if resolve(&Reference::Id(spell.entry.id))
-                            .is_some_and(|e| e.kind != "spell")
-                        {
-                            error(format!("{} must reference a spell entry", spell.name));
-                        }
-                    }
+        let sheet = e.fields.field("splat_character");
+        if let Some(spells) = sheet["spells"].as_mapping() {
+            for spell in spells.values() {
+                if let Some(id) = spell["entry"]["id"]
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    && resolve(&Reference::Id(id)).is_some_and(|e| e.kind != "spell")
+                {
+                    let name = spell["name"].as_str().unwrap_or("Spell");
+                    error(format!("{name} must reference a spell entry"));
                 }
-                Err(message) => error(message.to_string()),
             }
         }
+        let containers: std::collections::HashSet<_> = e.inventory_containers.iter().collect();
         for row in &e.inventory {
             if let Some(item) = resolve(&row.item) {
                 if !["item", "container"].contains(&item.kind.as_str()) {
@@ -1093,7 +830,7 @@ pub fn validate_contents<'a>(
                 if item.kind == "container" && row.quantity != 1 {
                     error("Container setup placements require quantity one".into())
                 }
-                if e.inventory_containers.contains(&row.key) {
+                if containers.contains(&row.key) {
                     if row.quantity != 1 {
                         error("Populated containers require quantity one".into())
                     }
@@ -1113,11 +850,9 @@ pub fn validate_contents<'a>(
             error("splat_inventory_details must be a mapping".into());
             continue;
         };
+        let by_key: HashMap<_, _> = e.inventory.iter().map(|r| (r.key.as_str(), r)).collect();
         for (key, detail) in details {
-            let Some(row) = key
-                .as_str()
-                .and_then(|key| e.inventory.iter().find(|r| r.key == key))
-            else {
+            let Some(row) = key.as_str().and_then(|key| by_key.get(key)) else {
                 error(format!("Inventory details name unknown row {key:?}"));
                 continue;
             };
@@ -1151,17 +886,14 @@ pub fn validate_contents<'a>(
                 };
                 item = definition;
             }
-            let pools = item
-                .fields
-                .get("splat_resources")
-                .and_then(Value::as_mapping);
+            let pools = item.fields.field("splat_resources").as_mapping();
             for (pool, amount) in resources {
                 let definition = pools.and_then(|m| m.get(pool)).and_then(Value::as_mapping);
                 let Some(definition) = definition else {
                     error(format!("Unknown item pool {}.{pool:?}", row.key));
                     continue;
                 };
-                let max = definition.get("max").and_then(Value::as_u64);
+                let max = definition.field("max").as_u64();
                 if amount
                     .as_u64()
                     .is_none_or(|amount| max.is_some_and(|max| amount > max))
@@ -1175,30 +907,24 @@ pub fn validate_contents<'a>(
     fn setup_cycle<'a>(
         entry: &Entry,
         resolve: &impl Fn(&Reference) -> Option<&'a Entry>,
-        active: &mut BTreeSet<Uuid>,
-        done: &mut BTreeSet<Uuid>,
+        cycles: &mut HashMap<Uuid, bool>,
     ) -> bool {
-        if done.contains(&entry.id) {
-            return false;
+        if let Some(cyclic) = cycles.get(&entry.id) {
+            return *cyclic;
         }
-        if !active.insert(entry.id) {
-            return true;
-        }
-        for row in &entry.inventory {
-            if let Some(target) = resolve(&row.item)
-                && target.kind == "container"
-                && setup_cycle(target, resolve, active, done)
-            {
-                return true;
-            }
-        }
-        active.remove(&entry.id);
-        done.insert(entry.id);
-        false
+        // Reaching an active setup a second time closes a cycle.
+        cycles.insert(entry.id, true);
+        let cyclic = entry.inventory.iter().any(|row| {
+            resolve(&row.item).is_some_and(|target| {
+                target.kind == "container" && setup_cycle(target, resolve, cycles)
+            })
+        });
+        cycles.insert(entry.id, cyclic);
+        cyclic
     }
-    let mut done = BTreeSet::new();
+    let mut cycles = HashMap::new();
     for entry in entries.iter().filter(|e| e.kind == "container") {
-        if setup_cycle(entry, &resolve, &mut BTreeSet::new(), &mut done) {
+        if setup_cycle(entry, &resolve, &mut cycles) {
             report.error(entry, "Container setup reference cycle".into());
         }
         let mut underlying = Vec::new();
@@ -1219,232 +945,129 @@ pub fn validate_contents<'a>(
             );
         }
     }
-    const KNOWN_FIELDS: &[&str] = &[
-        "splat_reading",
-        "splat_actions",
-        "splat_character",
-        "splat_import",
-        "splat_conversion",
-        "splat_contracts",
-        "splat_attack_options",
-        "splat_attack_bindings",
-        "splat_stat_policy",
-        "splat_budgets",
-        "splat_creature",
-        "splat_effect",
-        "splat_external",
-        "splat_effects",
-        "splat_encounter",
-        "splat_encounter_group",
-        "splat_world",
-        "splat_forms",
-        "splat_health",
-        "splat_hit_dice",
-        "splat_dndbeyond_ids",
-        "splat_id",
-        "splat_import_form",
-        "splat_import_moves",
-        "splat_import_routes",
-        "splat_initial",
-        "splat_inventory_details",
-        "splat_item",
-        "splat_key",
-        "splat_in_play",
-        "splat_kind",
-        "splat_languages",
-        "splat_limits",
-        "splat_members",
-        "splat_name",
-        "splat_namespace",
-        "splat_optional",
-        "splat_origin",
-        "splat_packages",
-        "splat_parameters",
-        "splat_party",
-        "splat_placement",
-        "splat_dndbeyond_campaign_id",
-        "splat_dndbeyond_campaign_name",
-        "splat_proficiencies",
-        "splat_relationships",
-        "splat_requires",
-        "splat_requires_mechanics",
-        "splat_resources",
-        "splat_rule",
-        "splat_rule_choices",
-        "splat_rule_group",
-        "splat_run_settings",
-        "splat_schema",
-        "splat_seed",
-        "splat_senses",
-        "splat_sequence",
-        "splat_sources",
-        "splat_spell",
-        "splat_stats",
-        "splat_strategy",
-        "splat_traits",
-        "splat_reference",
-    ];
+    static EXTRA: std::sync::LazyLock<BTreeSet<&str>> = std::sync::LazyLock::new(|| {
+        "actions attack_bindings attack_options budgets character contracts conversion
+         dndbeyond_campaign_id dndbeyond_campaign_name dndbeyond_ids effects external forms
+         health hit_dice import import_form import_moves import_routes in_play initial
+         inventory_details languages limits members optional packages parameters party
+         placement proficiencies reading relationships requires requires_mechanics resources
+         rule_choices run_settings senses stat_policy stats traits"
+            .split_ascii_whitespace()
+            .collect()
+    });
     for entry in entries {
         for key in entry.fields.keys().filter_map(Value::as_str) {
-            if key.starts_with("splat_") && !KNOWN_FIELDS.contains(&key) {
+            if let Some(field) = key.strip_prefix("splat_")
+                && !IDENTITY_FIELDS.contains(&key)
+                && !EXTRA.contains(field)
+                && required_field(field) != Some(key)
+                && field != "namespace"
+            {
                 report.warnings.push(Diagnostic{path:entry.path.clone(),message:format!("Unknown field {key} preserved; structured editing and execution are unavailable")});
             }
         }
     }
 }
 
-/// Replace only named top-level fields; keep other fields, comments and body with LF endings.
-pub fn patch_fields(
-    text: &str,
-    changes: &[(&str, Option<serde_yaml_ng::Value>)],
-) -> Result<String, String> {
+fn inline_value(line: &str, value: &Value) -> Option<String> {
+    let (name, raw) = line.split_once(':')?;
+    if raw.trim_start().starts_with(['|', '>']) {
+        return None;
+    }
+    let encoded = serde_yaml_ng::to_string(value).ok()?;
+    let encoded = encoded.trim_end();
+    if encoded.contains('\n') {
+        return None;
+    }
+    let comment = formats::comments(raw).first().map_or(0, |c| c.len());
+    let old = &raw[..raw.len() - comment];
+    let start = old.len() - old.trim_start().len();
+    let end = old.trim_end().len().max(start);
+    let pad = if raw.is_empty() { " " } else { &raw[..start] };
+    Some(format!("{name}:{pad}{encoded}{}", &raw[end..]))
+}
+
+pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
+    use std::borrow::Cow;
     let text = crate::normalise_line_endings(text);
     let raw = text.trim_start_matches('\u{feff}');
     let prefix = &text[..text.len() - raw.len()];
     let raw = raw.strip_prefix("---\n").ok_or("Missing frontmatter")?;
-    let index = raw.find("\n---").ok_or("Missing frontmatter end")?;
-    let front = &raw[..index];
-    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(front).map_err(|e| e.to_string())?;
-    let map = value.as_mapping().ok_or("Frontmatter must be a mapping")?;
-    let lines: Vec<_> = front.split('\n').collect();
-    let mut remove = std::collections::BTreeSet::new();
-    let mut replacements = BTreeMap::new();
-    let mut appended = Vec::new();
-    let mut expected = map.clone();
-    for (key, value) in changes {
-        if let Some(value) = value {
-            expected.insert((*key).into(), value.clone());
-        } else {
-            expected.remove(*key);
-        }
-        let encoded = if let Some(value) = value {
-            let mut field = Mapping::new();
-            field.insert((*key).into(), value.clone());
-            serde_yaml_ng::to_string(&field)
-                .map_err(|e| e.to_string())?
-                .trim_end()
-                .to_owned()
-        } else {
-            String::new()
-        };
-        if map.contains_key(*key) {
-            let matches: Vec<_> = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| {
-                    if line.starts_with([' ', '\t', '#', '-']) {
-                        return false;
-                    }
-                    line.split_once(':').is_some_and(|(raw, _)| {
-                        serde_yaml_ng::from_str::<Value>(raw)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                            .as_deref()
-                            == Some(key)
-                    })
-                })
-                .map(|(i, _)| i)
-                .collect();
-            if matches.len() != 1 {
-                return Err(format!(
-                    "Cannot safely edit {key}. Use a plain, unquoted top-level field in Markdown first."
-                ));
-            }
-            let start = matches[0];
-            if let Some(value) = value
-                && !value.is_mapping()
-                && !value.is_sequence()
-                && map
-                    .get(*key)
-                    .is_some_and(|v| !v.is_mapping() && !v.is_sequence())
-            {
-                let line = lines[start];
-                let colon = line.find(':').unwrap() + 1;
-                let raw = &line[colon..];
-                if !raw.trim_start().starts_with(['|', '>']) {
-                    let mut quote = None;
-                    let mut escaped = false;
-                    let mut comment = raw.len();
-                    for (at, ch) in raw.char_indices() {
-                        if ch == '#'
-                            && quote.is_none()
-                            && (at == 0 || raw.as_bytes()[at - 1].is_ascii_whitespace())
-                        {
-                            comment = at;
-                            break;
-                        }
-                        if !escaped && matches!(ch, '\'' | '"') {
-                            if quote == Some(ch) {
-                                quote = None;
-                            } else if quote.is_none() {
-                                quote = Some(ch);
-                            }
-                        }
-                        escaped = ch == '\\' && !escaped;
-                    }
-                    let old = &raw[..comment];
-                    let begin = colon + old.len() - old.trim_start().len();
-                    let end = colon + old.trim_end().len();
-                    let scalar = serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?;
-                    if !scalar.trim_end().contains('\n') {
-                        let mut updated = line.to_string();
-                        let encoded = format!(
-                            "{}{}",
-                            if raw.is_empty() { " " } else { "" },
-                            scalar.trim_end()
-                        );
-                        updated.replace_range(begin..end.max(begin), &encoded);
-                        replacements.insert(start, updated);
-                        continue;
-                    }
-                }
-            }
-            let mut stop = start + 1;
-            while stop < lines.len() {
-                let line = lines[stop];
-                if !line.is_empty() && !line.starts_with([' ', '\t', '-', '#']) {
-                    break;
-                }
-                // Keep comments and blank lines; removing a changed field's data is intentional.
-                if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
-                    remove.insert(stop);
-                }
-                stop += 1;
-            }
-            remove.insert(start);
-            if value.is_some() {
-                replacements.insert(start, encoded);
-            }
-        } else if value.is_some() {
-            appended.push(encoded);
+    let (front, _) = raw.split_once("\n---").ok_or("Missing frontmatter end")?;
+    let original: Value = serde_yaml_ng::from_str(front).map_err(|e| e.to_string())?;
+    let source = original
+        .as_mapping()
+        .ok_or("Frontmatter must be a mapping")?;
+    let mut expected = source.clone();
+    let mut lines: Vec<_> = front
+        .split('\n')
+        .map(|line| Some(Cow::Borrowed(line)))
+        .collect();
+    let mut positions = HashMap::new();
+    let mut append = Vec::new();
+    for (i, line) in front.split('\n').enumerate() {
+        if !line.starts_with([' ', '\t', '#', '-'])
+            && let Some((raw, _)) = line.split_once(':')
+            && let Ok(Value::String(key)) = serde_yaml_ng::from_str(raw)
+        {
+            positions
+                .entry(key)
+                .and_modify(|at| *at = None)
+                .or_insert(Some((i, line)));
         }
     }
-    // The first fields replace an empty YAML mapping. Appending to it would
-    // leave two mappings in the same property block.
-    if front == "{}" && !appended.is_empty() {
-        remove.insert(0);
+    let simple = |v: &Value| !v.is_mapping() && !v.is_sequence();
+    for &(key, ref value) in changes {
+        let encoded = if let Some(v) = value {
+            expected.insert(key.into(), v.clone());
+            let yaml =
+                serde_yaml_ng::to_string(&map([(key, v.clone())])).map_err(|e| e.to_string())?;
+            Some(Cow::Owned(yaml.trim_end().to_owned()))
+        } else {
+            expected.remove(key);
+            None
+        };
+        let Some(before) = source.get(key) else {
+            append.extend(encoded);
+            continue;
+        };
+        let Some(&Some((i, line))) = positions.get(key) else {
+            return Err(format!(
+                "Cannot safely edit {key}. Use a plain, unquoted top-level field in Markdown first."
+            ));
+        };
+        if let Some(v) = value
+            && simple(v)
+            && simple(before)
+            && let Some(patched) = inline_value(line, v)
+        {
+            lines[i] = Some(Cow::Owned(patched));
+            continue;
+        }
+        lines[i] = encoded;
+        for slot in &mut lines[i + 1..] {
+            let Some(line) = slot else { continue };
+            if !line.is_empty() && !line.starts_with([' ', '\t', '-', '#']) {
+                break;
+            }
+            if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+                *slot = None;
+            }
+        }
+    }
+    if front == "{}" && !append.is_empty() {
+        lines.clear();
     }
     let mut output = format!("{prefix}---\n");
-    for (i, line) in lines.iter().enumerate() {
-        if let Some(replacement) = replacements.get(&i) {
-            output.push_str(replacement);
-            output.push('\n');
-        } else if !remove.contains(&i) {
-            output.push_str(line);
-            output.push('\n');
-        }
-    }
-    for encoded in appended {
-        output.push_str(&encoded);
+    for line in lines.into_iter().flatten().chain(append) {
+        output.push_str(&line);
         output.push('\n');
     }
-    output.push_str(&raw[index + 1..]);
-    let result = output
-        .trim_start_matches('\u{feff}')
-        .strip_prefix("---\n")
-        .ok_or("Missing frontmatter")?;
-    let end = result.find("\n---").ok_or("Missing frontmatter end")?;
-    let checked: Mapping = serde_yaml_ng::from_str(&result[..end]).map_err(|e| e.to_string())?;
+    output.push_str(&raw[front.len() + 1..]);
+    let (next, _) = output[prefix.len() + 4..]
+        .split_once("\n---")
+        .ok_or("Missing frontmatter end")?;
+    let checked: Mapping = serde_yaml_ng::from_str(next).map_err(|e| e.to_string())?;
     if checked != expected {
         return Err("Edit changed another property. The file was kept.".into());
     }
@@ -1455,114 +1078,79 @@ pub fn read_directory(root: &Path) -> Result<(Vec<Entry>, Vec<Diagnostic>), Stri
     read_folder(root).map(|folder| (folder.entries.clone(), folder.errors.clone()))
 }
 
-/// `text` up to the first line that starts with `start`, without that line's newline.
-/// The same as `text.split("\n{start}").next()`, but fast in unoptimized builds.
-fn before_line<'a>(text: &'a str, start: &str) -> &'a str {
-    let mut at = 0;
-    while let Some(newline) = text[at..].find('\n') {
-        let line = at + newline + 1;
-        if text[line..].starts_with(start) {
-            return &text[..line - 1];
-        }
-        at = line;
-    }
-    text
-}
-
-/// Whether a line of `text` starts with `start`, as `text.lines().any(..)` would say.
-fn has_line(text: &str, start: &str) -> bool {
-    text.starts_with(start) || before_line(text, start).len() != text.len()
-}
-
-/// One reading of a folder: its notes, and the text of every Markdown file in it.
-/// The same folder read again with the same texts gives the same shared `Folder`.
 #[derive(Debug)]
 pub struct Folder {
-    /// Each Markdown file read, by path in the folder, with its text and whether it has
-    /// Splat fields. A file that is not a note can still explain a problem with one.
     texts: Vec<(String, Text, bool)>,
-    /// Problems found while walking, before any note was parsed.
-    walked: Vec<Diagnostic>,
-    by_path: std::collections::HashMap<String, usize>,
+    walked: usize,
+    by_path: HashMap<String, usize>,
     pub entries: Vec<Entry>,
     pub errors: Vec<Diagnostic>,
-    /// What was read of each note in `errors` that failed a check after its fields were read
-    /// (`Failed::known`), by path. A note in `errors` that is not here is of unknown content.
     broken: std::collections::BTreeMap<String, Entry>,
-    /// Which reading this is: a new one each time the folder is parsed, the same while a
-    /// reading is reused because no text changed. A cache built from readings compares these,
-    /// never addresses, which a freed reading can hand to the next one.
     generation: u64,
-    /// What each file in `texts` uses (`uses::of_file`), in the same order. A file whose text
-    /// is the same as in the folder's last reading keeps that reading's list unread.
     uses: Vec<Arc<[uses::UseTarget]>>,
-    /// The files in `texts` that use each target: the index `users` reads.
-    users: std::collections::HashMap<uses::UseTarget, Vec<usize>>,
-    /// How many files this reading read for their uses: the files that changed since the last.
+    users: HashMap<uses::UseTarget, Vec<usize>>,
     uses_read: usize,
-    /// Each entry's place in `entries`, by path (`note`).
-    entry_at: std::collections::HashMap<String, usize>,
+    entry_at: HashMap<String, usize>,
 }
 
-/// A file's text, or for an ordinary note only enough to see that it changed.
-/// A vault can hold thousands of ordinary notes that Splat never shows.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 enum Text {
     Kept(Arc<str>),
-    Digest(u64, usize),
+    /// A note without Splat fields: the digest and the length of its text, and its properties.
+    Plain(u64, usize, Option<Arc<str>>),
 }
 
 impl Text {
-    fn digest(text: &str) -> Self {
+    fn plain(text: &str) -> Self {
         use std::hash::Hasher;
         let mut hasher = std::hash::DefaultHasher::new();
         hasher.write(text.as_bytes());
-        Self::Digest(hasher.finish(), text.len())
+        let read = crate::normalise_line_endings(text.trim_start_matches('\u{feff}'));
+        let front = crate::split_note(&read).map(|(front, _)| Arc::from(front));
+        Self::Plain(hasher.finish(), text.len(), front)
     }
     fn as_str(&self) -> Option<&str> {
         match self {
             Self::Kept(text) => Some(text),
-            Self::Digest(..) => None,
+            Self::Plain(..) => None,
         }
     }
 }
 
 impl Folder {
-    /// Which reading this is. See `generation` on the struct.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Markdown files without a usable entry. A file link can still name one of them.
-    pub fn other_paths(&self) -> impl Iterator<Item = &str> {
-        self.by_path
-            .keys()
-            .filter(|path| !self.entry_at.contains_key(*path))
-            .map(String::as_str)
+    /// The path and the properties of each note without Splat fields.
+    pub fn plain_notes(&self) -> impl Iterator<Item = (&str, Option<Arc<str>>)> {
+        let plain = self.texts.iter().filter(|(.., splat)| !splat);
+        plain.map(|(path, text, _)| {
+            let front = match text {
+                Text::Plain(.., front) => front.clone(),
+                Text::Kept(text) => match Text::plain(text) {
+                    Text::Plain(.., front) => front,
+                    Text::Kept(_) => None,
+                },
+            };
+            (path.as_str(), front)
+        })
     }
 
-    /// The notes in `errors` whose facts are known: each is what a valid note with its fields
-    /// would be. A caller asks them what it asks a valid note, and blocks what they name.
     pub fn broken(&self) -> impl Iterator<Item = &Entry> {
         self.broken.values()
     }
 
-    /// The broken note at this path, when its facts are known.
     pub fn known(&self, path: &str) -> Option<&Entry> {
         self.broken.get(path)
     }
 
-    /// The problems of files of which nothing is known: such a file may be any note and may
-    /// require anything, so it stops every answer that needs all notes.
     pub fn unknown(&self) -> impl Iterator<Item = &Diagnostic> {
         self.errors
             .iter()
             .filter(|error| !self.broken.contains_key(&error.path))
     }
 
-    /// The first file that may require any entry: one of which nothing is known (`unknown`),
-    /// or a note whose requirements cannot be read (`uses::UseTarget::Anything`). While one
-    /// stands, nothing may drop a choice that a note of the campaign could need.
     pub fn may_require_anything(&self) -> Option<&str> {
         self.unknown()
             .map(|error| error.path.as_str())
@@ -1570,7 +1158,6 @@ impl Folder {
             .next()
     }
 
-    /// The paths of the files that use `target` (`uses::of_file`): a note or a plain file.
     pub fn users(&self, target: &uses::UseTarget) -> impl Iterator<Item = &str> {
         self.users
             .get(target)
@@ -1579,7 +1166,6 @@ impl Folder {
             .map(|&at| self.texts[at].0.as_str())
     }
 
-    /// The note at this path: a valid entry, or a broken note whose facts are known.
     pub fn note(&self, path: &str) -> Option<&Entry> {
         self.entry_at
             .get(path)
@@ -1587,27 +1173,22 @@ impl Folder {
             .or_else(|| self.broken.get(path))
     }
 
-    /// How many files this reading read for their uses (tests): one after one file changed.
     pub fn uses_read(&self) -> usize {
         self.uses_read
     }
 
-    /// The text of a note, or of a file with a problem, as this reading saw it.
     pub fn text(&self, path: &str) -> Option<&str> {
         self.texts[*self.by_path.get(path)?].1.as_str()
     }
 
-    /// Share the original bytes with a reader that keeps this note after the folder load.
     pub fn shared_text(&self, path: &str) -> Option<Arc<str>> {
         match &self.texts[*self.by_path.get(path)?].1 {
             Text::Kept(text) => Some(Arc::clone(text)),
-            Text::Digest(..) => None,
+            Text::Plain(..) => None,
         }
     }
 }
 
-/// A file can vanish between listing and reading, because a save replaces it through a
-/// temporary file. That file is simply no longer there, and the load goes on.
 fn unless_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, String> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -1623,8 +1204,6 @@ pub struct WalkFault<'a> {
 
 type WalkItem<'a> = Result<PathBuf, WalkFault<'a>>;
 
-/// Visit visible files in sorted depth-first order, skipping symbolic links below the root.
-/// Returns an error when the root cannot be listed. Sends other errors to `visit`.
 pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Result<()> {
     let mut paths = Vec::new();
     for entry in std::fs::read_dir(root)? {
@@ -1664,18 +1243,17 @@ pub fn walk_files(root: &Path, visit: &mut impl FnMut(WalkItem<'_>)) -> io::Resu
     Ok(())
 }
 
-/// What marks a Markdown file as a Splat note, or the problem with a missing marker.
 fn splat_fields(text: &str) -> Result<bool, &'static str> {
     let text = crate::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     if let Some(frontmatter) = text.strip_prefix("---\n") {
-        let frontmatter = before_line(frontmatter, "---");
-        if has_line(frontmatter, "splat_") {
+        let frontmatter = frontmatter
+            .split_once("\n---")
+            .map_or(frontmatter, |(front, _)| front);
+        let has = |key: &str| frontmatter.lines().any(|line| line.starts_with(key));
+        if has("splat_") {
             return Ok(true);
         }
-        if ["schema:", "id:", "kind:"]
-            .iter()
-            .all(|key| has_line(frontmatter, key))
-        {
+        if ["schema:", "id:", "kind:"].iter().all(|key| has(key)) {
             return Err(
                 "Line 2: These fields look like Splat content. Restore their splat_ prefixes.",
             );
@@ -1686,17 +1264,11 @@ fn splat_fields(text: &str) -> Result<bool, &'static str> {
     Ok(false)
 }
 
-/// Whether a file is a note: its extension is `md`, in any case (`Harbor.MD`). The one rule for
-/// every scan of a campaign or a package and for the stamp walk that follows their changes
-/// (`world::stamps`), so a file a scan reads is a file the walk stamps.
 pub fn is_note_file(path: &std::path::Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-/// How a folder's reading takes a Markdown file: as a Splat note (its properties have a
-/// `splat_` line), or not, with the problems it names in the file. The one rule for a whole
-/// folder ([`read_folder`]) and for one changed file.
 pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
     match splat_fields(text) {
         Ok(note) => (note, Vec::new()),
@@ -1710,21 +1282,38 @@ pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
     }
 }
 
-/// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     #[cfg(any(test, feature = "test-support"))]
     work::walk_folder();
-    // Pages name some folders by their canonical path. Both names share one reading.
-    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    // Pages often read the same folder at the same time. The later ones wait and reuse it.
-    let reading = read_cache::reading(&key);
-    let _reading = reading
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use std::sync::Mutex;
+    type Slot = Arc<Mutex<Option<Arc<Folder>>>>;
+    static CACHE: Mutex<Vec<(PathBuf, Slot)>> = Mutex::new(Vec::new());
+
+    // One lock per folder lets simultaneous readers share the parse.
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let slot = {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = cache
+            .iter()
+            .position(|(path, _)| *path == key)
+            .map(|i| cache.remove(i).1)
+            .unwrap_or_default();
+        if cache.len() >= 64
+            && let Some(i) = cache
+                .iter()
+                .position(|(_, slot)| Arc::strong_count(slot) == 1)
+        {
+            cache.remove(i);
+        }
+        cache.push((key, slot.clone()));
+        slot
+    };
+    let mut cache = slot.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = cache.as_deref();
     let mut texts = Vec::new();
     let mut walked = Vec::new();
-    let previous = read_cache::last(&key);
-    let mut links = Vec::new();
+    let mut reused = Vec::new();
+    let mut plain_links = HashMap::new();
     let relative = |path: &Path| {
         path.strip_prefix(root)
             .unwrap_or(path)
@@ -1753,241 +1342,121 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
                 });
             }
         };
-        let fields = splat_fields(&text);
-        if let Err(message) = fields {
-            report(WalkFault {
-                path: &path,
-                message: message.into(),
-            });
-        }
         let name = relative(&path);
-        // A repair needs a faulty file's full text too. An unchanged
-        // entry's body can still borrow the previous bytes. Keep one copy.
-        let old = previous
-            .as_ref()
-            .and_then(|p| p.by_path.get(&name).map(|&at| &p.texts[at].1));
-        let (kept, same) = if fields == Ok(false) {
-            let digest = Text::digest(&text);
-            let same = Some(&digest) == old;
-            (digest, same)
-        } else if let Some(Text::Kept(source)) = old
-            && source.as_ref() == text
-        {
-            (Text::Kept(Arc::clone(source)), true)
+        let (note, errors) = file_reading(&name, &text);
+        let plain = !note && errors.is_empty();
+        walked.extend(errors);
+        let old = previous.and_then(|p| p.by_path.get(&name).map(|&i| (&p.texts[i].1, &p.uses[i])));
+        let stored = if plain {
+            Text::plain(&text)
         } else {
-            (Text::Kept(Arc::from(text.as_str())), false)
+            Text::Kept(Arc::from(text.as_str()))
         };
-        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
-        links.push((!same).then(|| uses::of_file(&text, folder, None)));
-        texts.push((name, kept, fields == Ok(true)));
+        if let Some((before, uses)) = old.filter(|(before, _)| **before == stored) {
+            texts.push((name, before.clone(), note));
+            reused.push(Some(uses.clone()));
+        } else {
+            if plain {
+                let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+                plain_links.insert(texts.len(), uses::of_file(&text, folder, None));
+            }
+            texts.push((name, stored, note));
+            reused.push(None);
+        }
     })
     .map_err(crate::file_fault::on_read(root))?;
-    if let Some(found) = read_cache::find(&key, &texts, &walked) {
-        return Ok(found);
+    if let Some(old) = previous
+        && reused.iter().all(Option::is_some)
+        && old.texts.len() == texts.len()
+        && old.errors[..old.walked] == walked
+    {
+        return Ok(cache.as_ref().unwrap().clone());
     }
-    // The walk compared the full text. Reuse only valid notes whose
-    // fields cannot change with their neighbours. A broken note needs
-    // its diagnostic again, even when we know some of its fields.
-    let reusable = |path: &str| {
-        let folder = previous.as_ref()?;
-        let entry = &folder.entries[*folder.entry_at.get(path)?];
-        (!list_formats::resolves_fields(entry)).then_some(entry)
-    };
-    let files: Vec<_> = texts
-        .iter()
-        .zip(&links)
-        .filter_map(|((path, text, note), links)| match (text, note) {
-            (Text::Kept(text), true) => {
-                let kept = if links.is_none() {
-                    reusable(path)
-                } else {
-                    None
-                };
-                Some((path, text, kept))
-            }
-            _ => None,
-        })
-        .collect();
-    let fields = fields::FieldPool::default();
-    // Small folders are often already being read on a worker. Avoid a round
-    // trip through the shared pool for a handful of notes. Keep traversal order.
-    let parse = |(path, text, kept): &(&String, &Arc<str>, Option<&Entry>)| {
-        #[cfg(feature = "test-support")]
-        work::entry_work(work::EntryWork::Compare);
-        if let Some(entry) = *kept {
-            return Ok(entry.clone());
-        }
-        #[cfg(not(feature = "test-support"))]
+    let parse = |(i, (path, text, note)): (usize, &(String, Text, bool))| {
+        let (true, Text::Kept(source)) = (*note, text) else {
+            return None;
+        };
+        if reused[i].is_some()
+            && let Some(old) = previous
+            && let Some(&index) = old.entry_at.get(path)
+            && !list_formats::resolves_fields(&old.entries[index])
         {
-            let source = SharedText::from(Arc::clone(text));
-            Entry::read_text(path, text, Some(&source))
+            return Some(Ok(old.entries[index].clone()));
         }
-        #[cfg(feature = "test-support")]
-        {
-            Entry::read_cached(path, text, &fields)
-        }
+        let shared = SharedText::from(source.clone());
+        Some(Entry::read_text(path, source, Some(&shared)))
     };
-    let parsed: Vec<_> = if files.iter().filter(|f| f.2.is_none()).nth(31).is_none() {
-        files.iter().map(parse).collect()
+    let parsed: Vec<_> = if texts.len() < 32 {
+        texts.iter().enumerate().map(parse).collect()
     } else {
-        files.par_iter().map(parse).collect()
+        texts.par_iter().enumerate().map(parse).collect()
     };
     let mut entries = Vec::new();
-    let mut errors = walked.clone();
-    let mut known = Vec::new();
-    for (result, (path, _, _)) in parsed.into_iter().zip(&files) {
+    let mut broken = BTreeMap::new();
+    let mut entry_at = HashMap::new();
+    let mut by_path = HashMap::new();
+    let mut errors = walked;
+    let walked = errors.len();
+    for (i, result) in parsed.into_iter().enumerate() {
+        let path = &texts[i].0;
+        by_path.insert(path.clone(), i);
         match result {
-            Ok(entry) => entries.push(entry),
-            Err(failed) => {
+            Some(Ok(entry)) => {
+                entry_at.insert(path.clone(), entries.len());
+                entries.push(entry);
+            }
+            Some(Err(failed)) => {
                 errors.push(Diagnostic {
-                    path: (*path).clone(),
+                    path: path.clone(),
                     message: failed.message,
                 });
-                known.extend(failed.known.map(|entry| *entry));
-            }
-        }
-    }
-    let by_path: std::collections::HashMap<_, _> = texts
-        .iter()
-        .enumerate()
-        .map(|(at, (path, _, _))| (path.clone(), at))
-        .collect();
-    let readable = formats::Readable::new(&entries);
-    // A broken note is known only when it names what it requires by id (`Entry::whole`): it
-    // needs no link resolved, so its reading costs nothing per readable note.
-    for entry in &mut entries {
-        let source = texts[by_path[&entry.path]].1.as_str().unwrap_or_default();
-        list_formats::resolve(entry, &readable, source);
-    }
-    drop(readable);
-    let broken: std::collections::BTreeMap<String, Entry> = known
-        .into_iter()
-        .map(|entry| (entry.path.clone(), entry))
-        .collect();
-    // Each file's uses: a changed note adds its reference fields to its links; an unchanged
-    // file keeps the last reading's list. Then the index by target.
-    let notes: std::collections::HashMap<&str, &Entry> = entries
-        .iter()
-        .chain(broken.values())
-        .map(|entry| (entry.path.as_str(), entry))
-        .collect();
-    let mut uses_read = 0;
-    let file_uses: Vec<Arc<[uses::UseTarget]>> = texts
-        .iter()
-        .zip(links)
-        .map(|((path, _, splat), links)| match links {
-            Some(mut links) => {
-                uses_read += 1;
-                if let Some(entry) = notes.get(path.as_str()) {
-                    let fields = uses::of_file("", "", Some(entry));
-                    links.extend(fields);
-                    links.sort_unstable();
-                    links.dedup();
-                } else if *splat {
-                    // A Splat note of which nothing is known may require anything.
-                    links.push(uses::UseTarget::Anything);
+                if let Some(known) = failed.known {
+                    broken.insert(path.clone(), *known);
                 }
-                Arc::from(links)
             }
-            None => {
-                let previous = previous.as_deref().expect("a kept list has a last reading");
-                previous.uses[previous.by_path[path]].clone()
-            }
-        })
-        .collect();
-    drop(notes);
-    for entry in &mut entries {
-        // Even a no-op mutable borrow would copy the shared entry.
-        if !entry.fields.is_packed() {
-            entry.fields.pack(&fields, false);
+            None => {}
         }
     }
-    let entry_at = entries
-        .iter()
-        .enumerate()
-        .map(|(at, entry)| (entry.path.clone(), at))
-        .collect();
-    let mut users: std::collections::HashMap<uses::UseTarget, Vec<usize>> =
-        std::collections::HashMap::new();
-    for (at, targets) in file_uses.iter().enumerate() {
-        for target in targets.iter() {
-            users.entry(target.clone()).or_default().push(at);
-        }
+    let readable = formats::Readable::new(&entries);
+    for entry in &mut entries {
+        let text = texts[by_path[&entry.path]].1.as_str().unwrap();
+        list_formats::resolve(entry, &readable, text);
     }
     static READINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let folder = Arc::new(Folder {
+    let mut folder = Folder {
         texts,
-        walked,
         by_path,
         entries,
-        errors,
-        broken,
-        generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        uses: file_uses,
-        users,
-        uses_read,
         entry_at,
-    });
-    read_cache::keep(key, folder.clone());
-    Ok(folder)
-}
-
-/// Several pages read the same folders. Parsing is most of the work, so the last result
-/// for each folder is kept. It is reused only when every Markdown file's text is the same.
-mod read_cache {
-    use super::{Diagnostic, Folder, Text};
-    use std::collections::HashMap;
-    use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
-
-    pub(super) type Key = PathBuf;
-
-    /// Enough for every package and campaign in use; tests make many temporary folders.
-    const LIMIT: usize = 64;
-
-    static CACHE: Mutex<Option<HashMap<Key, Arc<Folder>>>> = Mutex::new(None);
-    static READING: Mutex<Option<HashMap<Key, Arc<Mutex<()>>>>> = Mutex::new(None);
-
-    /// The lock held while one folder is read. Parsing never reads another folder.
-    pub(super) fn reading(key: &Key) -> Arc<Mutex<()>> {
-        let mut locks = READING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let locks = locks.get_or_insert_with(HashMap::new);
-        if locks.len() >= LIMIT && !locks.contains_key(key) {
-            // A lock still held elsewhere stays shared through its Arc.
-            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-        }
-        locks.entry(key.clone()).or_default().clone()
-    }
-
-    /// The folder's last reading, whatever its texts.
-    pub(super) fn last(key: &Key) -> Option<Arc<Folder>> {
-        CACHE.lock().ok()?.as_ref()?.get(key).cloned()
-    }
-
-    pub(super) fn find(
-        key: &Key,
-        texts: &[(String, Text, bool)],
-        walked: &[Diagnostic],
-    ) -> Option<Arc<Folder>> {
-        let found = CACHE.lock().ok()?.as_ref()?.get(key)?.clone();
-        (found.texts.as_slice() == texts && found.walked.as_slice() == walked).then_some(found)
-    }
-
-    pub(super) fn keep(key: Key, folder: Arc<Folder>) {
-        if let Ok(mut cache) = CACHE.lock() {
-            let cache = cache.get_or_insert_with(HashMap::new);
-            if cache.len() >= LIMIT
-                && !cache.contains_key(&key)
-                && let Some(oldest) = cache
-                    .iter()
-                    .min_by_key(|(_, folder)| folder.generation)
-                    .map(|(key, _)| key.clone())
-            {
-                cache.remove(&oldest);
+        broken,
+        errors,
+        walked,
+        generation: READINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        users: HashMap::new(),
+        uses: Vec::with_capacity(reused.len()),
+        uses_read: 0,
+    };
+    for (i, prior) in reused.into_iter().enumerate() {
+        let targets = prior.unwrap_or_else(|| {
+            folder.uses_read += 1;
+            if let Some(links) = plain_links.remove(&i) {
+                return links.into();
             }
-            cache.insert(key, folder);
+            let (path, text, note) = &folder.texts[i];
+            let entry = folder.note(path);
+            let parent = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let mut links = uses::of_file(text.as_str().unwrap(), parent, entry);
+            if *note && entry.is_none() {
+                links.push(uses::UseTarget::Anything);
+            }
+            links.into()
+        });
+        for target in targets.iter() {
+            folder.users.entry(target.clone()).or_default().push(i);
         }
+        folder.uses.push(targets);
     }
+    let folder = Arc::new(folder);
+    *cache = Some(folder.clone());
+    Ok(folder)
 }

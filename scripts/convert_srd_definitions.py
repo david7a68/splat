@@ -16,19 +16,44 @@ import uuid
 from pathlib import Path
 
 import yaml
-from convert_srd import SOURCE, MANUAL, NAMESPACE, ABILITIES, load_note, clean, slug
 from import_srd import positioned_lines, render, PDF_SHA256, SOURCE_PDF, ATTRIBUTION, SECTIONS
 from srd_contracts import read_research, merge_fields, contract_record, fingerprint
 from markdown_content import render_note
 from markdown_table import render_table
 from mapped_tables import plan as table_plan
+from schema2_notes import read
 
+SOURCE = Path('builtin/srd-5.2.1')
 OUTPUT = Path('builtin/dnd2024-definitions')
+NAMESPACE = uuid.UUID('71871979-b5d2-59a8-81c8-2081b92bb2fe')
+ABILITIES = {'Str':'strength','Dex':'dexterity','Con':'constitution','Int':'intelligence','Wis':'wisdom','Cha':'charisma'}
+LOAD = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 CONTRACTS = Path('scripts/srd_inputs/contracts.yaml')
 HABITATS = Path('scripts/srd_inputs/habitats.yaml')
 MONSTER_MANUAL = 'Monster Manual (2024)'
 SCHOOLS = 'Abjuration Conjuration Divination Enchantment Evocation Illusion Necromancy Transmutation'.split()
 CLASSES = 'Barbarian Bard Cleric Druid Fighter Monk Paladin Ranger Rogue Sorcerer Warlock Wizard'.split()
+
+
+def load_note(path):
+    text=path.read_text()
+    _,front,body=text.split('---',2)
+    if yaml.load(front,Loader=LOAD).get('splat_schema') == 2:
+        if path.is_relative_to(SOURCE):
+            body=body.split('\n> [!note]- Splat data')[0]
+        return read(text,path)['fields'],body
+    return yaml.load(front,Loader=LOAD),body
+
+
+def slug(name):return re.sub('[^a-z0-9]+','_',name.lower()).strip('_')
+
+
+def clean(body):
+    body=body.split('Original layout:')[0]
+    body=re.sub(r'<!--.*?-->','',body,flags=re.S)
+    body=body.replace('\\\n',' ').replace('−','-')
+    body=re.sub(r'([a-z])-\s+([a-z])',r'\1\2',body)
+    return re.sub(r'\s+',' ',body).strip()
 
 
 def digest(raw):
@@ -375,10 +400,6 @@ def generate(lines, require_complete=True):
     contracts=yaml.load(CONTRACTS.read_text(),Loader=yaml.SafeLoader)
     # The SRD prints no habitat. Every creature has a reviewed value or an explicit null.
     habitats=yaml.load(HABITATS.read_text(),Loader=yaml.SafeLoader)
-    proof={}
-    for path in sorted(MANUAL.rglob('*.md')):
-        meta,_=load_note(path)
-        if 'splat_origin' in meta:proof.setdefault(meta['splat_origin']['key'],[]).append(meta)
     outputs={};records=[];keys=set();ids=set()
     sources=list(named_sources())+list(section_sources(lines))+list(equipment_tables())+list(progression_tables())
     names = {}
@@ -407,8 +428,6 @@ def generate(lines, require_complete=True):
         folder={'creature':'creatures','spell':'spells','magic_item':'items','glossary':'glossary','equipment':'equipment','class':'classes','subclass':'subclasses','species':'species'}.get(category,category+'s')
         key='dnd2024:'+folder+'/'+s
         ident=str(uuid.uuid5(NAMESPACE,'mechanics/'+folder+'/'+s))
-        for profile in proof.get(origin,[]):
-            if profile['splat_key']==key:ident=profile['splat_id']
         if key in keys or ident in ids:raise ValueError('Duplicate definition '+key)
         keys.add(key);ids.add(ident)
         kind={'creature':'creature','spell':'spell','magic_item':'item','equipment':'item','class':'rule_group','subclass':'rule_group','background':'rule_group','species':'rule_group'}.get(category,'rule')
@@ -457,8 +476,7 @@ def generate(lines, require_complete=True):
             missing.append(key)
         conversion={'status':status,'category':category,'source_sha256':source['source_sha256'],
                     'source_path':source['source_path'],'pages':source['pages'],
-                    'engine_gaps':required,'conversion_gaps':errors+(['source_rules'] if status=='partial' else []),
-                    'execution_profiles':[p['splat_key'] for p in proof.get(origin,[])] if category in ['creature','spell','magic_item'] else []}
+                    'engine_gaps':required,'conversion_gaps':errors+(['source_rules'] if status=='partial' else [])}
         if key in researched:
             conversion['research_path'] = researched[key]['research_path']
             # The loader (`contracts::specification`) hashes only `splat_` fields, so an alias does
@@ -507,8 +525,7 @@ def generate(lines, require_complete=True):
     if any(case['key'] not in keys for case in adjudications['cases']): raise ValueError('Adjudication references unknown definition')
     report={'format':1,'source_sha256':PDF_SHA256,'counts':{'definitions':len(records),'categories':dict(sorted(collections.Counter(r['category'] for r in records).items())),
             'specified':sum(r['status']=='specified' for r in records),
-            'informational':sum(r['status']=='informational' for r in records),'partial':sum(r['status']=='partial' for r in records),
-            'executable_full_definitions':0,'executable_profiles':sum(len(v) for v in proof.values())},
+            'informational':sum(r['status']=='informational' for r in records),'partial':sum(r['status']=='partial' for r in records)},
             'adjudications':adjudications['cases'],
             'engine_contracts':sorted({g for r in records for g in r['engine_gaps']}),'entries':records,'pages':page_inventory}
     outputs['contracts.json']=json.dumps({'format':2,'contracts':registry},ensure_ascii=False,indent=2)+'\n'

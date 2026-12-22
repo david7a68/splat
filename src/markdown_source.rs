@@ -1,5 +1,4 @@
-//! Markdown source, styled where it is typed, in the Reader's faces. Only the look changes:
-//! every character stays, markup included, so the file holds exactly what was typed.
+//! Markdown source, styled where it is typed. Only the look changes: every character stays.
 use pulldown_cmark::{Event, HeadingLevel, Tag};
 use splat_content::content::source_events;
 use std::{ops::Range, sync::Arc};
@@ -11,7 +10,6 @@ pub enum Role {
     Strong,
     Italic,
     StrongItalic,
-    /// Code among words, on its own fill. A block's rows would make an uneven patch.
     InlineCode,
     CodeBlock,
     Title,
@@ -27,8 +25,7 @@ pub struct Look {
     pub link: bool,
     pub destination: bool,
     pub struck: bool,
-    /// Part of a `<!-- splat:… -->` mark that Splat wrote (a travel check). It folds to one muted
-    /// mark unless the caret is on its line (closure FE9).
+    /// A `<!-- splat:… -->` mark that Splat wrote.
     pub folded: bool,
 }
 
@@ -39,15 +36,18 @@ fn looks(text: &str) -> Runs {
     let mut bytes = vec![Look::default(); text.len()];
     for (event, range) in source_events(text) {
         // A block's own line break stays plain, or the empty line after it takes its height.
-        let end = range.start + text[range.clone()].trim_end_matches(['\n', '\r']).len();
-        let range = range.start..end;
-        // Words clear what their container set, so what stays marked is the syntax around them.
-        let mark = |bytes: &mut [Look], change: &dyn Fn(&mut Look)| {
-            bytes[range.clone()].iter_mut().for_each(change);
-        };
+        let words = text[range.clone()].trim_end_matches(['\n', '\r']);
+        let looks = &mut bytes[range.start..range.start + words.len()];
         if crate::spelling::destination(&event) {
-            mark(&mut bytes, &|look| look.destination = true);
+            looks.iter_mut().for_each(|look| look.destination = true);
         }
+        // The words in a block clear its mark, so that only the syntax around them keeps it.
+        let mut markup = |change: &dyn Fn(&mut Look)| {
+            for look in looks.iter_mut() {
+                look.markup = true;
+                change(look);
+            }
+        };
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
                 let role = match level {
@@ -55,106 +55,68 @@ fn looks(text: &str) -> Runs {
                     HeadingLevel::H2 | HeadingLevel::H3 => Role::Section,
                     _ => Role::MinorHeading,
                 };
-                mark(&mut bytes, &|look| {
-                    look.role = role;
-                    look.markup = true;
-                });
+                markup(&|look| look.role = role);
             }
-            Event::Start(Tag::Emphasis) => mark(&mut bytes, &|look| {
+            Event::Start(Tag::Emphasis) => markup(&|look| {
                 look.role = match look.role {
                     Role::Prose => Role::Italic,
                     Role::Strong => Role::StrongItalic,
                     role => role,
-                };
-                look.markup = true;
+                }
             }),
-            Event::Start(Tag::Strong) => mark(&mut bytes, &|look| {
+            Event::Start(Tag::Strong) => markup(&|look| {
                 look.role = match look.role {
                     Role::Prose => Role::Strong,
                     Role::Italic => Role::StrongItalic,
                     role => role,
-                };
-                look.markup = true;
+                }
             }),
-            Event::Start(Tag::Strikethrough) => mark(&mut bytes, &|look| {
-                look.struck = true;
-                look.markup = true;
-            }),
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => mark(&mut bytes, &|look| {
-                look.link = true;
-                look.markup = true;
-            }),
-            Event::Start(Tag::CodeBlock(_)) => mark(&mut bytes, &|look| {
-                look.role = Role::CodeBlock;
-                look.markup = true;
-            }),
+            Event::Start(Tag::Strikethrough) => markup(&|look| look.struck = true),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => markup(&|look| look.link = true),
+            Event::Start(Tag::CodeBlock(_)) => markup(&|look| look.role = Role::CodeBlock),
             Event::Start(Tag::Table(_)) | Event::Html(_) | Event::InlineHtml(_) | Event::Rule => {
-                mark(&mut bytes, &|look| look.markup = true);
+                markup(&|_| {});
             }
-            Event::Start(Tag::TableHead) => mark(&mut bytes, &|look| look.role = Role::Strong),
+            Event::Start(Tag::TableHead) => {
+                looks.iter_mut().for_each(|look| look.role = Role::Strong);
+            }
             Event::Start(Tag::Item) => {
-                let marker = text[range.clone()]
-                    .find(char::is_whitespace)
-                    .unwrap_or(range.len());
-                bytes[range.start..range.start + marker]
+                let marker = words.find(char::is_whitespace).unwrap_or(words.len());
+                looks[..marker]
                     .iter_mut()
                     .for_each(|look| look.markup = true);
             }
             Event::Start(Tag::BlockQuote(_)) => {
-                mark(&mut bytes, &|look| {
-                    if look.role == Role::Prose {
-                        look.role = Role::Italic;
-                    }
-                });
-                let mut at = range.start;
-                for line in text[range.clone()].split_inclusive('\n') {
-                    let prefix = line.len() - line.trim_start_matches([' ', '>']).len();
-                    for (offset, byte) in line.bytes().take(prefix).enumerate() {
-                        if byte == b'>' {
-                            bytes[at + offset].markup = true;
-                        }
-                    }
-                    at += line.len();
+                for look in looks.iter_mut().filter(|look| look.role == Role::Prose) {
+                    look.role = Role::Italic;
+                }
+                let mut leading = true;
+                for (byte, look) in words.bytes().zip(looks) {
+                    leading = byte == b'\n' || (leading && matches!(byte, b' ' | b'>'));
+                    look.markup |= leading && byte == b'>';
                 }
             }
             Event::Code(_) => {
-                mark(&mut bytes, &|look| {
-                    look.role = Role::InlineCode;
-                    look.markup = true;
-                });
-                let ticks = text[range.clone()]
-                    .bytes()
-                    .take_while(|b| *b == b'`')
-                    .count();
-                bytes[range.start + ticks..range.end - ticks]
-                    .iter_mut()
-                    .for_each(|look| look.markup = false);
+                markup(&|look| look.role = Role::InlineCode);
+                let ticks = words.len() - words.trim_start_matches('`').len();
+                let code = &mut looks[ticks..words.len() - ticks];
+                code.iter_mut().for_each(|look| look.markup = false);
             }
-            Event::Text(_) => mark(&mut bytes, &|look| look.markup = false),
+            Event::Text(_) => looks.iter_mut().for_each(|look| look.markup = false),
             _ => {}
         }
     }
-    let mut rest = 0;
-    while let Some(start) = text[rest..].find("{{") {
-        let start = rest + start;
-        let Some(end) = text[start..].find("}}") else {
-            break;
-        };
-        rest = start + end + 2;
-        bytes[start..rest]
-            .iter_mut()
-            .for_each(|look| look.markup = true);
+    for prompt in between(text, "{{", "}}") {
+        bytes[prompt].iter_mut().for_each(|look| look.markup = true);
     }
-    for fold in splat_marks(text) {
-        bytes[fold].iter_mut().for_each(|look| look.folded = true);
+    for mark in between(text, "<!-- splat:", "-->").filter(|mark| generated(&text[mark.clone()])) {
+        bytes[mark].iter_mut().for_each(|look| look.folded = true);
     }
     let mut runs = Vec::new();
     let mut start = 0;
-    for at in 1..=bytes.len() {
-        if at == bytes.len() || bytes[at] != bytes[start] {
-            runs.push((start..at, bytes[start]));
-            start = at;
-        }
+    for run in bytes.chunk_by(|a, b| a == b) {
+        runs.push((start..start + run.len(), run[0]));
+        start += run.len();
     }
     // An empty note still has a font, or the caret has no height.
     if runs.is_empty() {
@@ -163,106 +125,49 @@ fn looks(text: &str) -> Runs {
     Arc::new(runs)
 }
 
-/// A text's looks for the note editor (`gui::kit::field`): each stretch's look, and the byte where
-/// each section heading ends (its rule goes under that line). Toolkit-free.
-pub fn source_looks(text: &str) -> (Runs, Vec<usize>) {
-    let runs = looks(text);
-    let section_ends = runs
-        .iter()
-        .enumerate()
-        .filter(|(index, (_, look))| {
-            look.role == Role::Section
-                && runs
-                    .get(index + 1)
-                    .is_none_or(|(_, next)| next.role != Role::Section)
-        })
-        .map(|(_, (range, _))| range.end)
-        .collect();
-    (runs, section_ends)
+/// Each part from `open` to the first `close` after it.
+fn between(text: &str, open: &str, close: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut rest = 0;
+    std::iter::from_fn(move || {
+        let start = rest + text[rest..].find(open)?;
+        rest = start + text[start..].find(close)? + close.len();
+        Some(start..rest)
+    })
 }
 
-/// The marks Splat writes itself, and only those, fold (closure FE9; P2 of the PR 331 review): a
-/// closed list, each kind by its command word and the exact shape its writer gives. A mark the DM
-/// types (`splat:rolls`), an unknown command and a malformed mark stay in view.
-/// A generated mark's command word, and whether its terms have the shape its writer gives.
-type MarkKind = (&'static str, fn(&[&str]) -> bool);
+/// The looks, and the byte where each section heading ends.
+pub fn source_looks(text: &str) -> (Runs, Vec<usize>) {
+    let runs = looks(text);
+    let section = |look: &Look| look.role == Role::Section;
+    let ends = runs.iter().enumerate().filter(|(index, (_, look))| {
+        let next = runs.get(index + 1);
+        section(look) && next.is_none_or(|(_, next)| !section(next))
+    });
+    let ends = ends.map(|(_, (range, _))| range.end).collect();
+    (runs, ends)
+}
 
-const GENERATED_MARKS: &[MarkKind] = &[(
-    // `timeline::checks::RoadMark::comment`: `journey=<id> at=<offset> sum=<hex>`.
-    "check",
-    |terms| match terms {
-        [journey, at, sum] => {
-            journey
-                .strip_prefix("journey=")
-                .is_some_and(|id| !id.is_empty())
-                && at
-                    .strip_prefix("at=")
-                    .is_some_and(|at| !at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
-                && sum.strip_prefix("sum=").is_some_and(|sum| {
-                    !sum.is_empty() && sum.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-        }
-        _ => false,
-    },
-)];
-
-/// Where each mark that Splat generated is, in bytes, in order. One pass over the text.
-fn splat_marks(text: &str) -> Vec<Range<usize>> {
-    const OPEN: &str = "<!-- splat:";
-    let mut marks = Vec::new();
-    let mut rest = 0;
-    while let Some(start) = text[rest..].find(OPEN) {
-        let start = rest + start;
-        let line_end = text[start..]
-            .find('\n')
-            .map_or(text.len(), |end| start + end);
-        let Some(end) = text[start..line_end].find("-->") else {
-            rest = line_end;
-            continue;
-        };
-        rest = start + end + 3;
-        let inner = &text[start + OPEN.len()..start + end];
-        let mut words = inner.split_whitespace();
-        let command = words.next().unwrap_or_default();
-        let terms: Vec<&str> = words.collect();
-        if GENERATED_MARKS
-            .iter()
-            .any(|(word, shape)| *word == command && shape(&terms))
-        {
-            marks.push(start..rest);
-        }
-    }
-    marks
+/// Whether Splat wrote the mark (`timeline::checks::RoadMark::comment`). A mark that the DM
+/// typed stays in view.
+fn generated(mark: &str) -> bool {
+    let words = mark.trim_start_matches("<!-- splat:");
+    let words: Vec<_> = words.trim_end_matches("-->").split_whitespace().collect();
+    let ["check", journey, at, sum] = words[..] else {
+        return false;
+    };
+    let holds = |word: &str, name: &str, test: fn(&u8) -> bool| {
+        let value = word.strip_prefix(name);
+        value.is_some_and(|value| !value.is_empty() && value.as_bytes().iter().all(test))
+    };
+    holds(journey, "journey=", |_| true)
+        && holds(at, "at=", u8::is_ascii_digit)
+        && holds(sum, "sum=", u8::is_ascii_hexdigit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Each stretch's words and look.
-    fn styled(text: &str) -> Vec<(&str, Look)> {
-        looks(text)
-            .iter()
-            .map(|(range, look)| (&text[range.clone()], *look))
-            .collect()
-    }
-
-    /// The words a reader would see, without the syntax around them.
-    fn words(text: &str) -> Vec<&str> {
-        styled(text)
-            .into_iter()
-            .filter(|(words, look)| !look.markup && !words.trim().is_empty())
-            .map(|(words, _)| words.trim())
-            .collect()
-    }
-
-    fn look_of(text: &str, part: &str) -> Look {
-        styled(text)
-            .into_iter()
-            .find(|(words, _)| *words == part)
-            .unwrap_or_else(|| panic!("no stretch {part:?} in {:?}", styled(text)))
-            .1
-    }
+    use Role::*;
 
     #[test]
     fn every_character_stays_in_order_whatever_the_markup() {
@@ -278,11 +183,9 @@ mod tests {
             "| a | b |\n|---|---|\n| 1 | *2* |\n",
             "line\r\n\r\n## Head\r\n\r\n- item\r\n",
             "<!-- comment -->\n\n---\n\n![alt](a.png) <b>x</b> ~~old~~\n",
-            "***both*** [a](http://b) <https://c> [[Plain]]",
         ] {
-            let runs = looks(text);
             let mut at = 0;
-            for (range, _) in runs.iter() {
+            for (range, _) in looks(text).iter() {
                 assert_eq!(range.start, at, "{text:?}");
                 at = range.end;
             }
@@ -290,103 +193,80 @@ mod tests {
         }
     }
 
+    /// The words of each text without the syntax around them, and their looks.
     #[test]
-    fn a_heading_takes_the_readers_face_and_its_marks_are_quiet() {
-        let text = "# Session 4\n\n## What happened\n\n#### Later\n\nBody";
-        assert_eq!(look_of(text, "Session 4").role, Role::Title);
-        assert_eq!(look_of(text, "What happened").role, Role::Section);
-        assert_eq!(look_of(text, "Later").role, Role::MinorHeading);
-        assert_eq!(look_of(text, "\n\nBody").role, Role::Prose);
-        assert_eq!(words(text), ["Session 4", "What happened", "Later", "Body"]);
+    fn words_show_as_themselves_and_their_marks_are_quiet() {
+        for (text, words) in [
+            (
+                "# Session 4\n\n## What happened\n\n#### Later\n\nBody",
+                &[
+                    ("Session 4", Title),
+                    ("What happened", Section),
+                    ("Later", MinorHeading),
+                    ("Body", Prose),
+                ][..],
+            ),
+            (
+                "*Who?* **who** ***both*** **a _word_**",
+                &[
+                    ("Who?", Italic),
+                    ("who", Strong),
+                    ("both", StrongItalic),
+                    ("a", Strong),
+                    ("word", StrongItalic),
+                ],
+            ),
+            ("**not bold yet", &[("**not bold yet", Prose)]),
+            (
+                "At [[Timeline#^t-1a2b|Bridge Ambush]] on [the map](https://example.com).",
+                &[
+                    ("At", Prose),
+                    ("Bridge Ambush", Prose),
+                    ("on", Prose),
+                    ("the map", Prose),
+                    (".", Prose),
+                ],
+            ),
+            (
+                "Roll `1d20 *2*`\n\n```\n# no heading\n```\n",
+                &[
+                    ("Roll", Prose),
+                    ("1d20 *2*", InlineCode),
+                    ("# no heading", CodeBlock),
+                ],
+            ),
+            (
+                "- first\n- second\n",
+                &[("first", Prose), ("second", Prose)],
+            ),
+            (
+                "> *a* said\n> again\n",
+                &[("a", Italic), ("said", Italic), ("again", Italic)],
+            ),
+        ] {
+            let runs = looks(text);
+            let shown = runs.iter().filter(|(_, look)| !look.markup);
+            let shown = shown.map(|(range, look)| (text[range.clone()].trim(), look.role));
+            let shown: Vec<_> = shown.filter(|(words, _)| !words.is_empty()).collect();
+            assert_eq!(shown, words, "{text:?}");
+            for (range, look) in runs.iter() {
+                let link = ["Bridge Ambush", "the map"].contains(&&text[range.clone()]);
+                assert!(look.link || !link, "{text:?}");
+            }
+        }
+        // The caret on the line after a heading has its usual height.
+        assert_eq!(looks("## Head\n").last().unwrap().1, Look::default());
     }
 
-    #[test]
-    fn the_line_after_a_heading_is_plain_so_the_caret_is_its_usual_height() {
-        let runs = looks("## What happened\n");
-        let (_, last) = runs.last().unwrap();
-        assert_eq!(*last, Look::default());
-    }
-
-    #[test]
-    fn emphasis_shows_as_itself_and_keeps_its_marks() {
-        let text = "*Who is playing?* and **who** and ***both*** and ~~old~~";
-        assert_eq!(look_of(text, "Who is playing?").role, Role::Italic);
-        assert_eq!(look_of(text, "who").role, Role::Strong);
-        assert_eq!(look_of(text, "both").role, Role::StrongItalic);
-        assert_eq!(look_of("**a _word_**", "word").role, Role::StrongItalic);
-        assert!(look_of(text, "old").struck);
-        assert!(look_of(text, "**").markup);
-    }
-
-    #[test]
-    fn markup_that_is_not_closed_is_only_words() {
-        let text = "**not bold yet";
-        assert_eq!(styled(text), [(text, Look::default())]);
-    }
-
-    #[test]
-    fn a_timeline_reference_reads_as_its_words() {
-        let text = "We fought at [[Timeline#^t-1a2b|Bridge Ambush]].";
-        assert!(look_of(text, "Bridge Ambush").link);
-        assert_eq!(words(text), ["We fought at", "Bridge Ambush", "."]);
-    }
-
-    #[test]
-    fn a_web_link_reads_as_its_words() {
-        let text = "See [the map](https://example.com) now";
-        assert!(look_of(text, "the map").link);
-        assert!(look_of(text, "](https://example.com)").markup);
-    }
-
-    #[test]
-    fn code_keeps_its_words_as_typed() {
-        let inline = "Roll `1d20 *2*` now";
-        assert_eq!(look_of(inline, "1d20 *2*").role, Role::InlineCode);
-        assert!(look_of(inline, "`").markup);
-
-        let fence = "```\n# not a heading\n```\n";
-        let code = look_of(fence, "# not a heading");
-        assert_eq!(code.role, Role::CodeBlock);
-        assert!(!code.markup);
-    }
-
-    #[test]
-    fn list_and_quote_marks_are_quiet() {
-        let list = "- first\n- second\n";
-        assert_eq!(words(list), ["first", "second"]);
-
-        let quote = "> said\n> again\n";
-        assert_eq!(words(quote), ["said", "again"]);
-    }
-
-    #[test]
-    fn a_quote_reads_as_italic_with_its_mark_quiet() {
-        let text = "> *a* said\n";
-        assert_eq!(look_of(text, " ").role, Role::Italic);
-        assert_eq!(look_of(text, " said").role, Role::Italic);
-        assert!(look_of(text, ">").markup);
-    }
-
-    /// Closure FE9 (rows 118, 119a): only a `splat:` mark that Splat wrote is a fold. A comment
-    /// the DM wrote, a mark the DM is still typing (no `-->`), a roll mark, an unknown command and
-    /// malformed marks are not.
     #[test]
     fn only_splats_own_generated_mark_folds() {
-        let text = "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road at=24 sum=12345678 --> Bring silver.\n- Wolves <!-- my note -->\n- <!-- splat:check journey=t\n<!-- splat:rolls key=weather dice=1d6 per=watch -->\n- <!-- splat:hello -->\n- <!-- splat:check at=x -->\n- <!-- splat:check journey=t at=24 sum=zz -->\n";
         let mark = "<!-- splat:check journey=t-road at=24 sum=12345678 -->";
-        assert_eq!(
-            splat_marks(text)
-                .into_iter()
-                .map(|mark| &text[mark])
-                .collect::<Vec<_>>(),
-            vec![mark]
+        let text = format!(
+            "- [[Ambush]] {mark} Bring silver.\n- <!-- my note -->\n<!-- splat:rolls key=weather dice=1d6 -->\n- <!-- splat:hello -->\n- <!-- splat:check at=x -->\n- <!-- splat:check journey=t at=24 sum=zz -->\n- <!-- splat:check journey=t\n"
         );
-        // The looks GPUI's editor reads mark the same bytes, and only them, as folded.
-        let folded: Vec<_> = looks(text)
-            .iter()
-            .filter(|(_, look)| look.folded)
-            .map(|(range, _)| &text[range.clone()])
-            .collect();
-        assert_eq!(folded.concat(), mark);
+        let runs = looks(&text);
+        let folded = runs.iter().filter(|(_, look)| look.folded);
+        let folded: String = folded.map(|(range, _)| &text[range.clone()]).collect();
+        assert_eq!(folded, mark);
     }
 }

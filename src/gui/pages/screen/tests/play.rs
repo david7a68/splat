@@ -1,0 +1,493 @@
+//! The grid in Play: the fight and the party, the states with no grid, the scene, grids and keys.
+use super::*;
+use crate::encounter_run::Command;
+use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
+use crate::lookup::Place;
+
+#[test]
+fn play_shows_the_party_and_the_fight() {
+    let mut shell = playing_screen("screen-play", SIZES[1], NO_LOOKUP);
+    let fight = tile(&mut shell, "Fight");
+    shell.expect_painted("Next: ", "who is next");
+    let marker = shell.target_starting("conditions ");
+    let condition = marker.trim_start_matches("conditions ");
+    shell.expect_tile_text("party", condition, "a player's condition");
+    let at = shell.read_app(|app| {
+        let run = app.encounters.run().unwrap().party_now();
+        let glances = app.party.glances(&run);
+        glances.iter().position(|g| !g.conditions.is_empty())
+    });
+    shell.press("alt-1 down");
+    for _ in 0..at.expect("a player with a condition") {
+        shell.press("down");
+    }
+    shell.expect_unclipped("Party conditions");
+    shell.capture("screen-play__01-conditions__1920x1080");
+    shell.press("shift-f10");
+    shell.expect_no_target("Party conditions", "the row menu replaces the preview");
+    shell.press("escape");
+
+    // One reminder on the strip and one on the tile. The list names each owner.
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let (turn, other) = (run.current().unwrap(), run.next_up().unwrap());
+        run.run_command(Command::Condition(turn, "Bless 10 rounds".into()));
+        let words = "Frightened 10 rounds, end of Cinder Wolf 2’s turn";
+        run.run_command(Command::Condition(other, words.into()));
+    });
+    shell.click("id:screen-table-5:fight-view-reminders");
+    assert!(shell.has_text(|words| words.contains("Iselle Marrowind: Frightened")));
+    shell.press("escape");
+    assert_eq!(shell.page(), Page::Screen);
+
+    shell.click("id:screen-table-5:fight-view-open-fight");
+    assert_eq!(shell.page(), Page::Run, "Back to fight");
+    shell.click("DM screen");
+    let summary = shell.text_bounds(|text| text.contains("bloodied"));
+    let summary = summary.expect("the summary").center();
+    assert!(fight.contains(&summary));
+    shell.click_at(summary);
+    assert_eq!(shell.page(), Page::Run, "the summary opens the fight");
+    shell.click("DM screen");
+    let player = row_press(&mut shell, "table", "party", 1);
+    shell.click(&player);
+    assert_eq!(shell.page(), Page::Party, "a player opens the sheet");
+}
+
+#[test]
+fn the_page_with_no_session_in_play() {
+    let mut shell = at("screen-empty", SIZES[0]);
+    shell.click("DM screen");
+    shell.expect_painted("No session is being played", "the empty state");
+    shell.expect_no_target("tile Party", "no tile shows");
+    shell.capture("screen-empty__01-not-played__960x1080");
+    write_screen(&mut shell, TWO_GRIDS);
+    shell.press("ctrl-2 f6");
+    let kept = shell.read_app(|app| app.screen_kept == crate::screen::Kept::default());
+    assert!(kept, "Ctrl+2 keeps no grid");
+    assert_eq!(focused_tile(&mut shell), None);
+
+    write_screen(&mut shell, BROKEN);
+    shell.expect_painted("Splat cannot read line 3 of DM screen.json.", "the fault");
+    shell.click("Arrange the DM screen");
+    assert!(!arranging(&mut shell), "Arrange waits for the file");
+    write_screen(&mut shell, TWO_GRIDS);
+    shell.click("Arrange the DM screen");
+    shell.expect_unclipped("tile Party");
+    shell.click("Done");
+
+    // The form that the DM began stays through a change of page.
+    shell.click("New session");
+    shell.type_in("Session title", "Harbor raid");
+    shell.replace_in("Date", "2025-12-24");
+    shell.click_through(&["DM screen", "New session"]);
+    let form = shell
+        .update_app(|app| app.sessions.form.clone())
+        .expect("the form");
+    assert_eq!((&*form.title, &*form.date), ("Harbor raid", "2025-12-24"));
+    shell.click("Create session");
+    shell.update_app(|app| app.sessions.flush());
+    let path = session_file(&mut shell);
+    let before = fs::read(&path).unwrap();
+    let id = shell.selected_session();
+    let played = |shell: &mut Shell| shell.update_app(|app| app.sessions.gv_explicit_play());
+    shell.click_through(&["DM screen", "Play Session 1: Harbor raid"]);
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    shell.click("End play");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+    shell.update_app(|app| app.sessions.flush());
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        before,
+        "play does not edit the file"
+    );
+}
+
+#[test]
+fn a_paused_fight_resumes_from_the_screen() {
+    let mut shell = at("resume-bar", SIZES[0]);
+    new_session_on_page(&mut shell, "The ferry");
+    shell.update_app(|app| app.sessions.gv_note_set("## Watch\n\nKeep the lantern.\n"));
+    shell.click("Play session");
+    let path = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    let bytes = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    shell.click("Resume fight");
+    assert_eq!(
+        shell.page(),
+        Page::Screen,
+        "the refusal shows where the DM asked"
+    );
+    shell.expect_painted("Splat cannot find", "the missing file is explained");
+    fs::write(&path, bytes).unwrap();
+    shell.update_app(|app| {
+        let active = app.campaigns.active_campaign().unwrap();
+        app.encounters.refresh_now(&active, app.campaigns.modules());
+    });
+    shell.click("DM screen");
+    shell.expect_painted("Keep the lantern.", "the draft survives");
+    shell.click("Resume fight");
+    let open = shell.read_run(|run| run.path().map(ToOwned::to_owned));
+    assert_eq!((shell.page(), open), (Page::Run, Some(path)));
+
+    let mut shell = Shell::sized("resume-pick", Seed::LargeRosters, 960., 1080.);
+    new_session_on_page(&mut shell, "The ferry");
+    shell.click_through(&["Play session", "Paused fights (3)"]);
+    assert_eq!(shell.page(), Page::Encounters);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+}
+
+#[test]
+fn the_scene_tab_follows_play_and_keeps_its_place() {
+    const LAYOUT: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "book", "col": 0, "row": 0, "cols": 7, "rows": 7, "tabs": [
+            { "id": "search", "kind": "lookup" }, { "id": "live", "kind": "current-scene" }] },
+        { "id": "pin", "col": 7, "row": 0, "cols": 5, "rows": 4, "tabs": [
+            { "id": "fixed", "kind": "section", "heading": "Clues" }] } ] } ] }"#;
+    let mut shell = world_at("screen-scene", SIZES[1]);
+    new_session_on_page(&mut shell, "The voyage");
+    let lines = "The river winds past the town.\n\n".repeat(48);
+    let note = format!(
+        "## Pier\n\nVisit [[Verori]].\n\n{lines}## Bridge\n\nCross at dusk.\n\n## Clues\n\nA brass key.\n"
+    );
+    shell.update_app(|app| app.sessions.gv_note_set(&note));
+    shell.click("Play session");
+    write_screen(&mut shell, LAYOUT);
+    shell.click("Show current section");
+    shell.expect_index();
+    let link = link_named(&mut shell, "book", "Verori");
+    shell.click_at(link);
+    shell.expect_entry("Verori", "a link opens the sibling Lookup tab");
+    shell.click("id:lookup-tile-back");
+    shell.expect_bounds("Tab actions for Current section", "Back returns");
+    shell.expect_lookup(Place::Closed, "and opens no panel");
+
+    let offset = |shell: &mut Shell| tab_state_of(shell, "book", "live", |tab| tab.body.offset().y);
+    shell.press("alt-1 pagedown");
+    let page = offset(&mut shell);
+    shell.press("home down");
+    let line = offset(&mut shell);
+    assert!(
+        page < line && line < px(0.),
+        "a page, then a line: {page:?} {line:?}"
+    );
+    shell.click_through(&["Prep", "Return to play"]);
+    assert_eq!(offset(&mut shell), line, "the page change keeps the place");
+    shell.click("id:play-current");
+    shell.press("down enter");
+    shell.expect_tile_text("book", "Cross at dusk.", "the next section");
+    assert_eq!(
+        offset(&mut shell),
+        px(0.),
+        "a new section starts at its top"
+    );
+    shell.expect_tile_text("pin", "A brass key.", "a pin does not follow");
+    let file = shell.screen_file();
+    file.expect_bytes(LAYOUT.as_bytes(), "the choice writes nothing");
+
+    // The band adds the reader where no tile has it. Its Undo gives the file back.
+    write_screen(&mut shell, NO_LOOKUP);
+    shell.click("Add Current section tile");
+    shell.expect_unclipped("tile Current section");
+    let undo = undo_named(&mut shell, "Undo add");
+    shell.click(&undo);
+    file.expect_bytes(NO_LOOKUP.as_bytes(), "the exact file is back");
+}
+
+#[test]
+fn a_scene_keeps_rolls_with_their_session() {
+    use crate::gui::kit::{markdown, probe};
+    const NOTE: &str = "## Travel\n\n<!-- splat:rolls key=trip dice=1d20 -->\n\n\
+        | d20 | Trip |\n|---|---|\n| 1-10 | Rough. |\n| 11-20 | Clean. |\n";
+    let mut shell = at("scene-rolls", SIZES[0]);
+    new_session_on_page(&mut shell, "Upstream");
+    let first = shell.selected_session();
+    shell.update_app(|app| app.sessions.gv_note_set(NOTE));
+    shell.click("Play session");
+    write_screen(&mut shell, SCENE);
+    let result = || {
+        let start = format!("{}: ", markdown::ROLL_RESULT);
+        probe::unique_name(|name| name.starts_with(&start))
+    };
+    shell.click("Your roll for Trip");
+    shell.type_text("17");
+    shell.press("enter");
+    let rolled = result().expect("the first session's roll");
+    shell.click("Your roll for Trip");
+    shell.type_text("12");
+    shell.click("End play");
+    new_session(&mut shell, "Downstream");
+    shell.update_app(|app| app.sessions.gv_note_set(NOTE));
+    shell.click_through(&["Play session", "Your roll for Trip"]);
+    shell.press("enter");
+    assert_eq!(
+        result(),
+        None,
+        "the next session has no result and no typed roll"
+    );
+    shell.click("End play");
+    shell.update_and_notify(|root| root.app.sessions.select(first));
+    shell.click("Play session");
+    assert_eq!(result(), Some(rolled), "the first session keeps its result");
+    shell.click("Your roll for Trip");
+    shell.press("enter");
+    let typed = result().expect("and its typed roll");
+    assert!(typed.contains("12"), "{typed}");
+}
+
+#[test]
+fn grids_have_dots_previews_and_their_own_place() {
+    let deep = TWO_GRIDS.replace(r#""col": 5, "row": 0"#, r#""col": 5, "row": 30"#);
+    let mut shell = playing_screen("screen-grids", SIZES[0], &deep);
+    let dot = shell.expect_unclipped("Show grid “Notes”");
+    assert!(dot.size.width >= MIN_TARGET && dot.size.height >= MIN_TARGET);
+    shell.pointer_batch(vec![pointer::hover(dot.center())]);
+    let preview = shell.expect_unclipped("preview Notes");
+    assert!(preview.bottom() <= dot.top());
+    shell.capture("screen-grids__01-preview__960x1080");
+    shell.update(|root, window, cx| {
+        let first = root.pages.screen.dots[0].clone();
+        window.focus(&first, cx);
+    });
+    shell.press("tab");
+    shell.expect_unclipped("preview Notes");
+
+    shell.press("alt-2");
+    let fight = shell.expect_unclipped("tile Fight");
+    shell.click("Show grid “Notes”");
+    shell.expect_painted("This tile needs a newer Splat.", "an unknown kind");
+    shell.expect_bounds("tile Party", "the other tile works");
+    shell.press("ctrl-1");
+    assert_eq!(
+        shell.expect_unclipped("tile Fight"),
+        fight,
+        "the grid's own place"
+    );
+
+    let repeated = TWO_GRIDS.replace(r#""Notes""#, r#""Table""#);
+    write_screen(&mut shell, &repeated);
+    shell.expect_unclipped("Show grid “2 · Table”");
+    let long = "Table and the crossing of the long northern river";
+    write_screen(&mut shell, &repeated.replace("Table", long));
+    shell.click_through(&["Switch grid", "id:screen-grid-picker-notes"]);
+    shell.expect_bounds("id:screen-tile-notes-tray-box", "the menu opens the second");
+}
+
+#[test]
+fn keys_move_between_tiles_and_grids() {
+    let mut shell = playing_screen("screen-keys", SIZES[1], TWO_GRIDS);
+    let pane = |shell: &mut Shell| {
+        shell.read_window(|window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    shell.press("alt-1 shift-f6 shift-f6");
+    for want in [
+        "run-strip",
+        "screen-tile-table-party-pane",
+        "screen-tile-table-fight-pane",
+        "screen-page",
+        "column-navigation",
+    ] {
+        shell.press("f6");
+        assert_eq!(pane(&mut shell).as_deref(), Some(want));
+    }
+    shell.press("shift-f6 shift-f6");
+    shell.expect_tile_focus("fight", "Shift+F6 goes back");
+    for alt in [true, false] {
+        hold_alt(&mut shell, alt);
+        assert_eq!(
+            shell.has_target("Tile number 1"),
+            alt,
+            "Alt shows the numbers"
+        );
+    }
+    for (key, id) in [("alt-1", "party"), ("alt-2", "fight"), ("alt-9", "fight")] {
+        shell.press(key);
+        shell.expect_tile_focus(id, key);
+    }
+    for (key, grid) in [
+        ("ctrl-pagedown", "Notes"),
+        ("ctrl-pagedown", "Notes"),
+        ("ctrl-pageup", "Table"),
+        ("ctrl-2", "Notes"),
+        ("ctrl-1", "Table"),
+    ] {
+        shell.press(key);
+        shell.expect_grid(grid, key);
+    }
+    shell.press("alt-1 tab tab tab");
+    shell.expect_row(0, "Tab reaches the rows after the title's controls");
+    shell.press("down down up enter");
+    let sheet = shell.read_app(|app| {
+        let reader = &app.party.reader;
+        reader.selected.as_ref() == Some(&reader.members[1].id)
+    });
+    assert!(
+        sheet && shell.page() == Page::Party,
+        "Enter opens the player"
+    );
+    shell.click("DM screen");
+    shell.press("alt-2 enter");
+    assert_eq!(shell.page(), Page::Run, "Enter on the fight");
+}
+
+/// Lookup beside the grid takes room from it. Focus shows a tile that is out of view.
+#[test]
+fn a_narrow_room_pans_and_shows_the_focused_tile() {
+    let deep = TWO_GRIDS
+        .replace(r#""col": 5, "row": 0"#, r#""col": 9, "row": 30"#)
+        .replace(r#""cols": 5, "rows": 3"#, r#""cols": 5, "rows": 2"#);
+    let mut shell = playing_screen("screen-narrow", (960., 640.), &deep);
+    let handle = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
+    shell.press("alt-2");
+    let before = handle.offset();
+    shell.press("ctrl-k");
+    assert!(side_panel(&mut shell));
+    shell.expect_unclipped("tile Fight");
+    shell.expect_unclipped("Arrange");
+    shell.capture("screen-narrow__01-lookup__960x640");
+    shell.press("escape");
+    assert_eq!(
+        handle.offset(),
+        before,
+        "a closed panel reverses its reveal"
+    );
+    shell.press("ctrl-k alt-1");
+    assert_eq!(handle.offset(), gpui::Point::default());
+    let over = tile_box(&mut shell, "party").center();
+    let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0)));
+    shell.scroll(over, delta, Modifiers::default());
+    assert_eq!(
+        handle.offset(),
+        gpui::Point::default(),
+        "the wheel stays in the tile"
+    );
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    shell.scroll(over, delta, alt);
+    assert!(handle.offset().y < px(0.0), "Alt+wheel moves the grid");
+    shell.press("alt-pagedown");
+    assert!(handle.offset().x < px(0.0), "Alt+Page Down pans");
+}
+
+/// The six sizes of the starter grid, which has every place a table starts with.
+#[test]
+fn starter_grid_layout() {
+    let views = crate::gui::harness::layout("screen-starter", Seed::Campaign, harbour, |shell| {
+        let party = tile(shell, "Party");
+        let scene = tile(shell, "Current section");
+        let log = tile(shell, "What happened");
+        let lookup = tile(shell, "Lookup");
+        let fights = tile(shell, "Fights and groups");
+        assert!(party.right() < scene.left() && scene.right() < lookup.left());
+        assert!(fights.top() > party.bottom() && log.top() > scene.bottom());
+        assert_eq!(
+            (fights.bottom(), log.bottom()),
+            (lookup.bottom(), lookup.bottom())
+        );
+        for name in [
+            "tile Lookup",
+            "tab Current section",
+            "tab What happened",
+            "Arrange",
+        ] {
+            shell.expect_unclipped(name);
+        }
+        let last = row_press(shell, "table", "party", 4);
+        shell.expect_unclipped(&last);
+        (
+            scene.size.width,
+            shell.expect_unclipped("screen-grid").size.height,
+        )
+    });
+    assert!(views.minimum.1 < views.narrow.1);
+    assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
+    assert!(views.desktop.1 < views.tall.1 && views.tall.0 < views.full_4k.0);
+}
+
+#[test]
+fn the_starter_grid_is_ready_to_write() {
+    let mut shell = at("screen-starter-acts", (960., 640.));
+    harbour(&mut shell);
+    let height = tile_box(&mut shell, "party").size.height;
+    let note = "## At the pier\n\n- [ ] Warn the clerk.\n\n## What happened\n\nThe ferry left.";
+    shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
+    shell.click("Open task: Warn the clerk.");
+    shell.expect_session_words(&note.replace("[ ]", "[x]"), "a task in the scene");
+    shell.click("Undo task");
+    shell.expect_session_words(note, "and its Undo");
+    shell.press("ctrl-shift-j");
+    shell.type_text(" Late.");
+    shell.expect_session_words(&format!("{note} Late."), "the log takes the words");
+    assert!(!shell.notes_open(), "with no docked panel");
+    assert!(shell.read_app(|app| !app.screen.file().unwrap().exists()));
+    click_in(&mut shell, "current-scene", "Add tab");
+    shell.click(Query::menu("Party"));
+    let mut shell = shell.reopen("screen-starter-acts");
+    shell.click("Resume session");
+    let now = tile_box(&mut shell, "party").size.height;
+    assert_eq!(now, height, "the first saved tab keeps the row height");
+}
+
+#[test]
+fn a_wrong_file_stops_only_the_page() {
+    let mut shell = playing_screen("screen-unreadable", SIZES[1], BROKEN);
+    shell.expect_painted(
+        "Splat cannot read line 3 of DM screen.json.",
+        "the file and line",
+    );
+    shell.expect_painted("DM screen.json · line 3: ", "the parser's words");
+    shell.expect_unclipped("Open the folder");
+    shell.capture("screen-unreadable__01-fault__1920x1080");
+    let path = shell.screen_file();
+    shell.click("Use the built-in screen for now");
+    shell.expect_unclipped("tab Party");
+    shell.click("Arrange");
+    assert!(
+        !arranging(&mut shell),
+        "temporary tiles cannot change the file"
+    );
+    path.expect_bytes(BROKEN.as_bytes(), "the wrong file stays");
+    write_screen(&mut shell, &TWO_GRIDS.replace("\"Table\"", "\"Night\""));
+    shell.expect_grid("Night", "the repaired file is read");
+    assert!(!shell.read_app(|app| app.screen.temporary()));
+    let outside = r#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
+        { "id": "party", "col": 10, "row": 0, "cols": 4, "rows": 3,
+          "tabs": [{ "id": "view", "kind": "party" }] } ] } ] }"#;
+    write_screen(&mut shell, outside);
+    let words = "Tile “party” in grid “t” has an invalid position or size.";
+    shell.expect_painted(words, "a tile that leaves the grid");
+    path.expect_bytes(outside.as_bytes(), "and it stays too");
+}
+
+/// The grid ends where the results begin, so they never cover its sideways scroll bar.
+#[test]
+fn the_results_do_not_cover_the_grid() {
+    let long = "Table and the crossing of the long northern river";
+    for (width, height) in [(960., 640.), (1200., 800.)] {
+        let size = format!("{width}x{height}");
+        let name = format!("screen-results-{size}");
+        let file = TWO_GRIDS.replace("Table", long);
+        let mut shell = playing_screen(&name, (width, height), &file);
+        shell.press("ctrl-k");
+        shell.update_app(|app| {
+            for (tile, row) in [("party", 4), ("fight", 5)] {
+                let (grid, tile) = ("table".to_owned(), tile.to_owned());
+                let key = crate::screen::TileKey { grid, tile };
+                let mut place = app.screen.tile(&key).unwrap().place;
+                place.row = row;
+                app.screen.place_tile(&key, place).unwrap();
+            }
+            app.screen.add_grid().unwrap();
+            app.screen.remove_grid("notes").unwrap();
+        });
+        shell.click("3 older results");
+        let grid = shell.expect_bounds("screen-grid", "the grid");
+        let results = shell.expect_bounds("DM screen results", "the results");
+        shell.capture(&format!("screen-results__01-four__{size}"));
+        assert!(side_panel(&mut shell) && results.size.height > px(80.));
+        assert!(grid.bottom() <= results.top(), "{grid:?} {results:?}");
+        assert!(grid.size.height > results.size.height, "{size}: {grid:?}");
+    }
+}

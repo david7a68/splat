@@ -29,11 +29,11 @@ pub(super) fn render(
     };
     let toggle = kit::IconButton::new("left-panel-toggle", icons::SESSION_LIST, name)
         .hint(format!("{name} (Ctrl+Shift+\\)"))
-        .toggled(visible)
+        .selected(visible)
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_toggle_panel()));
     let available = super::comparison::available(root);
     let count = root.app.sessions.gv_notes().len();
-    let recordings = root.app.sessions.gv_recording_count();
+    let recordings = root.app.sessions.recordings.len();
     let entity = cx.weak_entity();
     let menu = kit::MenuButton::new(
         MENU,

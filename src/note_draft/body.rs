@@ -1,284 +1,333 @@
-//! A session note's words: the draft owns them, with their revision, a short log of changes and
-//! the one typing history (`history::Versions`). One note, one history, whichever view of it is
-//! drawn (the page's editor, the Notes panel's) or none. A view keeps the words only as a cache
-//! at a revision and follows the draft by its log ([`NoteBody::snapshot`]); it never decides
-//! what a difference means.
-//!
-//! The words change only through these writes, and the write decides who owns the Undo, so no
-//! write can have two owners or none:
-//! - [`NoteBody::edit`]: the DM's edit from a view (a range and its new text), at the revision
-//!   the view holds. One step of the typing history by the joining rule; when the draft moved
-//!   on, the edit is carried to the words now (`history::Applied::carried`): the DM's words are
-//!   never dropped.
-//! - [`NoteBody::own`] (and [`NoteBody::own_words`], which states the selection it leaves): the
-//!   app's own write (a picker's line, an insert at the caret). One closed step of the typing
-//!   history, recorded here whether or not an editor is drawn. Ctrl+Z takes it back.
-//! - [`NoteBody::act`]: an act with its own result line and `Undo …`. The typing history ends,
-//!   and the write gives the [`ActUndo`] the act's Undo record is built from. It is
-//!   `#[must_use]`, and `let _ =` of it is denied in the sessions code, so an act cannot drop its
-//!   Undo. [`NoteBody::undo_act`] is that Undo's write: it, too, ends the typing history.
-//! - [`NoteBody::loaded`]: words from the file (a load, a reload, a discard). No Undo.
-//! - [`NoteBody::undo`] and [`NoteBody::redo`]: a step of the typing history, with the selection
-//!   it puts back.
-//!
-//! Each write takes a fresh revision (unique in the process), and a value kept from the words
-//! beyond one event is a [`Place`]: made only for the revision it was taken at, and read back
-//! only while the words are that revision.
-//!
-//! Line endings are not words: each write turns `\r\n` and a lone `\r` into `\n`
-//! (`normalise_line_endings`, the note editor model's own), so no body holds a `\r`, and a write
-//! that had to normalise moves the selection it was given through that change. A note Splat
-//! saves has `\n` line endings; loading alone changes no file and asks for no save.
-//!
-//! A copy keeps the revision and the history.
+//! A note's words, with their revision, the log its views follow and the one typing history.
+//! The words change only through these writes, and no body holds a `\r`.
+use super::headings::SharedHeadings;
 use crate::design::text_draft::TextDraft;
+use crate::note_editor::folds::FoldOwner;
 use crate::note_editor::history::{
-    Applied, BodyRevision, Edit, Place, Snapshot, Stepped, Versions,
+    Applied, BodyRevision, Change, Edit, Joining, Logged, Open, Place, Placement, Snapshot, Step,
+    changes_between,
 };
+use crate::note_editor::{Selection, floor_boundary, normalise_line_endings, normalised_at};
 use std::ops::Range;
 use std::sync::OnceLock;
 
-/// The words, their revision, log and typing history. Reading goes through `Deref` to the words'
-/// draft.
+const LOG: usize = 64;
+
 #[derive(Debug)]
 pub struct NoteBody {
     text: TextDraft,
-    versions: Versions,
-    /// The snapshot of this revision, made once when a view asks (`snapshot`).
+    revision: BodyRevision,
+    load: BodyRevision,
+    log: Vec<Logged>,
+    done: Vec<Step>,
+    undone: Vec<Step>,
+    /// The steps of Redo that the last write ended: they come back when that write is cancelled.
+    ended: Vec<Step>,
+    folds: FoldOwner,
+    read: Read,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Read {
     snapshot: OnceLock<Snapshot>,
-    /// The Timeline event ids this revision's words link to, read once when a feature asks
-    /// (`mentions`).
     mentions: OnceLock<Vec<String>>,
-    /// How many words this revision's words show, counted once when a view asks (`word_count`).
     counted: OnceLock<usize>,
 }
 
+impl Default for NoteBody {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
 impl NoteBody {
-    /// Words as they were loaded: a fresh revision, no history.
     pub fn new(text: &str) -> Self {
-        let mut body = Self {
-            text: TextDraft::new(String::new()),
-            versions: Versions::new(),
-            snapshot: OnceLock::new(),
-            mentions: OnceLock::new(),
-            counted: OnceLock::new(),
-        };
-        body.loaded(text);
-        body
+        let revision = BodyRevision::next();
+        Self {
+            text: TextDraft::new(normalise_line_endings(text)),
+            revision,
+            load: revision,
+            log: Vec::new(),
+            done: Vec::new(),
+            undone: Vec::new(),
+            ended: Vec::new(),
+            folds: FoldOwner::default(),
+            read: Read::default(),
+        }
     }
 
-    /// The words' revision now.
     pub fn revision(&self) -> BodyRevision {
-        self.versions.revision()
+        self.revision
     }
 
-    /// The words, their revision and the log that leads to them: what a view follows. Made once
-    /// per revision.
     pub fn snapshot(&self) -> Snapshot {
-        self.snapshot
-            .get_or_init(|| self.versions.snapshot_shared(self.text.shared()))
-            .clone()
+        let snapshot = || Snapshot {
+            words: self.text.shared(),
+            revision: self.revision,
+            load: self.load,
+            folds: self.folds.clone(),
+            log: self.log.clone().into(),
+            headings: Default::default(),
+        };
+        self.read.snapshot.get_or_init(snapshot).clone()
     }
 
-    /// How many steps Undo and Redo can take.
-    pub fn steps(&self) -> (usize, usize) {
-        self.versions.steps()
-    }
-
-    /// Whether the typing history's steps replay to the words (tests).
-    pub fn replays(&self) -> bool {
-        self.versions.replays(self.text.as_str())
-    }
-
-    /// The bytes `range` of the words at revision `at`, kept for a later event: `None` unless
-    /// `at` is the revision now.
-    pub fn place(&self, at: BodyRevision, range: Range<usize>) -> Option<Place> {
-        self.versions.place(self.text.as_str(), at, range)
-    }
-
-    /// The bytes `range` of the words now, kept for a later event.
-    pub fn place_now(&self, range: Range<usize>) -> Option<Place> {
-        self.place(self.revision(), range)
-    }
-
-    /// A kept place, while the words are the revision it was kept at; else `None`.
-    pub fn read(&self, place: &Place) -> Option<Range<usize>> {
-        self.versions.read(place)
-    }
-
-    /// After every write: the snapshot is of the old words.
-    fn wrote(&mut self) {
-        self.snapshot = OnceLock::new();
-        self.mentions = OnceLock::new();
-        self.counted = OnceLock::new();
-    }
-
-    /// The headings of the words now (`crate::sessions::headings`): read once per revision, in
-    /// the revision's snapshot (`Snapshot::headings`), so every feature that finds a section in
-    /// the draft's words and every view of the note (its heading folds) share one parse.
-    pub fn headings(&self) -> crate::note_draft::headings::SharedHeadings {
+    pub fn headings(&self) -> SharedHeadings {
         self.snapshot().headings()
     }
 
-    /// How many words the note shows now (`word_count`), counted once per revision: a frame
-    /// that changes nothing reads the kept count.
     pub fn word_count(&self) -> usize {
-        *self.counted.get_or_init(|| word_count(self.as_str()))
+        *self.read.counted.get_or_init(|| word_count(&self.text))
     }
 
-    /// The Timeline event ids the words now link to (`referenced_ids`), read once per revision.
     pub fn mentions(&self) -> &[String] {
-        self.mentions
-            .get_or_init(|| splat_campaign::timeline::referenced_ids(self.as_str()))
+        self.read
+            .mentions
+            .get_or_init(|| splat_campaign::timeline::referenced_ids(&self.text))
     }
 
-    /// The DM's edit from a view whose words are revision `base` (see the module).
+    pub fn steps(&self) -> (usize, usize) {
+        (self.done.len(), self.undone.len())
+    }
+
+    pub fn place(&self, at: BodyRevision, range: Range<usize>) -> Option<Place> {
+        (at == self.revision && self.text.get(range.clone()).is_some()).then_some(Place {
+            range,
+            revision: at,
+        })
+    }
+
+    pub fn place_now(&self, range: Range<usize>) -> Option<Place> {
+        self.place(self.revision, range)
+    }
+
+    pub fn read(&self, place: &Place) -> Option<Range<usize>> {
+        (place.revision == self.revision).then(|| place.range.clone())
+    }
+
+    fn wrote(&mut self, changes: Vec<Change>, selection: Option<Placement>, step: bool) {
+        let from = std::mem::replace(&mut self.revision, BodyRevision::next());
+        if self.log.len() == LOG {
+            self.log.remove(0);
+        }
+        self.log.push(Logged {
+            from,
+            to: self.revision,
+            changes,
+            selection,
+            step,
+        });
+        self.read = Read::default();
+    }
+
     pub fn edit(&mut self, base: BodyRevision, edit: Edit) -> Applied {
-        let versions = &mut self.versions;
-        let applied = self.text.edit(|words| versions.edit(words, base, edit));
-        self.wrote();
-        applied
+        self.edit_as(base, edit, false)
     }
 
-    /// The DM's edit as the page changed it before recording it (`Versions::edit_stating`): one
-    /// step of the typing history, which one Ctrl+Z takes back whole.
+    /// `edit`, for an edit the page changed before it records it: the view takes the words and
+    /// the selection from the snapshot.
     pub fn edit_stating(&mut self, base: BodyRevision, edit: Edit) -> Applied {
-        let versions = &mut self.versions;
-        let applied = self
-            .text
-            .edit(|words| versions.edit_stating(words, base, edit));
-        self.wrote();
-        applied
+        self.edit_as(base, edit, true)
     }
 
-    /// The app's own write: one closed step of the typing history, which Ctrl+Z takes back. Each
-    /// view keeps its selection against the change.
+    fn edit_as(&mut self, base: BodyRevision, mut edit: Edit, restated: bool) -> Applied {
+        let from = self.revision;
+        let behind = base != from;
+        let mut applied = Applied {
+            revision: from,
+            from,
+            carried: behind,
+            made: false,
+        };
+        if behind && edit.exact {
+            applied.from = base;
+            return applied;
+        }
+        if behind {
+            // An edit from words the log no longer holds takes no word away.
+            let since = self.log.iter().position(|logged| logged.from == base);
+            let range = match since {
+                Some(first) => (self.log[first..].iter().flat_map(|logged| &logged.changes))
+                    .fold(edit.range, |range, change| change.covering(range)),
+                None => edit.range.start..edit.range.start,
+            };
+            let end = floor_boundary(&self.text, range.end);
+            edit.range = floor_boundary(&self.text, range.start).min(end)..end;
+            edit.before = Selection::of(edit.range.clone(), false);
+            edit.joining = Joining::AfterMove;
+        }
+        let at = edit.range.start;
+        let new = normalise_line_endings(&edit.text).into_owned();
+        if behind || new.len() != edit.text.len() {
+            edit.after = Selection::of(at + new.len()..at + new.len(), false);
+        }
+        let Some(old) = self.text.get(edit.range.clone()).map(str::to_owned) else {
+            return applied;
+        };
+        if edit.joining == Joining::Task && old == new {
+            return applied;
+        }
+        let change = Change {
+            at,
+            old: old.len(),
+            new: new.len(),
+        };
+        self.text
+            .edit(|words| words.replace_range(edit.range, &new));
+        let place = |selection| {
+            (edit.joining != Joining::Task).then_some(Placement {
+                selection,
+                cell: edit.cell,
+            })
+        };
+        let after = place(edit.after.clipped(&self.text));
+        self.record(
+            Step {
+                at,
+                open: Open::of(edit.joining, &old, &new),
+                old,
+                new,
+                before: place(edit.before),
+                after,
+            },
+            edit.joining,
+        );
+        let stated = after.filter(|_| behind || restated);
+        self.wrote(vec![change], stated, false);
+        Applied {
+            revision: self.revision,
+            carried: behind || restated,
+            made: true,
+            ..applied
+        }
+    }
+
+    fn record(&mut self, step: Step, joining: Joining) {
+        let undone = std::mem::take(&mut self.undone);
+        let ended = std::mem::replace(&mut self.ended, undone);
+        let undoes =
+            |last: &Step| last.at == step.at && last.old == step.new && last.new == step.old;
+        match joining {
+            Joining::Cancel if self.done.last().is_some_and(undoes) => {
+                self.done.pop();
+                self.undone = ended;
+            }
+            Joining::Cancel | Joining::UndoFile => self.done.clear(),
+            _ => {
+                if let Some(last) = self.done.last_mut() {
+                    if joining == Joining::Continues && last.join(&step) {
+                        return;
+                    }
+                    last.open = Open::Closed;
+                }
+                self.done.push(step);
+            }
+        }
+    }
+
     pub fn own<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
-        let mut scratch = TextDraft::new(self.text.as_str().to_owned());
-        let result = write(&mut scratch);
-        let _ = self.own_words(scratch.into_string(), None);
+        let mut words = TextDraft::new(self.text.as_str());
+        let result = write(&mut words);
+        self.own_words(words.into_string(), None);
         result
     }
 
-    /// The app's own write of the whole words, `after` the selection it leaves (bytes of the new
-    /// words; `None`: each view keeps its place against the changes). False, and nothing
-    /// changes, when the words are the same.
     pub fn own_words(
         &mut self,
         words: impl Into<String>,
         after: Option<(Range<usize>, bool)>,
     ) -> bool {
         let words = words.into();
-        let versions = &mut self.versions;
-        let changed = self.text.edit(|text| versions.own(text, &words, after));
-        if changed {
-            self.wrote();
-        }
-        changed
-    }
-
-    /// An act or its Undo ends the typing history.
-    fn reset(&mut self, words: &str) {
-        self.text.edit(|text| self.versions.reset(text, words));
-        self.wrote();
-    }
-
-    /// An act's write: the typing history ends here, and the act's Undo is built from what comes
-    /// back (the only way to build it).
-    pub fn act(&mut self, write: impl FnOnce(&mut TextDraft)) -> ActUndo {
-        let before = self.text.as_str().to_owned();
-        let mut scratch = TextDraft::new(before.clone());
-        write(&mut scratch);
-        self.reset(scratch.as_str());
-        ActUndo {
-            before,
-            after: self.text.as_str().to_owned(),
-        }
-    }
-
-    /// A picker insertion is both a typing step and a named checked action.
-    /// Ctrl+Z in the editor still reaches the typing that preceded it.
-    pub fn insert_act(&mut self, after: String) -> ActUndo {
-        let before = self.text.as_str().to_owned();
-        self.own_words(after, None);
-        ActUndo {
-            before,
-            after: self.text.as_str().to_owned(),
-        }
-    }
-
-    /// A rewards act's write (F7), or its Undo's: an act's write whose Undo is the draft's
-    /// rewards record (`Draft::undo_rewards`), so no `ActUndo` is built. The typing history ends.
-    pub fn rewards_act(&mut self, words: &str) {
-        self.reset(words);
-    }
-
-    /// An act's Undo: the words before the act come back while the words are the ones it left.
-    /// The typing history ends here too. False, and nothing changes, when the words differ.
-    pub fn undo_act(&mut self, act: &ActUndo) -> bool {
-        if !self.text.same_words(&act.after) {
+        let new = normalise_line_endings(&words).into_owned();
+        let changes = changes_between(&self.text, &new);
+        let (Some(first), Some(last)) = (changes.first(), changes.last()) else {
             return false;
-        }
-        self.reset(&act.before);
+        };
+        let start = first.at;
+        let tail = new.len() - (last.at + last.new);
+        let after = after.map(|(range, reversed)| Placement {
+            selection: Selection::of(range, reversed).map(|at| normalised_at(&words, at)),
+            cell: false,
+        });
+        let step = Step {
+            at: start,
+            old: self.text[start..self.text.len() - tail].to_owned(),
+            new: new[start..new.len() - tail].to_owned(),
+            before: None,
+            after,
+            open: Open::Closed,
+        };
+        let _ = self.text.replace(new);
+        self.record(step, Joining::Alone);
+        self.wrote(changes, after, false);
         true
     }
 
-    /// Words from the file (a load, a reload, a discard): the typing history ends, no Undo, and
-    /// a new load (`Snapshot::load`: a view takes what a load gives, such as the Notes panel's
-    /// window, again).
+    pub fn act(&mut self, words: &str) {
+        let new = normalise_line_endings(words);
+        let changes = changes_between(&self.text, &new);
+        let _ = self.text.replace(new);
+        self.done.clear();
+        self.undone.clear();
+        self.wrote(changes, None, false);
+    }
+
     pub fn loaded(&mut self, words: &str) {
-        self.text.edit(|text| self.versions.loaded(text, words));
-        self.wrote();
+        self.act(words);
+        self.load = self.revision;
     }
 
-    /// Ctrl+Z: the typing history's last step, with the selection it puts back.
-    pub fn undo(&mut self) -> Option<Stepped> {
-        self.step(true)
+    pub fn step(&mut self, back: bool) -> bool {
+        let (from, to) = if back {
+            (&mut self.done, &mut self.undone)
+        } else {
+            (&mut self.undone, &mut self.done)
+        };
+        let Some(mut step) = from.pop() else {
+            return false;
+        };
+        step.open = Open::Closed;
+        let (now, then, place) = if back {
+            (&step.new, &step.old, step.before)
+        } else {
+            (&step.old, &step.new, step.after)
+        };
+        let change = Change {
+            at: step.at,
+            old: now.len(),
+            new: then.len(),
+        };
+        self.text
+            .edit(|words| words.replace_range(change.at..change.at + change.old, then));
+        let place = place.map(|place| Placement {
+            selection: place.selection.clipped(&self.text),
+            ..place
+        });
+        to.push(step);
+        self.wrote(vec![change], place, true);
+        true
     }
 
-    /// Ctrl+Y: the step Undo took back last.
-    pub fn redo(&mut self) -> Option<Stepped> {
-        self.step(false)
-    }
-
-    pub fn step(&mut self, back: bool) -> Option<Stepped> {
-        let stepped = self.text.edit(|words| self.versions.step(words, back));
-        self.wrote();
-        stepped
-    }
-}
-
-/// What an act's write left, and what it took: the act's Undo record is built from it
-/// (`NoteUndo`, a plan line's or a removed group's Undo). Made by [`NoteBody::act`] and [`NoteBody::insert_act`].
-#[must_use = "an act’s write ends the text history: keep its Undo"]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActUndo {
-    before: String,
-    after: String,
-}
-
-impl ActUndo {
-    /// The words before the act.
-    pub fn before(&self) -> &str {
-        &self.before
-    }
-
-    /// The words the act left.
-    pub fn after(&self) -> &str {
-        &self.after
+    pub fn into_string(self) -> String {
+        self.text.into_string()
     }
 }
 
-/// A copy is another document of the same words (`TextDraft::copy_as_new`) at the same
-/// revision, with the same history.
+/// A copy is another document at the same revision, with the same history and its own folds.
 impl Clone for NoteBody {
     fn clone(&self) -> Self {
         Self {
-            text: self.text.copy_as_new(),
-            versions: self.versions.copy_as_new(),
-            snapshot: OnceLock::new(),
-            mentions: self.mentions.clone(),
-            counted: self.counted.clone(),
+            text: self.text.clone(),
+            log: self.log.clone(),
+            done: self.done.clone(),
+            undone: self.undone.clone(),
+            ended: self.ended.clone(),
+            folds: FoldOwner::default(),
+            read: Read {
+                snapshot: OnceLock::new(),
+                ..self.read.clone()
+            },
+            ..*self
         }
     }
 }
@@ -290,108 +339,56 @@ impl std::ops::Deref for NoteBody {
     }
 }
 
-/// The words.
-impl std::fmt::Display for NoteBody {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.text.fmt(f)
-    }
-}
-
-impl NoteBody {
-    /// The words, as the body ends.
-    pub fn into_string(self) -> String {
-        self.text.into_string()
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// How many times a note's words were counted on this thread (`word_count`): a test reads it,
-/// and a frame where nothing changed counts none.
-#[cfg(any(test, feature = "test-support"))]
-pub fn words_counted() -> usize {
-    COUNTED.with(std::cell::Cell::get)
-}
-
-/// The words `body` shows, as the Reader's parse reads them (`note_editor::parse`): the runs of
-/// letters between blanks in its text and code. The marks are no words, so `**bold** word` is
-/// two and a link counts its label, not its target; a block's end and a line break end a word.
-/// O(the words), once per revision (`NoteBody::word_count`).
 pub fn word_count(body: &str) -> usize {
-    #[cfg(any(test, feature = "test-support"))]
-    COUNTED.with(|counted| counted.set(counted.get() + 1));
-    use pulldown_cmark::Event;
-    let mut count = 0;
-    // Whether the last letter read was inside a word: a mark between two letters joins them.
-    let mut inside = false;
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    let mut shown = String::new();
     for (event, _) in crate::note_editor::parse(body) {
-        let text = match &event {
-            Event::Text(text) | Event::Code(text) => text,
-            Event::Start(_) | Event::End(_) => {
-                // A block's edges end a word; an inline mark (`**`, a link) does not.
-                if !matches!(
-                    &event,
-                    Event::Start(
-                        pulldown_cmark::Tag::Emphasis
-                            | pulldown_cmark::Tag::Strong
-                            | pulldown_cmark::Tag::Strikethrough
-                            | pulldown_cmark::Tag::Link { .. }
-                    ) | Event::End(
-                        pulldown_cmark::TagEnd::Emphasis
-                            | pulldown_cmark::TagEnd::Strong
-                            | pulldown_cmark::TagEnd::Strikethrough
-                            | pulldown_cmark::TagEnd::Link
-                    )
-                ) {
-                    inside = false;
-                }
-                continue;
-            }
-            _ => {
-                inside = false;
-                continue;
-            }
-        };
-        for letter in text.chars() {
-            if letter.is_whitespace() {
-                inside = false;
-            } else if !inside {
-                inside = true;
-                count += 1;
-            }
+        match event {
+            Event::Text(text) | Event::Code(text) => shown.push_str(&text),
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. })
+            | Event::End(
+                TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link,
+            ) => {}
+            _ => shown.push(' '),
         }
     }
-    count
+    shown.split_whitespace().count()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The words a note shows: the marks are no words and join none, a link counts its label,
-    /// a block's end ends a word, and another script's words count as their blanks part them.
     #[test]
-    fn the_words_a_note_shows_are_counted_once_a_revision() {
-        assert_eq!(word_count(""), 0);
-        assert_eq!(word_count("# The Ford\n\nThe **bold** word."), 5);
-        assert_eq!(
-            word_count("**half**way and [the gate](https://gate.example)"),
-            4
-        );
-        assert_eq!(
-            word_count("- one\n- two\n\n| a | b |\n| - | - |\n| c | d |"),
-            6
-        );
-        assert_eq!(word_count("Café 東京 🐉"), 3);
-        let mut body = NoteBody::new("One two.");
-        let counted = words_counted();
-        assert_eq!(body.word_count(), 2);
-        assert_eq!(body.word_count(), 2);
-        assert_eq!(words_counted(), counted + 1, "once for the revision");
-        assert!(body.own_words("One two three.", None));
-        assert_eq!(body.word_count(), 3, "counted again after an edit");
+    fn a_note_counts_the_words_it_shows() {
+        for (body, words) in [
+            ("", 0),
+            ("# The Ford\n\nThe **bold** word.", 5),
+            ("**half**way and [the gate](https://gate.example)", 4),
+            ("- one\n- two\n\n| a | b |\n| - | - |\n| c | d |", 6),
+            ("Café 東京 🐉", 3),
+        ] {
+            assert_eq!(word_count(body), words, "{body}");
+        }
+    }
+
+    #[test]
+    fn typing_on_older_words_takes_no_other_word() {
+        // Past the log's reach the typed words go in beside the others.
+        for (writes, now) in [(1, "Ash 0. One six."), (65, "Ash six64. One two.")] {
+            let mut body = NoteBody::new("One two.");
+            let old = body.revision();
+            for write in 0..writes {
+                body.act(&format!("Ash {write}. One two."));
+            }
+            let caret = Selection::of(7..7, false);
+            body.edit(old, Edit::alone(4..7, "six".into(), caret, caret));
+            assert_eq!(body.as_str(), now);
+        }
+        // The caret of the app's own words stands after the same word with `\r\n` lines.
+        let mut body = NoteBody::new("");
+        body.own_words("One\r\ntwo", Some((5..8, false)));
+        let caret = body.log[0].selection.unwrap().selection;
+        assert_eq!(&body.text[caret.range()], "two");
     }
 }

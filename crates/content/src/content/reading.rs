@@ -10,7 +10,6 @@ pub struct Reading {
     pub summary: String,
     #[serde(default = "related_heading")]
     pub related_heading: String,
-    /// Resource keys or UUIDs mapped to the labels readers see.
     #[serde(default)]
     pub related: BTreeMap<String, String>,
 }

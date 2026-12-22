@@ -1,77 +1,21 @@
-//! A read-only destination when a local draft has no editor. Only the
-//! supplying owner can retire the reviewed version or put it back.
-use super::{SplatRoot, kit, links, pages::States};
-use crate::Splat;
-use crate::design::{
-    self,
-    outcome::{KeptOutcome, Notice, PaneFrame, UndoStep, Verb, discarded_draft},
-};
+//! A read-only view of a draft that no editor can open: copy it, or discard it with an Undo.
+use super::{SplatRoot, kit};
+use crate::design::Acts;
 use gpui::{AnyElement, Context, ParentElement, SharedString, Window};
 use std::rc::Rc;
 use uuid::Uuid;
 
-#[derive(Clone, Eq, PartialEq)]
-pub(super) enum DraftId {
-    EntryName(links::NameKey),
-    Npc(links::Host),
-    Thread(Uuid, Uuid),
-    Screen(String),
-    Library(String),
-}
-
-#[derive(Clone, Eq, PartialEq)]
-struct Owner(Option<Uuid>, DraftId);
-design::results::result_scope!(Owner, 0: Option<Uuid>);
-
-impl Owner {
-    fn current(&self, active: Option<Uuid>) -> bool {
-        self.0 == active
-    }
-}
-
-type Live = dyn Fn(&Splat, &States) -> bool;
-type Restore = dyn Fn(&mut Splat, &mut States) -> bool;
-
-pub(super) struct DiscardedDraft {
-    live: Box<Live>,
-    undo: Box<Restore>,
-}
-
-impl DiscardedDraft {
-    pub(crate) fn new(
-        live: impl Fn(&Splat, &States) -> bool + 'static,
-        undo: impl Fn(&mut Splat, &mut States) -> bool + 'static,
-    ) -> Self {
-        Self {
-            live: Box::new(live),
-            undo: Box::new(undo),
-        }
-    }
-}
-
-struct ResultLine {
-    owner: Owner,
-    label: String,
-    action: DiscardedDraft,
-}
-
-impl design::results::Kept for ResultLine {
-    type Owner = Owner;
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Owner {
-        self.owner.clone()
-    }
-}
-
-type Discard = dyn Fn(&mut SplatRoot) -> Option<DiscardedDraft>;
+/// Puts a discarded draft back. False when another draft has its place.
+type Undo = Box<dyn Fn(&mut SplatRoot) -> bool>;
+type Discard = Box<dyn Fn(&mut SplatRoot) -> Option<Undo>>;
 
 struct Review {
-    opening: design::memo::Revision,
-    owner: Owner,
+    campaign: Option<Uuid>,
+    id: String,
     label: String,
-    reason: String,
+    reason: &'static str,
     words: SharedString,
-    discard: Box<Discard>,
+    discard: Discard,
 }
 
 #[derive(Default)]
@@ -85,103 +29,64 @@ enum View {
 #[derive(Default)]
 pub(super) struct State {
     view: View,
-    discarded: design::Results<Owner, ResultLine>,
-    refusal: Option<&'static str>,
+    pub(super) acts: Acts<SplatRoot>,
+    refused: bool,
 }
 
 impl SplatRoot {
-    pub(super) fn review_draft(
+    pub(crate) fn review_draft(
         &mut self,
-        id: DraftId,
+        id: String,
         label: String,
-        reason: String,
+        reason: &'static str,
         words: String,
-        discard: impl Fn(&mut Self) -> Option<DiscardedDraft> + 'static,
+        discard: impl Fn(&mut Self) -> Option<Undo> + 'static,
     ) {
-        let campaign = self.app.campaigns.active_id();
-        self.draft_review.refusal = None;
-        self.draft_review.view = View::Reading(
-            Rc::new(Review {
-                opening: design::memo::Revised::new(()).revision(),
-                owner: Owner(campaign, id),
-                label,
-                reason,
-                words: words.into(),
-                discard: Box::new(discard),
-            }),
-            None,
-        );
-    }
-
-    fn discarded_in<'a>(
-        &'a self,
-        active: &'a Option<Uuid>,
-    ) -> impl Iterator<Item = design::results::Shown<'a, ResultLine>> {
-        let results = &self.draft_review.discarded;
-        results
-            .newest_first(active)
-            .filter(|line| (line.value().action.live)(&self.app, &self.pages))
+        let review = Review {
+            campaign: self.app.campaigns.active_id(),
+            id,
+            label,
+            reason,
+            words: words.into(),
+            discard: Box::new(discard),
+        };
+        self.show_review(View::Reading(Rc::new(review), None));
     }
 
     pub(super) fn has_discarded_drafts(&self) -> bool {
-        self.discarded_in(&self.app.campaigns.active_id())
-            .next()
-            .is_some()
-    }
-
-    /// A later edit ends the old Undo, even if that edit is then cleared.
-    pub(super) fn expire_draft_results(&mut self) {
-        let active = self.app.campaigns.active_id();
-        self.draft_review.discarded.end_unreachable(|line| {
-            !line.owner.current(active) || (line.action.live)(&self.app, &self.pages)
-        });
+        !self.draft_review.acts.is_empty()
     }
 
     pub(super) fn show_discarded_drafts(&mut self) {
-        self.draft_review.refusal = None;
-        self.draft_review.view = View::Results;
+        self.show_review(View::Results);
+    }
+
+    fn show_review(&mut self, view: View) {
+        self.draft_review.refused = false;
+        self.draft_review.view = view;
     }
 
     fn discard_review(&mut self, seen: &Review) {
-        if !matches!(&self.draft_review.view, View::Reading(now, _) if now.opening == seen.opening)
-        {
+        let same = seen.campaign == self.app.campaigns.active_id();
+        let Some(undo) = same.then(|| (seen.discard)(self)).flatten() else {
+            self.draft_review.refused = true;
             return;
-        }
-        if seen.owner.current(self.app.campaigns.active_id())
-            && let Some(action) = (seen.discard)(self)
-        {
-            self.draft_review.discarded.record(ResultLine {
-                owner: seen.owner.clone(),
-                label: seen.label.clone(),
-                action,
-            });
-            self.show_discarded_drafts();
-            self.checkpoint();
-        } else {
-            self.draft_review.refusal = Some(
-                "The draft or its source changed. Close this review and open the draft again.",
-            );
-        }
-    }
-
-    fn restore_review(&mut self, ticket: design::results::Ticket) {
-        let active = self.app.campaigns.active_id();
-        let result = self
-            .draft_review
-            .discarded
-            .undo(&ticket, &active)
-            .apply(|line| {
-                ((line.action.live)(&self.app, &self.pages)
-                    && (line.action.undo)(&mut self.app, &mut self.pages))
-                .then_some(())
-                .ok_or(())
-            });
-        if result.is_ok() {
-            self.draft_review.view = View::Closed;
-            self.checkpoint();
-        } else {
-            self.draft_review.refusal = Some("The draft changed. Splat could not restore it.");
-        }
+        };
+        self.draft_review.acts.done(
+            &seen.id,
+            format!("Discarded the draft of “{}”.", seen.label),
+            format!("Undo discard of {}", seen.label),
+            move |root| {
+                if !undo(root) {
+                    return Err("The draft changed. Splat could not restore it.".to_owned());
+                }
+                root.show_review(View::Closed);
+                root.checkpoint();
+                Ok(())
+            },
+        );
+        self.show_discarded_drafts();
+        self.checkpoint();
     }
 
     pub(super) fn review_dialog(
@@ -189,84 +94,50 @@ impl SplatRoot {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let close = |root: &mut Self| root.draft_review.view = View::Closed;
-        let dialog = kit::Dialog::new(
-            "draft-review",
-            match self.draft_review.view {
-                View::Closed => return None,
-                View::Reading(..) => "Review draft",
-                View::Results => "Discarded drafts",
-            },
-        )
-        .action(
-            kit::Button::secondary("close-draft-review", "Close").on_click(kit::clicked(cx, close)),
-        )
-        .on_escape(kit::on_act(cx, close))
-        .children(self.draft_review.refusal.map(kit::help));
-        let dialog = match &self.draft_review.view {
+        let state = &self.draft_review;
+        let title = match state.view {
             View::Closed => return None,
-            View::Reading(review, receipt) => {
-                let seen = review.clone();
-                let opening = review.opening;
-                let copy = if matches!(review.owner.1, DraftId::EntryName(_)) {
-                    "Copy name"
-                } else {
-                    "Copy draft"
-                };
-                dialog
-                    .child(kit::body_text(review.label.clone()))
-                    .child(kit::help(review.reason.clone()))
-                    .child(kit::body_text(review.words.clone()))
-                    .action(
-                        kit::Button::primary("copy-reviewed-draft", copy)
-                            .copied(receipt.as_ref().and_then(kit::Copied::owner).is_some())
-                            .on_click(cx.listener(move |root, _, window, cx| {
-                                if let View::Reading(review, receipt) = &mut root.draft_review.view
-                                    && review.opening == opening
-                                    && review.owner.current(root.app.campaigns.active_id())
-                                {
-                                    *receipt = Some(kit::Copied::write(
-                                        (),
-                                        review.words.to_string(),
-                                        window,
-                                        cx,
-                                    ));
-                                }
-                            })),
-                    )
-                    .action(
-                        kit::Button::destructive("discard-reviewed-draft", "Discard draft")
-                            .on_click(kit::clicked(cx, move |root| root.discard_review(&seen))),
-                    )
-            }
-            View::Results => {
-                let frame = PaneFrame::new();
-                let lines = self
-                    .discarded_in(&self.app.campaigns.active_id())
-                    .map(|line| {
-                        line.outcome(&frame, |result| {
-                            KeptOutcome::Notice(
-                                Notice::new(discarded_draft(&result.label)),
-                                UndoStep::of(Verb::Discard, result.label.clone()).pressed_as(()),
-                            )
-                        })
-                        .into_plain()
-                    })
-                    .collect();
-                let scope = kit::UndoScope::new("discarded-drafts");
-                dialog.child(scope.surface(kit::v_flex().children(kit::messages::lines(
-                    "discarded-draft-results",
-                    &scope,
-                    lines,
-                    kit::messages::handler(cx, |root, press, _, cx| {
-                        if let Some(ticket) = press.ticket {
-                            root.restore_review(ticket);
-                        }
-                        cx.notify();
-                    }),
-                ))))
-            }
+            View::Reading(..) => "Review draft",
+            View::Results => "Discarded drafts",
         };
+        let close = |root: &mut Self| root.show_review(View::Closed);
+        let done = kit::Button::secondary("close-draft-review", "Close");
+        let refusal =
+            "The draft or its source changed. Close this review and open the draft again.";
+        let dialog = kit::Dialog::new("draft-review", title)
+            .action(done.on_click(kit::clicked(cx, close)))
+            .on_escape(kit::on_act(cx, close))
+            .children(state.refused.then(|| kit::help(refusal)));
+        let View::Reading(review, copied) = &state.view else {
+            let scope = kit::UndoScope::new("discarded-drafts");
+            let lines = kit::acts(
+                "discarded-draft",
+                &scope,
+                state.acts.newest_first(),
+                cx,
+                |root| root,
+                |root| &mut root.draft_review.acts,
+            );
+            let lines = kit::v_flex().children(lines);
+            return Some(dialog.child(scope.surface(lines)).present(window, cx));
+        };
+        let copy = kit::Button::primary("copy-reviewed-draft", "Copy draft")
+            .copied(copied.as_ref().and_then(kit::Copied::owner).is_some())
+            .on_click(cx.listener(|root, _, window, cx| {
+                if let View::Reading(review, copied) = &mut root.draft_review.view {
+                    let words = review.words.to_string();
+                    *copied = Some(kit::Copied::write((), words, window, cx));
+                }
+            }));
+        let seen = review.clone();
+        let discard = kit::Button::destructive("discard-reviewed-draft", "Discard draft")
+            .on_click(kit::clicked(cx, move |root| root.discard_review(&seen)));
+        let dialog = dialog
+            .child(kit::body_text(review.label.clone()))
+            .child(kit::help(review.reason))
+            .child(kit::body_text(review.words.clone()))
+            .action(copy)
+            .action(discard);
         Some(dialog.present(window, cx))
     }
 }

@@ -32,10 +32,10 @@ block and spell header lines keep hard line breaks. The page notes and PDF
 provide the layout reference. The importer does not interpret prose as mechanics
 or execute embedded text.
 
-To change the importer, run `devenv shell -- bash scripts/regenerate_srd.sh`. It
-regenerates the SRD and the definitions in place, then moves the `source_sha256`
-pins in the reviewed specs from the committed notes to the new ones. It stops if the ordered source text changes; review such changes against the PDF. Commit
-the specs and the notes together.
+To change the importer, run [`scripts/regenerate_srd.sh`](../scripts/regenerate_srd.sh) in
+`devenv shell`. It regenerates the SRD and the definitions in place, then moves the `source_sha256`
+pins in the reviewed specs from the committed notes to the new ones. It stops if the ordered source
+text changes; review such changes against the PDF. Commit the specs and the notes together.
 
 ## Source-reference schema extension
 
@@ -57,12 +57,8 @@ Namespaced keys use `dnd2024:reference/<category>/<slug>`; page keys use
 `dnd2024:reference/pages/001`. UUIDs are deterministically derived from the
 source URL and logical key, independently of the disk path.
 
-These are reference notes, **not** typed creature, item, spell or rule definitions.
-They cannot satisfy an executable definition reference or the examples'
-`dnd2024:core` engine contract. Converting source rules into checked mechanics
-is separate work. Campaign selection and a library UI are not implemented by
-this import. The embedded package is available through `splat::content::builtin`
-and the verification CLI.
+These are reference notes, **not** typed creature, item, spell or rule definitions. The typed ones
+are in the [definition catalogue](srd-definitions.md). The app embeds both packages.
 
 ## Verification
 
@@ -71,8 +67,6 @@ Run from the repository:
 ```sh
 devenv shell -- cargo run --locked --bin verify-content
 devenv shell -- cargo run --locked --bin verify-content -- docs/design/examples
-devenv shell -- cargo test --locked
-devenv shell check
 ```
 
 The CLI prints a JSON report and exits with status 1 on errors. Without paths it
@@ -90,13 +84,8 @@ marked inventory tables, separate item pools, container targets, and local and
 cross-setup containment cycles. Missing optional dependencies are allowed.
 Unknown Splat properties are retained with a warning; non-Splat metadata is retained.
 
-This is an initial structural reader, not complete schema conformance. Nested
-mechanics, ownership scopes, selections, expression types, local action bindings,
-rule compatibility, replay fingerprints and game outcomes still need their
-respective validators and engine. The structural report says `executable_entries: 0`. The separate
-[`--executable` check](execution-proof.md) compiles the converted execution profiles.
-The 17 design notes pass the supported checks; this does not establish that a
-simulation can run them.
+This checks structure only. Nested mechanics, ownership scopes, selections, expression types and
+rule compatibility have no validator, so the report says `executable_entries: 0`.
 
 ## Reproduce the import
 

@@ -1,39 +1,6 @@
-//! Markdown note syntax shared by the app and saved data readers.
-
 pub use splat_content::content::links::NOTE_LINK;
+pub use splat_content::split_note;
 
-/// The frontmatter block with its fences, and the body after it. Line endings are not words: each
-/// line may end in `\n`, `\r\n` or a lone `\r`, so a file whose opening fence ends in `\r\n`
-/// and whose closing fence ends in `\n` keeps its frontmatter (and with it the note's id). The
-/// block ends after the closing fence's own line ending; the closing fence comes after at least
-/// one line.
-pub fn split_note(text: &str) -> Option<(&str, &str)> {
-    let mut at = text.len() - text.strip_prefix('\u{feff}').unwrap_or(text).len();
-    // The line after the opening fence: 0 is the fence itself, and the closing fence comes after
-    // at least one line.
-    let mut lines = 0;
-    while at < text.len() {
-        let rest = &text[at..];
-        let line = rest.find(['\r', '\n']).unwrap_or(rest.len());
-        let ending = if rest[line..].starts_with("\r\n") {
-            2
-        } else {
-            usize::from(line < rest.len())
-        };
-        let fence = &rest[..line] == "---";
-        if lines == 0 && !(fence && ending > 0) {
-            return None;
-        }
-        at += line + ending;
-        if fence && lines > 1 {
-            return Some((&text[..at], &text[at..]));
-        }
-        lines += 1;
-    }
-    None
-}
-
-/// The first number of an XP line: `XP 1,250 for 3 at 0 HP` is 1,250.
 pub fn first_number(words: &str) -> Option<u64> {
     let start = words.find(|c: char| c.is_ascii_digit())?;
     let digits: String = words[start..]

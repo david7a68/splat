@@ -1,23 +1,66 @@
-//! The requests that one part of the app leaves for another in the state context
-//! (`state_context::StateContext`), each a typed slot. A page or a reader sets one when the DM
-//! presses something whose answer belongs to another page; the frame logic takes it
-//! (`Splat::route`, `Splat::poll_background`, `Splat::follow_world`) and acts.
-use crate::state_context::Slot;
+//! What one part of the app asks of another.
+use crate::{
+    content_workspace::CopySource,
+    lookup::{EntryFile, NoteFile, card::Destination},
+    persistence::Campaign,
+    state_context::Slot,
+    world::{
+        MadeNote, SceneSession, StartFight,
+        reader::{AddToFight, Join},
+    },
+};
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
-/// The content index that readers resolve their links in (set by `Splat::poll_background`).
-pub const LINK_INDEX: Slot<Arc<crate::lookup::ContentIndex>> = Slot::new("reader_link_index");
+/// A part that has no app in hand leaves this in its own `asks`. `Splat::route` takes them all.
+pub enum Ask {
+    Entry(Uuid),
+    Open(Destination),
+    NoteLink(String, Option<NoteFile>),
+    /// The words of a `lookup:` link.
+    Words(String),
+    /// Search for a name that no note has.
+    Find(String),
+    Event(String),
+    Session(Uuid),
+    /// The session whose plan opened the editor.
+    BackToSession(Uuid),
+    SessionsPage,
+    Encounters,
+    NewEncounter,
+    Rule(Uuid),
+    /// A participant of the run, by its place.
+    Arrival(usize),
+    StartFight(StartFight),
+    AddToFight(AddToFight),
+    Join(Join),
+    SceneLog(SceneLog),
+    /// Add a saved encounter or group to the plan that asked for it.
+    PlanLink(Result<String, String>),
+    /// The old name and the new one.
+    GroupRenamed(String, String),
+    NpcMade(Campaign, MadeNote),
+    Copy(CopySource),
+    /// This campaign's settings file changed.
+    Manifest(PathBuf),
+    CampaignWritten,
+    ReadFiles,
+    ReadRuns,
+    ContinueRun,
+    File(EntryFile),
+    Packages,
+    /// A group of the run, by its file.
+    RunGroup(String),
+}
 
-/// The file a reader showed when the DM pressed a note link in it: `None` for a reader with no
-/// note of its own.
-pub const CLICKED_READER_DOCUMENT: Slot<Option<crate::lookup::NoteFile>> =
-    Slot::new("clicked_reader_document");
+pub struct SceneLog {
+    pub entry: Uuid,
+    pub name: String,
+    pub words: String,
+    pub session: Option<SceneSession>,
+}
 
-/// Use a package's entry in the campaign: the package and the entry.
-pub const USE_PACKAGE_ENTRY: Slot<(Uuid, Uuid)> = Slot::new("use_package_entry");
-
-/// A repair may identify one missing member among several in the same file.
+/// A file to repair in the Library, and the link in it that is wrong.
 #[derive(Clone)]
 pub struct LibraryRepair {
     pub path: PathBuf,
@@ -30,24 +73,8 @@ impl LibraryRepair {
     }
 }
 
-/// Open a World note in World and other files in Library.
-pub const OPEN_LIBRARY_REPAIR: Slot<LibraryRepair> = Slot::new("open_library_repair");
-
-/// Show an encounter's NPC on the World page.
-pub const REVEAL_ENCOUNTER_NPC: Slot<Uuid> = Slot::new("reveal_encounter_npc");
-
-/// Edit the run's encounter on the Encounters page.
-pub const EDIT_RUN_ENCOUNTER: Slot<Uuid> = Slot::new("edit_run_encounter");
-
-/// Open the campaign's Packages tab.
-pub const OPEN_CAMPAIGN_PACKAGES: Slot<bool> = Slot::new("open_campaign_packages");
-
-/// Open the account settings.
-pub const OPEN_ACCOUNT_SETTINGS: Slot<bool> = Slot::new("open_account_settings");
-
-/// An encounter's identity changed on disk, so the run and the plan read it again.
-pub const ENCOUNTER_IDENTITY_CHANGED: Slot<bool> = Slot::new("encounter_identity_changed");
-
-/// The window got the focus back (the DM came back from Obsidian or a file manager): Lookup
-/// checks the files again (`Lookup::check_files`).
+pub const LINK_INDEX: Slot<Arc<crate::lookup::ContentIndex>> = Slot::new("reader_link_index");
+/// A link that the DM pressed in drawn Markdown.
+pub const PRESSED_LINK: Slot<Ask> = Slot::new("pressed_link");
+/// The window got the focus back: Lookup checks the files again.
 pub const WINDOW_ACTIVATED: Slot<bool> = Slot::new("window_activated");

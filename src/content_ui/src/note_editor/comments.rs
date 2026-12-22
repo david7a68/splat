@@ -1,15 +1,9 @@
-//! Obsidian's comments: `%%` starts one and the next `%%` ends it, inside a line or over many
-//! lines and blocks. Read hides them; Write keeps them. The one function that finds them
-//! (`comments`).
-use super::{excess_cells, parse};
+//! Obsidian's comments: `%%` starts one and the next `%%` ends it, over blocks too. In code it is a word.
+//! A comment with no end runs to the end of the words.
+use super::{excess_cells, parse, projection::copy_except};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::ops::Range;
 
-/// The bytes of each comment in `words`, from its opening `%%` to the end of its closing one, in
-/// order. A `%%` in code (a code span or a code block) is a word, not a mark. A table row's
-/// cells past its table's columns (`excess_cells`), which the parse drops and the Reader draws,
-/// are words too. A comment with no closing `%%` runs to the end of the words, as Obsidian reads
-/// one. O(the words), once for each preparation of the words.
 pub fn comments(words: &str) -> Vec<Range<usize>> {
     let Some(mut marks) = Marks::of(words) else {
         return Vec::new();
@@ -20,8 +14,6 @@ pub fn comments(words: &str) -> Vec<Range<usize>> {
     marks.comments()
 }
 
-/// The `%%` marks of one parse of `words`, read event by event: a reader that already walks the
-/// parse (`note_editor::parse`) finds the comments (`comments`) with no second one.
 pub struct Marks<'w> {
     words: &'w str,
     marks: Vec<usize>,
@@ -30,7 +22,6 @@ pub struct Marks<'w> {
 }
 
 impl<'w> Marks<'w> {
-    /// `None` when `words` hold no `%%`: they have no comment.
     pub fn of(words: &'w str) -> Option<Self> {
         words.contains("%%").then_some(Self {
             words,
@@ -40,9 +31,7 @@ impl<'w> Marks<'w> {
         })
     }
 
-    /// The next event of the parse of the words, with its bytes.
     pub fn read(&mut self, event: &Event, range: &Range<usize>) {
-        /// Each `%%` in `range` of `words`, onto `marks`.
         fn marks_in(words: &str, range: Range<usize>, marks: &mut Vec<usize>) {
             let mut at = range.start;
             while let Some(found) = words[at..range.end].find("%%") {
@@ -64,7 +53,6 @@ impl<'w> Marks<'w> {
         }
     }
 
-    /// The comments, once the parse has been read to its end.
     pub fn comments(self) -> Vec<Range<usize>> {
         let (pairs, last) = self.marks.as_chunks::<2>();
         pairs
@@ -75,9 +63,6 @@ impl<'w> Marks<'w> {
     }
 }
 
-/// The comments of one text (`comments`), to ask whether a place in it is inside one. Every
-/// reader that leaves out a commented line (the plan's lines, Carry over) asks here, so they
-/// agree about which lines a comment holds.
 pub struct Commented(Vec<Range<usize>>);
 
 impl Commented {
@@ -85,8 +70,6 @@ impl Commented {
         Self(comments(words))
     }
 
-    /// Whether byte `at` is inside a comment. The comments are in order and apart: one search
-    /// finds the one that could hold `at`.
     pub fn holds(&self, at: usize) -> bool {
         self.0
             .get(self.0.partition_point(|comment| comment.end <= at))
@@ -94,22 +77,12 @@ impl Commented {
     }
 }
 
-/// `words` without their comments (`comments`): the words a reader of the note sees. A step
-/// that splits, copies or draws a note's words for reading takes them from here, once, before
-/// it splits them, so no part of it can cut a comment in two or see a line inside one.
 pub fn without_comments(words: &str) -> std::borrow::Cow<'_, str> {
     let found = comments(words);
     if found.is_empty() {
         return std::borrow::Cow::Borrowed(words);
     }
-    let mut out = String::with_capacity(words.len());
-    let mut at = 0;
-    for comment in found {
-        out.push_str(&words[at..comment.start]);
-        at = comment.end;
-    }
-    out.push_str(&words[at..]);
-    std::borrow::Cow::Owned(out)
+    std::borrow::Cow::Owned(copy_except(words, 0..words.len(), found))
 }
 
 #[cfg(test)]
@@ -118,30 +91,26 @@ mod tests {
 
     #[test]
     fn comments_are_found_outside_code() {
-        let words = "Seen %% hidden %% seen.\n\n%%\nA block.\n\nStill hidden.\n%%\n\n`%% code %%`\n\n```\n%%\n```\n\nTail %% open";
-        let found: Vec<&str> = comments(words)
-            .into_iter()
-            .map(|range| &words[range])
-            .collect();
-        assert_eq!(
-            found,
-            [
-                "%% hidden %%",
-                "%%\nA block.\n\nStill hidden.\n%%",
-                "%% open"
-            ]
-        );
-        assert!(comments("No marks here.").is_empty());
         // A row's cells past its header's are words the Reader draws: their marks count.
-        let table = "| A | B |\n|---|---|\n| 1 | 2 | %% hidden %% | 3 |\n";
-        let found: Vec<&str> = comments(table)
-            .into_iter()
-            .map(|range| &table[range])
-            .collect();
-        assert_eq!(found, ["%% hidden %%"]);
-        assert_eq!(
-            without_comments(words),
-            "Seen  seen.\n\n\n\n`%% code %%`\n\n```\n%%\n```\n\nTail "
-        );
+        for (words, found) in [
+            ("Seen %% hidden %% seen.", &["%% hidden %%"][..]),
+            (
+                "%%\nA block.\n\nMore.\n%%\n\nSeen.",
+                &["%%\nA block.\n\nMore.\n%%"],
+            ),
+            ("`%% code %%`\n\n```\n%%\n```\n\nTail %% open", &["%% open"]),
+            (
+                "| A |\n|---|\n| 1 | %% hidden %% | 3 |\n",
+                &["%% hidden %%"],
+            ),
+            ("No marks here.", &[]),
+        ] {
+            let ranges = comments(words).into_iter();
+            assert_eq!(ranges.map(|range| &words[range]).collect::<Vec<_>>(), found);
+            let without = found
+                .iter()
+                .fold(words.to_owned(), |words, c| words.replace(c, ""));
+            assert_eq!(without_comments(words), without);
+        }
     }
 }

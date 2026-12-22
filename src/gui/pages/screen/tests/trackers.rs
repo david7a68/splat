@@ -1,0 +1,515 @@
+//! Quick actions and Due notices: the trackers' own acts from a tile, with their one result.
+use super::*;
+use crate::gui::pages::trackers::tests::{expect_focus, value};
+use crate::trackers::view::AskedIn;
+
+const RACE_ACTIONS: &str = r#"[
+  { "tracker": "race_clock", "label": "Enter room", "does": { "add": 10 } },
+  { "tracker": "race_clock", "label": "Cistern or Sands", "does": { "add": 20 } },
+  { "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } },
+  { "tracker": "seals", "for": "Party", "label": "Take seal", "does": { "add": 1 } } ]"#;
+
+const ENTER: &str = "id:screen-table-5:quick-view-quick-race_clock--Enter room";
+const CISTERN: &str = "id:screen-table-5:quick-view-quick-race_clock--Cistern or Sands";
+const SEAL: &str = "id:screen-table-5:quick-view-quick-seals-Party-Take seal";
+
+fn tiles_file() -> String {
+    format!(
+        r#"{{ "version": 2, "grids": [ {{ "id": "table", "name": "Table", "tiles": [
+      {{ "id": "quick", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{{ "id": "view", "kind": "quick-actions",
+        "actions": {RACE_ACTIONS} }}] }},
+      {{ "id": "due", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{{ "id": "view", "kind": "due" }}] }},
+      {{ "id": "narrow", "col": 8, "row": 0, "cols": 2, "rows": 1, "tabs": [{{ "id": "view", "kind": "quick-actions",
+        "actions": {RACE_ACTIONS} }}] }},
+      {{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "tabs": [{{ "id": "view", "kind": "quick-actions" }}] }}
+    ] }} ] }}"#
+    )
+}
+
+/// The Tournament's note in play, tonight's session, and the trackers' tiles.
+fn race(name: &str, window: (f32, f32)) -> Shell {
+    let mut shell = at(name, window);
+    crate::gui::pages::trackers::tests::race_in_play(&mut shell);
+    crate::gui::pages::trackers::tests::the_race_session(&mut shell);
+    shell.click("DM screen");
+    write_screen(&mut shell, &tiles_file());
+    shell
+}
+
+fn note(shell: &mut Shell) -> std::path::PathBuf {
+    shell.campaign().path.join("Tournament.md")
+}
+
+/// An outside edit of the house rule note, read through the app's own check of the files.
+fn changed(shell: &mut Shell, words: &str) {
+    let before = shell.read_app(|app| format!("{:?}", app.trackers.rules.trackers));
+    shell.outside_change_of("Tournament.md", words.as_bytes(), move |root| {
+        format!("{:?}", root.app.trackers.rules.trackers) != before
+    });
+}
+
+/// The Bell's notice proposes a change of the crowd's favor.
+fn bell_proposes_favor(shell: &mut Shell) {
+    let words = fs::read_to_string(note(shell)).unwrap();
+    let bell = "Roll each rival. Check d6 for wandering.\n";
+    let more = format!("{bell}>       changes:\n>       - {{tracker: favor, add: 1}}\n");
+    changed(shell, &words.replacen(bell, &more, 1));
+}
+
+fn clock(shell: &mut Shell) -> i64 {
+    value(shell, "race_clock", None)
+}
+
+fn asking(shell: &mut Shell) -> Option<String> {
+    shell.read_app(|app| Some(app.trackers.asking.as_ref()?.typed.clone()))
+}
+
+#[test]
+fn a_quick_action_is_the_trackers_own_act() {
+    let mut shell = race("screen-quick", SIZES[1]);
+    let newest = |shell: &mut Shell| {
+        shell.read_app(|app| Some(app.trackers.ledger.changes.last()?.action.clone()))
+    };
+    shell.click(ENTER);
+    let from_tile = newest(&mut shell);
+    result_at_footer(&mut shell, "Undo: Enter room");
+    shell.press("f6 ctrl-z");
+    assert_eq!(
+        clock(&mut shell),
+        10,
+        "Ctrl+Z in another tile is not this one's"
+    );
+    shell.press("alt-1 ctrl-z");
+    assert_eq!(clock(&mut shell), 0, "in the tile it is its Undo");
+    shell.press("ctrl-t");
+    shell.click(Query::under("trackers-scroll", "Enter room"));
+    assert_eq!(newest(&mut shell), from_tile, "one change from both places");
+    // An amount that waits in Trackers goes when Trackers does, and the digits act again.
+    shell.click(Query::under("trackers-scroll", "Fight minute…"));
+    shell.type_text("7");
+    assert_eq!(asking(&mut shell).as_deref(), Some("7"));
+    shell.press("ctrl-k ctrl-k alt-1 1");
+    assert_eq!(clock(&mut shell), 20, "a digit presses its action");
+    assert_eq!(asking(&mut shell), None);
+
+    // The amount: its digits are the field's, and the field belongs to this tile.
+    let fourth = shell.expect_unclipped(SEAL);
+    shell.press("3");
+    shell.type_text("2");
+    shell.update_app(|app| app.trackers.end_asking(&AskedIn::Trackers, false));
+    assert_eq!(asking(&mut shell).as_deref(), Some("2"));
+    assert_eq!(shell.expect_unclipped(SEAL), fourth, "nothing moves");
+    shell.capture("screen-quick__01-amount__1920x1080");
+    shell.expect_tile_text("quick", "Number keys paused", "while the field is open");
+    shell.press("tab 1");
+    assert_eq!(clock(&mut shell), 20);
+    shell.press("shift-tab enter");
+    assert_eq!(clock(&mut shell), 22);
+
+    // The least span keeps a whole button, and Arrange acts on nothing.
+    let narrow = "id:screen-table-6:narrow-view-quick-race_clock--Enter room";
+    shell.click(narrow);
+    assert_eq!(clock(&mut shell), 32);
+    let button = shell.expect_unclipped(narrow);
+    assert!(tile_box(&mut shell, "narrow").contains(&button.bottom_right()));
+    let at = shell.expect_unclipped(ENTER).center();
+    shell.click("Arrange");
+    shell.expect_no_target(narrow, "a preview has no buttons");
+    shell.click_at(at);
+    shell.press("1");
+    assert_eq!(clock(&mut shell), 32);
+    shell.click("Undo: Enter room");
+    assert_eq!(clock(&mut shell), 22, "the page's Undo works in Arrange");
+}
+
+/// An amount goes only to the action and the session it was typed for.
+#[test]
+fn an_amount_is_refused_when_its_action_or_session_changed() {
+    let mut shell = race("screen-quick-amount", SIZES[1]);
+    let file = note(&mut shell);
+    let words = fs::read_to_string(&file).unwrap();
+    let ledger = shell.read_app(|app| app.trackers.ledger_path()).unwrap();
+    let ask = |shell: &mut Shell, amount: &str| {
+        shell.press("alt-1 3");
+        shell.type_text(amount);
+    };
+    // The note changed on disk since the app read it.
+    fs::write(&file, words.replace("goal: 120", "goal: 121")).unwrap();
+    ask(&mut shell, "5");
+    shell.press("enter");
+    assert_eq!(
+        (clock(&mut shell), asking(&mut shell).as_deref()),
+        (0, Some("5"))
+    );
+    assert!(footer_words(&mut shell).contains("Nothing was recorded for Fight minute."));
+    shell.press("escape");
+    // The DM switches the session in play.
+    let (newer, _) = synced_session(&mut shell);
+    let first = shell.selected_session().unwrap();
+    let before = fs::read(&ledger).ok();
+    ask(&mut shell, "6");
+    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(newer)));
+    shell.press("enter");
+    assert_eq!(fs::read(&ledger).ok(), before, "neither session gets it");
+    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(first)));
+    // The rule changes while the field is open.
+    ask(&mut shell, "4");
+    let minus = words.replace(
+        "Fight minute\n>       add: ask",
+        "Fight minute\n>       add: -ask",
+    );
+    let rules = shell.read_app(|app| format!("{:?}", app.trackers.rules.trackers));
+    shell.synced_change_of("Tournament.md", minus.as_bytes(), move |root| {
+        format!("{:?}", root.app.trackers.rules.trackers) != rules
+    });
+    shell.press("enter");
+    assert_eq!(
+        (clock(&mut shell), asking(&mut shell).as_deref()),
+        (0, Some("4"))
+    );
+    assert!(footer_words(&mut shell).contains("The house rule note changed."));
+    shell.capture("screen-quick-amount__01-refused__1920x1080");
+    shell.press("escape");
+    changed(&mut shell, &words);
+    // A change of grid ends the field, before the keys that follow it.
+    shell.click_through(&["Arrange", "Add grid", "Keep Grid 2", "Done"]);
+    shell.press("ctrl-1");
+    ask(&mut shell, "17");
+    shell.pointer_batch(vec![
+        keystroke("ctrl-2"),
+        keystroke("5"),
+        keystroke("enter"),
+    ]);
+    assert_eq!((clock(&mut shell), asking(&mut shell)), (0, None));
+    // A sync takes the action out of the tile: its field ends and the other keys work.
+    shell.press("ctrl-1");
+    ask(&mut shell, "3");
+    let gone = r#"{ "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } },"#;
+    write_screen(&mut shell, &tiles_file().replacen(gone, "", 1));
+    assert_eq!(asking(&mut shell), None);
+    shell.press("alt-1 1");
+    assert_eq!(clock(&mut shell), 10);
+}
+
+#[test]
+fn an_action_that_is_not_in_play_keeps_its_slot() {
+    let mut shell = race("screen-quick-missing", SIZES[1]);
+    let words = fs::read_to_string(note(&mut shell)).unwrap();
+    let file = shell.screen_file();
+    let held = file.read().unwrap();
+    changed(
+        &mut shell,
+        &words.replace(">     - label: Cistern or Sands\n>       add: 20\n", ""),
+    );
+    shell.expect_tile_text("quick", "Cistern or Sands (not in play)", "it names itself");
+    shell.expect_unclipped(in_table(
+        "quick",
+        "Warning: “Cistern or Sands” is not in play.",
+    ));
+    shell.capture("screen-quick-missing__01-missing__1920x1080");
+    shell.press("alt-1 2 4");
+    assert_eq!(clock(&mut shell), 0, "2 does nothing");
+    assert_eq!(
+        value(&mut shell, "seals", Some("Party")),
+        1,
+        "4 is still Take seal"
+    );
+    file.expect_bytes(&held, "the file keeps the reference");
+    // Two actions of one label: that tracker stops, the other works.
+    changed(
+        &mut shell,
+        &words.replace("label: Cistern or Sands", "label: Enter room"),
+    );
+    shell.press("1 4");
+    assert_eq!(clock(&mut shell), 0);
+    assert_eq!(value(&mut shell, "seals", Some("Party")), 2);
+    // A new order in the note: a digit is the tile's slot, not the note's row.
+    let rows = [
+        ">     - label: Enter room\n>       add: 10\n",
+        ">     - label: Cistern or Sands\n>       add: 20\n",
+    ];
+    let swapped = words.replacen(&rows.concat(), &[rows[1], rows[0]].concat(), 1);
+    assert_ne!(swapped, words);
+    changed(&mut shell, &swapped);
+    shell.press("1");
+    assert_eq!(clock(&mut shell), 10, "1 is still Enter room");
+    // One label in two trackers: the buttons name their trackers.
+    changed(
+        &mut shell,
+        &words.replace("label: Crowd loves it", "label: Fight minute"),
+    );
+    let enter = r#""tracker": "race_clock", "label": "Enter room", "does": { "add": 10 }"#;
+    let favor = r#""tracker": "favor", "label": "Fight minute", "does": { "add": 1 }"#;
+    write_screen(&mut shell, &tiles_file().replace(enter, favor));
+    shell.expect_unclipped(in_table("quick", "Crowd Favor · Fight minute"));
+    shell.expect_unclipped(in_table("quick", "Elapsed race time · Fight minute…"));
+}
+
+/// The form of a Quick actions tab: order, nine at most, a draft, and an outside change.
+#[test]
+fn quick_actions_are_chosen_in_order_and_kept_as_a_draft() {
+    let mut shell = race("screen-quick-settings", crate::gui::WINDOW_MIN_SIZE);
+    let file = shell.screen_file();
+    let before = file.read().unwrap();
+    let chosen = |shell: &mut Shell| {
+        let file = shell.screen_file().read().unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        let actions = file["grids"][0]["tiles"][3]["tabs"][0]["actions"].clone();
+        let actions = actions.as_array().unwrap().iter();
+        actions
+            .map(|action| action["label"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (enter, reach) = (
+        "Enter room · Elapsed race time",
+        "Reach Kitchens seal · Elapsed race time",
+    );
+    shell.press("alt-4");
+    shell.click("Change actions…");
+    let place = shell.expect_unclipped(reach);
+    shell.click_through(&[reach, enter]);
+    assert_eq!(shell.expect_unclipped(reach), place, "a tick moves no row");
+    shell.expect_unclipped("Save actions");
+    shell.capture("screen-quick-settings__01-ordered__960x640");
+    let mut shell = shell.reopen("screen-quick-settings");
+    shell.expect_index();
+    file.expect_bytes(&before, "a close writes nothing");
+    shell.click("Resume session");
+    shell.press("alt-4");
+    shell.click("Change actions…");
+    shell.click("Move key 2 up");
+    shell.press("ctrl-s");
+    assert_eq!(chosen(&mut shell), ["Enter room", "Reach Kitchens seal"]);
+    shell.click("Undo change to settings for “Quick actions”");
+    file.expect_bytes(&before, "Undo gives the exact bytes back");
+
+    // The tab changes outside while the form has ticks: the DM chooses, also after a restart.
+    let changed = "This tile changed in DM screen.json since you opened it.";
+    let empty = r#""kind": "quick-actions" }] }"#;
+    let later = tiles_file().replace(empty, r#""kind": "quick-actions", "later": 1 }] }"#);
+    shell.press("alt-4");
+    shell.click_through(&["Change actions…", reach]);
+    write_screen(&mut shell, &later);
+    shell.click("Save actions");
+    shell.expect_painted(changed, "a field that Splat does not know");
+    file.expect_bytes(later.as_bytes(), "nothing is written");
+    shell.capture("screen-quick-settings__02-changed__960x640");
+    shell.click("Overwrite with my draft");
+    assert_eq!(chosen(&mut shell), ["Reach Kitchens seal"]);
+    let words = file.read_to_string().unwrap();
+    assert!(words.contains(r#""later":1"#), "the field stays: {words}");
+    let words: serde_json::Value = serde_json::from_str(&words).unwrap();
+    let tenth = words["grids"][0]["tiles"][3]["tabs"][0]["actions"][0].to_string();
+    write_screen(&mut shell, &tiles_file());
+    shell.press("alt-4");
+    shell.click_through(&["Change actions…", enter]);
+    let gone = |n| {
+        format!(r#"{{ "tracker": "race_clock", "label": "Gone {n}", "does": {{ "add": {n} }} }}"#)
+    };
+    let nine = (1..=9).map(gone).collect::<Vec<_>>().join(", ");
+    let ten = format!(r#""kind": "quick-actions", "actions": [{nine}, {tenth}] }}] }}"#);
+    let outside = tiles_file().replace(empty, &ten);
+    write_screen(&mut shell, &outside);
+    shell.click("Save actions");
+    shell.expect_painted(changed, "why");
+    shell.press("escape");
+    let mut shell = shell.reopen("screen-quick-settings");
+    shell.expect_index();
+    shell.click("Resume session");
+    click_in(&mut shell, "none", "Tab actions for Quick actions");
+    shell.click(Query::menu("Change actions…"));
+    shell.expect_unclipped("Keep editing");
+    shell.click("Discard");
+    file.expect_bytes(outside.as_bytes(), "the outside change stays");
+
+    // The file names ten. The tile shows nine and keeps the tenth in the file.
+    click_in(&mut shell, "none", "Tab actions for Quick actions");
+    shell.click(Query::menu("Change actions…"));
+    shell.expect_painted("This tile shows nine. 1 more is chosen.", "the rest");
+    let first = "Gone 1 (not in play)";
+    shell.click_through(&[reach, "Move key 1 down", first, reach, "Save actions"]);
+    let now = chosen(&mut shell);
+    assert_eq!(
+        (now.len(), &*now[0], &*now[8]),
+        (9, "Gone 2", "Reach Kitchens seal"),
+        "the tenth stays, once"
+    );
+}
+
+/// The draft of a tile that is not there yet is reached from the rail.
+#[test]
+fn a_new_quick_actions_tile_keeps_its_draft() {
+    let name = "screen-new-actions";
+    let mut shell = at(name, crate::gui::WINDOW_SIZE);
+    crate::gui::pages::trackers::tests::race_in_play(&mut shell);
+    shell.click("DM screen");
+    let empty = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[]}]}"#;
+    write_screen(&mut shell, empty);
+    shell.click_through(&["Arrange the DM screen", "Add tile", "Quick actions"]);
+    shell.click("Enter room · Elapsed race time");
+    let mut shell = shell.reopen(name);
+    shell.expect_index();
+    shell.click_through(&[
+        "Drafts saved locally",
+        "DM screen · Table · New quick actions tile",
+    ]);
+    let file = shell.screen_file();
+    file.expect_bytes(empty.as_bytes(), "recovery adds no tile");
+    shell.click("Save actions");
+    assert!(file.read_to_string().unwrap().contains("Enter room"));
+    shell.click("Undo add “Quick actions”");
+    file.expect_bytes(empty.as_bytes(), "Undo");
+}
+
+#[test]
+fn the_due_tile_is_the_trackers_due_list() {
+    let mut shell = race("screen-due", SIZES[1]);
+    bell_proposes_favor(&mut shell);
+    shell.expect_tile_text("due", super::super::tiles::NOTHING_DUE, "empty");
+    shell.click(CISTERN);
+    shell.expect_tile_text("due", "Done applies Crowd Favor +1", "the consequence");
+    shell.capture("screen-due__01-notice__1920x1080");
+    rows::PLACED.set(0);
+    shell.display_frame(std::time::Duration::from_millis(16));
+    assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");
+    // Reading opens the notice in Trackers and records nothing. A tick there shows here.
+    shell.press("alt-2 down enter");
+    expect_focus(&mut shell, "Roll Rival Track");
+    assert_eq!(shell.due_count(), 1);
+    shell.click("Crowd Favor +1");
+    shell.expect_tile_text("due", "Done applies no changes", "one list of ticks");
+    click_in(&mut shell, "due", "Done: Bell");
+    shell.click("Undo: Bell done");
+    shell.expect_tile_text("due", "Done applies no changes", "Undo ticks nothing");
+    shell.click("Crowd Favor +1");
+    shell.press("ctrl-t alt-2 down tab tab enter");
+    let favor = |shell: &mut Shell| value(shell, "favor", None);
+    assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1), "Done");
+    // B on Trackers: only the newest act has an Undo, and A stays.
+    shell.press("ctrl-t");
+    shell.click("Crowd loves it");
+    shell.expect_no_target("Undo: Bell done", "B is newer");
+    shell.click("Undo: Crowd loves it");
+    assert_eq!((shell.due_count(), favor(&mut shell)), (0, 1), "A stays");
+    result_at_footer(&mut shell, "Undo: Bell done");
+    shell.click("Undo: Bell done");
+    shell.press("ctrl-t alt-2 down delete");
+    assert_eq!(shell.due_count(), 0, "Delete dismisses");
+    shell.click("Undo: Bell dismissed");
+
+    // Two notices: the keyboard stays with its own when the first goes.
+    shell.click(CISTERN);
+    shell.press("alt-2 down down");
+    let finish_first = |shell: &mut Shell| {
+        shell.update_and_notify(|root| {
+            let now = crate::trackers::clock_now(&mut root.app.timeline);
+            let trackers = &mut root.app.trackers;
+            let first = trackers.due_rows[0].clone();
+            let ticks: Vec<_> = first.checks.into_iter().map(|(_, tick)| tick).collect();
+            trackers.press_done(&first.notice, &ticks, &AskedIn::Trackers, now);
+        });
+    };
+    finish_first(&mut shell);
+    shell.expect_row(0, "its notice is now the first");
+    finish_first(&mut shell);
+    assert!(tile_has_keyboard(&mut shell, "due"), "its own is done");
+    shell.press("enter");
+    assert_eq!(shell.due_count(), 0, "Enter acts on nothing");
+
+    // A ledger that cannot be read stops both tiles and names the repair.
+    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+    fs::write(ledger, "---\ntrackers_version: [\n---\n").unwrap();
+    shell.update_and_notify(|root| root.app.trackers.read_disk());
+    for id in ["due", "quick"] {
+        shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
+    }
+}
+
+#[test]
+fn a_series_of_day_notices_goes_together_and_a_paused_clock_shows() {
+    let mut shell = race("screen-due-series", SIZES[1]);
+    let words = fs::read_to_string(note(&mut shell)).unwrap();
+    let day = "> day_marks:\n>   market: {name: Market, every: 2, say: Market.}\n> trackers:\n";
+    let dated = words.replacen("> trackers:\n", day, 1);
+    shell.outside_change_of("Tournament.md", dated.as_bytes(), |root| {
+        !root.app.trackers.rules.day_marks.is_empty()
+    });
+    shell.click(SEAL);
+    shell.update_and_notify(|root| {
+        let book = &mut root.app.timeline;
+        book.touch();
+        fs::write(book.path().unwrap(), "Synced.").unwrap();
+        book.save();
+        let clock = crate::trackers::clock(&root.app.timeline);
+        root.app.trackers.follow_clock(clock);
+    });
+    shell.expect_tile_text("due", "Day notices paused", "beside the notice that works");
+    assert_eq!(shell.due_count(), 1);
+    shell.update_and_notify(|root| {
+        let timeline = &mut root.app.timeline;
+        fs::remove_file(timeline.path().unwrap()).unwrap();
+        timeline.reload();
+        timeline.add(crate::timeline::Kind::Day, None);
+        let road = timeline.add(crate::timeline::Kind::Travel, None);
+        timeline.event_mut(&road).unwrap().duration = "5 days".into();
+        timeline.touch();
+        timeline.save();
+    });
+    assert_eq!(shell.due_count(), 2);
+    shell.press("alt-2 down shift-f10");
+    shell.click("Dismiss 2 days of Market");
+    assert_eq!(shell.due_count(), 1, "the other notice stays");
+}
+
+/// A key on a tile that is out of view shows it. Only the next one acts.
+#[test]
+fn a_shortcut_reveals_a_hidden_tile_before_it_acts() {
+    let mut shell = race("screen-hidden-shortcuts", crate::gui::WINDOW_MIN_SIZE);
+    let deep = tiles_file().replace(r#""col": 8, "row": 0"#, r#""col": 8, "row": 30"#);
+    write_screen(&mut shell, &deep);
+    bell_proposes_favor(&mut shell);
+    shell.press("alt-1 alt-down alt-down 2");
+    assert_eq!(clock(&mut shell), 0, "the first digit reveals");
+    shell.press("2");
+    assert_eq!(clock(&mut shell), 20, "the second acts");
+    shell.press("alt-2 down alt-down alt-down delete");
+    assert_eq!(shell.due_count(), 1);
+    shell.press("delete");
+    assert_eq!(shell.due_count(), 0);
+}
+
+#[test]
+fn trackers_in_the_lookup_tile_and_the_timeline_result() {
+    let mut shell = race("screen-trackers-lookup", SIZES[1]);
+    let lookup = r#"{ "id": "none", "col": 0, "row": 4, "cols": 8, "rows": 8, "tabs": [{ "id": "view", "kind": "lookup" }] }"#;
+    let file = tiles_file();
+    let none = file.find(r#"{ "id": "none""#).unwrap();
+    write_screen(&mut shell, &format!("{}{lookup} ] }} ] }}", &file[..none]));
+    shell.press("ctrl-t");
+    shell.click(Query::under("trackers-scroll", "Cistern or Sands"));
+    shell.click("Show notice");
+    expect_focus(&mut shell, "Roll Rival Track");
+    // A roll that the DM types stays through another act and the rail.
+    shell.type_in("Enter a roll for Rival Track", "6");
+    shell.click(Query::under("trackers-scroll", "Enter room"));
+    shell.click_through(&[
+        "id:nav-trackers",
+        "First due notice",
+        "Undo: Enter room",
+        "Use roll",
+    ]);
+    assert!(shell.has_text(|words| words.contains(": 6 · ")));
+    shell.capture("screen-trackers-lookup__01-notice__1920x1080");
+    // The result can go on the Timeline once, with its own Undo.
+    let events = |shell: &mut Shell| shell.read_app(|app| app.timeline.events().len());
+    let before = events(&mut shell);
+    shell.click(ENTER);
+    shell.click("Add to Timeline");
+    assert_eq!(events(&mut shell), before + 1);
+    let now = clock(&mut shell);
+    let undo = undo_named(&mut shell, "Undo add");
+    shell.click(&undo);
+    assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
+    shell.click_through(&["Add to Timeline", "Show event"]);
+    assert_eq!(shell.page(), Page::Timeline);
+}

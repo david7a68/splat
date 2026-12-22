@@ -2,72 +2,45 @@
 //! the reference does not change the session. Open switches to that note for editing.
 use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
-use crate::sessions::page::gpui_facade::{Comparison, Titles};
+use crate::sessions::page::{Comparison, ListModel};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     Styled, div,
 };
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 type Owner = (Option<Uuid>, Uuid);
 
 #[derive(Default)]
 pub(super) struct State {
-    /// A deliberate choice belongs to the draft. Otherwise follow its predecessor.
     chosen: HashMap<Owner, Uuid>,
-    /// Each reference keeps its own place, also across drafts.
     scrolls: HashMap<Owner, ScrollHandle>,
     body: Comparison,
     search: HashMap<Owner, kit::FindHandle>,
 }
 
 pub(super) struct Choices {
-    titles: Titles,
+    twins: Arc<HashSet<Uuid>>,
     skip: Option<Uuid>,
     of: Revision,
 }
 
 pub(super) fn choices(root: &mut SplatRoot, skip: Option<Uuid>) -> Choices {
     Choices {
-        titles: root.app.sessions.gv_titles(),
+        twins: root.app.sessions.twins(),
         skip,
         of: root.app.sessions.gv_notes_revision(),
     }
 }
 
-/// Empty search maps rows directly into the session list. A search with
-/// words maps only matches. Either can leave out the draft.
-#[derive(Default)]
-pub(super) struct Matches {
-    rows: Option<Vec<usize>>,
-    query: String,
-    excerpts: Vec<std::cell::OnceCell<Option<String>>>,
-    skip: Option<usize>,
-    count: usize,
-}
-
-impl Matches {
-    fn place(&self, row: usize) -> Option<usize> {
-        let row = row + usize::from(self.skip.is_some_and(|skip| row >= skip));
-        self.rows
-            .as_ref()
-            .map_or(Some(row), |rows| rows.get(row).copied())
-    }
-
-    fn position(&self, place: usize) -> Option<usize> {
-        let row = self
-            .rows
-            .as_ref()
-            .map_or(Some(place), |rows| rows.binary_search(&place).ok())?;
-        let at = row - usize::from(self.skip.is_some_and(|skip| row > skip));
-        (self.skip != Some(row) && at < self.count).then_some(at)
-    }
-}
-
 impl kit::PickerSource<SplatRoot> for Choices {
     type Key = Uuid;
-    type Matches = Matches;
+    type Matches = ListModel;
     type Revision = Option<(Revision, u64, Option<Uuid>)>;
 
     fn revision(&self, root: &SplatRoot) -> Self::Revision {
@@ -80,53 +53,40 @@ impl kit::PickerSource<SplatRoot> for Choices {
         current.then(|| (notes, sessions.gv_search_revision(), self.skip))
     }
 
-    fn find(&self, root: &SplatRoot, words: &str) -> Matches {
-        // A folder change can arrive between drawing a row and pressing it.
-        // Wait for the new title index before resolving any more positions.
+    fn find(&self, root: &SplatRoot, words: &str) -> ListModel {
         if self.revision(root).is_none() {
-            return Matches::default();
+            return ListModel::default();
         }
         let sessions = &root.app.sessions;
-        let rows = self.titles.matching(sessions, words);
-        let mut found = Matches {
-            count: rows.as_ref().map_or(sessions.gv_notes().len(), Vec::len),
-            query: words.to_owned(),
-            excerpts: vec![std::cell::OnceCell::new(); rows.as_ref().map_or(0, Vec::len)],
-            rows,
-            skip: None,
-        };
-        found.skip = self
-            .skip
-            .and_then(|id| found.position(self.titles.place(id)?));
-        found.count -= usize::from(found.skip.is_some());
+        let mut found = sessions.list_of(words, self.twins.clone());
+        let skip = self.skip.and_then(|id| sessions.place_of(id));
+        if let Some(at) = skip.and_then(|skip| found.rows.binary_search(&skip).ok()) {
+            found.rows.remove(at);
+        }
         found
     }
 
-    fn count(&self, found: &Matches) -> usize {
-        found.count
+    fn count(&self, found: &ListModel) -> usize {
+        found.rows.len()
     }
 
     fn rows(
         &self,
         root: &SplatRoot,
-        found: &Matches,
+        found: &ListModel,
         range: Range<usize>,
     ) -> Vec<kit::PickerRow<Uuid>> {
         let sessions = &root.app.sessions;
         range
             .filter_map(|row| {
-                let note = sessions.gv_notes().get(found.place(row)?)?;
-                let excerpt = found.excerpts.get(row).and_then(|slot| {
-                    slot.get_or_init(|| sessions.gv_excerpt(note, &found.query))
-                        .as_ref()
-                });
-                let path = self.titles.twin_path(sessions, note);
+                let note = sessions.gv_notes().get(*found.rows.get(row)?)?;
+                let (path, excerpt) = sessions.list_facts(found, row);
                 use kit::picker::Detail;
                 let detail = match (excerpt, path) {
                     (Some(hit), Some(path)) => {
                         Some(Detail::Words(format!("{hit} · {path}").into()))
                     }
-                    (Some(hit), None) => Some(Detail::Words(hit.clone().into())),
+                    (Some(hit), None) => Some(Detail::Words(hit.into())),
                     (None, Some(path)) => Some(Detail::Path(path.into())),
                     (None, None) => {
                         (!note.date.is_empty()).then(|| Detail::Words(note.date.clone().into()))
@@ -134,15 +94,16 @@ impl kit::PickerSource<SplatRoot> for Choices {
                 };
                 Some(kit::PickerRow {
                     key: note.id,
-                    words: super::header::label(note).into(),
+                    words: note.label().into(),
                     detail,
                 })
             })
             .collect()
     }
 
-    fn position(&self, _: &SplatRoot, found: &Matches, key: &Uuid) -> Option<usize> {
-        found.position(self.titles.place(*key)?)
+    fn position(&self, root: &SplatRoot, found: &ListModel, key: &Uuid) -> Option<usize> {
+        let place = root.app.sessions.place_of(*key)?;
+        found.rows.binary_search(&place).ok()
     }
 }
 
@@ -157,13 +118,10 @@ struct Page {
     newer: Option<Uuid>,
 }
 
-/// Notes are newest first. Both arrows skip the draft, including when the
-/// reference is newer than the draft. A removed choice falls back to its neighbour.
 fn page(root: &mut SplatRoot) -> Option<Page> {
     let sessions = &mut root.app.sessions;
     let owner = (root.app.campaigns.active_id(), sessions.gv_selected()?);
-    let titles = sessions.gv_titles();
-    let draft = titles.place(owner.1)?;
+    let draft = sessions.place_of(owner.1)?;
     let notes = sessions.gv_notes();
     let place = root
         .pages
@@ -171,7 +129,7 @@ fn page(root: &mut SplatRoot) -> Option<Page> {
         .comparison
         .chosen
         .get(&owner)
-        .and_then(|id| titles.place(*id))
+        .and_then(|id| sessions.place_of(*id))
         .filter(|at| *at != draft)
         .or_else(|| (draft + 1 < notes.len()).then_some(draft + 1))
         .or_else(|| draft.checked_sub(1))?;
@@ -261,19 +219,14 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                         .density(crate::gui::theme::Density::Read)
                         .name("Open compared session")
                         .hint(format!("Open {} to edit", note.label()))
-                        .blocked(sessions.gv_locked().then_some(super::SWITCH_BLOCKED))
+                        .blocked(super::locked(root))
                         .on_click(kit::clicked(cx, move |root| {
-                            if root.app.campaigns.active_id() == owner.0
-                                && root.app.sessions.gv_selected() == Some(owner.1)
+                            if page(root).is_some_and(|page| page.owner == owner)
                                 && showing(root, id)
                             {
-                                let at = root
-                                    .pages
-                                    .sessions
-                                    .comparison
-                                    .search
-                                    .get(&(owner.0, id))
-                                    .and_then(kit::FindHandle::current_source);
+                                let search = &root.pages.sessions.comparison.search;
+                                let find = search.get(&(owner.0, id));
+                                let at = find.and_then(kit::FindHandle::current_source);
                                 super::choose_draft(root, id);
                                 let sessions = &mut root.app.sessions;
                                 if let Some(at) = at
@@ -329,8 +282,6 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         )
         .into_any_element(),
     };
-    // Pane owns the scroll keys when the text overflows. The shared Find
-    // region also follows a press on a short page with no focusable links.
     let reader = kit::Pane::new("last-time-reader")
         .flush()
         .scroll(&scroll)
@@ -345,9 +296,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .child(header)
         .child(div().flex_1().min_h_0().child(reader))
         .children(find.is_open().then(|| {
-            kit::FindBar::new("compare-find", find)
-                .stacked(true)
-                .placeholder("Find in compared session")
+            kit::FindBar::new("compare-find", find).placeholder("Find in compared session")
         }));
     kit::layer::scroll_room(column, gpui::px(0.)).into_any_element()
 }

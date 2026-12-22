@@ -1,27 +1,10 @@
 # World and house rules
 
-Status: partly implemented. World notes, roll tables, NPCs and locations, and the clock are built. The trackers
-slice between fights is built ([The session cycle](session-cycle.md), P9): house rule notes, in play, trackers with
-instances, quick actions, marks at a value with `for:`, the Due list, the ledger and its Undo, and the Trackers view.
-Day marks, with `at` or `every` and `from`, are built too ([The session cycle](session-cycle.md), P11), and so are a
-tracker's history with **Remove** and the problems list in the note's reader (after P9, once the reader's change
-in P6 had landed). `every` on a mark at a value and a value's free-text line are not built yet; event types are
-still proposals. It uses the Heralds of the End notes
-(`40-59 Campaigns/42 Heralds of the End` in the vault) as its test case. Those notes are early, so
-this design takes their shape and not their numbers.
-
-[The session cycle](session-cycle.md) (F4) checked the tracker parts against the app as it is now, with its
-Session page, plan, rail and saved Undo. It keeps the data model and changes these things, which this
-document now states. Trackers is a view of the Lookup panel, and Ctrl+T goes there and back. The rail says
-`Due N` only while a notice is due. A tracker action is never a step of a run's Undo: the ledger is one
-ordered list of acts, and Undo steps back through it. Trackers are built for use between fights first; what a
-fight shows of them is held for the owner ([The session cycle](session-cycle.md), section 7). A mark's table can name its rolls. Each Due row ends with `Done`, which applies its
-proposed changes. A tracker with instances has one line for each instance.
-
-Three rounds of review shaped this version. The third round showed that each fix was adding rules for
-the next reviewer to break, so this version replaces most of those rules with stated limits. It has
-not been reviewed since that change. [World and rules: later](world-and-rules-later.md) holds what was
-cut, for when play shows the need.
+Status: built, except event types, `every` on a mark at a value, and a value's free-text line. Those three are
+proposals. The test case is the Heralds of the End notes (`40-59 Campaigns/42 Heralds of the End` in the vault).
+They are early, so this design takes their shape and not their numbers. The
+[design system](../design-system.md) has the look and the words of Trackers. [World data](world-data.md) has the
+later design of world notes, and [World and rules: later](world-and-rules-later.md) holds what this design defers.
 
 ## Summary
 
@@ -83,9 +66,6 @@ identity. World and Lookup let the DM edit the formatted text of plain notes and
 An editable World entry shows its fields even when empty. The DM can change the status, stat block,
 place, home base and groups in the reader. Each field change has its own Undo.
 
-Before World notes were built, the catalogue's scan skipped these notes, so Lookup could not find "Reliability"
-or "Verori". Lookup finds plain notes and their headings now (`src/lookup.rs:470-489`).
-
 - **Search.** Lookup and the World page search names, headings and body text. A heading is its own
   result: "Gate Mechanics › Reliability".
 - **Past play.** Lookup also searches session notes and transcripts, in their own result group.
@@ -93,7 +73,6 @@ or "Verori". Lookup finds plain notes and their headings now (`src/lookup.rs:470
   `![[Undercroft Map.png]]`, by shortest path, as Obsidian does. A link to a UUID filename opens that entry.
   If a link matches two files, the Reader shows both and does not guess.
 - **Mentions.** A note lists the sessions and notes that link to it or name it as whole words.
-  `lookup::names_word` (`src/lookup.rs:22`) already does that match.
 
 Mermaid blocks and fenced tile maps show as code. Splat does not draw them.
 
@@ -111,9 +90,7 @@ the only copy. This works in any note, so `Undercroft Tables.md` needs no frontm
 | 2–5 | ... |
 ```
 
-- The first column is a value or a range, read by the existing range parser
-  (`src/content/table_mapping.rs:290`). It accepts `2–5` and `2-5`. `Undercroft Tables.md:120` writes
-  `2 to 5`, so that one cell needs an edit.
+- The first column is a value or a range: `2–5` or `2-5`.
 - `dice` is a `Dice` expression. A gap or an overlap is an error on that table only.
 - `key` is unique in the campaign.
 - Every table has **Roll** and a box for a typed result, because players like to roll their own dice.
@@ -125,16 +102,15 @@ the only copy. This works in any note, so `Undercroft Tables.md` needs no frontm
   `Command::Loot`, which still works after the run ends. The run keeps each line's results by its place, so two
   lines on one table have their own, and the log has a line for each roll.
 
-This is a new marker because `splat:table` needs a key per row and an `order` list, which is too heavy for
-a table a person writes. Today an unknown marker fails the whole note's parse
-(`src/content/markdown.rs:101-108`), so the reader must accept this one.
+This is a marker of its own because `splat:table` needs a key per row and an `order` list, which is too heavy for
+a table a person writes.
 
 ## House rule notes
 
 A **house rule note** is a `rule` entry with `implementation: splat:house_rules`. It reuses the Library's
 Rules section and **Copy to…**, and the document stays one document. A world note becomes a house rule note when it has
-these properties and a folded Splat data callout at its end, and it is then put in play. An action that adds them
-(**Make house rule note**) has no place yet ([The session cycle](session-cycle.md), F4).
+these properties and a folded Splat data callout at its end, and it is then put in play. **Make a house rule note** in
+Trackers and in **Campaign → Rules and runs** writes one with an example tracker and puts it in play.
 
 ````markdown
 ---
@@ -165,8 +141,7 @@ The note's own text.
 
 Members live under `splat_members/{trackers,day_marks,event_types}`. Splat writes them as one `splat:yaml` block
 in the callout. A DM can also write a block for one part, such as `splat_members/trackers`, anywhere in the body.
-Each field has one place, because the reader rejects two blocks that give the same field
-(`src/content/markdown.rs:25`).
+Each field has one place, because the reader rejects two blocks that give the same field.
 
 **Keys are plain words.** `tracker: favor`, `table: gifts`, `type: gate_trip`. A key is unique across the notes
 in play. A duplicate is a visible error on both members. A word that resolves to nothing is an error on
@@ -176,10 +151,8 @@ The limit: two packages cannot both use one word. **Copy to…** does not track 
 After a copy, a word with no target is a visible error. It cannot leak private content, because it is only
 a word.
 
-**Validation.** A new module checks members with closed serde types. `content/contracts.rs` cannot do this,
-because it requires a fixed key and fingerprint for each contract (`src/content/contracts.rs:161-180`). Each
-member is checked alone, so a bad one is reported and the others still work. If a whole note fails to
-parse, its trackers show "Definition unavailable, history is safe", and they are not offered for repair.
+**Validation.** `splat_campaign::trackers` checks members with closed serde types. Each member is checked alone, so a
+bad one is reported and the others still work.
 
 ## In play
 
@@ -227,8 +200,8 @@ seals:
 | `quick` | Named actions, so the DM clicks a meaning and not an amount |
 | `marks` | Values that raise a notice |
 
-Every value also has one line of free text beside it, with no field needed: "Coming for the party", "Operator
-Rohan, missed 1", "Mirror Maze, Library". The DM changes it, and no rule reads it.
+Proposed: every value also has one line of free text beside it, with no field needed: "Coming for the party",
+"Operator Rohan, missed 1", "Mirror Maze, Library". The DM changes it, and no rule reads it.
 
 **Quick actions.**
 
@@ -251,15 +224,12 @@ A `changes` list needs at least one entry. Other trackers can use the same line 
   changes: [{add: 10}, {tracker: souls, add: 1}]
 ```
 
-An action writes one file, so it cannot be half written. After an action, the result line of the Trackers view
-names it and offers **Undo** and **Add to Timeline**. **Add to Timeline** is a second act: it makes a Major
-event with the action's label in the session being played, through the normal Timeline add and with the
-Timeline's own Undo, so the event is a row of tonight's plan at once. Undo of the tracker action leaves that
-event.
+An action writes one file, so it cannot be half written. Its result has **Undo: <label>** and **Add to Timeline**.
+**Add to Timeline** is a second act: it makes a Major event with the action's label in the session being played,
+through the normal Timeline add and with the Timeline's own Undo. Undo of the tracker action leaves that event.
 
-A quick action with a `table` rolls on its own dice. The ledger owns these rolls and keeps the roll and
-its row; this slice uses them between fights. The run's Log does not, because one file owns one fact. A roll from a table's own **Roll** button in
-a note stays a step of the run, as it is today.
+A quick action with a `table` rolls on its own dice. The ledger keeps the roll and its row, and the run's Log does
+not, because one file owns one fact. A roll from a table's own **Roll** button in a note is a step of the run.
 
 **Limits.** A tracker counts. It does not know who the operator is, enforce one roll per round, or open a gate.
 A bought-in rule never changes a quick action's numbers.
@@ -270,7 +240,7 @@ A **mark** raises a notice when a value rises past it. Marks never act.
 
 | Field | Meaning |
 |---|---|
-| `at` or `every` | A value, or a repeating step |
+| `at` | A value. A repeating step (`every`) is a proposal |
 | `say` | The text of the notice |
 | `tables` | Tables to roll, with a **Roll** button on the notice. A table can name its rolls, `{table: rival_track, for: [Old Guard, Keyring, Convicts]}`: each press rolls for the next name, and the result starts with it |
 | `changes` | Proposed changes, shown on the notice |
@@ -283,8 +253,8 @@ stays open until then, including after a restart. A table's roll results are lis
 button names its table by the table's heading, never by its key.
 
 A Due notice is not a turn reminder. A reminder belongs to one participant of one run and is in the run file.
-A notice belongs to the campaign and is in the ledger. A mark never makes a reminder. See the table in
-[The session cycle](session-cycle.md), F4.
+A notice belongs to the campaign and is in the ledger. A mark never makes a
+reminder.
 
 **Identity.** A tracker's notice is the change that crossed the mark, plus the mark's value. So undoing the change
 removes the notice with no extra rule, and removing an old crossing cannot clear a different one. A notice
@@ -299,7 +269,7 @@ fires on each upward crossing, so a reset activation warns again.
 ## The ledger
 
 History is in `Trackers.md` in the campaign's root. It is not in the session folder, because changing that folder
-moves no files (`src/sessions.rs:67-80`), and values would silently reset. This is its whole schema:
+moves no files, and values would silently reset. This is its whole schema:
 
 ```yaml
 ---
@@ -342,7 +312,8 @@ A tracker change has exactly one of `add` and `set`. Each amount must fit betwee
 or `dismissed: true`. Splat refuses to write a ledger with conflicting actions. It keeps extra properties
 on the ledger and its entries.
 
-A change can also have `for`, `why`, `roll`, `row`, `use`, `session` and `event`. `why` is the quick action's label, so the result line and Undo can name the act after a restart. `use` joins the changes of
+A change can also have `for`, `why`, `roll`, `row`, `use`, `session` and `event`. `why` is the quick action's label, so the
+history can name the act after a restart. `use` joins the changes of
 one press, which undo together. `event`
 is the latest Timeline event when the change was written, once the clock exists. If that event is gone, the
 row shows no time.
@@ -353,41 +324,29 @@ row shows no time.
 - **Moving a Timeline event never changes a value.**
 - **Tuning.** Editing `start` corrects the past. To change a value from today, the DM adds a change. The history
   shows the start value at its top.
-- **Undo.** The result line names the last act and has **Undo: <label>**. It removes the newest entry that
-  has the stamp of the session being played ([The session cycle](session-cycle.md), section 1.1), and the
-  line then names the entry before it, so the DM steps back, newest first. The
-  ledger is a file, so the steps are there after a restart. Undo of an entry that raised a notice removes the
-  notice and its entries. A tracker's history shows in the house rule note's reader. There **Remove** works on any row with another stamp, with a
-  one-step undo as the Timeline has (`Book::remove`, `src/timeline.rs`). Changes that share a `use` go together.
-  Neither reverses later spending that relied on the old value. As built: Remove takes the entry out of the file,
-  because the schema has no removal entry and removing an entry gives back what it replaced. It takes what Undo of
-  that entry would take: the others of its press, and the entries of each notice it raised, so no entry is left
-  naming a notice that is gone. When a later change crosses a mark only because of the entry's value, Remove
-  writes nothing and names that notice's entry, to remove first. It names the entry it was drawn from, its ID and
-  its content as read, and writes nothing when that entry changed or is gone on disk. Its Undo puts each entry back
-  after the entry it followed, so acts made since keep their places, and writes nothing when a notice raised
-  since then crosses its mark only while the entries are out; it is held in memory, as the Timeline's, and
-  does not outlive a restart. The rows are worked out when the ledger or a definition changes, and a folded
-  history does no work.
-- **The `U` key.** A tracker action is never a step of a run's Undo. An earlier version put a step on the run's
-  stack, so that `U` took back the newest action of either kind. The run's steps are now saved in the run file
-  ([The session cycle](session-cycle.md), F8), and a step there that changes `Trackers.md` could not be kept
-  true after a restart. `U` is the run's Undo and never takes back a tracker change. Beside Trackers the run's
-  keys are as beside any Lookup view: the letter keys are off.
+- **Undo.** The result of an act has **Undo: <label>**. It takes the act's entries out of the file. Undo of an entry
+  that raised a notice removes the notice and its entries. Undo is held in memory and does not outlive a restart.
+  When a later change needs the act, Undo refuses with its reason, and **Review delete…** offers to delete both.
+- **History.** A tracker's history shows in the house rule note's reader. There **Delete tracker change** takes an
+  entry out of the ledger, with one Undo. It takes the others of its press and the entries of each notice it raised,
+  so no entry is left naming a notice that is gone. A delete that takes the changes of other acts asks first. It
+  writes nothing when the entry changed or is gone on disk. Its Undo puts each entry back after the entry it
+  followed, so acts made since keep their places. Neither reverses later spending that relied on the old value.
+- **The `U` key** is the run's Undo and never takes back a tracker change. Beside Trackers the run's letter keys are
+  off, as beside any Lookup view.
 - **Repair.** A row for an unknown tracker or word stays in the file and shows in a problems list. The DM fixes
   it with find and replace, because the keys are plain words. The Trackers view lists every problem at the end of
   its scroll area; a house rule note's reader lists its own: a definition that cannot be used, and a value below
   its `min` with the tracker, the value and the `min`.
-- **Saving.** As built, an act reads `Trackers.md` as it is on disk at the press and writes with the shared atomic
-  write and its outside-change check (`file_batch::apply`). There is no merge: an outside edit stays, and an Undo whose entries changed on disk writes nothing. A save that
-  fails records nothing and keeps nothing: the result line says `Trackers.md was not saved: <reason>. Nothing was
-  recorded.`, and the DM presses again.
+- **Saving.** An act reads `Trackers.md` as it is on disk at the press, and writes it with the shared atomic write and
+  its outside-change check. There is no merge: an outside edit stays, and an Undo whose entries changed on disk
+  writes nothing. A save that fails records nothing and says so.
 - **The Timeline stays the story.** A race makes dozens of changes, and they do not go on the Timeline unless the DM
   presses **Add to Timeline**.
 
 ## Event types
 
-A campaign needs its own Timeline events: a gate trip, a seal taken, a call home.
+This section is a proposal. A campaign needs its own Timeline events: a gate trip, a seal taken, a call home.
 
 ```yaml
 event_types:
@@ -400,17 +359,15 @@ event_types:
 `name` is required. `icon` comes from a closed list in `design::icons`, with the Major event star as its default.
 `marker` is one sentence that tells the LLM when to suggest this type.
 
-**The file.** An event stores `kind: event` and `type: gate_trip`. `Kind` stays a closed `Copy` enum
-(`src/timeline.rs:25-42`), so an unknown type cannot stop the file's parse. Today an unknown `kind` makes the
-whole file unreadable (`src/timeline.rs:380`), and this design never writes one. An unknown type shows its raw
-word on a working row.
+**The file.** An event stores `kind: event` and `type: gate_trip`. `Kind` stays a closed enum, because an
+unknown `kind` makes the whole file unreadable. An unknown type shows its raw word on a working row.
 
 **The version.** Splat reads and writes `timeline_version: 3` only. A custom type does not change the version.
 
 **The page.** Custom types are under **More…** in the Add row, so the row stays short. They count as Major events
 in the filters, and search finds them by name. **More… → New event type** asks for a name and an icon, and it
 writes to `Rules/Timeline Events.md`, a house rule note that Splat creates and puts in play. This follows
-`Rules/Encounter Initiative.md` (`src/encounter_settings.rs:156`), and it refuses to overwrite another note at
+`Rules/Encounter Initiative.md`, and it refuses to overwrite another note at
 that path.
 
 **Markers.** Processing adds one line per in-play type with a `marker` when it sends the instructions, so a prompt
@@ -457,14 +414,9 @@ the scrolling results, because a name can also match unrelated prose. That is 3 
 An unresolved link in the Reader offers the same two actions. The note goes to the folder that holds most
 entries of its type, or to `NPCs/` or `Locations/` when the campaign has none. See [World data](world-data.md).
 
-**In a fight.** This builds on encounter groups. An NPC's page and its Lookup result have **Add to run**
-while a run is open. It asks for a stat block if the NPC has none, and it offers to save the choice. It asks for a side if
-the run has more than one, and for initiative, or rolls it if that is empty. It then adds a one-member group, with the
-NPC's name as an override, through the run's existing `AddGroup` command. A team of rivals
-is a group already, such as `Rival: Convicts, 1-2 seals`, so the same path brings them in together. With no run open,
-the reader's header has **Start fight**: it saves an encounter named `Fight with <name>`, with the party and the
-NPC, and opens Setup. An NPC with no stat block joins through the form for a made-up creature
-([The session cycle](session-cycle.md), F3). This is proposed, not built.
+**In a fight.** While a run is open, the reader of an NPC or a creature has **Add to fight**. With no run open it has
+**Start fight**, which saves an encounter named `Fight with <name>` with the party and the NPC. An NPC with no stat
+block joins through the form for a made-up creature. A team of rivals is an encounter group.
 
 **Locations.** A location's page lists the places inside it and the NPCs there. The Timeline's `place` field suggests
 locations but stays plain text. An event's detail panel links to the location when the text matches exactly one name or
@@ -500,13 +452,11 @@ must not change this clock.
   its day, an event's panel shows when it starts, and the list says where the story is now.
 - **Shorter time** stays where it already works: rounds in a run, and the race clock as a tracker. A run does not move
   the clock, because a fight is minutes.
-- **If `Timeline.md` cannot be read,** the clock and the day marks freeze when day marks exist, and the Due list says
-  why. They do not treat this as a timeline with no events. As built (P11): no day notice shows, never an old one;
-  the top of the Due list says the Timeline's own words and `No day mark shows until the Timeline is read.`; an act on a
-  day notice writes nothing and says so; the notices of marks at a value still show and act. The same holds while a
-  Timeline edit waits to be saved and the file changed, or cannot be read, under it: the draft is kept.
+- **If `Timeline.md` cannot be read,** or a Timeline edit waits while its file changed, no day notice shows and an act
+  on one writes nothing. Trackers gives the reason and `No day mark shows until the Timeline is read.` Marks at a
+  value still show and act.
 
-**Day marks** are built (P11). A mark can use the day count. This is the same mechanism, with `at` or `every` in days:
+**Day marks.** A mark can use the day count, with `at` or `every` in days:
 
 ```yaml
 day_marks:
@@ -526,16 +476,15 @@ schedule counts from Day 1, the clock's first day. A day mark has no line of its
 `tracker`, and `for:` names the line of a tracker with `per`. `name` is the row's name; with none, the first sentence of
 `say`.
 
-**As built (P11).** A day notice is not stored: it is open while the day count, as the Timeline works it out, has
-reached its day and no ledger entry ends it. So raising it writes nothing, a day that passed while Splat was closed
-shows at the next start, and a clock that goes back (the Timeline's Undo, or an event moved earlier) takes away a
-row whose day is no longer reached, while a `Done` already in the ledger stays. Its entries name it by the mark's key
-and the day: `notice: {mark: month_end, day: 32}`. Splat works the rows out again when the day count, the
-definitions or the ledger change, never in each frame, and an act reads the Timeline again at the click: when the
-row's day is no longer due, it writes nothing and says so on the result line.
+A day notice is not stored: it is open while the day count has reached its day and no ledger entry ends it. So a day
+that passed while Splat was closed shows at the next start, and a clock that goes back takes away a row whose day is
+no longer reached, while a `Done` already in the ledger stays. Splat works the rows out again when the day count, the
+definitions or the ledger change, never in each frame. An act reads the Timeline again at the click: when the day
+changed, it writes nothing and says so.
 
-Repeats of one mark are one row: "End of month ×3", with **Done: Day 32** (it ends the oldest day) and **Dismiss all**. A done period stays done, and moving a
-boundary does not reverse its income. An overdue item uses today's values, and an older period says so before it runs. An
+Repeats of one mark are one row: "3 days due. Next: Day 32", with **Done: Day 32** (it ends the oldest day) and
+**Dismiss 3 days of End of month**. A done period stays done, and moving a
+boundary does not reverse its income. An overdue item uses today's values. An
 8-month voyage is one Travel event and 8 presses of **Done**. Do not schedule daily changes.
 
 ## Interface
@@ -543,42 +492,12 @@ boundary does not reverse its income. An overdue item uses today's values, and a
 **World** joins the sidebar between Timeline and Party. It answers: "What is true in this world?" It has one list of notes
 and entries, grouped by world `type` and then by folder, and the Reader.
 
-**Trackers** answers: "What is due, and what are the numbers?" It is a view of the Lookup panel, and **Ctrl+T** opens it
-beside any page. It is built for use between fights, when no run exists: most of a race happens then. An earlier version made it a third panel beside Lookup and Notes. The
-app now has one rule for that space (one panel beside the page, and the run's own panel gives way when the roster needs
-the width), and a third panel would need a second rule and would hide the stat block more often. Ctrl+T shows Trackers in
-Lookup's panel, and Ctrl+T again shows what Lookup showed before, or closes Lookup when Lookup was closed before.
-Lookup's history is as today.
-
-```text
-Trackers · Due 1
-DUE 1
-Bell. The Cistern floods.
-  [Roll Rival Track] [Roll Wandering, 0:40 to 1:19]
-  Old Guard: 4 · Takes a seal.                 Done ⋯
-PINNED
-Elapsed race time 42 / 120   [Enter room] ...
-Crowd Favor            3   [Crowd loves it] [Throw a gift]
-Seals
-  Party        1   [Take seal] [Lose seal]
-  Old Guard    2   [Take seal] [Lose seal]   Coming for the party
-> MORE TRACKERS 1
-──────────────────────────────────────────────
-✓ Throw a gift: Favor −1.   Undo: Throw a gift   Add to Timeline
-```
-
-The view is one scroll area, as Lookup's reader is: the Due rows, then the pinned trackers in the note's order, then
-**More trackers**. So what is due is in view when the view opens. The view's heading holds the Due count, and the result
-line keeps a fixed place at the panel's bottom edge. A tracker with instances has one line for
-each instance, with its value and the quick actions. A typed amount holds focus until Enter or Escape. The rail's status slot says `Due 2`
-with a bell while a notice is due, on every page, and nothing about trackers at other times; a click opens the view. In a run
-the rail's count is the only tracker sign: what else a fight shows of a tracker is held for the owner
-([The session cycle](session-cycle.md), section 7). The Session page has no tracker surface of its own: the rail is on that page too. Splat is
-one DM's tool, so it has no visibility model. A secret number is secret because it is not pinned.
-
-Each phase adds a visual-test scenario and a test ID in
-`docs/ux-intent.md`. [The session cycle](session-cycle.md) has the wireframe, the exact words, the states and the build
-plan (P9; P10 and P11 are held).
+**Trackers** answers: "What is due, and what are the numbers?" It is a view of the Lookup panel. **Ctrl+T** shows it, and
+Ctrl+T again shows what Lookup showed before, or closes Lookup. It holds the Due rows, then the pinned trackers in the
+note's order, then **More trackers**, so what is due is in view when it opens. A tracker with `per` has one line for each
+name. The rail shows `Due N` on every page while a notice is due. The run has no tracker part of its own. The DM screen
+has tiles for what is due and for quick actions. A secret number is secret because it is not pinned: Splat has no view for
+players.
 
 ## Coverage against Heralds
 
@@ -611,27 +530,6 @@ plan (P9; P10 and P11 are held).
 | Home's calls | A day mark and an event type | What a missed call costs, which the notes leave open |
 | Days on other planets | The planet's note | What the hour is |
 
-## Build order
-
-Parts 2, 4 and 5 do not depend on each other, so these can reorder if play calls for it. These players will attack someone
-unplanned, so part 5 may come sooner than its number.
-
-0. **Encounter groups.** Done. They are in `main` (PR #20), and the vault depends on them: `Undercroft Tables.md:28-42` and
-   40 files in `Encounter Groups/`. PR #29 (`t3/encounter-owned-groups`) is still open and changes them.
-1. **World notes.** *Built.* Plain-note index, links and embeds, heading and body search, past-play search, the World page.
-   *Changes:* `content::read_directory`, `Catalogue`, `markdown_view`, `lookup.rs`, `main.rs` `Page`. *Done when:* at the table,
-   the DM finds "Reliability" and reads it beside a run in two interactions.
-2. **Roll tables.** *Built.* Small, and useful in the first session. *Changes:* `content/markdown.rs`, Reader, `encounter_run.rs`.
-3. **Trackers.** *Not built, and deprioritized.* Members, in play, the ledger, quick actions, marks, the Due list and the Trackers view. This is still the largest part. It
-   splits as [The session cycle](session-cycle.md) plans it: the slice between fights first (P9: the ledger, quick actions, marks at a value, the Due
-   list, the view); marks that a fight or a day raises wait for the owner's answer (P10, P11). *Changes:* new ledger, validator and view modules, `lookup.rs`, `lib.rs` (Ctrl+T and the rail's status),
-   `KNOWN_FIELDS` (`splat_members`, `splat_in_play`). The run's commands and its Undo do not change. *Done when:* a whole race runs between fights from
-   [the example](world-examples/heralds-tournament.md), with no paper tracking there except the map, the final sum and player levels.
-4. **Event types.** *Not built, and deprioritized.* *Changes:* `timeline.rs`, `timeline/page.rs`, `processing.rs`. A test covers an unknown type's round trip.
-5. **NPCs and locations.** *Built.* *Changes:* `content/mod.rs` (`splat_world`), `presentation.rs`, `lookup.rs`, `encounter_run.rs`.
-   *Done when:* a typed name becomes a participant in the fight, and the run stays on screen.
-6. **The clock and day marks.** *Built: the clock, and day marks in P11 of [The session cycle](session-cycle.md).* Year 1 begins. *Changes:* `trackers.rs` (the day count from `timeline::Book`, the day notices in the replay, `Done: Day N` and `Dismiss all`), the ledger module (a day notice's identity), the Trackers view; `timeline.rs` is unchanged.
-
 ## Alternatives rejected
 
 | Alternative | Why not |
@@ -645,28 +543,8 @@ unplanned, so part 5 may come sooner than its number.
 | Store current values, not a history | Undo across sessions and an honest record would both need another store |
 | A separate run tracker store | It needs a second undo, frozen definitions and rules for mixed actions, to give the Practice Ring what a plain tracker gives |
 | A tracker panel of its own, beside Lookup and Notes | A third thing would want the one space beside a page. It would need a second rule for which shows, and it would hide the run's stat block more often |
-| A tracker action as a step of the run's Undo | The run file now keeps its steps. A step there that changes `Trackers.md` cannot be kept true after a restart or an outside edit |
+| A tracker action as a step of the run's Undo | A step there that changes `Trackers.md` cannot be kept true after an outside edit |
 | Due rows in the session's plan | A notice would show in two places, the plan and the view, with two sets of controls |
 | One action writing the ledger and the Timeline | It needs a recovery protocol for a rare crash window. A second click is honest and cannot half fail |
 | A new `Kind` variant for custom types | It touches every use of `Kind`, and an unknown value could stop the file's parse |
 | Namespaced `#` member keys | They need lowering, self-reference rules, keys on copy and rename support, for a conflict that one DM can see and fix |
-
-## Proposed terms for `CONTEXT.md`
-
-Add these when the design is accepted:
-
-- **World**: the fictional setting of a campaign, as notes and entries. _Avoid_: Setting, which is confused with app settings.
-- **World note**: a plain Markdown file in a campaign that Splat reads and does not own.
-- **World entry**: a note with a Splat identity that represents something in the world.
-- **NPC**: a world entry for a person the DM plays. It can point at a stat block.
-- **Location**: a world entry for a place. Locations can be inside other locations.
-- **Roll table**: an existing Markdown table that a marker makes rollable.
-- **House rule note**: a rule entry that holds trackers, day marks and event types.
-- **In play**: the campaign's explicit list of active house rule notes.
-- **Tracker**: a named number, defined in a note, with its history in the ledger.
-- **Quick action**: a named click that makes one or more linked changes, which undo as one.
-- **Mark**: a value or a day that raises a notice.
-- **Due list**: the open notices.
-- **Ledger**: `Trackers.md`, the campaign's list of tracker changes.
-- **Event type**: a campaign-defined kind of timeline event, stored on a Major event.
-- **Campaign clock**: the one count of standard hours, computed from the Timeline.

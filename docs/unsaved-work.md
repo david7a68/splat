@@ -1,14 +1,13 @@
 # What Splat keeps when work stops
 
 A draft keeps the work it would take the DM to start again. The number of fields does not matter.
-[The design system](design-system.md#keeping-a-draft) gives the rule. [Issue #980](https://github.com/david7a68/splat/issues/980)
-has the original audit.
+[The design system](design-system.md#keeping-a-draft) gives the rule.
 
 | Work | What Splat saves | What the DM still decides |
 | --- | --- | --- |
 | Session notes, campaign templates, World text in either reader or a tile, event notes in Plan and Timeline | The file after two seconds without an edit or ten seconds from the first edit, whichever comes first. A failed write keeps a local copy. | Resolve a conflict or retry a failed write. |
 | Session details, new session, scene | Unfinished values, including invalid text, with their session or event | Save details, create or add. |
-| World and Lookup | Free text fields save on the same schedule as note text, except for Status during play. Local drafts keep pending fields, repairs, Log lines, Storyline outcomes, answers and generated NPCs. | During play, save Status to record the change and its Log line together. Confirm relationship and visibility choices. Save or edit each restored field. Type `/gen` in the same note to resume its NPC at the current cursor. |
+| World and Lookup | Free text fields save on the same schedule as note text, except for Status during play. Local drafts keep pending fields, repairs, Log lines, Storyline outcomes, a new note’s form, answers and generated NPCs. | During play, save Status to record the change and its Log line together. Confirm relationship and visibility choices. Save or edit each restored field. **Unfinished answers** opens Questions. Type `/gen` in the same note to resume its NPC at the current cursor. |
 | Open threads | Unfinished tasks for each World entry and session | Open the same entry with that session in play. Save the thread to add the task to the session. |
 | Library and campaign packages | Source, repairs, forms, selections and moves excluded from review | Save, create, copy or apply. Check a change made outside Splat before replacing it. |
 | Settings | Rules and recording instructions. Credentials stay out of drafts. | Submit the form. |
@@ -21,9 +20,8 @@ or import, a template name, a grid name, a roster tag and an unsubmitted initiat
 Keep these values when they are part of a substantial draft. Search terms, dice expressions
 and temporary commands need no recovery.
 
-On close, Splat verifies the current local copy of each unsaved note. It keeps a verified copy
-automatically. On reopening, resolve any conflict in the editor. A missing or outdated copy,
-an unconfirmed sync or a running job can still require a decision before closing.
+On close, Splat checks the local copy of each unsaved note and keeps it. On reopening, the DM resolves
+any conflict in the editor. A missing or old copy, or a running job, still needs a decision before closing.
 
 ## Where the work goes
 
@@ -42,22 +40,22 @@ An unloaded editor leaves its draft in place. Save and Discard clear the corresp
 A draft for a missing object can wait for that object to return. Restoring a draft does not press
 a button, pick a winner in a conflict or append a second Log line.
 
-## Register an editor
+## Add an editor
 
-The [registry](../src/unsaved/mod.rs) visits each editor once per checkpoint.
-Add an `Editor` variant and give its rows the keys that the page adapter uses.
-Keep keys that must restore together in one editor. For example, Session restores forms
-before files so that opening a form cannot flush a restored note.
+An editor joins in two places in [the window's list](../src/unsaved/mod.rs).
 
-Give the editor a storage scope and a recovery function in `register`. State when it
-blocks a campaign change, what it shows in the rail and at close, and what to flush
-before closing. A local draft alone can protect work that needs no link or warning of
-its own. For a link, give its destination in `CloseWork`. The rail, switcher and
-Keep editing use the same destination. The order of the close rows is independent
-of the order in which editors restore.
+`Splat::collect_drafts` visits every open editor once a second and before the window leaves. Add the
+editor's `recover(drafts)` there. The order matters only where one editor restores another's owner: Session
+restores its forms before its files. In `recover`, the editor calls `drafts.claim` with its key from
+`recovery::key`. The claim comes back with the work that waited, if any. Give the claim its present state
+with `claim.changes(drafts, changed, || work)`, or call `resolved` after a save or a discard. An entry that
+no editor claims waits for its owner, and no other save touches it. An entry that another open editor holds
+gives a claim that writes nothing.
 
-On each visit, an open editor calls `keep` or `unchanged` for the entries it holds.
-Leave a missing owner alone so its draft waits for the editor to return.
+`editors` gives one `Work` row for each piece of unsaved work: its name in the drafts menu, the line in the
+close dialog, the place it leads to, the key of its local draft, whether Save can run, and when it locks the
+campaign. The rail, the switcher and `Keep editing` read these rows. Work with no line closes without a
+question while its local copy is safe.
 
 ## How to check recovery
 

@@ -1,4 +1,5 @@
 //! Campaign combat folders and the selected rules.
+
 use crate::{
     content_workspace::{CampaignDocument, Catalogue, Closure, EntryRef},
     library::note_path,
@@ -16,14 +17,12 @@ use uuid::Uuid;
 
 const MECHANIC: &str = "dnd2024:rules/combat_initiative";
 pub use splat_campaign::encounter_run::{Grouping, Initiative};
-/// The wording shared by Campaign settings and Run.
 pub trait GroupingWords {
     fn label(self) -> &'static str;
     fn arrival_rule(self) -> &'static str;
 }
 
 impl GroupingWords for Grouping {
-    /// Reads on from "Roll NPC initiative".
     fn label(self) -> &'static str {
         match self {
             Self::Identical => "In groups of identical NPCs (D&D default)",
@@ -32,8 +31,6 @@ impl GroupingWords for Grouping {
             Self::Explicit => "In the encounter’s initiative groups",
         }
     }
-    /// How an encounter group takes its initiative under this rule. A typed total is the
-    /// DM's ruling, and it applies to every member under any rule.
     fn arrival_rule(self) -> &'static str {
         match self {
             Self::Identical => {
@@ -50,24 +47,19 @@ impl GroupingWords for Grouping {
     }
 }
 
-/// An inspiration rule the campaign can use, from its packages or its own notes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspirationRule {
     pub id: Uuid,
     pub name: String,
     pub effect: Inspiration,
 }
-/// Keep even a mistyped field for comparison with the next read. The editor
-/// shows a blank for it, but a different mistyped value is still a conflict.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FolderValue {
     raw: Value,
-    // Check the path on read and on Save, never on a frame.
     #[serde(skip)]
     problem: Option<String>,
 }
 
-// A change to a directory on disk is not an edit of Campaign.md.
 impl PartialEq for FolderValue {
     fn eq(&self, other: &Self) -> bool {
         self.raw == other.raw
@@ -77,6 +69,11 @@ impl PartialEq for FolderValue {
 impl FolderValue {
     pub fn as_str(&self) -> &str {
         self.raw.as_str().unwrap_or_default()
+    }
+
+    /// The value of the file, also one that is not a folder name.
+    pub(crate) fn raw(&self) -> &Value {
+        &self.raw
     }
 
     pub(crate) fn problem(&self) -> Option<&str> {
@@ -93,7 +90,6 @@ impl From<&str> for FolderValue {
     }
 }
 
-/// Each destination on Link and folder has its own draft and writes one property.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CombatFolder {
     Runs,
@@ -136,8 +132,6 @@ impl CombatFolder {
         }
     }
 
-    /// Only absence means the default. A mistyped setting leaves an empty field
-    /// for repair and blocks creation of that kind of note only.
     fn note_value(self, entry: &Entry) -> Value {
         entry
             .fields
@@ -154,15 +148,11 @@ impl CombatFolder {
         FolderValue { raw, problem }
     }
 
-    /// A bad saved setting names the file. An edit refused before Save needs
-    /// only the correction, beside the field.
     pub(crate) fn note_directory(self, campaign: &Campaign, words: &str) -> Result<String, String> {
         self.check_directory(campaign, words)
             .map_err(|why| format!("Campaign.md: {why}"))
     }
 
-    /// Notes must stay in the part of the campaign the catalogue reads. Accept
-    /// an absolute path inside it, but always give the note a relative path.
     fn check_directory(self, campaign: &Campaign, words: &str) -> Result<String, String> {
         let path = Path::new(words.trim());
         let relative = if path.is_absolute() {
@@ -211,7 +201,6 @@ impl CombatFolder {
     }
 }
 
-/// The saved combat folders and rules. A settings form writes only its own changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub folder: FolderValue,
@@ -229,45 +218,51 @@ impl Default for Options {
         }
     }
 }
-/// How the campaign runs a fight: the rules in its run settings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rules {
     pub initiative: Initiative,
-    /// The inspiration rules in the campaign's packages and notes. No ruleset comes first.
     pub inspiration_rules: Vec<InspirationRule>,
-    /// The chosen rule, when there are several. With one, it is that one.
     pub inspiration_choice: Option<Uuid>,
-    /// The campaign's house rule notes, by name: each has a switch for "in play".
     pub house_rules: Vec<(Uuid, String)>,
-    /// The house rule notes in play (`splat_in_play`), in the manifest's order.
     pub in_play: Vec<Uuid>,
-    /// The party that fights are weighed for while the campaign has none yet
-    /// (`WEIGH_FOR_KEYS`, `difficulty::Scale::weighed_party`).
     pub weigh_for: Option<crate::difficulty::Stated>,
 }
-/// The most characters and the highest level a stated party can have.
 pub const WEIGH_FOR_MOST: (u64, u64) = (10, 20);
-/// The stated party's two keys in `Campaign.md`: `splat_weigh_for_characters: 4` and
-/// `splat_weigh_for_level: 3`. Each is a scalar of its own, so a save changes only the value it
-/// owns, and a comment on its line stays.
 const WEIGH_FOR_KEYS: (&str, &str) = ("splat_weigh_for_characters", "splat_weigh_for_level");
-/// The stated party in `fields`: both keys, each a whole number in its range. Any other value is
-/// no stated party: the rest of the settings load, and the form shows none to state again.
 fn read_weigh_for(fields: &splat::content::Fields) -> Option<crate::difficulty::Stated> {
     let number = |key: &str, most: u64| {
-        fields
-            .get(key)
-            .and_then(Value::as_u64)
-            .filter(|n| (1..=most).contains(n))
+        let number = fields.get(key)?.as_u64()?;
+        (1..=most).contains(&number).then_some(number)
     };
     Some(crate::difficulty::Stated {
         count: number(WEIGH_FOR_KEYS.0, WEIGH_FOR_MOST.0)?,
         level: number(WEIGH_FOR_KEYS.1, WEIGH_FOR_MOST.1)?,
     })
 }
+
+fn to_yaml(value: impl serde::Serialize) -> Result<Value, String> {
+    serde_yaml_ng::to_value(value).map_err(|error| error.to_string())
+}
+
+/// The choice of `mechanic` in `Campaign.md`.
+fn chosen<'a>(entry: &'a Entry, mechanic: &str) -> Option<&'a Value> {
+    entry.fields.get("splat_rule_choices")?.get(mechanic)
+}
+
+fn choice(id: Uuid, name: &str) -> Result<Value, String> {
+    to_yaml(EntryRef {
+        id: Some(id),
+        key: None,
+        link: Some(name.into()),
+    })
+}
+
+fn rules_in_play(ids: &[Uuid]) -> Result<Value, String> {
+    let ids = ids.iter().map(|id| serde_json::json!({ "id": id }));
+    to_yaml(ids.collect::<Vec<_>>())
+}
+
 impl Rules {
-    /// What inspiration does in this campaign's runs: its only rule, or the chosen one of
-    /// several. `None` when its packages have no inspiration rule or none is chosen.
     pub fn inspiration(&self) -> Option<Inspiration> {
         let rule = match self.inspiration_rules.as_slice() {
             [only] => Some(only),
@@ -296,8 +291,6 @@ impl Options {
         Self::read(&entry, campaign, catalogue, closure)
     }
 
-    /// The options in the campaign's entry, once its links are resolved. A saved choice that
-    /// names no rule the campaign has is not an error here.
     fn read(
         entry: &Entry,
         campaign: &Campaign,
@@ -320,46 +313,28 @@ impl Options {
             group_folder: CombatFolder::Groups.read_note(entry, campaign),
             ..Default::default()
         };
-        if let Some(reference) = entry
-            .fields
-            .get("splat_rule_choices")
-            .and_then(|v| v.get(MECHANIC))
-        {
+        if let Some(reference) = chosen(entry, MECHANIC) {
             let reference: EntryRef =
                 serde_yaml_ng::from_value(reference.clone()).map_err(|e| e.to_string())?;
             let rule = &catalogue.entries[&catalogue.resolve_ref(&reference)?].entry;
-            let params = rule
-                .fields
-                .get("splat_rule")
-                .and_then(|v| v.get("parameters"))
+            let params = rule.fields.get("splat_rule");
+            let params = params
+                .and_then(|rule| rule.get("parameters"))
                 .ok_or("Selected initiative rule has no parameters.")?;
-            result.rules.initiative.grouping = match params.get("grouping").and_then(Value::as_str)
-            {
-                Some("identical") => Grouping::Identical,
-                Some("individual") => Grouping::Individual,
-                Some("by_side") => Grouping::BySide,
-                Some("explicit") => Grouping::Explicit,
-                None if params
-                    .get("identical_monster_group")
-                    .and_then(Value::as_str)
-                    == Some("one_shared_roll") =>
-                {
-                    Grouping::Identical
-                }
-                _ => {
-                    return Err(
-                        "The selected initiative grouping is not supported by the DM runner."
-                            .into(),
-                    );
-                }
-            };
-            result.rules.initiative.roster_ties = match params.get("tie").and_then(Value::as_str) {
+            let word = |key: &str| params.get(key).and_then(Value::as_str);
+            let grouping = params.get("grouping").cloned().or_else(|| {
+                let shared = word("identical_monster_group") == Some("one_shared_roll");
+                shared.then(|| "identical".into())
+            });
+            result.rules.initiative.grouping = grouping
+                .and_then(|name| serde_yaml_ng::from_value(name).ok())
+                .ok_or("The selected initiative grouping is not supported by the DM runner.")?;
+            result.rules.initiative.roster_ties = match word("tie") {
                 None | Some("core_rule") => false,
                 Some("roster") => true,
                 _ => return Err("The selected initiative tie rule is not supported.".into()),
             };
-            if let Some(value) = params.get("within_group").and_then(Value::as_str)
-                && !["roster", "controller"].contains(&value)
+            if word("within_group").is_some_and(|value| !["roster", "controller"].contains(&value))
             {
                 return Err("Unsupported initiative group order.".into());
             }
@@ -369,7 +344,6 @@ impl Options {
         result.rules.in_play =
             splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
         result.rules.weigh_for = read_weigh_for(&entry.fields);
-        // A note in play that is gone keeps its row, so that the DM can switch it off.
         for id in &result.rules.in_play {
             if !result.rules.house_rules.iter().any(|(note, _)| note == id) {
                 result
@@ -379,10 +353,7 @@ impl Options {
             }
         }
         result.rules.inspiration_choice = chosen_inspiration(
-            entry
-                .fields
-                .get("splat_rule_choices")
-                .and_then(|v| v.get(inspiration::CHOICE)),
+            chosen(entry, inspiration::CHOICE),
             catalogue,
             &result.rules.inspiration_rules,
         );
@@ -391,8 +362,6 @@ impl Options {
     pub fn directory(&self, campaign: &Campaign) -> Result<PathBuf, String> {
         run_directory(self.folder.as_str(), campaign)
     }
-    /// Writes the folder and the rules: the rules draft's commit, with the folder as the file
-    /// holds it.
     pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<(), String> {
         let document = document_at(campaign, baseline)?;
         let entry = Entry::parse(&document.path, &document.text)?;
@@ -403,27 +372,35 @@ impl Options {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(splat_content::file_fault::on_read(&rule_path)(e)),
         };
-        let rule_id = if let Some(t) = &previous {
-            let rule = Entry::parse(relative, t)?;
-            if rule
-                .fields
-                .get("splat_run_settings")
-                .and_then(Value::as_bool)
-                != Some(true)
-            {
-                return Err("Rules/Encounter Initiative.md already contains another note. Move it before saving initiative settings.".into());
+        let rule_id = match &previous {
+            Some(text) => {
+                let rule = Entry::parse(relative, text)?;
+                if rule.fields.get("splat_run_settings") != Some(&true.into()) {
+                    return Err("Rules/Encounter Initiative.md already contains another note. Move it before saving initiative settings.".into());
+                }
+                rule.id
             }
-            rule.id
-        } else {
-            Uuid::new_v4()
+            None => Uuid::new_v4(),
         };
-        let grouping = match self.rules.initiative.grouping {
-            Grouping::Identical => "identical",
-            Grouping::Individual => "individual",
-            Grouping::BySide => "by_side",
-            Grouping::Explicit => "explicit",
+        let Initiative {
+            grouping,
+            roster_ties,
+        } = self.rules.initiative;
+        let (within, tie) = match roster_ties {
+            true => ("roster", "roster"),
+            false => ("controller", "core_rule"),
         };
-        let value: Value = serde_yaml_ng::from_str(&format!("mechanic: {MECHANIC}\nmode: replace\nimplementation: splat:manual_initiative\nparameters:\n  grouping: {grouping}\n  within_group: {}\n  tie: {}\n  group_bonus: first_npc_in_roster\n", if self.rules.initiative.roster_ties {"roster"}else{"controller"}, if self.rules.initiative.roster_ties {"roster"}else{"core_rule"})).map_err(|e|e.to_string())?;
+        let value = to_yaml(serde_json::json!({
+            "mechanic": MECHANIC,
+            "mode": "replace",
+            "implementation": "splat:manual_initiative",
+            "parameters": {
+                "grouping": grouping,
+                "within_group": within,
+                "tie": tie,
+                "group_bonus": "first_npc_in_roster",
+            },
+        }))?;
         let source = previous.clone().unwrap_or_else(|| format!("---\nsplat_schema: 2\nsplat_id: {rule_id}\nsplat_kind: rule\nsplat_name: Campaign initiative\nsplat_run_settings: true\nsplat_rule: {{}}\n---\n\nNPC group rolls use the first NPC in roster order as the group's initiative bonus and roll mode. Player initiative is entered separately.\n"));
         let rule = splat::content::formats::patch_model(
             &source,
@@ -441,43 +418,14 @@ impl Options {
             .and_then(Value::as_mapping)
             .cloned()
             .unwrap_or_default();
-        choices.insert(
-            MECHANIC.into(),
-            serde_yaml_ng::to_value(EntryRef {
-                id: Some(rule_id),
-                key: None,
-                link: Some("Campaign initiative".into()),
-            })
-            .map_err(|e| e.to_string())?,
-        );
-        // A choice is kept only while there is something to choose between.
-        match self
-            .rules
-            .inspiration_choice
-            .filter(|_| self.rules.inspiration_rules.len() > 1)
-            .and_then(|id| {
-                self.rules
-                    .inspiration_rules
-                    .iter()
-                    .find(|rule| rule.id == id)
-            }) {
-            Some(rule) => {
-                choices.insert(
-                    inspiration::CHOICE.into(),
-                    serde_yaml_ng::to_value(EntryRef {
-                        id: Some(rule.id),
-                        key: None,
-                        link: Some(rule.name.clone()),
-                    })
-                    .map_err(|e| e.to_string())?,
-                );
-            }
-            None => {
-                choices.remove(inspiration::CHOICE);
-            }
+        choices.insert(MECHANIC.into(), choice(rule_id, "Campaign initiative")?);
+        choices.remove(inspiration::CHOICE);
+        let rules = &self.rules.inspiration_rules;
+        let mut offered = rules.iter().filter(|_| rules.len() > 1);
+        if let Some(rule) = offered.find(|rule| Some(rule.id) == self.rules.inspiration_choice) {
+            choices.insert(inspiration::CHOICE.into(), choice(rule.id, &rule.name)?);
         }
         let mut fields = vec![("splat_rule_choices", Some(choices.into()))];
-        // A rule edit must not rewrite a bad folder field, including a non-text value.
         if self.folder.problem().is_none() {
             self.directory(campaign)?;
             fields.push((
@@ -485,47 +433,23 @@ impl Options {
                 Some(run_storage(self.folder.as_str())?),
             ));
         }
-        // The in-play list changes only when a switch changed, so a campaign with no house rule
-        // note gains no key.
         if splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?
             != self.rules.in_play
         {
-            fields.push((
-                "splat_in_play",
-                (!self.rules.in_play.is_empty())
-                    .then(|| {
-                        serde_yaml_ng::to_value(
-                            self.rules
-                                .in_play
-                                .iter()
-                                .map(|id| serde_json::json!({ "id": id }))
-                                .collect::<Vec<_>>(),
-                        )
-                    })
-                    .transpose()
-                    .map_err(|e| e.to_string())?,
-            ));
+            let on = &self.rules.in_play;
+            let on = (!on.is_empty()).then(|| rules_in_play(on)).transpose()?;
+            fields.push(("splat_in_play", on));
         }
-        // The stated party: each key changes only when its own value changed, so a campaign that
-        // states none gains no key, and a value the form did not change keeps its line whole.
         let was = read_weigh_for(&entry.fields);
-        if was != self.rules.weigh_for {
-            let now = self.rules.weigh_for;
-            for (key, before, after) in [
-                (
-                    WEIGH_FOR_KEYS.0,
-                    was.map(|stated| stated.count),
-                    now.map(|stated| stated.count),
-                ),
-                (
-                    WEIGH_FOR_KEYS.1,
-                    was.map(|stated| stated.level),
-                    now.map(|stated| stated.level),
-                ),
-            ] {
-                if before != after || after.is_none() {
-                    fields.push((key, after.map(Value::from)));
-                }
+        type Part = fn(crate::difficulty::Stated) -> u64;
+        let parts: [(_, Part); 2] = [
+            (WEIGH_FOR_KEYS.0, |party| party.count),
+            (WEIGH_FOR_KEYS.1, |party| party.level),
+        ];
+        for (key, part) in parts {
+            let now = self.rules.weigh_for.map(part);
+            if was.map(part) != now {
+                fields.push((key, now.map(Value::from)));
             }
         }
         let text = splat::content::formats::patch_model(&document.text, &fields)?;
@@ -539,44 +463,27 @@ impl Options {
                 Some(&text),
             ),
         ])
-        .done()
     }
 }
 
-/// The folder a run folder setting names: inside the campaign folder, unless the path is
-/// absolute.
 pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, String> {
     campaign.storage_folder(folder, StorageFolder::Runs)
 }
 
-/// The run files in `from` that a change to `to` would hide, including unreadable saves.
 pub(crate) fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
-    if from == to
-        || !from
-            .try_exists()
-            .map_err(splat_content::file_fault::on_read(from))?
-    {
+    use splat_content::file_fault::on_read;
+    if same_folder(from, to) || !from.try_exists().map_err(on_read(from))? {
         return Ok(Vec::new());
     }
-    if same_folder(from, to) {
-        return Ok(Vec::new());
+    let mut runs = Vec::new();
+    for file in fs::read_dir(from).map_err(on_read(from))? {
+        let file = file.map_err(on_read(from))?;
+        let json = file.path().extension().is_some_and(|end| end == "json");
+        if json && file.file_type().map_err(on_read(from))?.is_file() {
+            runs.push(file.path());
+        }
     }
-    fs::read_dir(from)
-        .map_err(splat_content::file_fault::on_read(from))?
-        .map(|file| {
-            let file = file.map_err(splat_content::file_fault::on_read(from))?;
-            Ok((file
-                .file_type()
-                .map_err(splat_content::file_fault::on_read(from))?
-                .is_file()
-                && file
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "json"))
-            .then(|| file.path()))
-        })
-        .collect::<Result<Vec<_>, String>>()
-        .map(|files| files.into_iter().flatten().collect())
+    Ok(runs)
 }
 
 pub(crate) fn same_folder(from: &Path, to: &Path) -> bool {
@@ -585,15 +492,13 @@ pub(crate) fn same_folder(from: &Path, to: &Path) -> bool {
             .is_ok_and(|target| fs::canonicalize(from).is_ok_and(|old| old == target))
 }
 
-/// Every regular JSON file seen at review. Only verified saves have a print.
-/// The others, including files owned by another campaign, stay where they are.
 #[derive(Default)]
 pub(crate) struct ReviewedRuns(
-    std::collections::BTreeMap<PathBuf, Option<crate::file_batch::BytesPrint>>,
+    std::collections::BTreeMap<PathBuf, Option<crate::file_batch::Print>>,
 );
 
 impl ReviewedRuns {
-    pub(crate) fn record(&mut self, path: PathBuf, print: Option<crate::file_batch::BytesPrint>) {
+    pub(crate) fn record(&mut self, path: PathBuf, print: Option<crate::file_batch::Print>) {
         self.0.insert(path, print);
     }
 
@@ -606,7 +511,6 @@ impl ReviewedRuns {
     }
 }
 
-/// Stage the reviewed saves without replacing a file, then change the folder.
 pub(crate) fn move_runs(
     folder: &str,
     old: &str,
@@ -622,7 +526,6 @@ pub(crate) fn move_runs(
     let result = (|| {
         for (source, print) in &review.0 {
             let Some(print) = print else {
-                // A sync can put a second claimant under an excluded name.
                 if splat_campaign::encounter_run::read_saved(source, campaign.id).is_ok() {
                     return Err(format!(
                         "{} is now a save of this campaign. Review the run folder again.",
@@ -633,22 +536,17 @@ pub(crate) fn move_runs(
             };
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
             let bytes = splat_campaign::encounter_run::read_saved_bytes(source)?;
-            if crate::file_batch::BytesPrint::of(&bytes) != *print {
+            if crate::file_batch::Print::of(&bytes) != *print {
                 return Err(format!(
                     "{} changed. Review the run folder again.",
                     source.display()
                 ));
             }
             // The one write path: a first creation, refused where a file has the path.
-            match crate::file_batch::write(&destination, None, &bytes) {
-                crate::file_batch::Written::Done(()) => {}
-                outcome => {
-                    return Err(format!(
-                        "Could not move runs. No existing file was replaced: {}",
-                        outcome.words(&destination).unwrap_or_default()
-                    ));
-                }
-            }
+            crate::file_batch::write(&destination, None, &bytes).map_err(|why| {
+                let why = why.words(&destination);
+                format!("Could not move runs. No existing file was replaced: {why}")
+            })?;
             copied.push((source.clone(), destination, bytes));
         }
         review.check(&source_folder, &target)?;
@@ -656,25 +554,20 @@ pub(crate) fn move_runs(
     })();
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
-    use crate::file_batch::{Action, OwnFile, Written, remove_read};
+    use crate::file_batch::remove_read;
     let manifest = match result {
         Ok((_, manifest)) => manifest,
         Err(error) => {
-            let mut words = vec![error];
             for (_, destination, bytes) in &copied {
                 // A copy that changed since this move made it stays, with its words.
-                match remove_read(destination, bytes).forget_own(OwnFile::RolledBack) {
-                    Written::Done(()) | Written::Refused(_) => {}
-                    outcome => words.extend(outcome.words(destination)),
-                }
+                drop(remove_read(destination, bytes));
             }
-            return Err(words.join(" "));
+            return Err(error);
         }
     };
     if copied.is_empty() {
         return Ok(None);
     }
-    // Before deleting any original, confirm both the copies and the manifest that names them.
     for folder in [
         target.as_path(),
         manifest.parent().unwrap_or(&campaign.path),
@@ -689,8 +582,6 @@ pub(crate) fn move_runs(
     }
     let mut warnings = Vec::new();
     for (source, destination, bytes) in copied {
-        // `OwnFile::Moved` is true only while the copy holds these bytes: a sync or the DM
-        // may have taken it away or changed it since.
         if fs::read(&destination).ok().as_deref() != Some(bytes.as_slice()) {
             warnings.push(format!(
                 "{} stays in the old folder: its copy in the new folder is gone or changed.",
@@ -698,25 +589,19 @@ pub(crate) fn move_runs(
             ));
             continue;
         }
-        match remove_read(&source, &bytes).forget_own(OwnFile::Moved) {
-            Written::Done(()) => {}
-            Written::Refused(reason) => warnings.push(reason.explain(&source, Action::Move)),
-            outcome @ Written::NotRestored { .. } => {
-                warnings.extend(outcome.words(&source));
-            }
+        match remove_read(&source, &bytes) {
+            Ok(_) => {}
+            Err(reason) => warnings.push(reason.words(&source)),
         }
     }
     Ok((!warnings.is_empty())
         .then(|| format!("Settings saved and runs copied. {}", warnings.join(" "))))
 }
 
-/// The folder's field as the file holds it: the folder without its outer spaces.
 fn run_storage(folder: &str) -> Result<Value, String> {
-    serde_yaml_ng::to_value(serde_json::json!({ "directory": folder.trim() }))
-        .map_err(|e| e.to_string())
+    to_yaml(serde_json::json!({ "directory": folder.trim() }))
 }
 
-/// The manifest, while it still holds `baseline`.
 fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, String> {
     let document = CampaignDocument::load(campaign)?;
     if document.text != baseline {
@@ -725,8 +610,6 @@ fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, 
     Ok(document)
 }
 
-/// Write only this folder's property. The rules, their note and every other field keep the bytes they have.
-/// Return the new baseline and the path of the manifest that holds it.
 pub fn save_folder(
     kind: CombatFolder,
     folder: &str,
@@ -750,13 +633,10 @@ pub fn save_folder(
         document.baseline.as_deref(),
         Some(&text),
     );
-    crate::file_batch::apply(std::slice::from_ref(&change)).done()?;
+    crate::file_batch::apply(std::slice::from_ref(&change))?;
     Ok((text, change.path))
 }
 
-/// The campaign's saved choice of inspiration rule, if it still names one of its rules. A
-/// choice that is gone, such as a deleted note, is no choice: the rest of the settings still
-/// load, and the DM chooses again where there are several.
 fn chosen_inspiration(
     saved: Option<&Value>,
     catalogue: &Catalogue,
@@ -767,12 +647,8 @@ fn chosen_inspiration(
     rules.iter().any(|rule| rule.id == id).then_some(id)
 }
 
-/// The name of a house rule note that Splat makes (`make_house_rule_note`); a second one is
-/// `House rules 2`, and so on.
-pub const HOUSE_RULE_NOTE: &str = "House rules";
+const HOUSE_RULE_NOTE: &str = "House rules";
 
-/// A new house rule note's text: its fields, a line that says what it is for, and one example
-/// tracker with two quick actions, which the DM renames or replaces.
 pub fn house_rule_note_text(id: Uuid, name: &str) -> String {
     format!(
         "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: rule\nsplat_name: {name}\n---\n\n\
@@ -807,56 +683,24 @@ Trackers for this campaign. Renown is an example: rename it, change its actions 
     )
 }
 
-/// A house rule note that `make_house_rule_note` made and put in play: what its Undo takes
-/// back, by these exact bytes.
 #[derive(Clone, Debug)]
 pub struct MadeRule {
     pub entry: Entry,
     pub(crate) act: crate::file_batch::FileAct,
 }
 
-impl MadeRule {
-    /// The note's file name at the campaign folder's top: `House rules.md`.
-    pub fn file_name(&self) -> String {
-        format!("{}.md", self.entry.name)
-    }
-}
-
-/// Make a house rule note at the campaign folder's top, `House rules.md` or the first
-/// `House rules N.md` that is free, and put it in play: one write of the new file and of
-/// `splat_in_play` in `Campaign.md`, and nothing else. The write never replaces a file, and
-/// refuses when `Campaign.md` changed since it was read.
 pub fn make_house_rule_note(campaign: &Campaign) -> Result<MadeRule, String> {
     let id = crate::hermetic::new_uuid();
-    let Some((name, note)) = (1..=99)
-        .map(|n| {
-            if n == 1 {
-                HOUSE_RULE_NOTE.to_owned()
-            } else {
-                format!("{HOUSE_RULE_NOTE} {n}")
-            }
-        })
-        .map(|name| {
-            let path = note_path(&campaign.path, &format!("{name}.md"));
-            (name, path)
-        })
-        .find(|(_, path)| path.as_ref().map_or(true, |path| !path.exists()))
-    else {
-        return Err("Splat could not find a free name for a house rule note. Rename one of the House rules notes, then try again.".to_owned());
-    };
-    let note = note?;
+    let path = |name: &str| note_path(&campaign.path, &format!("{name}.md"));
+    let taken = |name: &str| path(name).is_ok_and(|path| path.exists());
+    let name = crate::encounters::matching_name(HOUSE_RULE_NOTE, taken);
+    let note = path(&name)?;
     let note_text = house_rule_note_text(id, &name);
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
     let mut in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
     in_play.push(id);
-    let in_play = serde_yaml_ng::to_value(
-        in_play
-            .iter()
-            .map(|id| serde_json::json!({ "id": id }))
-            .collect::<Vec<_>>(),
-    )
-    .map_err(|e| e.to_string())?;
+    let in_play = rules_in_play(&in_play)?;
     let manifest_after =
         splat::content::formats::patch_model(&document.text, &[("splat_in_play", Some(in_play))])?;
     let manifest = note_path(&campaign.path, &document.path)?;
@@ -872,71 +716,48 @@ pub fn make_house_rule_note(campaign: &Campaign) -> Result<MadeRule, String> {
     Ok(MadeRule { entry, act })
 }
 
-/// The house rule notes a campaign can put in play: its own notes, and its packages' entries.
 fn house_rule_notes(
     campaign: &Campaign,
     catalogue: &Catalogue,
     closure: &Closure,
 ) -> Vec<(Uuid, String)> {
-    let mut notes: Vec<_> = rules_in_use(
-        campaign,
-        catalogue,
-        closure,
-        splat_campaign::trackers::is_house_rule_note,
-    )
-    .map(|(id, _, entry)| (id, entry.name.clone()))
-    .collect();
+    let contracts = [splat_campaign::trackers::IMPLEMENTATION];
+    let rules = rules_in_use(campaign, catalogue, closure, &contracts);
+    let notes = rules.filter(|(_, _, entry)| splat_campaign::trackers::is_house_rule_note(entry));
+    let mut notes: Vec<_> = notes
+        .map(|(id, _, entry)| (id, entry.name.clone()))
+        .collect();
     notes.sort_by_key(|(_, name)| name.to_lowercase());
     notes
 }
 
-/// The rule entries the campaign uses, its own notes and its packages': each with its ID,
-/// whether it is the campaign's own note, and the entry.
 fn rules_in_use<'a>(
     campaign: &'a Campaign,
     catalogue: &'a Catalogue,
     closure: &'a Closure,
-    matches: impl Fn(&Entry) -> bool + 'a,
+    contracts: &'a [&str],
 ) -> impl Iterator<Item = (Uuid, bool, &'a Entry)> {
-    catalogue.entries.iter().filter_map(move |(id, e)| {
-        // Only a matching rule needs a lookup in the campaign's selections.
-        if !matches(&e.entry) {
-            return None;
-        }
+    let named = |name: &&str| catalogue.rules.get(*name);
+    let rules = contracts.iter().filter_map(named).flatten();
+    rules.filter_map(move |id| {
+        let e = catalogue.entries.get(id)?;
         let own = e.private && e.owner == campaign.id;
         (own || closure.direct.contains(id) || closure.required.contains_key(id))
             .then_some((*id, own, &e.entry))
     })
 }
 
-/// The rules in use whose implementation is one of `contracts`, each with its `splat_rule` value.
-/// The implementation is read first, so a packed rule of another contract stays packed.
-fn contract_rules<'a>(
-    campaign: &'a Campaign,
-    catalogue: &'a Catalogue,
-    closure: &'a Closure,
-    contracts: &'a [&str],
-) -> impl Iterator<Item = (Uuid, bool, &'a Entry, &'a Value)> {
-    rules_in_use(campaign, catalogue, closure, move |entry| {
-        entry
-            .fields
-            .rule_implementation()
-            .is_some_and(|name| contracts.contains(&name.trim()))
-    })
-    .filter_map(|(id, own, entry)| Some((id, own, entry, entry.fields.get("splat_rule")?)))
-}
-
-/// The XP budget per character from the rules the campaign uses: its only table or, of several,
-/// the only one in the campaign's own notes. `None` when no one table is that.
 pub fn xp_budgets(
     campaign: &Campaign,
     catalogue: &Catalogue,
     closure: &Closure,
 ) -> Option<crate::difficulty::Budgets> {
-    let tables: Vec<_> =
-        contract_rules(campaign, catalogue, closure, &[crate::difficulty::CONTRACT])
-            .filter_map(|(_, own, _, rule)| Some((own, crate::difficulty::Budgets::of_rule(rule)?)))
-            .collect();
+    let tables: Vec<_> = rules_in_use(campaign, catalogue, closure, &[crate::difficulty::CONTRACT])
+        .filter_map(|(_, own, entry)| {
+            let rule = entry.fields.get("splat_rule")?;
+            Some((own, crate::difficulty::Budgets::of_rule(rule)?))
+        })
+        .collect();
     let only = |own_only: bool| {
         let mut found = tables.iter().filter(|(own, _)| *own || !own_only);
         match (found.next(), found.next()) {
@@ -947,7 +768,6 @@ pub fn xp_budgets(
     only(false).or_else(|| only(true))
 }
 
-/// The inspiration rules a campaign can use: its own notes, and its packages' entries.
 fn inspiration_rules(
     campaign: &Campaign,
     catalogue: &Catalogue,
@@ -957,9 +777,9 @@ fn inspiration_rules(
         inspiration::REROLL_CONTRACT,
         inspiration::ADVANTAGE_CONTRACT,
     ];
-    let mut rules: Vec<_> = contract_rules(campaign, catalogue, closure, &contracts)
-        .filter_map(|(id, _, entry, rule)| {
-            let effect = Inspiration::from_rule(rule)?.ok()?;
+    let mut rules: Vec<_> = rules_in_use(campaign, catalogue, closure, &contracts)
+        .filter_map(|(id, _, entry)| {
+            let effect = Inspiration::from_rule(entry.fields.get("splat_rule")?)?.ok()?;
             Some(InspirationRule {
                 id,
                 name: entry.name.clone(),
@@ -967,7 +787,7 @@ fn inspiration_rules(
             })
         })
         .collect();
-    rules.sort_by_key(|rule| rule.name.to_lowercase());
+    rules.sort_by_key(|rule| (rule.name.to_lowercase(), rule.id));
     rules
 }
 
@@ -994,14 +814,12 @@ mod tests {
 
     #[test]
     fn no_inspiration_rule_comes_first() {
-        // Without a rule in the campaign's packages or notes, there is no inspiration.
         assert_eq!(Options::default().rules.inspiration(), None);
         let (dir, campaign) = temp_campaign(campaign);
         let load = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
             Options::load(&campaign, &catalogue).unwrap().rules
         };
-        // A new campaign uses the SRD 5.2.1 package, and so its rule.
         assert_eq!(load().inspiration(), Some(Inspiration::Reroll));
         inspiration_note(
             dir.path(),
@@ -1030,7 +848,6 @@ mod tests {
             chosen.save(&campaign, &document.text).unwrap();
             assert_eq!(load().inspiration(), Some(effect));
         }
-        // The chosen note is deleted: the settings still load, and the one rule left applies.
         let document = CampaignDocument::load(&campaign).unwrap();
         Options {
             rules: Rules {
@@ -1045,8 +862,6 @@ mod tests {
         let left = load();
         assert_eq!(left.inspiration_choice, None);
         assert_eq!(left.inspiration(), Some(Inspiration::Reroll));
-        // The same through the loader, with a choice that reaches it unresolved: it names an
-        // entry by an ID that no entry has. The load must not stop on it.
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
         let document = CampaignDocument::load(&campaign).unwrap();
         let mut entry = Entry::parse(&document.path, &document.text).unwrap();
@@ -1069,8 +884,6 @@ mod tests {
             .rules;
         assert_eq!(read.inspiration_choice, None);
         assert_eq!(read.inspiration(), Some(Inspiration::Reroll));
-        // And at the choice's own boundary: one that is gone, and one that is not an
-        // inspiration rule, are each no choice.
         let saved = |id: Uuid| {
             serde_yaml_ng::to_value(EntryRef {
                 id: Some(id),
@@ -1121,14 +934,11 @@ mod tests {
             stated: None,
         };
         let rated = |budgets| party(budgets).weigh(&[], [Some(800)]).rating.unwrap();
-        // A new campaign uses the SRD 5.2.1 package's table: 5 at level 3 have Low 750.
         let package = budgets().expect("the package has the table");
         assert_eq!(rated(Some(package.clone())).budgets, [750, 1125, 2000]);
-        // A house rule in the campaign's own notes takes the place of the package's.
         let house = "{implementation: dnd2024:rules_combat_encounters_step_2_determine_your_xp_budget, parameters: {per_character_xp: [{level: 3, low: 200, moderate: 300, high: 500}]}}";
         inspiration_note(dir.path(), "House budget", house);
         assert_eq!(rated(budgets()).budgets, [1000, 1500, 2500]);
-        // Two house tables and no way to tell which: no table, so no word.
         inspiration_note(dir.path(), "Second budget", house);
         assert_eq!(budgets(), None);
         fs::remove_file(dir.path().join("Rules/Second budget.md")).unwrap();
@@ -1143,8 +953,6 @@ mod tests {
         with_document(campaign)
     }
 
-    // These staging tests select the exact bytes to exercise rollback independently
-    // of the run parser. The page supplies only rows from the verified index.
     impl Options {
         fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {
             runs_left(&old.directory(campaign)?, &self.directory(campaign)?)
@@ -1159,7 +967,7 @@ mod tests {
             let mut review = ReviewedRuns::default();
             for path in self.runs_left_in(old, campaign)? {
                 let bytes = fs::read(&path).unwrap();
-                review.record(path, Some(crate::file_batch::BytesPrint::of(&bytes)));
+                review.record(path, Some(crate::file_batch::Print::of(&bytes)));
             }
             move_runs(
                 self.folder.as_str(),
@@ -1270,8 +1078,6 @@ mod tests {
         let rule = Entry::parse(rule, &source).unwrap();
         assert_eq!(splat::content::validate(&[rule]).warnings.len(), 0);
         let text = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
-        // A campaign with no house rule note gains no in-play key (F4), and one that states
-        // no party no weigh-for key.
         assert!(!text.contains("splat_in_play"), "{text}");
         assert!(!text.contains("splat_weigh_for"), "{text}");
         assert!(options.save(&campaign, &document.text).is_err());
@@ -1279,7 +1085,6 @@ mod tests {
             fs::read_to_string(dir.path().join("Campaign.md")).unwrap(),
             text
         );
-        // Row 10: a stated party saves in its two keys and reads back.
         let campaign_md = dir.path().join("Campaign.md");
         let stated = |count, level| Options {
             rules: Rules {
@@ -1295,8 +1100,6 @@ mod tests {
             Options::load(&campaign, &catalogue).unwrap()
         };
         assert_eq!(reload().rules.weigh_for, stated(4, 3).rules.weigh_for);
-        // Splat keeps words it did not write: a comment on the level's line and a key of the
-        // DM's own beside it stay, byte for byte, when the level changes.
         let edited = saved.replace(
             "splat_weigh_for_level: 3\n",
             "splat_weigh_for_level: 3 # Winter party\nweigh_note: Guest joins on Friday\n",
@@ -1311,7 +1114,6 @@ mod tests {
             ),
             "the save changed the level's value and nothing else"
         );
-        // A value that does not read is no stated party; the rest of the settings load.
         let changed = fs::read_to_string(&campaign_md).unwrap();
         fs::write(
             &campaign_md,

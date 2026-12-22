@@ -4,7 +4,8 @@
     reason = "the test edits a fixture as an outside editor would"
 )]
 use super::harness::{Exit, Shell};
-use super::pages::{library::tests::loaded, run::test_open::open_saved};
+use super::pages::{library::tests::loaded, run::tests_open::open_saved};
+use crate::encounter_run::Field;
 use crate::fixtures::{RUN, Seed};
 use std::time::Duration;
 
@@ -91,12 +92,12 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
         shell.replace_in("Date", date);
         shell = shell.restart(NAME, exit);
         let form = shell
-            .update_app(|app| app.sessions.gv_form())
+            .update_app(|app| app.sessions.form.clone())
             .expect("the unfinished form");
         assert_eq!(form.title, "Crossing the pass");
         assert_eq!(form.date, date);
         assert!(
-            form.creation.reason().is_some(),
+            shell.read_app(|app| app.sessions.form_ready().is_err()),
             "the invalid date still needs attention"
         );
         assert!(
@@ -110,13 +111,13 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let mut shell = shell.reopen(NAME);
     shell.show_page(crate::Page::Sessions);
     shell.click("New session");
-    let form = shell.update_app(|app| app.sessions.gv_form()).unwrap();
+    let form = shell.update_app(|app| app.sessions.form.clone()).unwrap();
     assert_eq!(form.title, "Crossing the pass");
     assert_eq!(form.date, "2026-03-");
     shell.click("Discard draft");
     shell.click("Undo discard of new session");
     assert_eq!(
-        shell.update_app(|app| app.sessions.gv_form().unwrap().date),
+        shell.update_app(|app| app.sessions.form.clone().unwrap().date),
         "2026-03-"
     );
     shell.click("Discard draft");
@@ -153,7 +154,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let original = std::fs::read(&subject).unwrap();
     std::fs::remove_file(&subject).unwrap();
     shell.reload_index(None);
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Review Thread · Missing World note");
     shell.click("Copy draft");
     assert_eq!(
@@ -164,16 +165,16 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&[
         "Discard draft",
         "id:close-draft-review",
-        "Draft saved locally",
+        "Drafts saved locally",
     ]);
     shell.click_starting("Thread · Esen");
     shell.replace_in("Thread", "[[Esen]] waits here.");
-    shell.click_through(&["Draft saved locally", "Discarded drafts"]);
+    shell.click_through(&["Drafts saved locally", "Discarded drafts"]);
     shell.click_starting("Undo discard of Thread");
     std::fs::write(subject, original).unwrap();
     shell.reload_index(None);
     shell.click("Drafts saved locally");
-    shell.click_starting("Thread · Ira · ");
+    shell.click("Thread · Ira");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -190,11 +191,8 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
-    shell.click("Draft saved locally");
-    shell.expect_bounds(
-        "Thread · Esen · Session 1: The crossing",
-        "Esen’s session is named",
-    );
+    shell.click("Drafts saved locally");
+    shell.expect_bounds("Thread · Esen", "Esen’s session is named");
     shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
     shell.click("Save thread");
@@ -216,10 +214,26 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.type_in("DM note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
-            run.state().participants[run.page.selected()].key.clone(),
+            run.state().participants[run.page.selected].key.clone(),
             run.state().log.clone(),
         )
     });
+
+    // Another page asks for words in Lookup and for a participant of the run.
+    shell.show_page(crate::Page::Timeline);
+    shell.expect_index();
+    shell.update_and_notify(|root| {
+        crate::markdown_view::send_lookup_link(&root.ctx, "unknown crossing".to_owned());
+        let arrival = crate::Ask::Arrival(1);
+        root.app.world_page.reader.asks.push(arrival);
+    });
+    assert!(shell.lookup_open() && shell.page() == crate::Page::Run);
+    assert_eq!(
+        shell.read_app(|app| app.lookup.query().to_owned()),
+        "unknown crossing"
+    );
+    assert_eq!(shell.read_run(|run| run.page.selected), 1);
+    shell.press("escape");
 
     shell.click("Library");
     loaded(&mut shell);
@@ -254,7 +268,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     );
     assert_eq!(
         shell
-            .read_run(|run| run.note_fields.get(&key).cloned())
+            .read_run(|run| run.typed(&key, Field::Note).map(str::to_owned))
             .as_deref(),
         Some(NOTE),
         "the fight recovers the participant’s note after a crash"
@@ -264,15 +278,18 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     let outside = format!("{before}\nWritten elsewhere.\n");
     std::fs::write(&file, &outside).unwrap();
     shell.read_run(|run| {
-        assert_eq!(run.note_fields.get(&key).map(String::as_str), Some(NOTE));
+        assert_eq!(run.typed(&key, Field::Note), Some(NOTE));
         assert_eq!(run.state().log, log, "recovery never submits the note");
     });
     shell.click_through(&["Ember Cultist", "Correct", "Add note"]);
-    assert!(shell.read_run(|run| !run.note_fields.contains_key(&key)));
+    assert!(shell.read_run(|run| run.typed(&key, Field::Note).is_none()));
     // The Library has not loaded yet. Closing must retain its pending recovery.
     let mut shell = shell.reopen(NAME);
     shell.read_run(|run| {
-        assert!(!run.note_fields.contains_key(&key), "Add retired this note");
+        assert!(
+            run.typed(&key, Field::Note).is_none(),
+            "Add retired this note"
+        );
         assert_eq!(
             run.state()
                 .log
@@ -293,7 +310,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         Some(&file)
     );
     shell.press("ctrl-s");
-    assert!(shell.read_app(|app| app.library.disk_changed()));
+    assert!(shell.read_app(|app| app.library.disk.is_some()));
     assert_eq!(shell.library_draft(), draft);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
 }
@@ -313,7 +330,10 @@ fn thread_write_fault_leads_back_to_the_editor() {
     shell.replace_in("Thread", "[[Ira]] owes a chart.");
     shell.click("Library");
     shell.update_and_notify(|root| root.checkpoint());
-    shell.click_through(&["Draft not saved", "Review drafts"]);
+    shell.click("Draft not saved");
+    shell.expect_words("Thread · Ira");
+    shell.press("escape");
+    shell.click("Unsaved changes");
     shell.capture("thread-fault__menu__960x640");
     shell.press("end enter");
     assert!(
@@ -324,7 +344,7 @@ fn thread_write_fault_leads_back_to_the_editor() {
     std::fs::remove_dir(local).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
     assert!(
-        shell.has_target("Draft saved locally"),
+        shell.has_target("Drafts saved locally"),
         "a retry confirms the local copy"
     );
 }

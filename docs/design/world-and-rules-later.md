@@ -1,10 +1,7 @@
 # World and rules: later
 
-These parts were cut from [World and house rules](world-and-house-rules.md). They are not rejected. Build each one only
-when play shows the need. They are sketches, and reviews found the gaps listed here, so each needs its own design
-pass first.
-
-A third-round reviewer listed these as open needs. The Heralds notes do not need them for the Tournament.
+These parts are not built. [World and house rules](world-and-house-rules.md) works without them. Build each one only when
+play shows the need. They are sketches with the known gaps listed here, so each needs its own design pass first.
 
 ## Amendments
 
@@ -26,7 +23,7 @@ nothing.
 
 - **Why it waits.** The named spells are above what level 1 to 3 characters cast, and search finds the rule. The risk
   is that a hurried DM reads the SRD spell first and misses the campaign's limit.
-- **Known gap.** An `entry: {key}` counts as a required reference (`src/content/mod.rs:504-529`), so a ruling could pull
+- **Known gap.** An `entry: {key}` counts as a required reference (`references` in `crates/content/src/content/mod.rs`), so a ruling could pull
   an unselected entry into the campaign. Treat these targets as optional.
 
 ## Unlock lists
@@ -72,7 +69,7 @@ The first dormant gate is the test. A daily leak also makes hundreds of due rows
 ## Voyage handling
 
 **Run all in order**, same-hour order, a batch undo, and **Review** on periods that no longer match the clock. Today a voyage is
-one Travel event and one **Next** per month. A mark for Home's calls also stops a voyage every 14 days on a ship that cannot
+one Travel event. A mark for Home's calls also stops a voyage every 14 days on a ship that cannot
 take calls, so it needs a way to pause one mark.
 
 ## Local time
@@ -96,9 +93,8 @@ the clock.
 - **Run trackers**, if a tracker's value staying after a run becomes a problem.
 - **Saved ticks** on a notice's checklist, if text and **Done** do not survive interrupted bells.
 - **`why` on a quick action**, if a note line is too weak for seal sources.
-- **NPC link in a run**, with **Mark dead** on the ended view. Today the side panel uses a name match.
+- **Mark an NPC dead** from the ended view of a run.
 - **Per-campaign NPC status in a shared package**, through the ledger.
-- **Starting a fight from an NPC** with no run open.
 - **Inline controls** in prose, such as `` `splat:roll forced_trip` ``. The convention is in [packages](packages.md).
 - **Value pairs**, such as who knows which gate address, or reputation per character per faction.
 - **Hexes and routes.** `in` means "inside" and not "next to".

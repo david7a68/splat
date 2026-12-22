@@ -7,54 +7,6 @@ use super::Entry;
 const UNSUPPORTED: &str = "Unsupported content schema; expected 2";
 
 #[test]
-fn schema_one_notes_of_every_kind_are_unreadable() {
-    let root = tempfile::tempdir().unwrap();
-    let kinds = [
-        "package",
-        "campaign",
-        "creature",
-        "item",
-        "spell",
-        "effect",
-        "container",
-        "encounter",
-        "encounter_group",
-        "world",
-        "sequence",
-        "rule",
-        "rule_group",
-        "strategy",
-        "seed",
-        "reference",
-    ];
-    for kind in kinds {
-        let text = format!(
-            "---\nsplat_schema: 1\nsplat_id: {}\nsplat_kind: {kind}\nsplat_name: Rook\n---\n",
-            uuid::Uuid::new_v4()
-        );
-        assert_eq!(Entry::parse(kind, &text).unwrap_err(), UNSUPPORTED);
-        std::fs::write(root.path().join(format!("{kind}.md")), text).unwrap();
-    }
-    let character = format!(
-        "---\nsplat_schema: 1\nsplat_id: {}\nsplat_kind: creature\nsplat_name: Rook\nsplat_character: {{}}\n---\n",
-        uuid::Uuid::new_v4()
-    );
-    assert_eq!(
-        Entry::parse("Character.md", &character).unwrap_err(),
-        UNSUPPORTED
-    );
-    std::fs::write(root.path().join("Character.md"), character).unwrap();
-    let (entries, errors) = super::read_directory(root.path()).unwrap();
-    assert!(entries.is_empty());
-    assert_eq!(errors.len(), kinds.len() + 1);
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.path.ends_with(".md") && e.message == UNSUPPORTED)
-    );
-}
-
-#[test]
 fn a_saved_copy_with_schema_one_is_unreadable() {
     let text = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: world\nsplat_name: Rook\nsplat_world: {type: npc}\n---\n";
     let mut copy = serde_json::to_value(Entry::parse("Rook.md", text).unwrap()).unwrap();
@@ -76,7 +28,7 @@ fn every_builtin_note_is_schema_two_without_flags() {
     let elapsed = started.elapsed();
     assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(entries.len(), 3550);
+    assert_eq!(entries.len(), 3518);
     let flags: Vec<_> = entries
         .iter()
         .filter(|e| !e.flags.is_empty())

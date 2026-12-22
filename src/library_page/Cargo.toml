@@ -12,7 +12,6 @@ test-support = ["splat-content-ui/test-support"]
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }
-splat-execution = { path = "../../crates/execution" }
 splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }
 serde = { version = "1", features = ["derive"] }

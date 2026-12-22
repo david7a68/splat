@@ -1,12 +1,10 @@
 //! Typed World properties. A list of names is edited on one line. Links to
-//! other notes have pickers, except when the DM supplies the relationship name.
 use super::{Entry, Item, Value, WorldDefinition, WorldType, stories, world_field, world_type};
 
 pub const VISIBILITY: &[&str] = &["DM only", "Known to party", "Partially revealed"];
 
 macro_rules! text_fields {
     ($($id:ident: $key:literal, $name:literal, $hint:expr;)+) => {
-        /// Stable order for property editors and keyboard movement.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
         pub enum InlineField { $($id,)+ }
 
@@ -63,6 +61,11 @@ text_fields! {
 }
 
 impl InlineField {
+    /// Whether half of a value may be saved while the DM still writes it.
+    pub(super) fn autosaves(self) -> bool {
+        !matches!(self, Self::Visibility | Self::Relationships)
+    }
+
     pub fn label(self, item: &Item) -> &'static str {
         match self {
             Self::Status if stories::is_story(item) => "Party status",
@@ -76,7 +79,7 @@ impl InlineField {
         }
     }
 
-    pub(super) fn read(self, entry: &Entry) -> String {
+    pub fn read(self, entry: &Entry) -> String {
         self.words(world_field(entry, self.key()))
     }
 
@@ -94,7 +97,7 @@ impl InlineField {
         value.as_str().unwrap_or_default().to_owned()
     }
 
-    pub(super) fn value(self, words: &str) -> Result<Value, String> {
+    pub fn value(self, words: &str) -> Result<Value, String> {
         let words = words.trim();
         if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
             let items = list_items(words);
@@ -119,17 +122,12 @@ impl InlineField {
         }
         Ok(words.into())
     }
-
-    pub(super) fn unread(self, entry: &Entry) -> Option<&str> {
-        unread_field(entry, self.key())
-    }
 }
 
 fn escape_item(words: &str) -> String {
     words.replace('\\', "\\\\").replace(';', "\\;")
 }
 
-/// Complete the last role with a picker link. Leave the next role ready to type.
 pub fn add_relationship(words: &str, link: &str) -> Option<String> {
     let words = words.trim_end();
     let completed = format!("{words} {}; ", escape_item(link));
@@ -137,7 +135,6 @@ pub fn add_relationship(words: &str, link: &str) -> Option<String> {
     Some(completed)
 }
 
-// Preserve a literal semicolon in an existing alias or a link's file name.
 fn list_items(words: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut current = String::new();
@@ -161,7 +158,6 @@ fn list_items(words: &str) -> Vec<String> {
     items
 }
 
-/// One directed relationship. Keep the target's full path, heading and display name.
 pub fn named_relationship(words: &str) -> Option<(&str, &str)> {
     let words = words.trim();
     let (name, link) = words.split_at(words.find("[[")?);
@@ -196,15 +192,19 @@ pub fn link_values<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-pub(super) fn unread_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
-    splat::content::formats::unread_world(entry, key).map(|flag| flag.message.as_str())
+/// Why Splat cannot change a value: it cannot read what the file holds.
+pub(super) fn unread(entry: &Entry, key: &str) -> Option<String> {
+    let flag = splat::content::formats::unread_world(entry, key)?;
+    Some(format!(
+        "{} Correct it in Obsidian first.",
+        flag.short_message()
+    ))
 }
 
 macro_rules! link_fields {
     ($($key:literal => $label:literal, $inverse:literal, $suggested:ident,)+) => {
         pub const EXTRA_LINKS: &[&str] = &[$($key,)+];
         pub(super) const CREATION_FIELDS: &[&str] = &["in", "home", "part_of", $($key,)+];
-        /// Every relationship offers its most common target type first.
         pub fn field_creation(key: &str) -> Option<WorldDefinition> {
             Some(match key {
                 "in" | "home" => WorldDefinition::LOCATION,

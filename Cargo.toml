@@ -14,7 +14,11 @@ harness = false
 [workspace]
 exclude = [".devenv/gpui", ".devenv/gpui-kit"]
 members = [
-    "crates/*",
+    "crates/assets",
+    "crates/campaign",
+    "crates/character",
+    "crates/cli",
+    "crates/content",
     "src/campaign_packages",
     "src/content_ui",
     "src/design",
@@ -29,7 +33,11 @@ members = [
 ]
 default-members = [
     ".",
-    "crates/*",
+    "crates/assets",
+    "crates/campaign",
+    "crates/character",
+    "crates/cli",
+    "crates/content",
     "src/campaign_packages",
     "src/content_ui",
     "src/design",
@@ -64,7 +72,6 @@ splat-campaign = { path = "crates/campaign" }
 splat-character = { path = "crates/character" }
 splat-content = { path = "crates/content" }
 splat-design = { path = "src/design" }
-splat-execution = { path = "crates/execution" }
 splat-trackers = { path = "src/trackers" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 serde = { version = "1", features = ["derive", "rc"] }

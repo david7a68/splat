@@ -2,9 +2,9 @@
 
 The whole catalogue is converted: **1,970 typed rule specifications**, plus
 **95 informational entries**. All **2,065** inventoried entries are accounted
-for, and no `source_rules` conversion gaps remain. The engine implements 35 of the
-required contracts, all for character building, so 1,935 engine gaps remain open. The
-existing 32 bounded execution profiles still run.
+for, and no `source_rules` conversion gaps remain. Rust code implements 35 of the
+contracts, all for the [character check](design/character-rule-conversion.md#character-check);
+the other 1,935 are data that the readers show.
 
 | Content | Definitions |
 | --- | ---: |
@@ -20,20 +20,19 @@ existing 32 bounded execution profiles still run.
 | Other rule sections | 522 |
 
 The [coverage inventory](../builtin/dnd2024-definitions/coverage.json) records
-source hashes, definition identities, status, execution profiles and source
-adjudications. The [contract registry](../builtin/dnd2024-definitions/contracts.json)
+source hashes, definition identities, status and source adjudications. The [contract registry](../builtin/dnd2024-definitions/contracts.json)
 records typed interfaces, closed parameter shapes, specification fingerprints,
 references, citations and missing engine capabilities. The specifications live
 once in the note bodies.
 
 ## What was converted
 
-Each rule-bearing note now contains a source-specific registered rule contract
+Each rule-bearing note contains a source-specific registered rule contract
 with explicit parameters in [marked tables and local YAML blocks](design/markdown-layout.md).
 Frontmatter holds identity and source citations. These parameters include targets, save and attack outcomes,
 scaling, choices, traits, conditions, durations, resources, recovery, forms,
 spell grants, equipment effects, inventory capacities, restrictions and exceptions.
-Keeping the source prose alone no longer qualifies a note as specified.
+Source prose alone does not make a note specified.
 
 The converter reads [reviewed specifications](../scripts/srd_inputs/specifications/)
 stored as Markdown with YAML front matter.
@@ -45,7 +44,7 @@ effects. The spell's `splat_origin` points to the reference note with the printe
 header and page links. `splat_sources` gives the page numbers. The input documents
 cite the bundled official CC-BY SRD. Splat ships no third-party mechanical database.
 
-All 240 class progression rows retain their numeric columns and now have typed
+All 240 class progression rows retain their numeric columns and have typed
 feature grants. Warlock Pact Magic remains distinct from ordinary spell slots.
 All 38 weapons and 13 armor/shield rows retain their values and have typed usage
 rules. Item and spell variants, random tables, species legacy tables, pack
@@ -83,31 +82,19 @@ creature. The values came from a community transcription of the Monster Manual
 before you commit it.
 
 Library and the encounter creature search use the habitat with the creature's
-type, size, alignment, challenge, movement, senses, languages, resistances,
-immunities and vulnerabilities. Choose values from **Filter**, or type terms in
-the search, such as `habitat:forest`, `type:dragon`, `cr:5-10`, `immune:fire` or
-`lang:"deep speech"`. Plain words also find these values, so `darkvision` finds
-creatures with Darkvision. A creature with habitat `Any` is found under every
-habitat.
+other facts ([search terms](app-behavior.md#notes-readers-and-search)).
 
 ## Conversion is distinct from engine support
 
 A **conversion gap** means a rule lacks a complete typed specification. There
-are none in this generated catalogue. An **engine gap** means the required
-registered adapter does not exist. The verifier lists these separately and
-also groups missing adapters by capability.
-
-The `engine_gaps` field in generated coverage names every contract a definition
+are none in this catalogue. An **engine gap** means that no Rust code implements the
+contract. The `engine_gaps` field in the coverage names every contract that a definition
 requires. [`content::adapters`](../crates/content/src/content/adapters.rs) lists the implemented
-contracts in Rust code. An open gap is a required contract that is not on that list.
-This keeps generated notes and saved character copies unchanged when a gap closes.
+ones, so the generated notes and saved character copies stay unchanged when a gap closes.
 
 The 35 implemented contracts are the 12 progression tables, 12 subclasses and 11 subclass
 selection features. [`character::build`](../crates/character/src/character/build.rs) handles what they
-specify and rejects unknown fields. It returns results and never changes an actor's state,
-so rules such as "gaining a level does not refill Pact Magic slots" are returned for the
-caller. A test compares registered inputs, outputs and events with names the module handles,
-so a contract that asks for anything else cannot be listed.
+specify and rejects unknown fields. It returns results and never changes a character's state.
 
 Related contracts stay open because they ask for more:
 
@@ -116,26 +103,9 @@ Related contracts stay open because they ask for more:
 - Wizard Subclass also specifies spellbook copying.
 - A feature's own behavior: the table grants Rage, but Rage's contract is still a gap.
 
-"Implemented" does not make a definition executable: the action interpreter still rejects
-these definitions. See the [character check](design/character-rule-conversion.md#character-check).
-
-The 1,970 source-specific contracts are interface and behavior specifications;
-they are not 1,970 executable plugins. Their parameters are data, never scripts.
-Some operations can later share engine adapters. A full encounter simulator has not
-been implemented.
-
-There are **zero executable full catalogue definitions**. The existing
-[32 execution profiles](execution-proof.md) are alternate bounded views of the
-same source identities. The catalogue preserves their shared UUIDs and keys.
-Load either the catalogue or those profiles with the source package. Loading
-both as independent library copies correctly reports duplicate identities.
-There is one `dnd2024` package owner; no second namespace manifest was added.
-
-The compiler rejects unavailable catalogue contracts before action execution.
-Catalogue loading checks report declaration types, specification fingerprints
-and conversion status. Standalone note reading checks the resolved body data. Built-in verification also checks the registry's closed parameter
-shapes, implementation names, provenance, all references and source coverage.
-Changing a content declaration cannot register engine code or grant execution.
+The source-specific contracts are specifications, not plugins. Their parameters are data, never
+scripts. Splat has no engine that plays a definition: the live run reads attacks, saves and
+damage from the stat blocks and spells. A change to a content declaration cannot register code.
 
 ## Source rulings and required inputs
 
@@ -153,10 +123,8 @@ invented defaults or generic manual-resolution fallbacks:
 - Ioun Stone: absorption of a spell larger than the remaining lifetime budget.
 - Land vehicles: differing travel-pace statements on pages 12 and 192.
 
-These cases appear in the coverage report's `adjudications` list. They must be
-resolved when the affected case is used. Normal source-authorized GM choices,
-such as Wish's Reshape Reality mode, remain explicit choices. Geometry facts
-remain supplied assumptions; this work does not introduce maps or pathfinding.
+These cases appear in the coverage report's `adjudications` list. Normal source-authorized GM
+choices, such as Wish's Reshape Reality mode, remain explicit choices.
 The truncated Telekinesis example adds no guessed rule.
 
 ## Reproduce and verify
@@ -165,25 +133,17 @@ From the repository root, with Python, PyYAML and Poppler available:
 
 ```sh
 devenv shell -- cargo build --locked --bin format-notes
-python scripts/convert_srd_definitions.py --check
-python -m unittest discover -s scripts -p 'test_*.py'
-devenv shell -- cargo run --locked --bin verify-content -- --definitions --require-converted
-devenv shell -- cargo run --locked --bin verify-content -- --executable
-devenv shell -- cargo run --locked --bin execution-proof -- 42
+devenv shell -- python3 scripts/convert_srd_definitions.py --check
+devenv shell -- python3 -m unittest discover -s scripts -p 'test_*.py'
+devenv shell -- cargo run --locked --bin verify-content
 ```
 
-The conversion command now requires a research specification for every entry.
+The conversion command requires a research specification for every entry.
 `--allow-partial` is a development option that cannot pass the final conversion
 gate. Omit `--check` to regenerate. Regeneration refuses to overwrite edited
 notes or remove unknown files. It does not write campaign data.
 
-`--require-converted` succeeds with zero conversion gaps. Missing engine adapters
-are reported and still block execution. The proof command tests only its stated
-supported subset. Structural validation and a source audit do not replace
-future adapter tests for all possible rule interactions.
-
-Mapped tables now keep variants, pack contents, spell references and their usage
+Mapped tables keep variants, pack contents, spell references and their usage
 limits, and simple roll results together. Stable row keys attach complex details.
-The reader reconstructs the same typed specifications; this is a presentation
-change and does not add engine implementations. Checked duplicate source tables
-are replaced by the authoritative table while citations and source files remain.
+The reader rebuilds the same typed specifications from them. Where a source table says the same
+as a mapped table, the note keeps the mapped one, with its citations.

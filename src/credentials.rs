@@ -1,142 +1,178 @@
+//! Secrets in the desktop keyring: the D&D Beyond sign-in, and one key for each service that
+//! processes a recording. Nothing here reaches a file, a log or an error text.
 use crate::auth::{self, Credentials};
-use crate::processing::{Config, KeyService};
-
-#[path = "credentials/recording.rs"]
-mod recording;
+use crate::processing::KeyService;
 use crate::state_context::Waker;
-pub(crate) use recording::{Keyring, Stamp};
+use sha2::{Digest, Sha256};
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
 };
 use zeroize::Zeroizing;
 
-trait Vault: Send {
-    fn load(&self) -> Result<Option<Zeroizing<String>>, String>;
-    fn save(&self, cookie: &str) -> Result<(), String>;
-    fn forget(&self) -> Result<(), String>;
-}
+const SIGN_IN: &str = "dndbeyond-session";
+const DIRECTORY: &str = "splat-services-v1\n";
 
-#[cfg(not(any(test, feature = "test-support")))]
-struct DesktopVault;
+pub(crate) type Secret = Zeroizing<String>;
 
-#[cfg(not(any(test, feature = "test-support")))]
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("splat", "dndbeyond-session")
-        .map_err(|_| "The desktop keyring is unavailable.".into())
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-impl Vault for DesktopVault {
-    fn load(&self) -> Result<Option<Zeroizing<String>>, String> {
-        match entry()?.get_password() {
-            Ok(cookie) => Ok(Some(Zeroizing::new(cookie))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err(
-                "Could not read the desktop keyring. You can connect without saving your sign-in."
-                    .into(),
-            ),
-        }
-    }
-
-    fn save(&self, cookie: &str) -> Result<(), String> {
-        entry()?.set_password(cookie).map_err(|_| {
-            "Connected, but your sign-in could not be saved in the desktop keyring.".into()
-        })
-    }
-
-    fn forget(&self) -> Result<(), String> {
-        match entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err("Splat signed out on this computer. Unlock your password manager and try again to remove the saved sign-in.".into()),
-        }
-    }
-}
-
-// Test builds have no route to the desktop keyring: nothing to load, nothing saved.
-#[cfg(any(test, feature = "test-support"))]
-struct DesktopVault;
-
-#[cfg(any(test, feature = "test-support"))]
-impl Vault for DesktopVault {
-    fn load(&self) -> Result<Option<Zeroizing<String>>, String> {
-        Ok(None)
-    }
-
-    fn save(&self, _: &str) -> Result<(), String> {
-        Err("Connected, but your sign-in could not be saved in the desktop keyring.".into())
-    }
-
-    fn forget(&self) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// An API key for later processing of a recording, one for each service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Hash)]
 pub enum KeySlot {
     Speech,
     Llm,
 }
 
-/// One keyring value, so even an interrupted replacement cannot give the
-/// previous secret a new owner. Keep the secret out of Debug and serde.
-#[derive(Clone)]
-pub(crate) struct ProcessingKey {
-    service: KeyService,
-    secret: Zeroizing<String>,
+/// A test build has a keyring of its own, and no route to the desktop's.
+#[derive(Clone, Default)]
+pub(crate) struct Keyring {
+    #[cfg(any(test, feature = "test-support"))]
+    entries: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Secret>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    locked: Option<String>,
 }
 
-impl ProcessingKey {
-    pub fn new(service: KeyService, secret: &str) -> Self {
-        Self {
-            service,
-            secret: Zeroizing::new(secret.to_owned()),
+#[cfg(not(any(test, feature = "test-support")))]
+impl Keyring {
+    fn read(&self, account: &str) -> Result<Option<Secret>, String> {
+        let entry = keyring::Entry::new("splat", account);
+        match entry.and_then(|entry| entry.get_password()) {
+            Ok(entry) => Ok(Some(Zeroizing::new(entry))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err("Could not read the desktop keyring. Unlock it and try again.".into()),
         }
     }
 
-    pub fn service(&self) -> &KeyService {
-        &self.service
+    fn write(&self, account: &str, value: &str) -> Result<(), String> {
+        keyring::Entry::new("splat", account)
+            .and_then(|entry| entry.set_password(value))
+            .map_err(|_| "The key could not be saved in the desktop keyring.".into())
     }
 
-    pub fn for_service(&self, slot: KeySlot, config: &Config) -> Option<Zeroizing<String>> {
-        self.service
-            .matches(slot, config)
-            .then(|| self.secret.clone())
-    }
-
-    fn encode(&self) -> Zeroizing<String> {
-        let owner = serde_json::to_string(&self.service).expect("a service contains only strings");
-        Zeroizing::new(format!("splat-key-v1\n{owner}\n{}", self.secret.as_str()))
-    }
-
-    fn decode(slot: KeySlot, entry: &str) -> Option<Self> {
-        let (owner, secret) = entry.strip_prefix("splat-key-v1\n")?.split_once('\n')?;
-        let service = serde_json::from_str::<KeyService>(owner)
-            .ok()?
-            .normalized()?;
-        (service.slot == slot && !secret.trim().is_empty()).then(|| Self::new(service, secret))
+    fn delete(&self, account: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new("splat", account);
+        match entry.and_then(|entry| entry.delete_credential()) {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("The key could not be removed from the desktop keyring.".into()),
+        }
     }
 }
 
-/// Keyring calls can wait on a locked wallet, so none runs on the UI thread.
-pub fn in_background(work: impl FnOnce() + Send + 'static) {
-    thread::spawn(work);
+#[cfg(any(test, feature = "test-support"))]
+impl Keyring {
+    #[cfg(test)]
+    pub(crate) fn lock(&mut self, service: Option<&KeyService>) {
+        self.locked = service.map(account);
+    }
+
+    fn unlocked(&self, account: &str) -> Result<(), String> {
+        let locked = self.locked.as_deref() == Some(account);
+        if locked {
+            Err("Locked.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn read(&self, account: &str) -> Result<Option<Secret>, String> {
+        Ok(self.entries.lock().unwrap().get(account).cloned())
+    }
+
+    fn write(&self, account: &str, value: &str) -> Result<(), String> {
+        self.unlocked(account)?;
+        let value = Zeroizing::new(value.to_owned());
+        self.entries.lock().unwrap().insert(account.into(), value);
+        Ok(())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), String> {
+        self.unlocked(account)?;
+        self.entries.lock().unwrap().remove(account);
+        Ok(())
+    }
+}
+
+fn account(service: &KeyService) -> String {
+    let owner = serde_json::to_vec(service).expect("a service contains only strings");
+    format!("recording-key-{:x}", Sha256::digest(owner))
+}
+
+/// What each key's entry starts with: the service it may go to.
+fn owner(service: &KeyService) -> String {
+    let owner = serde_json::to_string(service).expect("a service contains only strings");
+    format!("splat-key-v1\n{owner}\n")
+}
+
+/// The list names a key before it goes in and until it is out, so no key stays that nothing lists.
+impl Keyring {
+    fn list_account(slot: KeySlot) -> &'static str {
+        match slot {
+            KeySlot::Speech => "speech-api-key",
+            KeySlot::Llm => "llm-api-key",
+        }
+    }
+
+    fn names(&self, slot: KeySlot) -> Result<Vec<KeyService>, String> {
+        let Some(value) = self.read(Self::list_account(slot))? else {
+            return Ok(Vec::new());
+        };
+        value
+            .strip_prefix(DIRECTORY)
+            .and_then(|names| serde_json::from_str(names).ok())
+            .ok_or_else(|| "Splat could not read the saved service list.".to_owned())
+    }
+
+    fn write_names(&self, slot: KeySlot, names: &[KeyService]) -> Result<(), String> {
+        let names = serde_json::to_string(names).expect("services contain only strings");
+        self.write(Self::list_account(slot), &format!("{DIRECTORY}{names}"))
+    }
+
+    pub(crate) fn list(&self, slot: KeySlot) -> Result<Vec<KeyService>, String> {
+        let mut names = self.names(slot)?;
+        // An entry that does not read stays listed, so that the DM can remove it.
+        names.retain(|service| !matches!(self.load(service), Ok(None)));
+        Ok(names)
+    }
+
+    pub(crate) fn load(&self, service: &KeyService) -> Result<Option<Secret>, String> {
+        let Some(entry) = self.read(&account(service))? else {
+            return Ok(None);
+        };
+        entry
+            .strip_prefix(&owner(service))
+            .filter(|secret| !secret.trim().is_empty())
+            .map(|secret| Some(Zeroizing::new(secret.to_owned())))
+            .ok_or_else(|| "The saved key changed. Remove it and paste it again.".to_owned())
+    }
+
+    pub(crate) fn save(&self, service: &KeyService, secret: &str) -> Result<(), String> {
+        let mut names = self.names(service.slot)?;
+        if !names.contains(service) {
+            names.push(service.clone());
+            self.write_names(service.slot, &names)?;
+        }
+        let entry = Zeroizing::new(format!("{}{secret}", owner(service)));
+        self.write(&account(service), &entry)
+    }
+
+    pub(crate) fn forget(&self, service: &KeyService) -> Result<(), String> {
+        let mut names = self.names(service.slot)?;
+        self.delete(&account(service))?;
+        names.retain(|name| name != service);
+        self.write_names(service.slot, &names)
+    }
 }
 
 pub enum Action {
     Restore,
     Connect {
-        cookie: Zeroizing<String>,
+        cookie: Secret,
         remember: bool,
     },
-    /// Only after Settings accepted the matching sign-in reply. A cancelled
-    /// Connect can finish authenticating, but can never change the vault.
+    /// Only after the matching sign-in reply, so that a cancelled Connect changes nothing.
     Store {
-        cookie: Zeroizing<String>,
+        cookie: Secret,
         remember: bool,
     },
-    Refresh(Zeroizing<String>),
+    Refresh(Secret),
     Forget,
 }
 
@@ -155,38 +191,35 @@ pub struct Worker {
     pub rx: Receiver<Reply>,
 }
 
-fn perform(vault: &dyn Vault, action: Action) -> Result<Outcome, String> {
+fn perform(vault: &Keyring, action: Action) -> Result<Outcome, String> {
+    let forget = || {
+        vault.delete(SIGN_IN).map_err(|_| {
+            "Splat signed out on this computer. Unlock your password manager and try again to remove the saved sign-in.".to_owned()
+        })
+    };
+    let (mut session, mut warning) = (None, None);
     match action {
-        Action::Restore => match vault.load()? {
-            Some(cookie) => Ok(Outcome {
-                session: Some(auth::connect(cookie)?),
-                warning: None,
-            }),
-            None => Ok(Outcome {
-                session: None,
-                warning: None,
-            }),
-        },
-        Action::Connect { cookie, .. } | Action::Refresh(cookie) => Ok(Outcome {
-            session: Some(auth::connect(cookie)?),
-            warning: None,
-        }),
-        Action::Store { cookie, remember } => Ok(Outcome {
-            session: None,
-            warning: if remember {
-                vault.save(&cookie).err()
-            } else {
-                vault.forget().err()
-            },
-        }),
-        Action::Forget => {
-            vault.forget()?;
-            Ok(Outcome {
-                session: None,
-                warning: None,
-            })
+        Action::Restore => {
+            let saved = vault.read(SIGN_IN).map_err(|_| {
+                "Could not read the desktop keyring. You can connect without saving your sign-in."
+            })?;
+            session = saved.map(auth::connect).transpose()?;
         }
+        Action::Connect { cookie, .. } | Action::Refresh(cookie) => {
+            session = Some(auth::connect(cookie)?);
+        }
+        Action::Store {
+            cookie,
+            remember: true,
+        } => {
+            warning = vault.write(SIGN_IN, &cookie).err().map(|_| {
+                "Connected, but your sign-in could not be saved in the desktop keyring.".to_owned()
+            });
+        }
+        Action::Store { .. } => warning = forget().err(),
+        Action::Forget => forget()?,
     }
+    Ok(Outcome { session, warning })
 }
 
 impl Worker {
@@ -197,16 +230,14 @@ impl Worker {
         (Self { tx, rx }, commands, results)
     }
 
+    /// One worker writes in order, also what is queued when the window closes.
     pub fn new(ctx: Waker) -> Self {
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
-        // One worker serializes keyring writes and deletes. A late connect can
-        // never save credentials after a queued disconnect has removed them.
         thread::spawn(move || {
+            let vault = Keyring::default();
             while let Ok((id, action)) = commands.recv() {
-                let result = perform(&DesktopVault, action);
-                // Drain queued operations even if the window closed, so a queued
-                // Forget still runs after an in-flight Connect.
+                let result = perform(&vault, action);
                 let _ = results.send(Reply { id, result });
                 ctx.request_repaint();
             }
@@ -224,92 +255,57 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use crate::processing::{Config, Provider};
+    use KeySlot::{Llm, Speech};
 
     #[test]
-    fn a_keyring_entry_binds_the_slot_provider_and_address_to_one_secret() {
-        use crate::processing::Provider;
-        let config = Config {
+    fn each_address_provider_and_task_has_its_own_key() {
+        let mut vault = Keyring::default();
+        let mut config = Config {
             provider: Provider::OpenAiCompatible,
-            llm_url: crate::processing::OPENAI_URL.into(),
             ..Config::default()
         };
-        for (slot, other) in [
-            (KeySlot::Speech, KeySlot::Llm),
-            (KeySlot::Llm, KeySlot::Speech),
-        ] {
-            let entry = ProcessingKey::new(config.key_service(slot).unwrap(), "fixture").encode();
-            let key = ProcessingKey::decode(slot, &entry).unwrap();
-            assert_eq!(key.for_service(slot, &config).unwrap().as_str(), "fixture");
-            assert!(ProcessingKey::decode(other, &entry).is_none());
-            assert!(ProcessingKey::decode(slot, "unidentified secret").is_none());
-            assert!(ProcessingKey::decode(slot, "splat-key-v1\n{}\nfixture").is_none());
-            let mut changed = config.clone();
-            match slot {
-                KeySlot::Speech => changed.speech_url.push_str("/other"),
-                KeySlot::Llm => changed.provider = Provider::Anthropic,
-            }
-            assert!(
-                key.for_service(slot, &changed).is_none(),
-                "a different service"
-            );
-            assert!(key.for_service(other, &config).is_none());
+        config.llm_url = config.speech_url.clone();
+        let (speech, text) = (config.key_service(Speech), config.key_service(Llm));
+        config.speech_url.push_str("/other");
+        config.provider = Provider::Anthropic;
+        let (other, provider) = (config.key_service(Speech), config.key_service(Llm));
+        let all = [speech, other, text, provider].map(Option::unwrap);
+        for (service, words) in all.iter().zip(["a", "b", "c", "d"]) {
+            vault.save(service, words).unwrap();
         }
-    }
-
-    struct FakeVault(Mutex<Option<String>>);
-    impl Vault for FakeVault {
-        fn load(&self) -> Result<Option<Zeroizing<String>>, String> {
-            Ok(self.0.lock().unwrap().clone().map(Zeroizing::new))
+        for (service, words) in all.iter().zip(["a", "b", "c", "d"]) {
+            assert_eq!(vault.load(service).unwrap().unwrap().as_str(), words);
         }
-        fn save(&self, cookie: &str) -> Result<(), String> {
-            *self.0.lock().unwrap() = Some(cookie.into());
-            Ok(())
-        }
-        fn forget(&self) -> Result<(), String> {
-            *self.0.lock().unwrap() = None;
-            Ok(())
-        }
+        let speech = &all[0];
+        vault.lock(Some(speech));
+        assert!(vault.save(speech, "e").is_err() && vault.forget(speech).is_err());
+        vault.lock(None);
+        vault.forget(speech).unwrap();
+        assert!(vault.load(speech).unwrap().is_none());
+        let count = |slot| vault.list(slot).unwrap().len();
+        assert_eq!((count(Speech), count(Llm)), (1, 2));
+        let entry = format!("{}a", owner(speech));
+        vault.write(&account(&all[1]), &entry).unwrap();
+        assert!(vault.load(&all[1]).is_err(), "another service's key");
     }
 
     #[test]
-    fn missing_session_restores_without_network_and_disconnect_removes_saved_cookie() {
-        let vault = FakeVault(Mutex::new(None));
-        assert!(perform(&vault, Action::Restore).unwrap().session.is_none());
-        vault.save("test-cookie").unwrap();
+    fn a_sign_in_is_kept_forgotten_and_a_locked_keyring_is_reported() {
+        let mut vault = Keyring::default();
+        let store = |vault: &Keyring, remember| {
+            let cookie = Zeroizing::new("test-cookie".to_owned());
+            let action = Action::Store { cookie, remember };
+            perform(vault, action).unwrap().warning
+        };
+        assert_eq!(store(&vault, true), None);
+        vault.locked = Some(SIGN_IN.into());
+        assert!(store(&vault, true).unwrap().contains("could not be saved"));
+        assert!(store(&vault, false).is_some());
+        assert!(perform(&vault, Action::Forget).is_err());
+        vault.locked = None;
         assert!(perform(&vault, Action::Forget).unwrap().warning.is_none());
-        assert!(vault.load().unwrap().is_none());
-    }
-
-    #[test]
-    fn delete_failure_is_reported() {
-        struct LockedVault;
-        impl Vault for LockedVault {
-            fn load(&self) -> Result<Option<Zeroizing<String>>, String> {
-                Err("locked".into())
-            }
-            fn save(&self, _: &str) -> Result<(), String> {
-                Err("locked".into())
-            }
-            fn forget(&self) -> Result<(), String> {
-                Err("locked".into())
-            }
-        }
-        assert!(perform(&LockedVault, Action::Restore).is_err());
-        assert_eq!(
-            perform(&LockedVault, Action::Forget).err().as_deref(),
-            Some("locked")
-        );
-        for remember in [false, true] {
-            let outcome = perform(
-                &LockedVault,
-                Action::Store {
-                    cookie: Zeroizing::new("test-cookie".to_owned()),
-                    remember,
-                },
-            )
-            .unwrap();
-            assert_eq!(outcome.warning.as_deref(), Some("locked"));
-        }
+        assert!(perform(&vault, Action::Restore).unwrap().session.is_none());
+        assert!(vault.read(SIGN_IN).unwrap().is_none());
     }
 }

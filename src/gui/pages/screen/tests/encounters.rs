@@ -1,0 +1,287 @@
+//! The encounter tile (`Fights and groups`): what tonight's plan has left, and its acts.
+use super::*;
+use crate::encounter_run::{Command, Run};
+use crate::fixtures::{GROUP_GOBLINS, GROUP_RIVALS, RUN};
+use crate::gui::pages::sessions::with_plan;
+
+const SHRINE: &str = "Shrine of Cinders";
+const TILE: &str = "fights-and-groups";
+
+/// Tonight's session with a plan of two fights (each planned twice) and two groups, then each
+/// fight played once to its end.
+fn tonight(name: &str, window: (f32, f32)) -> Shell {
+    let mut shell = Shell::sized(name, Seed::Groups, window.0, window.1);
+    shell.click("Session");
+    crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
+    add_to_plan(
+        &mut shell,
+        &[RUN, RUN, SHRINE, SHRINE, GROUP_GOBLINS, GROUP_RIVALS],
+    );
+    for name in [RUN, SHRINE] {
+        shell.update_and_notify(|root| {
+            let campaign = root.app.campaigns.active_campaign().unwrap();
+            let path = planned_path(root, name);
+            root.app.encounters.run_path(&path, &campaign).unwrap();
+            begin(root.app.encounters.run_mut().unwrap());
+        });
+        shell.update_and_notify(|root| {
+            let run = root.app.encounters.run_mut().unwrap();
+            run.apply(Command::End("Party won".into())).unwrap();
+        });
+        shell.update_and_notify(|root| {
+            let campaign = root.app.campaigns.active_campaign().unwrap();
+            root.app.close_shown_run(&campaign);
+        });
+    }
+    shell.click("DM screen");
+    shell
+}
+
+fn begin(run: &mut Run) {
+    for index in 0..run.state().participants.len() {
+        let initiative = Some(20 - index as i64);
+        run.apply(Command::Initiative(index, initiative)).unwrap();
+    }
+    run.apply(Command::Begin).unwrap();
+}
+
+fn add_to_plan(shell: &mut Shell, names: &[&str]) {
+    shell.update_and_notify(|root| {
+        for &name in names {
+            root.app.sessions.add_to_plan(name);
+        }
+    });
+}
+
+/// The rows of the encounter tile by their accessible names, from top to bottom.
+fn rows(shell: &mut Shell) -> Vec<String> {
+    let tile = tile_box(shell, TILE);
+    let least = MIN_TARGET + Type::Small.line_px();
+    let mut rows = Vec::new();
+    crate::gui::kit::probe::for_each_target(|name, bounds| {
+        let row = bounds.size.height >= least && bounds.size.height < tile.size.height;
+        if row && tile.contains(&bounds.center()) && !name.starts_with("id:") {
+            rows.push((bounds.top(), name.to_owned()));
+        }
+    });
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    rows.into_iter().map(|(_, name)| name).collect()
+}
+
+/// The link on the name of the row whose key has `key` (`fight-<name>`, `group-<name>`).
+fn link_of(key: &str) -> String {
+    let key = key.to_lowercase();
+    let names = crate::gui::kit::probe::names().into_iter();
+    let mut names = names.filter(|name| name.starts_with("id:screen-row-link-"));
+    names.find(|name| name.contains(&key)).expect("the link")
+}
+
+fn in_fight(shell: &mut Shell) -> usize {
+    shell.read_run(|run| run.state().participants.len())
+}
+
+#[test]
+fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
+    let mut shell = tonight("screen-encounters", SIZES[1]);
+    let planned = [
+        format!("Read last fight: {SHRINE}"),
+        format!("Read encounter: {RUN}"),
+        format!("Read encounter: {SHRINE}"),
+        format!("Read group: {GROUP_GOBLINS}"),
+        format!("Read group: {GROUP_RIVALS}"),
+    ];
+    assert_eq!(rows(&mut shell), planned, "in the plan's order");
+    shell.expect_tile_text(TILE, "Party won · Round 1", "the last fight's result");
+    for act in ["Continue fight", "Start fight"] {
+        shell.expect_unclipped(&format!("{act} for {SHRINE}"));
+    }
+    shell.expect_unclipped(&format!("Resume fight for {RUN}"));
+    shell.capture("screen-encounters__01-rows__1920x1080");
+    let plan_read = |shell: &mut Shell| {
+        shell.update_unsettled(|root, _, _| {
+            let index = root.app.lookup.index();
+            let played = root.app.sessions.gv_played().unwrap();
+            let rows = with_plan(root, |sessions, _, book, plan| {
+                sessions.plan_rows(played, book, plan.files(), index.as_deref())
+            });
+            rows.unwrap().ok().unwrap()
+        })
+    };
+    let before = plan_read(&mut shell);
+    for _ in 0..2 {
+        shell.display_frame(std::time::Duration::from_millis(16));
+    }
+    let same = std::rc::Rc::ptr_eq(&before, &plan_read(&mut shell));
+    assert!(same, "an unchanged frame reads no plan");
+
+    // A name or a row reads here. It starts nothing.
+    shell.press("alt-4 down down down down enter");
+    shell.expect_entry(GROUP_GOBLINS, "Enter reads the group");
+    let link = link_of("continue-");
+    shell.click(&link);
+    shell.expect_entry(SHRINE, "the name reads the encounter");
+    let link = link_of(&format!("fight-{RUN}"));
+    shell.click(&link);
+    shell.expect_entry(RUN, "a planned fight too");
+    assert_eq!(shell.page(), Page::Screen);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    shell.click(&format!("Edit group for {GROUP_GOBLINS}"));
+    assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
+    shell.click_through(&["Back to the plan", "DM screen"]);
+
+    shell.press("alt-4 down down down tab tab enter");
+    let open = shell.read_run(|run| run.name.clone());
+    assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");
+    shell.click("DM screen");
+    assert_eq!(rows(&mut shell), planned, "the rows stay with a run open");
+    shell.expect_unclipped(&format!("Back to setup for {SHRINE}"));
+    let blocked = shell.update(|root, _, _| {
+        with_plan(root, |_, _, _, plan| plan.blocked.map(str::to_owned)).flatten()
+    });
+    let blocked = blocked.expect("why no fight can start");
+    shell.press("alt-4 down tab tab enter");
+    assert_eq!(shell.page(), Page::Screen, "a blocked fight starts nothing");
+    assert!(footer_words(&mut shell).contains(&blocked), "and says why");
+
+    // With no line left: the empty state.
+    change_note_outside(&mut shell, |_, file| {
+        file.replace("[[", "").replace("]]", "")
+    });
+    shell.update_and_notify(|root| begin(root.app.encounters.run_mut().unwrap()));
+    assert!(rows(&mut shell).is_empty());
+    shell.expect_tile_text(TILE, "No upcoming fights or groups.", "the empty state");
+    shell.expect_unclipped(in_table(TILE, "Open Session"));
+}
+
+#[test]
+fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
+    let mut shell = tonight("screen-group-joins", SIZES[0]);
+    shell.click(&format!("Start fight for {SHRINE}"));
+    shell.click("DM screen");
+    let before = in_fight(&mut shell);
+    let add = format!("Add to fight now for {GROUP_GOBLINS}");
+    let added = format!("Encounter group {GROUP_GOBLINS} joined: ");
+    shell.click(&add);
+    assert!(in_fight(&mut shell) > before, "the group joined");
+    assert!(footer_words(&mut shell).contains(&added));
+    let undo = undo_named(&mut shell, "Undo: add");
+
+    // A sync changed the run's file: Undo changes nothing and says why.
+    let file = shell.read_run(|run| run.path().unwrap().to_path_buf());
+    let saved = fs::read(&file).unwrap();
+    let synced = b"{\"changed\": \"by a sync tool\"}";
+    fs::write(&file, synced).unwrap();
+    let with_group = in_fight(&mut shell);
+    shell.click(&undo);
+    assert_eq!(in_fight(&mut shell), with_group);
+    let why = "The run file changed on disk. Choose how to keep this run first.";
+    shell.expect_painted(why, "the refusal");
+    assert_eq!(fs::read(&file).unwrap(), synced, "the sync's bytes stay");
+    fs::write(&file, saved).unwrap();
+    shell.click(&undo);
+    assert_eq!(in_fight(&mut shell), before, "Undo takes the group out");
+    shell.expect_absent(&added, "and its line goes");
+
+    // A line before the keyboard's line goes. Enter still acts on its own line.
+    shell.press("alt-4 down down down down down");
+    shell.expect_row(4, "the last group");
+    let unlink = |shell: &mut Shell, name: &str| {
+        change_note_outside(shell, |_, file| {
+            file.replacen(&format!("[[{name}]]"), name, 1)
+        });
+    };
+    unlink(&mut shell, GROUP_GOBLINS);
+    shell.expect_row(3, "the keyboard follows its line");
+    shell.press("tab tab enter");
+    shell.expect_painted(
+        &format!("Encounter group {GROUP_RIVALS} joined: "),
+        "its own line",
+    );
+    shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
+    unlink(&mut shell, GROUP_RIVALS);
+    assert_eq!(row_with_keyboard(&mut shell), None);
+    shell.expect_tile_focus(TILE, "the line went, the tile has the keyboard");
+    shell.press("enter");
+    assert_eq!(in_fight(&mut shell), before, "Enter acts on nothing");
+}
+
+#[test]
+fn the_encounter_tile_names_files_that_conflict() {
+    // A tile of the session's note opens that note, so this grid has none.
+    const ONE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+      { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 6, "rows": 6, "tabs": [{ "id": "view", "kind": "encounters" }] } ] } ] }"#;
+    let mut shell = tonight("screen-encounter-files", SIZES[1]);
+    write_screen(&mut shell, ONE);
+    let path = shell.update(|root, _, _| planned_path(root, RUN));
+    let text = fs::read_to_string(shell.campaign().path.join(&path)).unwrap();
+    let copy = path.replace(".md", " (conflict).md");
+    let renamed = text.replace(
+        &format!("splat_name: {RUN}\n"),
+        &format!("splat_name: {RUN} at the ford\n"),
+    );
+    shell.outside_change_of(&copy, renamed.as_bytes(), {
+        let copy = copy.clone();
+        move |root| {
+            root.app
+                .encounters
+                .plan_fights()
+                .iter()
+                .any(|fight| fight.path == copy)
+        }
+    });
+    let shown = rows(&mut shell);
+    assert!(
+        shown.contains(&format!("{RUN}: 2 files match:")),
+        "{shown:?}"
+    );
+    shell.expect_no_target(&format!("Resume fight for {RUN}"), "no act on either file");
+    shell.expect_unclipped(&format!("Open Session for {RUN}"));
+    shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
+
+    // The tile reads the played session, whatever session is open on Sessions.
+    let tonight = session_file(&mut shell);
+    let older = uuid::Uuid::from_u128(0x5eed_0007);
+    let note = format!(
+        "---\nsession_id: {older}\nsession_number: 0\nsession_title: The Old Road\n\
+         session_date: 2025-12-01\n---\n\nNotes.\n"
+    );
+    fs::write(tonight.with_file_name("Session 0.md"), note).unwrap();
+    let rescan = |shell: &mut Shell| {
+        shell.update_and_notify(|root| {
+            root.app.sessions.scan_folder_now();
+            root.app.sessions.check_files();
+        });
+    };
+    rescan(&mut shell);
+    shell.click("Session");
+    shell.choose_menu("Left panel view", "All sessions");
+    shell.click(&format!("id:session-row-{older}"));
+    shell.click("DM screen");
+    assert_eq!(rows(&mut shell), shown);
+    assert_eq!(
+        shell.selected_session(),
+        Some(older),
+        "the tile selects nothing"
+    );
+    let second = tonight.with_file_name("Tonight (conflict).md");
+    fs::copy(&tonight, &second).unwrap();
+    rescan(&mut shell);
+    assert!(
+        rows(&mut shell).is_empty(),
+        "no old rows as if they were tonight's"
+    );
+    let words = "Two files claim this session’s note: ";
+    shell.expect_tile_text(TILE, words, "the tile names both files");
+    fs::remove_file(&second).unwrap();
+    rescan(&mut shell);
+    assert_eq!(rows(&mut shell), shown, "one file again");
+}
+
+/// The file of the planned fight `name`, from the campaign's folder.
+fn planned_path(root: &mut SplatRoot, name: &str) -> String {
+    let path = with_plan(root, |_, _, _, plan| {
+        let mut fights = plan.fights.iter().filter(|fight| fight.name == name);
+        fights.next().map(|fight| fight.path.clone())
+    });
+    path.flatten().expect("the planned fight")
+}

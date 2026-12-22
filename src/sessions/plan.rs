@@ -1,1465 +1,309 @@
-//! The Session page's plan: its rows (planned, open and played fights, groups and events), the
-//! Add strip, a row's menu and its opened detail.
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::DiskLook;
-use super::{Plan, Sessions, kept, kept::NoteEdit};
+//! The plan of a session: its rows, read once for each change of the note, and the DM's acts on
+//! them. Each act edits the note's words as typing does and leaves one Undo.
+use super::{
+    Plan, Sessions,
+    plan_order::{Item, RowId, item_span},
+};
 use crate::{
-    design::{
-        self, Tone,
-        outcome::{
-            Choice, Fault as MessageFault, FaultMessage, KeptLine, MessageChoice, Messages, Notice,
-            Outcome, PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
-        },
-    },
+    design::memo::Revision,
+    encounter_run::{DeletedRun, FightSummary, RunTarget},
+    encounters::PlanFight,
     lookup::{ContentIndex, NoteFile},
     resolved::Resolved,
+    saved_runs::SavedRuns,
     sessions::{
-        ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
-        change_line, each_linked_name, insert_in_plan, plain_links, ticked,
+        ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, TaskLine, add_scene, bare,
+        change_line, each_linked_name, linked_names_in, plain_links, plan_entries_in, ticked,
+        xp_in_note,
     },
-    timeline::{
-        self, Book, checks,
-        page::{PlanNames, added_message, file_act, file_messages},
-    },
+    timeline::{self, Book, Kind, checks},
+    world::StartFight,
 };
 use splat::content::links::same_name;
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use splat_content::matching::choices::ChoiceList;
+use splat_content_ui::note_editor::history::Snapshot;
+use splat_content_ui::requests::{Ask, SceneLog};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 use uuid::Uuid;
 
-/// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
-/// ruling and the fights in its session) and the saved-run facts' (which of them keep their HP).
-pub(super) type AddedInputs = (design::memo::Revision, design::memo::Revision);
+pub(super) use splat_session_records::encounters::{PlanNames as Targets, PlanTarget as Target};
 
-/// A plan notice that the DM must check: a deleted run that kept a problem, a rewards fault.
-enum PlanFault {
-    Check(Sentence),
-    /// A fault whose cause gives its own tone (R41: an unreadable run folder is an error).
-    Toned(Sentence, Severity),
-}
-
-impl MessageFault for PlanFault {
-    fn severity(&self) -> Severity {
-        match self {
-            Self::Check(_) => Severity::NeedsFixing,
-            Self::Toned(_, severity) => *severity,
-        }
-    }
-    fn cause(&self) -> Sentence {
-        match self {
-            Self::Check(words) | Self::Toned(words, _) => words.clone(),
-        }
-    }
-}
-
-/// What the DM chose in the plan's message footer. It is done after the footer is drawn, so
-/// the footer's messages borrow nothing that the plan's rows change.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FooterAct {
-    GoToGroup,
-    GoToEncounters,
-    DismissFight,
-    UndoGroupDiscard,
-    UndoNoteChange,
-    UndoDeletedRun,
-    /// `Undo add`: the press's ticket names the result (`Sessions::added`).
-    UndoAdd,
-    UndoRemove,
-    OpenMention(Uuid),
-    UndoRuling,
-    Rewards(RewardsAct),
-    UndoPlanLine,
-    File(timeline::page::FileAct),
-    /// `Undo move` of a moved row (`Sessions::undo_plan_move`).
-    UndoMove,
-}
-
-fn pressed(act: FooterAct) -> super::SessionAct {
-    super::SessionAct::Plan(act)
-}
-
-/// Words the plan builds as text from its data (event labels, rewards, a removal), or that come
-/// from a file or the system. The one place this file takes them as a sentence.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "words built from the data of the plan, or from a file or the system, as text (design::results::STAGED)"
-)]
-fn as_sentence(words: &str) -> Sentence {
-    Sentence::outside(words).unwrap_or(crate::sentence!("Something changed."))
-}
-/// A list longer than this gets a search, and it scrolls instead of leaving the window.
+/// A list longer than this gets a search.
 pub const FIGHT_SEARCH_FROM: usize = 8;
 
-/// One file an Add menu lists: a fight's or a group's id and its path from the campaign's root.
-/// A menu's row is this file, so a pick names the file the DM saw, never only its id (a sync
-/// copy keeps the id) or its name.
+/// A press in the plan that another page answers.
+#[derive(Clone, Debug)]
+pub enum PlanAct {
+    StartFight(String),
+    Resume(RunTarget),
+    ContinueFight(RunTarget),
+    WholeRun(PathBuf),
+    NewFight,
+    NewGroup,
+    EditGroup(String),
+    EditEncounter(Uuid),
+    AddToFight(Uuid),
+    BackToRun,
+    ReadEntry(Uuid),
+    OpenEventOnTimeline(String),
+}
+
+/// The file of a fight or a group: a pick names the file the DM saw, not its id or its name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AddFile {
     pub id: Uuid,
     pub path: Arc<str>,
 }
 
-/// What the Add menus list: the campaign's fights and groups, each list by file with its names'
-/// index (`matching::choices::ChoiceList`), so two of one name are two rows. Made once for each
-/// read of them (`Plan::fights_revision`), where the plan view's data is made
-/// (`Sessions::gv_plan`), never at a menu's open or a keystroke. A menu's search reads only the
-/// names its words can be in. What a pick writes is decided at the pick (`plan_link_to`).
+/// The fights and the groups that the Add menus list.
 pub struct AddNames {
-    /// The read of the fights and groups these are.
-    revision: design::memo::Revision,
-    /// The Fight menu's list, then the Group menu's.
-    lists: [splat_content::matching::choices::ChoiceList<AddFile>; 2],
+    pub revision: Revision,
+    pub lists: [ChoiceList<AddFile>; 2],
 }
 
 impl AddNames {
-    pub(super) fn new(plan: &Plan<'_>) -> Self {
-        let list = |items: Vec<(Uuid, &str, &str)>| {
-            splat_content::matching::choices::ChoiceList::new(items.into_iter().map(
-                |(id, name, path)| {
-                    (
-                        AddFile {
-                            id,
-                            path: path.into(),
-                        },
-                        name.to_owned(),
-                        Some(path.to_owned()),
-                    )
-                },
-            ))
+    pub fn new(plan: &Plan<'_>) -> Self {
+        let item = |id: Uuid, name: &str, path: &str| {
+            let file = AddFile {
+                id,
+                path: path.into(),
+            };
+            (file, name.to_owned(), Some(path.to_owned()))
         };
-        let fights = plan
-            .fights
-            .iter()
-            .map(|fight| (fight.id, fight.name.as_str(), fight.path.as_str()))
-            .collect();
-        let groups = plan
-            .groups
-            .iter()
-            .map(|group| (group.id, group.name.as_str(), group.path.as_str()))
-            .collect();
+        let fights = plan.fights.iter().map(|f| item(f.id, &f.name, &f.path));
+        let groups = plan.groups.iter().map(|g| item(g.id, &g.name, &g.path));
         Self {
             revision: plan.fights_revision,
-            lists: [list(fights), list(groups)],
+            lists: [ChoiceList::new(fights), ChoiceList::new(groups)],
         }
-    }
-
-    /// The Group menu's list when `group`, else the Fight menu's.
-    pub fn choices(&self, group: bool) -> &splat_content::matching::choices::ChoiceList<AddFile> {
-        &self.lists[usize::from(group)]
-    }
-
-    /// The read of the fights and groups these are.
-    pub fn revision(&self) -> design::memo::Revision {
-        self.revision
     }
 }
 
-/// Recheck the picked file against the newest index and read back the link before writing it.
-pub(super) fn plan_link_to(plan: &Plan<'_>, group: bool, file: &AddFile) -> Result<String, String> {
-    let Some(picked) = plan.targets.picked(group, file.id, &file.path) else {
-        return Err(format!(
-            "{} is no longer in the campaign, or it changed. Look at the list again.",
-            file.path
-        ));
-    };
-    let name = plan.targets.file(picked).0;
-    let link = splat_session_records::encounters::file_link(&file.path, name)?;
+/// The link to the picked file, if a reader of the plan would find that file by it.
+pub(super) fn plan_link_to(
+    targets: &Targets,
+    group: bool,
+    file: &AddFile,
+) -> Result<String, String> {
+    let path = &file.path;
+    let picked = targets.picked(group, file.id, path).ok_or_else(|| {
+        format!("{path} is no longer in the campaign, or it changed. Look at the list again.")
+    })?;
+    let name = targets.file(picked).0;
+    let link = splat_session_records::encounters::file_link(path, name)?;
     let read = crate::sessions::each_link(&format!("- {link}"));
-    let resolved = match read.as_slice() {
-        [(linked, _)] => plan.targets.resolve(linked),
-        _ => Resolved::None,
-    };
-    match resolved {
-        Resolved::One(target) if target == picked => Ok(link),
-        Resolved::Many(targets) => {
-            // Another file of this name, else a copy that keeps this file's id.
-            let shared_name = targets
+    let found = read.first().map(|(linked, _)| targets.resolve(linked));
+    match found {
+        Some(Resolved::One(target)) if target == picked => Ok(link),
+        Some(Resolved::Many(all))
+            if all
                 .iter()
-                .any(|&other| other != picked && same_name(plan.targets.file(other).0, name));
-            Err(if shared_name {
-                format!(
-                    "More than one fight or group is named {name}, so the plan cannot link this one. Rename one of them, then add it."
-                )
-            } else {
-                format!(
-                    "Another file has the id of {}, so the plan cannot link it. Remove the copy, then add it.",
-                    file.path
-                )
-            })
+                .any(|&other| other != picked && same_name(targets.file(other).0, name)) =>
+        {
+            Err(format!(
+                "More than one fight or group is named {name}, so the plan cannot link this one. Rename one of them, then add it."
+            ))
         }
-        Resolved::One(_) | Resolved::None => Err(format!(
-            "A link to {name} would not lead to {}, so the plan cannot link it. Rename it without # | [ ] ^, then add it.",
-            file.path
+        Some(Resolved::Many(_)) => Err(format!(
+            "Another file has the id of {path}, so the plan cannot link it. Remove the copy, then add it."
+        )),
+        _ => Err(format!(
+            "A link to {name} would not lead to {path}, so the plan cannot link it. Rename it without # | [ ] ^, then add it."
         )),
     }
 }
 
-/// A fight's players in the party bar's order, so the two read alike side by side. A player the
-/// party no longer has follows, in the fight's order.
-fn in_party_order<'a>(
-    rows: &'a [crate::encounter_run::FightRow],
-    party: &[Uuid],
-) -> Vec<&'a crate::encounter_run::FightRow> {
-    let mut players: Vec<_> = rows.iter().filter(|row| row.player).collect();
-    players.sort_by_key(|row| {
-        party
-            .iter()
-            .position(|id| *id == row.id)
-            .unwrap_or(usize::MAX)
-    });
-    players
-}
-
-/// A group can also be linked outside the plan. Only a link inside the plan may be removed.
-fn group_link(
-    body: &str,
-    targets: &Targets,
-    group: &Resolved<Target>,
-) -> Option<crate::sessions::PlanLink> {
-    crate::sessions::plan_links_in(&crate::sessions::headings(body))
-        .into_iter()
-        .find(|link| targets.resolve(&link.name) == *group)
-}
-
-#[cfg(test)]
-fn unlink_group(body: &mut String, name: &str) {
-    let path = format!("Groups/{name}.md");
-    let targets = Targets::new(
-        std::iter::empty(),
-        std::iter::once((name, path.as_str(), Uuid::new_v4())),
-    );
-    if let Some(link) = group_link(body, &targets, &targets.resolve(name)) {
-        *body = unlink(body, &link);
-    }
-}
-
-/// The note's words without the `occurrence`-th plan link (`plan_links_in`) to `name`; the same
-/// words when there is none.
-#[cfg(test)]
-fn unlink_planned_fight(body: &str, name: &str, occurrence: usize) -> String {
-    crate::sessions::plan_links_in(&crate::sessions::headings(body))
-        .into_iter()
-        .filter(|link| same_name(&link.name, name))
-        .nth(occurrence)
-        .map_or_else(|| body.to_owned(), |link| unlink(body, &link))
-}
-
-/// The note's words without the plan link `link` (`PlanLink`), which `body` holds: an isolated
-/// plan line goes whole, and a link in a sentence leaves its words.
-fn unlink(body: &str, link: &crate::sessions::PlanLink) -> String {
-    let line = &body[link.line.clone()];
-    let (at, end) = (
-        link.link.start - link.line.start,
-        link.link.end - link.line.start,
-    );
-    let target = &line[at + 2..end - 2];
-    let prefix = line[..at].trim();
+/// The note without `link`: a plan line with nothing else goes whole, and a link in a sentence
+/// leaves its words.
+fn unlink(body: &str, link: &PlanLink) -> String {
+    let words = &body[link.link.clone()];
+    let alone = checks::marked(bare(&link.words)).0.trim() == words;
+    let target = &words[2..words.len() - 2];
+    let (at, left) = match alone {
+        true => (&link.line, ""),
+        false => (&link.link, target.rsplit('|').next().unwrap_or(target)),
+    };
     let mut out = body.to_owned();
-    if matches!(
-        prefix,
-        "" | "-" | "*" | "- [ ]" | "- [x]" | "- [X]" | "* [ ]" | "* [x]"
-    ) && checks::marked(&line[end..]).words.trim().is_empty()
-    {
-        out.replace_range(link.line.clone(), "");
-    } else {
-        out.replace_range(
-            link.link.clone(),
-            target.rsplit('|').next().unwrap_or(target),
-        );
-    }
+    out.replace_range(at.clone(), left);
     out
 }
 
-/// Why a played fight's summary cannot show: its run folder's cause (R41, in Encounters' words
-/// and tone), or another cause in words.
-#[derive(Debug)]
-pub(crate) enum FightFault {
-    Folder(crate::encounter_run::RunFolderFault),
-    Other(String),
+/// One row of the plan, in the order of the note.
+pub struct Row {
+    pub name: String,
+    pub what: What,
+    /// What the row says and its number among equal rows, never its place: a menu or details that
+    /// are open for this row close when it goes away.
+    pub key: String,
+    /// `None` for a row that cannot move.
+    pub id: Option<RowId>,
+    /// `None` for a link outside the plan.
+    pub item: Option<Item>,
+    link: Option<PlanLink>,
 }
 
-type FoundRun = Result<
-    (
-        std::path::PathBuf,
-        Option<splat_campaign::file_batch::Print>,
-    ),
-    crate::encounter_run::FindRunFault,
->;
-
-/// The open played fight's summary, keyed by the file and its print.
-pub(super) struct KeptFight {
-    id: Uuid,
-    found: Option<FoundRun>,
-    pub(super) result: Result<crate::encounter_run::FightSummary, FightFault>,
-    listing: design::memo::Revision,
+pub enum What {
+    Scene(Scene),
+    /// The place in `Plan::fights`, and the day on a journey that the line was planned for.
+    Fight(usize, Option<String>),
+    /// The place in `Plan::groups`.
+    Group(usize),
+    /// The files that the name can be, and whether they are groups.
+    Many(Vec<String>, bool),
 }
 
-impl KeptFight {
-    pub(super) fn path(&self) -> Option<std::path::PathBuf> {
-        self.found
-            .as_ref()?
-            .as_ref()
-            .ok()
-            .map(|(path, _)| path.clone())
-    }
+/// A task line of the plan that names no fight and no group first.
+pub struct Scene {
+    pub task: TaskLine,
+    pub detail: Option<String>,
+    pub not_found: bool,
+    pub fights: Vec<(StartFight, String)>,
+    pub logs: Vec<(Uuid, String)>,
 }
 
-/// The removal action a deletion of this run follows: the book's live removal, when its event
-/// is that same run's. A deletion in another fight or session replaces no removal.
-fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
-    let run = deleted_run?;
-    book.removals()
-        .find(|gone| gone.event().run == Some(run))
-        .and_then(|gone| Some(gone.removal()?.action))
-}
-
-/// A scene of the plan: a task line that links no fight and no group.
-pub(super) struct Scene {
-    pub(super) task: TaskLine,
-    pub(super) name: String,
-    pub(super) nested: usize,
-    pub(super) not_found: bool,
-    pub(super) detail: Option<String>,
-    pub(super) fights: Vec<(crate::world::StartFight, String)>,
-    pub(super) logs: Vec<(Uuid, String)>,
-}
-
+/// A line that this session wrote in the Log of a World entry.
 pub struct LogLine {
     pub id: Uuid,
     pub name: String,
     pub words: String,
 }
 
-/// A World entry's kind, status and place, as a scene's second line and a suggestion say it.
+/// The plan as rows. Both the open note and the note in play are read into it.
+#[derive(Default)]
+pub struct Rows {
+    pub list: Vec<Row>,
+    pub changes: Vec<LogLine>,
+    /// The Timeline events that the note links.
+    pub linked: HashSet<String>,
+    /// The place of the fight that Continue fight goes on with, if it is of this session.
+    pub continues: Option<usize>,
+    /// The XP that the note's rewards give to the session.
+    pub xp: Option<String>,
+    pub(super) targets: Arc<Targets>,
+}
+
+/// The words of a note, for `Rows::read`.
+pub(super) struct Words<'a, 'b> {
+    pub session: Option<Uuid>,
+    pub path: Option<&'a Path>,
+    pub headings: &'a Headings<'b>,
+    pub linked: &'a [String],
+}
+
+/// The names of the campaign's fights and groups, and its saved runs.
+#[derive(Clone, Copy)]
+pub struct Files<'a> {
+    pub(super) targets: &'a Arc<Targets>,
+    pub(super) runs: &'a SavedRuns,
+    pub(super) read: [Option<Revision>; 2],
+}
+
+impl Plan<'_> {
+    pub fn files(&self) -> Files<'_> {
+        Files {
+            targets: &self.targets,
+            runs: self.saved_runs,
+            read: [Some(self.fights_revision), Some(self.saved_runs_revision)],
+        }
+    }
+}
+
+impl timeline::page::PlanNames {
+    pub fn files(&self) -> Files<'_> {
+        Files {
+            targets: &self.targets,
+            runs: &self.saved_runs,
+            read: [self.revision, self.saved_runs_revision],
+        }
+    }
+}
+
 fn world_detail(index: &ContentIndex, at: usize) -> String {
     let item = &index.items[at];
-    let kind = if crate::world::world_type(&item.entry) == crate::world::WorldType::NPC {
-        "NPC".to_owned()
-    } else {
-        item.subtitle.clone()
-    };
-    let place = index
-        .place_of(item.entry.id)
-        .map(|place| index.items[place].entry.name.clone());
-    [
-        Some(kind),
-        Some(crate::world::status(&item.entry).to_owned()),
-        place,
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|part| !part.trim().is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ")
+    let npc = crate::world::world_type(&item.entry) == crate::world::WorldType::NPC;
+    let kind = if npc { "NPC" } else { &item.subtitle };
+    let place = index.place_of(item.entry.id);
+    let place = place.map_or("", |place| &index.items[place].entry.name);
+    let facts = [kind, crate::world::status(&item.entry), place];
+    let facts = facts.into_iter().filter(|part| !part.trim().is_empty());
+    facts.collect::<Vec<_>>().join(" · ")
 }
 
-fn is_world(index: &ContentIndex, at: usize) -> bool {
-    crate::world::is_world(&index.items[at])
-}
+impl Scene {
+    fn read(
+        task: TaskLine,
+        source: Option<&NoteFile>,
+        index: Option<&ContentIndex>,
+        logged: &HashSet<Uuid>,
+    ) -> Self {
+        let names = each_linked_name(&task.words);
+        let mut scene = Self {
+            task,
+            detail: None,
+            not_found: false,
+            fights: Vec::new(),
+            logs: Vec::new(),
+        };
+        let Some(index) = index else { return scene };
+        let mut found = Vec::new();
+        let mut missing = 0;
+        for name in &names {
+            match index.resolve_link(name, source) {
+                crate::world::Go::Item(at, _) if !found.contains(&at) => found.push(at),
+                crate::world::Go::Missing(_) => missing += 1,
+                _ => {}
+            }
+        }
+        scene.not_found = !names.is_empty() && missing == names.len();
+        let mut facts = Vec::new();
+        for &at in &found {
+            let (item, entry) = (&index.items[at], &index.items[at].entry);
+            let same = |other: &&usize| index.items[**other].entry.name == entry.name;
+            let label = match found.iter().filter(same).count() {
+                1 => entry.name.clone(),
+                _ => format!("{} · {}", entry.name, entry.path),
+            };
+            if crate::world::is_world(item) {
+                let detail = world_detail(index, at);
+                facts.push(match (logged.contains(&entry.id), names.len()) {
+                    (true, _) => format!("{label} · {detail} · Logged this session"),
+                    (false, 1) => detail,
+                    _ => format!("{label} · {detail}"),
+                });
+            }
+            if let Some(fight) = crate::world::start_fight(item, index) {
+                scene.fights.push((fight, label.clone()));
+            }
+            if crate::world::edit::editable(item, index) {
+                scene.logs.push((entry.id, label));
+            }
+        }
+        scene.detail = (!facts.is_empty()).then(|| facts.join("  /  "));
+        scene
+    }
 
-#[cfg(test)]
-use crate::encounters::PlanFight;
-use crate::saved_runs::SavedRuns;
-pub(super) use splat_session_records::encounters::{PlanNames as Targets, PlanTarget as Target};
-
-#[cfg(test)]
-pub(super) fn targets(
-    fights: &[PlanFight],
-    groups: &[Arc<crate::encounter_run::RunGroup>],
-) -> Arc<Targets> {
-    Arc::new(Targets::new(
-        fights
-            .iter()
-            .map(|f| (f.name.as_str(), f.path.as_str(), f.id)),
-        groups
-            .iter()
-            .map(|g| (g.name.as_str(), g.path.as_str(), g.id)),
-    ))
+    /// The words outside the links, which start the field of `Add to Log`.
+    fn log_words(&self) -> String {
+        let words = splat_content::content::uses::map_link_words(&self.task.words, |_| "");
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
+        words.trim_matches(ends).to_owned()
+    }
 }
 
 impl crate::sessions::PlanEntry {
     pub(super) fn is_fight_line(&self, targets: &Targets) -> bool {
         self.form().is_fight_line(|word| targets.knows(word))
     }
-
-    fn fights(
-        self,
-        targets: &Targets,
-    ) -> impl Iterator<Item = (crate::sessions::PlanLink, Resolved<Target>)> {
-        self.links.into_iter().filter_map(|link| {
-            let found = targets.resolve(&link.name);
-            let has_fight = match &found {
-                Resolved::One(target) => matches!(target, Target::Fight(_)),
-                Resolved::Many(items) => items
-                    .iter()
-                    .any(|target| matches!(target, Target::Fight(_))),
-                Resolved::None => false,
-            };
-            has_fight.then_some((link, found))
-        })
-    }
 }
 
-impl Scene {
-    /// One resolution per name. Each entry can supply facts, a fight and a Log independently.
-    fn read(
-        task: TaskLine,
-        lines: &[&str],
-        source: Option<&NoteFile>,
-        index: Option<&ContentIndex>,
-        logged: &std::collections::HashSet<Uuid>,
-    ) -> Self {
-        let mut row = Self {
-            name: plain_links(&task.words),
-            nested: crate::sessions::item_end(lines, task.at) - task.at - 1,
-            task,
-            not_found: false,
-            detail: None,
-            fights: Vec::new(),
-            logs: Vec::new(),
-        };
-        let Some(index) = index else { return row };
-        let mut seen = std::collections::HashSet::new();
-        let mut facts = Vec::new();
-        let names = each_linked_name(&row.task.words);
-        let mut linked = Vec::new();
-        let mut counts = BTreeMap::new();
-        row.not_found = !names.is_empty();
-        for name in &names {
-            let link = index.resolve_link(name, source);
-            row.not_found &= matches!(link, crate::world::Go::Missing(_));
-            let crate::world::Go::Item(at, _) = link else {
-                continue;
-            };
-            if !seen.insert(at) {
-                continue;
-            }
-            linked.push(at);
-            *counts.entry(&index.items[at].entry.name).or_insert(0) += 1;
-        }
-        for at in linked {
-            let item = &index.items[at];
-            let entry = &item.entry;
-            let label = if counts[&entry.name] > 1 {
-                format!("{} · {}", entry.name, entry.path)
-            } else {
-                entry.name.clone()
-            };
-            if is_world(index, at) {
-                let detail = world_detail(index, at);
-                facts.push(if logged.contains(&entry.id) {
-                    format!("{label} · {detail} · Logged this session")
-                } else if names.len() > 1 {
-                    format!("{label} · {detail}")
-                } else {
-                    detail
-                });
-            }
-            if let Some(fight) = crate::world::start_fight(item, index) {
-                row.fights.push((fight, label.clone()));
-            }
-            if crate::world::takes_log(item, index) {
-                row.logs.push((entry.id, label));
-            }
-        }
-        row.detail = (!facts.is_empty()).then(|| facts.join("  /  "));
-        row
-    }
-}
-
-/// A scene's words that are outside its links, as `Add to Log` starts its field with them:
-/// `[[Captain Varra]]: the ropes` gives `the ropes`.
-pub(super) fn words_outside_links(words: &str) -> String {
-    let out = splat_content::content::uses::map_link_words(words, |_| "");
-    out.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_matches(|c: char| c.is_whitespace() || matches!(c, ':' | ';' | ',' | '-' | '–' | '—'))
-        .to_owned()
-}
-
-/// One line of the plan as the plan draws it.
-enum ModelLine {
-    Scene(Scene),
-    /// Original targets and byte ranges, one per occurrence, in note order.
-    Fights(Vec<(crate::sessions::PlanLink, Resolved<Target>)>),
-}
-
-/// The note's plan as rows: which lines are scenes, with what each scene links, and which
-/// fights each other line plans. The one owner of that rule; Read uses it too.
-pub(super) struct PlanModel {
-    lines: Vec<ModelLine>,
-    pub(super) changes: Arc<[LogLine]>,
-}
-
-impl PlanModel {
-    /// The scene on model line `line` (a line a projection listed as a scene).
-    pub(super) fn scene(&self, line: usize) -> &Scene {
-        self.scene_at(line)
-            .expect("a projection lists only scene lines as scenes")
-    }
-
-    pub(super) fn scene_at(&self, line: usize) -> Option<&Scene> {
-        match self.lines.get(line)? {
-            ModelLine::Scene(scene) => Some(scene),
-            ModelLine::Fights(_) => None,
-        }
-    }
-
-    #[cfg(test)]
-    /// The work that the cache keeps off quiet frames: the note's plan read line by line, and
-    /// each scene's link resolved.
-    pub(super) fn build(
-        body: &str,
-        fights: &[PlanFight],
-        groups: &[Arc<crate::encounter_run::RunGroup>],
-        index: Option<&ContentIndex>,
-    ) -> Self {
-        Self::build_in(
-            &crate::sessions::headings(body),
-            &targets(fights, groups),
-            index,
-            None,
-        )
-    }
-
-    /// The same, with the headings of `body` read before (`crate::sessions::headings`).
-    pub(super) fn build_in(
-        headings: &crate::sessions::Headings<'_>,
-        targets: &Targets,
-        index: Option<&ContentIndex>,
-        path: Option<&Path>,
-    ) -> Self {
-        // The index lists each source line once, even when there is no scene for it.
-        let mut logged = std::collections::HashSet::new();
-        let mut changes = Vec::new();
-        if let (Some(index), Some(path)) = (index, path) {
-            for (source, line) in index.world_changes(path) {
-                let entry = &index.items[source].entry;
-                logged.insert(entry.id);
-                changes.push(LogLine {
-                    id: entry.id,
-                    name: entry.name.clone(),
-                    words: line.words(),
-                });
-            }
-        }
-        let source =
-            index.and_then(|index| Some(NoteFile::session(&index.campaign.as_ref()?.path, path?)));
-        let body: Vec<_> = headings.body().split('\n').collect();
-        let mut lines: Vec<_> = crate::sessions::plan_entries_in(headings)
-            .into_iter()
-            .map(|entry| {
-                if !entry.is_fight_line(targets)
-                    && let PlanLine::Task(task) = entry.line
-                {
-                    ModelLine::Scene(Scene::read(task, &body, source.as_ref(), index, &logged))
-                } else {
-                    ModelLine::Fights(entry.fights(targets).collect())
-                }
-            })
-            .collect();
-        let mut names = BTreeMap::<String, Vec<_>>::new();
-        for line in &mut lines {
-            if let ModelLine::Scene(scene) = line {
-                names.entry(scene.name.clone()).or_default().push(scene);
-            }
-        }
-        for group in names.into_values().filter(|group| group.len() > 1) {
-            let mut counts = BTreeMap::new();
-            let children = group
-                .iter()
-                .map(|scene| {
-                    let start = scene.task.at + 1;
-                    let nested = body[start..start + scene.nested].join("\n");
-                    let child = crate::note_editor::comments::without_comments(&nested)
-                        .lines()
-                        .map(|line| line.trim().trim_start_matches("- "))
-                        .find(|line| !line.is_empty())
-                        .map(|line| plain_links(line).chars().take(48).collect::<String>())
-                        .unwrap_or_default();
-                    *counts.entry(child.clone()).or_insert(0) += 1;
-                    child
-                })
-                .collect::<Vec<_>>();
-            let total = group.len();
-            for (n, (scene, child)) in group.into_iter().zip(children).enumerate() {
-                let detail = if child.is_empty() || counts[&child] > 1 {
-                    format!("{} of {total}", n + 1)
-                } else {
-                    child
-                };
-                scene.name.push_str(&format!(" · {detail}"));
-                scene.detail = Some(match &scene.detail {
-                    Some(facts) => format!("{detail} · {facts}"),
-                    None if scene.not_found => format!("{detail} · Not found"),
-                    None => detail,
-                });
-            }
-        }
-        Self {
-            lines,
-            changes: changes.into(),
-        }
-    }
-
-    /// Each scene's whole line, as the note holds it.
-    pub(super) fn scene_lines(&self) -> Vec<&str> {
-        self.lines
-            .iter()
-            .filter_map(|line| match line {
-                ModelLine::Scene(scene) => Some(scene.task.line.as_str()),
-                ModelLine::Fights(_) => None,
-            })
-            .collect()
-    }
-}
-
-type ModelKey = (Option<Uuid>, u64, Option<u64>, design::memo::Revision);
-
-/// The plan model, built again only when what it reads changes: the session, the note's words
-/// (its draft's revision), the campaign's content (the index's generation), or the names of the
-/// campaign's encounters and groups.
-#[derive(Default)]
-pub(super) struct PlanModelCache {
-    kept: Option<(ModelKey, Arc<PlanModel>)>,
-    /// How often a frame asked for the model, and how often it was built.
-    pub(super) reached: usize,
-    pub(super) builds: usize,
-}
-
-/// What a plan projection is worked out from: revisions and ids only, so a quiet frame compares
-/// a few words and hashes no name (layout 11c A2a).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ProjectionInputs {
-    session: Option<Uuid>,
-    draft: u64,
-    book: design::memo::Revision,
-    /// The campaign's fights and groups: both come from the Encounters snapshot, whose revision
-    /// `Plan::fights_revision` is.
-    fights: design::memo::Revision,
-    index: Option<u64>,
-    runs: design::memo::Revision,
-}
-
-/// The plan's projection, kept by its inputs' revision.
-#[derive(Default)]
-pub(super) struct ProjectionCache {
-    inputs: Option<design::memo::Revised<ProjectionInputs>>,
-    kept: design::memo::Memo<design::memo::Revision, Arc<PlanProjection>>,
-    /// How often a frame asked for the projection, and how often one was built (the
-    /// quiet-frame proof counts both).
-    pub(super) reached: usize,
-    pub(super) builds: usize,
-}
-
-impl ProjectionCache {
-    /// The projection of `note`'s plan, with its model from `models`: built again only when
-    /// what it reads changes (`ProjectionInputs`). Each cache keeps one note's: the selected
-    /// session's, or the played session's while another is selected (`PlayedPlan`).
-    pub(super) fn project(
-        &mut self,
-        models: &mut PlanModelCache,
-        note: &NoteWords<'_>,
-        book: &Book,
-        plan: &Plan<'_>,
-        index: Option<&ContentIndex>,
-    ) -> Arc<PlanProjection> {
-        let model = models.model(note, index, plan);
-        let inputs = ProjectionInputs {
-            session: note.session,
-            draft: note.revision,
-            book: book.revision(),
-            fights: plan.fights_revision,
-            runs: plan.saved_runs_revision,
-            index: index.map(ContentIndex::generation),
-        };
-        self.reached += 1;
-        let revision = match &mut self.inputs {
-            Some(kept) => {
-                kept.set(inputs);
-                kept.revision()
-            }
-            None => self
-                .inputs
-                .insert(design::memo::Revised::new(inputs))
-                .revision(),
-        };
-        let builds = &mut self.builds;
-        Arc::clone(self.kept.get_or(revision, || {
-            *builds += 1;
-            // The Timeline events the words link, read once for them: the draft's
-            // (`NoteBody::mentions`), or the played note's, with its read (`PlayedNote`).
-            let mentions = note.words.map_or(note.mentions, |words| words.mentions());
-            Arc::new(PlanProjection::build(
-                revision,
-                model,
-                (&note.headings(), mentions),
-                book,
-                note.session,
-                plan,
-            ))
-        }))
-    }
-}
-
-/// The selected session's note, as its draft holds it (`session` names it in the projection's
-/// inputs).
-fn selected_words(draft: Option<&crate::sessions::Draft>, session: Option<Uuid>) -> NoteWords<'_> {
-    NoteWords {
-        session,
-        path: draft.map(|draft| draft.path.as_path()),
-        words: draft.map(|draft| &draft.body),
-        text: "",
-        mentions: &[],
-        revision: draft.map_or(0, crate::sessions::Draft::revision),
-    }
-}
-
-/// A session note's words that a plan is worked out from, with their revision: the selected
-/// session's draft (`words`), or the played session's file while another session is selected
-/// (`text`, from `PlayedPlan`).
-pub(super) struct NoteWords<'a> {
-    pub(super) session: Option<Uuid>,
-    /// The note's file, which a World entry's Log line links.
-    pub(super) path: Option<&'a std::path::Path>,
-    pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
-    pub(super) text: &'a str,
-    /// The ids of the events `text` links, read with it (`PlayedNote`).
-    pub(super) mentions: &'a [String],
-    pub(super) revision: u64,
-}
-
-impl NoteWords<'_> {
-    /// Reuse the draft's parse or borrow the played note's text.
-    fn headings(&self) -> Arc<crate::sessions::Headings<'_>> {
-        match self.words {
-            Some(words) => words.headings(),
-            None => Arc::new(crate::sessions::headings(self.text)),
-        }
-    }
-}
-
-/// The plan of the session being played while another session is selected on Sessions (the
-/// DM screen's encounter tile, `Sessions::gv_coming`): the selection, its draft, its results
-/// and its Undo stay as they are. One owner holds the checked read of the note's file AND the
-/// model and the projection made from it, so none of them outlives the read it came from: when
-/// this goes, all go. Its owner is `Sessions` (`played`); it ends at a change of the played
-/// session or of the notes list, and at each select (the draft that was open may have saved the
-/// note). A change of the file is read at the page's disk check (`follow_disk`), as an open
-/// note's is. Each read takes a revision from `Sessions::played_reads`, which never repeats, so
-/// no cache can take a new read for an old one.
-pub(super) struct PlayedPlan {
-    session: Uuid,
-    /// The notes list's revision when the note's files were found.
-    notes: design::memo::Revision,
-    /// The note's file, and each other file that claims the session; and the campaign's
-    /// folder, which the words name them from.
-    path: std::path::PathBuf,
-    also: Vec<std::path::PathBuf>,
-    root: Option<std::path::PathBuf>,
-    read: Result<PlayedNote, PlayedFault>,
-    revision: u64,
-    model: PlanModelCache,
-    projection: ProjectionCache,
-}
-
-/// A played note with normalized line endings, the start of the body after
-/// its properties and the event ids linked in that body, all from one read.
-struct PlayedNote {
-    text: String,
-    body: usize,
-    mentions: Vec<String>,
-    snapshot: Option<splat_content_ui::note_editor::history::Snapshot>,
-}
-
-impl PlayedNote {
-    fn body(&self) -> &str {
-        &self.text[self.body..]
-    }
-}
-
-/// Why the played session's plan cannot be read: the tile names it and offers no act.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlayedFault {
-    /// The file could not be read: the file, and the system's words.
-    File { file: String, reason: String },
-    /// The file reads, but its properties are not this session's note.
-    Properties { file: String },
-    /// Two files claim the session: each file.
-    TwoFiles(Vec<String>),
-}
-
-impl PlayedFault {
-    /// The words the tile shows in place of the plan.
-    pub fn words(&self) -> String {
-        match self {
-            Self::File { file, reason } => {
-                format!("Splat cannot read this session’s note, {file}: {reason}")
-            }
-            Self::Properties { file } => {
-                format!("Splat cannot read the properties of this session’s note, {file}.")
-            }
-            Self::TwoFiles(files) => {
-                format!(
-                    "Two files claim this session’s note: {}.",
-                    files.join(" and ")
-                )
-            }
-        }
-    }
-}
-
-impl PlayedPlan {
-    /// `session`'s note at `path` (with the other files that claim it, in the campaign's folder
-    /// `root`), read now with a new `revision`.
-    pub(super) fn read(
-        session: Uuid,
-        notes: design::memo::Revision,
-        (path, also, root): (
-            &std::path::Path,
-            &[std::path::PathBuf],
-            Option<std::path::PathBuf>,
-        ),
-        revision: u64,
-    ) -> Self {
-        Self {
-            session,
-            notes,
-            read: Self::look(session, path, also, root.as_deref()),
-            path: path.to_path_buf(),
-            also: also.to_vec(),
-            root,
-            revision,
-            model: PlanModelCache::default(),
-            projection: ProjectionCache::default(),
-        }
-    }
-
-    /// One read of the note's file: the note, a fault, or the files that claim it.
-    fn look(
-        session: Uuid,
-        path: &std::path::Path,
-        also: &[std::path::PathBuf],
-        root: Option<&std::path::Path>,
-    ) -> Result<PlayedNote, PlayedFault> {
-        // A file as the campaign names it: its path in the campaign's folder.
-        let shown = |path: &std::path::Path| {
-            root.and_then(|root| path.strip_prefix(root).ok())
-                .unwrap_or(path)
-                .to_string_lossy()
-                .into_owned()
-        };
-        if !also.is_empty() {
-            return Err(PlayedFault::TwoFiles(
-                std::iter::once(path)
-                    .chain(also.iter().map(std::path::PathBuf::as_path))
-                    .map(shown)
-                    .collect(),
-            ));
-        }
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => splat_content_ui::note_editor::normalise_line_endings(&text).into_owned(),
-            Err(error) => {
-                return Err(PlayedFault::File {
-                    file: shown(path),
-                    reason: splat_content::file_fault::cause(&error),
-                });
-            }
-        };
-        if splat_content_ui::session_notes::parse_note(path, &text)
-            .is_none_or(|note| note.id != session)
-        {
-            return Err(PlayedFault::Properties { file: shown(path) });
-        }
-        let body = text.len() - crate::sessions::body_of(&text).len();
-        let mentions = crate::timeline::referenced_ids(&text[body..]);
-        Ok(PlayedNote {
-            text,
-            body,
-            mentions,
-            snapshot: None,
-        })
-    }
-
-    /// This read's revision, which no other read of any note has.
-    pub(super) fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// Whether this is `session`'s note as the notes list at `notes` finds it.
-    pub(super) fn is(&self, session: Uuid, notes: design::memo::Revision) -> bool {
-        self.session == session && self.notes == notes
-    }
-
-    /// The file is read again. A read that finds anything else (other words, a fault, the words
-    /// again after a fault) is a new read with a new `revision` from `reads`, and the caches
-    /// made from the last read go: no old words stay on screen as if they were current.
-    pub(super) fn follow_disk(&mut self, reads: &mut u64) {
-        let read = Self::look(self.session, &self.path, &self.also, self.root.as_deref());
-        let same = match (&read, &self.read) {
-            (Ok(note), Ok(kept)) => note.text == kept.text,
-            (Err(fault), Err(kept)) => fault == kept,
-            _ => false,
-        };
-        if !same {
-            *reads += 1;
-            self.read = read;
-            self.revision = *reads;
-            self.model = PlanModelCache::default();
-            self.projection = ProjectionCache::default();
-        }
-    }
-
-    /// The note's words after its properties, or why the plan cannot be read.
-    pub(super) fn body(&self) -> Result<&str, &PlayedFault> {
-        self.read.as_ref().map(PlayedNote::body)
-    }
-
-    /// A read-only scene or heading menu uses the same checked file as the
-    /// plan, including its lifetime. A new file read has a new revision.
-    pub(super) fn snapshot(&mut self) -> Option<splat_content_ui::note_editor::history::Snapshot> {
-        let note = self.read.as_mut().ok()?;
-        let body = &note.text[note.body..];
-        Some(
-            note.snapshot
-                .get_or_insert_with(|| {
-                    splat_content_ui::note_editor::history::Versions::new().snapshot(body)
-                })
-                .clone(),
-        )
-    }
-
-    /// The plan's projection of this read, and its revision, from this read's own caches; or
-    /// why the plan cannot be read.
-    pub(super) fn project(
-        &mut self,
-        book: &Book,
-        plan: &Plan<'_>,
-        index: Option<&ContentIndex>,
-    ) -> Result<Arc<PlanProjection>, PlayedFault> {
-        let note = self.read.as_ref().map_err(Clone::clone)?;
-        let words = NoteWords {
-            session: Some(self.session),
-            path: Some(&self.path),
-            words: None,
-            text: note.body(),
-            mentions: &note.mentions,
-            revision: self.revision,
-        };
-        Ok(self
-            .projection
-            .project(&mut self.model, &words, book, plan, index))
-    }
-}
-
-impl PlanModelCache {
-    /// The plan model of `note`, built again only when what it reads changes: the session,
-    /// the note's words (their revision), the campaign's content (the index's generation), or
-    /// the names of the campaign's encounters and groups.
-    pub(super) fn model(
-        &mut self,
-        note: &NoteWords<'_>,
-        index: Option<&ContentIndex>,
-        plan: &Plan<'_>,
-    ) -> Arc<PlanModel> {
-        // The fights' and groups' names come from the Encounters snapshot: its revision
-        // (`Plan::fights_revision`) keys them, so a quiet frame hashes no name (layout 11c A2a).
-        let key = (
-            note.session,
-            note.revision,
-            index.map(ContentIndex::generation),
-            plan.fights_revision,
-        );
-        self.reached += 1;
-        if let Some((seen, model)) = &self.kept
-            && *seen == key
-        {
-            return Arc::clone(model);
-        }
-        self.builds += 1;
-        let model = Arc::new(PlanModel::build_in(
-            &note.headings(),
-            &plan.targets,
-            index,
-            note.path,
-        ));
-        self.kept = Some((key, Arc::clone(&model)));
-        model
-    }
-}
-
-/// A visible item in the note's order. A scene's slot remains stable when
-/// the DM adds a group between it and the next fight.
-#[derive(Clone, Copy)]
-pub(super) enum PlanItem {
-    Scene { line: usize, slot: (usize, usize) },
-    Fight(usize),
-    Group(usize),
-}
-
-/// What the plan's closed rows read from their data (layout 11c A2a, the v2 review's item 5),
-/// worked out once per change of the note, the Timeline, the fights and groups, the saved runs,
-/// the content index or the session: the scenes and fights at their places, the groups the note
-/// links, the heading's count, the Timeline's days, which events the note links, and each planned
-/// fight's removal facts. A quiet frame reads it and copies nothing.
-pub(super) struct PlanProjection {
-    pub(super) revision: design::memo::Revision,
-    pub(super) model: Arc<PlanModel>,
-    /// The planned fights still to come: each link and the file it selects in
-    /// `Plan::fights` (or a group of the same name), resolved once here (`Targets::resolve`).
-    pub(super) planned: Vec<Planned>,
-    pub(super) items: Vec<PlanItem>,
-    pub(super) scene_count: usize,
-    /// The groups the note links that are not fights: each linked name and what it names in
-    /// `Plan::groups`, resolved once here (`Targets::resolve`).
-    pub(super) planned_groups: Vec<Planned>,
-    /// The Timeline's events in this session.
-    pub(super) events_here: usize,
-    /// The ids of the events the note links (`timeline::referenced_ids`, read once per change of
-    /// the words: `NoteBody::mentions`).
-    pub(super) linked: std::collections::HashSet<String>,
-    pub(super) days: Vec<u64>,
-    /// The played fight of this session that may continue, by its place in `Book::events`:
-    /// the one the rule of Continue fight lets go on (`timeline::can_continue`, which
-    /// `encounter_run::continue_blocked` words: the fight played last).
-    pub(super) continues: Option<usize>,
-    /// The line numbers of the plan items that can move (`plan_order::bounded_items`).
-    pub(super) movable: std::collections::HashSet<usize>,
-}
-
-/// A plan line's linked name, and what it names now: the plan's rows and the DM screen's
-/// encounter tile read this one value, so both name the same files and act on the same one.
-pub(super) struct Planned {
-    pub(super) name: String,
-    pub(super) found: Resolved<Target>,
-    /// The item's link inside the plan. A group mentioned only in the rest
-    /// of the note has no plan line to move or remove.
-    pub(super) link: Option<crate::sessions::PlanLink>,
-    /// The number of its link's line in the note's words (`TaskLine::at`'s numbers), made with
-    /// the projection: where a move of the row finds its line (`plan_order`).
-    pub(super) at: Option<usize>,
-    /// The day a planned fight is played on when its line came from a journey's check
-    /// (`road_day`).
-    pub(super) day: Option<String>,
-}
-
-impl PlanProjection {
-    fn build(
-        revision: design::memo::Revision,
-        model: Arc<PlanModel>,
-        (headings, mentions): (&crate::sessions::Headings<'_>, &[String]),
-        book: &Book,
-        session: Option<Uuid>,
-        plan: &Plan<'_>,
-    ) -> Self {
-        let body = headings.body();
-        let targets = &plan.targets;
-        let mut played = played_in(book.events(), session, plan.saved_runs, false);
-        let starts = timeline::clock(book.events());
-        let mut planned = Vec::new();
-        let line_starts: Vec<_> = std::iter::once(0)
-            .chain(body.match_indices('\n').map(|(at, _)| at + 1))
-            .collect();
-        let line_number =
-            |link: &crate::sessions::PlanLink| line_starts.binary_search(&link.line.start).ok();
-        let mut items = Vec::new();
-        let mut scene_count = 0;
-        let mut within = 0;
-        for (at, line) in model.lines.iter().enumerate() {
-            match line {
-                ModelLine::Scene(scene) => {
-                    items.push((
-                        Some(scene.task.at),
-                        PlanItem::Scene {
-                            line: at,
-                            slot: (planned.len(), within),
-                        },
-                    ));
-                    within += 1;
-                    scene_count += 1;
-                }
-                ModelLine::Fights(links) => {
-                    for (link, found) in links {
-                        if take_played(&mut played, targets, found) {
-                            let line = line_number(link);
-                            items.push((line, PlanItem::Fight(planned.len())));
-                            within = 0;
-                            planned.push(Planned {
-                                name: found.one().map_or_else(
-                                    || link.name.clone(),
-                                    |t| targets.file(*t).0.to_owned(),
-                                ),
-                                found: found.clone(),
-                                day: road_day(link, book.events(), &starts, session),
-                                at: line,
-                                link: Some(link.clone()),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        // A link in prose still shows the group. Only its first matching
-        // plan link can supply an item, in agreement with group_link.
-        let mut group_lines = std::collections::HashMap::new();
-        for link in crate::sessions::plan_links_in(headings) {
-            if let Resolved::One(Target::Group(at)) = targets.resolve(&link.name) {
-                group_lines.entry(at).or_insert(link);
-            }
-        }
-        // The note's links outside code blocks (`linked_names_in`): a fenced example plans
-        // no group.
-        let mut seen = std::collections::HashSet::new();
-        let planned_groups: Vec<_> = crate::sessions::linked_names_in(headings)
-            .into_iter()
-            .filter(|name| !targets.has_fight(name))
-            .filter_map(|name| {
-                let found = targets.resolve(&name);
-                match &found {
-                    Resolved::None => return None,
-                    Resolved::One(target) if !seen.insert(*target) => return None,
-                    _ => {}
-                }
-                let link = match &found {
-                    Resolved::One(Target::Group(at)) => group_lines.remove(at),
-                    _ => None,
-                };
-                Some(Planned {
-                    name,
-                    found,
-                    at: link.as_ref().and_then(line_number),
-                    link,
-                    day: None,
-                })
-            })
-            .collect();
-        items.extend(
-            planned_groups
-                .iter()
-                .enumerate()
-                .map(|(index, group)| (group.at, PlanItem::Group(index))),
-        );
-        items.sort_by_key(|(at, _)| at.unwrap_or(usize::MAX));
-        // The rule of Continue fight, once per change: the fight played last, while it is of
-        // this session.
-        let last = book
-            .unreadable()
-            .is_none()
-            .then(|| timeline::last_play(book.events()))
-            .flatten();
-        let continues = last.and_then(|last| {
-            book.events()
-                .iter()
-                .position(|event| event.is_in(session) && event.run == Some(last))
-        });
-        // The plan items that can move: each one Splat can bound in the words (`item_span`).
-        let movable =
-            super::plan_order::bounded_items(body, items.iter().filter_map(|(at, _)| *at));
-        Self {
-            revision,
-            movable,
-            continues,
-            scene_count,
-            items: items.into_iter().map(|(_, item)| item).collect(),
-            events_here: book
-                .events()
-                .iter()
-                .filter(|event| event.is_in(session))
-                .count(),
-            // The words' own links, read once per change of the words: no search per event.
-            linked: mentions.iter().cloned().collect(),
-            days: timeline::day_numbers(book.events()),
-            model,
-            planned,
-            planned_groups,
-        }
-    }
-}
-
-/// What a scene act could not do, while the note's words are the words it met.
-#[derive(Debug)]
-pub(super) struct Fault {
-    pub(super) what: SceneFault,
-    pub(super) met: String,
-    /// The act waits in the draft: its words end when the note is saved.
-    pub(super) waits: bool,
-}
-
-/// What a scene act could not do.
-#[derive(Debug)]
-pub(super) enum SceneFault {
-    /// It was refused and wrote nothing: what was not done to which scene, why, and the next
-    /// step (ruling M7).
-    Refused(design::results::Refusal),
-    /// It is in the draft, and the note could not be saved: it waits for the next save.
-    NotSaved,
-}
-
-impl MessageFault for SceneFault {
-    fn severity(&self) -> Severity {
-        match self {
-            Self::Refused(refusal) => kept::RefusalFault(refusal).severity(),
-            Self::NotSaved => Severity::NotSaved,
-        }
-    }
-    fn cause(&self) -> Sentence {
-        match self {
-            Self::Refused(refusal) => refusal.words(),
-            Self::NotSaved => crate::sentence!("Notes not saved."),
-        }
-    }
-}
-
-/// Only the height of the closed rows controls the automatic fold. Opening an
-/// event or a Log leaves the scenes in place.
-#[derive(Default)]
-struct Fold {
-    viewport: Option<f32>,
-    closed: f32,
-    scenes: f32,
-    /// The DM opened or closed the scenes in this session.
-    open: Option<bool>,
-    overflow: bool,
-}
-
-impl Fold {
-    fn measured(&self) -> bool {
-        self.viewport
-            .is_some_and(|viewport| self.closed + self.scenes > viewport + 0.5)
-    }
-
-    /// Whether the scenes fold now, and whether the heading offers `N scenes`. While `hold`, the
-    /// fold stays as it was, so a scene that the DM just added stays where the DM sees it.
-    fn state(&mut self, count: usize, hold: bool) -> (bool, bool) {
-        if !hold {
-            self.overflow = self.measured();
-        }
-        if count == 0 {
-            return (false, false);
-        }
-        let folded = self.open.map_or(self.overflow, |open| !open);
-        (folded, self.overflow || self.open.is_some())
-    }
-}
-
-/// The open field owns its words until it closes. Escape, selecting another
-/// note and deleting a session all take the same path through `park`. Resetting
-/// the plan's view state cannot clear a draft.
-#[derive(Default)]
-pub(super) struct SceneDrafts {
-    open: Option<(design::memo::Revised<Uuid>, design::AddField)>,
-    parked: BTreeMap<Uuid, String>,
-}
-
-/// One opening of the Scene field. Parking or submitting retires its callbacks,
-/// even when the same session immediately opens another field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SceneInput {
-    pub session: Uuid,
-    opening: design::memo::Revision,
-}
-
-/// A draft travels with its owner through the Trash, even across other selections.
-pub(super) struct DeletedScene(Uuid, String);
-
-pub(super) type SceneBackup<'a> = (Option<(Uuid, &'a str)>, &'a BTreeMap<Uuid, String>);
-
-impl SceneDrafts {
-    pub(super) fn field(&self, selected: Option<Uuid>) -> Option<(SceneInput, &str)> {
-        let (owner, field) = self.open.as_ref()?;
-        (Some(**owner) == selected).then_some((
-            SceneInput {
-                session: **owner,
-                opening: owner.revision(),
-            },
-            &field.words,
-        ))
-    }
-
-    pub(super) fn line(&self) -> Option<(Uuid, &str)> {
-        let (id, field) = self.open.as_ref()?;
-        (!field.words.is_empty()).then_some((**id, &field.words))
-    }
-
-    pub(super) fn set_words(&mut self, words: String) {
-        if let Some((_, field)) = &mut self.open {
-            field.words = words;
-        }
-    }
-
-    pub(super) fn park(&mut self) {
-        if let Some((id, field)) = self.open.take()
-            && !field.words.is_empty()
-        {
-            self.parked.insert(*id, field.words);
-        }
-    }
-
-    pub(super) fn select(&mut self, session: Option<Uuid>) {
-        self.park();
-        if let Some(id) = session
-            && let Some(words) = self.parked.remove(&id)
-        {
-            let mut field = design::AddField::default();
-            field.words = words;
-            self.open = Some((design::memo::Revised::new(id), field));
-        }
-    }
-
-    pub(super) fn open(&mut self, id: Uuid) {
-        self.select(Some(id));
-        let (_, field) = self
-            .open
-            .get_or_insert_with(|| (design::memo::Revised::new(id), design::AddField::default()));
-        field.focus = true;
-    }
-
-    /// Save again creates a separate note if the original merely moved.
-    /// Otherwise both open and parked drafts follow the replacement.
-    pub(super) fn recreated(&mut self, missing: Option<Uuid>, id: Uuid) {
-        let Some(previous) = missing else {
-            self.park();
-            return;
-        };
-        if let Some((owner, _)) = &mut self.open {
-            owner.set(id);
-        } else if let Some(words) = self.parked.remove(&previous) {
-            self.parked.insert(id, words);
-        }
-    }
-
-    pub(super) fn has_parked(&self, id: Uuid) -> bool {
-        self.parked.contains_key(&id)
-    }
-
-    pub(super) fn restore(&mut self, parked: BTreeMap<Uuid, String>, session: Option<Uuid>) {
-        self.parked = parked;
-        self.select(session);
-    }
-
-    pub(super) fn backup(&self) -> Option<SceneBackup<'_>> {
-        let line = self.line();
-        (line.is_some() || !self.parked.is_empty()).then_some((line, &self.parked))
-    }
-
-    pub(super) fn delete(&mut self, id: Uuid, all_removed: bool) -> Option<DeletedScene> {
-        self.park();
-        // A copy that survived a partial delete still owns its draft.
-        if !all_removed {
-            return None;
-        }
-        self.parked.remove(&id).map(|words| DeletedScene(id, words))
-    }
-
-    pub(super) fn undo(&mut self, DeletedScene(id, words): DeletedScene) {
-        // The first file may have returned on an earlier attempt. Keep newer work.
-        if let Some((owner, field)) = &mut self.open
-            && **owner == id
-        {
-            if field.words.is_empty() {
-                field.words = words;
-            }
-            return;
-        }
-        self.parked.entry(id).or_insert(words);
-    }
-}
-
-/// Transient view state. Note edits and their Undo belong to the session.
-#[derive(Default)]
-pub(super) struct Scenes {
-    /// A refusal to open a run, until the next attempt, dismissal or a session change.
-    pub(super) refused_fight: Option<String>,
-    /// After an Add, show the last item of this revision of the note.
-    pub(super) reveal_added: Option<u64>,
-    pub(super) show_changes: bool,
-    pub(super) fault: Option<Fault>,
-    /// Why the Scene field's last link was not made; it ends at the field's next words, Cancel,
-    /// or a new field.
-    pub(super) link_error: Option<String>,
-    fold: Fold,
-    /// The Scene field had focus on the last frame.
-    pub(super) typing: bool,
-    /// The Scene field takes the keyboard on its next draw (it opened, or a new session's prep
-    /// starts there). The view takes it once.
-    pub(super) focus_now: bool,
-}
-
-impl Scenes {
-    /// A fault ends at another change of the note's words or in another note, or when the words
-    /// it waits on are saved.
-    pub(super) fn end_what_changed(&mut self, draft: Option<&crate::sessions::Draft>) {
-        if self.fault.as_ref().is_some_and(|fault| {
-            draft.is_none_or(|draft| {
-                !draft.body.same_words(&fault.met) || (fault.waits && !draft.unsaved())
-            })
-        }) {
-            self.fault = None;
-        }
-    }
-}
-
-/// The scene a refused act names, by its words.
-fn scene_thing(words: &str) -> design::results::Thing {
-    design::results::Thing::new(
-        design::results::Kind::Scene,
-        design::results::Name::new(words).unwrap_or(design::results::Name::fallback(
-            design::results::Fallback::ThisScene,
-        )),
-    )
-}
-
-/// What a scene act (`undo`: its Undo) that ended in `fault` could not do, against the words it
-/// met. A write that is in the draft and waits for its save (an act's, or the note's own write:
-/// a tick) says so until a save writes it; never that it was not made.
-fn scene_fault(
-    draft: &crate::sessions::Draft,
-    fault: ActFault,
-    (failed, undo): (design::results::FailedAct, bool),
-) -> Fault {
-    let what = if matches!(fault, ActFault::NotSaved(..) | ActFault::KeptInDraft(_)) {
-        SceneFault::NotSaved
-    } else {
-        let (cause, step) = kept::note_cause(&fault, undo);
-        SceneFault::Refused(design::results::Refusal::new(
-            failed,
-            cause,
-            design::results::Recovery::First(step),
-        ))
-    };
-    Fault {
-        met: draft.body.as_str().to_owned(),
-        waits: matches!(what, SceneFault::NotSaved),
-        what,
-    }
-}
-
-/// A scene act that the plan takes after it draws.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SceneAct {
-    Add(String),
-    Reminder(String),
-    Tick(TaskLine),
-    Remove(TaskLine, String),
-    StartFight(crate::world::StartFight),
-    /// A done scene's `Add to Log`: its entry, its name, and the scene's words outside its link.
-    AddToLog(Uuid, String, String),
-}
-
-/// The day a planned fight's line is played on when the line came from a journey's check:
-/// `Day 2 · Road to the ford` (W5-D1). `starts` is `timeline::clock(events)`.
-fn road_day(
-    link: &crate::sessions::PlanLink,
-    events: &[timeline::Event],
-    starts: &[Option<u64>],
-    session: Option<Uuid>,
-) -> Option<String> {
-    checks::marked(&link.words)
-        .mark
-        .and_then(|mark| mark.day_words(events, starts, session))
-}
-
-/// A play consumes the first occurrence of its encounter when the saved files agree on its ID.
+/// How often each encounter was played in the session, by its id.
 pub(super) fn played_in(
     events: &[timeline::Event],
     session: Option<Uuid>,
@@ -1482,6360 +326,868 @@ pub(super) fn played_in(
     played
 }
 
+/// Whether this plan line is still to come. Each play takes the first line of its encounter.
 pub(super) fn take_played(
     played: &mut BTreeMap<Uuid, usize>,
     targets: &Targets,
     found: &Resolved<Target>,
 ) -> bool {
-    let Some(done) = targets
-        .occurrence_id(found)
-        .and_then(|id| played.get_mut(&id))
-    else {
-        return true;
-    };
-    let waiting = *done == 0;
-    *done = done.saturating_sub(1);
-    waiting
+    let id = targets.occurrence_id(found);
+    let done = id.and_then(|id| played.get_mut(&id));
+    let done = done.filter(|done| **done > 0);
+    done.map(|done| *done -= 1).is_none()
 }
 
-/// The same occurrence order as the Session rows. A link inside a scene never counts.
-fn plan_links(
-    body: &str,
-    events: &[timeline::Event],
-    session: Option<Uuid>,
-    targets: &Targets,
-    runs: &SavedRuns,
-) -> Vec<(crate::sessions::PlanLink, Target, bool)> {
-    let mut played = played_in(events, session, runs, false);
-    crate::sessions::plan_entries_in(&crate::sessions::headings(body))
-        .into_iter()
-        .filter(|entry| entry.is_fight_line(targets))
-        .flat_map(|entry| entry.fights(targets))
-        .filter_map(|(link, found)| {
-            let waiting = take_played(&mut played, targets, &found);
-            Some((link, *found.one()?, waiting))
+/// The scenes' whole lines, as the note holds them.
+pub(super) fn scene_lines(found: &Headings<'_>, targets: &Targets) -> Vec<String> {
+    let entries = plan_entries_in(found).into_iter();
+    let scenes = entries.filter(|entry| !entry.is_fight_line(targets));
+    scenes
+        .filter_map(|entry| match entry.line {
+            PlanLine::Task(task) => Some(task.line),
+            PlanLine::Links(_) => None,
         })
         .collect()
 }
 
-/// The note's words with a plan line before the first line still to come, so that its fight is
-/// the next row. With nothing to come, it goes at the plan's end. Read back (`inserted_in`, also in
-/// `insert_in_plan`): `Err` when the line would not show in the plan.
-fn plan_first(
-    body: &str,
-    line: &str,
-    events: &[timeline::Event],
-    session: Option<Uuid>,
-    targets: &Targets,
-    runs: &SavedRuns,
-) -> Result<String, crate::sessions::NotShown> {
-    let mut words = body.to_owned();
-    match plan_links(body, events, session, targets, runs)
-        .into_iter()
-        .find(|(_, _, waiting)| *waiting)
-    {
-        Some((link, _, _)) => {
-            let at = link.line.start;
-            words.insert_str(at, &format!("{line}\n"));
-            crate::sessions::inserted_in(&words, crate::sessions::PLAN, at..at + line.len())?;
-        }
-        None => insert_in_plan(&mut words, line)?,
-    }
-    Ok(words)
-}
-
-/// The plan line of `Plan “<name>”`: the link, and the mark of the journey and the check it was
-/// clicked on, so that starting the fight plays it at that check (F9, W5-D1).
-fn road_plan_line(book: &Book, journey: &str, chosen: &checks::Planned) -> String {
-    let mark = book
-        .events()
-        .iter()
-        .find(|event| event.id == journey)
-        .and_then(|event| event.checks.iter().find(|check| chosen.on(check)))
-        .and_then(|check| checks::RoadMark::new(journey, check));
-    match mark {
-        Some(mark) => format!("- [[{}]] {}", chosen.name, mark.comment()),
-        None => format!("- [[{}]]", chosen.name),
-    }
-}
-
-/// The entering fight and the campaign index for both reads of its journey mark.
-pub struct RoadFight {
-    pub source: Option<Uuid>,
-    pub targets: Arc<Targets>,
-    pub runs: SavedRuns,
-}
-
-/// Journey checks compare resolved files, even when the plan and the check spell a link differently.
-#[derive(Default)]
-pub struct JourneyPlan {
-    pub(super) targets: Arc<Targets>,
-    pub(super) coming: std::collections::HashSet<Target>,
-}
-
-impl JourneyPlan {
-    pub fn get(&self, name: &str) -> Option<bool> {
-        self.targets
-            .resolve(name)
-            .one()
-            .map(|target| self.coming.contains(target))
-    }
-
-    fn read(
-        body: &str,
+impl Rows {
+    pub(super) fn read(
+        note: &Words<'_, '_>,
         events: &[timeline::Event],
-        session: Option<Uuid>,
-        targets: &Arc<Targets>,
-        runs: &SavedRuns,
+        starts: &[Option<u64>],
+        files: Files<'_>,
+        index: Option<&ContentIndex>,
     ) -> Self {
-        let mut coming: std::collections::HashSet<_> =
-            plan_links(body, events, session, targets, runs)
-                .into_iter()
-                .filter(|(_, _, waiting)| *waiting)
-                .map(|(_, target, _)| target)
-                .collect();
-        for name in crate::sessions::linked_names_in(&crate::sessions::headings(body)) {
-            if let Resolved::One(group @ Target::Group(_)) = targets.resolve(&name) {
-                coming.insert(group);
-            }
+        let Files { targets, runs, .. } = files;
+        let body = note.headings.body();
+        let lines: Vec<&str> = body.split('\n').collect();
+
+        let mut logged = HashSet::new();
+        let mut changes = Vec::new();
+        for (source, line) in index.zip(note.path).into_iter().flat_map(|(i, p)| {
+            let lines = i.world_changes(p).into_iter();
+            lines.map(move |(source, line)| (&i.items[source].entry, line))
+        }) {
+            logged.insert(source.id);
+            changes.push(LogLine {
+                id: source.id,
+                name: source.name.clone(),
+                words: line.words(),
+            });
         }
-        Self {
-            targets: targets.clone(),
-            coming,
-        }
-    }
-}
+        let source =
+            index.and_then(|i| Some(NoteFile::session(&i.campaign.as_ref()?.path, note.path?)));
 
-/// Row 123: `Plan “<name>”`, done: the journey and the check it was clicked on, the note it
-/// wrote (its session, its label and its file), the line it wrote and that note's Undo. Kept in
-/// one `design::Results` store (`Travel::planned`) that both readers, the Session plan and
-/// Timeline, read. It lasts while the note's words are what the act left, as every note act's
-/// Undo does. Once its Undo was refused (R45), its Undo is never offered again: the refusal
-/// stays until its own events end it, among them the line leaving the note.
-struct PlannedLine {
-    /// The source of the note's words that the result last held at (`follow_plan_line`): the
-    /// draft's revision, or the disk generation. Taken right after the act.
-    seen: NoteSource,
-    /// The owner: the campaign the act was made in. The result ends when the campaign changes
-    /// or the session's note leaves the folder (`Sessions::planned`).
-    campaign: Option<Uuid>,
-    journey: String,
-    chosen: checks::Planned,
-    note: Uuid,
-    /// The session's label at the act (`Session 1: The Crossing`), for its answers: never the
-    /// label of the session selected now.
-    session: String,
-    /// What tells this line apart from a line that reads alike (the same fight in a session of
-    /// the same label), made at `record` and kept on the entry: its journey's label, then a
-    /// number (`Travel · 2`). `None` when no other line reads alike then.
-    apart: Option<String>,
-    /// Its number among lines that read alike and share the journey's label (1 for the first).
-    ordinal: u32,
-    /// The journey's label at the act.
-    journey_label: String,
-    /// The plan line as the act wrote it: a refused answer ends when the note no longer holds it.
-    line: String,
-    path: std::path::PathBuf,
-    undo: NoteUndo,
-}
-
-/// The owner of a plan line's result and of its refused Undo: the object of the act, the
-/// campaign, the session's note and the journey. A new plan line for the same note and journey
-/// replaces it; one for another note or journey stands beside it, and neither ends the other's
-/// answer.
-#[derive(Clone, PartialEq, Eq)]
-struct PlanLineOwner {
-    campaign: Option<Uuid>,
-    note: Uuid,
-    journey: String,
-}
-
-design::results::result_scope!(PlanLineOwner, campaign: Option<Uuid>);
-
-impl design::results::Kept for PlannedLine {
-    type Owner = PlanLineOwner;
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> PlanLineOwner {
-        PlanLineOwner {
-            campaign: self.campaign,
-            note: self.note,
-            journey: self.journey.clone(),
-        }
-    }
-}
-
-/// A plan line's result words and its Undo step. Alone in its footer: `“Shrine of Cinders” is
-/// in the plan.` and `Undo add Shrine of Cinders`. Beside other plan lines (`several`), each names
-/// its session, and what the entry keeps to tell it apart (`PlannedLine::apart`), so the DM can
-/// tell which note a control changes: `“Shrine of Cinders” is in the plan of Session 1: Road.`
-/// and `Undo add plan line for Shrine of Cinders in Session 1: Road`. The told-apart part is
-/// kept whole by every fit of the Undo (`UndoStep::tell_apart`).
-fn plan_line_words(planned: &PlannedLine, several: bool) -> (Sentence, UndoStep) {
-    if !several {
-        return (
-            as_sentence(&planned.chosen.words()),
-            UndoStep::of(Verb::Add, planned.chosen.name.as_str()),
-        );
-    }
-    let step = UndoStep::of(Verb::Add, "plan line");
-    let (name, place) = (&planned.chosen.name, plan_line_place(planned));
-    let words = as_sentence(&format!("“{name}” is in the plan of {place}."));
-    (words, step.tell_apart(format!("for {name} in {place}")))
-}
-
-/// What tells a new plan line apart from the lines that read alike (`alike`: each one's journey
-/// label, number and stored words): nothing when there is none; else its journey's label; else,
-/// when another alike line has that label, the label and the next number. The words are then
-/// compared with the stored words of every alike line, and the number goes on until no line has
-/// them (review N6: a journey titled `Travel · 2` meets the numbered `Travel · 2`). Lines already
-/// kept never change their words.
-fn told_apart(journey_label: &str, alike: &[(&str, u32, Option<&str>)]) -> (Option<String>, u32) {
-    if alike.is_empty() {
-        return (None, 1);
-    }
-    let same = alike
-        .iter()
-        .filter(|(label, ..)| *label == journey_label)
-        .map(|(_, ordinal, _)| *ordinal)
-        .max();
-    let (mut apart, mut ordinal) = match same {
-        None => (journey_label.to_owned(), 1),
-        Some(last) => (format!("{journey_label} · {}", last + 1), last + 1),
-    };
-    while alike
-        .iter()
-        .any(|(.., taken)| *taken == Some(apart.as_str()))
-    {
-        ordinal += 1;
-        apart = format!("{journey_label} · {ordinal}");
-    }
-    (Some(apart), ordinal)
-}
-
-/// The session's label, then what tells the line apart: `Session 1: Road · Travel · 2`.
-fn plan_line_place(planned: &PlannedLine) -> String {
-    match &planned.apart {
-        Some(apart) => format!("{} · {apart}", planned.session),
-        None => planned.session.clone(),
-    }
-}
-
-impl PlannedLine {
-    /// The answer to a refused Undo of this line (R45): what was not done, to which fight, in
-    /// which session, why, and the one next step, by hand. Its Undo is not offered again.
-    fn refusal(&self, fault: &ActFault, unreadable: bool) -> design::results::Refusal {
-        use design::results::{
-            Cause, Change, FailedAct, Fallback, File, Kind, Name, Recovery, Refusal, Thing,
-        };
-        let what = Thing::new(
-            Kind::PlanLine,
-            Name::new(self.chosen.name.as_str()).unwrap_or(Name::fallback(Fallback::ThisFight)),
-        );
-        let from =
-            Name::new(self.session.as_str()).unwrap_or(Name::fallback(Fallback::ThatSession));
-        let file = File::SessionNote;
-        let cause = match fault {
-            ActFault::LineChanged => Cause::Changed(file),
-            ActFault::Changed => Cause::Conflict(file),
-            ActFault::Missing if unreadable => Cause::Unreadable(file),
-            ActFault::Missing => Cause::Gone(file),
-            ActFault::OtherNote => Cause::Replaced(file),
-            ActFault::Unreadable => Cause::Unreadable(file),
-            // Only a draft of its own reaches here: it was dropped, so the file still holds the
-            // line.
-            ActFault::NotSaved(..) | ActFault::KeptInDraft(_) | ActFault::TypingNotSaved(_) => {
-                Cause::NotSaved(file)
-            }
-            // An Undo puts back bytes; it reads nothing back. The note act's own cause.
-            ActFault::NotShown(_) => super::kept::note_cause(fault, true).0,
-        };
-        Refusal::new(
-            FailedAct::NotRemoved { what, from },
-            cause,
-            Recovery::ByHand {
-                file,
-                change: Change::RemovePlanLine,
-            },
-        )
-    }
-}
-
-/// Row 123, point 2: a session note that no draft holds, as the periodic disk check last read
-/// it: its campaign and file, its words, and a count that changes only when the words do.
-struct Watched {
-    campaign: Option<Uuid>,
-    path: std::path::PathBuf,
-    body: Option<String>,
-    generation: u64,
-    /// The disk check (`Sessions::last_check`) that read it.
-    tick: Option<DiskLook>,
-}
-
-/// Where a note's words come from for Timeline: the open draft (its revision), or the file as
-/// the last disk check read it (its generation).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NoteSource {
-    Draft(u64),
-    Disk(u64),
-}
-
-/// The result of a plan line's act that wrote nothing, before its cause.
-const NOT_ADDED: &str = "Plan line not added.";
-
-/// What a plan line's write did.
-enum Written {
-    /// The fight is already to come in the words as they are now: nothing was written.
-    Already,
-    Done(Result<NoteUndo, ActFault>),
-}
-
-/// Row 123, point 3: `Plan “<name>”`'s line into `draft`, through the note's checked path
-/// (`Apply::Now`: it follows the disk first). The words as they are then decide, by the offer's
-/// own reader: a fight still to come there gets no second line.
-fn write_plan_line(
-    draft: &mut crate::sessions::Draft,
-    note: Uuid,
-    book: &Book,
-    journey: &str,
-    chosen: &checks::Planned,
-    targets: &Arc<Targets>,
-    runs: &SavedRuns,
-) -> Written {
-    let line = road_plan_line(book, journey, chosen);
-    let mut already = false;
-    let mut not_shown = None;
-    let written = draft.apply(note, Apply::Now, |words| {
-        let plan = JourneyPlan::read(words, book.events(), Some(note), targets, runs);
-        if plan.get(&chosen.name) == Some(true) {
-            already = true;
-            return None;
-        }
-        plan_first(words, &line, book.events(), Some(note), targets, runs)
-            .map_err(|why| not_shown = Some(why))
-            .ok()
-    });
-    if already {
-        Written::Already
-    } else {
-        Written::Done(crate::sessions::with_shown(written, not_shown))
-    }
-}
-
-/// Timeline puts a refused Undo in the list even with an event open.
-#[derive(Default)]
-struct PlanRows {
-    live: Vec<design::results::Position>,
-    refused: Vec<design::results::Position>,
-}
-
-/// A journey's encounter checks in the plan: typed rolls and the plan line's Undo.
-/// The Timeline book owns the length being typed and the journey's last result.
-#[derive(Default)]
-pub(super) struct Travel {
-    pub(super) block: checks::State,
-    /// The open journey's start on the clock, while the Timeline is as it was: its count of
-    /// changes, the event, its place in the list, and the minute.
-    start: Option<(u64, String, Option<usize>, Option<u64>)>,
-    pub(super) focus_length: bool,
-    /// `Plan “<name>”`: the journey, the name and the check it was clicked on, and the note's
-    /// Undo, with its order and the refusal of its last Undo. It lasts while the note's words are
-    /// what the act left, as every note act's Undo does; a page change keeps it. The one store
-    /// both readers read.
-    planned: design::Results<PlanLineOwner, PlannedLine>,
-    footer: design::results::FooterIndex<(Option<Uuid>, Option<Option<Uuid>>), PlanRows>,
-    /// Row 123: the plan that Timeline's open journey offers to, while its session, its note,
-    /// the Timeline and the campaign's names are as they were.
-    journey_plan: Option<(JourneyKey, Arc<JourneyPlan>)>,
-    /// Row 123, point 2: the session notes Timeline reads that no draft holds, by session.
-    watched: BTreeMap<Uuid, Watched>,
-    /// The last generation a watched note was given.
-    generation: u64,
-    /// The campaign and the folder's listing (`Sessions::notes_revision`) that the plan lines'
-    /// owners were last checked against (`reconcile_plan_owners`).
-    owners_seen: Option<(Option<Uuid>, u64)>,
-    /// The Timeline revision that the plan lines' journeys were last checked against
-    /// (`end_plan_answers_of_lost_journeys`).
-    journeys_seen: Option<crate::design::memo::Revision>,
-    /// What the plan lines' results were last followed at (`follow_plan_line`): the campaign,
-    /// the selection, the open draft's revision and the disk check. Any change of the store or
-    /// of a watched note's words forgets it.
-    followed: Option<FollowKey>,
-}
-
-impl Travel {
-    /// `planned` changed, or what a look at it read: the next look walks it again.
-    fn forget_look(&mut self) {
-        self.followed = None;
-    }
-}
-
-/// The label of the journey `id` (`Ford crossing`), for its plan line's told-apart words.
-fn journey_label(book: &Book, id: &str) -> String {
-    let days = timeline::day_numbers(book.events());
-    book.events()
-        .iter()
-        .position(|event| event.id == id)
-        .map_or_else(String::new, |at| book.events()[at].label(days[at]))
-}
-
-/// See `Travel::followed`.
-type FollowKey = (
-    Option<Uuid>,
-    Option<Uuid>,
-    Option<(u64, bool)>,
-    Option<DiskLook>,
-);
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Tests: how many times a plan line's owners (notes, journeys) were looked up. An
-    /// unchanged frame looks up none.
-    pub(super) static PLAN_OWNER_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Tests: how many times the plan lines' results were walked to follow their notes.
-    pub(super) static PLAN_FOLLOW_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// What Timeline's view of a session plan is read from: the campaign, the session and its file,
-/// the note's words (`NoteSource`), the Timeline's count of changes, and the read of the
-/// campaign's names.
-type JourneyKey = (
-    Option<Uuid>,
-    Uuid,
-    std::path::PathBuf,
-    NoteSource,
-    u64,
-    Option<Uuid>,
-    Option<design::memo::Revision>,
-);
-
-const REWARDS_BLOCKED: &str = "Splat cannot read this fight’s run, so its rewards are not known.";
-/// Why `Undo add rewards` wrote nothing when the note's rewards record ended: another write of
-/// the file came after the Add (typing, another act, a reload).
-const REWARDS_UNDO_ENDED: &str = "The note changed after they were added.";
-
-/// Why an `Undo add rewards` wrote nothing.
-fn undo_refusal(fault: &RewardsFault) -> &'static str {
-    match fault {
-        RewardsFault::Act(ActFault::LineChanged) => REWARDS_UNDO_ENDED,
-        RewardsFault::Act(fault) => fault.words(),
-        RewardsFault::NotRead(why) => why,
-    }
-}
-
-/// What the DM pressed for a played fight: `Add rewards`, or `Undo rewards`, by its event.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RewardsAct {
-    Add(RewardOffer),
-    Undo(String),
-}
-
-/// One `Add rewards` that holds: the block as it left it, and the words of its result. Its Undo
-/// is the draft's rewards record (`Draft::undo_rewards`).
-struct RewardsDone {
-    ticket: design::results::Ticket,
-    written: crate::sessions::RewardsBlock,
-    /// `XP 400, as in your last rewards.`, or the words for no XP or a choice not known.
-    choice: String,
-    with_xp: bool,
-    not_rolled: usize,
-    unknown: u64,
-    /// The fight's name as the act read it, so the footer searches no DM data each frame
-    /// (review of PR 296, item 1).
-    fight: String,
-}
-
-/// A played fight's name for its rewards result and fault, read once at the act.
-fn fight_name(event: &timeline::Event) -> String {
-    #[cfg(any(test, feature = "test-support"))]
-    FIGHT_NAME_READS.with(|reads| reads.set(reads.get() + 1));
-    event.title.clone()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// How many times a rewards act read a fight's name from the Timeline.
-    static FIGHT_NAME_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// What the selected note says now, read once for each revision of its draft.
-struct RewardsSeen {
-    revision: u64,
-    /// The Timeline IDs that a list line starts with: those fights say `In notes`.
-    listed: crate::sessions::ListedLoot,
-    /// The XP lines' sum and how many fights it sums.
-    tonight: (u64, usize),
-}
-
-/// The rewards record (F7) in the plan. Each result is kept by its session note's ID and its
-/// fight, and shows in the plan's message footer, naming the fight, while its block stands as
-/// the act left it (round 27 FN1, FK3, SK2): the fight's row keeps only `✓ In notes`. Another
-/// act, another session or another page leaves it.
-#[derive(Default)]
-pub(super) struct Rewards {
-    /// A fight can span game nights. The DM chooses before adding to one of them.
-    destination: Option<(Uuid, Uuid)>,
-    choices: Option<RewardDestinations>,
-    xp: BTreeMap<RewardsOwner, bool>,
-    default_xp: design::results::FooterIndex<(Uuid, u64, Option<u64>), bool>,
-    /// The exact undo record lives in the draft. Only a saved record can leave the editor.
-    parked: BTreeMap<Uuid, crate::sessions::Draft>,
-    done: BTreeMap<RewardsOwner, RewardsDone>,
-    /// Each result of `done` in the plan's store: its footer order (issued at the act, so the
-    /// footer lists results newest first) and its Undo's ticket.
-    marks: design::Results<RewardsOwner, RewardsMark>,
-    rows: design::results::FooterIndex<Uuid>,
-    /// What an act could not do: the note, the fight, the whole words (with the fight's name,
-    /// read at the act), the draft's revision it met, and its tone (R41: a run folder's cause
-    /// keeps its own). A change of the note ends it.
-    fault: Option<(RewardsOwner, String, Option<u64>, Severity)>,
-    seen: Option<RewardsSeen>,
-}
-
-/// Whose rewards result it is: the note the act wrote in, and the played fight's event. A note's
-/// ID is its own in every campaign.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct RewardsOwner {
-    note: Uuid,
-    event: String,
-}
-
-design::results::result_scope!(RewardsOwner, ());
-
-/// A rewards result in the plan's store: its owner only. Its words and its Undo come from
-/// `Rewards::done`, which ends it.
-struct RewardsMark(RewardsOwner);
-
-impl design::results::Kept for RewardsMark {
-    type Owner = RewardsOwner;
-    // Its block no longer stands as the act left it, or its Undo was done (`Rewards::see`).
-    // The note's own words end it, when the draft reads them.
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> RewardsOwner {
-        self.0.clone()
-    }
-}
-
-impl Rewards {
-    pub(super) fn park(&mut self, id: Uuid, draft: crate::sessions::Draft) {
-        if !draft.is_waiting()
-            && draft
-                .record_now()
-                .is_some_and(|record| !record.live.is_empty())
-        {
-            self.parked.insert(id, draft);
-        } else {
-            self.parked.remove(&id);
-        }
-    }
-
-    pub(super) fn open(
-        &mut self,
-        note: &crate::sessions::Note,
-    ) -> Result<crate::sessions::Draft, String> {
-        if self
-            .fault
-            .as_ref()
-            .is_some_and(|(owner, _, _, _)| owner.note == note.id)
-        {
-            self.fault = None;
-        }
-        if let Some(mut draft) = self.parked.remove(&note.id)
-            && draft.follow_rewards(note)
-        {
-            return Ok(draft);
-        }
-        crate::sessions::Draft::open(&note.path, note.id)
-    }
-
-    /// Read the selected note again when its draft changed; a result whose block no longer
-    /// stands as the act left it ends.
-    pub(super) fn see(
-        &mut self,
-        draft: Option<&crate::sessions::Draft>,
-        session: Option<Uuid>,
-        book: &Book,
-    ) {
-        let (Some(draft), Some(note)) = (draft, session) else {
-            self.seen = None;
-            return;
-        };
-        if self
-            .seen
-            .as_ref()
-            .is_some_and(|seen| seen.revision == draft.revision())
-        {
-            return;
-        }
-        let mut ended = Vec::new();
-        self.done.retain(|owner, done| {
-            let holds =
-                owner.note != note || crate::sessions::rewards_stand(&draft.body, &done.written);
-            if !holds {
-                ended.push(owner.clone());
-            }
-            holds
-        });
-        for owner in &ended {
-            self.marks.owner_changed(owner);
-        }
-        self.seen = Some(RewardsSeen {
-            revision: draft.revision(),
-            listed: crate::sessions::listed_loot(&draft.body),
-            tonight: crate::sessions::xp_in_note(&draft.body, &|id| is_played(book, id)),
-        });
-    }
-
-    /// The note's rewards results and its fault, in the plan's message footer, each naming its
-    /// fight by the name the act read. Results with their Undo go newest first among the
-    /// footer's results; the fault is a notice until the note changes.
-    fn in_footer<'f>(
-        &self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-        note: Uuid,
-        revision: Option<u64>,
-    ) {
-        if let Some((owner, words, met, severity)) = &self.fault
-            && (owner.note, *met) == (note, revision)
-        {
-            messages.outcome(FaultMessage::new(&PlanFault::Toned(
-                as_sentence(words),
-                *severity,
-            )));
-        }
-        if revision.is_none() {
-            return;
-        }
-        let rows = self.rows.get(self.marks.revision(), note, || {
-            self.marks
-                .positions(&())
-                .filter_map(|(at, shown)| (shown.value().0.note == note).then_some(at))
-                .collect()
-        });
-        for shown in self.marks.visible(frame, &rows) {
-            let owner = &shown.value().0;
-            let event = &owner.event;
-            let Some(done) = self.done.get(owner) else {
-                continue;
+        let mut played = played_in(events, note.session, runs, false);
+        // A group has one row, wherever the note links it.
+        let mut groups = Vec::new();
+        let mut read = |name: &str, scene: bool| {
+            let (found, fight) = (targets.resolve(name), targets.has_fight(name));
+            let to_come = match fight {
+                true => !scene && take_played(&mut played, targets, &found),
+                false => !groups.contains(&found),
             };
-            let fight = &done.fight;
-            let mut words = format!(
-                "Rewards for “{fight}” added under Loot and rewards. {}",
-                done.choice
-            );
-            if done.with_xp
-                && let Some(RewardsSeen {
-                    tonight: (xp, fights @ 1..),
-                    ..
-                }) = &self.seen
+            if !to_come {
+                return None;
+            }
+            let file = |target: &Target| targets.file(*target);
+            let row = match &found {
+                Resolved::One(target @ Target::Fight(at)) => {
+                    (file(target).0.to_owned(), What::Fight(*at, None))
+                }
+                Resolved::One(target @ Target::Group(at)) => {
+                    (file(target).0.to_owned(), What::Group(*at))
+                }
+                Resolved::Many(all) => {
+                    let paths = all.iter().map(|target| file(target).1.to_owned());
+                    (name.to_owned(), What::Many(paths.collect(), !fight))
+                }
+                Resolved::None => return None,
+            };
+            if !fight {
+                groups.push(found);
+            }
+            Some(row)
+        };
+        let mut list = Vec::new();
+        let mut seen = HashMap::new();
+        for entry in plan_entries_in(note.headings) {
+            let item = Item::read(&lines, entry.at);
+            let id = item.id(&mut seen);
+            let mut rows = Vec::new();
+            let mut scene = false;
+            if !entry.is_fight_line(targets)
+                && let PlanLine::Task(task) = entry.line
             {
-                words.push_str(&format!(
-                    " XP this session: {} for {fights} {}.",
-                    crate::encounter_run::grouped_number(*xp),
-                    if *fights == 1 { "fight" } else { "fights" }
-                ));
+                scene = true;
+                let name = plain_links(&task.words);
+                let read = Scene::read(task, source.as_ref(), index, &logged);
+                rows.push((name, What::Scene(read), None));
             }
-            match done.not_rolled {
-                0 => {}
-                1 => words.push_str(" 1 loot roll was not made."),
-                n => words.push_str(&format!(" {n} loot rolls were not made.")),
+            for link in entry.links {
+                let Some((name, mut what)) = read(&link.name, scene) else {
+                    continue;
+                };
+                if let What::Fight(_, day) = &mut what {
+                    let mark = checks::marked(&link.words).1;
+                    *day = mark.and_then(|mark| mark.day_words(events, starts, note.session));
+                }
+                rows.push((name, what, Some(link)));
             }
-            match done.unknown {
-                0 => {}
-                1 => words.push_str(" 1 award is not known."),
-                n => words.push_str(&format!(" {n} awards are not known.")),
-            }
-            let undo = pressed(FooterAct::Rewards(RewardsAct::Undo(event.clone())));
-            messages.kept(shown.outcome(frame, |_| {
-                Said::new(as_sentence(&words))
-                    .undo(UndoStep::of(Verb::Add, "rewards").pressed_as(undo))
-                    .into()
+            let moves = item_span(&lines, item.at).is_some();
+            list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
+                name: row.0,
+                what: row.1,
+                key: format!("{id}-{nth}"),
+                id: moves.then(|| id.clone()),
+                item: Some(item.clone()),
+                link: row.2,
             }));
         }
+        let outside = linked_names_in(note.headings).into_iter();
+        list.extend(outside.filter_map(|linked| {
+            let (name, what) = read(&linked, true)?;
+            Some(Row {
+                name,
+                what,
+                key: format!("note-{linked}"),
+                id: None,
+                item: None,
+                link: None,
+            })
+        }));
+        number_scenes(&mut list);
+
+        let last = timeline::last_play(events);
+        let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
+        Self {
+            list,
+            changes,
+            linked: note.linked.iter().cloned().collect(),
+            continues: last.and_then(|_| events.iter().position(of_last)),
+            xp: None,
+            targets: targets.clone(),
+        }
+    }
+
+    pub fn scenes(&self) -> usize {
+        self.list.iter().filter(|row| row.is_scene()).count()
+    }
+
+    /// Whether the fight or group that `name` links is still to come. `None` when `name` is not
+    /// one file.
+    pub fn plans(&self, name: &str) -> Option<bool> {
+        let found = *self.targets.resolve(name).one()?;
+        let is_it = |row: &Row| match row.what {
+            What::Fight(at, _) => found == Target::Fight(at),
+            What::Group(at) => found == Target::Group(at),
+            _ => false,
+        };
+        Some(self.list.iter().any(is_it))
+    }
+
+    /// The first fight still to come, and the first line of encounter `fight`.
+    pub(super) fn fight_line(&self, fight: Option<usize>) -> Option<&PlanLink> {
+        let planned = |row: &&Row| match row.what {
+            What::Fight(at, _) => fight.is_none_or(|fight| fight == at),
+            _ => false,
+        };
+        self.list.iter().find(planned)?.link.as_ref()
     }
 }
 
-/// A fight's rewards block: its reference, then under it the XP line, when it has one, and
-/// each loot line.
-fn rewards_block(reference: &str, xp: Option<&str>, loot: &[String]) -> String {
-    let mut block = format!("- {reference}\n");
-    for line in xp.into_iter().chain(loot.iter().map(String::as_str)) {
-        block.push_str(&format!("  - {line}\n"));
+impl Row {
+    pub fn is_scene(&self) -> bool {
+        matches!(self.what, What::Scene(_))
     }
-    block
 }
 
-fn is_played(book: &Book, id: &str) -> bool {
-    book.position(id)
-        .is_some_and(|at| book.events()[at].run.is_some())
+/// Scenes of the same words show their number.
+fn number_scenes(list: &mut [Row]) {
+    let mut names = HashMap::<String, (usize, usize)>::new();
+    for row in list.iter().filter(|row| row.is_scene()) {
+        names.entry(row.name.clone()).or_default().1 += 1;
+    }
+    for row in list {
+        let What::Scene(scene) = &mut row.what else {
+            continue;
+        };
+        if let Some((nth, total @ 2..)) = names.get_mut(&row.name) {
+            *nth += 1;
+            let place = format!("{nth} of {total}");
+            row.name = format!("{} · {place}", row.name);
+            let detail = scene.detail.iter();
+            scene.detail = Some(detail.fold(place, |all, detail| format!("{all} · {detail}")));
+        }
+    }
 }
 
-/// Everything the DM reviewed before adding this award.
+/// The second line of a planned fight, with the ranges of its strong words: a paused run's
+/// state, or its day, its creatures and its difficulty.
+pub fn fight_words(
+    fight: &PlanFight,
+    day: Option<&str>,
+    running: bool,
+) -> (String, Vec<Range<usize>>) {
+    if let Some(saved) = fight.saved.as_ref().filter(|_| !running) {
+        return (saved.state_words(true), Vec::new());
+    }
+    let facts = [day.unwrap_or_default().to_owned(), fight.summary.text()];
+    let facts = facts.into_iter().filter(|fact| !fact.is_empty());
+    let mut words: String = facts.map(|fact| format!("{fact} · ")).collect();
+    let rating = fight.difficulty.parts();
+    if rating.is_none() {
+        words.truncate(words.trim_end_matches(" · ").len());
+    }
+    let mut strong = Vec::new();
+    for (part, is_word) in rating.iter().flatten() {
+        if *is_word {
+            strong.push(words.len()..words.len() + part.len());
+        }
+        words.push_str(part);
+    }
+    (words, strong)
+}
+
+/// Why the plan of the session in play cannot be read, and the DM's next step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayedFault {
+    pub words: String,
+    pub next: &'static str,
+}
+
+/// A session note that is not open, as the last disk check read it.
+struct Watched {
+    path: PathBuf,
+    also: Vec<PathBuf>,
+    check: u64,
+    read: u64,
+    body: Result<String, PlayedFault>,
+    snapshot: Option<Snapshot>,
+}
+
+impl Watched {
+    fn look(
+        id: Uuid,
+        path: &Path,
+        also: &[PathBuf],
+        root: Option<&Path>,
+    ) -> Result<String, PlayedFault> {
+        let name = |path: &Path| {
+            let short = root.and_then(|root| path.strip_prefix(root).ok());
+            short.unwrap_or(path).display().to_string()
+        };
+        let fault = |words, next| Err(PlayedFault { words, next });
+        const CHECK: &str = "Check the file, then open it in Session.";
+        if !also.is_empty() {
+            let files = std::iter::once(path).chain(also.iter().map(PathBuf::as_path));
+            let files = files.map(name).collect::<Vec<_>>().join(" and ");
+            return fault(
+                format!("Two files claim this session’s note: {files}."),
+                "Merge the notes and keep one copy in the campaign.",
+            );
+        }
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => splat_content_ui::note_editor::normalise_line_endings(&text).into_owned(),
+            Err(error) => {
+                let why = splat_content::file_fault::cause(&error);
+                let words = format!(
+                    "Splat cannot read this session’s note, {}: {why}",
+                    name(path)
+                );
+                return fault(words, CHECK);
+            }
+        };
+        let note = splat_content_ui::session_notes::parse_note(path, &text);
+        if note.is_none_or(|note| note.id != id) {
+            let words = format!(
+                "Splat cannot read the properties of this session’s note, {}.",
+                name(path)
+            );
+            return fault(words, CHECK);
+        }
+        Ok(crate::sessions::body_of(&text).to_owned())
+    }
+}
+
+#[derive(PartialEq)]
+struct RowsKey {
+    words: u64,
+    book: Revision,
+    files: [Option<Revision>; 2],
+    index: Option<u64>,
+}
+
+/// How a played fight ended, or why its run cannot be read.
+pub type FightEnd = Rc<Result<FightSummary, String>>;
+
+/// The plan's reads: the notes that are not open, and the rows of each note.
+#[derive(Default)]
+pub(super) struct Reads {
+    notes: HashMap<Uuid, Watched>,
+    rows: HashMap<Uuid, (RowsKey, Rc<Rows>)>,
+    pub(super) fight: Option<(Uuid, Revision, FightEnd)>,
+}
+
+impl Reads {
+    /// A session was chosen or files were written: read each note that is not open again.
+    pub(super) fn forget(&mut self) {
+        self.notes.clear();
+        self.rows.clear();
+    }
+}
+
+/// The words of the Scene field, by session. A field that closes keeps its words.
+#[derive(Default)]
+pub(super) struct SceneDrafts {
+    open: Option<Uuid>,
+    words: BTreeMap<Uuid, String>,
+}
+
+pub(super) type SceneBackup<'a> = (Option<(Uuid, &'a str)>, &'a BTreeMap<Uuid, String>);
+
+impl SceneDrafts {
+    pub(super) fn line(&self) -> Option<(Uuid, &str)> {
+        let (id, words) = self.words.get_key_value(&self.open?)?;
+        Some((*id, words))
+    }
+
+    pub(super) fn set_words(&mut self, words: String) {
+        if let Some(id) = self.open {
+            match words.is_empty() {
+                true => self.words.remove(&id),
+                false => self.words.insert(id, words),
+            };
+        }
+    }
+
+    pub(super) fn park(&mut self) {
+        self.open = None;
+    }
+
+    pub(super) fn select(&mut self, session: Option<Uuid>) {
+        self.open = session.filter(|id| self.words.contains_key(id));
+    }
+
+    pub(super) fn open(&mut self, id: Uuid) {
+        self.open = Some(id);
+    }
+
+    /// `id` is a new note. It takes the words of `missing`, the note it replaces.
+    pub(super) fn recreated(&mut self, missing: Option<Uuid>, id: Uuid) {
+        if let Some(words) = missing.and_then(|missing| self.words.remove(&missing)) {
+            self.words.insert(id, words);
+        }
+        self.select(Some(id));
+    }
+
+    pub(super) fn has_parked(&self, id: Uuid) -> bool {
+        self.open != Some(id) && self.words.contains_key(&id)
+    }
+
+    pub(super) fn restore(&mut self, words: BTreeMap<Uuid, String>, session: Option<Uuid>) {
+        self.words = words;
+        self.select(session);
+    }
+
+    pub(super) fn backup(&self) -> Option<SceneBackup<'_>> {
+        (!self.words.is_empty()).then(|| (self.line(), &self.words))
+    }
+
+    pub(super) fn delete(&mut self, id: Uuid, all_removed: bool) -> Option<(Uuid, String)> {
+        self.park();
+        // A copy that stayed still owns the words.
+        let words = all_removed.then(|| self.words.remove(&id)).flatten()?;
+        Some((id, words))
+    }
+
+    /// The words of a session that came back, unless it has newer ones.
+    pub(super) fn undo(&mut self, (id, words): (Uuid, String)) {
+        self.words.entry(id).or_insert(words);
+    }
+}
+
+/// The row that the next draw brings into view.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RewardOffer {
-    owner: RewardsOwner,
-    pub run: Uuid,
-    pub include_xp: bool,
-    pub file: Option<crate::encounter_run::RunTarget>,
-    review: Option<Arc<crate::sessions::RecordedRewards>>,
+pub enum Reveal {
+    /// An event's id, or `Row::key`.
+    Row(String),
+    Added,
 }
 
-impl RewardOffer {
-    pub fn note(&self) -> Uuid {
-        self.owner.note
-    }
-
-    pub fn review(&self) -> Option<String> {
-        let record = self.review.as_ref()?;
-        let item = record.loot.first()?;
-        Some(format!(
-            "Check “{item}” in the note. Add rewards only if this list is not an award."
-        ))
-    }
-}
-
-/// The ended fight uses the same result as the plan. The press carries its displayed owner
-/// and, for Undo, the ticket of the exact write.
-pub struct RunRewards {
-    pub session: String,
-    pub recorded: Option<Arc<crate::sessions::RecordedRewards>>,
-    pub offer: Box<RewardOffer>,
-    pub status: RewardStatus,
-    pub notice: Option<String>,
-    undo: Option<Box<design::outcome::plain::PlainLine<()>>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RewardStatus {
-    Available,
-    InDraft,
-    InNotes,
-}
-
-impl RunRewards {
-    pub fn note(&self) -> Uuid {
-        self.offer.note()
-    }
-
-    pub fn can_undo(&self) -> bool {
-        self.undo.is_some()
-    }
-
-    pub fn undo_order(&self) -> Option<design::ResultOrder> {
-        self.undo.as_ref()?.ticket_order()
-    }
-}
-
-/// A duplicated run reference cannot decide which event gets the block.
-fn reward_event(book: &mut Book, run: Uuid) -> Result<Option<usize>, String> {
-    if let Some(why) = book.unreadable() {
-        return Err(why.to_owned());
-    }
-    let mut entries = book.run_events().of_run(run);
-    let first = entries.next().map(|(at, _)| at);
-    if entries.next().is_some() {
-        return Err(
-            "Several Timeline events name this fight. Keep one before adding rewards.".into(),
-        );
-    }
-    Ok(first)
-}
-
-type SessionLabels = Arc<[(Uuid, String)]>;
-
-struct RewardDestinations {
-    run: Uuid,
-    inputs: (
-        design::memo::Revision,
-        design::memo::Revision,
-        u64,
-        Option<u64>,
-    ),
-    labels: SessionLabels,
-    target: Option<Uuid>,
-}
-
-pub enum RewardRow {
-    Choose(SessionLabels),
-    Ready(RunRewards, Option<SessionLabels>),
+/// The view of the open plan. A change of session starts a new one.
+#[derive(Default)]
+pub struct Scenes {
+    pub show_changes: bool,
+    pub show_log: bool,
+    pub link_error: Option<String>,
+    /// The DM's choice for the scenes; `None` folds them when the rows do not fit.
+    pub folded: Option<bool>,
+    /// The Scene field takes the keyboard on its next draw.
+    pub focus_now: bool,
+    /// The key of the open row: an event's id, or `Row::key`.
+    pub open: Option<String>,
+    pub reveal: Option<Reveal>,
 }
 
 impl Sessions {
-    pub fn gv_set_reward_xp(&mut self, run: Uuid, note: Uuid, include: bool, book: &mut Book) {
-        if let Ok(Some(at)) = reward_event(book, run) {
-            let owner = RewardsOwner {
-                note,
-                event: book.events()[at].id.clone(),
-            };
-            self.rewards.xp.insert(owner, include);
+    /// The number of the words of `note` as they are now, in its open draft or its file. Other
+    /// words have another number. A file is read once at each disk check.
+    pub(super) fn words_revision(&mut self, id: Uuid) -> u64 {
+        if let Some(draft) = self.session_draft(id) {
+            return draft.revision();
         }
-    }
-
-    fn offer(
-        &self,
-        owner: RewardsOwner,
-        run: Uuid,
-        book: &Book,
-        review: Option<Arc<crate::sessions::RecordedRewards>>,
-    ) -> RewardOffer {
-        let include_xp = self.rewards.xp.get(&owner).copied().unwrap_or_else(|| {
-            let note = owner.note;
-            let draft = self.draft.as_ref().filter(|_| self.selected == Some(note));
-            let key = (
-                note,
-                self.folder_read.words_revision(),
-                draft.map(|d| d.revision()),
-            );
-            *self.rewards.default_xp.get(book.shape_revision(), key, || {
-                let text = draft
-                    .map(|d| d.body.as_str())
-                    .or_else(|| self.folder_read.body_of(note));
-                crate::sessions::rewards_with_xp([text], &|id| is_played(book, id))
-                    .or_else(|| self.folder_read.prior_xp(note, book))
-                    .unwrap_or(true)
-            })
-        });
-        RewardOffer {
-            owner,
-            run,
-            include_xp,
-            file: None,
-            review,
-        }
-    }
-
-    pub(super) fn plan_offer(
-        &self,
-        note: Uuid,
-        event: &str,
-        run: Uuid,
-        book: &Book,
-    ) -> Option<RewardOffer> {
-        let record = self
-            .rewards
-            .seen
-            .as_ref()
-            .and_then(|seen| seen.listed.get(event))
-            .cloned();
-        if record.as_ref().is_some_and(|record| !record.review) {
-            return None;
-        }
-        Some(self.offer(
-            RewardsOwner {
-                note,
-                event: event.into(),
-            },
-            run,
-            book,
-            record,
-        ))
-    }
-
-    pub fn gv_choose_reward_session(&mut self, run: Uuid, note: Uuid) {
-        self.rewards.destination = Some((run, note));
-        self.rewards.choices = None;
-    }
-
-    /// A continuation can have more than one destination. A single existing block
-    /// identifies its note, even after a restart. Never choose by the active session.
-    fn reward_destinations(
-        &mut self,
-        run: Uuid,
-        event: &timeline::Event,
-        shape: design::memo::Revision,
-    ) -> (Option<Uuid>, SessionLabels) {
-        let inputs = (
-            shape,
-            self.notes.revision(),
-            self.folder_read.words_revision(),
-            self.draft.as_ref().map(|d| d.revision()),
-        );
-        if let Some(old) = &self.rewards.choices
-            && old.run == run
-            && old.inputs == inputs
+        let (check, root) = (self.disk_checks, self.campaign_root());
+        let Some(note) = self.gv_note_of(id) else {
+            return 0;
+        };
+        let (path, also) = (note.path.clone(), note.also.clone());
+        let kept = self.reads.notes.get_mut(&id);
+        let kept = kept.filter(|kept| kept.path == path && kept.also == also);
+        if let Some(kept) = &kept
+            && kept.check == check
         {
-            return (old.target, old.labels.clone());
+            return kept.read;
         }
-        let mut labels = Vec::new();
-        let mut listed = Vec::new();
-        let mut target = None;
-        for id in event.sessions().flatten() {
-            let Some(note) = self.gv_note_of(id).filter(|note| note.also.is_empty()) else {
-                continue;
-            };
-            labels.push((id, note.label()));
-            if self.rewards.destination == Some((run, id)) {
-                target = Some(id);
-            }
-            let in_note = match self.draft.as_ref().filter(|_| self.selected == Some(id)) {
-                Some(draft) => crate::sessions::listed_loot(&draft.body)
-                    .get(&event.id)
-                    .is_some_and(|record| !record.review),
-                None => self.folder_read.lists_event(id, &event.id) == Some(true),
-            };
-            if in_note {
-                listed.push(id);
-            }
+        let body = Watched::look(id, &path, &also, root.as_deref());
+        if let Some(kept) = kept.filter(|kept| kept.body == body) {
+            kept.check = check;
+            return kept.read;
         }
-        if let [only] = listed.as_slice() {
-            target.get_or_insert(*only);
-        }
-        let labels: SessionLabels = labels.into();
-        self.rewards.choices = Some(RewardDestinations {
-            run,
-            inputs,
-            labels: labels.clone(),
-            target,
-        });
-        (target, labels)
-    }
-
-    pub fn gv_run_rewards(
-        &mut self,
-        book: &mut Book,
-        run: Uuid,
-    ) -> Result<Option<RewardRow>, String> {
-        let Some(at) = reward_event(book, run)? else {
-            return Err(
-                "This fight has no Timeline event. Copy rewards into a session note.".into(),
-            );
+        let read = splat_content_ui::note_draft::next_revision();
+        let watched = Watched {
+            path,
+            also,
+            check,
+            read,
+            body,
+            snapshot: None,
         };
-        let event = &book.events()[at];
-        let mut sessions = event.sessions().flatten();
-        let Some(first) = sessions.next() else {
-            return Ok(None);
-        };
-        let (note, choices) = if sessions.next().is_some() {
-            let (target, labels) = self.reward_destinations(run, event, book.shape_revision());
-            if labels.is_empty() {
-                return Err("Check the session files before adding rewards.".into());
-            }
-            let Some(note) = target else {
-                return Ok(Some(RewardRow::Choose(labels)));
-            };
-            (note, Some(labels))
-        } else {
-            (first, None)
-        };
-        let owner = RewardsOwner {
-            note,
-            event: event.id.clone(),
-        };
-        let id = owner.note;
-        let note = self
-            .gv_note_of(id)
-            .ok_or("This fight’s session note is missing.")?;
-        let session = note.label();
-        if !note.also.is_empty() {
-            return Err(format!(
-                "Several files claim {session}. Keep one before adding rewards."
-            ));
+        self.reads.notes.insert(id, watched);
+        read
+    }
+
+    /// The words that `words_revision` numbered. No fault: the note is gone.
+    pub(super) fn words_of(&self, note: Uuid) -> Result<&str, Option<&PlayedFault>> {
+        if let Some(draft) = self.draft.as_ref().filter(|_| self.selected == Some(note)) {
+            return Ok(draft.body.as_str());
         }
-        let editor = self.draft.as_ref().filter(|_| self.selected == Some(id));
-        let recorded = if let Some(draft) = editor {
-            self.rewards.see(Some(draft), Some(id), book);
-            self.rewards
-                .seen
-                .as_ref()
-                .and_then(|seen| seen.listed.get(&owner.event).cloned())
-        } else {
-            self.folder_read
-                .event_loot(id)
-                .ok_or_else(|| format!("Splat cannot read {session}."))?
-                .get(&owner.event)
-                .cloned()
-        };
-        let review = recorded.as_ref().filter(|r| r.review).cloned();
-        let recorded = recorded.filter(|r| !r.review);
-        let listed = recorded.is_some();
-        let notice = self
-            .rewards
-            .fault
-            .as_ref()
-            .filter(|(key, _, met, _)| {
-                key == &owner && *met == editor.map(|draft| draft.revision())
-            })
-            .map(|(_, words, _, _)| words.clone())
-            .or_else(|| {
-                editor
-                    .filter(|d| d.is_waiting())
-                    .and_then(|draft| draft.save_notice())
-                    .filter(|why| !why.is_empty())
-            });
-        let undo = self
-            .rewards
-            .done
-            .get(&owner)
-            .filter(|_| listed)
-            .and_then(|done| self.rewards.marks.get_by(&done.ticket))
-            .map(|shown| {
-                shown
-                    .outcome(&PaneFrame::new(), |_| {
-                        Said::new(as_sentence("Rewards added."))
-                            .undo(UndoStep::of(Verb::Add, "rewards").pressed_as(()))
-                            .into()
-                    })
-                    .into_plain()
-            })
-            .map(Box::new);
-        Ok(Some(RewardRow::Ready(
-            RunRewards {
-                recorded,
-                offer: Box::new(self.offer(owner, run, book, review)),
-                status: if !listed {
-                    RewardStatus::Available
-                } else if editor.is_some_and(|d| d.is_waiting()) {
-                    RewardStatus::InDraft
-                } else {
-                    RewardStatus::InNotes
-                },
-                session,
-                notice,
-                undo,
-            },
-            choices,
-        )))
+        let read = self.reads.notes.get(&note).ok_or(None)?;
+        read.body.as_deref().map_err(Some)
     }
 
-    pub fn gv_press_run_rewards(
-        &mut self,
-        shown: &RunRewards,
-        book: &mut Book,
-        directory: Option<&Path>,
-        expected: Option<&splat_session_records::rewards::Rewards>,
-        saved: &crate::saved_runs::SavedRuns,
-    ) {
-        let owner = &shown.offer.owner;
-        if shown.status != RewardStatus::Available {
-            if let Some(press) = shown.undo.as_ref().and_then(|line| line.press_undo())
-                && let Some(ticket) = press.ticket
-            {
-                self.undo_rewards(ticket, owner);
-            }
-        } else {
-            self.add_fight_rewards(&shown.offer, book, directory, saved, expected);
-        }
+    /// The words of a note that is not open, for a reader that keeps its place.
+    pub(super) fn read_snapshot(&mut self, note: Uuid) -> Option<Snapshot> {
+        self.words_revision(note);
+        let kept = self.reads.notes.get_mut(&note)?;
+        let body = kept.body.as_ref().ok()?;
+        let read = || splat_content_ui::note_draft::NoteBody::new(body).snapshot();
+        Some(kept.snapshot.get_or_insert_with(read).clone())
     }
 
-    fn undo_rewards(&mut self, ticket: design::results::Ticket, owner: &RewardsOwner) {
-        let mut marks = std::mem::take(&mut self.rewards.marks);
-        marks
-            .undo(&ticket, &())
-            .apply(|mark| {
-                if mark.0 != *owner {
-                    return Err(());
-                }
-                self.write_rewards(owner, None);
-                if self.rewards.done.contains_key(owner) {
-                    Err(())
-                } else {
-                    Ok(())
-                }
-            })
-            .ok();
-        self.rewards.marks = marks;
+    pub(super) fn session_draft(&mut self, note: Uuid) -> Option<&mut Draft> {
+        self.draft.as_mut().filter(|_| self.selected == Some(note))
     }
 
-    fn reward_fault(&mut self, owner: &RewardsOwner, why: String, severity: Severity) {
-        let revision = self.session_draft(owner.note).map(|draft| draft.revision());
-        self.rewards.fault = Some((owner.clone(), why, revision, severity));
-    }
-
-    fn add_fight_rewards(
-        &mut self,
-        offer: &RewardOffer,
-        book: &mut Book,
-        directory: Option<&Path>,
-        saved: &crate::saved_runs::SavedRuns,
-        expected: Option<&splat_session_records::rewards::Rewards>,
-    ) {
-        let owner = &offer.owner;
-        let run = offer.run;
-        // A pending edit elsewhere can pin an old Timeline in memory after a sync.
-        // A matching event in that old copy is not proof of the current destination.
-        let current = book.read_if_changed();
-        if current && book.event_unsaved(&owner.event) {
-            book.save();
-        }
-        let at = reward_event(book, run).ok().flatten().filter(|at| {
-            let event = &book.events()[*at];
-            current
-                && event.id == owner.event
-                && event.is_in(Some(owner.note))
-                && book.event_not_saved(&owner.event).is_none()
-        });
-        let Some(at) = at else {
-            self.reward_fault(
-                owner,
-                "Check the fight’s session in Timeline before adding rewards.".into(),
-                Severity::NeedsFixing,
-            );
-            return;
-        };
-        let fight = fight_name(&book.events()[at]);
-        let fail = |why: &str| format!("Rewards for “{fight}” not added. {why}");
-        let blocked = || (REWARDS_BLOCKED.to_owned(), Severity::NeedsFixing);
-        let read = || {
-            let directory = directory.ok_or_else(blocked)?;
-            let campaign = self.campaign_id().ok_or_else(blocked)?;
-            let path = saved
-                .recheck(directory, campaign, run)
-                .map_err(|fault| match fault {
-                    crate::encounter_run::FindRunFault::Folder(folder) => {
-                        (folder.message(), folder.severity())
-                    }
-                    crate::encounter_run::FindRunFault::File(why) => {
-                        (format!("{REWARDS_BLOCKED} {why}"), Severity::NeedsFixing)
-                    }
-                })?;
-            splat_session_records::rewards::checked_rewards(
-                &path,
-                campaign,
-                run,
-                offer.file.as_ref(),
-            )
-            .map_err(|why| (format!("{REWARDS_BLOCKED} {why}"), Severity::NeedsFixing))
-        };
-        let found = match read() {
-            Ok(found) if expected.is_none_or(|shown| *shown == found) => found,
-            Ok(_) => {
-                self.reward_fault(
-                    owner,
-                    fail("The saved rewards differ from this run."),
-                    Severity::NeedsFixing,
-                );
-                return;
-            }
-            Err((why, severity)) => {
-                self.reward_fault(owner, fail(&why), severity);
-                return;
-            }
-        };
-        let reference =
-            timeline::reference(&book.events()[at], timeline::day_numbers(book.events())[at]);
-        self.write_rewards(
-            owner,
-            Some(RewardAdd {
-                offer,
-                from_plan: expected.is_none(),
-                found,
-                reference,
-                fight,
-            }),
-        );
-    }
-
-    /// Only the note that owns this event participates. A second note can have unsaved edits
-    /// or a conflict and stays open, with its caret, history and save timer intact.
-    fn write_rewards(&mut self, owner: &RewardsOwner, add: Option<RewardAdd<'_>>) {
-        let note = owner.note;
-        let Some(folder) = self.folder.clone() else {
-            return;
-        };
-        if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
-            self.take_folder_read();
-        }
-        let Some(file) = self.folder_read.unique(note).cloned() else {
-            self.reward_fault(
-                owner,
-                "Check the session folder. The note is missing or has more than one copy.".into(),
-                Severity::NeedsFixing,
-            );
-            self.refresh();
-            return;
-        };
-        if let Some(draft) = self.draft.as_mut().filter(|_| self.selected == Some(note)) {
-            if draft.path != file.path && !draft.follow_rewards(&file) {
-                self.reward_fault(
-                    owner,
-                    "The session note moved. Open it again before changing rewards.".into(),
-                    Severity::NeedsFixing,
-                );
-                return;
-            }
-            if let Some(byte) = self.rewards.apply(owner, draft, add, true) {
-                self.caret_to_show = draft.body.place_now(byte..byte).map(|place| (note, place));
-            }
-            return;
-        }
-
-        let mut draft = match self.rewards.open(&file) {
-            Ok(draft) => draft.in_campaign(self.campaign_root().as_deref()),
-            Err(why) => {
-                self.reward_fault(owner, why, Severity::NeedsFixing);
-                return;
-            }
-        };
-        // A failed offscreen act is never queued for later. Only the editor can own
-        // a pending write. Its predecessor's Undo still holds if no byte changed.
-        let before = draft.record_now().map(|_| draft.clone());
-        self.rewards.apply(owner, &mut draft, add, false);
-        if !draft.is_waiting() {
-            self.rewards.park(note, draft);
-        } else if let Some(before) = before {
-            self.rewards.park(note, before);
-        }
-        self.read_note_again(note, &file.path);
-        self.played_plan = None;
-        self.last_time = None;
-    }
-}
-
-struct RewardAdd<'a> {
-    offer: &'a RewardOffer,
-    from_plan: bool,
-    found: splat_session_records::rewards::Rewards,
-    reference: String,
-    fight: String,
-}
-
-impl Rewards {
-    fn apply(
-        &mut self,
-        owner: &RewardsOwner,
-        draft: &mut crate::sessions::Draft,
-        add: Option<RewardAdd<'_>>,
-        selected: bool,
-    ) -> Option<usize> {
-        let note = owner.note;
-        let event = &owner.event;
-        self.fault = None;
-        let mut report = |draft: &crate::sessions::Draft, words| {
-            self.fault = Some((
-                owner.clone(),
-                words,
-                selected.then(|| draft.revision()),
-                Severity::NeedsFixing,
-            ));
-        };
-        let Some(RewardAdd {
-            offer,
-            from_plan,
-            found,
-            reference,
-            fight,
-        }) = add
-        else {
-            let fight = &self.done.get(owner)?.fight;
-            let result = draft.undo_rewards(note, event);
-            // A failed write in a closed note leaves the block and its Undo intact.
-            if !selected && draft.is_waiting() {
-                report(
-                    draft,
-                    format!("Rewards for “{fight}” not taken back. {NOT_SAVED}"),
-                );
-                return None;
-            }
-            match result {
-                Ok(Some(why)) if !selected => report(draft, why),
-                Err(fault) => report(
-                    draft,
-                    format!(
-                        "Rewards for “{fight}” not taken back. {}",
-                        undo_refusal(&fault)
-                    ),
-                ),
-                Ok(_) => {}
-            }
-            self.done.remove(owner);
-            return None;
-        };
-        let fault = |words: &str| format!("Rewards for “{fight}” not added. {words}");
-        let (xp, xp_sum, unknown) = found.xp_line();
-        let mut made = None;
-        let mut listed = false;
-        let result = draft.add_rewards(note, |text| {
-            // Put there on disk a moment ago: the row then says `In notes`.
-            if let Some(record) = crate::sessions::listed_loot(text).get(event)
-                && (!record.review || offer.review.as_ref() != Some(record))
-            {
-                listed = true;
-                return None;
-            }
-            let xp_shown = offer.include_xp.then_some(xp.as_str());
-            let written = crate::sessions::RewardsBlock {
-                id: event.clone(),
-                block: rewards_block(&reference, xp_shown, &found.loot),
-            };
-            made = Some(written.clone());
-            Some(written)
-        });
-        if listed {
-            return None;
-        }
-        let (at, failed) = match result {
-            Ok(wrote) => wrote,
-            Err(refused) => {
-                let why = match refused {
-                    RewardsFault::Act(fault) => fault.words(),
-                    RewardsFault::NotRead(why) => why,
-                };
-                report(draft, fault(why));
-                return None;
-            }
-        };
-        // The editor reports its own current save status, including after a retry.
-        if !selected && let Some(why) = failed {
-            if draft.is_waiting() {
-                report(draft, fault(NOT_SAVED));
-                return None;
-            }
-            report(draft, why);
-        }
-        let written = made?;
-        let byte = at + written.block.len() - 1;
-        let has_xp = offer.include_xp;
-        let ticket = self.marks.record_ticketed(RewardsMark(owner.clone()));
-        self.done.insert(
-            owner.clone(),
-            RewardsDone {
-                ticket,
-                written,
-                choice: if has_xp {
-                    format!("{}.", crate::difficulty::xp_words(xp_sum))
-                } else {
-                    "XP left out.".into()
-                },
-                with_xp: has_xp,
-                not_rolled: found.not_rolled,
-                unknown: unknown * u64::from(has_xp),
-                fight,
-            },
-        );
-        from_plan.then_some(byte)
-    }
-}
-
-impl Sessions {
-    /// The open journey's start on the clock, worked out again only when the Timeline changed
-    /// or another journey opened.
-    /// Also the open event's place in the list, for `checks::settle_length`.
-    pub(super) fn journey_start(
-        &mut self,
-        book: &Book,
-        open: Option<&str>,
-    ) -> (Option<usize>, Option<u64>) {
-        let Some(open) = open else {
-            return (None, None);
-        };
-        if let Some((changes, id, at, start)) = &self.travel.start
-            && *changes == book.changes()
-            && id == open
-        {
-            return (*at, *start);
-        }
-        let at = book.events().iter().position(|event| event.id == open);
-        let start = at
-            .filter(|at| checks::shown(&book.events()[*at]))
-            .and_then(|at| timeline::clock(book.events())[at]);
-        self.travel.start = Some((book.changes(), open.to_owned(), at, start));
-        (at, start)
-    }
-
-    /// The mark of the next occurrence of this encounter, read from the session note as the file
-    /// holds it at this moment. `None` for a line with no mark, and for a note that cannot be
-    /// read: then nothing is said about travel.
-    pub fn road_mark(
-        &self,
-        session: Option<Uuid>,
-        fight: &RoadFight,
-        events: &[timeline::Event],
-    ) -> Option<checks::RoadMark> {
-        let note = self.notes.iter().find(|note| Some(note.id) == session)?;
-        let text = std::fs::read_to_string(&note.path).ok()?;
-        let target = Target::Fight(fight.targets.run_fight(fight.source?)?);
-        let (link, _, _) = plan_links(&text, events, session, &fight.targets, &fight.runs)
-            .into_iter()
-            .find(|(_, found, waiting)| *waiting && *found == target)?;
-        checks::marked(&link.words).mark
-    }
-
-    /// F9, W5-D1, at `Begin combat`: where a fight that enters the Timeline now is played. One
-    /// read of the files as they are on disk decides: `Timeline.md` gives the played fights,
-    /// so the plan line this fight takes, and the journey and its check; the Timeline as Splat
-    /// holds it must agree. `None` for a fight with no mark (an ordinary fight, no notice).
-    pub fn road_at_begin(
-        &self,
-        book: &Book,
-        session: Option<Uuid>,
-        fight: &RoadFight,
-    ) -> Option<Result<(checks::RoadMark, timeline::Within), checks::OffRoad>> {
-        let disk = book.on_disk();
-        // With `Timeline.md` not read, the plan line is the one the Timeline in memory gives.
-        let mark = self.road_mark(session, fight, disk.as_deref().unwrap_or(book.events()))?;
-        let placed = disk.ok_or(checks::OffRoad::NotRead).and_then(|disk| {
-            mark.place(&disk, session)?;
-            mark.place(book.events(), session)
-        });
-        Some(placed.map(|within| (mark, within)))
-    }
-
-    /// The fight just placed at `mark` is saved at once. After that save's merge with the file,
-    /// the plan line it takes and its check are read again; when either is not the one the mark
-    /// named, the fight goes after the session's last event, and the reason comes back.
-    pub fn confirm_road(
-        &self,
-        book: &mut Book,
-        session: Option<Uuid>,
-        run: Uuid,
-        fight: &RoadFight,
-        mark: &checks::RoadMark,
-    ) -> Option<checks::OffRoad> {
-        book.save();
-        let others: Vec<_> = book
-            .events()
-            .iter()
-            .filter(|event| event.run != Some(run))
-            .cloned()
-            .collect();
-        let why = match self.road_mark(session, fight, &others) {
-            Some(read) if read == *mark => mark.place(book.events(), session).err(),
-            _ => Some(checks::OffRoad::Changed),
-        };
-        if why.is_some() {
-            book.leave_journey(run);
-        }
-        why
-    }
-
-    /// Take back the plan line of `Plan “…”` (`ticket`: the entry its line showed), while its
-    /// owner holds and the note is as that act left it: through the session's own draft when one
-    /// is open for it, else by the note's own checked path on its file (R26: it never selects
-    /// that session or touches another draft). A refused Undo keeps the entry with its refusal.
-    /// Both readers' lines then open with it.
-    pub fn undo_plan_line(&mut self, ticket: design::results::Ticket) {
-        self.reconcile_plan_owners();
-        let Some((note, path, refused)) = self.travel.planned.get_by(&ticket).map(|shown| {
-            (
-                shown.value().note,
-                shown.value().path.clone(),
-                shown.refusal().is_some(),
-            )
-        }) else {
-            return;
-        };
-        // R45: once refused, the line's Undo is not offered again; a press that still reaches
-        // it does nothing.
-        if refused {
-            return;
-        }
-        let root = self.campaign_root();
-        let campaign = self.campaign_id();
-        let draft = (self.selected == Some(note))
-            .then_some(self.draft.as_mut())
-            .flatten();
-        let own_draft = draft.is_none();
-        self.travel
-            .planned
-            .undo(&ticket, &campaign)
-            .report(|planned| {
-                // A line whose own save failed and that a later save of its note wrote is taken
-                // back from the file, by the checked path: the Undo holds that write's record.
-                let undo = &planned.undo;
-                let result = if let Some(draft) = draft {
-                    // A draft that waits for a move or a choice refuses through `undo` itself. R45:
-                    // when the draft holds the reversal and only its save failed, the note no longer
-                    // holds the line, so the refusal ends at once (`follow_plan_line`, below); the
-                    // failed save is the note's own fault, which its warning says.
-                    undo.undo(draft)
-                } else {
-                    // R45: only the exact file the act recorded (its path, its session's id and the
-                    // words the act left), through the note's checked path.
-                    let other = crate::sessions::Draft::open_for(&planned.path, Some(planned.note));
-                    match other.map(|other| other.in_campaign(root.as_deref())) {
-                        Ok(mut other) => undo.undo(&mut other),
-                        Err(error) => Err(ActFault::opening(&error)),
-                    }
-                };
-                result.map_err(|fault| planned.refusal(&fault, planned.path.exists()))
-            })
-            .ok();
-        self.travel.forget_look();
-        if own_draft {
-            // What the file holds now: a draft that could not save is dropped unpublished.
-            self.read_note_again(note, &path);
-        }
-        self.follow_plan_line();
-    }
-
-    /// For tests: `look` at the newest plan line's entry in this campaign, of `note` when one is
-    /// named.
-    #[cfg(any(test, feature = "test-support"))]
-    fn plan_entry<R>(
-        &mut self,
-        note: Option<Uuid>,
-        look: impl FnOnce(design::results::Shown<'_, PlannedLine>) -> R,
-    ) -> Option<R> {
-        self.reconcile_plan_owners();
-        let campaign = self.campaign_id();
-        self.travel
-            .planned
-            .newest_first(&campaign)
-            .find(|shown| note.is_none_or(|note| shown.value().note == note))
-            .map(look)
-    }
-
-    /// A plan line's answer, for tests: the words the newest line (of `note`) opens with.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn plan_line_refusal_for(&mut self, note: Option<Uuid>) -> Option<String> {
-        self.plan_entry(note, |shown| {
-            shown.refusal().map(|refusal| refusal.words().to_string())
-        })
-        .flatten()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn plan_line_refusal(&mut self) -> Option<String> {
-        self.plan_line_refusal_for(None)
-    }
-
-    /// The tone of a plan line's answer, for tests.
-    #[cfg(test)]
-    fn plan_line_tone(&mut self, note: Option<Uuid>) -> Option<Tone> {
-        self.plan_entry(note, |shown| {
-            shown.refusal().map(design::results::Refusal::tone)
-        })
-        .flatten()
-    }
-
-    /// Press the Undo of the newest plan line (of `note`), for tests, by the ticket of the
-    /// entry its line shows; the refusal its line then opens with, if any.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn try_plan_undo_for(&mut self, note: Option<Uuid>) -> Option<String> {
-        if let Some(ticket) = self.plan_entry(note, |shown| shown.ticket_for_caller_test()) {
-            self.undo_plan_line(ticket);
-        }
-        self.plan_line_refusal_for(note)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn try_plan_undo(&mut self) -> Option<String> {
-        self.try_plan_undo_for(None)
-    }
-
-    /// For tests: the fight of the newest plan line's result in this campaign.
-    #[cfg(test)]
-    fn planned_fight(&mut self) -> Option<String> {
-        self.plan_entry(None, |shown| shown.value().chosen.name.clone())
-    }
-
-    /// Row 123, review 3, point 1: each plan line's result holds while its owner does: made in
-    /// this campaign, for a session whose note is still in the folder at the file it wrote. Else
-    /// the result ends here. A refused answer stays while its note is in the folder, wherever its
-    /// file is (its Undo is never offered again, R45). It runs only when the campaign or the
-    /// folder's listing changed (`notes_revision`), never on an unchanged frame.
-    fn reconcile_plan_owners(&mut self) {
-        let campaign = self.campaign_id();
-        let key = (campaign, self.notes_revision);
-        if self.travel.owners_seen == Some(key) {
-            return;
-        }
-        self.travel.owners_seen = Some(key);
-        if self.travel.planned.is_empty() {
-            return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        PLAN_OWNER_SCANS.with(|scans| scans.set(scans.get() + 1));
-        let places = self.note_places().clone();
-        let notes = &self.notes;
-        self.travel.planned.end_unreachable(|planned| {
-            planned.campaign == campaign && places.contains_key(&planned.note)
-        });
-        // R45: an Undo acts only on the file the act recorded. A result whose note is now at
-        // another file ends; a refused answer is not ended by it.
-        self.travel.planned.source_changed(|planned| {
-            places
-                .get(&planned.note)
-                .is_none_or(|&at| notes[at].path == planned.path)
-        });
-        self.travel.forget_look();
-    }
-
-    /// Row 123, review 3, point 2: the draft open for `note`, found by its session, wherever its
-    /// file is now.
-    pub(super) fn session_draft(&mut self, note: Uuid) -> Option<&mut crate::sessions::Draft> {
-        if self.selected == Some(note) {
-            self.draft.as_mut()
-        } else {
-            None
-        }
-    }
-
-    /// Row 123, review 3, point 3: read a note that no draft holds from its file again, for the
-    /// offer, and in the folder's read for its links. Words a dropped draft held are never taken
-    /// for saved ones.
+    /// `note` was written while it was not open.
     pub(super) fn read_note_again(&mut self, note: Uuid, path: &Path) {
-        if self
-            .gv_note_of(note)
-            .is_some_and(|listed| listed.path == path)
-        {
+        if self.gv_note_of(note).is_some_and(|note| note.path == path) {
             self.read_file_again(path);
         } else {
-            // A checked write can follow a rename before the next folder scan.
             self.refresh();
         }
-        let body = std::fs::read_to_string(path)
-            .ok()
-            .map(|text| crate::sessions::body_of(&text).to_owned());
-        self.see_words(note, path, body);
+        self.last_time = None;
+        self.reads.notes.remove(&note);
     }
 
-    /// Row 123, point 2: where `note`'s words come from now. A note the open draft holds is the
-    /// draft's; any other is read once at each disk check (`poll`, every `CHECK_DISK_EVERY`),
-    /// and its generation changes only when its words do, whatever the file's time says.
-    pub(super) fn note_source(&mut self, note: Uuid, path: &Path) -> NoteSource {
-        if let Some(draft) = self.session_draft(note) {
-            return NoteSource::Draft(draft.revision());
-        }
-        let campaign = self.campaign_id();
-        let tick = self.last_check;
-        let fresh = self.travel.watched.get(&note).is_some_and(|watched| {
-            watched.campaign == campaign && watched.path == path && watched.tick == tick
-        });
-        if !fresh {
-            let body = std::fs::read_to_string(path)
-                .ok()
-                .map(|text| crate::sessions::body_of(&text).to_owned());
-            self.see_words(note, path, body);
-        }
-        if let Some(watched) = self.travel.watched.get_mut(&note) {
-            watched.tick = tick;
-            return NoteSource::Disk(watched.generation);
-        }
-        NoteSource::Disk(0)
-    }
-
-    pub(super) fn source_words(&self, note: Uuid, source: NoteSource) -> Option<&str> {
-        match source {
-            NoteSource::Draft(_) => self.draft.as_ref().map(|draft| draft.body.as_str()),
-            NoteSource::Disk(_) => self
-                .travel
-                .watched
-                .get(&note)
-                .and_then(|watched| watched.body.as_deref()),
-        }
-    }
-
-    fn see_words(&mut self, note: Uuid, path: &Path, body: Option<String>) {
-        let campaign = self.campaign_id();
-        let same = self.travel.watched.get(&note).is_some_and(|watched| {
-            watched.campaign == campaign && watched.path == path && watched.body == body
-        });
-        if same {
-            return;
-        }
-        self.travel.generation += 1;
-        self.travel.forget_look();
-        let tick = self.last_check;
-        self.travel.watched.insert(
-            note,
-            Watched {
-                campaign,
-                path: path.to_owned(),
-                body,
-                generation: self.travel.generation,
-                tick,
-            },
-        );
-    }
-
-    /// Final review point 2: whether `session`'s plan shows the plan line's result: only the
-    /// plan of the note that holds the line, wherever its journey is now, while it holds.
-    /// Whether the plan line's result still holds, for tests.
-    #[cfg(test)]
-    fn planned_live(&mut self) -> bool {
-        self.follow_plan_line();
-        self.plan_entry(None, |_| ()).is_some()
-    }
-
-    #[cfg(test)]
-    fn plan_line_shown_in(&mut self, session: Option<Uuid>) -> bool {
-        self.follow_plan_line();
-        session.is_some_and(|note| self.plan_entry(Some(note), |_| ()).is_some())
-    }
-
-    /// Row 123, final review: the one place where the note's own events act on the plan line's
-    /// result. `poll` calls it every frame on every page, so an edit, a save with other words, an
-    /// outside change seen by the disk check, a discard or a move is met as it happens, with no
-    /// view of the result drawn. At each change of the note's source (its draft's revision, or
-    /// its disk generation), the Undo is live only when the note holds exactly the act's words,
-    /// saved: the act's own write, or a later save of that same write. A result whose Undo is not
-    /// live ends for good (reopening a view never brings it back), unless its Undo was refused:
-    /// that answer stays, with its Undo waiting, until its own events end it (the refused
-    /// attempt's life is not its Undo's). A quiet frame compares no words.
-    pub(super) fn follow_plan_line(&mut self) {
-        self.reconcile_plan_owners();
-        let campaign = self.campaign_id();
-        // Nothing to look at unless the store, the selection, the open draft's words or the disk
-        // check changed since the last look: an unchanged frame walks no entry.
-        let key = (
-            campaign,
-            self.selected,
-            self.draft
-                .as_ref()
-                .map(|draft| (draft.revision(), draft.unsaved())),
-            self.last_check,
-        );
-        if self.travel.followed == Some(key) {
-            return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        PLAN_FOLLOW_WALKS.with(|walks| walks.set(walks.get() + 1));
-        // A refused answer is watched at its note's file now (R45: it stays through a move); a
-        // result at the file its act recorded.
-        if self.travel.planned.is_empty() {
-            self.travel.followed = Some(key);
-            return;
-        }
-        let places = self.note_places().clone();
-        let notes = &self.notes;
-        let held: Vec<(Uuid, std::path::PathBuf, NoteSource)> = self
-            .travel
-            .planned
-            .newest_first(&campaign)
-            .map(|shown| {
-                let planned = shown.value();
-                let path = if shown.refusal().is_some() {
-                    places
-                        .get(&planned.note)
-                        .map_or_else(|| planned.path.clone(), |&at| notes[at].path.clone())
-                } else {
-                    planned.path.clone()
-                };
-                (planned.note, path, planned.seen)
-            })
-            .collect();
-        let mut sources = std::collections::HashMap::with_capacity(held.len());
-        let mut changed = false;
-        for (note, path, seen) in held {
-            let mut source = self.note_source(note, &path);
-            // The draft that held the note closed: what its last save left is read from the
-            // file now.
-            if matches!((seen, source), (NoteSource::Draft(_), NoteSource::Disk(_))) {
-                self.read_note_again(note, &path);
-                source = self.note_source(note, &path);
-            }
-            changed |= source != seen;
-            sources.entry(note).or_insert(source);
-        }
-        // Reading a note above can change a watched generation, which forgets the last look:
-        // keep this look only now.
-        self.travel.followed = Some(key);
-        if !changed {
-            return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        timeline::page::PLAN_LINE_CHECKS.with(|checks| checks.set(checks.get() + 1));
-        let selected = self.selected;
-        let draft = self.draft.as_ref();
-        let watched = &self.travel.watched;
-        let source_of = |note: Uuid| sources.get(&note).copied();
-        // The note's words as its source has them now: the selected draft's, or the file's.
-        let body_of = |note: Uuid| match source_of(note) {
-            Some(NoteSource::Draft(_)) => draft
-                .filter(|_| selected == Some(note))
-                .map(|draft| draft.body.as_str()),
-            Some(NoteSource::Disk(_)) => watched
-                .get(&note)
-                .and_then(|watched| watched.body.as_deref()),
-            None => None,
-        };
-        // R45: a refused answer ends when its note's words changed and no longer hold its line
-        // (the DM removed it by hand, as the answer asks). Words that cannot be read end nothing.
-        self.travel.planned.end_refusals(
-            |planned| {
-                source_of(planned.note) != Some(planned.seen)
-                    && body_of(planned.note).is_some_and(|body| !body.contains(planned.line.trim()))
-            },
-            |_| false,
-        );
-        self.travel.planned.source_changed(|planned| {
-            let Some(source) = source_of(planned.note) else {
-                return true;
-            };
-            if source == planned.seen {
-                return true;
-            }
-            let holds = match source {
-                NoteSource::Draft(_) => draft.is_some_and(|draft| {
-                    selected == Some(planned.note) && !draft.unsaved() && planned.undo.live(draft)
-                }),
-                NoteSource::Disk(_) => watched
-                    .get(&planned.note)
-                    .is_some_and(|watched| watched.body.as_deref() == Some(planned.undo.after())),
-            };
-            planned.seen = source;
-            holds
-        });
-    }
-
-    /// Row 123: a refused plan Undo ends with the journey it was for. It reads the Timeline only
-    /// when it changed (its revision), never on an unchanged frame.
-    pub(super) fn end_plan_answers_of_lost_journeys(&mut self, book: &Book) {
-        let revision = book.revision();
-        if self.travel.journeys_seen == Some(revision) {
-            return;
-        }
-        self.travel.journeys_seen = Some(revision);
-        if self.travel.planned.is_empty() {
-            return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        PLAN_OWNER_SCANS.with(|scans| scans.set(scans.get() + 1));
-        if self.travel.planned.end_refusals(
-            |planned| book.position(&planned.journey).is_none(),
-            // R45: a refused line's Undo never comes back; its result ends with its answer.
-            |_| false,
-        ) > 0
-        {
-            self.travel.forget_look();
-        }
-    }
-
-    /// Row 123: an act on the plan line of `note` and `journey` ends that line's refused Undo,
-    /// whatever the act does; another line's answer stays.
-    fn end_plan_answer_of(&mut self, note: Uuid, journey: &str) {
-        if self.travel.planned.end_refusals(
-            |planned| planned.note == note && planned.journey == journey,
-            // R45: a refused line's Undo never comes back; its result ends with its answer.
-            |_| false,
-        ) > 0
-        {
-            self.travel.forget_look();
-        }
-    }
-
-    /// Row 123: Timeline's view of the plan of `journey`'s session, for its check results'
-    /// offers. Read again only when the campaign, the session's note or its words, the Timeline
-    /// or the read of the names changed. An unassigned journey can already identify
-    /// eligible encounters, but must get a session before adding one to the plan.
-    pub fn journey_plan(
+    /// The plan of `note`, read again only when its words, the Timeline, the campaign's files or
+    /// the index changed.
+    pub fn plan_rows(
         &mut self,
-        book: &Book,
-        journey: &str,
-        names: &PlanNames,
-    ) -> Arc<JourneyPlan> {
-        let Some(at) = book.position(journey) else {
-            return Arc::default();
-        };
-        let Some(note) = book.events()[at].own_session() else {
-            return Arc::new(JourneyPlan {
-                targets: names.targets.clone(),
-                ..Default::default()
-            });
-        };
-        let Some(path) = self.gv_note_of(note).map(|note| note.path.clone()) else {
-            return Arc::default();
-        };
-        let source = self.note_source(note, &path);
-        let key = (
-            self.campaign_id(),
-            note,
-            path,
-            source,
-            book.changes(),
-            names.revision,
-            names.saved_runs_revision,
-        );
-        if let Some((known, plan)) = &self.travel.journey_plan
-            && *known == key
-        {
-            return Arc::clone(plan);
-        }
-        let body = self.source_words(note, source);
-        let plan = Arc::new(body.map_or_else(JourneyPlan::default, |body| {
-            JourneyPlan::read(
-                body,
-                book.events(),
-                Some(note),
-                &names.targets,
-                &names.saved_runs,
-            )
-        }));
-        self.travel.journey_plan = Some((key, Arc::clone(&plan)));
-        plan
-    }
-
-    /// Row 123, R26: `Plan “<name>”` pressed on Timeline. It never changes the Sessions page's
-    /// selection, open draft, scene results or open event. The journey's session open there: the
-    /// line goes through its draft, as the plan's own act. Another session: the act writes that
-    /// note itself, through the note's checked path on a draft of its own, and its result and
-    /// Undo stay bound to that note. The fault, when there is one, is for Timeline's block.
-    pub fn plan_from_timeline(
-        &mut self,
-        book: &Book,
-        journey: &str,
-        chosen: &checks::Planned,
-        names: &PlanNames,
-    ) -> Result<(), String> {
-        let session = book
-            .position(journey)
-            .and_then(|at| book.events()[at].own_session());
-        let Some((note, path, number)) = session
-            .and_then(|id| self.gv_note_of(id))
-            .map(|note| (note.id, note.path.clone(), note.number))
-        else {
-            return Err(format!("{NOT_ADDED} This journey’s session note is gone."));
-        };
-        // An act on this note's plan line for this journey ends that line's refused Undo,
-        // whatever it does; another line's answer stays.
-        self.end_plan_answer_of(note, journey);
-        // The session's own draft, found by its session wherever its file went: it writes,
-        // unless it waits for a move or a choice; then nothing else writes the note.
-        if let Some(draft) = self.session_draft(note) {
-            if draft.path != path || draft.needs_attention() {
-                return Err(format!(
-                    "{NOT_ADDED} Session {number}’s note needs a choice first. Open it in Sessions."
-                ));
-            }
-            return self
-                .plan_line_act(
-                    book,
-                    Some(note),
-                    journey,
-                    chosen,
-                    &names.targets,
-                    &names.saved_runs,
-                )
-                .map_err(|words| format!("{NOT_ADDED} {words}"));
-        }
-        let mut other = crate::sessions::Draft::open_for(&path, Some(note))
-            .map(|other| other.in_campaign(self.campaign_root().as_deref()))
-            .map_err(|error| format!("{NOT_ADDED} {}", ActFault::opening(&error).words()))?;
-        let written = write_plan_line(
-            &mut other,
-            note,
-            book,
-            journey,
-            chosen,
-            &names.targets,
-            &names.saved_runs,
-        );
-        // What the file holds now; the one-act draft is dropped, saved or not.
-        self.read_note_again(note, &path);
-        match written {
-            Written::Already => Ok(()),
-            Written::Done(Ok(undo)) => {
-                self.keep_plan_line(book, journey, chosen, note, path, undo);
-                Ok(())
-            }
-            // A draft of its own that could not save holds nothing for an Undo.
-            Written::Done(Err(fault)) => Err(format!("{NOT_ADDED} {}", fault.words())),
-        }
-    }
-
-    /// Row 123: each `Plan “<name>”`'s result and `Undo add plan line` as footer lines of this
-    /// frame, from the one store both readers read (`Travel::planned`): the Session plan shows
-    /// the lines of the note it shows (`in_session`), Timeline's list every line of the campaign
-    /// (`None`). While a line's Undo is refused, it opens with the refusal, in the tone of its
-    /// cause, and its Undo shows only while the note is as the act left it. Two lines tell their
-    /// Undos apart by their fights.
-    fn plan_line_kept<'f, A: Clone>(
-        &mut self,
-        frame: &'f PaneFrame,
-        live: &PaneFrame,
-        in_session: Option<Option<Uuid>>,
-        undo: A,
-    ) -> Vec<KeptLine<'f, A>> {
-        self.follow_plan_line();
-        let campaign = self.campaign_id();
-        let planned = &self.travel.planned;
-        let rows = self
-            .travel
-            .footer
-            .get(planned.revision(), (campaign, in_session), || {
-                let mut rows = PlanRows::default();
-                for (at, shown) in planned.positions(&campaign) {
-                    if in_session.is_none_or(|session| session == Some(shown.value().note)) {
-                        if shown.refusal().is_some() {
-                            rows.refused.push(at);
-                        } else {
-                            rows.live.push(at);
-                        }
-                    }
-                }
-                rows
-            });
-        let several = rows.live.len() + rows.refused.len() > 1;
-        planned
-            .visible(live, &rows.live)
-            .chain(planned.visible(frame, &rows.refused))
-            .map(|shown| {
-                // R45: a refused line offers no Undo again.
-                let refused = shown.refusal().is_some();
-                let apart = several
-                    .then(|| shown.value().apart.as_deref())
-                    .flatten()
-                    .and_then(design::results::Name::new);
-                shown.outcome_told_apart(frame, apart.as_ref(), |planned| {
-                    let (words, step) = plan_line_words(planned, several);
-                    let said = Said::new(words);
-                    if refused {
-                        said.into()
-                    } else {
-                        said.undo(step.pressed_as(undo.clone())).into()
-                    }
-                })
-            })
-            .collect()
-    }
-
-    /// Timeline's footer lines of the plan lines' results (`plan_line_kept`).
-    pub fn plan_line_lines<'f, A: Clone>(
-        &mut self,
-        frame: &'f PaneFrame,
-        live: &PaneFrame,
-        undo: A,
-    ) -> Vec<KeptLine<'f, A>> {
-        self.plan_line_kept(frame, live, None, undo)
-    }
-
-    /// A plan line written: its result, with its order and its Undo, which replaces an earlier
-    /// one of the same note and journey. The session's label is taken now, for its answers, and
-    /// what tells it apart from a line that reads alike (the same fight in a session of the same
-    /// label): its journey's label, then a number past the others' (`PlannedLine::apart`). It is
-    /// made here, once, from the other entries, never from a line's place in a list.
-    fn keep_plan_line(
-        &mut self,
-        book: &Book,
-        journey: &str,
-        chosen: &checks::Planned,
         note: Uuid,
-        path: std::path::PathBuf,
-        undo: NoteUndo,
-    ) {
-        let journey_label = journey_label(book, journey);
-        let line = road_plan_line(book, journey, chosen);
-        let seen = self.note_source(note, &path);
-        let session = self
-            .notes
-            .iter()
-            .find(|known| known.id == note)
-            .map(crate::sessions::Note::label)
-            .unwrap_or_default();
-        let campaign = self.campaign_id();
-        let alike: Vec<(&str, u32, Option<&str>)> = self
-            .travel
-            .planned
-            .newest_first(&campaign)
-            .map(|shown| shown.value())
-            .filter(|other| {
-                !(other.note == note && other.journey == journey)
-                    && other.chosen.name == chosen.name
-                    && other.session == session
-            })
-            .map(|other| {
-                (
-                    other.journey_label.as_str(),
-                    other.ordinal,
-                    other.apart.as_deref(),
-                )
-            })
-            .collect();
-        let (apart, ordinal) = told_apart(&journey_label, &alike);
-        self.travel.forget_look();
-        self.travel.planned.record(PlannedLine {
-            seen,
-            campaign,
-            journey: journey.to_owned(),
-            chosen: chosen.clone(),
-            note,
-            session,
-            apart,
-            ordinal,
-            journey_label,
-            line,
+        book: &Book,
+        files: Files<'_>,
+        index: Option<&ContentIndex>,
+    ) -> Result<Rc<Rows>, PlayedFault> {
+        let key = RowsKey {
+            words: self.words_revision(note),
+            book: book.revision(),
+            files: files.read,
+            index: index.map(ContentIndex::generation),
+        };
+        if let Some((kept, rows)) = self.reads.rows.get(&note)
+            && *kept == key
+        {
+            return Ok(rows.clone());
+        }
+        let body = match self.words_of(note) {
+            Ok(body) => body,
+            Err(Some(fault)) => return Err(fault.clone()),
+            Err(None) => return Ok(Rc::default()),
+        };
+        let draft = self.draft.as_ref().filter(|_| self.selected == Some(note));
+        let (headings, linked, path);
+        match draft {
+            Some(draft) => {
+                headings = draft.body.headings();
+                linked = draft.body.mentions().to_vec();
+                path = Some(draft.path.as_path());
+            }
+            None => {
+                headings = Arc::new(crate::sessions::headings(body));
+                linked = timeline::referenced_ids(body);
+                path = self.reads.notes.get(&note).map(|kept| kept.path.as_path());
+            }
+        }
+        let words = Words {
+            session: Some(note),
             path,
-            undo,
-        });
+            headings: &headings,
+            linked: &linked,
+        };
+        let mut rows = Rows::read(&words, book.events(), &book.shape().starts, files, index);
+        if book.unreadable().is_some() {
+            rows.continues = None;
+        }
+        let (xp, fights) = xp_in_note(body, &|id| super::rewards::is_played(book, id));
+        if fights > 0 {
+            let fights = crate::design::count(fights, "fight", "fights");
+            let xp = crate::encounter_run::grouped_number(xp);
+            rows.xp = Some(format!("XP this session: {xp} for {fights}."));
+        }
+        let rows = Rc::new(rows);
+        self.reads.rows.insert(note, (key, rows.clone()));
+        Ok(rows)
     }
 
-    /// `Plan “<name>”`: write its line into the selected session's note, before the first fight
-    /// still to come. A fight already to come there, in the words as they are now, writes nothing
-    /// and keeps the earlier Undo. The result and its Undo go to `Travel::planned`; the fault
-    /// comes back.
-    fn plan_line_act(
+    /// The plan of the open note.
+    pub fn open_plan(
         &mut self,
         book: &Book,
-        session: Option<Uuid>,
-        journey: &str,
-        chosen: &checks::Planned,
-        targets: &Arc<Targets>,
-        runs: &SavedRuns,
-    ) -> Result<(), String> {
-        let (Some(draft), Some(note)) = (&mut self.draft, session) else {
-            return Ok(());
-        };
-        let path = draft.path.clone();
-        let written = write_plan_line(draft, note, book, journey, chosen, targets, runs);
-        match written {
-            Written::Already => Ok(()),
-            Written::Done(Ok(undo)) => {
-                self.keep_plan_line(book, journey, chosen, note, path, undo);
-                Ok(())
-            }
-            Written::Done(Err(fault)) => {
-                let words = fault.words().to_owned();
-                if let ActFault::NotSaved(_, undo) = fault {
-                    self.keep_plan_line(book, journey, chosen, note, path, undo);
-                }
-                Err(words)
-            }
-        }
-    }
-
-    /// Carry out an act on a journey's checks. `Plan` writes the session note; the others write
-    /// `Timeline.md`.
-    pub(super) fn travel_act(
-        &mut self,
-        book: &mut Book,
-        session: Option<Uuid>,
-        id: &str,
-        act: checks::Act,
         plan: &Plan<'_>,
-    ) {
-        self.travel.block.clear_problem();
-        if act == checks::Act::Start {
-            // The row opens on its checks, with focus where the length goes.
-            self.open_event = Some(id.to_owned());
-            self.reveal_event = true;
-            self.travel.focus_length = book
-                .events()
-                .iter()
-                .any(|event| event.id == id && event.duration.trim().is_empty());
-        }
-        if let checks::Act::Plan(chosen) = &act {
-            // An act on this note's plan line for this journey ends that line's refused Undo,
-            // whatever it does; another line's answer stays.
-            if let Some(note) = session {
-                self.end_plan_answer_of(note, id);
-            }
-            if let Err(words) =
-                self.plan_line_act(book, session, id, chosen, &plan.targets, plan.saved_runs)
-            {
-                self.travel.block.failed(&act, words);
-            }
-            return;
-        }
-        if let Err(error) = checks::apply(book, id, &act, plan.tables) {
-            self.travel.block.failed(&act, error);
-        }
+        index: Option<&ContentIndex>,
+    ) -> Rc<Rows> {
+        let open = self.selected.filter(|_| self.draft.is_some());
+        let rows = open.map(|note| self.plan_rows(note, book, plan.files(), index));
+        rows.and_then(Result::ok).unwrap_or_default()
     }
 
-    /// The selected session's ID: where an encounter editor opened from the plan goes back to.
-    pub fn selected_id(&self) -> Option<Uuid> {
-        self.selected
-    }
-
-    /// The plan that asked for a run shows why it could not open.
-    pub fn plan_fight_answer(&mut self, why: Option<String>) {
-        self.scenes.refused_fight = why;
-    }
-
-    /// A planned fight's `Edit encounter` that opened nothing: why, on the page where the DM acted.
-    pub fn encounter_not_opened(&mut self, why: String) {
-        self.say(Tone::Warning, why, None);
-    }
-
-    /// Editing a note ends only that note's result. An unchanged redraw reads no words.
-    pub(super) fn follow_note_change(&mut self) {
-        if self.note_changes.is_empty() {
-            return;
-        }
-        let owner = self.of_session(self.selected);
-        let (Some(store), Some(draft)) = (self.note_changes.get_mut(&owner), &self.draft) else {
-            return;
-        };
-        let Some(shown) = store.get(&owner) else {
-            return;
-        };
-        if shown.value().revision != draft.revision() {
-            store.source_changed(|removed| {
-                removed.revision = draft.revision();
-                removed.undo.live(draft)
-                    && removed.undo.write_in(draft).is_ok_and(|write| {
-                        write.is_none_or(|write| draft.file_text() == Some(write.written()))
-                    })
-            });
-            if store.is_empty() {
-                self.note_changes.remove(&owner);
-            }
-        }
-    }
-
-    /// Undo only the result that was shown and only in its own session.
-    pub(super) fn undo_note_change(&mut self, ticket: design::results::Ticket) {
-        let owner = self.of_session(self.selected);
-        let (Some(store), Some(draft)) = (self.note_changes.get_mut(&owner), &mut self.draft)
-        else {
-            return;
-        };
-        match store
-            .undo(&ticket, &owner.root)
-            .apply(|removed| match removed.undo.undo(draft) {
-                Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-                Err(fault) => Err((removed.edit, removed.name.clone(), Box::new(fault))),
-            }) {
-            Ok(_) => {
-                self.note_changes.remove(&owner);
-            }
-            Err(design::results::ByTicket::Failed((edit, name, fault))) => {
-                if matches!(edit, NoteEdit::Remove) {
-                    self.link_fault(&name, *fault, true);
-                } else {
-                    self.say(
-                        Tone::Warning,
-                        format!("Could not undo adding “{name}”. {}", fault.words()),
-                        self.selected,
-                    );
-                }
-            }
-            Err(design::results::ByTicket::Gone) => {}
-        }
-    }
-
-    pub(super) fn note_change_message<'f>(
+    pub fn gv_plan_count(
         &mut self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-    ) {
-        self.follow_note_change();
-        let owner = self.of_session(self.selected);
-        if let Some(shown) = self
-            .note_changes
-            .get(&owner)
-            .and_then(|store| store.get(&owner))
+        book: &Book,
+        plan: &Plan<'_>,
+        index: Option<&ContentIndex>,
+    ) -> usize {
+        let events = book.shape().of_session(self.selected).len();
+        events + self.open_plan(book, plan, index).list.len()
+    }
+
+    pub fn gv_played(&mut self) -> Option<Uuid> {
+        match self.played_session() {
+            super::Played::Session(played) => Some(played),
+            _ => None,
+        }
+    }
+
+    pub fn plan_view(&mut self) -> &mut Scenes {
+        &mut self.scenes
+    }
+
+    pub fn toggle_row(&mut self, key: String) {
+        let open = (self.scenes.open.as_ref() != Some(&key)).then_some(key);
+        self.scenes.show_log = false;
+        self.scenes.reveal = open.clone().map(Reveal::Row);
+        self.scenes.open = open;
+    }
+
+    /// The end of a played fight, read again when the list of saved runs changes.
+    pub fn played_fight(&mut self, run: Uuid, plan: &Plan<'_>) -> FightEnd {
+        let listing = plan.saved_runs_revision;
+        if let Some((kept, seen, summary)) = &self.reads.fight
+            && (*kept, *seen) == (run, listing)
         {
-            messages.kept(shown.outcome(frame, |removed| {
-                let (verb, words) = match removed.edit {
-                    NoteEdit::Scene => (Verb::Add, crate::sentence!("Scene added.")),
-                    NoteEdit::Reminder => (Verb::Add, crate::sentence!("Reminder added.")),
-                    NoteEdit::Remove => (
-                        Verb::Remove,
-                        crate::sentence!("Removed “{}” from the plan.", removed.name),
-                    ),
-                    NoteEdit::Plan => (
-                        Verb::Add,
-                        crate::sentence!("Added “{}” to the plan.", removed.name),
-                    ),
-                    NoteEdit::Notes => (
-                        Verb::Add,
-                        crate::sentence!("Added “{}” to the notes.", removed.name),
-                    ),
-                };
-                Said::new(words)
-                    .undo(
-                        UndoStep::of(verb, removed.name.as_str())
-                            .pressed_as(pressed(FooterAct::UndoNoteChange)),
-                    )
-                    .into()
-            }));
+            return summary.clone();
         }
-    }
-
-    /// Keep an automatic name as a display fallback, so it follows Kind.
-    pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book) {
-        book.record_added(id);
-        self.open_event = None;
-    }
-
-    /// A press in the plan's footer. Returns the rewards' act (with the press's ticket), which
-    /// the caller does after the rows (both UIs).
-    pub(super) fn plan_footer_press(
-        &mut self,
-        press: design::outcome::Press<super::SessionAct>,
-        book: &mut Book,
-        plan: &Plan<'_>,
-    ) -> Option<(RewardsAct, Option<design::results::Ticket>)> {
-        let mut rewards = None;
-        match press.id {
-            super::SessionAct::Plan(act) => match act {
-                FooterAct::GoToGroup => self.show_group_plan(),
-                FooterAct::GoToEncounters => {
-                    self.wants_encounters = self.scenes.refused_fight.take().is_some();
-                }
-                FooterAct::DismissFight => self.scenes.refused_fight = None,
-                FooterAct::UndoGroupDiscard => self.wants_group_undo = press.ticket,
-                FooterAct::UndoNoteChange => {
-                    if let Some(ticket) = press.ticket {
-                        self.undo_note_change(ticket);
-                    }
-                }
-                FooterAct::UndoDeletedRun => {
-                    if let Some(ticket) = press.ticket {
-                        self.undo_deleted_run(ticket);
-                    }
-                }
-                FooterAct::UndoAdd | FooterAct::UndoRemove | FooterAct::UndoRuling => {
-                    if let Some(ticket) = press.ticket {
-                        book.undo(&ticket);
-                    }
-                }
-                FooterAct::OpenMention(id) => self.open(id),
-                FooterAct::Rewards(act) => rewards = Some((act, press.ticket)),
-                FooterAct::UndoPlanLine => {
-                    if let Some(ticket) = press.ticket {
-                        self.undo_plan_line(ticket);
-                    }
-                }
-                FooterAct::File(act) => file_act(book, act, press.ticket),
-                FooterAct::UndoMove => {
-                    if let Some(ticket) = press.ticket {
-                        self.undo_plan_move(book, ticket);
-                    }
-                }
-            },
-            _ => self.gv_session_press(press, book, plan),
-        }
-        rewards
-    }
-
-    /// `Remove from plan` of a fight takes this occurrence, even when two rows
-    /// name the same encounter.
-    pub(super) fn remove_planned_fight(
-        &mut self,
-        (position, name): (usize, String),
-        planned: &[Planned],
-    ) {
-        let Some(link) = planned.get(position).and_then(|row| row.link.as_ref()) else {
-            return;
-        };
-        self.remove_plan_link(name, link);
-    }
-
-    /// A group can also be linked elsewhere in the note. Take only its plan link.
-    pub(super) fn remove_planned_group(&mut self, name: String, row: &Planned, targets: &Targets) {
-        let Some(draft) = &self.draft else {
-            return;
-        };
-        let Some(link) = group_link(draft.body.as_str(), targets, &row.found) else {
-            self.say(
-                Tone::Warning,
-                format!("{name} has no link in the plan. Check the rest of the note."),
-                self.selected,
-            );
-            return;
-        };
-        self.remove_plan_link(name, &link);
-    }
-
-    /// Save typing first. The act's Undo then restores just this link, including its
-    /// original spelling and any Markdown around it.
-    fn remove_plan_link(&mut self, name: String, link: &crate::sessions::PlanLink) {
-        let (Some(note), Some(draft)) = (self.selected, &mut self.draft) else {
-            return;
-        };
-        let result = draft.apply(note, Apply::Now, |words| {
-            link.stands_in(words).then(|| unlink(words, link))
-        });
-        match result {
-            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => {
-                self.keep_note_edit(NoteEdit::Remove, name, undo);
+        let read = || {
+            use splat_campaign::{encounter_run as runs, file_batch::Print};
+            let missing = || "The run folder is not available.".to_owned();
+            let directory = plan.run_directory.as_deref().ok_or_else(missing)?;
+            let campaign = self.campaign_id().ok_or_else(missing)?;
+            let path = plan.saved_runs.resolve(directory, run);
+            let path = path.map_err(crate::encounter_run::FindRunFault::message)?;
+            let bytes = runs::read_saved_bytes(&path)?;
+            let seen = plan.saved_runs.at(&path).and_then(|row| row.seen);
+            if seen.is_some_and(|seen| Print::of(&bytes) != seen) {
+                let path = path.display();
+                return Err(format!("{path} changed. Reload the saved runs."));
             }
-            Err(fault) => self.link_fault(&name, fault, false),
-        }
-    }
-
-    pub(super) fn keep_note_edit(
-        &mut self,
-        edit: NoteEdit,
-        name: String,
-        undo: crate::sessions::NoteUndo,
-    ) {
-        let session = self.of_session(self.selected);
-        let Some(draft) = &self.draft else { return };
-        self.note_changes
-            .entry(session.clone())
-            .or_default()
-            .record(kept::NoteChange {
-                session,
-                edit,
-                name,
-                undo,
-                revision: draft.revision(),
-            });
-    }
-
-    pub(super) fn link_fault(&mut self, name: &str, fault: ActFault, undo: bool) {
-        use design::results::{FailedAct, Fallback, Kind, Name, Thing};
-        if !undo && fault == ActFault::LineChanged {
-            self.say(
-                Tone::Warning,
-                format!("{name} was not removed: its plan line changed. Try again."),
-                self.selected,
-            );
-            return;
-        }
-        let (Some(note), Some(draft)) = (self.selected, &self.draft) else {
-            return;
+            let saved = runs::reopen_file(&path, &bytes, campaign)?;
+            Ok(runs::saved_summary(&saved))
         };
-        let within = self.scene_within(note);
-        let what = Thing::new(
-            Kind::PlanLine,
-            Name::new(name).unwrap_or(Name::fallback(Fallback::ThisFight)),
-        );
-        let failed = if undo {
-            FailedAct::NotPutBack { what, into: within }
-        } else {
-            FailedAct::NotRemoved { what, from: within }
-        };
-        self.scenes.fault = Some(scene_fault(draft, fault, (failed, undo)));
+        let summary =
+            Rc::new(read().map_err(|why| format!("This fight’s run cannot be read. {why}")));
+        self.reads.fight = Some((run, listing, summary.clone()));
+        summary
     }
 
-    /// The rewards' act, as the rows or the footer gave it (both UIs).
-    pub(super) fn do_rewards_act(
+    /// One change of the words of `note`, through its open draft or a draft of its own, which
+    /// must save.
+    pub(super) fn write_note(
         &mut self,
-        (act, ticket): (RewardsAct, Option<design::results::Ticket>),
-        book: &mut Book,
-        plan: &Plan<'_>,
+        note: Uuid,
+        change: impl FnOnce(&str) -> Result<String, ActFault>,
+    ) -> Result<NoteUndo, ActFault> {
+        self.with_note(note, |draft| draft.apply(note, change))
+    }
+
+    pub(super) fn undo_write(&mut self, note: Uuid, undo: &NoteUndo) -> Result<(), String> {
+        self.with_note(note, |draft| undo.undo(draft))
+            .map_err(|fault| fault.words().to_owned())
+    }
+
+    /// A change of the open plan with its result and Undo, or why nothing changed.
+    fn change_plan(
+        &mut self,
+        [said, undo, not_done]: [String; 3],
+        change: impl FnOnce(&str) -> Option<String>,
     ) {
         let Some(note) = self.selected else { return };
-        match (act, ticket) {
-            (RewardsAct::Undo(event), Some(ticket)) => {
-                self.undo_rewards(ticket, &RewardsOwner { note, event })
-            }
-            (RewardsAct::Undo(_), None) => {}
-            (RewardsAct::Add(offer), _) if offer.note() == note => self.add_fight_rewards(
-                &offer,
-                book,
-                plan.run_directory.as_deref(),
-                plan.saved_runs,
-                None,
-            ),
-            (RewardsAct::Add(_), _) => {}
+        match self.write_note(note, |body| change(body).ok_or(ActFault::LineChanged)) {
+            Ok(act) => self.note_done(said, undo, act),
+            Err(ActFault::LineChanged) => self
+                .acts
+                .refuse(format!("{not_done} Its plan line changed. Try again.")),
+            Err(fault) => self.acts.refuse(format!("{not_done} {}", fault.words())),
         }
     }
 
-    /// A planned event's `Remove` (both UIs).
-    pub(super) fn remove_plan_event(&mut self, id: &str, book: &mut Book) {
-        book.remove_linked(id, self.mentioning(id).to_vec(), false);
-        self.open_event = None;
+    pub fn add_event(&mut self, kind: Kind, book: &mut Book, runs: &SavedRuns) {
+        if book.unreadable().is_some() {
+            return;
+        }
+        let id = book.add(kind, self.selected);
+        let to = self.added_to_name(self.selected);
+        book.record_added(&id, to.as_deref(), runs);
+        self.scenes.open = None;
+        self.scenes.reveal = Some(Reveal::Row(id));
     }
 
-    /// A saved run's `Delete the saved run` (both UIs).
-    pub(super) fn delete_plan_run(
-        &mut self,
-        saved: &crate::encounter_run::SavedRunInfo,
-        book: &Book,
-    ) {
-        match crate::encounter_run::DeletedRun::delete(saved) {
-            Ok(deleted) => self.record_deleted_run(book, deleted, saved.id),
-            Err(error) => self.rename_problem = Some(error),
+    pub fn remove_event(&mut self, id: &str, book: &mut Book) {
+        book.remove(id, self.mentioning(id));
+        self.scenes.open = None;
+    }
+
+    /// The Scene field of `session`, and its words.
+    pub fn scene_field(&self) -> Option<(Uuid, &str)> {
+        let open = self.scene_drafts.open;
+        let words = self.scene_drafts.line().map_or("", |(_, words)| words);
+        open.filter(|_| open == self.selected)
+            .map(|open| (open, words))
+    }
+
+    pub fn open_scene_field(&mut self) {
+        if let Some(id) = self.selected {
+            self.scene_drafts.open(id);
+            self.scenes.link_error = None;
+            self.scenes.focus_now = true;
         }
     }
 
-    /// An event row's title: open it in place, or close it (both UIs).
-    pub(super) fn toggle_plan_event(&mut self, id: String) {
-        self.fight = None;
-        self.show_fight_log = false;
-        self.reveal_event = true;
-        self.open_event = (self.open_event.as_ref() != Some(&id)).then_some(id);
+    pub fn type_scene(&mut self, session: Uuid, words: String) {
+        if self.scene_drafts.open == Some(session) {
+            self.scene_drafts.set_words(words);
+            self.scenes.link_error = None;
+        }
     }
 
-    pub(super) fn plan_footer_messages<'f>(
-        &mut self,
-        frame: &'f PaneFrame,
-        book: &mut Book,
-        plan: &Plan<'_>,
-    ) -> Messages<'f, super::SessionAct> {
-        let session = self.selected;
-        let here = self.group_session == session;
-        let mut messages = Messages::new();
-        if let Some(why) = &self.scenes.refused_fight {
-            messages.outcome(
-                FaultMessage::new(&PlanFault::Check(as_sentence(why)))
-                    .choice(Choice::new(
-                        MessageChoice::Choice("Open Encounters"),
-                        pressed(FooterAct::GoToEncounters),
-                    ))
-                    .choice(Choice::new(
-                        MessageChoice::Dismiss(design::outcome::Lost::Nothing),
-                        pressed(FooterAct::DismissFight),
-                    )),
-            );
+    pub fn close_scene_field(&mut self) {
+        self.scene_drafts.park();
+        self.scenes.link_error = None;
+    }
+
+    /// The words of the Scene field of `session` become a scene, and the field is ready for the
+    /// next.
+    pub fn add_typed_scene(&mut self, session: Uuid) {
+        let field = self.scene_field().filter(|(owner, _)| *owner == session);
+        let words = field.map(|(_, words)| words.trim().to_owned());
+        let Some(words) = words.filter(|words| !words.is_empty()) else {
+            return;
+        };
+        if self.add_scene(&words, "scene") {
+            self.scene_drafts.set_words(String::new());
+            self.scenes.focus_now = true;
         }
-        if plan.group_open && self.not_being_played().is_none() {
-            let label = self
-                .group_session
-                .and_then(|id| self.gv_note_of(id))
-                .map_or_else(
-                    || "another session".to_owned(),
-                    |note| format!("“{}”", note.label()),
-                );
-            messages.outcome(
-                Notice::new(crate::sentence!(
-                    "A group is being assembled in the plan of {}.",
-                    label
-                ))
-                .choice(Choice::new(
-                    MessageChoice::Choice("Open in Session"),
-                    pressed(FooterAct::GoToGroup),
-                )),
-            );
-        }
-        // M0244: the Encounters store's own line of the discard, with its order and ticket.
-        if here && let Some(line) = (plan.group_discard)(frame) {
-            messages.kept(line.map(|()| pressed(FooterAct::UndoGroupDiscard)));
-        }
-        if let Some(problem) = &self.rename_problem {
-            messages.outcome(Outcome::Refused(as_sentence(problem)));
-        }
-        file_messages(frame, &mut messages, book, |act| {
-            pressed(FooterAct::File(act))
+    }
+
+    /// A task line in the plan: a `scene`, or a `reminder` of a rest.
+    pub fn add_scene(&mut self, words: &str, kind: &str) -> bool {
+        let name = plain_links(words);
+        let said = match kind {
+            "scene" => "Scene added.",
+            _ => "Reminder added.",
+        };
+        let undo = format!("Undo add {kind} “{name}”");
+        let added = self.insert_line(said.to_owned(), undo, |body| {
+            *body = add_scene(body, words)?;
+            Ok(())
         });
-        self.plan_messages(frame, &mut messages, book, session, plan);
-        if let Some(fault) = &self.scenes.fault {
-            messages.outcome(FaultMessage::new(&fault.what));
+        if let Err(why) = &added {
+            self.acts.refuse(format!("“{name}” was not added. {why}"));
+            return false;
         }
-        self.moved_lines(book, frame, &mut messages, pressed(FooterAct::UndoMove));
-        self.note_change_message(frame, &mut messages);
-        // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
-        self.rewards.see(self.draft.as_ref(), session, book);
-        if let Some(note) = session {
-            let revision = self.draft.as_ref().map(|draft| draft.revision());
-            self.rewards.in_footer(frame, &mut messages, note, revision);
-        }
-        // Round 27 FE7: `Plan “<name>”`'s result and `Undo plan line`, in the plan of its
-        // journey's session, while the note is as the act left it; a refused Undo's answer,
-        // until its own events end it. The same stored line as Timeline's footer.
-        for line in self.plan_line_kept(
-            frame,
-            frame,
-            Some(session),
-            pressed(FooterAct::UndoPlanLine),
-        ) {
-            messages.kept(line);
-        }
-        messages
+        self.reveal_added();
+        self.scenes.folded = Some(false);
+        true
     }
 
-    /// While the DM types a scene, the fold holds.
-    fn fold_holds(&self) -> bool {
-        self.scenes.typing
-            || self
-                .scene_drafts
-                .open
-                .as_ref()
-                .is_some_and(|(_, field)| field.focus)
+    pub(super) fn reveal_added(&mut self) {
+        self.scenes.reveal = Some(Reveal::Added);
     }
 
-    /// The scenes' fold for the plan view: whether they fold now,
-    /// and whether the heading offers `N scenes`.
-    pub(super) fn scene_fold(&mut self, count: usize) -> (bool, bool) {
-        let hold = self.fold_holds();
-        self.scenes.fold.state(count, hold)
-    }
-
-    /// `N scenes` pressed while the scenes were `folded`: they open in place, or close again.
-    pub(super) fn press_scene_fold(&mut self, folded: bool) {
-        self.scenes.fold.open = Some(folded);
-    }
-
-    /// Folded scenes keep their most recent height until they are shown again.
-    pub(super) fn note_fold_measure(
-        &mut self,
-        folded: bool,
-        viewport: f32,
-        closed: f32,
-        scenes: f32,
-    ) -> bool {
-        let hold = self.fold_holds();
-        let fold = &mut self.scenes.fold;
-        fold.viewport = Some(viewport);
-        fold.closed = closed;
-        if !folded {
-            fold.scenes = scenes;
-        }
-        !hold && fold.measured() != fold.overflow
-    }
-
-    pub(super) fn plan_projection(
-        &mut self,
-        book: &Book,
-        session: Option<Uuid>,
-        plan: &Plan<'_>,
-        index: Option<&ContentIndex>,
-    ) -> Arc<PlanProjection> {
-        let note = selected_words(self.draft.as_ref(), session);
-        self.plan_projection
-            .project(&mut self.plan_model, &note, book, plan, index)
-    }
-
-    pub(super) fn plan_model(
-        &mut self,
-        index: Option<&ContentIndex>,
-        plan: &Plan<'_>,
-    ) -> Arc<PlanModel> {
-        let note = selected_words(self.draft.as_ref(), self.selected);
-        self.plan_model.model(&note, index, plan)
-    }
-
-    /// The session as a refusal names it.
-    fn scene_within(&self, note: Uuid) -> design::results::Name {
-        self.notes
-            .iter()
-            .find(|one| one.id == note)
-            .map(crate::sessions::Note::label)
-            .and_then(design::results::Name::new)
-            .unwrap_or(design::results::Name::fallback(
-                design::results::Fallback::ThatSession,
-            ))
-    }
-
-    /// Taking a party rest completes one matching reminder in the open plan. It is an
-    /// ordinary checkbox edit, so the editor can undo it separately from the Timeline event.
-    pub fn complete_rest(&mut self, session: Uuid, rest: &str) {
-        if self.selected != Some(session) {
-            return;
-        }
-        let Some(draft) = &self.draft else { return };
-        let task = crate::sessions::plan_lines(&draft.body)
-            .into_iter()
-            .find_map(|line| match line {
-                PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
-                _ => None,
-            });
-        if let Some(task) = task {
-            self.scene_act(SceneAct::Tick(task), Some(session));
-        }
-    }
-
-    /// One scene act, through the note's one act path: it follows the disk, changes the one line
-    /// that the row was drawn from and saves at once. What it could not do shows where the DM
-    /// acted. An act whose save failed keeps its Undo: the fragment waits in the draft.
-    pub(super) fn scene_act(&mut self, act: SceneAct, session: Option<Uuid>) {
-        if let SceneAct::StartFight(fight) = act {
-            self.wants_start_fight = Some(fight);
-            return;
-        }
-        if let SceneAct::AddToLog(entry, name, words) = act {
-            self.wants_log = Some(super::SceneLog {
-                entry,
-                name,
-                words,
-                session: session.and_then(|id| {
-                    Some(crate::world::SceneSession {
-                        id,
-                        link: self.link_to(id)?,
-                    })
-                }),
-            });
-            return;
-        }
-        let Some(note) = session else {
-            return;
-        };
-        let within = self.scene_within(note);
-        let Some(draft) = &mut self.draft else {
-            return;
-        };
-        let scenes = &mut self.scenes;
-        let mut change = None;
-        scenes.fault = None;
-        use design::results::FailedAct;
-        let from_field = matches!(act, SceneAct::Add(_));
-        let (result, failed) = match act {
-            SceneAct::StartFight(_) | SceneAct::AddToLog(..) => return,
-            SceneAct::Add(words) | SceneAct::Reminder(words) => {
-                let mut not_shown = None;
-                let result = draft.apply(note, Apply::Now, |text| {
-                    add_scene(text, &words)
-                        .map_err(|why| not_shown = Some(why))
-                        .ok()
-                });
-                let result = crate::sessions::with_shown(result, not_shown);
-                let words = plain_links(&words);
-                let failed = FailedAct::NotAdded {
-                    what: scene_thing(&words),
-                    to: within,
-                };
-                if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    let (edit, kind) = if from_field {
-                        (NoteEdit::Scene, "scene")
-                    } else {
-                        (NoteEdit::Reminder, "reminder")
-                    };
-                    change = Some((edit, format!("{kind} “{words}”"), undo.clone()));
-                    scenes.reveal_added = Some(draft.revision());
-                    if scenes.fold.overflow || scenes.fold.open == Some(false) {
-                        scenes.fold.open = Some(true);
-                    }
-                    if from_field && let Some((owner, field)) = &mut self.scene_drafts.open {
-                        *owner = design::memo::Revised::new(note);
-                        field.clear();
-                        field.focus = true;
-                    }
-                }
-                (result.map(drop), (failed, false))
-            }
-            SceneAct::Tick(task) => {
-                let what = scene_thing(&plain_links(&task.words));
-                let failed = if task.done {
-                    FailedAct::NotUnticked { what, within }
-                } else {
-                    FailedAct::NotTicked { what, within }
-                };
-                // A tick has no result line and no Undo of its own: the note's own write.
-                let result = draft.apply_own(note, Apply::Now, |text| {
-                    change_line(
-                        text,
-                        task.at,
-                        &task.line,
-                        Some(&ticked(&task.line, !task.done)),
-                    )
-                });
-                (result, (failed, false))
-            }
-            SceneAct::Remove(task, words) => {
-                let result = draft.apply(note, Apply::Now, |text| {
-                    let mut lines: Vec<_> = text.split_inclusive('\n').collect();
-                    if lines.get(task.at)?.trim_end_matches(['\n', '\r']) != task.line {
-                        return None;
-                    }
-                    let end = crate::sessions::item_end(&lines, task.at);
-                    lines.drain(task.at..end);
-                    Some(lines.concat())
-                });
-                let failed = FailedAct::NotRemoved {
-                    what: scene_thing(&words),
-                    from: within,
-                };
-                if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    change = Some((NoteEdit::Remove, words, undo.clone()));
-                }
-                (result.map(drop), (failed, false))
-            }
-        };
-        scenes.fault = result.err().map(|fault| scene_fault(draft, fault, failed));
-        if let Some((edit, name, undo)) = change {
-            self.keep_note_edit(edit, name, undo);
-        }
-    }
-
-    /// Detach from a previous folder. The host supplies the campaign's
-    /// store when opening a plan. Editing a note never changes a run file.
-    pub(super) fn follow_deletion_folder(&mut self) {
-        if self
-            .deletion_folder
-            .as_ref()
-            .is_some_and(|page| *page != self.page())
-        {
-            self.deleted_run = Default::default();
-            self.deletion_folder = None;
-        }
-    }
-
-    fn record_deleted_run(
-        &mut self,
-        book: &Book,
-        deleted: crate::encounter_run::DeletedRun,
-        run: Option<Uuid>,
-    ) {
-        self.deletion_folder = Some(self.page());
-        self.deleted_run
-            .record(deleted, removal_replaced_by(book, run));
-        self.wants_runs_refresh = true;
-    }
-
-    #[cfg(test)]
-    fn removal_superseded(&self, book: &Book) -> bool {
-        book.removals()
-            .next()
-            .and_then(|gone| gone.removal())
-            .is_some_and(|gone| self.deleted_run.replaces(gone.action))
-    }
-
-    fn undo_deleted_run(&mut self, ticket: design::results::Ticket) {
-        match self.deleted_run.undo(ticket) {
-            Ok(()) => self.wants_runs_refresh = true,
-            Err(design::results::ByTicket::Failed(error)) => self.rename_problem = Some(error),
-            Err(design::results::ByTicket::Gone) => {}
-        }
-    }
-
-    /// What can be undone in the plan: the event just added or just removed, a deleted run, and
-    /// a rest's ruling. Round 28 (rows 29, 77, 78a, 131): each is in the footer, never in a
-    /// row, and a ruling's result stays while its Undo is live, open or closed.
-    fn plan_messages<'f>(
-        &mut self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-        book: &Book,
-        session: Option<Uuid>,
-        plan: &Plan<'_>,
-    ) {
-        self.deleted_run.visible(frame, |shown| {
-            messages
-                .kept(shown.outcome(frame, |run| run.outcome(pressed(FooterAct::UndoDeletedRun))));
-        });
-        // The newest Add result of an event of this session (the book ends one at the next act
-        // on its event, or when the file changes it): its kept line, made again only when the
-        // store, the book or the saved-run facts changed.
-        let added = book.added_in(session);
-        let inputs = (book.revision(), plan.saved_runs_revision);
-        let notes = &self.notes;
-        let view = &mut self.added_view;
-        let projection = added.as_ref().map(|key| {
-            view.refresh(&book.results.acts, key, inputs, |shown| {
-                let just = shown.value();
-                // The session it is in, named only when the line is made.
-                let to = Self::session_name(notes, session);
-                let restores = just.event().restores.then(|| {
-                    timeline::fights_that_keep_hp(book.events(), session, plan.saved_runs)
-                });
-                let words = as_sentence(&added_message(just.label(), to.as_deref(), restores));
-                Said::new(words)
-                    .undo(
-                        UndoStep::of(Verb::Add, just.label())
-                            .pressed_as(pressed(FooterAct::UndoAdd)),
-                    )
-                    .into()
+    pub fn tick(&mut self, task: &TaskLine) {
+        let Some(note) = self.selected else { return };
+        let line = ticked(&task.line, !task.done);
+        let done = self.with_note(note, |draft| {
+            draft.insert(note, |text| {
+                change_line(text, task.at, &task.line, Some(&line)).ok_or(ActFault::LineChanged)
             })
         });
-        if let Some((key, projection)) = added.as_ref().zip(projection)
-            && let Ok(Some(line)) = book.results.acts.present(frame, projection, key, inputs)
-        {
-            messages.kept(line);
+        if let Err(fault) = done {
+            let (name, why) = (plain_links(&task.words), fault.words());
+            self.acts.refuse(format!("“{name}” was not changed. {why}"));
         }
-        let replaced = self.deleted_run.revision();
-        let deleted = &book.results.acts;
-        let rows = self.plan_removals.get(
-            deleted.revision(),
-            (book.file().0, session, replaced),
-            || {
-                deleted
-                    .positions(&book.file().0)
-                    .filter(|(_, shown)| {
-                        shown.value().event().is_in(session)
-                            && shown
-                                .value()
-                                .removal()
-                                .is_some_and(|gone| !self.deleted_run.replaces(gone.action))
-                    })
-                    .map(|(position, _)| position)
-                    .collect()
+    }
+
+    /// A rest of the party ticks its reminder in the open plan.
+    pub fn complete_rest(&mut self, session: Uuid, rest: &str) {
+        let Some(draft) = self.session_draft(session) else {
+            return;
+        };
+        let mut lines = crate::sessions::plan_lines(&draft.body).into_iter();
+        let task = lines.find_map(|line| match line {
+            PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
+            _ => None,
+        });
+        if let Some(task) = task {
+            self.tick(&task);
+        }
+    }
+
+    pub fn remove_row(&mut self, row: &Row) {
+        let name = &row.name;
+        let words = [
+            format!("Removed “{name}” from the plan."),
+            format!("Undo remove {name}"),
+            format!("“{name}” was not removed."),
+        ];
+        if let (What::Scene(_), Some(item)) = (&row.what, &row.item) {
+            return self.change_plan(words, |text| {
+                let mut lines: Vec<_> = text.split('\n').collect();
+                lines.drain(item.stands_in(&lines)?);
+                Some(lines.join("\n"))
+            });
+        }
+        let Some(link) = &row.link else {
+            let why = "has no link in the plan. Check the rest of the note.";
+            return self.acts.refuse(format!("“{name}” {why}"));
+        };
+        self.change_plan(words, |body| {
+            link.stands_in(body).then(|| unlink(body, link))
+        });
+    }
+
+    pub fn log_scene(&mut self, scene: &Scene, at: usize) {
+        let Some((entry, name)) = scene.logs.get(at).cloned() else {
+            return;
+        };
+        let session = self.selected.and_then(|id| {
+            let link = self.link_to(id)?;
+            Some(crate::world::SceneSession { id, link })
+        });
+        self.asks.push(Ask::SceneLog(SceneLog {
+            entry,
+            name,
+            words: scene.log_words(),
+            session,
+        }));
+    }
+
+    pub fn delete_run(&mut self, target: &RunTarget, book: &Book, plan: &Plan<'_>) {
+        if target.id.is_some() && target.id == book.open_id() {
+            return self.acts.refuse("Close this fight first.");
+        }
+        let Some(campaign) = self.campaign_id() else {
+            return;
+        };
+        let directory = plan.run_directory.as_deref();
+        let run = target.verify(plan.saved_runs, directory, campaign);
+        let deleted = match run.and_then(DeletedRun::delete) {
+            Ok(deleted) => deleted,
+            Err(why) => return self.acts.refuse(why),
+        };
+        self.asks.push(Ask::ReadRuns);
+        self.acts.done(
+            target.path.display(),
+            deleted.message(),
+            format!("Undo delete run “{}”", deleted.encounter),
+            move |sessions| {
+                deleted.restore()?;
+                sessions.asks.push(Ask::ReadRuns);
+                Ok(())
             },
         );
-        for shown in deleted.visible(frame, &rows) {
-            messages.kept(timeline::page::removal_line(
-                frame,
-                shown,
-                pressed(FooterAct::UndoRemove),
-                |id| pressed(FooterAct::OpenMention(id)),
-            ));
-        }
-        let acts = &book.results.acts;
-        let rows = self
-            .plan_rulings
-            .get(acts.revision(), (book.file().0, session), || {
-                acts.positions(&book.file().0)
-                    .filter(|(_, shown)| {
-                        shown.value().is_ruling() && shown.value().event().is_in(session)
-                    })
-                    .map(|(position, _)| position)
-                    .collect()
-            });
-        for shown in acts.visible(frame, &rows) {
-            timeline::page::ruling_line(
-                frame,
-                messages,
-                book,
-                shown.value().id(),
-                pressed(FooterAct::UndoRuling),
-            );
+        if let Some(session) = self.selected {
+            self.acts.owned_by(session);
         }
     }
 
-    /// The open played fight's summary, read again only for another run or another answer of
-    /// its run folder. Share its file and summary while both stay current.
-    pub(super) fn keep_fight(&mut self, run: Uuid, plan: &Plan<'_>) {
-        let listing = plan.saved_runs_revision;
-        if self
-            .fight
-            .as_ref()
-            .is_some_and(|kept| kept.id == run && kept.listing == listing)
-        {
-            return;
-        }
-        // R41 (round 30 review F2): the run's file as the folder says now, with the folder's
-        // cause typed. The kept summary belongs to this run AND this answer: when the answer
-        // changes (the folder comes back, goes, or the file moves), the summary is read again.
-        let found = plan.run_directory.as_deref().map(|directory| {
-            plan.saved_runs.resolve(directory, run).map(|path| {
-                let seen = plan.saved_runs.at(&path).and_then(|row| row.seen);
-                (path, seen)
-            })
-        });
-        if let Some(kept) = &mut self.fight
-            && kept.id == run
-            && kept.found == found
-            && kept.result.is_ok()
-        {
-            kept.listing = listing;
-            return;
-        }
-        let result = match (&found, &self.campaign) {
-            (Some(Ok((path, seen))), Some(campaign)) => {
-                let read = || {
-                    let bytes = splat_campaign::encounter_run::read_saved_bytes(path)?;
-                    if seen
-                        .is_some_and(|print| splat_campaign::file_batch::Print::of(&bytes) != print)
-                    {
-                        return Err(format!(
-                            "{} changed. Reload the saved runs.",
-                            path.display()
-                        ));
-                    }
-                    let saved =
-                        splat_campaign::encounter_run::reopen_file(path, &bytes, campaign.id)?;
-                    Ok(splat_campaign::encounter_run::saved_summary(&saved))
-                };
-                read().map_err(FightFault::Other)
-            }
-            (Some(Err(crate::encounter_run::FindRunFault::Folder(folder))), _) => {
-                Err(FightFault::Folder(folder.clone()))
-            }
-            (Some(Err(crate::encounter_run::FindRunFault::File(words))), _) => {
-                Err(FightFault::Other(words.clone()))
-            }
-            _ => Err(FightFault::Other(
-                "The run folder is not available.".to_owned(),
-            )),
-        };
-        self.fight = Some(KeptFight {
-            id: run,
-            found,
-            result,
-            listing,
+    /// Why a run that the plan asked for did not open.
+    pub fn fight_not_opened(&mut self, why: String) {
+        self.acts.refuse(why);
+        self.acts.offer("Open Encounters", |sessions| {
+            sessions.asks.push(Ask::Encounters);
         });
     }
+
+    /// The fights or the groups as last listed, for the list of an open Add menu.
+    pub fn names_to_add(&self, list: usize) -> Option<(Revision, &ChoiceList<AddFile>)> {
+        let names = self.add_names.as_ref()?;
+        Some((names.revision, &names.lists[list]))
+    }
+
+    pub fn add_names(&mut self, plan: &Plan<'_>) -> &Arc<AddNames> {
+        let old = |names: &mut Arc<AddNames>| names.revision != plan.fights_revision;
+        self.add_names.take_if(old);
+        self.add_names
+            .get_or_insert_with(|| Arc::new(AddNames::new(plan)))
+    }
 }
 
-/// A player's whole line in a played fight's block: name, HP, temporary HP, absence and
-/// conditions (the cell's hover).
-fn fight_row_detail(row: &crate::encounter_run::FightRow) -> String {
-    let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
-    let hp = crate::design::fraction(known(row.hp), known(row.max_hp));
-    let mut detail = format!("{}: {hp} HP", row.name);
-    if row.temporary_hp > 0 {
-        detail.push_str(&format!(" · {}", design::temp_hp_text(row.temporary_hp)));
-    }
-    if !row.present {
-        detail.push_str(" · Absent");
-    }
-    for condition in &row.conditions {
-        detail.push_str(&format!(" · {}", condition.words()));
-    }
-    detail
-}
-
-/// One player of a played fight's block, for the plan view: the first name, HP and
-/// its max, temporary HP, and the whole line (`fight_row_detail`).
-pub struct FightCell {
-    pub first: String,
-    pub hp: Option<i64>,
-    pub max: Option<i64>,
-    pub temp: i64,
-    pub detail: String,
-}
-
-/// The played fight's players in the party's order, as the block lists them.
-pub(super) fn fight_cells(
-    summary: &crate::encounter_run::FightSummary,
+/// A played fight's players, in the order of the party bar, then the ones who left it.
+pub fn in_party_order<'a>(
+    rows: &'a [crate::encounter_run::FightRow],
     party: &[Uuid],
-) -> Vec<FightCell> {
-    in_party_order(&summary.rows, party)
-        .into_iter()
-        .map(|row| FightCell {
-            first: row
-                .name
-                .split_whitespace()
-                .next()
-                .unwrap_or(&row.name)
-                .to_owned(),
-            hp: row.hp,
-            max: row.max_hp,
-            temp: row.temporary_hp,
-            detail: fight_row_detail(row),
-        })
-        .collect()
-}
-
-/// The plain line of a played fight's fault, as its block says it (`fight_block`), for the plan
-/// view: the folder's cause in Encounters' words and tone (R41), or that the run
-/// cannot be read.
-pub(super) fn fight_fault_line(fault: &FightFault) -> design::outcome::plain::PlainLine<()> {
-    match fault {
-        FightFault::Folder(folder) => {
-            let fault = PlanFault::Toned(as_sentence(&folder.message()), folder.severity());
-            FaultMessage::new(&fault).into_plain()
-        }
-        FightFault::Other(error) => {
-            let words = as_sentence(&format!("This fight’s run cannot be read. {error}"));
-            Notice::new(words).into_plain()
-        }
-    }
-}
-
-/// How many Log lines a played fight's block holds (`log_view`): as many as a third of the
-/// reader's measure, each a line and the gap after it, and at least the newest entry and the
-/// notice.
-pub fn log_room(line: f32, gap: f32) -> usize {
-    ((design::READER_MEASURE / 3.0 + gap) / (line + gap))
-        .floor()
-        .max(2.0) as usize
-}
-
-/// The Log's last line when it leaves entries out or cuts one: what Whole run has.
-pub fn log_notice(left_out: usize) -> String {
-    match left_out {
-        0 => "Whole run has every line whole.".to_owned(),
-        1 => "Whole run has 1 more line.".to_owned(),
-        more => format!("Whole run has {more} more lines."),
-    }
+) -> Vec<&'a crate::encounter_run::FightRow> {
+    let mut players: Vec<_> = rows.iter().filter(|row| row.player).collect();
+    let place = |id| party.iter().position(|other| *other == id);
+    players.sort_by_key(|row| place(row.id).unwrap_or(usize::MAX));
+    players
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(
-        clippy::disallowed_methods,
-        reason = "a test writes its fixtures and outside changes in a temporary folder"
-    )]
-    use super::*;
-    use crate::sessions::Draft;
-    use crate::timeline::Kind;
-    use std::{fs, path::PathBuf};
-
-    #[test]
-    fn iter23_s_fk4_final_hp_follows_the_party_order() {
-        let row = |name: &str, id: u128, player: bool| crate::encounter_run::FightRow {
-            id: Uuid::from_u128(id),
-            name: name.to_owned(),
-            player,
-            hp: Some(1),
-            max_hp: Some(2),
-            temporary_hp: 0,
-            conditions: Vec::new(),
-            present: true,
-            concentration: false,
-        };
-        let rows = [
-            row("Kestrel Dunmoor", 3, true),
-            row("Cinder Wolf", 9, false),
-            row("Former Member", 8, true),
-            row("Iselle Marrowind", 2, true),
-            row("Brannoch Vale", 1, true),
-        ];
-        let party = [1, 2, 3].map(Uuid::from_u128);
-        let names: Vec<_> = in_party_order(&rows, &party)
-            .into_iter()
-            .map(|row| row.name.as_str())
-            .collect();
-        assert_eq!(
-            names,
-            [
-                "Brannoch Vale",
-                "Iselle Marrowind",
-                "Kestrel Dunmoor",
-                "Former Member"
-            ]
-        );
-    }
-
-    fn plan_note(
-        folder: &std::path::Path,
-        number: u32,
-        title: &str,
-        date: &str,
-        template: &str,
-    ) -> crate::sessions::Note {
-        crate::sessions::create_note(
-            folder,
-            &crate::sessions::NewNote {
-                number,
-                title,
-                date,
-                template,
-                campaign: "Marches",
-            },
-        )
-        .unwrap()
-    }
-
-    fn open_plan(folder: &std::path::Path, note: &crate::sessions::Note) -> Sessions {
-        Sessions {
-            selected: Some(note.id),
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            folder: Some(folder.to_owned()),
-            draft: Some(Draft::open(&note.path, note.id).unwrap()),
-            ..Sessions::default()
-        }
-    }
-
-    fn planned_fight(name: &str, path: &str) -> PlanFight {
-        PlanFight::unprepared(uuid::Uuid::new_v4(), name.into(), path.into())
-    }
-
-    /// A plan row holds its own link's place (`Planned::link`). A link in a heading of the plan
-    /// is a row, as the plan shows it: `Remove from plan` of that row takes the heading's
-    /// link and leaves a later line to the same fight. A row whose line changed since the row
-    /// was made is refused with its reason, and the note keeps its words.
-    #[test]
-    fn remove_takes_the_rows_own_link_and_refuses_a_changed_line() {
-        use crate::sessions::page::gpui_facade::{PlanAct, PlanRow, SceneEdit};
-        let dir = tempfile::tempdir().unwrap();
-        let note = plan_note(
-            dir.path(),
-            1,
-            "One",
-            "2026-11-01",
-            "## Plan for tonight\n\n### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n\n```\n[[Ash Pack]]\n```\n",
-        );
-        let fights = [planned_fight(
-            "Bridge Ambush",
-            "Encounters/Bridge Ambush.md",
-        )];
-        let group = crate::encounter_run::RunGroup::empty(
-            Uuid::new_v4(),
-            "Group.md".into(),
-            "Ash Pack".into(),
-        );
-        let groups = [std::sync::Arc::new(crate::encounter_run::RunGroup {
-            side: "enemies".into(),
-            ..group
-        })];
-        let still = crate::design::memo::Revised::new(()).revision();
-        let plan = Plan {
-            targets: targets(&fights, &groups),
-            fights: &fights,
-            groups: &groups,
-            ..Plan::empty(still)
-        };
-        let mut book = Book::default();
-        let mut page = open_plan(dir.path(), &note);
-        let words = |page: &Sessions| page.draft.as_ref().unwrap().body.as_str().to_owned();
-        let projection = page.plan_projection(&book, Some(note.id), &plan, None);
-        let rows: Vec<&str> = projection
-            .planned
-            .iter()
-            .map(|planned| planned.name.as_str())
-            .collect();
-        assert_eq!(
-            rows,
-            ["Bridge Ambush", "Bridge Ambush"],
-            "a link in a heading of the plan is a row"
-        );
-        assert!(
-            projection.planned_groups.is_empty(),
-            "a group link in a code block is the DM's example, not a planned group"
-        );
-        let before = words(&page);
-        let read = page.gv_plan(&mut book, &plan, None).read;
-        let first_row = PlanAct::RemoveFight(read.at(0), "Bridge Ambush".into());
-        page.remove_planned_fight((0, "Bridge Ambush".into()), &projection.planned);
-        assert_eq!(
-            words(&page),
-            before.replace("### [[Bridge Ambush]] at dusk", "### Bridge Ambush at dusk"),
-            "Remove takes the row's own link, in the heading"
-        );
-        let after = words(&page);
-        page.gv_plan_act(
-            first_row,
-            &mut book,
-            &plan,
-            None,
-            &crate::state_context::StateContext::new(),
-        );
-        assert_eq!(
-            words(&page),
-            after,
-            "a stale row cannot take the next link with the same name"
-        );
-        page.gv_plan_act(
-            PlanAct::TogglePlanned(read.at(0), fights[0].path.clone()),
-            &mut book,
-            &plan,
-            None,
-            &crate::state_context::StateContext::new(),
-        );
-        assert!(
-            !page.open_planned.contains_key(&note.id),
-            "a stale press cannot open the other occurrence"
-        );
-        let undo = page
-            .gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
-            .into_iter()
-            .find(|line| line.words == "Removed “Bridge Ambush” from the plan.")
-            .and_then(|line| line.press_undo())
-            .expect("the removed fight has a named result and Undo");
-        // The rows of the words now; then the second row's line changes before its Remove.
-        let projection = page.plan_projection(&book, Some(note.id), &plan, None);
-        let changed =
-            words(&page).replace("- [[Bridge Ambush]]\n", "- [[Bridge Ambush]] at the ford\n");
-        let draft = page.draft.as_mut().unwrap();
-        let _ = draft.body.own_words(changed.clone(), None);
-        draft.edited();
-        page.remove_planned_fight((0, "Bridge Ambush".into()), &projection.planned);
-        assert_eq!(words(&page), changed, "a changed line keeps its words");
-        assert_eq!(
-            page.notice().map(|notice| notice.words.as_str()),
-            Some("Bridge Ambush was not removed: its plan line changed. Try again."),
-        );
-        page.follow_note_change();
-        assert!(page.note_changes.is_empty(), "an edit ends the removal");
-        page.add_link_to_plan("[[Group|the wolves]]").unwrap();
-        let arrivals = page.tonight_groups(still, || plan.targets.clone());
-        assert_eq!(
-            **arrivals,
-            [groups[0].id].into(),
-            "Arrivals uses the group file"
-        );
-        page.tonight_groups(still, || panic!("a quiet frame resolved the plan again"));
-        let next = crate::design::memo::Revised::new(()).revision();
-        assert!(
-            page.tonight_groups(next, || targets(&fights, &[]))
-                .is_empty(),
-            "a removed group leaves Arrivals"
-        );
-        assert_eq!(
-            **page.tonight_groups(still, || plan.targets.clone()),
-            **arrivals
-        );
-        let projection = page.plan_projection(&book, Some(note.id), &plan, None);
-        page.remove_planned_group(
-            "Ash Pack".into(),
-            &projection.planned_groups[0],
-            &plan.targets,
-        );
-        assert_eq!(words(&page), changed, "Remove takes only the group path");
-        page.gv_plan_press(undo, &mut book, &plan);
-        assert_eq!(
-            words(&page),
-            changed,
-            "a stale press cannot take back a group's removal"
-        );
-        assert!(
-            page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
-                .iter()
-                .any(|line| {
-                    line.undo
-                        .as_ref()
-                        .is_some_and(|undo| undo.label == "Undo remove Ash Pack")
-                })
-        );
-        assert!(
-            page.tonight_groups(still, || plan.targets.clone())
-                .is_empty(),
-            "the edited note ends the cached offer"
-        );
-        let other = plan_note(dir.path(), 2, "Two", "2026-11-02", "Other words.\n");
-        page.selected = Some(other.id);
-        page.draft = Some(Draft::open(&other.path, other.id).unwrap());
-        assert!(
-            page.tonight_groups(still, || plan.targets.clone())
-                .is_empty()
-        );
-        let text = fs::read_to_string(&note.path).unwrap();
-        fs::write(&note.path, format!("{text}\n- [[Group.md|wolves]]\n")).unwrap();
-        page.played_plan
-            .as_mut()
-            .unwrap()
-            .follow_disk(&mut page.played_reads);
-        assert_eq!(
-            **page.tonight_groups(still, || plan.targets.clone()),
-            **arrivals,
-            "Arrivals follows tonight’s file while another session is open"
-        );
-        assert_eq!(page.selected, Some(other.id));
-
-        page.gv_note_set("## Plan for tonight\n\n- [ ] First\n");
-        let view = page.gv_plan(&mut book, &plan, None);
-        let scene = view
-            .rows
-            .iter()
-            .find_map(|(row, _)| match row {
-                PlanRow::Scene(scene) => Some(view.read.at(scene.line)),
-                _ => None,
-            })
-            .unwrap();
-        let replacement = "## Plan for tonight\n\n- [ ] Second\n";
-        page.gv_note_set(replacement);
-        let ctx = crate::state_context::StateContext::new();
-        let mut press =
-            |page: &mut Sessions, act| page.gv_plan_act(act, &mut book, &plan, None, &ctx);
-        press(
-            &mut page,
-            PlanAct::OnScene(
-                scene,
-                crate::sessions::page::gpui_facade::SceneCommand::Tick,
-            ),
-        );
-        assert_eq!(
-            words(&page),
-            replacement,
-            "the old checkbox cannot tick a replacement scene"
-        );
-
-        press(&mut page, PlanAct::OpenScene);
-        let (input, _) = page.scene_drafts.field(page.selected).unwrap();
-        press(
-            &mut page,
-            PlanAct::Scene(input, SceneEdit::Words("At the bridge".into())),
-        );
-        press(&mut page, PlanAct::Scene(input, SceneEdit::Close));
-        press(&mut page, PlanAct::OpenScene);
-        press(&mut page, PlanAct::Scene(input, SceneEdit::Add));
-        assert_eq!(
-            words(&page),
-            replacement,
-            "a delayed Enter cannot submit a reopened draft"
-        );
-        assert_eq!(page.scene_drafts.line(), Some((other.id, "At the bridge")));
-    }
-
-    /// Review of PR 284, finding 1: the mark is one whole comment and nothing else. The DM's
-    /// words after it stay in Read, in `Remove from plan` and in the line acts that treat the
-    /// line as its text; half a mark is no mark, and its line shows as it is.
-    #[test]
-    fn pr284_review_words_after_the_mark_stay() {
-        let mark = "<!-- splat:check journey=t-road at=24 sum=12345678 -->";
-        let body =
-            format!("## Plan for tonight\n- [[Bridge Ambush]] {mark} Bring silver weapons.\n");
-        let fights = [planned_fight(
-            "Bridge Ambush",
-            "Encounters/Bridge Ambush.md",
-        )];
-        let removed = unlink_planned_fight(&body, "Bridge Ambush", 0);
-        assert_eq!(
-            removed,
-            body.replace("[[Bridge Ambush]]", "Bridge Ambush"),
-            "Remove from plan keeps the line's words"
-        );
-        let shown = super::super::compact_plan_for_reading(&body, &fights, &[], &[], true);
-        assert!(shown.contains("Bring silver weapons."), "{shown:?}");
-        // An isolated marked line is a planned link: Read folds it, Remove takes it whole.
-        let alone = format!("## Plan for tonight\n- [[Bridge Ambush]] {mark}\n");
-        assert_eq!(
-            unlink_planned_fight(&alone, "Bridge Ambush", 0),
-            "## Plan for tonight\n"
-        );
-        let folded = super::super::compact_plan_for_reading(&alone, &fights, &[], &[], true);
-        assert!(!folded.contains("Bridge"), "{folded:?}");
-        // A link in a code block in the plan is the DM's example: Remove takes the plan's own
-        // line, and Read keeps a plan with a code block as it is.
-        let example = "```\n- [[Bridge Ambush]]\n```\n";
-        let fenced = format!("## Plan for tonight\n{example}- [[Bridge Ambush]] {mark}\n");
-        assert_eq!(
-            unlink_planned_fight(&fenced, "Bridge Ambush", 0),
-            format!("## Plan for tonight\n{example}"),
-            "Remove takes the line outside the code block"
-        );
-        let with_code = format!("## Plan for tonight\n- [[Bridge Ambush]]\n{example}");
-        assert_eq!(
-            super::super::compact_plan_for_reading(&with_code, &fights, &[], &[], true),
-            with_code,
-            "a plan with a code block is not folded"
-        );
-        let half = "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road\n";
-        assert_eq!(
-            super::super::compact_plan_for_reading(half, &fights, &[], &[], true),
-            half,
-            "half a mark is the line's own text"
-        );
-        // The done box, a rename by `Edit encounter`, and a line change keep the rest byte for
-        // byte: they act on the line as its text.
-        let line = format!("- [ ] [[Bridge Ambush]] {mark} Bring silver weapons.");
-        assert_eq!(
-            crate::sessions::ticked(&line, true),
-            line.replacen("[ ]", "[x]", 1)
-        );
-        let mut renamed = line.clone();
-        crate::sessions::rename_links(&mut renamed, "Bridge Ambush", "Ford Ambush");
-        assert_eq!(renamed, line.replace("Bridge", "Ford"));
-    }
-
-    fn bridge() -> RoadFight {
-        let fight = planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md");
-        RoadFight {
-            source: Some(fight.id),
-            targets: targets(std::slice::from_ref(&fight), &[]),
-            runs: SavedRuns::new(vec![ended_run(&fight, 124)]),
-        }
-    }
-
-    fn ended_run(fight: &PlanFight, id: u128) -> crate::encounter_run::SavedRunInfo {
-        crate::encounter_run::SavedRunInfo {
-            id: Some(Uuid::from_u128(id)),
-            source: fight.id,
-            ..crate::encounter_run::SavedRunInfo::fixture(
-                format!("{id}.json"),
-                &fight.name,
-                crate::encounter_run::Standing::Ended,
-            )
-        }
-    }
-
-    /// A session note whose plan holds two marked lines for Bridge Ambush, at hours 0 and 24 of
-    /// one two-day journey, a played fight called Scouts, and the Timeline saved beside it.
-    fn two_marked_lines() -> (
-        tempfile::TempDir,
-        Sessions,
-        Book,
-        [checks::RoadMark; 2],
-        String,
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let note = plan_note(dir.path(), 1, "Road", "2026-11-12", "## Plan for tonight\n");
-        let session = Some(note.id);
-        let mut b = Book::default();
-        b.open(Some(dir.path()));
-        b.add(Kind::Day, session);
-        let road = b.add(Kind::Travel, session);
-        let e = b.event_mut(&road).unwrap();
-        e.duration = "2 days".into();
-        e.checks = [0, 24]
-            .map(|at| timeline::Check::new(at, "16 · [[Bridge Ambush]] waits.".into()))
-            .to_vec();
-        let marks = [0, 1].map(|at| checks::RoadMark::new(&road, &e.checks[at]).unwrap());
-        let text = fs::read_to_string(&note.path).unwrap().replace(
-            "## Plan for tonight",
-            &format!(
-                "## Plan for tonight\n- [[Bridge Ambush]] {}\n- [[Bridge Ambush]] {}",
-                marks[0].comment(),
-                marks[1].comment()
-            ),
-        );
-        fs::write(&note.path, text).unwrap();
-        let sessions = Sessions {
-            selected: session,
-            notes: crate::design::memo::Revised::new(vec![note]),
-            ..Sessions::default()
-        };
-        let id = b.add(Kind::Encounter, session);
-        let played = b.event_mut(&id).unwrap();
-        played.title = "Scouts".into();
-        played.run = Some(Uuid::from_u128(123));
-        b.save();
-        (dir, sessions, b, marks, id)
-    }
-
-    /// An outside edit points the event at Bridge Ambush, taking its first marked line.
-    fn change_run_outside(dir: &std::path::Path, id: &str) {
-        let mut outside = Book::default();
-        outside.open(Some(dir));
-        outside.event_mut(id).unwrap().run = Some(Uuid::from_u128(124));
-        outside.touch();
-        outside.save();
-    }
-
-    fn begin(b: &mut Book, session: Option<Uuid>, within: &timeline::Within) -> Uuid {
-        let setup = timeline::RunFact {
-            id: Uuid::from_u128(456),
-            copied_from: None,
-            name: "Bridge Ambush".into(),
-            round: 1,
-            state: timeline::RunState::Setup,
-            steps: 1,
-        };
-        let running = timeline::RunFact {
-            state: timeline::RunState::Running,
-            ..setup.clone()
-        };
-        b.record_change(Some(&setup), &running, session, Some(within));
-        running.id
-    }
-
-    fn fight_start(b: &Book, run: Uuid) -> Option<u64> {
-        let at = b.events().iter().position(|e| e.run == Some(run)).unwrap();
-        timeline::clock(b.events())[at]
-    }
-
-    /// Review round 2, finding 1: Begin takes the plan line that the played fights on disk give,
-    /// in the same read that checks the journey, not a count kept in memory.
-    #[test]
-    fn pr284_r2_begin_uses_current_occurrence() {
-        let (dir, sessions, mut b, [_, second], id) = two_marked_lines();
-        let session = sessions.selected;
-        // A typed journey note waits for its pause, so the Timeline in memory is not read again.
-        let road = second.place(b.events(), session).unwrap().journey;
-        b.event_mut(&road).unwrap().notes = "Fog on the road.".into();
-        b.touch();
-        change_run_outside(dir.path(), &id);
-        let (mark, within) = sessions
-            .road_at_begin(&b, session, &bridge())
-            .unwrap()
-            .unwrap();
-        assert_eq!(mark, second, "the first line is taken by the changed fight");
-        let run = begin(&mut b, session, &within);
-        // The file changed under the note, so Splat asks before it confirms the road.
-        assert_eq!(
-            sessions.confirm_road(&mut b, session, run, &bridge(), &mark),
-            Some(checks::OffRoad::Changed)
-        );
-        assert!(b.conflict());
-    }
-
-    /// Review round 2, finding 4: a change that lands after Begin's read meets the production
-    /// check after the save's merge, which sends the fight after the session's last event. Here
-    /// the outside edit lands then: the fight's plan line is now the second one.
-    #[test]
-    fn pr284_r2_confirm_road_moves_a_fight_whose_line_changed_after_begin() {
-        let (dir, sessions, mut b, [first, _], id) = two_marked_lines();
-        let session = sessions.selected;
-        let (mark, within) = sessions
-            .road_at_begin(&b, session, &bridge())
-            .unwrap()
-            .unwrap();
-        assert_eq!(mark, first);
-        let run = begin(&mut b, session, &within);
-        change_run_outside(dir.path(), &id);
-        assert_eq!(
-            sessions.confirm_road(&mut b, session, run, &bridge(), &mark),
-            Some(checks::OffRoad::Changed)
-        );
-        assert_eq!(
-            fight_start(&b, run),
-            Some(2 * 1440),
-            "after the journey, not Day 1"
-        );
-        assert!(
-            !fs::read_to_string(dir.path().join("Timeline.md"))
-                .unwrap()
-                .contains("journey=")
-        );
-    }
-
-    /// Review round 2, finding 3: a marked line that the DM turns into a done scene shows its
-    /// words, never the mark, in Add to Log's field; the line itself keeps the mark.
-    #[test]
-    fn pr284_r2_scene_log_hides_mark() {
-        let line = "- [x] [[Captain Varra]] <!-- splat:check journey=t-road at=24 sum=12345678 --> Bring silver weapons.";
-        let body = format!("## Plan for tonight\n{line}\n");
-        let model = PlanModel::build(&body, &[], &[], None);
-        let ModelLine::Scene(scene) = &model.lines[0] else {
-            panic!("a scene")
-        };
-        assert_eq!(
-            words_outside_links(&scene.task.words),
-            "Bring silver weapons."
-        );
-        assert_eq!(scene.task.line, line, "acts on the line keep it whole");
-    }
-
-    /// Review round 2, finding 3: Lookup's search of session notes shows found lines as they
-    /// read, so a plan line's mark is not among its words.
-    #[test]
-    fn pr284_r2_search_shows_no_mark() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = plan_note(
-            dir.path(),
-            1,
-            "Road",
-            "2026-11-12",
-            "## Plan for tonight\n- [[Bridge Ambush]] <!-- splat:check journey=t-road at=24 sum=12345678 --> Bring silver weapons.\n",
-        );
-        let mut sessions = Sessions {
-            folder: Some(dir.path().to_owned()),
-            ..Sessions::default()
-        };
-        sessions.refresh();
-        let book = Book::default();
-        let mut lookup = crate::lookup::Lookup::default();
-        let mut seen = None;
-        sessions.follow_written(&book, &mut lookup, &mut seen);
-        let revision = lookup.written_revision();
-        let original = std::fs::read_to_string(&note.path).unwrap();
-        std::fs::write(
-            &note.path,
-            original.replace("silver weapons", "iron swords"),
-        )
-        .unwrap();
-        // Opening Lookup keeps the list snapshot while a new file read is pending.
-        lookup.toggle();
-        sessions.follow_written(&book, &mut lookup, &mut seen);
-        assert_eq!(lookup.written_revision(), revision);
-        let written = sessions.written(&book);
-        let text = &written[0].text;
-        assert!(
-            text.contains("Bring silver weapons.") && !text.contains("splat:check"),
-            "{text:?}"
-        );
-        sessions.refresh();
-        sessions.follow_written(&book, &mut lookup, &mut seen);
-        assert!(lookup.written_at(0).unwrap().text.contains("iron swords"));
-        sessions.select(Some(note.id));
-        sessions.gv_note_set("New words only in the draft.");
-        sessions.follow_written(&book, &mut lookup, &mut seen);
-        assert!(
-            lookup
-                .written_at(0)
-                .unwrap()
-                .text
-                .contains("New words only in the draft.")
-        );
-    }
-
-    /// Review finding 2: Begin reads the session note as the file holds it at that moment, not
-    /// the open draft, which can be older.
-    #[test]
-    fn pr284_review_begin_reads_current_note() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = plan_note(dir.path(), 1, "Road", "2026-11-12", "## Plan for tonight\n");
-        let session = Some(note.id);
-        let mut b = Book::default();
-        b.add(Kind::Day, session);
-        let road = b.add(Kind::Travel, session);
-        let e = b.event_mut(&road).unwrap();
-        e.duration = "2 days".into();
-        e.checks = vec![timeline::Check::new(
-            24,
-            "16 · [[Bridge Ambush]] waits.".into(),
-        )];
-        let mark = checks::RoadMark::new(&road, &e.checks[0]).unwrap();
-        let text = fs::read_to_string(&note.path).unwrap().replace(
-            "## Plan for tonight",
-            &format!(
-                "## Plan for tonight\n- [[Bridge Ambush]] {}",
-                mark.comment()
-            ),
-        );
-        fs::write(&note.path, &text).unwrap();
-        let sessions = Sessions {
-            selected: session,
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            draft: Some(Draft::open(&note.path, note.id).unwrap()),
-            ..Sessions::default()
-        };
-        assert_eq!(
-            sessions.road_mark(session, &bridge(), b.events()),
-            Some(mark.clone())
-        );
-        fs::write(
-            &note.path,
-            text.replace("[[Bridge Ambush]]", "[[Encounters/Bridge Ambush|ford]]"),
-        )
-        .unwrap();
-        assert_eq!(
-            sessions.road_mark(session, &bridge(), b.events()),
-            Some(mark.clone()),
-            "a path link keeps its journey check"
-        );
-        // Obsidian takes the mark off this plan line before Begin combat.
-        fs::write(&note.path, text.replace(&mark.comment(), "")).unwrap();
-        assert_eq!(sessions.road_mark(session, &bridge(), b.events()), None);
-        assert_eq!(sessions.road_at_begin(&b, session, &bridge()), None);
-        fs::remove_file(&note.path).unwrap();
-        assert_eq!(
-            sessions.road_mark(session, &bridge(), b.events()),
-            None,
-            "a note that cannot be read says nothing about travel"
-        );
-        assert_eq!(sessions.road_at_begin(&b, session, &bridge()), None);
-    }
-
-    #[test]
-    fn group_removal_deletes_only_an_isolated_plan_link() {
-        let mut body =
-            "## Plan for tonight\n- [[Rival Team]]\n## Notes\n- [[Rival Team]]\n".to_owned();
-        unlink_group(&mut body, "Rival Team");
-        assert_eq!(body, "## Plan for tonight\n## Notes\n- [[Rival Team]]\n");
-        let mut body = "## Plan for tonight\nMeet [[Rival Team|the rivals]] at dusk.\n".to_owned();
-        unlink_group(&mut body, "Rival Team");
-        assert_eq!(body, "## Plan for tonight\nMeet the rivals at dusk.\n");
-        let mut mixed =
-            "[[Rival Team]]\n## Plan for tonight\n- [[Groups/Rival Team|the rivals]]\n".to_owned();
-        unlink_group(&mut mixed, "Rival Team");
-        assert_eq!(
-            mixed, "[[Rival Team]]\n## Plan for tonight\n",
-            "a group name in the recap leaves its plan path removable"
-        );
-    }
-
-    #[test]
-    fn removing_one_planned_fight_keeps_other_links_prose_and_sections() {
-        let body = "## Recap of last time\n- [[Bridge]]\n## Plan for tonight\n- [[Bridge]]\n- [[Bridge]]\nMeet [[Bridge|the guard]] at dusk.\n- [[Shrine]]\n## What happened\n- [[Bridge]]\n";
-        let changed = unlink_planned_fight(body, "Bridge", 1);
-        assert_eq!(
-            changed,
-            body.replacen("- [[Bridge]]\n- [[Bridge]]", "- [[Bridge]]", 1)
-        );
-        assert_eq!(
-            unlink_planned_fight(body, "Bridge", 2),
-            body.replace(
-                "Meet [[Bridge|the guard]] at dusk.",
-                "Meet the guard at dusk."
-            )
-        );
-        assert_eq!(unlink_planned_fight(body, "Missing", 0), body);
-    }
-
-    #[test]
-    fn fmt_f1_unlink_plan_task_removes_whole_line_only_in_plan() {
-        let body = "## Recap\n- [ ] [[Bridge]]\n## Plan for tonight\n- [ ] [[Bridge]]\n- [x] [[Bridge|Again]]\nMeet [[Bridge]] at dusk.\n## What happened\n- [ ] [[Bridge]]\n";
-        assert_eq!(
-            unlink_planned_fight(body, "Bridge", 0),
-            body.replacen(
-                "## Plan for tonight\n- [ ] [[Bridge]]\n",
-                "## Plan for tonight\n",
-                1
-            )
-        );
-        assert_eq!(
-            unlink_planned_fight(body, "Bridge", 1),
-            body.replace("- [x] [[Bridge|Again]]\n", "")
-        );
-        assert_eq!(
-            crate::sessions::each_linked_name("- [ ] [[Bridge]]\n- [x] [[Shrine]]"),
-            ["Bridge", "Shrine"]
-        );
-    }
-
-    /// When a note is renamed outside Splat, the folder scan
-    /// follows the one note with that ID, and the Undo's file goes with it. A copy that claims
-    /// the ID, and wins by its plainer name, does not take the Undo.
-    #[test]
-    fn undo_remove_follows_a_moved_note_and_not_a_copy() {
-        for copy in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let note = plan_note(
-                dir.path(),
-                1,
-                "One",
-                "2026-11-01",
-                "## Plan for tonight\n\n- [[Bridge]]\n",
-            );
-            let draft = Draft::open(&note.path, note.id).unwrap();
-            let original = fs::read(&note.path).unwrap();
-            let words = draft.body.as_str();
-            let link = crate::sessions::plan_links_in(&crate::sessions::headings(words)).remove(0);
-            let mut sessions = Sessions {
-                selected: Some(note.id),
-                notes: crate::design::memo::Revised::new(vec![note.clone()]),
-                folder: Some(dir.path().to_owned()),
-                draft: Some(draft),
-                ..Sessions::default()
-            };
-            sessions.remove_plan_link("Bridge".into(), &link);
-            let renamed = dir.path().join("Session 1, at the ford.md");
-            fs::rename(&note.path, &renamed).unwrap();
-            let plainer = dir.path().join("S.md");
-            if copy {
-                fs::copy(&renamed, &plainer).unwrap();
-            }
-            sessions.scan_folder();
-            let draft = sessions.draft.as_ref().unwrap();
-            let owner = sessions.of_session(Some(note.id));
-            let shown = sessions.note_changes[&owner].get(&owner).unwrap();
-            let undo = &shown.value().undo;
-            assert_eq!(&draft.path, if copy { &plainer } else { &renamed });
-            assert_eq!(
-                (shown.value().session.session, draft.body.as_str()),
-                (sessions.selected, undo.after())
-            );
-            assert_eq!(undo.live(draft), !copy, "a copy: {copy}");
-            let ticket = shown.ticket_for_caller_test();
-            sessions.follow_note_change();
-            if copy {
-                assert!(sessions.note_changes.is_empty(), "a copy cannot offer Undo");
-                continue;
-            }
-            let other = plan_note(
-                dir.path(),
-                2,
-                "Two",
-                "2026-11-02",
-                "## Plan for tonight\n\n- [[Bridge]]\n",
-            );
-            sessions.refresh();
-            sessions.select(Some(other.id));
-            sessions.remove_plan_link("Bridge".into(), &link);
-            let other_file = fs::read(&other.path).unwrap();
-            assert!(!String::from_utf8_lossy(&other_file).contains("[[Bridge]]"));
-            let other_owner = sessions.of_session(Some(other.id));
-            let second = sessions.note_changes[&other_owner]
-                .get(&other_owner)
-                .unwrap()
-                .ticket_for_caller_test();
-            sessions.select(Some(note.id));
-            sessions.undo_note_change(ticket);
-            assert_eq!(
-                fs::read(&renamed).unwrap(),
-                original,
-                "Undo followed the rename"
-            );
-            assert!(sessions.draft.as_ref().unwrap().body.contains("[[Bridge]]"));
-            assert_eq!(
-                fs::read(&other.path).unwrap(),
-                other_file,
-                "the other removal stays"
-            );
-            sessions.select(Some(other.id));
-            sessions.follow_note_change();
-            assert!(sessions.note_changes.contains_key(&other_owner));
-            let outside = format!(
-                "{}Edited outside.\n",
-                String::from_utf8(other_file).unwrap()
-            );
-            fs::write(&other.path, &outside).unwrap();
-            sessions.undo_note_change(second);
-            assert_eq!(fs::read_to_string(&other.path).unwrap(), outside);
-            assert!(
-                sessions.scenes.fault.is_some(),
-                "Undo explains why the outside edit stayed"
-            );
-        }
-    }
-
-    #[test]
-    fn a_deleted_run_replaces_a_removal_result_until_the_book_removal_changes() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut book = Book::default();
-        let first = book.add(Kind::Day, None);
-        let second = book.add(Kind::Day, None);
-        let run = Uuid::from_u128(7);
-        book.events_mut()[0].run = Some(run);
-        book.remove(&first);
-        // The plan's Delete the saved run: the file goes, its result keeps the run's id, and
-        // the file owns its Undo.
-        let delete = |sessions: &mut Sessions, book: &Book, id: Option<Uuid>| {
-            let path = folder.path().join("run.json");
-            fs::write(&path, "{}").unwrap();
-            let info = crate::encounter_run::SavedRunInfo {
-                id,
-                seen: Some(splat_campaign::file_batch::Print::of(b"{}")),
-                ..crate::encounter_run::SavedRunInfo::fixture(
-                    path,
-                    "Bridge Ambush",
-                    crate::encounter_run::Standing::Unfinished,
-                )
-            };
-            let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
-            sessions.record_deleted_run(book, deleted, id);
-        };
-        let mut sessions = Sessions::default();
-        // The deletion's footer line is the plan store's entry, and its Undo acts by the line's
-        // ticket.
-        let owner = folder.path().join("run.json");
-        let ticket = |sessions: &Sessions| {
-            sessions
-                .deleted_run
-                .ticket(&owner)
-                .expect("the deletion is in the plan's store")
-        };
-        let undo = |sessions: &mut Sessions, ticket| {
-            sessions.undo_deleted_run(ticket);
-        };
-        let undo_last = |sessions: &mut Sessions| undo(sessions, ticket(sessions));
-        assert!(!sessions.removal_superseded(&book));
-        // A deleted run of another fight, or a run with no id, leaves the removal's result.
-        for other in [Some(Uuid::from_u128(8)), None] {
-            delete(&mut sessions, &book, other);
-            assert!(!sessions.removal_superseded(&book));
-            undo_last(&mut sessions);
-        }
-        // The removed event's own run replaces its result.
-        delete(&mut sessions, &book, Some(run));
-        assert!(sessions.removal_superseded(&book));
-        // Undo delete run ends only the deletion's result: the run file returns, and the
-        // removal's result shows again (review of PR 245, path 2).
-        undo_last(&mut sessions);
-        assert!(folder.path().join("run.json").exists());
-        assert!(book.removed().is_some());
-        assert!(!sessions.removal_superseded(&book));
-        // Undo on Timeline ends the removal, and the plan sees the edit.
-        delete(&mut sessions, &book, Some(run));
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        sessions.follow_deletion_folder();
-        assert!(!sessions.removal_superseded(&book));
-        // Removing the same event again is a new step: its result shows (path 1).
-        book.remove(&first);
-        assert!(
-            !sessions.removal_superseded(&book),
-            "a new removal of the same event keeps its own result"
-        );
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.remove(&second);
-        assert!(!sessions.removal_superseded(&book));
-        // Re-check of PR 245: with a note open, Timeline's Undo remove and a new removal of the
-        // same event both happen before the plan draws again. The note and the events then
-        // equal their previous state. The deletion result stays and the new removal
-        // still shows its message and Undo remove, because it is a different action.
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        let note = folder.path().join("note.md");
-        fs::write(&note, "## What happened\n\nThe bridge held.\n").unwrap();
-        sessions.draft = Some(Draft::without_id(&note).unwrap());
-        book.remove(&first);
-        delete(&mut sessions, &book, Some(run));
-        assert!(sessions.removal_superseded(&book));
-        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.remove(&first);
-        sessions.follow_deletion_folder();
-        assert!(
-            sessions.deleted_run.ticket(&owner).is_some(),
-            "the plan's cleanup sees no edit, so the deletion result stays"
-        );
-        assert!(book.removed().is_some());
-        assert!(
-            !sessions.removal_superseded(&book),
-            "the new removal of the same event shows its message and Undo remove"
-        );
-        // M-N1.2: A, a deletion, undone by its line; B, a new deletion; a press left over on
-        // A's line reaches nothing, and B's line puts B's run back.
-        let run_file = folder.path().join("run.json");
-        undo_last(&mut sessions);
-        delete(&mut sessions, &book, Some(run));
-        let (a, a_again) = (ticket(&sessions), ticket(&sessions));
-        undo(&mut sessions, a);
-        assert!(run_file.exists(), "A's line puts A's run back");
-        delete(&mut sessions, &book, Some(run));
-        undo(&mut sessions, a_again);
-        assert!(
-            !run_file.exists() && sessions.deleted_run.ticket(&owner).is_some(),
-            "a press on A's line leaves B alone"
-        );
-        let b = ticket(&sessions);
-        undo(&mut sessions, b);
-        assert!(run_file.exists(), "B's line puts B's run back");
-        delete(&mut sessions, &book, Some(run));
-        let second = folder.path().join("second.json");
-        fs::write(&second, "Other fight").unwrap();
-        let info = crate::encounter_run::SavedRunInfo {
-            seen: Some(splat_campaign::file_batch::Print::of(b"Other fight")),
-            ..crate::encounter_run::SavedRunInfo::fixture(
-                &second,
-                "Second",
-                crate::encounter_run::Standing::Ended,
-            )
-        };
-        sessions.delete_plan_run(&info, &book);
-        sessions
-            .draft
-            .as_mut()
-            .unwrap()
-            .body
-            .own(|body| body.push_str("A new clue."));
-        sessions.follow_deletion_folder();
-        undo_last(&mut sessions);
-        assert_eq!(
-            fs::read(&run_file).unwrap(),
-            b"{}",
-            "Plan restores the first run after prose and a second deletion"
-        );
-        assert!(!second.exists(), "Plan leaves the second run deleted");
-        fs::write(&second, "Synced").unwrap();
-        let ticket_b = sessions.deleted_run.ticket(&second).unwrap();
-        undo(&mut sessions, ticket_b);
-        assert_eq!(
-            fs::read(&second).unwrap(),
-            b"Synced",
-            "a replacement survives Undo"
-        );
-        // Review A item 3: a deletion in folder A, then the session folder changes to B and
-        // another note opens there. The edit ends the deletion as folder A's result, so back in
-        // A no Undo delete comes back.
-        delete(&mut sessions, &book, Some(run));
-        let a = sessions.folder.clone();
-        sessions.folder = Some(folder.path().join("B"));
-        sessions.draft = None;
-        sessions.follow_deletion_folder();
-        sessions.folder = a;
-        assert!(
-            sessions.deleted_run.ticket(&owner).is_none(),
-            "A's deletion result ended with A's edit"
-        );
-        // Review of PR 629 (P2): a campaign switch ends the old campaign's entries, whatever
-        // folder the new campaign has.
-        delete(&mut sessions, &book, Some(run));
-        assert!(!sessions.deleted_run.is_empty());
-        sessions.open_campaign(None);
-        assert!(
-            sessions.deleted_run.is_empty(),
-            "the old campaign's plan results end with the switch"
-        );
-    }
-
-    #[test]
-    fn t11_10_a_planned_result_goes_before_the_first_fight_still_to_come() {
-        let session = Uuid::from_u128(7);
-        let fights = [
-            planned_fight("Wolf Pack", "Encounters/Wolf Pack.md"),
-            planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md"),
-        ];
-        let names = targets(&fights, &[]);
-        let runs = &SavedRuns::new(vec![ended_run(&fights[0], 8), ended_run(&fights[1], 9)]);
-        let body = "# The Crossing\n\n## Plan for tonight\n\n- [[Wolf Pack]]\n- [[Bridge Ambush]]\n\n## What happened\n\n[[Wolf Pack]] came.\n";
-        let mut book = Book::default();
-        let play = |book: &mut Book, title: &str, run| {
-            let id = book.add(Kind::Encounter, Some(session));
-            let event = book.event_mut(&id).unwrap();
-            event.title = title.into();
-            event.run = Some(Uuid::from_u128(run));
-        };
-        let plan_wolves = |book: &Book| {
-            plan_first(
-                body,
-                "- [[Wolf Pack]]",
-                book.events(),
-                Some(session),
-                &names,
-                runs,
-            )
-            .unwrap()
-        };
-        play(&mut book, "Wolf Pack", 8);
-        // The first Wolf Pack was played, so Bridge Ambush is the first line to come.
-        let after = plan_wolves(&book);
-        assert_eq!(
-            after,
-            body.replace(
-                "- [[Bridge Ambush]]",
-                "- [[Wolf Pack]]\n- [[Bridge Ambush]]"
-            )
-        );
-        let to_come: Vec<&str> = plan_links(&after, book.events(), Some(session), &names, runs)
-            .into_iter()
-            .filter(|(_, _, waiting)| *waiting)
-            .map(|(_, fight, _)| names.file(fight).0)
-            .collect();
-        assert_eq!(
-            to_come,
-            ["Wolf Pack", "Bridge Ambush"],
-            "the new fight is the next row"
-        );
-        // W5-D1: planned from the day-two check of tonight's journey, the line carries the
-        // journey and the check, and Remove from plan takes the line.
-        book.add(Kind::Day, Some(session));
-        let road = book.add(Kind::Travel, Some(session));
-        let travel = book.event_mut(&road).unwrap();
-        travel.title = "Road to the ford".into();
-        travel.duration = "2 days".into();
-        travel.checks = vec![timeline::Check::new(
-            24,
-            "16 · [[Wolf Pack]] pick up the trail.".into(),
-        )];
-        let chosen = checks::Planned {
-            name: "Wolf Pack".into(),
-            check: ("Check at 24h".into(), travel.checks[0].words.clone()),
-        };
-        let line = road_plan_line(&book, &road, &chosen);
-        assert!(
-            line.starts_with("- [[Wolf Pack]] <!-- splat:check journey="),
-            "{line}"
-        );
-        let marked = plan_first(body, &line, book.events(), Some(session), &names, runs).unwrap();
-        assert_eq!(unlink_planned_fight(&marked, "Wolf Pack", 1), body);
-        // With every fight played, the line goes at the plan's end, before the next heading.
-        play(&mut book, "Bridge Ambush", 9);
-        let after = plan_wolves(&book);
-        assert_eq!(
-            after,
-            body.replace(
-                "- [[Bridge Ambush]]\n",
-                "- [[Bridge Ambush]]\n- [[Wolf Pack]]\n"
-            )
-        );
-        // A code block above the plan that is not closed: read back, the line would be code.
-        assert_eq!(
-            plan_first(
-                "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n",
-                "- [[Wolf Pack]]",
-                book.events(),
-                Some(session),
-                &names,
-                runs,
-            )
-            .map_err(|why| why.in_code),
-            Err(true),
-            "a plan line in a code block is refused"
-        );
-        // A note with no plan section (the Short notes template) gets one, as a scene does: the
-        // fight is a row of the plan.
-        let tarn = targets(&[planned_fight("Tarn", "Tarn.md")], &[]);
-        let short = crate::sessions::BUILT_IN_TEMPLATES[1].1;
-        let planned = plan_first(short, "- [[Tarn]]", &[], None, &tarn, runs).unwrap();
-        let rows = plan_links(&planned, &[], None, &tarn, runs);
-        assert!(
-            rows.len() == 1 && rows[0].2,
-            "a fight planned with no plan section is in the plan: {planned}"
-        );
-        // Row 123, point 3: the plan's rows (`PlanModel`) and the offer's and the write's reader
-        // (`plan_links`, through `JourneyPlan::read`) read one plan alike: a duplicate, a link
-        // with other words, a done task and a struck-out line.
-        let odd = "## Plan for tonight\n\n- [[Wolf Pack]]\n- [[wolf pack|the wolves]] again\n- [x] [[Bridge Ambush]]\n- ~~[[Shrine]]~~\n- [ ] Warn [[Hobb]] of the [[Shrine]]\n- [ ] Scout the [[Shrine]] first\n\n## After\n\n[[Shrine]]\n";
-        let fights = [
-            planned_fight("Wolf Pack", "Encounters/Wolf Pack.md"),
-            planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md"),
-            planned_fight("Shrine", "Encounters/Shrine.md"),
-        ];
-        let names = targets(&fights, &[]);
-        let rows: Vec<String> = PlanModel::build(odd, &fights, &[], None)
-            .lines
-            .iter()
-            .flat_map(|line| match line {
-                ModelLine::Fights(links) => links
-                    .iter()
-                    .map(|(_, found)| names.file(*found.one().unwrap()).0.to_owned())
-                    .collect(),
-                ModelLine::Scene(_) => Vec::new(),
-            })
-            .collect();
-        let read: Vec<String> = plan_links(odd, &[], Some(session), &names, runs)
-            .into_iter()
-            .map(|(_, fight, _)| names.file(fight).0.to_owned())
-            .collect();
-        assert_eq!(rows, read, "one reading of the plan's links");
-        assert_eq!(rows, ["Wolf Pack", "Wolf Pack", "Bridge Ambush", "Shrine"]);
-        // A scene whose words link a fight stays a scene row, with its box, also when the
-        // fight is its only link.
-        assert_eq!(
-            PlanModel::build(odd, &fights, &[], None).scene_lines(),
-            [
-                "- [ ] Warn [[Hobb]] of the [[Shrine]]",
-                "- [ ] Scout the [[Shrine]] first"
-            ]
-        );
-        // A fight linked by its path (as the link picker writes one that its name cannot make
-        // sure of) is the fight's line too, not a scene.
-        let by_path = "## Plan for tonight\n\n- [ ] [[Encounters/Bridge Ambush|the bridge]] Bring silver.\n- [ ] [[encounters/shrine.md]]\n";
-        assert!(
-            PlanModel::build(by_path, &fights, &[], None)
-                .scene_lines()
-                .is_empty(),
-            "a link by the fight's path is a fight line"
-        );
-        let mut north = planned_fight("Bridge Ambush", "Encounters/North/Ford.md");
-        north.id = Uuid::from_u128(77);
-        let mut south = planned_fight("Bridge Ambush", "Encounters/South/Ford.md");
-        south.id = Uuid::from_u128(78);
-        let twins = [south, north];
-        let paths = format!(
-            "## Plan for tonight\n\n- [ ] [[Encounters/North/Ford|the bridge]]\n- [[Encounters/South/Ford.md|at dawn]]\n- [[{}|old title]]\n",
-            twins[1].id
-        );
-        let plan = Plan {
-            targets: targets(&twins, &[]),
-            fights: &twins,
-            ..Plan::empty(crate::design::memo::Revised::new(()).revision())
-        };
-        let rows = PlanProjection::build(
-            plan.fights_revision,
-            Arc::new(PlanModel::build(&paths, &twins, &[], None)),
-            (&crate::sessions::headings(&paths), &[]),
-            &Book::default(),
-            Some(session),
-            &plan,
-        );
-        assert_eq!(
-            rows.planned
-                .iter()
-                .map(|row| row.found.one().copied())
-                .collect::<Vec<_>>(),
-            [1, 0, 1].map(|i| Some(Target::Fight(i))),
-            "each path and ID gives the intended fight row"
-        );
-        let saved = SavedRuns::new(vec![crate::encounter_run::SavedRunInfo {
-            id: Some(Uuid::from_u128(8)),
-            source: twins[1].id,
-            ..crate::encounter_run::SavedRunInfo::fixture(
-                "run.json",
-                "Wolf Pack",
-                crate::encounter_run::Standing::Ended,
-            )
-        }]);
-        let remaining = plan_links(&paths, book.events(), Some(session), &plan.targets, &saved);
-        assert_eq!(
-            remaining
-                .into_iter()
-                .map(|(_, target, waiting)| (target, waiting))
-                .collect::<Vec<_>>(),
-            [
-                (Target::Fight(1), false),
-                (Target::Fight(0), true),
-                (Target::Fight(1), true)
-            ],
-            "a changed fight takes only its first occurrence"
-        );
-        let mut badge = splat_session_records::encounters::PlannedIn::default();
-        badge.put(
-            session,
-            4,
-            std::path::Path::new("Session 4.md"),
-            vec![splat_session_records::encounters::PlanForm::Links(vec![
-                twins[1].id.to_string(),
-            ])]
-            .into(),
-        );
-        assert_eq!(
-            badge
-                .words_of(twins[1].id, &twins[1].name, &twins[1].path, &plan.targets)
-                .as_deref(),
-            Some("Planned in Session 4")
-        );
-
-        let offer = JourneyPlan::read(odd, &[], Some(session), &names, runs);
-        assert_eq!(offer.get("SHRINE"), Some(true));
-        assert_eq!(offer.get("Ravens"), None);
-        // A group link in a code block is the DM's example: the group is not to come.
-        let group = |name: &str| {
-            Arc::new(crate::encounter_run::RunGroup::empty(
-                Uuid::new_v4(),
-                format!("Groups/{name}.md"),
-                name.into(),
-            ))
-        };
-        let names = targets(&fights, &[group("Ash Pack")]);
-        let fenced = "## Plan for tonight\n\n```\n[[Ash Pack]]\n```\n";
-        let offer = JourneyPlan::read(fenced, &[], Some(session), &names, runs);
-        assert_eq!(
-            offer.get("Ash Pack"),
-            Some(false),
-            "a group link in a code block is not to come"
-        );
-        let linked = JourneyPlan::read(
-            &fenced.replace("```\n", ""),
-            &[],
-            Some(session),
-            &names,
-            runs,
-        );
-        assert_eq!(linked.get("Ash Pack"), Some(true));
-        // The plan, the check result and Remove read the same name as a note link.
-        let words = "## Plan for tonight\n\n- [ ] [[élan|Ambush]]\n- [[île]]\n";
-        let fights = [planned_fight("Élan", "Encounters/Élan.md")];
-        let plan = PlanModel::build(words, &fights, &[], None);
-        let offer = JourneyPlan::read(
-            words,
-            &[],
-            Some(session),
-            &targets(&fights, &[group("Île")]),
-            runs,
-        );
-        let mut left = words.to_owned();
-        unlink_group(&mut left, "Île");
-        assert_eq!(
-            (
-                plan.scene_lines().len(),
-                plan_links(words, &[], Some(session), &targets(&fights, &[]), runs).len(),
-                offer.get("élan"),
-                offer.get("ÎLE"),
-                left.as_str(),
-            ),
-            (
-                0,
-                1,
-                Some(true),
-                Some(true),
-                "## Plan for tonight\n\n- [ ] [[élan|Ambush]]\n"
-            ),
-            "a change of case keeps the same fight and group"
-        );
-    }
-
-    /// Row 123, R26 and points 1 to 3, 5: Timeline's `Plan “<name>”` for a journey of session B
-    /// while session A is open on the Sessions page. A keeps its selection, draft, unsent Scene
-    /// words, scene Undo and open event; B's note gets the line; the result and Undo are B's.
-    #[test]
-    fn row_123_timeline_plans_into_another_session_and_leaves_the_open_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let new_note = |number, title| {
-            plan_note(
-                dir.path(),
-                number,
-                title,
-                "2026-11-14",
-                "## Plan for tonight\n",
-            )
-        };
-        let b_note = new_note(1, "Road");
-        let a_note = new_note(2, "Keep");
-        let (a, b) = (a_note.id, b_note.id);
-        let mut book = Book::default();
-        book.open(Some(dir.path()));
-        let road = book.add(Kind::Travel, Some(b));
-        let journey = book.event_mut(&road).unwrap();
-        journey.duration = "1 day".into();
-        journey.checks = vec![timeline::Check::new(
-            0,
-            "19 · [[Shrine of Cinders]] and [[Bridge Ambush]] wait.".into(),
-        )];
-        let check = (
-            journey.checks[0].label.clone(),
-            journey.checks[0].words.clone(),
-        );
-        let names = PlanNames {
-            revision: Some(Uuid::from_u128(1)),
-            targets: targets(
-                &[
-                    planned_fight("Shrine of Cinders", "Encounters/Shrine of Cinders.md"),
-                    planned_fight("Bridge Ambush", "Encounters/Bridge Ambush.md"),
-                ],
-                &[],
-            ),
-            ..Default::default()
-        };
-        let by_path = "## Plan for tonight\n\n- [[Encounters/Bridge Ambush.md|the bridge]]\n";
-        assert_eq!(
-            JourneyPlan::read(by_path, &[], Some(b), &names.targets, &names.saved_runs)
-                .get("Bridge Ambush"),
-            Some(true),
-            "Timeline sees the fight already in the plan"
-        );
-        let chosen = |name: &str| checks::Planned {
-            name: name.into(),
-            check: check.clone(),
-        };
-        let plan_shrine = |sessions: &mut Sessions, book: &Book, journey: &str| {
-            sessions.plan_from_timeline(book, journey, &chosen("Shrine of Cinders"), &names)
-        };
-        let shrine_planned = |sessions: &mut Sessions, book: &Book| {
-            sessions
-                .journey_plan(book, &road, &names)
-                .get("Shrine of Cinders")
-        };
-        let check_disk = |sessions: &mut Sessions| {
-            sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
-        };
-        let campaign =
-            |name: &str| crate::persistence::Campaign::local(Uuid::new_v4(), name, dir.path());
-        let mut sessions = Sessions {
-            campaign: Some(campaign("Marches")),
-            selected: Some(a),
-            notes: crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]),
-            draft: Some(Draft::open(&a_note.path, a_note.id).unwrap()),
-            open_event: Some("an event of A".into()),
-            last_check: Some(DiskLook::after(None, 0.0)),
-            ..Sessions::default()
-        };
-        // A's scene Undo, and unsent Scene words.
-        let scene = sessions
-            .draft
-            .as_mut()
-            .unwrap()
-            .apply(a, Apply::Now, |words| {
-                Some(format!("{words}- [ ] Watch the ford\n"))
-            })
-            .unwrap();
-        sessions.keep_note_edit(NoteEdit::Scene, "Watch the ford".into(), scene.clone());
-        let owner = sessions.of_session(Some(a));
-        sessions.scene_drafts.open(a);
-        sessions.scene_drafts.set_words("Unsent scene".into());
-        let a_words = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
-        let b_file = |shrine: usize| {
-            let text = fs::read_to_string(&b_note.path).unwrap();
-            assert_eq!(
-                text.matches("[[Shrine of Cinders]]").count(),
-                shrine,
-                "{text}"
-            );
-            text
-        };
-        assert_eq!(shrine_planned(&mut sessions, &book), Some(false));
-        // Point 1: the press writes B's note, and A is as it was.
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        b_file(1);
-        assert_eq!(sessions.selected, Some(a));
-        assert_eq!(sessions.draft.as_ref().unwrap().path, a_note.path);
-        assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), a_words);
-        assert!(
-            sessions.note_changes[&owner]
-                .get(&owner)
-                .unwrap()
-                .value()
-                .undo
-                == scene,
-            "A's scene Undo stays"
-        );
-        assert_eq!(sessions.scene_drafts.line(), Some((a, "Unsent scene")));
-        assert_eq!(sessions.open_event.as_deref(), Some("an event of A"));
-        assert_eq!(shrine_planned(&mut sessions, &book), Some(true));
-        assert!(sessions.planned_live(), "the result is B's, and holds");
-        // An unrelated act on A leaves B's result; Undo takes back only B's line.
-        sessions
-            .draft
-            .as_mut()
-            .unwrap()
-            .apply(a, Apply::Now, |words| Some(format!("{words}More.\n")))
-            .unwrap();
-        assert!(sessions.planned_live());
-        assert_eq!(sessions.try_plan_undo(), None);
-        b_file(0);
-        assert!(sessions.draft.as_ref().unwrap().body.ends_with("More.\n"));
-        assert!(sessions.note_changes.contains_key(&owner));
-        sessions.follow_note_change();
-        assert!(
-            !sessions.note_changes.contains_key(&owner),
-            "A’s own edit ends its old scene Undo"
-        );
-        // Plan while B is selected and still holds a typed line. Undo on Timeline with A selected.
-        sessions.select(Some(b));
-        let draft = sessions.draft.as_mut().unwrap();
-        draft
-            .body
-            .own(|body| body.push_str("The sand ferry is late.\n"));
-        draft.edited();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        assert!(b_file(1).contains("The sand ferry is late."));
-        sessions.select(Some(a));
-        assert_eq!(sessions.try_plan_undo(), None);
-        assert!(
-            b_file(0).contains("The sand ferry is late."),
-            "a closed note keeps its saved typing"
-        );
-
-        // Point 2: an edit outside Splat with the file's time kept is seen at the next disk check.
-        let modified = fs::metadata(&b_note.path).unwrap().modified().unwrap();
-        let edit_keeping_time = |text: String| {
-            fs::write(&b_note.path, text).unwrap();
-            fs::File::options()
-                .write(true)
-                .open(&b_note.path)
-                .unwrap()
-                .set_modified(modified)
-                .unwrap();
-        };
-        let text = b_file(0);
-        edit_keeping_time(text.replace(
-            "## Plan for tonight\n",
-            "## Plan for tonight\n- [[Shrine of Cinders]]\n",
-        ));
-        check_disk(&mut sessions);
-        assert_eq!(
-            shrine_planned(&mut sessions, &book),
-            Some(true),
-            "an outside edit with the same file time changes the offer"
-        );
-        edit_keeping_time(text.clone());
-        check_disk(&mut sessions);
-        assert_eq!(shrine_planned(&mut sessions, &book), Some(false));
-        // Point 3: a line for Bridge Ambush, then Shrine of Cinders added outside before the
-        // press that the offer still shows: no second line, and Bridge Ambush's Undo stays.
-        sessions
-            .plan_from_timeline(&book, &road, &chosen("Bridge Ambush"), &names)
-            .unwrap();
-        let with_bridge = b_file(0);
-        fs::write(
-            &b_note.path,
-            with_bridge.replace(
-                "## Plan for tonight\n",
-                "## Plan for tonight\n- [[Shrine of Cinders]]\n",
-            ),
-        )
-        .unwrap();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        b_file(1);
-        assert_eq!(
-            sessions.planned_fight().as_deref(),
-            Some("Bridge Ambush"),
-            "the earlier Undo stays"
-        );
-        // Point 5: B changed on disk; the failed Undo names its journey.
-        let changed = b_file(1).replace("[[Shrine of Cinders]]", "[[Shrine of Cinders]] (moved)");
-        fs::write(&b_note.path, changed).unwrap();
-        check_disk(&mut sessions);
-        let words = sessions.try_plan_undo().expect("the Undo is refused");
-        assert_eq!(
-            words,
-            "The plan line for Bridge Ambush was not removed from Session 1: Road. The session \
-             note changed on disk. Open that session’s notes and remove the plan line there."
-        );
-        // Review 3, point 4: the answer stays while its journey stands, also after the change
-        // that caused it is seen; it ends with its journey.
-        check_disk(&mut sessions);
-        sessions.follow_plan_line();
-        sessions.end_plan_answers_of_lost_journeys(&book);
-        assert_eq!(
-            sessions.plan_line_refusal().as_deref(),
-            Some(words.as_str())
-        );
-        let mut gone = Book::default();
-        gone.touch();
-        sessions.end_plan_answers_of_lost_journeys(&gone);
-        assert_eq!(
-            sessions.plan_line_refusal(),
-            None,
-            "it ends with its journey"
-        );
-        assert!(
-            !sessions.planned_live(),
-            "with it, the result whose Undo waits"
-        );
-        // Review 3, point 3: a folder that cannot take a replacement file. A failed save leaves
-        // the offer at Plan; a failed Undo leaves it at In the plan.
-        fs::write(&b_note.path, &text).unwrap();
-        let read_only = |only: bool| {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = if only { 0o555 } else { 0o755 };
-            fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
-        };
-        read_only(true);
-        let refused = plan_shrine(&mut sessions, &book, &road);
-        read_only(false);
-        assert!(
-            refused
-                .as_ref()
-                .is_err_and(|words| words.starts_with("Plan line not added. ")),
-            "{refused:?}"
-        );
-        b_file(0);
-        assert_eq!(
-            shrine_planned(&mut sessions, &book),
-            Some(false),
-            "unsaved words are not taken for saved ones"
-        );
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        read_only(true);
-        let failed = sessions.try_plan_undo();
-        read_only(false);
-        // E2, R45 (c): B is not selected; its draft of its own was dropped, so the line is still
-        // in the file. The answer says so, in the error tone, with its one step, by hand.
-        assert_eq!(
-            failed.as_deref(),
-            Some(
-                "The plan line for Shrine of Cinders was not removed from Session 1: Road. The \
-                 session note could not be saved. Open that session’s notes and remove the plan \
-                 line there."
-            )
-        );
-        assert_eq!(sessions.plan_line_tone(Some(b)), Some(Tone::Error), "R41");
-        assert_eq!(sessions.selected, Some(a), "R26: B is not selected");
-        b_file(1);
-        assert_eq!(
-            shrine_planned(&mut sessions, &book),
-            Some(true),
-            "the line that stays in the file is in the plan"
-        );
-        assert_eq!(
-            sessions.try_plan_undo(),
-            failed,
-            "R45: no Undo again; the press does nothing"
-        );
-        b_file(1);
-        // Review 4: the plan's own `Undo add plan line`, with the journey's block closed, fails;
-        // the plan's footer says why while the journey stands, and the fault ends with it.
-        fs::write(&b_note.path, &text).unwrap();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        assert_ne!(sessions.open_event.as_deref(), Some(road.as_str()));
-        read_only(true);
-        let said = sessions.try_plan_undo();
-        read_only(false);
-        assert!(
-            said.as_deref()
-                .is_some_and(|words| words.starts_with("The plan line for Shrine of Cinders ")),
-            "{said:?}"
-        );
-        let without: Vec<_> = book
-            .events()
-            .iter()
-            .filter(|event| event.id != road)
-            .cloned()
-            .collect();
-        let mut without_book = Book::default();
-        *without_book.events_mut() = without;
-        without_book.touch();
-        sessions.end_plan_answers_of_lost_journeys(&without_book);
-        assert_eq!(sessions.plan_line_refusal(), None, "J left");
-        // Review 3, point 2: B open with unsaved words, its file renamed outside; the scan
-        // finds the new file. The act is refused, and nothing writes either file.
-        fs::write(&b_note.path, &text).unwrap();
-        sessions.select(Some(b));
-        sessions
-            .draft
-            .as_mut()
-            .unwrap()
-            .body
-            .own(|body| body.push_str("Typed, not saved.\n"));
-        sessions.draft.as_mut().unwrap().edited();
-        let moved = dir.path().join("Moved road.md");
-        fs::rename(&b_note.path, &moved).unwrap();
-        sessions.notes.revise(|notes| {
-            notes[1].path = moved.clone();
-            crate::design::memo::Changed::Yes
-        });
-        let refused = plan_shrine(&mut sessions, &book, &road);
-        assert!(
-            refused
-                .as_ref()
-                .is_err_and(|words| words.starts_with("Plan line not added. Session 1")),
-            "{refused:?}"
-        );
-        assert_eq!(
-            fs::read_to_string(&moved).unwrap(),
-            text,
-            "no second writer"
-        );
-        assert!(!b_note.path.exists());
-        fs::rename(&moved, &b_note.path).unwrap();
-        sessions.notes.revise(|notes| {
-            notes[1].path = b_note.path.clone();
-            crate::design::memo::Changed::Yes
-        });
-        sessions.draft = None;
-        sessions.select(Some(a));
-        // Final review point 1: B open, its plan line's save fails (the Undo waits in the
-        // draft); write access comes back; selecting A saves B's draft with the line. Undo then
-        // takes the line out of the file.
-        fs::write(&b_note.path, &text).unwrap();
-        sessions.select(Some(b));
-        read_only(true);
-        let unsaved = plan_shrine(&mut sessions, &book, &road);
-        read_only(false);
-        assert!(unsaved.is_err(), "{unsaved:?}");
-        b_file(0);
-        sessions.select(Some(a));
-        b_file(1);
-        assert_eq!(sessions.try_plan_undo(), None);
-        b_file(0);
-        // Final review point 2: planned for the journey in B while A is open. Wherever the
-        // journey goes, A's plan shows neither B's result nor its Undo; B's keeps them, and B's
-        // note keeps its line.
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        assert!(!sessions.plan_line_shown_in(Some(a)), "not in A's plan");
-        assert!(sessions.plan_line_shown_in(Some(b)));
-        b_file(1);
-        // Final review point 4: a quiet frame checks no words.
-        let checks = || timeline::page::PLAN_LINE_CHECKS.get();
-        sessions.plan_line_shown_in(Some(b));
-        let before = checks();
-        for _ in 0..3 {
-            assert!(sessions.plan_line_shown_in(Some(b)));
-        }
-        assert_eq!(checks(), before, "the result's validity is cached");
-        sessions.travel.planned = design::Results::new();
-        // The open session is the journey's: the act goes through its draft, as on the plan.
-        fs::write(&b_note.path, &text).unwrap();
-        sessions.select(Some(b));
-        plan_shrine(&mut sessions, &book, &road).unwrap_or_else(|fault| panic!("{fault}"));
-        assert!(
-            sessions
-                .draft
-                .as_ref()
-                .unwrap()
-                .body
-                .contains("[[Shrine of Cinders]]")
-                && sessions.planned_live()
-        );
-        b_file(1);
-        // Final review, last point: with only the Note tab shown (no view of the result drawn),
-        // the DM types a letter, it saves, they delete it, it saves. Each frame's `poll` meets
-        // the edit: the result ends, and the restored words do not bring it back to either
-        // reader.
-        let home_campaign = sessions.campaign.clone();
-        let frame = |sessions: &mut Sessions| {
-            sessions.last_scan = Some(crate::frame_clock::now());
-            sessions.poll(
-                &crate::state_context::StateContext::new(),
-                home_campaign.as_ref(),
-                &mut Book::default(),
-            );
-        };
-        frame(&mut sessions);
-        assert!(!sessions.travel.planned.is_empty());
-        let restored = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
-        for words in [format!("{restored}x"), restored.clone()] {
-            let draft = sessions.draft.as_mut().unwrap();
-            let _ = draft.body.own(|body| body.replace(words));
-            draft.edited();
-            frame(&mut sessions);
-            sessions.draft.as_mut().unwrap().save();
-            frame(&mut sessions);
-        }
-        assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), restored);
-        assert!(
-            !sessions.plan_line_shown_in(Some(b)),
-            "the plan offers no result"
-        );
-        // Timeline's footer (`plan_line_result`) shows the result only while this holds.
-        assert!(!sessions.planned_live(), "Timeline offers no result");
-        assert_eq!(sessions.try_plan_undo(), None, "no Undo");
-        b_file(1);
-        // Review 3, point 1: another campaign ends the result, and its Undo reaches no note.
-        // A live result first (the edit cycle above ended the last one).
-        sessions.select(Some(a));
-        fs::write(&b_note.path, &text).unwrap();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        assert!(sessions.planned_live(), "a live result before the change");
-        sessions.campaign = Some(campaign("Other"));
-        assert!(!sessions.planned_live(), "another campaign ends it");
-        assert_eq!(sessions.try_plan_undo(), None);
-        b_file(1);
-        // So does the session's note leaving the folder.
-        sessions.campaign = Some(campaign("Marches"));
-        sessions.travel.planned = design::Results::new();
-        sessions.select(Some(a));
-        fs::write(&b_note.path, &text).unwrap();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        assert!(sessions.planned_live());
-        sessions.notes.revise(|notes| {
-            notes.retain(|note| note.id != b);
-            crate::design::memo::Changed::Yes
-        });
-        sessions.notes_revision += 1;
-        assert!(!sessions.planned_live());
-        assert_eq!(sessions.try_plan_undo(), None);
-        b_file(1);
-        // Final review point 3: the campaign-change event itself ends the result: A, then B,
-        // then A again, with no read of the result between.
-        sessions.notes = crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]);
-        sessions.notes_revision += 1;
-        fs::write(&b_note.path, &text).unwrap();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        assert!(sessions.planned_live());
-        let home = sessions.campaign.clone().unwrap();
-        sessions.open_campaign(Some(&campaign("Other")));
-        sessions.open_campaign(Some(&home));
-        sessions.notes = crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]);
-        sessions.notes_revision += 1;
-        check_disk(&mut sessions);
-        assert!(!sessions.planned_live(), "the result ended at the change");
-        assert_eq!(sessions.try_plan_undo(), None);
-        b_file(1);
-        // E1: a refused Undo is owned by its note and journey. A's (B's note, the road) stays
-        // through an act on another note's line, failed or successful, and both readers show
-        // what is theirs; Undo of A after its source is restored takes A's words and data back
-        // together, and the other line stays.
-        let keep = book.add(Kind::Travel, Some(a));
-        let road_checks = book.event_mut(&road).unwrap().checks.clone();
-        book.event_mut(&keep).unwrap().checks = road_checks;
-        let a_file = || fs::read_to_string(&a_note.path).unwrap();
-        fs::write(&b_note.path, &text).unwrap();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        let as_left = b_file(1);
-        fs::write(&b_note.path, format!("{as_left}Outside.\n")).unwrap();
-        check_disk(&mut sessions);
-        let refused = sessions.try_plan_undo_for(Some(b)).expect("A is refused");
-        let before = a_file();
-        read_only(true);
-        let failed = plan_shrine(&mut sessions, &book, &keep);
-        read_only(false);
-        assert!(failed.is_err(), "{failed:?}");
-        assert_eq!(a_file(), before);
-        assert_eq!(
-            sessions.plan_line_refusal_for(Some(b)).as_deref(),
-            Some(refused.as_str()),
-            "a failed act on another line keeps A's answer"
-        );
-        plan_shrine(&mut sessions, &book, &keep).unwrap();
-        assert!(a_file().contains("[[Shrine of Cinders]]"));
-        assert_eq!(
-            sessions.plan_line_refusal_for(Some(b)).as_deref(),
-            Some(refused.as_str()),
-            "a successful act on another line keeps A's answer"
-        );
-        assert!(sessions.plan_line_shown_in(Some(a)) && sessions.plan_line_shown_in(Some(b)));
-        // R45 (a): A's refused line offers no Undo again; a press writes nothing.
-        let outside = fs::read_to_string(&b_note.path).unwrap();
-        assert_eq!(
-            sessions.try_plan_undo_for(Some(b)).as_deref(),
-            Some(refused.as_str())
-        );
-        assert_eq!(fs::read_to_string(&b_note.path).unwrap(), outside);
-        // N1: the same fight in two sessions: Timeline's two lines and their Undos name their
-        // sessions.
-        let painted = |sessions: &mut Sessions| -> Vec<(String, String)> {
-            let campaign = sessions.campaign_id();
-            sessions
-                .travel
-                .planned
-                .newest_first(&campaign)
-                .map(|shown| {
-                    let (words, step) = plan_line_words(shown.value(), true);
-                    (words.to_string(), step.label())
-                })
-                .collect()
-        };
-        let labels = painted(&mut sessions);
-        assert_eq!(
-            labels,
-            [
-                (
-                    "“Shrine of Cinders” is in the plan of Session 2: Keep.".to_owned(),
-                    "Undo add plan line for Shrine of Cinders in Session 2: Keep".to_owned()
-                ),
-                (
-                    "“Shrine of Cinders” is in the plan of Session 1: Road.".to_owned(),
-                    "Undo add plan line for Shrine of Cinders in Session 1: Road".to_owned()
-                ),
-            ]
-        );
-        // E5: with a refused answer kept, an unchanged frame looks up no owner and walks no
-        // entry.
-        let scans = || PLAN_OWNER_SCANS.get();
-        let walks = || PLAN_FOLLOW_WALKS.get();
-        sessions.follow_plan_line();
-        sessions.end_plan_answers_of_lost_journeys(&book);
-        let (still, walked) = (scans(), walks());
-        for _ in 0..3 {
-            sessions.follow_plan_line();
-            sessions.end_plan_answers_of_lost_journeys(&book);
-        }
-        assert_eq!(scans(), still, "no owner scan on an unchanged frame");
-        assert_eq!(
-            walks(),
-            walked,
-            "no walk of the entries on an unchanged frame"
-        );
-        // R45 (e): both readers' lines, made on unchanged frames, walk no entry either; the
-        // refused line offers no Undo, the other line does.
-        let draw = |sessions: &mut Sessions| {
-            let frame = PaneFrame::new();
-            let timeline = sessions.plan_line_kept(&frame, &frame, None, ());
-            let plan = sessions.plan_line_kept(&frame, &frame, Some(Some(b)), ());
-            assert_eq!((timeline.len(), plan.len()), (2, 1));
-        };
-        draw(&mut sessions);
-        let walked = walks();
-        for _ in 0..3 {
-            draw(&mut sessions);
-        }
-        assert_eq!(
-            walks(),
-            walked,
-            "no walk of the entries on an unchanged frame"
-        );
-        // R45 (a): the DM removes A's line by hand, as the answer asks: when A's note no longer
-        // holds the line, A's answer ends. The other line stays.
-        let by_hand: String = outside
-            .lines()
-            .filter(|line| !line.contains("[[Shrine of Cinders]]"))
-            .map(|line| format!("{line}\n"))
-            .collect();
-        fs::write(&b_note.path, &by_hand).unwrap();
-        check_disk(&mut sessions);
-        sessions.follow_plan_line();
-        assert_eq!(
-            sessions.plan_line_refusal_for(Some(b)),
-            None,
-            "the line is gone: it ends"
-        );
-        assert!(!sessions.plan_line_shown_in(Some(b)));
-        assert!(
-            a_file().contains("[[Shrine of Cinders]]"),
-            "the other line's data stays"
-        );
-        assert!(sessions.plan_line_shown_in(Some(a)), "and its result");
-        // E1: a refused answer is its note's: a rename of the note's file inside its folder,
-        // found by a listing, keeps it (R45: its Undo is never offered again, so no file is
-        // followed); an unrelated dirty draft stays as it was.
-        fs::write(&b_note.path, &text).unwrap();
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        let as_left = b_file(1);
-        fs::write(&b_note.path, format!("{as_left}Outside.\n")).unwrap();
-        check_disk(&mut sessions);
-        let refused = sessions.try_plan_undo_for(Some(b)).expect("refused");
-        sessions.select(Some(a));
-        let dirty = format!(
-            "{}Typed, not saved.\n",
-            sessions.draft.as_ref().unwrap().body
-        );
-        let _ = sessions
-            .draft
-            .as_mut()
-            .unwrap()
-            .body
-            .own(|body| body.replace(dirty.clone()));
-        sessions.draft.as_mut().unwrap().edited();
-        let renamed = dir.path().join("Renamed road.md");
-        fs::rename(&b_note.path, &renamed).unwrap();
-        sessions.notes.revise(|notes| {
-            notes[1].path = renamed.clone();
-            crate::design::memo::Changed::Yes
-        });
-        sessions.notes_revision += 1;
-        assert_eq!(
-            sessions.plan_line_refusal_for(Some(b)).as_deref(),
-            Some(refused.as_str()),
-            "the rename keeps A's answer"
-        );
-        assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), dirty);
-        assert!(
-            sessions.draft.as_ref().unwrap().unsaved(),
-            "the dirty draft is not saved"
-        );
-        fs::rename(&renamed, &b_note.path).unwrap();
-        sessions.notes.revise(|notes| {
-            notes[1].path = b_note.path.clone();
-            crate::design::memo::Changed::Yes
-        });
-        sessions.notes_revision += 1;
-        let _ = sessions
-            .draft
-            .as_mut()
-            .unwrap()
-            .body
-            .own(|body| body.replace(dirty.replace("Typed, not saved.\n", "")));
-        sessions.draft.as_mut().unwrap().save();
-        // E6 (R41): an unreadable file is an error, a missing one a warning, by one rule that
-        // both readers' lines take (`Shown::outcome`). Each is a fresh plan line's first Undo.
-        let fresh_line = |sessions: &mut Sessions| {
-            fs::write(&b_note.path, &text).unwrap();
-            plan_shrine(sessions, &book, &road).unwrap();
-        };
-        fresh_line(&mut sessions);
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = |mode| {
-                fs::set_permissions(&b_note.path, fs::Permissions::from_mode(mode)).unwrap();
-            };
-            mode(0o000);
-            let unreadable = sessions.try_plan_undo_for(Some(b));
-            mode(0o644);
-            assert!(
-                unreadable
-                    .as_deref()
-                    .is_some_and(|words| words.contains("Splat cannot read the session note.")),
-                "{unreadable:?}"
-            );
-            assert_eq!(sessions.plan_line_tone(Some(b)), Some(Tone::Error));
-        }
-        fresh_line(&mut sessions);
-        let away = dir.path().join("Away.md");
-        fs::rename(&b_note.path, &away).unwrap();
-        let gone = sessions.try_plan_undo_for(Some(b));
-        fs::rename(&away, &b_note.path).unwrap();
-        assert!(
-            gone.as_deref()
-                .is_some_and(|words| words.contains("The session note is gone from its folder.")),
-            "{gone:?}"
-        );
-        assert_eq!(sessions.plan_line_tone(Some(b)), Some(Tone::Warning));
-        // R45 (b): B selected. Its plan line's Undo takes the line out of B's draft and is done,
-        // also when the save then fails: that is B's own fault, which B's note warning says
-        // (`Try to save again`), not a plan refusal. A's unrelated answer stays.
-        let before_a = a_file();
-        fs::write(&a_note.path, format!("{before_a}Outside A.\n")).unwrap();
-        check_disk(&mut sessions);
-        let a_refused = sessions.try_plan_undo_for(Some(a)).expect("A is refused");
-        fs::write(&b_note.path, &text).unwrap();
-        sessions.select(Some(b));
-        plan_shrine(&mut sessions, &book, &road).unwrap();
-        b_file(1);
-        read_only(true);
-        let undone = sessions.try_plan_undo_for(Some(b));
-        read_only(false);
-        assert_eq!(undone, None, "no plan refusal");
-        assert!(!sessions.plan_line_shown_in(Some(b)), "the Undo is done");
-        assert!(
-            !sessions
-                .draft
-                .as_ref()
-                .unwrap()
-                .body
-                .contains("[[Shrine of Cinders]]"),
-            "the draft holds the reversal"
-        );
-        assert!(
-            matches!(
-                sessions.draft.as_ref().unwrap().state,
-                crate::sessions::DraftState::Failed(_)
-            ),
-            "the note's own warning says the save failed"
-        );
-        assert_eq!(
-            sessions.plan_line_refusal_for(Some(a)).as_deref(),
-            Some(a_refused.as_str()),
-            "A's answer stays"
-        );
-        sessions.draft.as_mut().unwrap().save();
-        b_file(0);
-        // R45 (d): two lines that read alike (the same fight, sessions of one label, journeys of
-        // one label): each entry keeps what tells it apart, made at its act, and their Undos
-        // paint two different labels at a narrow footer.
-        let twin = new_note(1, "Road");
-        let twin_road = book.add(Kind::Travel, Some(twin.id));
-        book.event_mut(&twin_road).unwrap().checks = book.event_mut(&road).unwrap().checks.clone();
-        sessions.notes.revise(|notes| {
-            notes.push(twin.clone());
-            crate::design::memo::Changed::Yes
-        });
-        sessions.notes_revision += 1;
-        sessions.select(Some(a));
-        fs::write(&b_note.path, &text).unwrap();
-        for journey in [&road, &twin_road] {
-            plan_shrine(&mut sessions, &book, journey).unwrap();
-        }
-        let campaign = sessions.campaign_id();
-        let painted: Vec<String> = sessions
-            .travel
-            .planned
-            .newest_first(&campaign)
-            .filter(|shown| [b, twin.id].contains(&shown.value().note))
-            .map(|shown| plan_line_words(shown.value(), true).1.label())
-            .collect();
-        assert_eq!(painted.len(), 2, "{painted:?}");
-        assert_ne!(painted[0], painted[1], "{painted:?}");
-        // Review N6: a third alike line, from a journey titled like another line's numbered
-        // words (`Travel · 2`), gets words of its own; the kept lines keep theirs.
-        let kept = |sessions: &Sessions, notes: &[Uuid]| -> Vec<Option<String>> {
-            let campaign = sessions.campaign_id();
-            sessions
-                .travel
-                .planned
-                .newest_first(&campaign)
-                .filter(|shown| notes.contains(&shown.value().note))
-                .map(|shown| shown.value().apart.clone())
-                .collect()
-        };
-        let before = kept(&sessions, &[b, twin.id]);
-        let third = new_note(1, "Road");
-        let third_road = book.add(Kind::Travel, Some(third.id));
-        book.event_mut(&third_road).unwrap().checks = book.event_mut(&road).unwrap().checks.clone();
-        book.event_mut(&third_road).unwrap().title = "Travel · 2".into();
-        sessions.notes.revise(|notes| {
-            notes.push(third.clone());
-            crate::design::memo::Changed::Yes
-        });
-        sessions.notes_revision += 1;
-        sessions
-            .plan_from_timeline(&book, &third_road, &chosen("Shrine of Cinders"), &names)
-            .unwrap();
-        let all = kept(&sessions, &[b, twin.id, third.id]);
-        assert_eq!(all.len(), 3, "{all:?}");
-        assert!(
-            all[0].is_some() && !all[1..].contains(&all[0]),
-            "the third line's words are its own: {all:?}"
-        );
-        assert_eq!(all[1..], before[..], "the kept lines keep their words");
-        assert_eq!(
-            told_apart(
-                "Travel · 2",
-                &[("Travel", 1, None), ("Travel", 2, Some("Travel · 2"))]
-            ),
-            (Some("Travel · 2 · 2".to_owned()), 2)
-        );
-    }
-
-    /// Early review F1 of PR 444 (ruling L9): the Add result of a long rest names the fights
-    /// that keep their saved HP. Its kept line follows the saved runs' facts by their own
-    /// revision: the DM deletes the saved run (the book does not change), and the clause goes
-    /// while the rest's result and its Undo stay; Undo of the deletion brings the clause back.
-    /// The plan's acts and plain footer lines.
-    #[test]
-    fn long_rest_added_on_plan_restores_and_undo_removes_its_ruling() {
-        use crate::design::memo::{Changed, Revised};
-        use crate::encounter_run::{SavedRunInfo, Standing};
-        use crate::sessions::page::gpui_facade::PlanAct;
-        let (session, run) = (Uuid::new_v4(), Uuid::new_v4());
-        let mut book = Book::default();
-        book.add(Kind::Encounter, Some(session));
-        book.events_mut()[0].title = "Bridge".into();
-        book.events_mut()[0].run = Some(run);
-        let saved = SavedRunInfo {
-            id: Some(run),
-            label: "Round 2".into(),
-            round: 2,
-            ..SavedRunInfo::fixture("bridge-run.json", "Bridge", Standing::Unfinished)
-        };
-        let mut page = Sessions {
-            selected: Some(session),
-            ..Default::default()
-        };
-        let ctx = crate::state_context::StateContext::new();
-        let mut runs = Revised::new(vec![saved.clone()]);
-        // The app's frame: the owner update, then the plan's footer.
-        let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
-            page.settle_timed(&ctx);
-            with_bare_plan(runs, runs.revision(), |plan| {
-                page.gv_plan_footer(&PaneFrame::new(), book, plan)
-            })
-        };
-        let keeps = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
-            lines
-                .iter()
-                .any(|line| line.words.contains("Bridge keeps its saved HP."))
-        };
-        let rest_stands = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
-            lines.iter().any(|line| {
-                line.words.contains("Added “Long rest”.")
-                    && line
-                        .undo
-                        .as_ref()
-                        .is_some_and(|undo| undo.label == "Undo add Long rest")
-            })
-        };
-        let _ = footer(&mut page, &mut book, &runs);
-        let id = book.add_long_rest(session);
-        page.record_plan_add(&id, &mut book);
-        let lines = footer(&mut page, &mut book, &runs);
-        assert!(
-            rest_stands(&lines) && keeps(&lines),
-            "the rest's result names the fight that keeps its HP"
-        );
-        // No timer ends it: long after, the result and its Undo stand.
-        crate::frame_clock::set(crate::frame_clock::now() + 10_000.0);
-        assert!(
-            rest_stands(&footer(&mut page, &mut book, &runs)),
-            "the Add result's Undo stands until the next act"
-        );
-        let book_revision = book.revision();
-        runs.revise(|runs| {
-            runs.clear();
-            Changed::Yes
-        });
-        let lines = footer(&mut page, &mut book, &runs);
-        assert_eq!(
-            book.revision(),
-            book_revision,
-            "deleting a saved run leaves the book as it was"
-        );
-        assert!(
-            !keeps(&lines),
-            "a deleted saved run keeps no HP: the clause goes"
-        );
-        assert!(
-            rest_stands(&lines),
-            "the unrelated deletion leaves the rest's result and its Undo"
-        );
-        runs.revise(|runs| {
-            runs.push(saved.clone());
-            Changed::Yes
-        });
-        let lines = footer(&mut page, &mut book, &runs);
-        assert_eq!(book.revision(), book_revision);
-        assert!(
-            keeps(&lines) && rest_stands(&lines),
-            "Undo of the deletion brings the clause back"
-        );
-        // The result is the rest's, not the page's: leaving the page, or another session and
-        // back, keeps it.
-        page.clear_notice();
-        page.select(Some(Uuid::new_v4()));
-        page.select(Some(session));
-        assert!(
-            rest_stands(&footer(&mut page, &mut book, &runs)),
-            "a page change and another session keep the rest's Undo"
-        );
-        // The next act on the rest (its ruling) ends it.
-        let rest = book
-            .events()
-            .iter()
-            .find(|event| event.kind == Kind::LongRest)
-            .expect("the rest")
-            .id
-            .clone();
-        with_bare_plan(&runs, runs.revision(), |plan| {
-            page.gv_plan_act(
-                PlanAct::RestRuling(rest, false),
-                &mut book,
-                plan,
-                None,
-                &ctx,
-            );
-        });
-        assert!(
-            !rest_stands(&footer(&mut page, &mut book, &runs)),
-            "the next act on the rest ends its add's Undo"
-        );
-    }
-
-    /// A Timeline fight resumes by its run's ID, with no planned source: the row offers its
-    /// paused run, and `Resume` asks for that run's file (not another run of the same fight).
-    /// An ended or unreadable run, or the run already open, offers none. The plan's rows and acts.
-    #[test]
-    fn iter5_c_timeline_fight_resumes_by_run_id_without_a_planned_source() {
-        use crate::encounter_run::{SavedRunInfo, Standing};
-        use crate::sessions::page::gpui_facade::{PlanAct, PlanRow};
-        let session = Uuid::new_v4();
-        let run = Uuid::new_v4();
-        let mut book = Book::default();
-        book.add(Kind::Encounter, Some(session));
-        book.events_mut()[0].title = "Bridge Ambush".into();
-        book.events_mut()[0].result = "Round 1".into();
-        book.events_mut()[0].run = Some(run);
-        let saved = SavedRunInfo {
-            id: Some(run),
-            label: "Round 2".into(),
-            round: 2,
-            unsent: vec!["Kestrel".into()],
-            ..SavedRunInfo::fixture(
-                "source-deleted/run.json",
-                "Bridge Ambush",
-                Standing::Unfinished,
-            )
-        };
-        let mut other = saved.clone();
-        other.id = Some(Uuid::new_v4());
-        other.path = PathBuf::from("other-run.json");
-        let mut page = Sessions {
-            selected: Some(session),
-            ..Default::default()
-        };
-        let mut runs = vec![other, saved.clone()];
-        let ctx = crate::state_context::StateContext::new();
-        let mut revisions = crate::design::memo::Revised::new(());
-        let fight = |page: &mut Sessions,
-                     book: &mut Book,
-                     runs: &[SavedRunInfo],
-                     open: Option<Uuid>,
-                     revision| {
-            book.open_fight = open.map(|id| crate::timeline::RunFact {
-                id,
-                copied_from: None,
-                name: "Bridge Ambush".into(),
-                round: 3,
-                state: crate::timeline::RunState::Running,
-                steps: 1,
-            });
-            with_bare_plan(runs, revision, |plan| {
-                page.gv_plan(book, plan, None)
-                    .rows
-                    .into_iter()
-                    .find_map(|(row, _)| match row {
-                        PlanRow::Event(event) if event.label == "Bridge Ambush" => Some(event),
-                        _ => None,
-                    })
-                    .expect("the fight stays in the plan")
-            })
-        };
-        let paused = fight(&mut page, &mut book, &runs, None, revisions.revision());
-        assert_eq!(paused.summary, "Round 2 · Paused");
-        assert_eq!(
-            paused.saved.unwrap().path,
-            saved.path,
-            "the run by its ID, not the other run"
-        );
-        with_bare_plan(&runs, revisions.revision(), |plan| {
-            page.gv_plan_act(PlanAct::Resume(saved.target()), &mut book, plan, None, &ctx);
-        });
-        assert_eq!(
-            page.wants_resume,
-            Some(saved.target()),
-            "resume the displayed fight"
-        );
-        runs[1].standing = Standing::Ended;
-        revisions.revise(|_| crate::design::memo::Changed::Yes);
-        let revision = revisions.revision();
-        let ended = fight(&mut page, &mut book, &runs, None, revision);
-        assert!(ended.saved.is_none());
-        assert_eq!(ended.ended, Some(run));
-        let other_id = runs[0].id.replace(run);
-        revisions.revise(|_| crate::design::memo::Changed::Yes);
-        let duplicate = fight(&mut page, &mut book, &runs, None, revisions.revision());
-        assert_eq!(duplicate.summary, "Round 1");
-        assert!(
-            duplicate.saved.is_none() && duplicate.ended.is_none() && duplicate.offer.is_none()
-        );
-        runs[0].id = other_id;
-        runs[1].standing = Standing::Unfinished;
-        revisions.revise(|_| crate::design::memo::Changed::Yes);
-        let revision = revisions.revision();
-        let live = fight(&mut page, &mut book, &runs, Some(run), revision);
-        assert_eq!(live.summary, "Round 3");
-        assert!(
-            live.running && live.saved.is_none(),
-            "the open run is not resumed"
-        );
-
-        // One recipe for every kind's row (audit: plan event rows showed different fields per
-        // kind): the day first (a Day row's name says it), then the event's own facts, then its
-        // state. A Day, a Travel with a length and a place, a long rest, and an event with a
-        // result, after the paused fight.
-        let day = book.add(Kind::Day, Some(session));
-        let travel = book.add(Kind::Travel, Some(session));
-        let rest = book.add_long_rest(session);
-        let fell = book.add(Kind::Event, Some(session));
-        for (id, duration, place, result) in [
-            (&travel, "2 days", "Old road", ""),
-            (&fell, "", "", "The bridge fell"),
-        ] {
-            let event = book.event_mut(id).unwrap();
-            event.duration = duration.into();
-            event.place = place.into();
-            event.result = result.into();
-        }
-        let rows: Vec<(String, String, String)> =
-            with_bare_plan(&runs, revisions.revision(), |plan| {
-                page.gv_plan(&mut book, plan, None)
-                    .rows
-                    .into_iter()
-                    .filter_map(|(row, _)| match row {
-                        PlanRow::Event(event) => Some((event.id, event.facts, event.summary)),
-                        _ => None,
-                    })
-                    .collect()
-            });
-        let row = |id: &str| {
-            rows.iter()
-                .find(|(row, ..)| row == id)
-                .map(|(_, facts, summary)| (facts.as_str(), summary.as_str()))
-                .unwrap()
-        };
-        assert_eq!(row(&day), ("", ""), "a Day row's name is its day");
-        assert_eq!(row(&travel), ("Day 1 · 2 days · Old road", ""));
-        // The journey moved the clock two days on.
-        assert_eq!(row(&rest), ("Day 3", ""), "its ruling follows as a status");
-        assert_eq!(row(&fell), ("Day 3", "The bridge fell"));
-        let fight = &book.events()[0].id;
-        assert!(
-            !row(fight).1.is_empty() && !row(fight).0.contains(row(fight).1),
-            "a fight's state follows its facts: {rows:?}"
-        );
-
-        // Issue #1041, at scale, through the displayed plan: 200 planned fights not yet played,
-        // each with a paused run, and 200 played fights whose runs ended. The rows look each run up: a
-        // rebuild walks each run row at most once, and each fight row shows its own run.
-        let dir = tempfile::tempdir().unwrap();
-        let links: String = (0..200).map(|n| format!("- [[Fight {n}]]\n")).collect();
-        let note = plan_note(
-            dir.path(),
-            1,
-            "One",
-            "2026-11-01",
-            &format!("## Plan for tonight\n\n{links}"),
-        );
-        let mut fights: Vec<PlanFight> = (0..200)
-            .map(|n| PlanFight {
-                id: Uuid::new_v4(),
-                ..planned_fight(&format!("Fight {n}"), &format!("Encounters/Fight {n}.md"))
-            })
-            .collect();
-        let mut played = Book::default();
-        let mut listed = Vec::new();
-        for (n, fight) in fights.iter().enumerate() {
-            listed.push(SavedRunInfo {
-                path: PathBuf::from(format!("run-{n}.json")),
-                id: Some(Uuid::new_v4()),
-                source: fight.id,
-                encounter: fight.name.clone(),
-                ..saved.clone()
-            });
-            let ended = Uuid::new_v4();
-            listed.push(SavedRunInfo {
-                path: PathBuf::from(format!("ended-{n}.json")),
-                id: Some(ended),
-                source: Uuid::new_v4(),
-                encounter: format!("Played {n}"),
-                standing: Standing::Ended,
-                ..saved.clone()
-            });
-            played.add(Kind::Encounter, Some(note.id));
-            let event = played.events_mut().last_mut().unwrap();
-            event.title = format!("Played {n}");
-            event.run = Some(ended);
-        }
-        // The fights' runs as `Encounters::plan_fights` resolves them, once for the change.
-        let listed = crate::saved_runs::SavedRuns::new(listed);
-        let now = crate::saved_runs::RunsNow::new(None, &listed);
-        for fight in &mut fights {
-            fight.saved = now.unfinished_of(fight.id).cloned();
-        }
-        let still = revisions.revision();
-        let plan = Plan {
-            targets: targets(&fights, &[]),
-            fights: &fights,
-            fight_of_run: &crate::encounters::fight_of_run(&fights),
-            saved_runs: &listed,
-            ..Plan::empty(still)
-        };
-        let mut page = open_plan(dir.path(), &note);
-        let before = crate::saved_runs::rows_walked();
-        let rows = page.gv_plan(&mut played, &plan, None).rows;
-        let walked = crate::saved_runs::rows_walked() - before;
-        let shown: Vec<_> = rows
-            .iter()
-            .filter_map(|(row, _)| match row {
-                PlanRow::Fight(row) => Some(row),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(shown.len(), 200, "each planned fight is a row");
-        for row in shown {
-            let saved = row
-                .saved
-                .as_ref()
-                .expect("each fight row shows its paused run");
-            assert_eq!(saved.source, row.id, "{}", row.name);
-        }
-        assert!(
-            walked <= listed.len(),
-            "a rebuild of the plan walks each run row at most once: {walked} for {} rows",
-            listed.len()
-        );
-    }
-
-    /// `Add rewards` and its Undo are note acts: an edit on disk a moment before stays, each add
-    /// writes its block under `Loot and rewards` and asks the note to show it, and the footer's
-    /// Undo of A takes back A's block alone while B's stays.
-    #[test]
-    fn rewards_are_a_note_act_with_their_own_undo() {
-        // The run writer is the app's (`src/encounter_run.rs`), reached here through Encounters.
-        use splat_encounters_ui::encounter_run::{Participant, write_ended_run_with};
-        let root = tempfile::tempdir().unwrap();
-        let (sessions, runs) = (root.path().join("Sessions"), root.path().join("Runs"));
-        fs::create_dir_all(&sessions).unwrap();
-        let campaign = Uuid::new_v4();
-        let creature = |name: &str, cr: &str| {
-            let fields = format!(
-                "splat_id: {}\nsplat_kind: creature\nsplat_name: {name}\nsplat_creature: {{type: beast, cr_text: \"{cr}\"}}\nsplat_stats:\n  max_hp: {{value: 11}}\n  armor_class: {{value: 13}}\n",
-                Uuid::new_v4()
-            );
-            let text =
-                splat::content::formats::fixture("Fixture.md", &fields, "\n## Actions\nBite.\n");
-            splat::content::Entry::parse("creature.md", &text.unwrap()).unwrap()
-        };
-        let joined = |key: &str, entry| {
-            Participant::new(
-                key.into(),
-                "enemies".into(),
-                entry,
-                &serde_yaml_ng::Mapping::new(),
-                true,
-            )
-            .unwrap()
-        };
-        // Each fight ends with its first creature at 0 HP, as the run file holds it.
-        let ended = |name: &str, details: &str, participants| {
-            let fact = write_ended_run_with(
-                campaign,
-                &runs,
-                name,
-                Uuid::new_v4(),
-                "Won",
-                participants,
-                details,
-            )
-            .unwrap();
-            let path = crate::encounter_run::find_run(&runs, campaign, fact.id).unwrap();
-            let mut saved: serde_json::Value =
-                serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-            saved["state"]["participants"][0]["hp"] = 0.into();
-            fs::write(&path, saved.to_string()).unwrap();
-            fact
-        };
-        let bridge = ended(
-            "Bridge",
-            "# Bridge\n\n## Loot\n\n- 30 gp\n",
-            vec![
-                joined("wolf", creature("Wolf", "1 (XP 200; PB +2)")),
-                joined("wolf2", creature("Wolf", "1 (XP 200; PB +2)")),
-            ],
-        );
-        let shrine = ended(
-            "Shrine",
-            "# Shrine",
-            vec![joined("varra", creature("Captain Varra", ""))],
-        );
-        let note = plan_note(
-            &sessions,
-            2,
-            "The Crossing",
-            "2026-11-01",
-            "## What happened\n\n## Loot and rewards\n\n## Open threads\n\n",
-        );
-        let mut book = Book::default();
-        book.open(Some(&sessions));
-        book.record_run(&bridge, Some(note.id), false);
-        book.record_run(&shrine, Some(note.id), false);
-        let id = |name: &str| {
-            book.events()
-                .iter()
-                .find(|event| event.title == name)
-                .unwrap()
-                .id
-                .clone()
-        };
-        let (a, b) = (id("Bridge"), id("Shrine"));
-        let read = || fs::read_to_string(&note.path).unwrap();
-        let mut page = Sessions {
-            campaign: Some(crate::persistence::Campaign::local(
-                campaign,
-                "Marches",
-                root.path(),
-            )),
-            ..open_plan(&sessions, &note)
-        };
-        let still = crate::design::memo::Revised::new(()).revision();
-        let plan = Plan {
-            run_directory: Some(runs.clone()),
-            ..Plan::empty(still)
-        };
-        let block_a = format!(
-            "- [[Timeline#^{a}|Bridge]]\n  - XP 200 for 1 at 0 HP · 1 still stood (XP 200)\n  - 30 gp\n"
-        );
-        let block_b = format!(
-            "- [[Timeline#^{b}|Shrine]]\n  - XP 0. XP not known for Captain Varra: enter an award here.\n"
-        );
-        let before_probe = read();
-        let original = before_probe.trim_end_matches('\n').replace('\n', "\r\n");
-
-        // Rewards for A and B, then Undo in either order: the whole file is back, byte for
-        // byte, with the heading there, added, or right before the next heading, and on `\r\n`.
-        // An Add whose write failed and whose retry wrote it has an Undo that works too.
-        let add_rewards = |page: &mut Sessions, book: &mut Book, event: &str, run| {
-            let offer = page.offer(
-                RewardsOwner {
-                    note: note.id,
-                    event: event.into(),
-                },
-                run,
-                book,
-                None,
-            );
-            page.do_rewards_act((RewardsAct::Add(offer), None), book, &plan);
-        };
-        let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
-            page.gv_plan_footer(&PaneFrame::new(), book, &plan)
-                .iter()
-                .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
-                .and_then(crate::design::outcome::plain::PlainLine::press_undo)
-        };
-        let undo_rewards = |page: &mut Sessions, book: &mut Book, fight: &str| {
-            let press = press_of(page, book, fight).unwrap();
-            page.gv_plan_press(press, book, &plan);
-        };
-        let reopen = |page: &mut Sessions, text: &str| {
-            fs::write(&note.path, text).unwrap();
-            page.draft = Some(Draft::open(&note.path, note.id).unwrap());
-        };
-        let mut history = Book::default();
-        assert!(
-            matches!(
-                page.gv_run_rewards(&mut history, bridge.id),
-                Err(why) if why.contains("no Timeline event")
-            ),
-            "a missing fight event gives a reason instead of asking for a session"
-        );
-        history.record_run(&bridge, None, false);
-        assert!(
-            matches!(page.gv_run_rewards(&mut history, bridge.id), Ok(None)),
-            "a linked fight without a session can still be assigned"
-        );
-
-        // A Run press is a press on one saved fight in one session, even if the
-        // editor moves to another note before it arrives.
-        let other = plan_note(&sessions, 3, "Market", "2026-11-02", "Next week.\n");
-        // Market has no award. Read the preceding session, skipping an event
-        // mentioned in the story after the real award.
-        let previous = before_probe.replace(
-            "## Open threads\n",
-            &format!("{block_b}\n## Open threads\n\n- [[Timeline#^{a}|Bridge]]\n  - the captain escaped\n"),
-        );
-        fs::write(&note.path, &previous).unwrap();
-        page.folder_read
-            .scan(&sessions, std::time::SystemTime::now());
-        assert_eq!(
-            page.folder_read.prior_xp(other.id, &book),
-            Some(true),
-            "a later story is not a loot-only award"
-        );
-        let no_xp = previous.replace(
-            &block_b,
-            &format!("- [[Timeline#^{b}|Shrine]]\n  - Iron key\n"),
-        );
-        fs::write(&note.path, no_xp).unwrap();
-        page.folder_read
-            .scan(&sessions, std::time::SystemTime::now());
-        let offer = page.offer(
-            RewardsOwner {
-                note: other.id,
-                event: a.clone(),
-            },
-            bridge.id,
-            &book,
-            None,
-        );
-        assert!(
-            !offer.include_xp,
-            "an edited earlier award changes the next XP choice"
-        );
-        fs::write(&note.path, &before_probe).unwrap();
-        page.refresh();
-        let show = |page: &mut Sessions, book: &mut Book| {
-            let Some(RewardRow::Ready(row, _)) = page.gv_run_rewards(book, bridge.id).unwrap()
-            else {
-                panic!("expected rewards for the bridge")
-            };
-            row
-        };
-        let path = crate::encounter_run::find_run(&runs, campaign, bridge.id).unwrap();
-        let expected = splat_session_records::rewards::rewards(&path, campaign, bridge.id).unwrap();
-        // A sync leaves a paused copy with this ended run's ID. Both list
-        // orders must refuse the row's command and keep both files intact.
-        {
-            use crate::sessions::page::gpui_facade::PlanAct;
-            use splat_encounters_ui::encounter_run::Run;
-            let twin = runs.join("paused.json");
-            let original = fs::read(&path).unwrap();
-            let mut paused: serde_json::Value = serde_json::from_slice(&original).unwrap();
-            paused["state"]["phase"] = "Running".into();
-            let paused = paused.to_string();
-            fs::write(&twin, &paused).unwrap();
-            let mut rows =
-                [&path, &twin].map(|file| Run::open(file, campaign).unwrap().live_info().unwrap());
-            let ctx = crate::state_context::StateContext::new();
-            for reversed in [false, true] {
-                if reversed {
-                    rows.reverse();
-                }
-                let saved = crate::saved_runs::SavedRuns::new(rows.to_vec());
-                let plan = Plan {
-                    saved_runs: &saved,
-                    run_directory: Some(runs.clone()),
-                    ..Plan::empty(still)
-                };
-                // No row supplies state for these two files, even when one is paused.
-                // A press that was shown before the second copy arrived must still be checked.
-                assert!(matches!(
-                    book.fight_status(&book.events()[book.position(&a).unwrap()], &saved),
-                    crate::timeline::FightStatus::History(_)
-                ));
-                let row = rows.iter().find(|row| row.path == twin).unwrap();
-                page.gv_plan_act(
-                    PlanAct::DeleteRun(row.target()),
-                    &mut book,
-                    &plan,
-                    None,
-                    &ctx,
-                );
-                assert!(
-                    page.rename_problem
-                        .take()
-                        .unwrap_or_default()
-                        .contains("Several files"),
-                    "Plan names the duplicate, reversed={reversed}"
-                );
-                assert_eq!(
-                    (fs::read(&path).unwrap(), fs::read_to_string(&twin).unwrap()),
-                    (original.clone(), paused.clone()),
-                    "both copies survive, reversed={reversed}"
-                );
-            }
-            fs::remove_file(twin).unwrap();
-        }
-        let press = |page: &mut Sessions, book: &mut Book, shown: &RunRewards| {
-            page.gv_press_run_rewards(shown, book, Some(&runs), Some(&expected), plan.saved_runs);
-        };
-        let add = show(&mut page, &mut book);
-        assert_eq!(add.status, RewardStatus::Available);
-        press(&mut page, &mut book, &add);
-        let saved = read();
-        assert!(
-            page.caret_to_show.is_none(),
-            "a Run press leaves the editor alone"
-        );
-        assert!(saved.contains(&block_a));
-        let undo = show(&mut page, &mut book);
-        assert!(undo.can_undo());
-        page.select(Some(other.id));
-        let next = fs::read_to_string(&other.path).unwrap();
-        page.gv_last_time(&book, &plan);
-        assert!(page.gv_previous_body().unwrap().1.contains(&block_a));
-        page.gv_note_set("A question for the mayor.");
-        let original_draft = page.draft.as_ref().unwrap().revision();
-        assert_eq!(show(&mut page, &mut book).status, RewardStatus::InNotes);
-        press(&mut page, &mut book, &add);
-        assert_eq!(read(), saved, "two presses cannot duplicate a reward");
-        let moved = sessions.join("Bridge renamed.md");
-        fs::rename(&note.path, &moved).unwrap();
-        press(&mut page, &mut book, &undo);
-        assert_eq!(fs::read_to_string(&moved).unwrap(), before_probe);
-        assert_eq!(
-            show(&mut page, &mut book).status,
-            RewardStatus::Available,
-            "Undo follows a move before the next scan"
-        );
-        fs::rename(&moved, &note.path).unwrap();
-        page.refresh();
-        assert_eq!(read(), before_probe, "restore the first file exactly");
-        page.gv_last_time(&book, &plan);
-        assert!(!page.gv_previous_body().unwrap().1.contains(&block_a));
-        assert_eq!(show(&mut page, &mut book).status, RewardStatus::Available);
-        press(&mut page, &mut book, &add);
-        assert_eq!(read(), saved);
-        press(&mut page, &mut book, &undo);
-        assert_eq!(read(), saved, "an old press cannot undo a later addition");
-        assert_eq!(page.selected, Some(other.id));
-        let active = page.draft.as_ref().unwrap();
-        assert_eq!(active.revision(), original_draft);
-        assert!(active.unsaved() && active.body.contains("A question for the mayor."));
-        assert_eq!(fs::read_to_string(&other.path).unwrap(), next);
-        page.select(Some(note.id));
-        assert!(
-            fs::read_to_string(&other.path)
-                .unwrap()
-                .contains("A question for the mayor.")
-        );
-        undo_rewards(&mut page, &mut book, "Bridge");
-        assert_eq!(read(), before_probe, "the plan shares Run’s Undo");
-
-        let copied = sessions.join("sync copy.md");
-        fs::copy(&note.path, &copied).unwrap();
-        press(&mut page, &mut book, &add);
-        assert_eq!(read(), before_probe);
-        assert!(page.gv_run_rewards(&mut book, bridge.id).is_err());
-        fs::remove_file(copied).unwrap();
-        page.refresh();
-        let duplicate = runs.join("second.json");
-        fs::copy(&path, &duplicate).unwrap();
-        press(&mut page, &mut book, &add);
-        assert_eq!(read(), before_probe);
-        assert!(show(&mut page, &mut book).notice.is_some());
-        fs::rename(&duplicate, runs.join("second.old")).unwrap();
-        fs::rename(&path, &duplicate).unwrap();
-        let changed = splat_session_records::rewards::Rewards::default();
-        page.gv_press_run_rewards(
-            &add,
-            &mut book,
-            Some(&runs),
-            Some(&changed),
-            plan.saved_runs,
-        );
-        assert_eq!(read(), before_probe, "never record stale treasure");
-        fs::rename(&duplicate, &path).unwrap();
-        book.edit_event(&a, |event| {
-            event.move_run_to(other.id);
-        });
-        press(&mut page, &mut book, &add);
-        assert_eq!(read(), before_probe);
-        assert_eq!(show(&mut page, &mut book).session, other.label());
-        book.edit_event(&a, |event| {
-            event.move_run_to(note.id);
-        });
-        book.save();
-        // An unrelated local edit can keep an old owner visible after a sync.
-        let mut outside = Book::default();
-        outside.open(Some(&sessions));
-        assert!(book.edit_event(&b, |event| event.title = "Waiting edit".into()));
-        assert!(outside.edit_event(&a, |event| {
-            event.move_run_to(other.id);
-        }));
-        outside.save();
-        press(&mut page, &mut book, &add);
-        assert_eq!(read(), before_probe, "do not trust a stale Timeline owner");
-        assert!(book.unsaved() && book.events().iter().any(|e| e.title == "Waiting edit"));
-        assert!(show(&mut page, &mut book).notice.is_some());
-        outside.edit_event(&a, |event| {
-            event.move_run_to(note.id);
-        });
-        outside.save();
-        book = outside;
-
-        book.edit_event(&a, |event| {
-            event.record_play(Some(other.id), 9);
-        });
-        book.save();
-        let Some(RewardRow::Choose(choices)) = page.gv_run_rewards(&mut book, bridge.id).unwrap()
-        else {
-            panic!("choose between both sessions")
-        };
-        assert_eq!(choices.len(), 2);
-        page.gv_choose_reward_session(bridge.id, other.id);
-        let chosen = show(&mut page, &mut book);
-        let other_before = fs::read_to_string(&other.path).unwrap();
-        press(&mut page, &mut book, &chosen);
-        assert_eq!(read(), before_probe);
-        assert!(fs::read_to_string(&other.path).unwrap().contains(&block_a));
-        page.rewards.destination = None;
-        page.rewards.choices = None;
-        let existing = show(&mut page, &mut book);
-        assert_eq!(existing.status, RewardStatus::InNotes);
-        assert_eq!(existing.session, other.label());
-        page.select(Some(other.id));
-        undo_rewards(&mut page, &mut book, "Bridge");
-        assert_eq!(fs::read_to_string(&other.path).unwrap(), other_before);
-        page.select(Some(note.id));
-        book.edit_event(&a, |event| {
-            event.move_run_to(note.id);
-        });
-        book.save();
-
-        // A repaired note may be in the list before its editor opens.
-        page.draft = None;
-        press(&mut page, &mut book, &add);
-        assert_eq!(read(), saved);
-        let repaired = show(&mut page, &mut book);
-        press(&mut page, &mut book, &repaired);
-        assert_eq!(read(), before_probe);
-        page.select(Some(note.id));
-
-        // History chooses no XP after another award with XP. The plan adds it,
-        // History undoes it, then the plan makes the opposite choice.
-        let prior = before_probe.replace(
-            "## Loot and rewards\n",
-            &format!("## Loot and rewards\n\n{block_b}"),
-        );
-        reopen(&mut page, &prior);
-        page.gv_set_reward_xp(bridge.id, note.id, false, &mut book);
-        page.rewards.see(page.draft.as_ref(), page.selected, &book);
-        let offer = page.plan_offer(note.id, &a, bridge.id, &book).unwrap();
-        page.do_rewards_act((RewardsAct::Add(offer), None), &mut book, &plan);
-        assert!(
-            read().contains(&format!("- [[Timeline#^{a}|Bridge]]\n  - 30 gp")),
-            "Plan respects the XP choice from History"
-        );
-        let undo = show(&mut page, &mut book);
-        press(&mut page, &mut book, &undo);
-        assert_eq!(read(), prior, "History undoes only the new award");
-        let prior = prior.replace(
-            &block_b,
-            &format!("- [[Timeline#^{b}|Shrine]]\n  - Iron key\n"),
-        );
-        reopen(&mut page, &prior);
-        page.gv_set_reward_xp(bridge.id, note.id, true, &mut book);
-        let offer = show(&mut page, &mut book);
-        press(&mut page, &mut book, &offer);
-        assert!(
-            read().contains(&block_a),
-            "History respects the XP choice over a loot-only default"
-        );
-        undo_rewards(&mut page, &mut book, "Bridge");
-        assert_eq!(read(), prior, "Plan undoes only the new award");
-
-        let compact = before_probe.replace(
-            "## Loot and rewards\n\n## Open threads",
-            "## Loot and rewards\n## Open threads",
-        );
-        assert_ne!(compact, before_probe);
-        let no_heading = before_probe.replace("## Loot and rewards\n", "");
-        reopen(&mut page, &before_probe);
-        page.rewards = Rewards::default();
-        add_rewards(&mut page, &mut book, &a, bridge.id);
-        let after_a = read();
-        let draft = page.draft.as_mut().unwrap();
-        draft.body.own(|body| body.push_str("Reed."));
-        draft.edited();
-        draft.body.undo().unwrap();
-        draft.edited();
-        assert_eq!(read(), after_a);
-        assert_eq!(draft.text(), after_a);
-        add_rewards(&mut page, &mut book, &b, shrine.id);
-        undo_rewards(&mut page, &mut book, "Bridge");
-        let now = read();
-        assert!(now.contains(&block_b));
-        assert!(
-            !now.contains(&block_a),
-            "every save since A was a rewards write"
-        );
-        let mut discrepancies = Vec::new();
-        for (label, start, reverse, fail_add) in [
-            ("existing heading", &before_probe, false, false),
-            ("added heading", &no_heading, false, false),
-            ("adjacent headings", &compact, false, false),
-            ("CRLF, A then B", &original, false, false),
-            ("CRLF, B then A", &original, true, false),
-            ("failed Add, successful retry", &before_probe, false, true),
-        ] {
-            reopen(&mut page, start);
-            page.rewards = Rewards::default();
-            if fail_add {
-                page.draft.as_mut().unwrap().failing_write = Some(28);
-            }
-            add_rewards(&mut page, &mut book, &a, bridge.id);
-            if fail_add {
-                let waiting = show(&mut page, &mut book);
-                assert_eq!(waiting.status, RewardStatus::InDraft);
-                assert!(waiting.can_undo());
-                let draft = page.draft.as_mut().unwrap();
-                assert!(draft.unsaved());
-                draft.failing_write = None;
-                draft.save();
-                assert!(!draft.unsaved());
-                let retried = show(&mut page, &mut book);
-                assert_eq!(retried.status, RewardStatus::InNotes);
-                assert!(retried.can_undo());
-                assert!(
-                    retried.notice.is_none(),
-                    "a successful save ends the warning"
-                );
-                assert!(
-                    !page
-                        .gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
-                        .iter()
-                        .any(|line| line.words.contains(NOT_SAVED))
-                );
-            } else {
-                add_rewards(&mut page, &mut book, &b, shrine.id);
-            }
-            assert!(read().contains(&block_a));
-            let order = match (fail_add, reverse) {
-                (true, _) => vec!["Bridge"],
-                (false, true) => vec!["Shrine", "Bridge"],
-                (false, false) => vec!["Bridge", "Shrine"],
-            };
-            for fight in order {
-                page.save_pending();
-                undo_rewards(&mut page, &mut book, fight);
-            }
-            if &read() != start {
-                discrepancies.push((label, read()));
-            }
-        }
-        assert!(
-            discrepancies.is_empty(),
-            "rewards Undo failed the exact byte round trip: {discrepancies:?}"
-        );
-        // An event-link update is a recorded act, and it ends the rewards record: A's Undo then
-        // refuses with no byte changed, says why once, and is offered no more.
-        let link_before = before_probe.replace(
-            "## What happened",
-            &format!("Following [[Timeline#^{b}|Slate ridge]].\n\n## What happened"),
-        );
-        fs::write(&note.path, &link_before).unwrap();
-        add_rewards(&mut page, &mut book, &a, bridge.id);
-        let draft = page.draft.as_ref().unwrap().clone();
-        let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
-        page.update_event_link_notes(&b, vec![(draft, linked)], "Drift ridge".into());
-        assert!(
-            page.shown_link_update(&b)
-                .and_then(|shown| shown.value().writes())
-                .is_some()
-        );
-        let updated = read();
-        assert!(updated.contains("Drift ridge") && updated.contains(&block_a));
-        undo_rewards(&mut page, &mut book, "Bridge");
-        assert_eq!(read(), updated, "a refused Undo changes no byte");
-        let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
-        let refused =
-            "Rewards for “Bridge” not taken back. The note changed after they were added.";
-        assert!(
-            footer.iter().any(|line| line.words.contains(refused)),
-            "a refused Undo says why: {:?}",
-            footer.iter().map(|line| &line.words).collect::<Vec<_>>()
-        );
-        assert!(
-            press_of(&mut page, &mut book, "Bridge").is_none(),
-            "a refused Undo is offered no more"
-        );
-        // A blank line typed and saved between the blocks ends both Undos.
-        fs::write(&note.path, &before_probe).unwrap();
-        add_rewards(&mut page, &mut book, &a, bridge.id);
-        add_rewards(&mut page, &mut book, &b, shrine.id);
-        let both = read();
-        assert!(both.contains(&format!("{block_a}{block_b}")));
-        let spaced = both.replace(&block_b, &format!("\n{block_b}"));
-        let draft = page.draft.as_mut().unwrap();
-        let words = draft
-            .body
-            .as_str()
-            .replace(&block_b, &format!("\n{block_b}"));
-        draft.body.own_words(words, None);
-        draft.edited();
-        page.save_pending();
-        assert_eq!(read(), spaced);
-        for fight in ["Bridge", "Shrine"] {
-            undo_rewards(&mut page, &mut book, fight);
-            assert_eq!(read(), spaced, "the saved blank line ends both Undos");
-            assert!(press_of(&mut page, &mut book, fight).is_none());
-        }
-        page.rewards = Rewards::default();
-        let mut failures = Vec::new();
-        // Each case: the file before the act, an act (two for `typed`), then a change or none,
-        // then Undo. Only an unbroken rewards record lets Undo change a byte.
-        for (external_change, followed, typed) in [
-            (false, false, false),
-            (true, false, false),
-            (true, true, false),
-            (false, false, true),
-        ] {
-            fs::write(&note.path, if followed { &before_probe } else { &original }).unwrap();
-            add_rewards(&mut page, &mut book, &a, bridge.id);
-            if typed {
-                add_rewards(&mut page, &mut book, &b, shrine.id);
-            }
-            let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
-            let undo_of = |words: &str| {
-                footer
-                    .iter()
-                    .find(|line| line.words.contains(words))
-                    .and_then(crate::design::outcome::plain::PlainLine::press_undo)
-                    .unwrap()
-            };
-            let undo = undo_of("Rewards for “Bridge”");
-            let undo_b = typed.then(|| undo_of("Rewards for “Shrine”"));
-            let expected = if typed {
-                // A letter the DM types, saved: the file changed by another writer since both
-                // acts, so both Undos refuse and no byte changes.
-                let draft = page.draft.as_mut().unwrap();
-                draft.body.own(|body| body.push_str("Q"));
-                draft.edited();
-                draft.save();
-                read()
-            } else if external_change {
-                let synced = if followed {
-                    read().replace(
-                        "## What happened",
-                        "The gate stayed shut.\n\n## What happened",
-                    )
-                } else {
-                    read().replace('\n', "\r\n")
-                };
-                fs::write(&note.path, &synced).unwrap();
-                if followed {
-                    page.draft.as_mut().unwrap().follow_disk();
-                }
-                synced
-            } else {
-                original.clone()
-            };
-            page.gv_plan_press(undo, &mut book, &plan);
-            if let Some(undo_b) = undo_b {
-                page.gv_plan_press(undo_b, &mut book, &plan);
-                let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
-                assert!(
-                    footer
-                        .iter()
-                        .any(|line| line.words.contains(REWARDS_UNDO_ENDED)),
-                    "a refused Undo says why: {:?}",
-                    footer.iter().map(|line| &line.words).collect::<Vec<_>>()
-                );
-            }
-            if read() != expected {
-                failures.push((external_change, followed, typed));
-            }
-            if typed {
-                // Back to the file before the acts, for the steps below.
-                fs::write(&note.path, &before_probe).unwrap();
-                page.draft.as_mut().unwrap().follow_disk();
-                page.rewards.done.clear();
-            }
-        }
-        assert!(
-            failures.is_empty(),
-            "Undo changed the wrong bytes (external change = {failures:?})"
-        );
-        fs::write(&note.path, before_probe).unwrap();
-        // An edit on disk a moment before is in the words that the act changes.
-        let outside = read().replace("## What happened\n", "## What happened\n\nThe ford held.\n");
-        fs::write(&note.path, &outside).unwrap();
-        add_rewards(&mut page, &mut book, &a, bridge.id);
-        let with_a = outside.replace(
-            "## Loot and rewards\n\n",
-            &format!("## Loot and rewards\n\n{block_a}\n"),
-        );
-        assert_eq!(read(), with_a);
-        let shown = page.gv_take_caret_to_show(&crate::sessions::NoteView::Page);
-        let body = page
-            .gv_note_words(&crate::sessions::NoteView::Page)
-            .unwrap_or_default();
-        assert!(
-            shown.is_some_and(|at| body[..at].ends_with("30 gp")),
-            "the note beside the plan is asked to show the block's last line: {shown:?}"
-        );
-        // B: another fight's rewards. A's Undo stays. B's jump waits for the editor. The act's
-        // write has its own Undo, so the note's typing history ends there. Two own writes that
-        // leave the same words give the history real steps first.
-        {
-            let draft = page.draft.as_mut().unwrap();
-            let words = draft.body.as_str().to_owned();
-            draft.body.own(|body| body.push_str("Typed."));
-            draft.body.own(|body| {
-                let _ = body.replace(words);
-            });
-            assert_eq!(
-                draft.body.steps(),
-                (2, 0),
-                "the history has steps before the act"
-            );
-        }
-        add_rewards(&mut page, &mut book, &b, shrine.id);
-        assert_eq!(
-            page.draft.as_ref().map(|draft| draft.body.steps()),
-            Some((0, 0)),
-            "the rewards write ends the note's typing history"
-        );
-        let with_both = with_a.replace(&block_a, &format!("{block_a}{block_b}"));
-        assert_eq!(read(), with_both);
-        let lines = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
-        let undo_of = |words: &str| {
-            lines
-                .iter()
-                .find(|line| line.words.contains(words))
-                .and_then(crate::design::outcome::plain::PlainLine::press_undo)
-                .unwrap_or_else(|| panic!("no Undo for {words:?}"))
-        };
-        let undo_a = undo_of("Rewards for “Bridge”");
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.words.contains("Rewards for “Shrine”")
-                    && line.press_undo().is_some()),
-            "B's result keeps its Undo"
-        );
-        // Undo of A takes back A's block alone; B's stays.
-        page.gv_plan_press(undo_a, &mut book, &plan);
-        assert_eq!(read(), with_both.replace(&block_a, ""));
-        // A later write of the note (here A's Undo) ends B's waiting jump: its place is gone.
-        assert_eq!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::Page),
-            None,
-            "a later write of the note ends the jump"
-        );
-        // An explicit request for the keyboard (Ctrl+J, Write) owns the caret: it ends a jump.
-        // Neither request changes the note. The request itself ends the jump.
-        let revision = page.draft.as_ref().map(Draft::revision);
-        page.focus_notes = Some(super::super::NoteLine::Play);
-        let _ = page.gv_take_focus();
-        assert_eq!(page.draft.as_ref().map(Draft::revision), revision);
-        add_rewards(&mut page, &mut book, &a, bridge.id);
-        let revision = page.draft.as_ref().map(Draft::revision);
-        page.focus_notes = Some(super::super::NoteLine::Play);
-        let _ = page.gv_take_focus();
-        assert_eq!(
-            page.draft.as_ref().map(Draft::revision),
-            revision,
-            "the second request changed no words"
-        );
-        assert_eq!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::Page),
-            None,
-            "the DM's request for the keyboard ends the jump"
-        );
-        // The jump is the page's note editor's: the Notes panel never takes it, and the panel
-        // coming back, the DM opening the notes, or a source toggle each end it.
-        let pending = |page: &mut Sessions| {
-            page.caret_to_show = page
-                .draft
-                .as_ref()
-                .and_then(|draft| draft.body.place_now(10..10))
-                .map(|place| (note.id, place));
-        };
-        pending(&mut page);
-        assert_eq!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::Panel),
-            None,
-            "the panel never takes it"
-        );
-        assert!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::Page)
-                .is_some(),
-            "the page's editor does"
-        );
-        for (end, why) in [
-            (
-                Sessions::notes_come_back as fn(&mut Sessions),
-                "the Notes panel coming back",
-            ),
-            (
-                |page: &mut Sessions| page.toggle_notes(false),
-                "opening the Notes panel",
-            ),
-            (Sessions::gv_cancel_note_jump, "the source toggle"),
-        ] {
-            pending(&mut page);
-            end(&mut page);
-            assert_eq!(
-                page.gv_take_caret_to_show(&crate::sessions::NoteView::Page),
-                None,
-                "{why} ends the jump"
-            );
-        }
-    }
-
-    /// #979: the Add menus' names are made once for each read of the fights (the plan view's
-    /// data), and a search reads only the names its words can be in, at 1,000 and at the design
-    /// size of 10,000 fights and groups: the same names are tested at both sizes, a quiet frame
-    /// and the same words again test none, and the menu lists what holding the words lists.
-    #[test]
-    fn add_menus_read_only_the_names_their_words_can_be_in() {
-        use splat_content::matching::NAMES_TESTED;
-        let tested = || NAMES_TESTED.replace(0);
-        let words = [
-            "Bridge", "Ambush", "Mill", "Pond", "Wolves", "the", "Ash", "Road",
-        ];
-        let mut reads = Vec::new();
-        for count in [1_000, 10_000] {
-            let mut fights: Vec<PlanFight> = (0..count)
-                .map(|at| {
-                    let name = format!("{} {} {at}", words[at % 8], words[(at / 8) % 8]);
-                    PlanFight {
-                        id: Uuid::new_v4(),
-                        ..planned_fight(&name, &format!("{name}.md"))
-                    }
-                })
-                .collect();
-            fights.extend((0..3).map(|at| PlanFight {
-                id: Uuid::new_v4(),
-                ..planned_fight(&format!("Saltrunner Raid {at}"), "")
-            }));
-            // A name a link reads as a heading of another fight's (`Bridge #2` → `Bridge`), and a
-            // sync copy that keeps its fight's id under a new name.
-            let copied = Uuid::new_v4();
-            fights.extend([
-                PlanFight {
-                    id: Uuid::new_v4(),
-                    ..planned_fight("Bridge", "Encounters/Bridge.md")
-                },
-                PlanFight {
-                    id: Uuid::new_v4(),
-                    ..planned_fight("Bridge #2", "Encounters/Bridge #2.md")
-                },
-                PlanFight {
-                    id: copied,
-                    ..planned_fight("Wolf Den", "Encounters/Wolf Den.md")
-                },
-                PlanFight {
-                    id: copied,
-                    ..planned_fight("Wolf Den Copy", "Encounters/Wolf Den Copy.md")
-                },
-            ]);
-            let group = |name: String| {
-                let group = crate::encounter_run::RunGroup::empty(
-                    Uuid::new_v4(),
-                    format!("{name}.md"),
-                    name,
-                );
-                std::sync::Arc::new(crate::encounter_run::RunGroup {
-                    side: "enemies".into(),
-                    ..group
-                })
-            };
-            let mut groups: Vec<_> = (0..count / 10)
-                .map(|at| group(format!("{} Pack {at}", words[at % 8])))
-                .collect();
-            groups.push(group("Saltrunner Crew".into()));
-            // A group that shares a fight's name: a pick of either is refused.
-            groups.push(group("Bridge Bridge 0".into()));
-            let read = crate::design::memo::Revised::new(()).revision();
-            let plan = Plan {
-                targets: targets(&fights, &groups),
-                fights: &fights,
-                groups: &groups,
-                ..Plan::empty(read)
-            };
-            // Issue #1152: as many Timeline events, all of another session, and three of the
-            // plan's own: the plan reads its session's events from the book's index by session.
-            let mut book = Book::default();
-            let other = Some(Uuid::new_v4());
-            book.events_mut().extend((0..count).map(|at| {
-                crate::timeline::Event::new(format!("t-{at}"), crate::timeline::Kind::Event, other)
-            }));
-            book.events_mut().extend((0..3).map(|at| {
-                crate::timeline::Event::new(format!("own-{at}"), crate::timeline::Kind::Event, None)
-            }));
-            book.touch();
-            let mut page = Sessions::default();
-            tested();
-            let view = page.gv_plan(&mut book, &plan, None);
-            assert_eq!(
-                tested(),
-                fights.len() + groups.len(),
-                "the names are read once, with the plan view's data"
-            );
-            let walked = splat_session_records::walks::rows_walked();
-            let again = page.gv_plan(&mut book, &plan, None);
-            assert_eq!(tested(), 0, "a quiet frame reads no name");
-            assert_eq!(
-                splat_session_records::walks::rows_walked() - walked,
-                3,
-                "a quiet frame walks the session's own three events, not the timeline's {count}"
-            );
-            // Review of PR 1184: a move of one of the plan's events, then its title typed in the
-            // plan. The plan edits through the book's one edit path, which ends the move's Undo.
-            book.place_with_undo("own-2", &crate::timeline::Place::Start)
-                .expect("a move");
-            assert_eq!(book.placed_shown().count(), 1, "the move has its Undo");
-            assert!(book.replace_text(
-                &book.of_event("own-2"),
-                crate::timeline::EventText::Title,
-                "",
-                "Moved here.",
-            ));
-            assert_eq!(
-                book.placed_shown().count(),
-                0,
-                "a title typed in the plan ends the move's Undo"
-            );
-            assert_eq!(view.menus.revision(), again.menus.revision());
-            let mut asked = Vec::new();
-            for (group, search) in [
-                (false, ""),
-                (false, "saltrun"),
-                (false, "  Raid 2 "),
-                (false, "unner r"),
-                (true, "saltrunner"),
-                (true, "zzz"),
-            ] {
-                let choices = view.menus.choices(group);
-                let found = choices.find(&search.trim().to_lowercase(), &[]);
-                let read = tested();
-                let listed: Vec<String> = choices
-                    .rows(&found, 0..found.len())
-                    .into_iter()
-                    .map(|row| row.words)
-                    .collect();
-                let query = search.trim().to_lowercase();
-                let all = choices.find("", &[]);
-                let every: Vec<String> = choices
-                    .rows(&all, 0..all.len())
-                    .into_iter()
-                    .map(|row| row.words)
-                    .filter(|name| name.to_lowercase().contains(&query))
-                    .collect();
-                tested();
-                assert_eq!(listed, every, "{search:?}: the names that hold the words");
-                assert!(
-                    choices.len() > FIGHT_SEARCH_FROM,
-                    "a long list has a search"
-                );
-                if !search.is_empty() {
-                    assert!(
-                        read <= 3,
-                        "{search:?}: names its words are not in cost nothing ({read} at {count})"
-                    );
-                }
-                asked.push((read, listed.len().min(3)));
-            }
-            reads.push(asked);
-            // A pick is of a file: its link is written only when the plan's own reader and match
-            // read it as that file, and anything else is refused with its reason.
-            let file_of = |name: &str| {
-                let fight = fights.iter().find(|fight| fight.name == name).unwrap();
-                AddFile {
-                    id: fight.id,
-                    path: fight.path.as_str().into(),
-                }
-            };
-            let pick = |name: &str| plan_link_to(&plan, false, &file_of(name));
-            assert_eq!(
-                pick("Ambush Bridge 1"),
-                Ok("[[Ambush Bridge 1|Ambush Bridge 1]]".to_owned())
-            );
-            assert_eq!(
-                pick("Bridge"),
-                Ok("[[Encounters/Bridge|Bridge]]".to_owned())
-            );
-            for (name, why) in [
-                ("Bridge Bridge 0", "More than one fight or group is named"),
-                ("Bridge #2", "would not lead to Encounters/Bridge #2.md"),
-                (
-                    "Wolf Den",
-                    "Another file has the id of Encounters/Wolf Den.md",
-                ),
-                (
-                    "Wolf Den Copy",
-                    "Another file has the id of Encounters/Wolf Den Copy.md",
-                ),
-            ] {
-                let picked = pick(name);
-                assert!(
-                    picked.as_ref().is_err_and(|words| words.contains(why)),
-                    "{name}: refused, {why:?}: {picked:?}"
-                );
-            }
-            let gone = AddFile {
-                id: Uuid::new_v4(),
-                path: "Encounters/Gone.md".into(),
-            };
-            assert!(
-                plan_link_to(&plan, false, &gone)
-                    .is_err_and(|why| why.contains("Encounters/Gone.md is no longer")),
-                "a file that left the lists is refused"
-            );
-        }
-        assert_eq!(reads[0], reads[1], "the same reads at 1,000 and at 10,000");
-    }
-
-    /// A plan with these saved runs and nothing else, all its revisions `revision`: the
-    /// Session page's view of the rest of the app in a plan test.
-    fn with_bare_plan<R>(
-        saved_runs: &[crate::encounter_run::SavedRunInfo],
-        revision: crate::design::memo::Revision,
-        act: impl FnOnce(&Plan<'_>) -> R,
-    ) -> R {
-        let saved_runs = &crate::saved_runs::SavedRuns::new(saved_runs.to_vec());
-        let plan = Plan {
-            saved_runs,
-            ..Plan::empty(revision)
-        };
-        act(&plan)
-    }
+pub(super) fn targets(
+    fights: &[PlanFight],
+    groups: &[Arc<crate::encounter_run::RunGroup>],
+) -> Arc<Targets> {
+    let fights = fights
+        .iter()
+        .map(|f| (f.name.as_str(), f.path.as_str(), f.id));
+    let groups = groups
+        .iter()
+        .map(|g| (g.name.as_str(), g.path.as_str(), g.id));
+    Arc::new(Targets::new(fights, groups))
 }
+
+#[cfg(test)]
+#[path = "plan_tests.rs"]
+mod tests;

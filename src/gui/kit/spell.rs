@@ -1,33 +1,16 @@
-//! The same spell in a reader, a link card or an expanded combat action.
-//! A reader places the two parts in its own columns and supplies Find and link handling.
-//! Compact panels keep actions outside the document, including rolls at the cast level.
 use super::{Markdown, fact, text, v_flex, wrapping_row};
 use crate::gui::theme::{S, Type, XS, colors};
 use crate::library::reader::SpellDisplay;
 use gpui::{AnyElement, Div, ElementId, ParentElement, Styled};
 
-/// What pressing the trigger does. A preview never rolls dice itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Read,
-    PreviewRoll,
-    Target,
-}
+pub const PREVIEW_ROLL: &str = "Press to preview this roll.";
+pub const CHOOSE_TARGET: &str = "Press to choose a target.";
 
-impl Action {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Read => "Press the name to read the spell.",
-            Self::PreviewRoll => "Press to preview this roll.",
-            Self::Target => "Press to choose a target.",
-        }
-    }
-}
-
-/// The action and the numbers that apply to this specific cast or sheet attack.
+/// What a spell's card says above its rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preview {
-    pub action: Action,
+    /// What a press on the spell does.
+    pub press: &'static str,
     pub roll: Option<String>,
     pub hint: String,
 }
@@ -35,7 +18,7 @@ pub struct Preview {
 impl Preview {
     pub fn read(roll: Option<String>) -> Self {
         Self {
-            action: Action::Read,
+            press: "Press the name to read the spell.",
             roll,
             hint: String::new(),
         }
@@ -59,12 +42,10 @@ fn row<'a>(
         }))
 }
 
-/// The full reference and the DM screen excerpt use the source order.
 pub fn facts(spell: &SpellDisplay, mark: impl FnMut(&str) -> Option<AnyElement>) -> Div {
     row(spell.facts.iter(), colors().text, mark)
 }
 
-/// Keep the document separate so its reader can own navigation, selection and wide tables.
 pub fn parts(
     id: impl Into<ElementId>,
     spell: &SpellDisplay,
@@ -76,65 +57,44 @@ pub fn parts(
     )
 }
 
-/// A sheet is a reference. Hover shows the actual roll as text, and a live
-/// action offers the separate controls for targeting and rolling the dice.
-pub enum Mode<'a> {
-    Reference,
-    Preview(Option<&'a Preview>),
-    Combat(Option<AnyElement>),
-}
-
-pub fn compact(id: impl Into<ElementId>, spell: &SpellDisplay, mode: Mode<'_>) -> Div {
+/// A spell's rules under `above`. In a fight, what does not change the casting comes last.
+pub fn compact(
+    id: impl Into<ElementId>,
+    spell: &SpellDisplay,
+    above: Option<AnyElement>,
+    fight: bool,
+) -> Div {
     let c = colors();
-    let mut body = v_flex().w_full().gap(S);
-    let description = Markdown::new(id, spell.description.clone()).in_card();
-    let mut casting = v_flex().w_full().gap(XS);
-    let combat = matches!(mode, Mode::Combat(_));
-    match mode {
-        Mode::Reference => {
-            if !spell.facts.is_empty() {
-                body = body.child(facts(spell, |_| None));
-            }
-            return body.child(description);
-        }
-        Mode::Preview(Some(preview)) => {
-            if let Some(roll) = &preview.roll {
-                casting = casting.child(text(Type::Strong, c.text, roll.clone()));
-            }
-            if !preview.hint.is_empty() {
-                casting = casting.child(super::secondary_text(preview.hint.clone()));
-            }
-        }
-        Mode::Preview(None) => {}
-        Mode::Combat(controls) => casting = casting.children(controls),
-    }
-    // Reading time, range and concentration must not depend on the length of
-    // a material component or the number of classes that can learn the spell.
     let secondary = |(label, _): &&(String, String)| {
-        matches!(label.as_str(), "School" | "Classes") || (!combat && label == "Components")
+        matches!(label.as_str(), "School" | "Classes") || (!fight && label == "Components")
     };
-    let mut reference = None;
-    for (extra, color) in [(false, c.text), (true, c.muted)] {
-        let mut group = spell
-            .facts
-            .iter()
-            .filter(|fact| secondary(fact) == extra)
-            .peekable();
-        if group.peek().is_some() {
-            let facts = row(group, color, |_| None);
-            if combat && extra {
-                reference = Some(facts);
-            } else {
-                casting = casting.child(facts);
-            }
-        }
+    let group = |extra, color| {
+        let mut group = spell.facts.iter().filter(|fact| secondary(fact) == extra);
+        let first = group.next()?;
+        Some(row(std::iter::once(first).chain(group), color, |_| None))
+    };
+    let (mut other, mut last) = (group(true, c.muted), None);
+    if fight {
+        std::mem::swap(&mut other, &mut last);
     }
-    if let Some(level) = spell.printed_level {
-        casting = casting.child(text(
+    let level = spell.printed_level.map(|level| {
+        text(
             Type::Group,
             c.text,
             format!("Printed rules · Level {level}"),
-        ));
-    }
-    body.child(casting).child(description).children(reference)
+        )
+    });
+    let casting = v_flex()
+        .w_full()
+        .gap(XS)
+        .children(above)
+        .children(group(false, c.text))
+        .children(other)
+        .children(level);
+    v_flex()
+        .w_full()
+        .gap(S)
+        .child(casting)
+        .child(Markdown::new(id, spell.description.clone()).in_card())
+        .children(last)
 }

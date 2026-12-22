@@ -1,0 +1,257 @@
+//! The run page's messages, each with what the DM can do about it.
+use super::{
+    Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup, hp_words,
+};
+use crate::content::{Entry, Reference};
+use crate::design::Tone;
+use splat_content_ui::requests::Ask;
+
+pub struct Note {
+    pub tone: Tone,
+    pub words: String,
+    pub choices: Vec<(String, Fix)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fix {
+    SaveAsNew,
+    Replace,
+    Dismiss,
+    Log,
+    Packages,
+    EditGroup(uuid::Uuid),
+    UseSheets,
+    Read(crate::lookup::EntryFile),
+}
+
+impl Note {
+    fn new(tone: Tone, words: impl Into<String>) -> Self {
+        Self {
+            tone,
+            words: words.into(),
+            choices: Vec::new(),
+        }
+    }
+
+    fn choice(mut self, words: impl Into<String>, fix: Fix) -> Self {
+        self.choices.push((words.into(), fix));
+        self
+    }
+
+    fn dismiss(self) -> Self {
+        self.choice("Dismiss", Fix::Dismiss)
+    }
+}
+
+impl Run {
+    pub fn notes(&self) -> Vec<Note> {
+        let mut notes = Vec::new();
+        if let Some(words) = &self.copy_failure {
+            notes.push(Note::new(Tone::Error, words));
+        }
+        let problem = self.save_problem();
+        // A refused act ends with the reason: one note says both.
+        let says = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
+        let refused = self.error.as_ref().filter(says);
+        if let Some(problem) = &problem {
+            let words = refused.unwrap_or(problem);
+            let note = Note::new(Tone::Error, words);
+            let keep = |note: Note| note.choice(self.save_fix(), Fix::SaveAsNew);
+            notes.push(match self.fault {
+                Some(Fault::Failed(_)) => note.dismiss(),
+                Some(Fault::Gone) => keep(note),
+                _ => keep(note).choice("Replace the file with this fight", Fix::Replace),
+            });
+        }
+        if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
+            notes.push(Note::new(Tone::Error, error).dismiss());
+        }
+        if let Some(words) = self
+            .notice
+            .as_ref()
+            .filter(|_| self.state.phase == Phase::Running)
+        {
+            notes.push(
+                Note::new(Tone::Info, words)
+                    .choice("Log", Fix::Log)
+                    .dismiss(),
+            );
+        }
+        if self.state.phase != Phase::Setup {
+            return notes;
+        }
+        let carried = &self.carried;
+        if !carried.missing.is_empty() {
+            let words = format!(
+                "Could not read the run of {}, so that fight’s HP did not carry over.",
+                carried.missing.join(", ")
+            );
+            notes.push(Note::new(Tone::Warning, words));
+        }
+        let back = self.back_to_sheets();
+        if !back.is_empty() {
+            let values = hp_words(&back);
+            let (words, choice) = if carried.saved {
+                (format!("{REST_LOG} Saved: {values}."), "Use the saved HP")
+            } else {
+                let from = &carried.from;
+                (
+                    format!("Party HP carries over from {from}. On the sheets: {values}."),
+                    "Use the sheets’ HP",
+                )
+            };
+            notes.push(Note::new(Tone::Info, words).choice(choice, Fix::UseSheets));
+        }
+        notes
+    }
+
+    pub fn group_faults(&self, group: &RunGroup) -> Vec<Note> {
+        let own = group
+            .own_problems()
+            .into_iter()
+            .map(|line| MemberFault::new(FaultKind::CannotJoin, line.into()));
+        let edit =
+            |note: Note| note.choice(crate::encounters::EDIT_GROUP, Fix::EditGroup(group.id));
+        group
+            .warnings
+            .iter()
+            .cloned()
+            .chain(own)
+            .map(|fault| {
+                let note = Note::new(Tone::Warning, &fault.text);
+                if fault.kind == FaultKind::NotInPackages {
+                    edit(note.choice(crate::encounters::PACKAGES_LINK, Fix::Packages))
+                } else {
+                    edit(note)
+                }
+            })
+            .collect()
+    }
+
+    pub fn snapshot_note(&self, index: usize) -> Option<Note> {
+        let copy = &self.rows()[index].definition;
+        let content = self.content.as_ref()?;
+        let at = content.position_of(&Reference::Id(copy.id));
+        let current = at.map(|at| &content.items[at].entry);
+        let unreadable = content
+            .errors
+            .iter()
+            .any(|error| error.contains(&copy.path));
+        let words = snapshot_words(copy, current, unreadable)?;
+        let tone = if unreadable {
+            Tone::Error
+        } else {
+            Tone::Warning
+        };
+        let note = Note::new(tone, words);
+        Some(match at.and_then(|at| content.entry_file(at)) {
+            Some(file) => note.choice("Read the new version", Fix::Read(file)),
+            None => note,
+        })
+    }
+
+    pub fn fix(&mut self, fix: Fix) {
+        match fix {
+            Fix::SaveAsNew => {
+                let _ = self.save_as_new_run();
+            }
+            Fix::Replace => {
+                let _ = self.keep_this_run();
+            }
+            Fix::Dismiss => {
+                self.fault
+                    .take_if(|fault| matches!(fault, Fault::Failed(_)));
+                (self.error, self.notice) = (None, None);
+                self.page.return_to_side();
+            }
+            Fix::Log => {
+                self.page.show(super::Panel::Log);
+                self.page.wants_side_closed = true;
+            }
+            Fix::Packages => self.page.asks.push(Ask::Packages),
+            Fix::EditGroup(id) => {
+                let mut groups = self.groups.iter().flat_map(|groups| groups.iter());
+                let group = groups.find(|group| group.id == id);
+                let ask = group.map(|group| Ask::RunGroup(group.path.clone()));
+                self.page.asks.extend(ask);
+            }
+            Fix::UseSheets => {
+                let (label, line) = if self.carried.saved {
+                    ("use saved HP", "Party HP set to the saved values")
+                } else {
+                    ("HP from the sheets", "Party HP set from the sheets")
+                };
+                let rows = self.back_to_sheets();
+                self.party_hp(label, format!("{line}: {}.", hp_words(&rows)), rows);
+            }
+            Fix::Read(file) => self.page.asks.push(Ask::File(file)),
+        }
+    }
+
+    pub fn setup_blocked(&self) -> Option<String> {
+        let typed = || {
+            let mut rows = self.rows().iter().filter(|p| p.present);
+            let bad = |p: &&Participant| {
+                let words = self.typed(&p.key, Field::Total);
+                words.is_some_and(Self::invalid_total)
+            };
+            let name = rows.find(bad)?.shown_name();
+            Some(format!("Enter a whole initiative total for {name}."))
+        };
+        if !self.roster_faults.is_empty() {
+            return Some("Fix the unread row first.".to_owned());
+        }
+        typed().or_else(|| self.state.not_ready())
+    }
+
+    pub fn close_note(&self, pending_forms: bool) -> &'static str {
+        if self.untouched_setup(pending_forms) {
+            "Nothing was done, so no run is kept."
+        } else if self.syncs.values().any(|sync| sync.enabled) {
+            "The fight stays saved. Sync stops."
+        } else {
+            "The fight stays saved."
+        }
+    }
+}
+
+pub(super) fn snapshot_words(
+    copy: &Entry,
+    current: Option<&Entry>,
+    unreadable: bool,
+) -> Option<String> {
+    let kind = if super::party_member(copy) {
+        "sheet"
+    } else {
+        "stat block"
+    };
+    let file = std::path::Path::new(&copy.path)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let change = match current {
+        Some(now) => {
+            let fields = |entry: &Entry| {
+                let own = |key: &serde_yaml_ng::Value| {
+                    key.as_str()
+                        .is_none_or(|key| key != "splat_schema" && !key.starts_with("splat_run_"))
+                };
+                let kept = entry.fields.iter().filter(|(key, _)| own(key));
+                kept.map(|(key, value)| (key.clone(), value.clone()))
+                    .collect::<serde_yaml_ng::Mapping>()
+            };
+            let body = splat::content::stat_blocks::comparison_body;
+            let other_body =
+                (copy.body != now.body || copy.kind != now.kind) && body(copy) != body(now);
+            if fields(copy) == fields(now) && !other_body {
+                return None;
+            }
+            format!("{file} has changed.")
+        }
+        None if unreadable => format!("{file} cannot be read now."),
+        None => format!("{file} is not available in this campaign now."),
+    };
+    Some(format!(
+        "This {kind} uses the copy from the start of the fight. {change}"
+    ))
+}

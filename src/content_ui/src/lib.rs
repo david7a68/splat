@@ -1,9 +1,8 @@
 //! World, Lookup, Library, and Campaign screens and their shared readers.
 extern crate self as splat;
 pub use splat_character::{character, memo};
-pub use splat_content::content;
-pub use splat_design::{choice, create_reasons, frame_clock, lead, sentence, state_context, word};
-pub use splat_execution::execution;
+pub use splat_content::{content, dice};
+pub use splat_design::{design, frame_clock, state_context};
 pub mod file_act;
 pub mod file_batch {
     pub use splat_campaign::file_batch::*;
@@ -61,8 +60,6 @@ pub mod sheet_writer;
 pub mod world;
 
 pub mod content_actions;
-#[path = "../../design/content.rs"]
-pub mod design;
 pub mod note_editor;
 pub mod roster;
 pub mod session_notes;
@@ -71,11 +68,3 @@ pub mod spelling;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../../test_support.rs"]
 pub mod test_support;
-
-#[cfg(test)]
-fn workspace() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("workspace folder")
-}

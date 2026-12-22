@@ -51,10 +51,10 @@ you copied the folder, use **Register as a new package** to keep both packages.
 
 Open the package's **About** page for its warning. **Write the manifest again**
 restores a missing manifest. If the file reads as text but has invalid
-properties, repair it in the Library editor. You can also choose the basic
-replacement after reviewing which fields it will drop. Replacing a manifest
-offers Undo. If Splat cannot read the file as UTF-8 text, use **Show file** to
-locate it and **Try again** after fixing it.
+properties, repair it in the Library editor. You can also replace it with a
+basic manifest: the help beside the button names the fields it drops, and the
+result has an Undo. If Splat cannot read the file as UTF-8 text, use
+**Show file** to locate it and **Try again** after fixing it.
 
 If `Package.md` holds another note, move it before writing a new manifest.
 Splat leaves the note in place until you move it.
@@ -70,9 +70,9 @@ Splat leaves the note in place until you move it.
   to change your choice. If you untick an entry in a whole package, new entries
   will no longer be included automatically.
 - **Included automatically** lists requirements you have not chosen directly. Open
-  a row’s menu to see which notes need it. Use **Show missing entries** to see repairs.
+  a row’s menu to see which notes need it.
 - Select **Copy to…** to make an independent copy. Check the destination and
-  dependencies before selecting **Create copy**. If a package copy requires a
+  dependencies before selecting **Copy**. If a package copy requires a
   campaign entry, **Copy 2 entries** keeps the link between the copies.
   Escape keeps your changes for the next time you copy that entry. **Discard draft**
   resets the form and offers **Undo discard**. After you edit and save a creature,
@@ -81,10 +81,10 @@ Splat leaves the note in place until you move it.
 
 Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign
-Package** folder. Review proposed moves under **Campaign → Packages**.
-**Clear all** and **Select all** affect every page. To apply just one change, clear
-all, tick that change and select **Apply 1 change**. For a change on hold, open the
-note in Library and use Alt+Left to return to the review.
+Package** folder. Review proposed moves under **Campaign → Packages**. To apply
+just one change, select **Clear all**, tick that change and select
+**Apply 1 change**. For a change on hold, open the note in Library and use
+Alt+Left to return to the review.
 [Imported character content](design/character-content.md)
 
 ## Repair an entry or recover a draft
@@ -93,10 +93,14 @@ note in Library and use Alt+Left to return to the review.
   error line. If Splat cannot read the file at all, use **Show file** and
   **Try again**.
 - If a file changed on disk, compare the draft and disk versions. Choose
-  **Overwrite with my draft** or **Reload and lose my draft**. **Discard**
+  **Overwrite with my draft** or **Use disk version**. **Discard**
   offers **Undo discard** until the next edit or disk change.
 - If a file was deleted, use **Save my draft again** or **Close entry and
   lose draft**. If it moved, saving follows its new path.
+- If the first heading differs from the entry’s name, for example after a rename in
+  Obsidian, select **Use** with the name to change the heading. While you edit a creature,
+  Splat also compares its **Hit Points** and **Armor Class** lines with the stat block.
+  Select **Use** with the printed number to change the stat block. Both offer Undo.
 - If two files share an identity, select **Make `filename` a separate entry**.
   Review which encounters would change source. The repair offers Undo.
 

@@ -1,9 +1,10 @@
 # World data: one home for each fact
 
-Status: built in Splat. The Heralds notes are not changed yet, so their hand-written lists and
-copies are still there. It changes how world notes are organised and how Splat shows them. It builds on [World and house rules](world-and-house-rules.md) and does not replace the
-trackers, roll tables or clock in that design. The test case is the Heralds of the End notes
-(`40-59 Campaigns/42 Heralds of the End` in the vault), as they were on 2026-11-09.
+Status: built in Splat. The Heralds notes still have their hand-written lists and copies. This design says how
+world notes are organised and how Splat shows them. It builds on
+[World and house rules](world-and-house-rules.md), which holds the trackers, roll tables and clock. The test case
+is the Heralds of the End notes (`40-59 Campaigns/42 Heralds of the End` in the vault), as they were on
+2026-11-09.
 
 ## The problem
 
@@ -22,8 +23,8 @@ keep correct, because the notes do by hand what a tool must do.
 | A change in play overwrites the note | Hob is `dead`. No record says when, where or in which session | The DM cannot see what a session changed |
 | Open questions are in two lists | `Setting.md` and `Gate Mechanics.md` | A question is far from its subject |
 
-Splat makes this worse in one way. **Mentioned in** shows only page names. A name does not say why
-the page matters, so the writer copies the sentence.
+A list of page names alone makes this worse. A name does not say why the page matters, so the writer copies the
+sentence.
 
 ## The rule
 
@@ -74,13 +75,13 @@ or names B as whole words, the page for B shows that line with A's name.
 Horn Rings
 In Verori, tieflings wear rings on their horns, one for each kept ancestor. …
 
-From other pages
-  NPCs
+From other notes
+  Mentions · NPCs 4
     Zarel Second   Look: Gilded horn rings, loud and new. An official's sash, and a Verrash pistol…
     Haltha         Look: Dull iron horn rings, and old scars that look a little too even…
     Vessa Sixth    Look: Gilded armor that has never been hit, and gilded horn rings.
     Esslo          Look: A high collar gone shiny with wear, and old horn rings with one gap.
-  Factions
+  Mentions · Factions 1
     Burners        New money: gilded horn rings, loud and new. Old houses think that gold is…
 ```
 
@@ -89,13 +90,12 @@ From other pages
 - **The label.** A line that starts with bold words and a colon shows those words as its label.
 - **Links only.** A line that is only "See" and links adds no fact. A heading that names the page
   adds none. Their pages go in one short row at the end, **Also linked from**.
-- **Three lines for each page.** More lines from one page are counted and not shown.
+- **Three lines for each page.** A button shows more.
 - **No copy.** A click on a line opens its page at that line. The line is never written to B.
 - **Limit.** A fact that names B with a word that is not B's name or alias does not show. The fix is
   an alias or a link.
 
-This replaces **Mentioned in**. `src/world/lines.rs` reads a note as lines, and `ContentIndex`
-keeps each line that names a page (`lines_about`).
+`src/world/lines.rs` reads a note as lines, and `ContentIndex` keeps each line that names a page (`lines_about`).
 
 ## 2. Summary
 
@@ -150,7 +150,7 @@ splat_part_of:
 
 | Relation | Meaning | How many | Shown on the target as |
 |---|---|---|---|
-| `splat_in` | Where it is. It changes during play | One | **Here**, as today |
+| `splat_in` | Where it is. It changes during play | One | **Here** |
 | `splat_home` | Where it is based, even when away | Zero or one | **Residents**, with its current place when away |
 | `splat_part_of` | What it belongs to. It changes rarely | A list | **Members**, grouped by type |
 
@@ -158,11 +158,11 @@ The target can be any entry. Ixdoash is `in` Verori, and Verrash Gunworks is `pa
 Verori page then shows its places, companies, factions and people, each with its summary. Its
 hand-written "Companies and Brands" and "People" sections go away.
 
-The entry's page has **Place**, **Home base** and **Part of**. **Change** adds a group or removes one, with
-an Undo. A group that Splat cannot find shows as "Not found" and stays in the file.
+The entry's page has **Place**, **Home base** and **Part of**, each with **Change** and an Undo. A group that Splat
+cannot find shows as "Not found" and stays in the file.
 
-Home base uses the same single note reference as Place in schema 2. The conversion for existing
-campaigns needs no file changes. An absent field means no home base. Only the DM's choice sets it.
+Home base uses the same single note reference as Place. An absent field means no home base. Only the DM's choice
+sets it.
 Moving an entry changes only Place and, during play, its Log. Neither a folder nor a group sets a place.
 
 Other relations (sponsor, enemy, spy for, debtor) stay as prose lines. Part 1 shows them on both
@@ -170,7 +170,7 @@ pages. Add a relation as data only when Splat must list or filter by it.
 
 **Folders belong to the DM.** Splat reads the type from the field and never from the folder. A new
 entry goes to the folder that holds most entries of its type. If the type is new, Splat uses the
-plural of the type. This removes the `Locations/` and `Places/` split. A type is one short word
+plural of the type. A type is one short word
 that starts with a letter. `lore` and `history` have no plural.
 
 ## 4. Events
@@ -190,8 +190,7 @@ splat_until: 90 years ago
   to that Power.
 - An event page keeps the headings that Heralds uses now: "Shared facts", then "Each power's
   version". The versions stay in one place, where the DM can compare them.
-- The World page has one **History** group of all dated entries, oldest first, each with its date.
-  Any entry with a nonblank `splat_when` has a date, whatever its type.
+- Any entry with a nonblank `splat_when` has a date, whatever its type.
 - A date that Splat cannot read, such as "long ago", sorts last.
 
 Heralds gets pages for the Kabrigar massacre and the revolt of Kaun. The 5 History pages get dates.
@@ -210,17 +209,17 @@ An entry has an optional last heading, `## Log`. Each line is one thing that hap
   changes the field and adds one Log line. Sessions decides which session is in play. A change
   that the DM makes between sessions, to prepare, writes no Log line. One Undo removes both. The line names the
   session, the day of the campaign clock, and the old and new values:
-  `- [[Session 1]], Day 2: In [[The Keep]] → [[Watch House]].` A place and a group are links, so
+  `- [[Session 1]], Day 2: Place [[The Keep]] → [[Watch House]].` A place and a group are links, so
   their pages show the line too.
 - To record a discovery the DM uses **Add to Log** on the subject. The DM writes who heard what
   and from whom, with links to the people involved. No text is taken from a private description.
   **Recent play** brings together session and Log lines with their sources. It assumes no attendance.
 - A promise is an ordinary session task. **Open threads** on a World entry reads only unchecked
-  tasks linked to it under the played session's carry heading (Open threads or Next time). Adding
-  or completing one edits the live note, saves pending words first and offers Undo. A carried task
+  tasks linked to it under the played session's heading Open threads or Next time. Adding
+  or completing one edits that session's note and offers Undo. A carried task
   belongs to its new session. Earlier sessions remain unchanged.
 - A Log line links to its session. So, by part 1, the session's page shows **World changes** with
-  every such line. This needs no new store.
+  every such line.
 - **Limit.** The field holds the current value, and the Log is a record. An edit to one does not
   change the other.
 
@@ -249,12 +248,13 @@ a code example or an old Log entry cannot trigger a reminder. The note remains p
 **Open questions.** An undecided fact is an unchecked task line on the page of its subject:
 `- [ ] What does a missed call cost a team?`. The World page lists all of them with their pages,
 in a **Questions** row above the notes with separate counts for open and resolved tasks. Each has a box there: a tick writes `[x]` into
-that line of its page, with `Undo tick`. **Answer** ticks it and adds the DM's words on the same
-line. **Resolved** shows the result. Clicking a checked box there reopens it. Undo restores the original line.
+that line of its page, with an Undo. **Answer…** ticks it and adds the DM's words on the same
+line. **Resolved** shows the result, and a press on a box there reopens the question.
 Obsidian shows them as tasks. The two "Open Questions" lists move to their subjects.
 
-**Checks.** The World page has a **Things to check** row above the notes. Each section has its own pages of results. Each row opens its source.
-For a missing link, **New note…** starts a draft with the linked name. A Log line is not checked for dates or copies.
+**Checks.** The World page has a **Things to check** row above the notes. It opens one list with a section for each
+check, and each row opens its source. For a missing link, **New note…** starts the note with the linked name. A Log
+line is not checked for dates or copies.
 
 | Check | Why |
 |---|---|
@@ -280,27 +280,8 @@ For a missing link, **New note…** starts a draft with the linked name. A Log l
 | `Gate Mechanics.md`, `Tech Tree.md` | No change. They are rules, and they belong to the house rules design |
 | `Tournament.md`, `Undercroft.md`, `Undercroft Tables.md`, the map | Moved to `Adventures/Tournament/`. They are used for three sessions, and the world is used for the whole campaign |
 
-## Build order
-
-1. **Lines and summaries.** *Built.* No file format change, and the largest gain. *Changes:*
-   `src/world/lines.rs`, `src/world/related.rs`, `ContentIndex` mentions, Lookup rows. *Done when:*
-   the Horn Rings page shows the five lines above with its "Examples" list deleted.
-2. **Relations and types.** *Built.* `splat_part_of`, `in` to any entry, the Members list, the
-   folder rule.
-   *Changes:* `src/world.rs` (`folder_for`, `type_group`, `relationships`), `src/lookup.rs`
-   (`parent`, `inside`), `KNOWN_FIELDS`. *Done when:* the Verori page lists its companies and the Old
-   Guard page lists its three members.
-3. **Events.** *Built.* `splat_when`, History lists. *Done when:* Kabrigar shows the massacre and the revolt
-   in order, and holds neither.
-4. **Log.** *Built.* *Changes:* `change` in `src/world.rs`, the session's reading view. *Done when:* marking Hob dead in
-   a session shows on the page of Session 1.
-5. **Open questions and Things to check.** *Built.* `src/world/checks.rs` and the World page. On the
-   Heralds notes of 2026-11-09, it finds 139 sentences that are on two pages or more, 29 lines with
-   a date outside an event, and one entry with no summary.
-
-The vault moves one step behind the build. Delete a hand-written list only after the part that
-replaces it works. Steps 2 and 3 need a one-time pass over the vault, which an agent can do, and
-which the Things to check list then checks.
+The vault moves one step behind Splat. Delete a hand-written list only when Splat shows the same lines. The new types,
+fields and dates need one pass over the vault, and the Things to check list then checks it.
 
 ## Limits, stated
 

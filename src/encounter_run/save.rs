@@ -1,496 +1,429 @@
-//! The fight's file, changes waiting for it and the outcome of the conditional write.
+//! The run's file, its steps, and Undo and Redo.
 use super::*;
-use crate::design::results::{Cause, FailedAct, File, Folder, Recovery, Refusal, Step};
-use splat_campaign::file_batch::{self, Written};
+use splat_campaign::file_batch::{self, Print, Refusal};
 
-pub(in crate::encounter_run) struct Saving {
-    state: Save,
-    // The file beside this run still needs comparison, even during a replacement.
-    // Keep its name until this destination is written or the run takes a new file.
-    displaced: Option<Arc<DisplacedFile>>,
-}
-
-/// A refused step may have started from clean memory. A later edit still needs a save
-/// even while an outside change blocks polling.
-enum Save {
-    Saved,
-    Dirty,
-    Failed(SaveFailure),
-    Conflict { pending: bool },
-}
-
-pub(in crate::encounter_run) enum SaveMove {
-    Open(Storage),
-    Edit,
-    Dismiss,
-    Replace(Option<Bytes>),
-    Written {
-        receipt: Receipt,
-        pending: bool,
-    },
-    Refused(WriteFault),
-    #[cfg(any(test, feature = "test-support"))]
-    Fixture(bool),
-    #[cfg(test)]
-    Clean,
-    #[cfg(test)]
-    Read(Vec<u8>),
-}
-
-/// Only a successful write supplies bytes for a new baseline.
-pub(in crate::encounter_run) struct Receipt(Bytes);
-
-impl Receipt {
-    /// A move that put back its exact bytes is saved. A new serialization can
-    /// already differ if publishing the step also changed the run.
-    pub(in crate::encounter_run) fn pending(&self, run: &Run) -> bool {
-        !matches!(self.0, Bytes::Kept(_)) && !run.is_held_in(&self.0)
-    }
-}
-
-pub(in crate::encounter_run) struct DisplacedFile {
-    path: PathBuf,
-    kept: PathBuf,
-    error: std::io::Error,
-}
-
-impl DisplacedFile {
-    fn words(&self) -> String {
-        file_batch::not_restored_words(&self.path, &self.kept, &self.error)
-    }
+pub(super) struct Storage {
+    pub path: PathBuf,
+    pub hold: Option<splat_campaign::changes::Live>,
+    pub campaign: Uuid,
+    pub baseline: Option<(Arc<[u8]>, Print)>,
+    /// The lines of the Log that are in the file.
+    pub logged: usize,
 }
 
 #[derive(Clone)]
-pub(in crate::encounter_run) enum SaveFailure {
-    FolderGone(PathBuf),
-    Other(String),
-}
-
-#[derive(Clone)]
-pub(in crate::encounter_run) enum WriteFault {
-    Failed(SaveFailure),
+pub(super) enum Fault {
     Changed,
-    NotRestored(Arc<DisplacedFile>),
+    Gone,
+    Failed(String),
 }
 
-impl WriteFault {
-    fn failed(words: String) -> Self {
-        Self::Failed(SaveFailure::Other(words))
-    }
-
-    /// One diagnosis for the file, with the act that the DM tried on each surface.
-    fn refusal(&self, act: FailedAct, displaced: Option<&DisplacedFile>) -> Refusal {
-        let displaced = match self {
-            Self::NotRestored(file) => Some(file.as_ref()),
-            _ => displaced,
-        };
-        let (cause, step, detail) = match self {
-            Self::Changed | Self::NotRestored(_) => {
-                (Cause::Changed(File::RunFile), Step::KeepRun, None)
+impl Fault {
+    fn words(&self) -> String {
+        match self {
+            Self::Changed => {
+                "The run file changed on disk. Choose how to keep this run first.".into()
             }
-            Self::Failed(SaveFailure::FolderGone(root)) => (
-                Cause::FolderGone(Folder::Runs),
-                Step::PutFolderBack(Folder::Runs),
-                Some(format!(
-                    "Campaign or run folder is gone: {}.",
-                    root.display()
-                )),
-            ),
-            Self::Failed(SaveFailure::Other(words)) => (
-                Cause::NotChanged(File::RunFile),
-                Step::FixOutside(Folder::Runs),
-                Some(words.clone()),
-            ),
-        };
-        // File detail replaces the generic cause. Keep the changed-file diagnosis
-        // beside its choices even when the recovery path adds a second sentence.
-        let detail = detail
-            .and_then(view::outside_words)
-            .or_else(|| displaced.map(|_| cause.words()));
-        let mut refusal = Refusal::new(act, cause, Recovery::First(step));
-        if let Some(words) = detail {
-            refusal = refusal.with_file_detail(words);
+            Self::Gone => {
+                "The run file is gone. Save it again, or close the fight without it.".into()
+            }
+            Self::Failed(words) => words.clone(),
         }
-        if let Some(file) = displaced.and_then(|file| view::outside_words(file.words())) {
-            refusal = refusal.with_file_detail(file);
-        }
-        refusal
     }
 }
 
-impl Saving {
-    pub(in crate::encounter_run) fn new() -> Self {
+impl Storage {
+    pub fn new(path: PathBuf, campaign: Uuid) -> Self {
         Self {
-            state: Save::Dirty,
-            displaced: None,
+            path,
+            hold: None,
+            campaign,
+            baseline: None,
+            logged: 0,
         }
     }
 
-    pub(in crate::encounter_run) fn pending(&self) -> bool {
-        match &self.state {
-            Save::Saved => false,
-            Save::Dirty | Save::Failed(_) => true,
-            Save::Conflict { pending } => *pending,
-        }
+    pub fn holds(&mut self, bytes: Arc<[u8]>) {
+        let print = Print::of(&bytes);
+        self.baseline = Some((bytes, print));
     }
 
-    pub(in crate::encounter_run) fn blocked(&self) -> bool {
-        matches!(self.state, Save::Conflict { .. })
+    pub fn bytes(&self) -> Option<&Arc<[u8]>> {
+        self.baseline.as_ref().map(|(bytes, _)| bytes)
     }
 
-    pub(in crate::encounter_run) fn not_saved(&self) -> bool {
-        self.blocked() || matches!(self.state, Save::Failed(_))
-    }
-
-    pub(in crate::encounter_run) fn problem(&self) -> Option<Refusal> {
-        let fault = match &self.state {
-            Save::Conflict { .. } => WriteFault::Changed,
-            Save::Failed(failure) => WriteFault::Failed(failure.clone()),
-            _ => return None,
+    fn write(&self, bytes: &[u8]) -> Result<(), Fault> {
+        let failed = |words: String| {
+            Fault::Failed(format!("{words} Fix the run folder outside Splat first."))
         };
-        Some(fault.refusal(FailedAct::SaveRun, self.displaced.as_deref()))
+        // Only the first write makes the folder: one that went stays the DM's to put back.
+        if let (None, Some(folder)) = (&self.baseline, self.path.parent()) {
+            fs::create_dir_all(folder)
+                .map_err(|e| failed(splat_content::file_fault::on_make_folder(folder)(e)))?;
+        }
+        match file_batch::write(&self.path, self.bytes().map(|bytes| &**bytes), bytes) {
+            Ok(()) => Ok(()),
+            Err(Refusal::Changed) if matches!(self.path.try_exists(), Ok(false)) => {
+                Err(Fault::Gone)
+            }
+            Err(Refusal::Changed | Refusal::Exists) => Err(Fault::Changed),
+            Err(refusal) => Err(failed(refusal.words(&self.path))),
+        }
     }
 }
 
-impl Fight {
-    /// The only move of the save state. A published write moves the baseline and the
-    /// planned group's ticket together, after the step has taken its place in history.
-    pub(in crate::encounter_run) fn save_step(&mut self, change: SaveMove) {
-        use Save::*;
-        let pending = self.saving.pending();
-        let mut baseline = |bytes| {
-            if let Some(storage) = self.storage.as_mut() {
-                storage.set_baseline(
-                    bytes,
-                    &mut self.plan_join,
-                    self.history.last().map(|step| step.id),
-                );
-            }
-        };
-        self.saving.state = match change {
-            SaveMove::Open(storage) => {
-                let saved = storage.baseline().is_some();
-                self.storage = Some(storage);
-                self.saving.displaced = None;
-                self.plan_join = None;
-                self.undo_refused = None;
-                if saved { Saved } else { Dirty }
-            }
-            SaveMove::Dismiss => match self.saving.state {
-                Failed(_) => Dirty,
-                _ => return,
-            },
-            SaveMove::Edit => match &mut self.saving.state {
-                Saved => Dirty,
-                Conflict { pending } => {
-                    *pending = true;
-                    return;
-                }
-                Dirty | Failed(_) => return,
-            },
-            SaveMove::Replace(bytes) => {
-                baseline(bytes);
-                self.undo_refused = None;
-                Dirty
-            }
-            SaveMove::Written { receipt, pending } => {
-                baseline(Some(receipt.0));
-                if self.saving.displaced.take().is_some() || self.saving.blocked() {
-                    self.undo_refused = None;
-                }
-                if pending { Dirty } else { Saved }
-            }
-            SaveMove::Refused(fault) => match fault {
-                WriteFault::Changed => Conflict { pending },
-                WriteFault::NotRestored(file) => {
-                    self.saving.displaced = Some(file);
-                    Conflict { pending }
-                }
-                // A failed attempt cannot settle an earlier file conflict. The
-                // attempt keeps its own reason until its caller dismisses it.
-                WriteFault::Failed(failure) if pending && !self.saving.blocked() => Failed(failure),
-                WriteFault::Failed(_) => return,
-            },
-            #[cfg(any(test, feature = "test-support"))]
-            SaveMove::Fixture(true) => Conflict { pending },
-            #[cfg(any(test, feature = "test-support"))]
-            SaveMove::Fixture(false) => {
-                if pending {
-                    Dirty
-                } else {
-                    Saved
-                }
-            }
-            #[cfg(test)]
-            SaveMove::Clean => Saved,
-            #[cfg(test)]
-            SaveMove::Read(bytes) => {
-                baseline(Some(Bytes::New(bytes)));
-                Saved
-            }
-        };
-    }
-
-    pub(in crate::encounter_run) fn write(
-        &mut self,
-        act: FailedAct,
-        bytes: Result<Bytes, String>,
-    ) -> Result<Receipt, Refusal> {
-        self.write_to(None, bytes)
-            .map_err(|fault| self.refuse_write(act, fault))
-    }
-
-    /// A candidate copy has its own path and no baseline. Its refusal belongs
-    /// to the copy action alone, so it cannot change the current file's state.
-    pub(in crate::encounter_run) fn write_copy(
-        &mut self,
-        copy: &Storage,
-        bytes: Result<Bytes, String>,
-    ) -> Result<Receipt, String> {
-        self.write_to(Some(copy), bytes)
-            .map_err(|fault| fault.refusal(FailedAct::SaveRun, None).words().to_string())
-    }
-
-    fn write_to(
-        &mut self,
-        copy: Option<&Storage>,
-        bytes: Result<Bytes, String>,
-    ) -> Result<Receipt, WriteFault> {
-        let storage = copy
-            .or(self.storage.as_ref())
-            .expect("a write has a destination");
-        let bytes = bytes.map_err(WriteFault::failed)?;
-        let parent = storage
-            .path
-            .parent()
-            .ok_or_else(|| WriteFault::failed("Invalid run location".into()))?;
-        if !storage.root.is_dir() {
-            return Err(WriteFault::Failed(SaveFailure::FolderGone(
-                storage.root.clone(),
-            )));
-        }
-        fs::create_dir_all(parent).map_err(|e| {
-            WriteFault::failed(splat_content::file_fault::on_make_folder(parent)(e))
-        })?;
-        let path = &storage.path;
-        let write = || file_batch::write(path, storage.baseline().map(|bytes| &**bytes), &bytes);
-        #[cfg(test)]
-        let result = self.writes.pop_front().flatten().unwrap_or_else(write);
-        #[cfg(not(test))]
-        let result = write();
-        Self::check_write(path, result)?;
-        Ok(Receipt(bytes))
-    }
-
-    pub(in crate::encounter_run) fn check_write(
-        path: &Path,
-        result: Written<()>,
-    ) -> Result<(), WriteFault> {
-        use file_batch::Refusal as FileRefusal;
-        match result {
-            Written::Done(()) => Ok(()),
-            Written::Refused(FileRefusal::Changed | FileRefusal::Exists) => {
-                Err(WriteFault::Changed)
-            }
-            Written::Refused(refusal) => Err(WriteFault::failed(refusal.words(path))),
-            Written::NotRestored { kept, error } => {
-                Err(WriteFault::NotRestored(Arc::new(DisplacedFile {
-                    path: path.to_owned(),
-                    kept,
-                    error,
-                })))
-            }
+impl Run {
+    pub(super) fn saved_form(&self, campaign: Uuid, state: &State) -> SavedRun {
+        SavedRun {
+            rest_order: self.rest_order,
+            version: 1,
+            recovery: self.recovery.clone(),
+            campaign,
+            id: self.id,
+            name: self.name.clone(),
+            source: self.source,
+            initiative: self.initiative.clone(),
+            inspiration: self.inspiration,
+            state: state.clone(),
+            setup_details: self.setup_details.clone(),
+            keep_party_synced: self.keep_party_synced,
+            spent_inspiration: self.spent_inspiration.clone(),
         }
     }
 
-    pub(in crate::encounter_run) fn refuse_write(
+    pub(super) fn write_state(
         &mut self,
-        act: FailedAct,
-        fault: WriteFault,
-    ) -> Refusal {
-        self.save_step(SaveMove::Refused(fault.clone()));
-        fault.refusal(act, self.saving.displaced.as_deref())
+        state: &State,
+        kept: Option<Arc<[u8]>>,
+    ) -> Result<(), String> {
+        let Some(storage) = &self.storage else {
+            return Ok(());
+        };
+        let bytes = match kept {
+            Some(bytes) => bytes,
+            None => file_bytes(&self.saved_form(storage.campaign, state))?.into(),
+        };
+        if let Err(fault) = storage.write(&bytes) {
+            let words = fault.words();
+            let blocked = self.has_disk_conflict();
+            match &fault {
+                Fault::Changed if blocked => {}
+                Fault::Gone | Fault::Failed(_) if blocked || !self.unsaved => {}
+                _ => self.fault = Some(fault),
+            }
+            return Err(words);
+        }
+        if let Some(storage) = &mut self.storage {
+            storage.holds(bytes);
+            storage.logged = state.log.len();
+        }
+        if self.fault.take().is_some() {
+            self.error = None;
+        }
+        (self.unsaved, self.copy_failure) = (false, None);
+        Ok(())
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Columns of the transition table. Split both pending values and the two
-    // causes of a retryable failure so that even a change of diagnosis is visible.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Case {
-        Saved,
-        Dirty,
-        Io,
-        Folder,
-        Conflict,
-        PendingConflict,
+    pub fn save(&mut self) -> Result<(), String> {
+        if self.storage.is_none() {
+            return Err("This run has no save location.".into());
+        }
+        if !self.unsaved {
+            return Ok(());
+        }
+        let state = self.state.clone();
+        self.write_state(&state, None)
     }
 
-    fn file(name: &str) -> Arc<DisplacedFile> {
-        Arc::new(DisplacedFile {
-            path: "Fight.json".into(),
-            kept: name.into(),
-            error: std::io::Error::other("restore failed"),
+    pub fn autosave(&mut self) {
+        if self.unsaved && self.storage.is_some() && !self.has_disk_conflict() {
+            let _ = self.save();
+        }
+    }
+
+    pub fn needs_save(&self) -> bool {
+        self.unsaved
+    }
+
+    /// What the file does not hold, with the newest acts, for a question that can lose them.
+    pub fn unsaved_acts(&self) -> String {
+        let logged = self.storage.as_ref().map_or(0, |file| file.logged);
+        let lost = self.steps.iter().filter(|step| step.log.0 >= logged);
+        let lost: Vec<_> = lost.rev().map(|step| step.label.as_str()).collect();
+        let more = lost.len().saturating_sub(3);
+        let more = (more > 0).then(|| format!("{more} more"));
+        let named = lost.iter().take(3).map(|label| (*label).to_owned());
+        let named: Vec<_> = named.chain(more).collect();
+        let since = "everything since the last save";
+        match named.is_empty() {
+            true => since.to_owned(),
+            false => format!("{since}: {}", named.join("; ")),
+        }
+    }
+
+    pub fn has_disk_conflict(&self) -> bool {
+        matches!(self.fault, Some(Fault::Changed))
+    }
+
+    /// The words for `Fix::SaveAsNew`: a new file has a new identity, also when the old one is
+    /// gone, which can come back under another name.
+    pub fn save_fix(&self) -> &'static str {
+        match self.fault {
+            Some(Fault::Gone) => "Save it again",
+            _ => "Save as a new file",
+        }
+    }
+
+    pub fn save_problem(&self) -> Option<String> {
+        self.fault.as_ref().map(Fault::words)
+    }
+
+    pub fn changed(&mut self) {
+        self.unsaved = true;
+        for step in self.steps.iter_mut().chain(&mut self.undone) {
+            step.file = None;
+        }
+    }
+
+    pub fn configure_storage(
+        &mut self,
+        campaign: Uuid,
+        directory: &Path,
+        initiative: Initiative,
+    ) -> Result<(), String> {
+        self.initiative = initiative;
+        let path = directory.join(format!("{}.json", self.id));
+        self.storage = Some(Storage::new(path, campaign));
+        (self.unsaved, self.fault) = (true, None);
+        self.save()
+    }
+
+    pub fn keep_this_run(&mut self) -> Result<(), String> {
+        self.copy_failure = None;
+        let storage = self.storage.as_mut();
+        let storage = storage.ok_or("This run has no save location.")?;
+        match fs::read(&storage.path) {
+            Ok(bytes) => storage.holds(bytes.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return self.save_as_new_run(),
+            Err(e) => {
+                let words = splat_content::file_fault::on_read(&storage.path)(e);
+                self.copy_failure = Some(words.clone());
+                return Err(words);
+            }
+        }
+        (self.unsaved, self.fault, self.error) = (true, None, None);
+        self.save()
+    }
+
+    pub fn save_as_new_run(&mut self) -> Result<(), String> {
+        self.write_copy().map_err(|cause| {
+            let why = format!("Splat could not save a new file. {cause} Try again.");
+            self.copy_failure = Some(why.clone());
+            why
         })
     }
 
-    fn snapshot(case: Case, kept: Option<Arc<DisplacedFile>>) -> Saving {
-        use Case::*;
-        let state = match case {
-            Saved => Save::Saved,
-            Dirty => Save::Dirty,
-            Io => Save::Failed(SaveFailure::Other("Write failed.".into())),
-            Folder => Save::Failed(SaveFailure::FolderGone("Runs".into())),
-            Conflict | PendingConflict => Save::Conflict {
-                pending: case == PendingConflict,
-            },
+    fn write_copy(&mut self) -> Result<(), String> {
+        let storage = self.storage.as_ref();
+        let storage = storage.ok_or("This run has no save location.")?;
+        let folder = storage.path.parent().ok_or("Invalid run location")?;
+        let id = crate::hermetic::new_uuid();
+        let now = crate::hermetic::now();
+        let time = calendar_time(now).replace([' ', ':'], "-");
+        let path = folder.join(format!("{time}-{:02}-UTC-{id}.json", now % 60));
+        let (campaign, source) = (storage.campaign, self.source);
+        let copy_number = self.run_index.files().next_copy(folder, campaign, source);
+        let mut recovery = self.recovery.clone();
+        recovery.copied_from = Some(self.id);
+        let gone = matches!(self.fault, Some(Fault::Gone));
+        recovery.copy_number = match copy_number {
+            Err(RunFolderFault::Missing(_)) if gone => recovery.copy_number + 1,
+            number => number.map_err(|error| error.message())?,
         };
-        Saving {
-            state,
-            displaced: kept,
+        let mut copy = Storage::new(path, storage.campaign);
+        if storage.hold.is_some() {
+            copy.hold = Some(splat_campaign::changes::Live::hold(copy.path.clone(), None));
+        }
+        let bytes: Arc<[u8]> = file_bytes(&SavedRun {
+            id,
+            recovery: recovery.clone(),
+            ..self.saved_form(copy.campaign, &self.state)
+        })?
+        .into();
+        copy.write(&bytes).map_err(|fault| fault.words())?;
+        copy.holds(bytes);
+        copy.logged = self.state.log.len();
+        self.copied = copy.path.parent().map(|folder| {
+            splat_campaign::changes::Seen::begin([(folder, splat_campaign::changes::ANY)])
+        });
+        self.changed();
+        self.added.clear();
+        (self.id, self.recovery, self.storage) = (id, recovery, Some(copy));
+        (self.unsaved, self.fault, self.error) = (false, None, None);
+        self.copy_failure = None;
+        Ok(())
+    }
+
+    pub fn hold_file(&mut self, _: crate::encounters::InWindow) {
+        if let Some(storage) = self.storage.as_mut().filter(|file| file.hold.is_none()) {
+            let bytes = storage.bytes().map(|bytes| &**bytes);
+            let hold = splat_campaign::changes::Live::hold(storage.path.clone(), bytes);
+            storage.hold = Some(hold);
         }
     }
 
-    fn footer(case: Case, kept: Option<&DisplacedFile>) -> String {
-        use Case::*;
-        let (cause, recovery) = match case {
-            Saved | Dirty => return String::new(),
-            Io => ("Write failed.", "Fix the run folder outside Splat first."),
-            Folder => (
-                "Campaign or run folder is gone: Runs.",
-                "Put the run folder back first.",
-            ),
-            Conflict | PendingConflict => (
-                "The run file changed on disk.",
-                "Choose how to keep this run first.",
-            ),
-        };
-        let detail = kept.map_or_else(String::new, |file| format!(" {}", file.words()));
-        format!("{cause}{detail} {recovery}")
+    pub fn path(&self) -> Option<&Path> {
+        self.storage.as_ref().map(|storage| storage.path.as_path())
+    }
+}
+
+fn file_bytes(saved: &SavedRun) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())
+}
+
+impl Run {
+    pub(super) fn file_now(&self) -> Option<Arc<[u8]>> {
+        let file = self.storage.as_ref().filter(|_| !self.unsaved)?;
+        file.bytes().cloned()
     }
 
-    #[test]
-    fn every_save_move_keeps_the_state_and_footer_together() {
-        use Case::*;
-        let columns = [Saved, Dirty, Io, Folder, Conflict, PendingConflict];
-        let [s, d, i, f, c, p] = columns;
-        let dir = tempfile::tempdir().unwrap();
-        let open = |bytes| {
-            SaveMove::Open(Storage::new(
-                dir.path().join("Fight.json"),
-                dir.path().to_owned(),
-                Uuid::nil(),
-                bytes,
-            ))
+    pub(super) fn push_step(&mut self, mut step: Step) {
+        if self.steps.len() == UNDO_LIMIT {
+            self.steps.remove(0);
+        }
+        step.id = self.next_step;
+        self.next_step += 1;
+        self.added.clear();
+        self.waiting = None;
+        self.steps.push(step);
+        self.dm_steps += 1;
+        self.count_step();
+    }
+
+    pub(super) fn count_step(&mut self) {
+        self.revision.revise(|steps| {
+            *steps += 1;
+            crate::design::memo::Changed::Yes
+        });
+    }
+
+    pub fn undo(&mut self) {
+        self.error = self.travel(false).err();
+    }
+
+    pub fn redo(&mut self) {
+        self.error = self.travel(true).err();
+    }
+
+    pub(super) fn travel(&mut self, forward: bool) -> Result<(), String> {
+        let from = if forward { &self.undone } else { &self.steps };
+        let Some(step) = from.last().cloned() else {
+            return Ok(());
         };
-        let written = |pending| SaveMove::Written {
-            receipt: Receipt(Bytes::New(vec![1])),
-            pending,
-        };
-        let new = file("New.json");
-        let mut failures = Vec::new();
-        for (column, start) in columns.into_iter().enumerate() {
-            for old in [None, Some(file("Old.json"))] {
-                let keep = old.as_deref();
-                let mut check = |name: &str,
-                                 change: Option<SaveMove>,
-                                 row: [Case; 6],
-                                 kept: Option<&DisplacedFile>| {
-                    let mut run = crate::encounter_run::tests::run();
-                    run.fight.save_step(open(None));
-                    run.fight.saving = snapshot(start, old.clone());
-                    if let Some(change) = change {
-                        run.fight.save_step(change);
-                    } else {
-                        run.fight
-                            .writes
-                            .push_back(Some(Written::Refused(file_batch::Refusal::Exists)));
-                        if run.write_recovery_copy().is_ok() {
-                            failures.push("refused copy published".to_owned());
-                        }
-                    }
-                    let saving = &run.fight.saving;
-                    let actual = match &saving.state {
-                        Save::Saved => s,
-                        Save::Dirty => d,
-                        Save::Failed(SaveFailure::Other(_)) => i,
-                        Save::Failed(SaveFailure::FolderGone(_)) => f,
-                        Save::Conflict { pending: false } => c,
-                        Save::Conflict { pending: true } => p,
-                    };
-                    let frame = crate::design::outcome::PaneFrame::new();
-                    let words = run
-                        .run_messages(&frame, false)
-                        .into_plain()
-                        .into_iter()
-                        .map(|line| line.words)
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    let expected = row[column];
-                    let pending = matches!(expected, Dirty | Io | Folder | PendingConflict);
-                    let got = (
-                        actual,
-                        saving.pending(),
-                        saving.displaced.as_ref().map(|file| &file.kept),
-                        words,
-                    );
-                    let want = (
-                        expected,
-                        pending,
-                        kept.map(|file| &file.kept),
-                        footer(expected, kept),
-                    );
-                    if got != want {
-                        failures.push(format!(
-                            "{start:?} displaced={} -> {name}: expected {want:?}, got {got:?}",
-                            old.is_some()
-                        ));
-                    }
-                };
-                check("open saved", Some(open(Some(vec![1]))), [s; 6], None);
-                check("open new", Some(open(None)), [d; 6], None);
-                check("dismiss", Some(SaveMove::Dismiss), [s, d, d, d, c, p], keep);
-                check("edit", Some(SaveMove::Edit), [d, d, i, f, p, p], keep);
-                for bytes in [None, Some(Bytes::New(vec![1]))] {
-                    check("replace", Some(SaveMove::Replace(bytes)), [d; 6], keep);
-                }
-                check("refused copy", None, columns, keep);
-                check("written", Some(written(false)), [s; 6], None);
-                check("written pending", Some(written(true)), [d; 6], None);
-                let refused = |fault| Some(SaveMove::Refused(fault));
-                check(
-                    "changed",
-                    refused(WriteFault::Changed),
-                    [c, p, p, p, c, p],
-                    keep,
-                );
-                check(
-                    "not restored",
-                    refused(WriteFault::NotRestored(new.clone())),
-                    [c, p, p, p, c, p],
-                    Some(&new),
-                );
-                check(
-                    "I/O",
-                    refused(WriteFault::failed("Write failed.".into())),
-                    [s, i, i, i, c, p],
-                    keep,
-                );
-                check(
-                    "missing folder",
-                    refused(WriteFault::Failed(SaveFailure::FolderGone("Runs".into()))),
-                    [s, f, f, f, c, p],
-                    keep,
-                );
+        let mut state = self.state.clone();
+        step.travel(&mut state, forward);
+        let file = self.file_now();
+        let act = if forward { "redone" } else { "undone" };
+        self.write_state(&state, step.file.clone())
+            .map_err(|why| format!("“{}” was not {act}. {why}", step.label))?;
+        self.unsaved = self.storage.is_none();
+        let was = self.install(state);
+        let started = was != Phase::Running && self.state.phase == Phase::Running;
+        let turn = step.label == NEXT_STEP;
+        let there = Step { file, ..step };
+        self.notice = None;
+        self.dock.offer = None;
+        if forward {
+            self.undone.pop();
+            let cast = there.cast.is_some();
+            self.push_step(there);
+            if cast {
+                self.end_cast();
+            }
+        } else {
+            self.steps.pop();
+            self.waiting = None;
+            self.dm_steps += 1;
+            self.count_step();
+            self.added.clear();
+            let cast = there.cast.clone();
+            if there.label == END_STEP {
+                self.undone.clear();
+            } else {
+                self.undone.push(there);
+            }
+            if started {
+                self.page.show(Panel::Reference);
+            }
+            if let Some(cast) = cast {
+                self.resume_cast(cast);
             }
         }
-        assert!(
-            failures.is_empty(),
-            "save transition failures:\n{}",
-            failures.join("\n")
-        );
+        self.forget_removed_participants();
+        let untouched = self.page.follows_turn
+            && self.armed().is_none()
+            && self.dock.amount.is_empty()
+            && self.keyboard_mark().is_none()
+            && self.dock.shares.is_empty();
+        if (turn && (forward || untouched)) || (forward && started) {
+            self.follow_turn();
+        }
+        self.error = None;
+        Ok(())
+    }
+
+    /// A typed total goes when its row gets another one.
+    pub(super) fn install(&mut self, state: State) -> Phase {
+        let old = std::mem::replace(&mut self.state, state);
+        for (was, now) in old.participants.iter().zip(&self.state.participants) {
+            let total = (now.key.clone(), Field::Total);
+            let stays = |words: &String| crate::design::parse_signed(words) == now.initiative;
+            if was.initiative != now.initiative && !self.typed.get(&total).is_some_and(stays) {
+                self.typed.remove(&total);
+            }
+        }
+        if let (Phase::Ended { outcome }, Phase::Running) = (&old.phase, &self.state.phase)
+            && self.outcome.is_empty()
+        {
+            self.outcome.clone_from(outcome);
+        }
+        old.phase
+    }
+
+    pub(super) fn forget_removed_participants(&mut self) {
+        let count = self.rows().len();
+        let keys: BTreeSet<String> = self.rows().iter().map(|p| p.key.clone()).collect();
+        self.page.effect_open.take_if(|key| !keys.contains(key));
+        self.page
+            .focus
+            .take_if(|focus| matches!(focus, FocusTarget::Row(key, _) if !keys.contains(key)));
+        self.syncs.retain(|index, _| *index < count);
+        self.sync_shadows.retain(|index, _| *index < count);
+        self.page.keep_fields(count);
+        self.sheet_for = self.sheet_for.filter(|index| *index < count);
+        self.forget_removed_rollers();
+    }
+
+    pub fn step_count(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn last_step(&self) -> Option<&str> {
+        self.steps.last().map(|step| step.label.as_str())
+    }
+
+    pub fn undo_label(&self) -> String {
+        match self.last_step() {
+            Some(label) => format!("Undo: {label}"),
+            None => "Undo".to_owned(),
+        }
+    }
+
+    pub fn redo_label(&self) -> Option<String> {
+        Some(format!("Redo: {}", self.undone.last()?.label))
+    }
+
+    pub fn undo_continues(&self) -> bool {
+        self.last_step() == Some(END_STEP)
     }
 }

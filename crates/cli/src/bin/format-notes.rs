@@ -1,5 +1,4 @@
 //! Build-time bridge for Python generators. Uses the same checked note writer and reader as Splat.
-//! Each input line is `{"write": {path, fields, body}}` or `{"read": {path, text}}`.
 use splat_content::content::{Entry, formats};
 use std::io::{self, BufRead, Write};
 

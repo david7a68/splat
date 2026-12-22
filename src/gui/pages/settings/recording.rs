@@ -1,28 +1,20 @@
-//! Settings → Recording and processing: the recorder
-//! and its input, the speech service, the transcript and summary service with their keys, and
-//! the two prompts; the tab's notices in its footer.
 use crate::credentials::KeySlot;
 use crate::gui::kit::{self, Button, Dropdown, Message, Pane, TextEditor, TextField, Tone};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FORM_WIDTH, L, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
-use crate::processing::settings::view::{
-    ChangeService, KeyRemoval, KeyReplacement, KeyRetry, Press, Prompt, Recorder, ServiceCheck,
-    ServiceChoice, ServiceEdit, Setting,
+use crate::processing::settings::{
+    KeyRow, Press, ProcessingSettings, Prompt, Question, ServiceChoice, ServiceEdit, Setting,
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
-
-/// The tab's own GPUI state.
+use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 #[derive(Default)]
 pub struct State {
-    /// `Transcript and summary instructions` is open.
     pub(crate) prompts_open: bool,
     services_open: bool,
     reveal_key: bool,
-    focus_setting: Option<Setting>,
     edited_key: Option<KeySlot>,
     pub(super) shown: bool,
-    dialog: Option<Dialog>,
+    comparison: Option<Comparison>,
 }
 
 impl State {
@@ -31,25 +23,12 @@ impl State {
         self.reveal_key = true;
     }
 }
-
-enum Dialog {
-    Discard,
-    Replace(KeyReplacement),
-    ChangeService(ChangeService),
-    Remove(KeyRemoval),
-    Compare {
-        title: String,
-        sides: [gpui::SharedString; 2],
-        view: Comparison,
-    },
+struct Comparison {
+    title: String,
+    sides: [SharedString; 2],
 }
 
-enum Comparison {
-    Differences,
-    Select,
-}
-
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -58,62 +37,31 @@ pub(super) fn render(
         root.app.processing.look_again();
         kit::refresh_next_frame(window);
     }
-    let lines = root.app.processing.footer_lines();
-    let state = root.app.processing.settings_state();
-    let save = kit::SaveRow::new(crate::SettingsForm::Recording, "Save settings", &state)
+    let state = root.app.processing.save_state();
+    let id = crate::SettingsForm::Recording.id();
+    let save = kit::SaveBar::new(id, "Save settings", &state)
         .key(root.pages.save.on_page())
-        .on_save(cx.listener(|root, _, _, cx| {
-            save(root);
-            cx.notify();
-        }))
-        .on_discard(cx.listener(|root, _, _, cx| {
+        .on_save(kit::clicked(cx, save))
+        .on_discard(kit::clicked(cx, |root| {
             if root.app.processing.pasted_keys() {
-                root.pages.settings.recording.dialog = Some(Dialog::Discard);
+                root.app.processing.question = Some(Question::Discard)
             } else {
                 root.app.processing.discard_settings();
             }
-            cx.notify();
         }));
-    let needed = (state.word() == crate::design::save_row::SaveWord::Saved)
-        .then(|| {
-            [
-                (Setting::SpeechUrl, "Speech address needed"),
-                (Setting::SpeechModel, "Speech model needed"),
-                (Setting::LlmUrl, "Transcript and summary address needed"),
-                (Setting::LlmModel, "Transcript and summary model needed"),
-            ]
-            .into_iter()
-            .find(|(field, _)| {
-                (*field != Setting::LlmUrl || !root.app.processing.uses_codex())
-                    && root.app.processing.setting_is_blank(*field)
-            })
-        })
-        .flatten();
-    let privacy = kit::help(
+    let hint = kit::help(
         "Splat sends nothing until you choose Process. Save settings includes any keys you paste.",
     );
+    let bar = kit::v_flex()
+        .max_w(kit::FormLayout::header_width())
+        .child(save);
     let header = kit::v_flex()
         .flex_none()
         .pt(XS)
         .pr(SCROLL_BAR_WIDTH)
         .gap(XS)
-        .child(
-            kit::v_flex()
-                .max_w(kit::FormLayout::header_width())
-                .child(save),
-        )
-        .child(
-            kit::wrapping_row()
-                .gap(S)
-                .children(needed.map(|(field, words)| {
-                    kit::Link::new("recording-missing", words)
-                        .small()
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.pages.settings.recording.focus_setting = Some(field);
-                        }))
-                }))
-                .child(privacy),
-        )
+        .child(bar)
+        .child(hint)
         .child(kit::rule());
     let scope = kit::UndoScope::new("recording-settings");
     let layout = kit::FormLayout::new(root.page_width(window, cx));
@@ -122,8 +70,8 @@ pub(super) fn render(
     let services = kit::v_flex()
         .child(input_section(root, cx))
         .child(kit::FormLayout::pair(
-            service_section(root, KeySlot::Speech, window, cx),
-            service_section(root, KeySlot::Llm, window, cx),
+            service_section(root, KeySlot::Speech, cx),
+            service_section(root, KeySlot::Llm, cx),
         ));
     let instructions = prompts(root, rows.max(6), cx);
     let instructions = super::revealed(
@@ -137,32 +85,31 @@ pub(super) fn render(
     let pane = Pane::form("recording-settings", &scope)
         .header(header)
         .child(kit::v_flex().pr(S).child(form).child(keys));
-    root.pages.settings.recording.focus_setting = None;
     root.pages.settings.recording.reveal_key = false;
     root.pages.settings.recording.edited_key = None;
     root.pages.settings.recording.shown = true;
-    let footer = kit::messages::lines(
-        "recording-settings-footer",
+    let mut footer = kit::acts(
+        "recording-acts",
         &scope,
-        lines,
-        kit::messages::handler(cx, |root, press, _, cx| {
-            if press.id == Press::Compare {
-                root.pages.settings.recording.dialog =
-                    root.app
-                        .processing
-                        .comparison()
-                        .map(|(title, words)| Dialog::Compare {
-                            title,
-                            sides: words.map(Into::into),
-                            view: Comparison::Differences,
-                        });
-            } else {
-                root.app.processing.footer_press(press);
-                show_replacement(root);
-            }
-            cx.notify();
-        }),
+        root.app.processing.acts.newest_first(),
+        cx,
+        |root| &mut root.app.processing,
+        |processing: &mut ProcessingSettings| &mut processing.acts,
     );
+    for (tone, words, choices) in root.app.processing.notes() {
+        let mut message = Message::new(tone, words);
+        for &(label, press) in choices {
+            let button = if matches!(press, Press::Replace | Press::UseFile) {
+                Button::destructive(label, label)
+            } else {
+                Button::secondary(label, label)
+            };
+            message = message.action(button.on_click(kit::clicked(cx, move |root| {
+                file_choice(root, press);
+            })));
+        }
+        footer.push(message.into_any_element());
+    }
     div()
         .size_full()
         .pl(S)
@@ -171,190 +118,115 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn close_dialog(root: &mut SplatRoot) {
-    root.pages.settings.recording.dialog = None;
+fn file_choice(root: &mut SplatRoot, press: Press) {
+    let processing = &mut root.app.processing;
+    if press == Press::Compare {
+        let compare = |(title, sides): (String, [String; 2])| Comparison {
+            title,
+            sides: sides.map(Into::into),
+        };
+        root.pages.settings.recording.comparison = processing.comparison().map(compare);
+    } else {
+        root.pages.settings.recording.comparison = None;
+        processing.file_choice(press);
+    }
 }
 
-fn dialog(
-    root: &SplatRoot,
-    window: &gpui::Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let content = match root.pages.settings.recording.dialog.as_ref()? {
-        Dialog::Discard => discard_dialog(cx),
-        Dialog::ChangeService(change) => {
-            let service = match change.slot() {
+fn close_dialog(root: &mut SplatRoot) {
+    root.pages.settings.recording.comparison = None;
+    root.app.processing.question = None;
+}
+
+fn comparison(
+    Comparison {
+        title,
+        sides: [mine, file],
+    }: &Comparison,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> kit::Dialog {
+    use crate::gui::theme::{DIALOG_INSET, READER_MEASURE};
+    let height = (window.viewport_size().height - DIALOG_INSET * 2.) * 0.65;
+    let sides = kit::DraftComparison::new("recording-diff", mine.clone(), file.clone());
+    let choice = |press| kit::clicked(cx, move |root| file_choice(root, press));
+    let close = Button::secondary("close-comparison", "Close");
+    let keep = Button::secondary("comparison-keep", "Keep mine");
+    let take = Button::destructive("comparison-use", "Use the file’s words");
+    kit::Dialog::new("recording-comparison", title.clone())
+        .wide((READER_MEASURE + L + S + SCROLL_BAR_WIDTH) * 2.0)
+        .child(kit::target(
+            div().h(height).w_full().child(sides),
+            "Recording comparison",
+        ))
+        .action(close.on_click(kit::clicked(cx, close_dialog)))
+        .action(keep.on_click(choice(Press::KeepMine)))
+        .action(take.on_click(choice(Press::UseFile)))
+}
+
+fn dialog(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    if let Some(shown) = &root.pages.settings.recording.comparison {
+        let frame = comparison(shown, window, cx).on_escape(kit::on_act(cx, close_dialog));
+        return Some(frame.present(window, cx));
+    }
+    let (title, detail, keep, action) = match root.app.processing.question.as_ref()? {
+        Question::Discard => (
+            "Discard these changes?".to_owned(),
+            "You will need to paste the keys again. Saved keys stay on this computer.".to_owned(),
+            "Keep the changes",
+            "Discard changes",
+        ),
+        Question::Remove(key) => {
+            let help = if key.temporary {
+                "Splat will forget the temporary key. An older saved key may become available again."
+            } else {
+                "Splat will remove this key from this computer. You will need to paste it again to use it."
+            };
+            (
+                format!("{}?", key.remove),
+                format!("{}\n{help}", key.detail),
+                "Keep the key",
+                "Remove key",
+            )
+        }
+        Question::Replace { keys, .. } => {
+            let (title, keep) = if keys.len() == 1 {
+                ("Replace this key?", "Keep the key")
+            } else {
+                ("Replace these keys?", "Keep the saved keys")
+            };
+            let mut detail = String::from("You cannot undo a replacement.");
+            for key in keys {
+                detail.push_str(&format!("\n{} · {}", key.name, key.detail));
+            }
+            (title.to_owned(), detail, keep, "Replace and save")
+        }
+        Question::ChangeService(slot, _) => (
+            format!("Discard the pasted {} key?", match slot {
                 KeySlot::Speech => "speech",
                 KeySlot::Llm => "transcript and summary",
-            };
-            let confirmed = change.clone();
-            kit::Dialog::new("change-service", format!("Discard the pasted {service} key?"))
-                .child(kit::body_text("Changing the service or address clears this key. You will need to paste it again. Saved keys stay on this computer."))
-                .action(super::Keep::Key.button("keep-service-key")
-                    .on_click(kit::clicked(cx, close_dialog)))
-                .action(Button::destructive("change-service-confirm", "Discard key and change")
-                    .on_click(kit::clicked(cx, move |root| {
-                        if matches!(&root.pages.settings.recording.dialog, Some(Dialog::ChangeService(pending)) if pending == &confirmed) {
-                            close_dialog(root);
-                            root.app.processing.confirm_service(confirmed.clone());
-                        }
-                    })))
-        }
-        Dialog::Replace(replacement) => replace_dialog(replacement.clone(), cx),
-        Dialog::Remove(removal) => remove_dialog(removal.clone(), cx),
-        Dialog::Compare {
-            title,
-            sides: [mine, file],
-            view,
-        } => {
-            use crate::gui::theme::{DIALOG_INSET, READER_MEASURE};
-            let height = (window.viewport_size().height - DIALOG_INSET * 2.0) * 0.65;
-            let body = match view {
-                Comparison::Differences => {
-                    kit::DraftComparison::new("recording-diff", mine.clone(), file.clone())
-                        .headings("Your draft", "In the file")
-                        .into_any_element()
-                }
-                Comparison::Select => {
-                    let side =
-                        |id: &'static str, label: &'static str, words: &gpui::SharedString| {
-                            kit::v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(XS)
-                                .child(kit::label(label, 0))
-                                .child(
-                                    TextEditor::new(id, words.clone())
-                                        .name(label)
-                                        .read_only(true)
-                                        .fill(),
-                                )
-                        };
-                    kit::flex_row()
-                        .size_full()
-                        .gap(S)
-                        .child(side("recording-draft", "Your draft", mine))
-                        .child(side("recording-file", "In the file", file))
-                        .into_any_element()
-                }
-            };
-            let toggle = match view {
-                Comparison::Differences => "Select text",
-                Comparison::Select => "Show differences",
-            };
-            let choice = |id| {
-                kit::clicked(cx, move |root| {
-                    close_dialog(root);
-                    root.app
-                        .processing
-                        .footer_press(crate::design::outcome::Press { id, ticket: None });
-                })
-            };
-            kit::Dialog::new("recording-comparison", title.clone())
-                .wide((READER_MEASURE + L + S + SCROLL_BAR_WIDTH) * 2.0)
-                .child(kit::button::toolbar(
-                    Button::quiet("recording-view", toggle).on_click(kit::clicked(cx, |root| {
-                        if let Some(Dialog::Compare { view, .. }) =
-                            &mut root.pages.settings.recording.dialog
-                        {
-                            *view = match view {
-                                Comparison::Differences => Comparison::Select,
-                                Comparison::Select => Comparison::Differences,
-                            }
-                        }
-                    })),
-                ))
-                .child(kit::target(
-                    div().h(height).w_full().child(body),
-                    "Recording comparison",
-                ))
-                .action(
-                    Button::secondary("close-comparison", "Close")
-                        .on_click(kit::clicked(cx, close_dialog)),
-                )
-                .action(
-                    Button::secondary("comparison-keep", "Keep mine")
-                        .on_click(choice(Press::KeepMine)),
-                )
-                .action(
-                    Button::destructive("comparison-use", "Use the file’s words")
-                        .on_click(choice(Press::UseFile)),
-                )
-        }
+            }),
+            "Changing the service or address clears this key. You will need to paste it again. Saved keys stay on this computer.".to_owned(),
+            "Keep the key",
+            "Discard key and change",
+        ),
     };
-    Some(
-        content
-            .on_escape(kit::on_act(cx, close_dialog))
-            .present(window, cx),
-    )
+    let accept = Button::destructive("recording-question-confirm", action);
+    let refuse = Button::secondary("recording-question-keep", keep);
+    let frame = kit::Dialog::new("recording-question", title)
+        .child(kit::body_text(detail))
+        .action(refuse.on_click(kit::clicked(cx, close_dialog)))
+        .action(accept.on_click(kit::clicked(cx, |root| root.app.processing.agree())))
+        .on_escape(kit::on_act(cx, close_dialog));
+    Some(frame.present(window, cx))
 }
 
-/// Enter in a key field, Ctrl+S and the button share one preflight. Repairing a missing
-/// settings file can ask for this confirmation too.
 pub(super) fn save(root: &mut SplatRoot) {
-    if root.pages.settings.recording.dialog.is_none() {
+    if root.pages.settings.recording.comparison.is_none() {
         root.app.processing.save_settings();
-        show_replacement(root);
     }
 }
 
-fn show_replacement(root: &mut SplatRoot) {
-    if let Some(keys) = root.app.processing.take_replacement() {
-        root.pages.settings.recording.dialog = Some(Dialog::Replace(keys));
-    }
-}
-
-fn discard_dialog(cx: &mut Context<SplatRoot>) -> kit::Dialog {
-    kit::Dialog::new("discard-processing-keys", "Discard these changes?")
-        .child(kit::body_text(
-            "You will need to paste the keys again. Saved keys stay on this computer.",
-        ))
-        .action(
-            Button::destructive("discard-keys-confirm", "Discard changes").on_click(kit::clicked(
-                cx,
-                |root| {
-                    if matches!(root.pages.settings.recording.dialog, Some(Dialog::Discard)) {
-                        close_dialog(root);
-                        root.app.processing.discard_settings();
-                    }
-                },
-            )),
-        )
-        .action(
-            super::Keep::Changes
-                .button("discard-keys-cancel")
-                .on_click(kit::clicked(cx, close_dialog)),
-        )
-}
-
-fn replace_dialog(replacement: KeyReplacement, cx: &mut Context<SplatRoot>) -> kit::Dialog {
-    let (title, keep) = if replacement.keys.len() == 1 {
-        ("Replace this key?", super::Keep::Key)
-    } else {
-        ("Replace these keys?", super::Keep::SavedKeys)
-    };
-    let mut dialog = kit::Dialog::new("replace-processing-keys", title)
-        .child(kit::body_text("You cannot undo a replacement."));
-    for key in &replacement.keys {
-        dialog = dialog.child(kit::body_text(format!(
-            "{} · {}",
-            key.description, key.detail
-        )));
-    }
-    dialog.action(Button::destructive("replace-keys-confirm", "Replace and save")
-            .on_click(kit::clicked(cx, move |root| {
-                if matches!(&root.pages.settings.recording.dialog, Some(Dialog::Replace(pending)) if pending == &replacement) {
-                    close_dialog(root);
-                    root.app.processing.confirm_replacement(&replacement);
-                }
-            })))
-        .action(keep.button("replace-keys-cancel")
-            .on_click(kit::clicked(cx, close_dialog)))
-}
-
-/// Keep the list available even for a service that no longer has a field, such
-/// as a text service after switching to Codex. Only metadata crosses this boundary.
-fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Section {
     let open = root.pages.settings.recording.services_open;
     let mut section = kit::QuietSection::new("saved-services", "Saved keys")
         .open(open)
@@ -370,20 +242,20 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
         (KeySlot::Speech, "Speech", "check-saved-speech"),
         (KeySlot::Llm, "Transcript and summary", "check-saved-text"),
     ] {
-        match root.app.processing.service_check(slot) {
-            ServiceCheck::Ready => continue,
-            ServiceCheck::Busy(words) => {
+        match root.app.processing.listing(slot) {
+            None => continue,
+            Some(Ok(words)) => {
                 section = section.child(kit::secondary_text(format!("{name} · {words}")));
             }
-            ServiceCheck::Unavailable(error) => {
+            Some(Err(error)) => {
                 section = section.child(
                     Message::new(Tone::Error, format!("{name} · {error}"))
                         .small()
                         .action(
                             Button::secondary(retry, "Try again")
                                 .name(format!("Try again for {name} saved keys"))
-                                .on_click(kit::clicked(cx, move |root| {
-                                    root.app.processing.retry_key(&KeyRetry::Directory(slot))
+                                .on_click(kit::clicked(cx, move |r| {
+                                    r.app.processing.check_keys(slot);
                                 })),
                         ),
                 );
@@ -398,7 +270,7 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
     for (at, row) in rows.into_iter().enumerate() {
         let mut detail = kit::v_flex()
             .gap(XS)
-            .child(kit::body_text(row.description.clone()))
+            .child(kit::body_text(row.name.clone()))
             .child(kit::secondary_text(row.detail.clone()));
         if let Some(error) = &row.error {
             detail = detail.child(Message::new(Tone::Error, error.clone()).small());
@@ -408,31 +280,23 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
         }
         let mut actions = Vec::new();
         if row.temporary {
-            let retry = KeyRetry::Save(row.clone());
+            let again = row.clone();
             actions.push(
-                Button::secondary(format!("saved-service-retry-{at}"), retry.label())
-                    .name(format!("Try again: {}", row.description))
+                Button::secondary(format!("saved-service-retry-{at}"), "Try again")
+                    .name(format!("Try again: {}", row.name))
                     .blocked(row.pending)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.processing.retry_key(&retry);
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.processing.save_again(&again);
                     })),
             );
         }
         let reveal = row.temporary && std::mem::take(&mut root.pages.settings.recording.reveal_key);
-        let action = Button::quiet(
+        actions.push(remove_button(
             format!("saved-service-remove-{at}"),
-            if row.temporary {
-                "Remove temporary key"
-            } else {
-                "Remove key"
-            },
-        )
-        .name(format!("{}: Saved keys", row.label))
-        .blocked(row.pending)
-        .on_click(kit::clicked(cx, move |root| {
-            root.pages.settings.recording.dialog = Some(Dialog::Remove(row.clone()));
-        }));
-        actions.push(action);
+            "Saved keys",
+            row,
+            cx,
+        ));
         section = section.child(kit::reveal::revealed(
             kit::FormLayout::pair(detail, kit::button::line(actions))
                 .items_center()
@@ -443,29 +307,18 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
     section
 }
 
-fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialog {
-    let detail = if removal.temporary {
-        "Splat will forget the temporary key. An older saved key may become available again."
+fn remove_button(id: String, label: &str, row: KeyRow, cx: &Context<SplatRoot>) -> Button {
+    let text = if row.temporary {
+        "Remove temporary key"
     } else {
-        "Splat will remove this key from this computer. You will need to paste it again to use it."
+        "Remove key"
     };
-    kit::Dialog::new("remove-processing-key", format!("{}?", removal.label))
-            .child(kit::body_text(removal.detail.clone()))
-            .child(kit::body_text(detail))
-            .action(
-                Button::destructive("remove-key-confirm", "Remove key").on_click(kit::clicked(
-                    cx,
-                    move |root| {
-                        if matches!(&root.pages.settings.recording.dialog, Some(Dialog::Remove(pending)) if pending == &removal) {
-                            close_dialog(root);
-                            root.app.processing.confirm_removal(&removal);
-                        }
-                    },
-                )),
-            )
-            .action(
-                super::Keep::Key.button("remove-key-cancel").on_click(kit::clicked(cx, close_dialog)),
-            )
+    Button::quiet(id, text)
+        .name(format!("{}: {label}", row.remove))
+        .blocked(row.pending)
+        .on_click(kit::clicked(cx, move |r| {
+            r.app.processing.question = Some(Question::Remove(row.clone()))
+        }))
 }
 
 fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -477,17 +330,13 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
                 .probing()
                 .then_some("Looking for recording devices."),
         )
-        .on_click(kit::clicked(cx, |root| {
-            root.app.processing.look_again();
-        }));
+        .on_click(kit::clicked(cx, |root| root.app.processing.look_again()));
     let words = root.app.processing.sound_status();
     let check = root.app.processing.tool().map(|_| {
         Button::quiet("recording-check", "Check input")
             .hint("Listen for two seconds on this computer. No audio is saved or sent.")
             .blocked(root.app.processing.sound_lock())
-            .on_click(kit::clicked(cx, |root| {
-                root.app.processing.check_sound(&root.ctx)
-            }))
+            .on_click(kit::clicked(cx, |r| r.app.processing.check_sound(&r.ctx)))
     });
     let mut column = kit::v_flex().child(
         kit::wrapping_row()
@@ -497,91 +346,60 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
             .children(check)
             .children(words.map(kit::secondary_text)),
     );
-    match root.app.processing.recorder() {
-        Recorder::Looking => column = column.child(kit::help("Looking for a recorder…")),
-        Recorder::None(words) => column = column.child(kit::help(words)),
-        Recorder::Found { help, inputs } => {
-            if let Some(inputs) = inputs {
-                let chosen = root.app.processing.chosen_input().map(str::to_owned);
-                // `Choose input` on the session's recording asks for the keyboard here, once.
-                let focus = root.app.processing.take_focus_input();
-                let input =
-                    Dropdown::keyed("recording_input", "Recording input", inputs, Some(chosen))
-                        .focus(focus)
-                        .on_select(kit::on_edit(cx, |root, value: &Option<String>| {
-                            root.app.processing.set_input(value.clone());
-                        }));
-                column = column.child(
-                    kit::field("Input", Some(help.into()), None, input)
-                        .max_w(FORM_WIDTH)
-                        .pb_0(),
-                );
-            } else {
-                column = column.child(kit::help(help));
-            }
-        }
-    }
+    let (help, inputs) = root.app.processing.recorder();
+    column = if let Some(inputs) = inputs {
+        let chosen = root.app.processing.chosen_input().map(str::to_owned);
+        let focus = root.app.processing.take_focus_input();
+        let input = Dropdown::keyed("recording_input", "Recording input", inputs, Some(chosen))
+            .focus(focus)
+            .on_select(kit::on_edit(cx, |root, value: &Option<String>| {
+                root.app.processing.set_input(value.clone());
+            }));
+        column.child(
+            kit::field("Input", Some(help.into()), None, input)
+                .max_w(FORM_WIDTH)
+                .pb_0(),
+        )
+    } else {
+        column.child(kit::help(help))
+    };
     column.into_any_element()
 }
 
-fn edit_service(root: &mut SplatRoot, change: ServiceEdit) {
-    if root.pages.settings.recording.dialog.is_none()
-        && let Some(pending) = root.app.processing.edit_service(change)
-    {
-        root.pages.settings.recording.dialog = Some(Dialog::ChangeService(pending));
-    }
-}
-
-/// A one-line setting: its caption, its field, the reason it blocks processing (directly below
-/// the field, as a warning), then its help.
 fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let (label, name, reason, help) = match setting {
-        Setting::SpeechUrl => ("Address", "Speech address", "Enter the address.", None),
-        Setting::LlmUrl => (
-            "Address",
-            "Transcript and summary address",
-            "Enter the address.",
-            None,
-        ),
-        Setting::SpeechModel => (
-            "Model",
-            "Speech model",
-            "Enter the model’s name.",
-            Some(
-                if root.app.processing.setting(Setting::SpeechUrl) == crate::processing::OPENAI_URL
-                {
-                    "The name your service gives it. For OpenAI, gpt-transcribe."
-                } else {
-                    "The name your service gives it."
-                },
-            ),
-        ),
-        Setting::LlmModel => (
-            "Model",
-            "Transcript and summary model",
-            "Enter the model’s name.",
-            Some("The name your service gives it."),
-        ),
+    let (name, address) = match setting {
+        Setting::SpeechUrl => ("Speech address", true),
+        Setting::LlmUrl => ("Transcript and summary address", true),
+        Setting::SpeechModel => ("Speech model", false),
+        Setting::LlmModel => ("Transcript and summary model", false),
     };
+    let (label, reason) = match address {
+        true => ("Address", "Enter the address."),
+        false => ("Model", "Enter the model’s name."),
+    };
+    let help = (!address).then(|| {
+        if setting == Setting::SpeechModel
+            && root.app.processing.setting(Setting::SpeechUrl) == crate::processing::OPENAI_URL
+        {
+            "The name your service gives it. For OpenAI, gpt-transcribe."
+        } else {
+            "The name your service gives it."
+        }
+    });
     let value = root.app.processing.setting(setting).to_owned();
     let blocks = root.app.processing.setting_is_blank(setting);
     let field = TextField::new(name, value)
         .name(name)
-        .focus(root.pages.settings.recording.focus_setting == Some(setting))
-        .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-            edit_service(root, ServiceEdit::Field(setting, words.to_owned()));
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            let change = ServiceEdit::Text(setting, words.to_owned());
+            root.app.processing.edit_service(change);
         }));
     field
         .field(label, blocks.then(|| reason.into()), help.map(Into::into))
         .into_any_element()
 }
 
-fn service_section(
-    root: &mut SplatRoot,
-    slot: KeySlot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let processing = &root.app.processing;
     let (id, heading, name, intro, (url, model), key_label) = match slot {
         KeySlot::Speech => (
@@ -608,7 +426,9 @@ fn service_section(
     let service = Dropdown::keyed(id, name, ServiceChoice::menu(slot), Some(current))
         .focus(mismatch.is_some() && !root.pages.settings.recording.shown)
         .on_select(kit::on_edit(cx, |root, choice: &ServiceChoice| {
-            edit_service(root, ServiceEdit::Provider(*choice));
+            root.app
+                .processing
+                .edit_service(ServiceEdit::Service(*choice));
         }));
     let codex = slot == KeySlot::Llm && processing.uses_codex();
     let mut column = kit::v_flex()
@@ -641,86 +461,80 @@ fn service_section(
         } else {
             "API key"
         };
-        column = column.child(key_row(root, slot, key_label, caption, window, cx));
+        column = column.child(key_row(root, slot, key_label, caption, cx));
     }
     column.into_any_element()
 }
 
-fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::Section {
     let open = root.pages.settings.recording.prompts_open;
     let mut prompts =
         kit::QuietSection::new("recording-prompts", "Transcript and summary instructions")
             .open(open)
-            .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
+            .on_toggle(kit::on_edit(cx, |root, open: &bool| {
                 root.pages.settings.recording.prompts_open = *open;
                 root.pages.settings.reveal = open.then_some(super::Reveal::Instructions);
             }));
     if open {
-        for (prompt, label, help) in [
+        for (prompt, id, reset, label, help) in [
             (
                 Prompt::Clean,
+                "clean_prompt",
+                "reset-clean-prompt",
                 "First pass: clean and mark",
                 "Cleans the raw transcript and marks events in it.",
             ),
             (
                 Prompt::Review,
+                "review_prompt",
+                "reset-review-prompt",
                 "Second pass: check and summarize",
                 "Checks the first pass against the raw transcript, corrects it, and writes the summary. Splat divides its reply at the headings # Review and # Marked transcript.",
             ),
         ] {
-            let editor = TextEditor::new(
-                match prompt {
-                    Prompt::Clean => "clean_prompt",
-                    Prompt::Review => "review_prompt",
-                },
-                root.app.processing.prompt(prompt).to_owned(),
-            )
-            .name(label)
-            .rows(rows)
-            .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-                root.app.processing.set_prompt(prompt, words);
-            }));
-            prompts = prompts.child(
-                kit::v_flex()
-                    .gap(XS)
-                    .w_full()
-                    .child(kit::secondary_text(label))
-                    .child(editor)
-                    .child(kit::help(help)),
-            );
-            let unchanged = !root.app.processing.prompt_changed(prompt);
-            prompts = prompts.child(kit::button::line([Button::quiet(
-                match prompt {
-                    Prompt::Clean => "reset-clean-prompt",
-                    Prompt::Review => "reset-review-prompt",
-                },
-                "Use Splat’s own instructions",
-            )
-            .name(format!("Use Splat’s own instructions: {label}"))
-            .blocked(unchanged.then_some("These are Splat’s own instructions."))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.processing.reset_prompt(prompt);
-            }))]));
-            prompts = prompts.child(kit::gap(S));
+            let processing = &root.app.processing;
+            let editor = TextEditor::new(id, processing.prompt(prompt).to_owned())
+                .name(label)
+                .rows(rows)
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
+                    root.app.processing.set_prompt(prompt, words);
+                }));
+            let own = "Use Splat’s own instructions";
+            let unchanged = !processing.prompt_changed(prompt);
+            let reset = Button::quiet(reset, own)
+                .name(format!("{own}: {label}"))
+                .blocked(unchanged.then_some("These are Splat’s own instructions."))
+                .on_click(kit::clicked(cx, move |r| {
+                    r.app.processing.reset_prompt(prompt)
+                }));
+            prompts = prompts
+                .child(
+                    kit::v_flex()
+                        .gap(XS)
+                        .w_full()
+                        .child(kit::secondary_text(label))
+                        .child(editor)
+                        .child(kit::help(help)),
+                )
+                .child(kit::button::line([reset]))
+                .child(kit::gap(S));
         }
     }
     prompts
 }
 
-/// The masked key field shares the form's Save. A replacement is always
-/// distinguished from the service's current key.
 fn key_row(
     root: &mut SplatRoot,
     slot: KeySlot,
     label: &'static str,
     caption: &'static str,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let focus = root.app.processing.take_focus_key(slot);
     let key = root.app.processing.key_view(slot);
     let empty = key.typing.trim().is_empty();
+    let held = key.remove.as_ref().is_some_and(|row| row.temporary);
     let id = match slot {
         KeySlot::Speech => "speech_api_key",
         KeySlot::Llm => "llm_api_key",
@@ -730,20 +544,20 @@ fn key_row(
     } else {
         "Paste the key"
     };
-    let input = gpui::ElementId::from((id, key.input.revision()));
+    let input = gpui::ElementId::from((id, key.revision));
     let field = TextField::new(input, key.typing)
         .placeholder(placeholder)
         .name(label)
         .masked()
         .focus(focus)
         .on_enter(kit::on_window_act(cx, move |root, _, cx| {
-            if root.app.processing.key_can_submit(key.input) {
+            if root.app.processing.pasted_key(slot) {
                 save(root);
                 cx.notify();
             }
         }))
-        .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-            if root.app.processing.edit_key(key.input, words) {
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            if root.app.processing.edit_key(slot, key.revision, words) {
                 root.pages.settings.recording.edited_key = Some(slot);
             }
         }));
@@ -751,77 +565,41 @@ fn key_row(
         .gap(XS)
         .child(kit::secondary_text(caption))
         .child(field);
+    let status = match key.pending {
+        _ if key.fault.is_some() => None,
+        Some(words) => Some((icons::BUSY, words, c.connection.busy)),
+        None if !empty && key.fits => {
+            Some((icons::WARN, "Replacement key not saved.", c.result.warning))
+        }
+        None if !empty => Some((icons::WARN, "Key not saved.", c.result.warning)),
+        None => (key.saved).then_some((icons::OK, "Saved on this computer.", c.document.saved)),
+    };
+    let status = status.map(|(icon, words, color)| kit::Status::new(icon, words, color));
     let mut status = kit::wrapping_row()
         .gap(S)
-        .min_h(crate::gui::theme::Density::Read.control());
-    if key.not_kept.is_none() {
-        if let Some(words) = key.pending {
-            status = status.child(kit::status(&kit::Status::new(
-                icons::BUSY,
-                words,
-                c.connection.busy,
-            )));
-        } else if !empty && key.fits {
-            status = status.child(kit::status(&kit::Status::new(
-                icons::WARN,
-                "Replacement key not saved.",
-                c.result.warning,
-            )));
-        } else if !empty {
-            status = status.child(kit::secondary_text("Save settings to keep this key."));
-        } else if key.saved {
-            status = status.child(kit::status(&kit::Status::new(
-                icons::OK,
-                "Saved on this computer.",
-                c.document.saved,
-            )));
-        }
-    }
+        .min_h(crate::gui::theme::Density::Read.control())
+        .children(status.map(|status| kit::status(&status)));
     if let Some(remove) = key.remove {
-        // Tab to Remove shows the key's state with its action, clear of the footer.
-        let id = gpui::ElementId::Name(format!("{id}-remove").into());
-        let handle = kit::focus::own_handle(&id, window, cx);
-        let reveal = kit::focus::due(&handle, window, cx);
-        let button = Button::quiet(
-            id,
-            if remove.temporary {
-                "Remove temporary key"
-            } else {
-                "Remove key"
-            },
-        )
-        .track(&handle)
-        .fit()
-        .name(format!("{}: {label}", remove.label))
-        .on_click(kit::clicked(cx, move |root| {
-            root.pages.settings.recording.dialog = Some(Dialog::Remove(remove.clone()));
-        }));
-        status = status
-            .child(button)
-            .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
+        status = status.child(remove_button(format!("{id}-remove"), label, remove, cx).fit());
     }
     block = block.child(status);
     let mut column = kit::v_flex().gap(XS).pb(L).child(block);
     if let Some(words) = key.for_another {
         column = column.child(Message::new(Tone::Warning, words).small());
     }
-    if let Some(words) = key.not_kept {
+    if let Some(words) = key.fault {
         let mut message = Message::new(Tone::Error, words).small();
-        if let Some(retry) = key.retry {
+        if key.retry {
             message = message.action(
-                Button::secondary(format!("{id}-retry"), retry.label())
-                    .name(format!("{}: {label}", retry.label()))
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.processing.retry_key(&retry);
-                    })),
+                Button::secondary(format!("{id}-retry"), "Try again")
+                    .name(format!("Try again: {label}"))
+                    .on_click(kit::clicked(cx, move |r| r.app.processing.retry_key(slot))),
             );
         }
         column = column.child(message);
     }
-    // A repair link must reveal the whole key field, including its caption
-    // and the line that explains what Save will do.
     let reveal = focus
         || root.pages.settings.recording.edited_key == Some(slot)
-        || (key.held || !empty) && std::mem::take(&mut root.pages.settings.recording.reveal_key);
+        || (held || !empty) && std::mem::take(&mut root.pages.settings.recording.reveal_key);
     kit::reveal::revealed(column, reveal.then_some(kit::reveal::Align::Least))
 }

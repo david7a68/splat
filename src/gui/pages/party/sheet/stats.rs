@@ -1,61 +1,27 @@
-//! The selected sheet's persistent checks, saves, skills and field notes.
-//! Combat comparisons live on the ribbon. The Stat block owns spell slots.
+//! The checks, saves, skills and field notes that stay beside the sheet's pages. The Stat block
+//! owns spell slots.
 use super::*;
 use crate::gui::theme::{HAIRLINE_WIDTH, LINE_GAP};
-use gpui::Pixels;
 
 const SCORE: Pixels = px(42.);
 const CHECK: Pixels = px(44.);
 const SAVE: Pixels = px(36.);
 const BONUS: Pixels = px(32.);
 
-pub(super) fn panel(
-    root: &SplatRoot,
-    record: &EntitySnapshot,
-    live: Option<&LiveValues>,
-    room: Pixels,
-    compact: bool,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let stacked = room < px(360.);
-    let wide = room >= px(520.);
-    let gap = if wide { L } else { M };
-    let pitch = if compact {
-        MIN_TARGET
-    } else if wide {
-        Density::Scan.row()
-    } else {
-        Density::Read.row()
-    };
-    let skill_width = (room - gap) * 0.44;
-    let left = kit::v_flex()
-        .when(!stacked, |col| col.flex_1())
-        .min_w_0()
-        .child(abilities(record, pitch, !stacked && room < px(410.)))
-        .child(facts(root, record, live, compact));
-    let right = skills(root, record, pitch, stacked || skill_width >= px(190.), cx)
-        .when(!stacked, |col| col.w(skill_width).flex_none());
-    let selection = id(format!("party-stats-{}", record.definition.splat_id));
-    kit::target(
-        kit::flex_row()
-            .relative()
-            .when(stacked, |panel| panel.flex_col())
-            .gap(gap)
-            .child(kit::markdown::select::entry(selection, None))
-            .child(left)
-            .child(right)
-            .child(kit::markdown::select::end()),
-        "party-stats",
-    )
-    .into_any_element()
+pub(super) struct Stats<'a> {
+    pub record: &'a EntitySnapshot,
+    pub key: &'static str,
+    pub roller: Option<usize>,
+    pub live: Option<&'a LiveValues>,
+    pub conditions: Vec<String>,
+    pub note: Option<String>,
+    pub room: Pixels,
+    pub compact: bool,
 }
 
 fn cell(width: Pixels, contents: impl IntoElement) -> gpui::Div {
-    kit::h_flex()
-        .w(width)
-        .flex_none()
-        .justify_center()
-        .child(contents)
+    let cell = kit::h_flex().w(width).flex_none().justify_center();
+    cell.child(contents)
 }
 
 fn heading(title: &'static str, pitch: Pixels) -> gpui::Div {
@@ -66,245 +32,240 @@ fn heading(title: &'static str, pitch: Pixels) -> gpui::Div {
         .child(div().flex_1().child(kit::label(title, 0)))
 }
 
-fn abilities(record: &EntitySnapshot, pitch: Pixels, narrow: bool) -> gpui::Div {
-    let header = heading("Ability", pitch)
-        .child(cell(SCORE, kit::label("Score", 0)))
-        .child(cell(CHECK, kit::label("Check", 0)))
-        .child(cell(SAVE, kit::label("Save", 0)));
-    let rows = ABILITIES.iter().map(|&ability| {
-        let name = crate::design::reader::human_label(ability);
-        let score = val(record, ability);
-        let detail = kit::fact::tile_label(&name, &score);
-        let label = kit::h_flex()
-            .child(
-                kit::text(
-                    if narrow { Type::Small } else { Type::Body },
-                    colors().text,
-                    name,
-                )
-                .flex_1()
-                .min_w_0(),
-            )
-            .child(kit::target(
-                cell(SCORE, kit::body_text(score)),
-                format!("party-score-{ability}"),
-            ));
-        let check = row_roll(
-            record,
-            format!("party-check-{ability}"),
-            record
-                .stat(&format!("{ability}_modifier"))
-                .map(|bonus| (bonus, d20(D20::Check, bonus, ability))),
-            label,
-            detail,
-            CHECK,
-        );
-        let save = record.stat(&format!("{ability}_save")).map_or_else(
-            || kit::body_text("—").into_any_element(),
-            |bonus| {
-                kit::RollNumber::new(
-                    id(format!("party-save-{ability}")),
-                    crate::design::signed(bonus),
-                    Type::Numeral,
-                    d20(D20::Save, bonus, ability),
-                    RollSource::sheet(record),
-                )
-                .into_any_element()
-            },
-        );
-        kit::target(
-            kit::h_flex()
+impl Stats<'_> {
+    pub(super) fn panel(self) -> AnyElement {
+        let stacked = self.room < px(360.);
+        let wide = self.room >= px(520.);
+        let gap = if wide { L } else { M };
+        let pitch = if self.compact {
+            MIN_TARGET
+        } else {
+            Density::Read.row()
+        };
+        let skill_width = (self.room - gap) * 0.44;
+        let left = kit::v_flex()
+            .when(!stacked, |col| col.flex_1())
+            .min_w_0()
+            .child(self.abilities(pitch, !stacked && self.room < px(410.)))
+            .child(self.facts());
+        let right = self
+            .skills(pitch, stacked || skill_width >= px(190.))
+            .when(!stacked, |col| col.w(skill_width).flex_none());
+        let selection = self.id(format!("stats-{}", self.record.definition.splat_id));
+        let columns = kit::flex_row()
+            .relative()
+            .when(stacked, |panel| panel.flex_col())
+            .gap(gap)
+            .child(kit::markdown::select::entry(selection, None))
+            .child(left)
+            .child(right)
+            .child(kit::markdown::select::end());
+        kit::target(columns, format!("{}-stats", self.key)).into_any_element()
+    }
+
+    fn id(&self, part: impl std::fmt::Display) -> ElementId {
+        id(format!("{}-{part}", self.key))
+    }
+
+    fn roll(&self, part: String, stat: &str, what: D20, name: &str) -> Option<kit::RollNumber> {
+        let bonus = self.record.stat(stat)?;
+        let link = RollLink::d20(what, bonus, crate::design::reader::human_label(name));
+        let (words, source) = (crate::design::signed(bonus), RollSource::sheet(self.record));
+        let number = kit::RollNumber::new(self.id(part), words, Type::Numeral, link, source);
+        Some(number.roller(self.roller))
+    }
+
+    fn row(
+        roll: Option<kit::RollNumber>,
+        label: gpui::Div,
+        detail: String,
+        column: Pixels,
+    ) -> AnyElement {
+        match roll {
+            Some(roll) => roll.row(label, detail, column).into_any_element(),
+            None => kit::h_flex()
+                .min_h(MIN_TARGET)
+                .child(label.flex_1().min_w_0())
+                .child(cell(column, kit::body_text("—")))
+                .into_any_element(),
+        }
+    }
+
+    fn abilities(&self, pitch: Pixels, narrow: bool) -> gpui::Div {
+        let header = heading("Ability", pitch)
+            .child(cell(SCORE, kit::label("Score", 0)))
+            .child(cell(CHECK, kit::label("Check", 0)))
+            .child(cell(SAVE, kit::label("Save", 0)));
+        let size = if narrow { Type::Small } else { Type::Body };
+        let rows = ABILITIES.iter().map(|&ability| {
+            let name = crate::design::reader::human_label(ability);
+            let score = val(self.record, ability);
+            let detail = kit::fact::words(&name, [&score]);
+            let score = cell(SCORE, kit::body_text(score));
+            let label = kit::h_flex()
+                .child(kit::text(size, colors().text, name).flex_1().min_w_0())
+                .child(kit::target(score, format!("{}-score-{ability}", self.key)));
+            let modifier = format!("{ability}_modifier");
+            let check = self.roll(format!("check-{ability}"), &modifier, D20::Check, ability);
+            let save = format!("{ability}_save");
+            let save = self.roll(format!("save-{ability}"), &save, D20::Save, ability);
+            let save = save.map_or_else(
+                || kit::body_text("—").into_any_element(),
+                IntoElement::into_any_element,
+            );
+            let check = Self::row(check, label, detail, CHECK);
+            let row = kit::h_flex()
                 .min_h(pitch)
                 .child(div().flex_1().min_w_0().child(check))
-                .child(cell(SAVE, save)),
-            format!("party-ability-{ability}"),
-        )
-    });
-    kit::v_flex().child(header).children(rows)
-}
-
-/// A missing bonus keeps the score, name and other fields on the same grid.
-fn row_roll(
-    record: &EntitySnapshot,
-    key: String,
-    roll: Option<(i64, RollLink)>,
-    label: gpui::Div,
-    detail: String,
-    column: Pixels,
-) -> AnyElement {
-    match roll {
-        Some((bonus, link)) => kit::RollNumber::new(
-            id(key),
-            crate::design::signed(bonus),
-            Type::Numeral,
-            link,
-            RollSource::sheet(record),
-        )
-        .row(label, detail, column)
-        .into_any_element(),
-        None => kit::h_flex()
-            .min_h(MIN_TARGET)
-            .child(label.flex_1().min_w_0())
-            .child(cell(column, kit::body_text("—")))
-            .into_any_element(),
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Mark {
-    Proficient,
-    Expertise,
-    Half,
-    Advantage,
-    Disadvantage,
-}
-
-impl Mark {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Proficient => "Proficient",
-            Self::Expertise => "Expertise",
-            Self::Half => "Half proficiency",
-            Self::Advantage => "Advantage",
-            Self::Disadvantage => "Disadvantage",
-        }
+                .child(cell(SAVE, save));
+            kit::target(row, format!("{}-ability-{ability}", self.key))
+        });
+        kit::v_flex().child(header).children(rows)
     }
 
-    fn symbol(self) -> gpui::Div {
-        let c = colors();
-        let dot = div().size(LINE_GAP).bg(c.participant.condition);
-        match self {
-            Self::Proficient => dot.rounded_full(),
-            Self::Expertise => div()
-                .size(S + HAIRLINE_WIDTH)
-                .border(HAIRLINE_WIDTH)
-                .border_color(c.participant.condition)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().size(XS).bg(c.participant.condition)),
-            Self::Half => div()
-                .size(LINE_GAP)
-                .rounded_full()
-                .border(HAIRLINE_WIDTH)
-                .border_color(c.participant.condition),
-            Self::Advantage => kit::icon(icons::phosphor::ARROW_UP, Type::Small, c.hp.temp),
-            Self::Disadvantage => {
-                kit::icon(icons::phosphor::ARROW_DOWN, Type::Small, c.hp.bloodied)
-            }
-        }
+    fn skills(&self, pitch: Pixels, show_ability: bool) -> gpui::Div {
+        let dot = || div().size(LINE_GAP).rounded_full();
+        let dot = || dot().bg(colors().participant.condition);
+        let header = heading("Skills", pitch)
+            .gap(XS)
+            .child(dot())
+            .child(kit::secondary_text("Proficient"));
+        let rows = skill_order(self.record).into_iter().map(|at| {
+            let skill = &self.record.character.skills[at];
+            let half = skill.half_proficient && !skill.proficient && !skill.expertise;
+            let marks = [
+                (skill.expertise, "Expertise", "Exp."),
+                (half, "Half proficiency", "Half"),
+                (skill.advantage, "Advantage", "Adv."),
+                (skill.disadvantage, "Disadvantage", "Dis."),
+            ];
+            let marks = marks.into_iter().filter(|(on, ..)| *on);
+            let proficient = skill.proficient && !skill.expertise;
+            let words = proficient.then_some("Proficient").into_iter();
+            let words: Vec<_> = words.chain(marks.clone().map(|mark| mark.1)).collect();
+            let trained = (skill.proficient || skill.expertise).then(dot);
+            let label = kit::h_flex()
+                .gap(XS)
+                .child(cell(S, div().children(trained)))
+                .child(kit::body_text(skill.name.clone()).flex_1().min_w_0())
+                .children(marks.map(|mark| kit::secondary_text(mark.2)))
+                .children(show_ability.then(|| kit::secondary_text(skill_ability(&skill.name))));
+            let roll = self.roll(format!("skill-{at}"), &skill.stat, D20::Skill, &skill.name);
+            let row = Self::row(roll, label, words.join(" · "), BONUS);
+            let row = kit::h_flex().min_h(pitch).child(row);
+            kit::target(row, format!("{}-skill-row-{at}", self.key))
+        });
+        kit::v_flex().child(header).children(rows)
     }
-}
 
-fn marks(skill: &splat_character::character::Check) -> [Option<Mark>; 3] {
-    use Mark::*;
-    let trained = if skill.expertise {
-        Some(Expertise)
-    } else if skill.proficient {
-        Some(Proficient)
-    } else {
-        skill.half_proficient.then_some(Half)
-    };
-    [
-        trained,
-        skill.advantage.then_some(Advantage),
-        skill.disadvantage.then_some(Disadvantage),
-    ]
-}
-
-pub(super) fn run_marks(skill: &splat_character::character::Check) -> Option<String> {
-    let labels = marks(skill)
-        .into_iter()
-        .flatten()
-        .map(|mark| match mark {
-            Mark::Half => "Half",
-            other => other.label(),
-        })
-        .collect::<Vec<_>>();
-    (!labels.is_empty()).then(|| labels.join(" · "))
-}
-
-fn skills(
-    root: &SplatRoot,
-    record: &EntitySnapshot,
-    pitch: Pixels,
-    show_ability: bool,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    use Mark::*;
-    const KEY: &str = "party-skill-key";
-    let open = root.pages.party.open.contains(KEY);
-    let header = heading("Skills", pitch)
-        .gap(XS)
-        .child(Proficient.symbol())
-        .child(
-            Link::new(KEY, if open { "Hide key" } else { "Proficient" })
-                .small()
-                .name("Skill marks")
-                .hint("Show or hide the skill key")
-                .on_click(kit::clicked(cx, move |root| {
-                    let opened = &mut root.pages.party.open;
-                    if open {
-                        opened.remove(KEY);
-                    } else {
-                        opened.insert(KEY.to_owned());
-                    }
-                })),
-        );
-    let rows = skill_order(record).into_iter().map(|at| {
-        let skill = &record.character.skills[at];
-        let symbols = marks(skill);
-        let marks = symbols
-            .into_iter()
-            .flatten()
-            .map(Mark::label)
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let label = kit::h_flex()
-            .child(cell(M, div().children(symbols[0].map(Mark::symbol))))
-            .child(kit::body_text(skill.name.clone()).flex_1().min_w_0())
-            .children(symbols.into_iter().skip(1).flatten().map(Mark::symbol))
-            .when(show_ability, |line| {
-                line.child(kit::secondary_text(skill_ability(&skill.name)))
+    fn facts(&self) -> gpui::Div {
+        let (record, character) = (self.record, &self.record.character);
+        let gap = if self.compact { XS } else { M };
+        let two = |a: gpui::Div, b: gpui::Div| {
+            let row = kit::h_flex().gap(S);
+            row.child(a.flex_1().min_w_0()).child(b.flex_1().min_w_0())
+        };
+        let feet = |value: &dyn std::fmt::Display| format!("{value} ft");
+        let speed = record
+            .stat("speed_walking")
+            .map_or_else(|| "—".into(), |v| feet(&v));
+        let inspired = if record.initial.inspiration {
+            "Yes"
+        } else {
+            "No"
+        };
+        let group = |title| {
+            let title = kit::text(Type::Group, colors().stat_heading, title);
+            title.mt(gap).pb(XS)
+        };
+        let initiative = metric("Initiative", signed(record, "initiative"));
+        let proficiency = metric("Proficiency", signed(record, "proficiency_bonus"));
+        let saves = overview_death_saves(record, self.live);
+        let saves = saves.map(|saves| kit::fact::words("Death saves", [saves]));
+        let condition =
+            |line: &String| kit::text(Type::Small, colors().participant.condition, line.clone());
+        let investigation = val(record, "passive_investigation");
+        let speeds = record
+            .definition
+            .splat_stats
+            .iter()
+            .filter_map(|(key, stat)| {
+                let mode = key
+                    .strip_prefix("speed_")
+                    .filter(|mode| *mode != "walking")?;
+                Some(metric(
+                    &crate::design::reader::human_label(mode),
+                    feet(&stat.value),
+                ))
             });
-        let roll = row_roll(
-            record,
-            format!("party-skill-{at}"),
-            record
-                .stat(&skill.stat)
-                .map(|bonus| (bonus, d20(D20::Skill, bonus, &skill.name))),
-            label,
-            marks,
-            BONUS,
-        );
-        kit::target(
-            kit::h_flex().min_h(pitch).child(roll),
-            format!("party-skill-row-{at}"),
-        )
-    });
-    kit::v_flex()
-        .child(header)
-        .when(open, |col| {
-            col.child(
-                kit::v_flex()
-                    .py(XS)
-                    .children(
-                        [Proficient, Expertise, Half, Advantage, Disadvantage].map(|mark| {
-                            kit::h_flex()
-                                .gap(XS)
-                                .child(cell(M, mark.symbol()))
-                                .child(kit::secondary_text(mark.label()))
-                        }),
-                    )
-                    .child(kit::secondary_text(
-                        "Hold Shift for advantage or Ctrl for disadvantage.",
-                    )),
+        let defenses = [
+            ("Resistance", &character.resistances),
+            ("Immunity", &character.immunities),
+            ("Vulnerability", &character.vulnerabilities),
+        ];
+        let defenses = defenses
+            .into_iter()
+            .filter(|(_, values)| !values.is_empty());
+        let defenses = defenses.map(|(label, values)| {
+            let names: Vec<_> = values.iter().map(|value| text(&value["name"])).collect();
+            kit::fact::fact_line(label, [names.join(", ")])
+        });
+        let senses = character.senses.iter().map(|sense| {
+            let distance = text(&sense["distance"]);
+            let feet = distance
+                .strip_suffix(" ft.")
+                .map(|feet| format!("{feet} ft"));
+            metric(
+                text(&sense["name"]),
+                feet.unwrap_or_else(|| distance.to_owned()),
             )
-        })
-        .children(rows)
+        });
+        let spent = &record.initial.hit_dice_spent;
+        let level = character.level;
+        let left = spent
+            .values()
+            .fold(level, |left, used| left.saturating_sub(*used));
+        let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        let dice = (level > 0 && !spent.is_empty())
+            .then(|| resource("Hit Dice", Some(count(left)), count(level)));
+        let pools = record.definition.splat_resources.iter();
+        let pools = pools
+            .filter(|(_, pool)| !stat_block::is_slot(pool))
+            .map(|(key, pool)| {
+                resource(
+                    &pool.name,
+                    record.initial.resources.get(key).copied(),
+                    pool.max,
+                )
+            });
+        let resources: Vec<_> = dice.into_iter().chain(pools).collect();
+        let proficiencies = character.proficiencies.iter().filter_map(|group| {
+            let values = text(&group["values"]);
+            (!values.is_empty()).then(|| kit::fact::fact_line(text(&group["group"]), [values]))
+        });
+        let proficiencies: Vec<_> = proficiencies.collect();
+        kit::v_flex()
+            .mt(gap)
+            .border_t(HAIRLINE_WIDTH)
+            .border_color(colors().rule)
+            .pt(XS)
+            .child(two(initiative, metric("Speed", speed)))
+            .child(two(proficiency, metric("Inspiration", inspired)))
+            .children(saves.map(kit::secondary_text))
+            .children(self.note.clone().map(kit::secondary_text))
+            .children(self.conditions.iter().map(condition))
+            .child(group("Defenses & senses"))
+            .child(metric("Passive Investigation", investigation))
+            .children(speeds)
+            .children(defenses)
+            .children(senses)
+            .children((!resources.is_empty()).then(|| group("Resources left")))
+            .children(resources)
+            .children((!proficiencies.is_empty()).then(|| group("Proficiencies & languages")))
+            .children(proficiencies)
+    }
 }
 
-/// The usual ability is a reading aid. Always roll the modifier supplied by the sheet.
 fn skill_ability(skill: &str) -> &'static str {
     match skill {
         "Athletics" => "Str",
@@ -317,166 +278,19 @@ fn skill_ability(skill: &str) -> &'static str {
 }
 
 fn metric(label: &str, words: impl Into<SharedString>) -> gpui::Div {
-    kit::fact::score_line(
-        &format!("{label}:"),
-        kit::text(Type::Strong, colors().text, words).flex_none(),
-        px(320.),
-    )
+    let words = kit::text(Type::Strong, colors().text, words).flex_none();
+    kit::fact::score_line(&format!("{label}:"), words, px(320.))
 }
 
 fn resource(name: &str, left: Option<i64>, max: i64) -> gpui::Div {
     let marks = left.filter(|n| (1..=6).contains(&max) && (0..=max).contains(n));
-    let text = crate::design::fraction(splat_party::party_bar::known(left), max);
-    kit::fact::score_line(
-        &format!("{name}:"),
-        kit::h_flex()
-            .flex_none()
-            .gap(XS)
-            .children(marks.map(|n| super::stat_block::pips(n, max, colors().accent)))
-            .child(kit::text(Type::Strong, colors().text, text)),
-        px(320.),
-    )
-}
-
-fn facts(
-    root: &SplatRoot,
-    record: &EntitySnapshot,
-    live: Option<&LiveValues>,
-    compact: bool,
-) -> gpui::Div {
-    let gap = if compact { XS } else { M };
-    let two = |a: gpui::Div, b: gpui::Div| {
-        kit::h_flex()
-            .gap(S)
-            .child(a.flex_1().min_w_0())
-            .child(b.flex_1().min_w_0())
-    };
-    let mut col = kit::v_flex()
-        .mt(gap)
-        .border_t(HAIRLINE_WIDTH)
-        .border_color(colors().rule)
-        .pt(XS)
-        .child(two(
-            metric("Initiative", signed(record, "initiative")),
-            metric(
-                "Speed",
-                record
-                    .stat("speed_walking")
-                    .map_or_else(|| "—".into(), |v| format!("{v} ft")),
-            ),
-        ))
-        .child(two(
-            metric("Proficiency", signed(record, "proficiency_bonus")),
-            metric(
-                "Inspiration",
-                if record.initial.inspiration {
-                    "Yes"
-                } else {
-                    "No"
-                },
-            ),
-        ));
-    if let Some(saves) = overview_death_saves(record, live) {
-        col = col.child(kit::secondary_text(kit::fact::words(
-            "Death saves",
-            [saves],
-        )));
-    }
-    if let Some(source) = root
-        .app
-        .party
-        .sheet_hp(&root.pages.party.fight, record)
-        .source
-    {
-        col = col.child(kit::secondary_text(format!(
-            "HP from {source}. Sync shows the D&D Beyond sheet."
-        )));
-    }
-    for line in super::super::conditions(root, record.definition.splat_id, Some(record)) {
-        col = col.child(kit::text(Type::Small, colors().participant.condition, line));
-    }
-    let group = |title| {
-        kit::text(Type::Group, colors().stat_heading, title)
-            .mt(gap)
-            .pb(XS)
-    };
-    col = col.child(group("Defenses & senses")).child(metric(
-        "Passive Investigation",
-        val(record, "passive_investigation"),
-    ));
-    for (key, stat) in &record.definition.splat_stats {
-        if let Some(mode) = key.strip_prefix("speed_").filter(|mode| *mode != "walking") {
-            col = col.child(metric(
-                &crate::design::reader::human_label(mode),
-                format!("{} ft", stat.value),
-            ));
-        }
-    }
-    let character = &record.character;
-    let description = |name: &str, value: &str| {
-        if compact {
-            kit::text(Type::Small, colors().text, kit::fact::words(name, [value]))
-        } else {
-            kit::fact::fact_line(name, [value])
-        }
-    };
-    for (label, values) in [
-        ("Resistance", &character.resistances),
-        ("Immunity", &character.immunities),
-        ("Vulnerability", &character.vulnerabilities),
-    ] {
-        if !values.is_empty() {
-            let names = values
-                .iter()
-                .map(|v| text(&v["name"]))
-                .collect::<Vec<_>>()
-                .join(", ");
-            col = col.child(description(label, &names));
-        }
-    }
-    for sense in &character.senses {
-        let distance = text(&sense["distance"]);
-        let distance = distance
-            .strip_suffix(" ft.")
-            .map_or_else(|| distance.to_owned(), |d| format!("{d} ft"));
-        col = col.child(metric(text(&sense["name"]), distance));
-    }
-    let level = character.level;
-    let dice = i64::try_from(level)
-        .ok()
-        .filter(|&n| n > 0 && !record.initial.hit_dice_spent.is_empty());
-    let mut pools = record
-        .definition
-        .splat_resources
-        .iter()
-        .filter(|(_, pool)| !super::stat_block::is_slot(pool))
-        .peekable();
-    if dice.is_some() || pools.peek().is_some() {
-        col = col.child(group("Resources left"));
-    }
-    if let Some(max) = dice {
-        let left = record
-            .initial
-            .hit_dice_spent
-            .values()
-            .fold(level, |left, used| left.saturating_sub(*used));
-        col = col.child(resource("Hit Dice", i64::try_from(left).ok(), max));
-    }
-    for (key, pool) in pools {
-        col = col.child(resource(
-            &pool.name,
-            record.initial.resources.get(key).copied(),
-            pool.max,
-        ));
-    }
-    if !character.proficiencies.is_empty() {
-        col = col.child(group("Proficiencies & languages"));
-    }
-    for group in &character.proficiencies {
-        let values = text(&group["values"]);
-        if !values.is_empty() {
-            col = col.child(description(text(&group["group"]), values));
-        }
-    }
-    col
+    let marks = marks.map(|n| stat_block::pips(n, max, colors().accent));
+    let words = crate::design::fraction(splat_party::party_bar::known(left), max);
+    let words = kit::text(Type::Strong, colors().text, words);
+    let left = kit::h_flex()
+        .flex_none()
+        .gap(XS)
+        .children(marks)
+        .child(words);
+    kit::fact::score_line(&format!("{name}:"), left, px(320.))
 }

@@ -1,5 +1,5 @@
-//! One search field owns the words, caret and typing history. The menu,
-//! completions and removable filters all make edits in that same field.
+//! A search field with filters in its words. The menu, the completions and the chips all edit the
+//! words of that one field.
 use crate::gui::kit::{self, creature_filter, field::SearchEdit, picker::Hosted};
 use crate::gui::theme::{Density, XS};
 use crate::gui::{SplatRoot, icons};
@@ -35,7 +35,7 @@ impl Host {
     }
 }
 
-/// A typed value that already names one target must leave Enter to the results.
+/// The filter whose value the DM types. A value that names one target leaves Enter to the results.
 fn pending(query: &Query, index: Option<&ContentIndex>) -> Option<usize> {
     let at = query.suggesting()?;
     let filter = &query.filters[at];
@@ -44,7 +44,6 @@ fn pending(query: &Query, index: Option<&ContentIndex>) -> Option<usize> {
     (!resolved).then_some(at)
 }
 
-/// While choosing a value, the lack of results says nothing about the search.
 pub(super) fn empty(words: &str, index: Option<&ContentIndex>, things: &str) -> String {
     let query = Query::parse(words);
     if let Some(at) = pending(&query, index) {
@@ -58,7 +57,19 @@ pub(super) fn empty(words: &str, index: Option<&ContentIndex>, things: &str) -> 
     crate::design::no_matches(things)
 }
 
-/// World already has a Filter menu. Give it a Search section after the facts.
+/// A chip for each filter: a press takes the filter out of the words.
+fn chips(host: Host, edit: &SearchEdit, query: &Rc<Query>) -> impl Iterator<Item = kit::Button> {
+    query.filters.iter().enumerate().map(move |(at, filter)| {
+        let (input, query) = (edit.clone(), query.clone());
+        let chip = creature_filter::chip(host.id(&format!("chip-{at}")), &filter.label());
+        chip.on_click(move |_, window, cx| {
+            kit::menu::close_open_popup(window, cx);
+            input.replace(query.without(at), window, cx);
+        })
+    })
+}
+
+/// World’s Filter menu has the search filters after its own.
 pub(super) fn world(
     mut field: kit::TextField,
     bar: kit::FilterBar,
@@ -68,22 +79,11 @@ pub(super) fn world(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, kit::FilterBar) {
     let edit = field.search_edit(window, cx);
+    let query = Rc::new(Query::parse(&edit.words));
     let mut menu = kit::v_flex()
         .items_start()
         .child(kit::secondary_text("Edit search"));
-    let query = Rc::new(Query::parse(&edit.words));
-    for (at, filter) in query.filters.iter().enumerate() {
-        let input = edit.clone();
-        let parsed = query.clone();
-        menu = menu.child(
-            creature_filter::chip(Host::World.id(&format!("chip-{at}")), &filter.label()).on_click(
-                move |_, window, cx| {
-                    kit::menu::close_open_popup(window, cx);
-                    input.replace(parsed.without(at), window, cx);
-                },
-            ),
-        );
-    }
+    menu = menu.children(chips(Host::World, &edit, &query));
     for op in Op::ALL {
         let label = if op == Op::Type {
             "Insert type filter"
@@ -137,55 +137,33 @@ fn controls(
         };
         let trigger = host.id("filter");
         let menu = host.id("menu");
-        let mut button = if in_menu {
-            kit::MenuButton::new(
-                menu,
-                kit::Button::quiet(
-                    trigger,
-                    if host == Host::Tile {
-                        format!("World · {}", query.filters.len())
-                    } else {
-                        query.filters.len().to_string()
-                    },
-                )
-                .icon(icons::FILTER)
-                .name(name)
-                .hint(name)
-                .selected(true),
-            )
+        let count = query.filters.len();
+        let button = if in_menu {
+            let words = match host {
+                Host::Tile => format!("World · {count}"),
+                _ => count.to_string(),
+            };
+            let button = kit::Button::quiet(trigger, words).icon(icons::FILTER);
+            kit::MenuButton::new(menu, button.name(name).hint(name).selected(true))
         } else {
             kit::MenuButton::icon(menu, kit::IconButton::new(trigger, icons::FILTER, name))
         };
-        let input = edit.clone();
-        let parsed = query.clone();
-        button = button.items_when_open(move || {
-            let mut items = Vec::new();
-            for op in Op::ALL {
+        let (input, parsed) = (edit.clone(), query.clone());
+        let button = button.items_when_open(move || {
+            let item = |item: kit::MenuItem, words: String| {
                 let input = input.clone();
-                let parsed = parsed.clone();
-                items.push(
-                    kit::MenuItem::new(op.label()).on_click(move |_, window, cx| {
-                        input.replace(parsed.adding(op), window, cx);
-                    }),
-                );
-            }
-            if in_menu {
-                for (at, filter) in parsed.filters.iter().enumerate() {
-                    let input = input.clone();
-                    let parsed = parsed.clone();
-                    let label = creature_filter::remove_label(&filter.label());
-                    items.push(
-                        kit::MenuItem::keyed(format!("remove-{at}"), label)
-                            .icon(icons::CLOSE)
-                            .on_click(move |_, window, cx| {
-                                input.replace(parsed.without(at), window, cx)
-                            }),
-                    );
-                }
-            }
-            items
+                item.on_click(move |_, window, cx| input.replace(words.clone(), window, cx))
+            };
+            let adding = Op::ALL.map(|op| item(kit::MenuItem::new(op.label()), parsed.adding(op)));
+            let filters = parsed.filters.iter().enumerate().filter(|_| in_menu);
+            let removing = filters.map(|(at, filter)| {
+                let label = creature_filter::remove_label(&filter.label());
+                let label = kit::MenuItem::keyed(format!("remove-{at}"), label);
+                item(label.icon(icons::CLOSE), parsed.without(at))
+            });
+            adding.into_iter().chain(removing).collect()
         });
-        field = field.search_tool(button);
+        field = field.trailing(button);
     }
     let field = match keys {
         Some(keys) => keys.field(field, cx),
@@ -200,20 +178,9 @@ fn controls(
         width,
     });
     if host != Host::World && !in_menu && query.filtered() {
-        let mut chips = kit::wrapping_row().gap(XS).min_w_0();
-        if host == Host::Lookup {
-            chips = chips.child(kit::secondary_text("World notes"));
-        }
-        for (at, clause) in query.filters.iter().enumerate() {
-            let words = clause.label();
-            let input = edit.clone();
-            let query = query.clone();
-            chips = chips.child(
-                creature_filter::chip(host.id(&format!("chip-{at}")), &words)
-                    .on_click(move |_, window, cx| input.replace(query.without(at), window, cx)),
-            );
-        }
-        column = column.child(chips);
+        let title = (host == Host::Lookup).then(|| kit::secondary_text("World notes"));
+        let row = kit::wrapping_row().gap(XS).min_w_0().children(title);
+        column = column.child(row.children(chips(host, &edit, &query)));
     }
     column.into_any_element()
 }
@@ -221,8 +188,7 @@ fn controls(
 struct Options(Op);
 
 impl kit::PickerSource<SplatRoot> for Options {
-    // A received index can reuse the previous one's row numbers. Only a key
-    // from the same revision can still be selected by a key or a pointer.
+    // With the index’s generation: a new index can reuse a row’s number.
     type Key = (u64, String);
     type Matches = Option<(Found, String)>;
     type Revision = Option<u64>;
@@ -318,7 +284,7 @@ impl RenderOnce for Completing {
                     filter.op.label(),
                     (Options(filter.op), view),
                     None,
-                    move |_, pick, window, cx| {
+                    move |_, pick, _, window, cx| {
                         if let kit::Pick::Row((_, value)) = pick {
                             edit.replace(parsed.complete(at, &value), window, cx);
                         }

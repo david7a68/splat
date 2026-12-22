@@ -1,38 +1,23 @@
 # Calls that a shared part in `src/design/` replaces (docs/design-system.md). `check` runs Clippy
 # with `-D warnings`, so a new call outside its owner fails it. A function that still calls one
 # has its own `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function.
-# The design lint counts each file's (`ban-allow` in `src/design/lint_allowlist.txt`, shrink only),
-# refuses one on a file, a module, an `impl` or a trait (`ban-allow-wide`), and refuses an alias of
-# any path below (`banned-alias`).
+# The design lint counts them for each file (`ban-allow` in `src/design/lint_allowlist.txt`) and
+# refuses one on a file, a module, an `impl` or a trait (`ban-allow-wide`).
 disallowed-methods = [
-    { path = "splat_design::design::components::ResultOrder::issue", reason = "record the result in a `design::Results` store: it issues the order at the action" },
-    { path = "splat_design::design::layout::Word::checked", reason = "use word!(\"…\")", allow-invalid = true },
-    { path = "splat_design::design::outcome::Sentence::outside", reason = "write the words with `sentence!`; words from outside the app (disk, the system, the DM) are a named escape" },
-    { path = "splat_design::design::outcome::Sentence::outside_after", reason = "write the words with `sentence!`; outside words after checked lead words are a named escape" },
-    { path = "splat_design::design::outcome::Lead::__checked", reason = "make lead words with `lead!`" },
-    { path = "splat_design::design::outcome::Sentence::__formatted", reason = "make sentences with `sentence!`" },
-    { path = "splat_design::design::outcome::Sentence::__literal", reason = "make sentences with `sentence!`" },
-    { path = "splat_design::design::outcome::check_template", reason = "make sentences with `sentence!`" },
-    { path = "splat_design::design::outcome::check_literal", reason = "make sentences with `sentence!`" },
-    { path = "splat_design::design::outcome::check_choice", reason = "make choice words with `choice!`" },
-    { path = "splat_design::design::outcome::ChoiceWords::__template", reason = "make choice words with `choice!`" },
-    { path = "splat_design::design::outcome::Messages::answer", reason = "a footer message takes its place from its kind; the one answer to the DM's last act that leads the footer is a review decision (ruling Q-x)" },
     { path = "splat_content_ui::file_act::save_entry", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
     { path = "splat_content_ui::file_act::replace", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
-    { path = "splat_content_ui::file_act::replace_entry", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
     { path = "splat_content_ui::file_act::replace_session", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
     { path = "splat_content_ui::file_act::write_guarded", reason = "write an existing World note through world::texts::Texts::write so an open draft can protect its words" },
     { path = "pulldown_cmark::Parser::into_offset_iter", reason = "parse with `splat_content::markdown_events::offset_events`: pulldown-cmark starts a tab-indented list item on the line before" },
     { path = "gpui::font", reason = "make a font with `theme::font` or `Type::font`: a font made here has no fallbacks, so its symbols and icons shape apart from the drawn text's", allow-invalid = true },
-    { path = "splat_design::design::outcome::Messages::outcome_at", reason = "record the result in a `design::Results` store, make a `KeptLine` with `Shown::outcome` and use `Messages::kept`" },
     # Campaign files (`AGENTS.md`, Data integrity): Splat replaces or removes a file only while it
     # holds the bytes Splat read. Every write or remove of a file in a campaign folder goes through
-    # `splat_campaign::file_batch` (`write`, `remove_read`, `remove_seen`, `discard_seen`, `discard_identified`, `wav::repair_lengths`,
+    # `splat_campaign::file_batch` (`write`, `remove_read`, `remove_seen`, `trash_seen`, `discard`, `wav::repair_lengths`,
     # `move_new`) or its list of Splat-owned files (`file_batch::owned`). A function outside a
     # campaign folder (the config and cache folders, a test's fixtures) allows it with its reason.
     { path = "std::fs::write", reason = "write a campaign file through `splat_campaign::file_batch::write` with the bytes Splat read, or a Splat-owned file through `file_batch::owned`" },
     { path = "std::fs::rename", reason = "move a campaign file through `splat_campaign::file_batch::move_new` (it never replaces a file); replace one through `file_batch::write`" },
-    { path = "std::fs::remove_file", reason = "remove a campaign file through `splat_campaign::file_batch` (`remove_read` or `remove_seen` for an act with Undo: its `Removed` keeps the bytes, or names Splat’s own file with `forget_own`; `discard_seen` or `discard_identified`, to the system Trash, for one without), or a Splat-owned file through `file_batch::owned`" },
+    { path = "std::fs::remove_file", reason = "remove a campaign file through `splat_campaign::file_batch` (`remove_read` or `remove_seen` for an act with Undo: its `Removed` keeps the bytes, or names Splat’s own file with `forget_own`; `trash_seen` or `discard`, to the system Trash), or a Splat-owned file through `file_batch::owned`" },
     { path = "std::fs::remove_dir_all", reason = "remove campaign files one by one through `splat_campaign::file_batch`, each against what Splat read" },
     { path = "std::fs::copy", reason = "write the copy through `splat_campaign::file_batch::write` with `None` as expected (a new file)" },
     { path = "std::fs::hard_link", reason = "make a campaign file's second name through `splat_campaign::file_batch`" },

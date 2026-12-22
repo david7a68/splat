@@ -1,4 +1,3 @@
-//! The identity and location of a local campaign.
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
@@ -11,7 +10,6 @@ pub struct Campaign {
     pub dndbeyond_campaign_name: Option<String>,
 }
 
-/// Which campaign storage setting names a folder.
 #[derive(Clone, Copy)]
 pub enum StorageFolder {
     Sessions,
@@ -19,7 +17,6 @@ pub enum StorageFolder {
 }
 
 impl Campaign {
-    /// A local campaign before the DM links it to D&D Beyond.
     pub fn local(id: Uuid, name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
         Self {
             id,
@@ -30,31 +27,27 @@ impl Campaign {
         }
     }
 
-    /// The values the campaign carries with it when the folder moves.
     pub fn same_metadata(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.name == other.name
-            && self.dndbeyond_campaign_id == other.dndbeyond_campaign_id
-            && self.dndbeyond_campaign_name == other.dndbeyond_campaign_name
+        let path = self.path.clone();
+        *self
+            == Self {
+                path,
+                ..other.clone()
+            }
     }
 
-    /// Resolve a storage setting relative to the campaign, or use its full path as given.
     pub fn storage_folder(&self, name: &str, kind: StorageFolder) -> Result<PathBuf, String> {
+        let whose = match kind {
+            StorageFolder::Sessions => "Session",
+            StorageFolder::Runs => "Run",
+        };
         let name = name.trim();
         if name.is_empty() {
-            return Err(match kind {
-                StorageFolder::Sessions => "Enter a session folder.",
-                StorageFolder::Runs => "Enter a run folder.",
-            }
-            .into());
+            return Err(format!("Enter a {} folder.", whose.to_lowercase()));
         }
         let path = Path::new(name);
         if path.components().any(|part| part == Component::ParentDir) {
-            return Err(match kind {
-                StorageFolder::Sessions => "Session folders cannot contain “..”.",
-                StorageFolder::Runs => "Run folders cannot contain “..”.",
-            }
-            .into());
+            return Err(format!("{whose} folders cannot contain “..”."));
         }
         Ok(self.path.join(path))
     }

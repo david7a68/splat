@@ -5,6 +5,7 @@ use super::ContentIndex;
 use splat_content::matching::choices::{ChoiceRow, Found};
 use std::ops::Range;
 
+/// The numbers are the places in [`super::WorldLists`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     In,
@@ -45,7 +46,6 @@ impl Clause {
         format!("{}{}", self.op.prefix(), self.value)
     }
 
-    /// Even if the name so far is a real one, a quote still needs its partner.
     pub fn complete(&self) -> bool {
         self.closed && !self.value.trim().is_empty()
     }
@@ -88,12 +88,10 @@ impl Query {
         }
     }
 
-    /// Includes unfinished filters. No part of a filter is a new note title.
     pub fn filtered(&self) -> bool {
         !self.filters.is_empty()
     }
 
-    /// A space after a value leaves the suggestion list and starts ordinary text.
     pub fn suggesting(&self) -> Option<usize> {
         self.filters
             .last()
@@ -106,8 +104,6 @@ impl Query {
     }
 
     pub fn adding(&self, op: Op) -> String {
-        // Escape may have dismissed a picker. Don't put the next operator inside
-        // its open quote. Drop just an empty value and keep any words typed.
         let mut words = match self.suggesting() {
             Some(at) if self.filters[at].value.trim().is_empty() => self.without(at),
             Some(at) if !self.filters[at].closed => self.complete(at, &self.filters[at].value),
@@ -117,7 +113,6 @@ impl Query {
             words.push(' ');
         }
         words.push_str(op.prefix());
-        // The menu starts one value. A space in its name keeps the picker open.
         words.push('"');
         words
     }
@@ -146,7 +141,6 @@ fn word_end(words: &str) -> usize {
     words.find(char::is_whitespace).unwrap_or(words.len())
 }
 
-/// Keep the partial value for suggestions while the DM types a quoted name.
 fn read_value(words: &str) -> (String, &str, bool) {
     let Some(quoted) = words.strip_prefix('"') else {
         let (value, rest) = words.split_at(word_end(words));
@@ -183,7 +177,6 @@ fn omit(raw: &str, clauses: &[Clause]) -> String {
     text
 }
 
-/// Only the picker rows in view need to resolve an alias or an ambiguous name.
 pub struct Suggestion {
     pub label: String,
     pub detail: Option<String>,
@@ -226,7 +219,6 @@ impl Op {
                 .find(|name| name.to_lowercase().contains(lower))
         {
             label = format!("{alias} → {label}");
-            // Leave room for both names while neither needs a path to tell it apart.
             show_path = !unique_name || index.filter_target(self, alias) != Some(key);
         }
         let value = if unique_name {

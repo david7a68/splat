@@ -1,121 +1,52 @@
-//! This review does not need a live sheet, a roster entry or even a campaign link.
+//! The review of unsent sheet changes. It needs no live sheet, roster entry or campaign link.
 use super::{SplatRoot, kit};
 use crate::gui::theme::{L, READER_MEASURE, S, Type, XS, colors};
-use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled};
-use splat_party::party::{SheetOwner, SheetStep};
 
-#[derive(Default, PartialEq)]
-pub(super) enum Review {
-    #[default]
-    Closed,
-    Open,
-    Discard(SheetOwner),
-}
-
-pub(super) fn pane(
-    root: &SplatRoot,
-    header: &super::PartyHeader,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let party = &root.app.party;
     let mut changes = kit::v_flex().gap(L).pt(S).max_w(READER_MEASURE);
-    let mut start = None;
-    let mut link = false;
-    for sheet in root.app.party.pending_sheets() {
+    for sheet in party.pending_sheets() {
         let owner = sheet.owner;
         let id = |part| {
-            ElementId::Name(
-                format!("party-review-{part}-{}-{}", owner.campaign, owner.character).into(),
-            )
+            let id = format!("party-review-{part}-{}-{}", owner.campaign, owner.character);
+            ElementId::Name(id.into())
         };
-        let can_open = root.app.party.can_open(owner);
-        let mut row = kit::v_flex()
-            .gap(XS)
-            .child(kit::text(Type::Heading, colors().text, sheet.name.clone()))
-            .children(sheet.values.into_iter().map(kit::body_text))
-            .when(!matches!(sheet.step, SheetStep::Start), |row| {
-                row.child(kit::help(sheet.advice))
-            });
-        let mut actions = Vec::new();
-        match sheet.step {
-            SheetStep::Link => link = true,
-            SheetStep::Start => start = Some((owner, sheet.advice)),
-            _ => {}
-        }
-        if can_open {
-            actions.push(
-                kit::Button::secondary(id("open"), "Open Sync")
-                    .name(format!("Open Sync for {}", sheet.name))
-                    .on_click(cx.listener(move |root, _, _, cx| {
-                        if root.app.party.can_open(owner) {
-                            super::open_member(root, owner.character.to_string(), cx);
-                            root.app.party.wants_combat_sync =
-                                root.app.party.by_hand.form.is_none();
-                        }
-                    })),
-            );
-        }
-        if root.app.party.can_discard(owner) {
-            if root.pages.party.review == Review::Discard(owner) {
-                row = row.child(kit::Message::new(kit::Tone::Warning,
-                    format!("Discard the unsent sheet changes for {}? You cannot undo this. Check the sheet for changes already sent.",sheet.name))
-                    .actions_under()
-                    .action(kit::Button::secondary(id("keep"), "Keep the changes")
-                        .on_click(kit::clicked(cx, |root| root.pages.party.review = Review::Open)))
-                    .action(kit::Button::destructive(id("confirm"), "Discard changes")
-                        .on_click(kit::clicked(cx, move |root| {
-                            if root.pages.party.review == Review::Discard(owner) {
-                                root.app.party.discard_edits(owner);
-                                root.pages.party.review = Review::Open;
-                            }
-                        }))));
-            } else {
-                actions.push(
-                    kit::Button::secondary(id("discard"), "Discard…")
-                        .name(format!("Discard changes to {}", sheet.name))
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.pages.party.review = Review::Discard(owner)
-                        })),
-                );
-            }
-        }
-        changes = changes.child(row.child(kit::button::flush_line(actions)));
+        let open = party.can_open(owner).then(|| {
+            kit::Button::secondary(id("open"), "Open Sync")
+                .name(format!("Open Sync for {}", sheet.name))
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    if root.app.party.can_open(owner) {
+                        super::open_member(root, owner.character.to_string(), cx);
+                        super::show_sync(root);
+                    }
+                }))
+        });
+        let discard = party.can_discard(owner).then(|| {
+            kit::Button::secondary(id("discard"), "Discard")
+                .name(format!("Discard changes to {}", sheet.name))
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.party.discard_edits(owner)
+                }))
+        });
+        changes = changes.child(
+            kit::v_flex()
+                .gap(XS)
+                .child(kit::text(Type::Heading, colors().text, sheet.name))
+                .children(sheet.values.into_iter().map(kit::body_text))
+                .child(kit::help(sheet.advice))
+                .child(kit::button::flush_line(open.into_iter().chain(discard))),
+        );
     }
+    let back = kit::Button::quiet("party-review-back", "Party")
+        .name("Back to the party")
+        .icon(super::icons::HISTORY_BACK)
+        .on_click(kit::clicked(cx, |root| root.pages.party.reviewing = false));
+    let title = splat_party::combat_sync::UNSENT_SHEET_CHANGES;
     kit::v_flex()
         .size_full()
-        .child(
-            kit::button::inset_toolbar(
-                kit::Button::quiet("party-review-back", "Party")
-                    .name("Back to the party")
-                    .icon(super::icons::HISTORY_BACK)
-                    .on_click(kit::clicked(cx, |root| {
-                        root.pages.party.review = Review::Closed
-                    })),
-            )
-            .flex_wrap()
-            .children(header.refresh.then(|| super::refresh_party(header, cx)))
-            .children(link.then(|| super::link_campaign(cx)))
-            .children(start.map(|(owner, _)| {
-                kit::Button::secondary("party-review-start", "Turn on Combat sync").on_click(
-                    kit::clicked(cx, move |root| {
-                        if root.app.party.can_open(owner) {
-                            root.app.party.request_combat_sync(true);
-                        }
-                    }),
-                )
-            }))
-            .children(
-                header
-                    .connect
-                    .then(|| super::connect("party-review-connect", cx)),
-            ),
-        )
-        .child(kit::text(
-            Type::Section,
-            colors().text,
-            splat_party::combat_sync::UNSENT_SHEET_CHANGES,
-        ))
-        .children(start.map(|(_, advice)| kit::help(advice)))
+        .child(kit::button::flush_line([back]))
+        .child(kit::text(Type::Section, colors().text, title))
         .child(kit::scroll_column("party-review-scroll", changes))
         .into_any_element()
 }

@@ -1,7 +1,8 @@
-//! Relationship actions shared by World and Lookup.
-use super::{Host, PickAct, SplatRoot, ValueChoices, kit, on_item, place_choices, theme};
+//! The form that makes the note that a value names, and the picker of a new member.
+use super::choices::ValueChoices;
+use super::{Host, SplatRoot, kit, on_note, place_choices, theme};
 use crate::lookup::ContentIndex;
-use crate::world::{self, model::FieldCreation};
+use crate::world::{self, reader::FieldCreation, reader::PickAct};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use uuid::Uuid;
 
@@ -12,28 +13,36 @@ pub(super) fn type_menu(host: Host) -> &'static str {
     }
 }
 
-/// An explicit World scope applies only in World. Lookup starts from the
-/// note it shows. A new parent must never be a child of its own source.
-pub(super) fn parent(
+/// The note to make for the value `key` of `source`, with the place that it starts with.
+pub(super) fn creation(
     root: &SplatRoot,
     host: Host,
     source: Uuid,
     key: &str,
-    index: &ContentIndex,
-) -> Option<Uuid> {
+    name: &str,
+) -> Option<FieldCreation> {
+    let (_, index) = super::super::world(root)?;
     let place = match host {
-        Host::World => root.app.world_page.place_for_new(index, Some(source)),
-        Host::Lookup => world::SuggestedPlace::of(index, source),
-    }?
-    .id(index)?;
-    if key == "in" && place == source {
-        return Some(index.items[index.place_of(source)?].entry.id);
+        Host::World => root.app.world_page.place_for_new(&index, Some(source)),
+        Host::Lookup => world::SuggestedPlace::of(&index, source),
+    };
+    let mut place = place.and_then(|place| place.id(&index));
+    if key == "in" && place == Some(source) {
+        let above = index.place_of(source);
+        place = above.map(|at| index.items[at].entry.id);
     }
-    Some(place)
+    FieldCreation::of(key, name, place)
 }
 
-/// Only an explicit Create writes. Choosing a type, changing the proposed
-/// parent or discarding leaves the field and the target folder untouched.
+/// Changes the open form of the value `key`.
+fn change(root: &mut SplatRoot, host: Host, key: &str, f: impl FnOnce(&mut FieldCreation)) {
+    let picker = host.reader(root).picker.as_mut();
+    let picker = picker.filter(|picker| picker.key == key);
+    if let Some(creation) = picker.and_then(|picker| picker.creation.as_mut()) {
+        f(creation);
+    }
+}
+
 pub(super) fn preview(
     host: Host,
     id: Uuid,
@@ -43,98 +52,77 @@ pub(super) fn preview(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let change = kit::world_type::choose(
+    let action = kit::world_type::Action::Choose("Choose linked type");
+    let choose = kit::world_type::menu_for(
         type_menu(host),
-        "Choose linked type",
+        action,
         window,
         cx,
         move |root, kind, _, _| {
-            if let Some(creation) = host.reader(root).field_creation_mut(id, key) {
-                creation.kind = kind;
-            }
+            change(root, host, key, |creation| creation.kind = kind);
+            kit::Answer::Took
         },
     );
     let path = world::new_entry_path(Some(index), &creation.name, &creation.kind);
     let destination = world::entry_path_problem(index, &path).map_or(Ok(path), Err);
-    let mut form = kit::v_flex()
+    let words = format!("{} · {}", creation.name, world::type_label(&creation.kind));
+    let exclude = if key == "in" { id } else { Uuid::nil() };
+    let place = kit::world_type::place(
+        host.id("world-link-place"),
+        kit::world_type::Place::Id(creation.place),
+        index,
+        place_choices(exclude),
+        cx,
+        move |root, place| change(root, host, key, |creation| creation.place = place),
+    );
+    let discard = kit::Button::quiet(host.id("world-link-discard"), "Discard draft");
+    let discard = discard.on_click(on_note(cx, host, id, |reader, _| {
+        reader.escape();
+    }));
+    let create = kit::Button::secondary(host.id("world-link-create"), "Create and link");
+    let new = creation.clone();
+    let create = create.on_click(on_note(cx, host, id, move |reader, _| {
+        reader.pick(PickAct::Create(new.clone()));
+    }));
+    kit::v_flex()
         .gap(theme::XS)
         .py(theme::S)
         .max_w(theme::FORM_WIDTH)
         .child(
             kit::wrapping_row()
                 .gap_x(theme::S)
-                .child(kit::body_text(format!(
-                    "{} · {}",
-                    creation.name,
-                    world::type_label(&creation.kind)
-                )))
-                .child(change),
+                .child(kit::body_text(words))
+                .child(choose),
         )
-        .children(world::template_hint(index, &creation.kind).map(kit::secondary_text));
-    let exclude = if key == "in" { id } else { Uuid::nil() };
-    form = form.child(kit::world_type::place(
-        host.id("world-link-place"),
-        kit::world_type::Place::Id(creation.place),
-        index,
-        place_choices(exclude),
-        cx,
-        move |root, place| {
-            if let Some(creation) = host.reader(root).field_creation_mut(id, key) {
-                creation.place = place;
-            }
-        },
-    ));
-    let expected = creation.clone();
-    let discard = kit::Button::quiet(host.id("world-link-discard"), "Discard draft").on_click(
-        on_item(cx, host, id, move |reader, _, _, campaign| {
-            reader.discard_creation(campaign.id, id, key, &expected);
-            None
-        }),
-    );
-    let expected = creation.clone();
-    let create = kit::Button::secondary(host.id("world-link-create"), "Create and link").on_click(
-        on_item(cx, host, id, move |reader, item, index, campaign| {
-            if !world::edit::editable(item, index)
-                || reader.field_creation_mut(id, key).as_deref() != Some(&expected)
-            {
-                return None;
-            }
-            reader.pick_and_change(PickAct::CreateChosen, item, index, campaign)
-        }),
-    );
-    form.child(kit::button::create_actions(discard, create, destination))
+        .children(world::template_hint(index, &creation.kind).map(kit::secondary_text))
+        .child(place)
+        .child(kit::button::create_actions(discard, create, destination))
         .into_any_element()
 }
 
-pub(super) fn add_member(host: Host, guild: Uuid, cx: &mut Context<SplatRoot>) -> AnyElement {
-    kit::Picker::new(
-        host.id("world-add-member"),
-        "Add member",
-        ValueChoices {
-            key: "member",
-            leave_out: vec![guild],
-        },
-        cx,
-    )
-    .placeholder("Add member")
-    .search_name("Find an NPC")
-    .on_pick(move |root, pick, _, _| {
-        let kit::Pick::Row(person) = pick else {
-            return kit::Answer::Took;
-        };
-        let Some((campaign, index)) = super::super::world(root) else {
-            return kit::Answer::Took;
-        };
-        match host
-            .reader(root)
-            .add_member(guild, person, &index, &campaign)
-        {
-            Ok(nav) => {
-                host.take_nav(root, nav, &index);
-                kit::Answer::Took
+pub(super) fn add_member(
+    host: Host,
+    guild: Uuid,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement + use<> {
+    let people = ValueChoices {
+        key: "member",
+        leave_out: vec![guild],
+    };
+    kit::Picker::new(host.id("world-add-member"), "Add member", people, cx)
+        .placeholder("Add member")
+        .search_name("Find an NPC")
+        .on_pick(move |root, pick, _, _| {
+            let reader = host.reader(root);
+            let kit::Pick::Row(person) = pick else {
+                return kit::Answer::Took;
+            };
+            if reader.showing() != Some(guild) {
+                return kit::Answer::Took;
             }
-            Err(reason) => kit::Answer::Refused(reason.into()),
-        }
-    })
-    .into_any_element()
+            match reader.add_member(person) {
+                Ok(()) => kit::Answer::Took,
+                Err(reason) => kit::Answer::Refused(reason.into()),
+            }
+        })
 }

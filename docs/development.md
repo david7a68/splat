@@ -76,7 +76,7 @@ GPUI. Code that iterates a map, compares key lists, hashes serialized bytes or w
 needs an order, sorts the map itself (`Value::sort_all_objects` or `Map::sort_keys`). Map equality does not
 change. These already sort: `content::contracts::fingerprint`, D&D Beyond snapshots on read
 (`character::Source`), D&D Beyond pins (`character::pin`), importer notes (`rules::written`), campaign
-package keys, coverage metadata, combat sync writes and `execution-proof` output.
+package keys, coverage metadata and combat sync writes.
 
 ### Manual checks
 
@@ -91,13 +91,11 @@ devenv shell -- cargo bench --locked -p splat --bench load --profile test
 
 Run each live check on the machine with the service. For PipeWire, name a
 silent virtual source that already exists. The Codex check spends quota on
-two passes over an invented transcript. The [party check](design/character-cache.md)
-uses the desktop keyring and a temporary cache.
+two passes over an invented transcript.
 
 ```sh
 SPLAT_TEST_SOURCE=silent devenv shell -- cargo run --locked -p splat-sessions-ui --example live-recording
 devenv shell -- cargo run --locked -p splat-sessions-ui --example live-codex
-devenv shell -- cargo run --locked -p splat-party --example live-party
 ```
 
 To export creature JSON without asking a model to review it, give the command
@@ -117,9 +115,9 @@ edit. Run one Rust test under the usual build lease. With offload use
 `offload.sh slot -- scripts/red_run.py …` so the command can use this checkout's Git data.
 
 ```sh
-scripts/red_run.py --patch mutant.diff --expect "a day notice is worked out" \
+scripts/red_run.py --patch mutant.diff --expect "a day notice writes nothing" \
   -- devenv shell -- cargo test --locked --lib -p splat-trackers -- day_marks_follow_the_campaigns_day_count
-scripts/red_run.py --patch t19.diff --expect "future day marks show their schedule" \
+scripts/red_run.py --patch t19.diff --expect "only the line that matches" \
   --test gui::pages::trackers::tests::tracker_panel_layout \
   -- devenv shell -- gui-test tracker_panel_layout
 ```
@@ -154,10 +152,9 @@ record. Use the checkout's default target directory. Test both checks with
 | `assets/spelling` | English Hunspell dictionaries from [LibreOffice](https://github.com/LibreOffice/dictionaries/tree/master/en). Keep each region’s affix file, word list and licence notice (`README_en_*.txt`) together. |
 | `crates/content` | Content and search ranking |
 | `crates/character` | Character data and rules |
-| `crates/execution` | Rules execution |
 | `crates/campaign` | Campaign data, tracker rules and ledger operations |
 | `crates/cli` | Verification tools |
-| `src/design` | Design tokens, the plain-data design parts (typed messages, kept results, the save row) and the design lint (`splat-design`) |
+| `src/design` | Design tokens, icons, the plain-data parts (messages, acts with their Undo, the save state) and the design lint (`splat-design`) |
 | `src/trackers` | Trackers state and history (`splat-trackers`) |
 | `src/content_ui` | Content catalogue, Lookup, Campaign registration, and shared readers (`splat-content-ui`) |
 | `src/library_page` | Library browsing and authoring state (`splat-library-page`) |
@@ -171,9 +168,9 @@ record. Use the checkout's default target directory. Test both checks with
 | `src/gui` | The GPUI app: root view, theme, kit, pages and test harness (in `splat`) |
 | `src` | Desktop app and public content, character and execution APIs |
 
-Character, execution and campaign can compile in parallel once content metadata
-is ready. The desktop library depends on the logic crates directly. The
-verification tools use content, character and execution.
+Execution and campaign can compile in parallel once content metadata is ready.
+Character needs both content and campaign. The desktop library depends on the logic
+crates directly. The verification tools use content and character.
 
 The feature crates keep their sources under `src/` so the design checks follow the same files.
 Each page's view is in `src/gui/pages/<area>/` in the `splat` crate. It uses its crate's public API.
@@ -260,17 +257,17 @@ is a `design::Color` token: `theme::color` turns it into a GPUI colour, and `kit
 
 **Each frame.** `SplatRoot::render` first runs `frame_logic`, which draws nothing, in this order: the
 shared background polls (`Splat::poll_background`), `sync_party`, each area's `poll`, the tracker acts,
-`Splat::route` and `follow_page_change`. Then it saves `ui_state` when it changed. Between frames one
-timer task (every 50 ms) runs `frame_logic`. It asks for a frame only when background work asked for a
-repaint. So an event handler sets a `wants_*` flag or calls a state method, then calls `cx.notify()`. The
-next frame routes the request.
+`Splat::route` and `follow_page_change`. Then it saves the drafts that are due, and `ui_state` when it
+changed. Between frames one timer task (every 50 ms) runs `frame_logic`. It asks for a frame only when
+background work asked for a repaint. So an event handler leaves a request or calls a state method, then
+calls `cx.notify()`. The next frame routes the request.
 
-**Pages and widths.** `root.show_page(Page::X, cx)` changes the page. `root.modal_open(cx)` says whether a
-modal layer is open (the close prompt, the copy dialog, a kit dialog or menu). `root.page_width(window)` is
-the page's own width: the window less the rail, the side panel and the page's sides. `root.rail_width()`
-and `root.side_width()` are the shell's columns in this frame. Never compute them from the rail or panel
-tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account → Touchpad) scales every touchpad scroll in the
-window (`gui::touchpad`), so a page does nothing for it.
+**Pages and widths.** `root.show_page(Page::X, cx)` changes the page. `root.modal_open(window, cx)` says
+whether a modal layer is open (the close prompt, the copy dialog, a kit dialog or menu).
+`root.page_width(window, cx)` is the page's own width: the window less the rail, the side panel and the
+page's sides. `rail_width` and `side_width` are the shell's columns in this frame. Never compute them from
+the rail or panel tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account →
+Touchpad) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
 On Session, `PanelState` tracks the left panel and `Agenda` tracks **Plan**
 in the draft. The list and title picker both use `choose_draft` so changing notes keeps
@@ -279,12 +276,10 @@ editors use separate handles (`NoteView::Left` and `NoteView::Page`) for the sam
 draft. Both follow its edits and share its Undo history. The main editor handles
 heading jumps and requests to focus the draft.
 
-**Keys.** The global keys are actions in `gui/mod.rs`: Ctrl+K Lookup, Ctrl+J notes, Ctrl+T Trackers,
-Ctrl+S, and Escape (an open menu, then the notes panel, then Lookup). In a session
-or template form, Escape leaves the edit and keeps the draft before it closes
-Lookup. On Session, `Ctrl+\` toggles
-All sessions and `Ctrl+Shift+\` toggles the chosen left panel view (`sessions::bindings`). A page binds
-its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`).
+**Keys.** The app's keys are the rows of `APP_KEYS` and `PAGE_KEYS` in `src/gui/keys.rs`. A page or a part
+adds its own table of `kit::KeyRow` (`pages::sessions::bindings`). A row holds the action, its keys and the
+words that the Keys panel (F1) shows, so a key without words cannot exist. Do not make a `KeyBinding` by
+hand: the design lint's `key-by-hand` rule finds it.
 
 - The page area is the shell's one focusable wrapper around the page shown (`SplatRoot::page_area`). Its
   handle (`SplatRoot::focus`, one per window) holds the keyboard while no control has it: after a press on
@@ -294,49 +289,45 @@ its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`).
   a tile). So "no control has the keyboard" is one test on every page: the focused handle is the page
   area's. The Notes panel's typed words and the DM screen's keys ask exactly that.
 - Words that come while the keyboard is with the page and the Notes panel shows an editable note go one way:
-  `sessions::note::NoteText`, made only from the editor the panel drew in this frame. The page area gives it
-  to GPUI as its text input (`window.handle_input`), so an input method's composition and its commit reach
-  it; the root's interceptor (`note::keys`) gives it a key's character and a paste, before the page's keys
-  (the Library's Space, the run's letters). Each write first gives the note's editor the keyboard, then goes
-  through the editor's own text input, so the editor owns the composition. With no editable note, no
-  `NoteText` exists and the words go nowhere. Words from the run's Amount wait for the note shown when they
-  were typed (`WaitingWords`, by session and load) and end with it.
+  `sessions::note::page_text`, the editor that the panel drew in this frame. The page area gives it to GPUI
+  as its text input (`note::text_input`), so an input method's composition and its commit reach it. The
+  root's interceptor (`note::keys`) gives it a key's character and a paste, before the page's keys (the
+  Library's Space, the run's letters). Each write first gives the note's editor the keyboard, then goes
+  through the editor's own text input, so the editor owns the composition. With no editable note the words
+  go nowhere. Words from the run's Amount wait for the note shown when they were typed (`WaitingWords`, by
+  session and load) and end with it.
 - Keys that act while the keyboard is with the page (the run's letters, the Library's arrows)
   hang on the page area through the page's arm of `pages::keys`: its `key_context` and its
   `.on_key_down` or `.on_action(cx.listener(..))`. They hear a key there and from every control inside the
   page. A part's own keys (a form's Escape, a field's Enter) go on that part's element.
-
 - Ctrl+S has one binding at the root (`SplatRoot::save`). A modal layer blocks it.
   A side panel keeps the key while it has focus. Other page saves go through
   `pages::save_key`. Give each form its own `pages::save::scope` when several
   share a page. Use the same owner for the key and the button hint. Check the
   owner's Save conditions at the press. From navigation, only one pending form
   can take the key.
-- Escape: a page may bind it in its own `key_context`. When it has nothing to close, it calls
-  `cx.propagate()`, and the root's `Dismiss` runs.
-- Key bindings run before `on_key_down` listeners. So a menu over a text editor (the note's `/` menu)
-  cannot take Up, Down, Enter or Escape from a `capture_key_down`. Use `cx.intercept_keystrokes` (keep
-  the `Subscription` in the page's state) and `cx.stop_propagation()`, as `pages/sessions/slash.rs` does.
+- Escape closes an open menu, then the active edit, then the side panel. A page may bind it in its own
+  `key_context`. When it has nothing to close, it calls `cx.propagate()`, and the root's `Dismiss` runs.
+- Key bindings run before `on_key_down` listeners. So a menu over a text editor cannot take Up, Down,
+  Enter or Escape from a `capture_key_down`. The kit's menus take them with `cx.intercept_keystrokes`
+  (`kit::menu::watch_keys`): build on them.
 
-**How a page hooks in.** Each `src/gui/pages/<area>/mod.rs` has these hooks. The shell calls them. Keep
-their names and signatures (`R` is `crate::gui::SplatRoot`):
+**How a page hooks in.** Each area's state is `root.pages.<area>` (`State`, with a `Default`).
+`src/gui/pages/mod.rs` holds one function for each hook. Add an area's own function there, with the
+arguments it needs:
 
-| Hook | Signature | Called |
-| --- | --- | --- |
-| `State` | `#[derive(Default)] pub struct State` | kept in `root.pages.<area>` |
-| `init` | `fn(&mut R, &mut Window, &mut Context<R>)` | once, when the root is built |
-| `poll` | same | each frame, before anything draws |
-| `render` | `fn(&mut R, &mut Window, &mut Context<R>) -> AnyElement` | the page, inside the page's `M`/`S` padding |
+| Hook | Called |
+| --- | --- |
+| `init` | once, when the root is built |
+| `poll` | each frame, before anything draws |
+| `render_page` | the page shown, inside the page's `M`/`S` padding |
+| `keys` | the page's keys on the page area |
+| `new_item` | the page's Ctrl+N |
+| `save_key` | Ctrl+S, after the side panel |
 
-The shell also calls these: `run::render_strip` (above other pages while a run is open),
-`party::render_bar` (`Option`, on the Session page; it sets `sessions.party_hidden`),
-`sessions::render_banner` (`Option`, at the window's bottom under the page), `sessions::render_notes_panel`
-and `lookup::render_panel` (the side panel, `PANEL_MIN_WIDTH` wide; Lookup calls `trackers::render_view`
-while `lookup.on_trackers()`), `library::render_copy_dialog` (while `app.copy_dialog` is open),
-`settings::render_account`, `render_recording`, `render_add_campaign_form`, and
-`campaigns::render_packages`, `render_run_settings` and `render_link`. The shell draws the Settings and
-Campaign headers and tabs, Settings → Campaigns and account → Touchpad, the no-campaign state of pages that need a campaign, the
-rail and the close prompt. To add a hook, add it to the area's folder and one call in `gui/mod.rs`.
+The shell (`src/gui/mod.rs`) draws the rail, the Settings and Campaign headers and tabs, the touchpad
+control, the no-campaign state, the side panel (Lookup, Trackers in it, or Notes), the party bar, the run
+strip above other pages, and the dialogs.
 
 Event handlers are `cx.listener(|root: &mut SplatRoot, event, window, cx| { …; cx.notify() })`. Kit parts
 take `Fn(&ClickEvent, &mut Window, &mut App)`, which `cx.listener` makes.
@@ -384,39 +375,21 @@ devenv shell -- cargo run --locked -p splat --example kit_gallery
 It uses no campaign, account, saved window state or draft store. Close the
 window to clear the samples. You can leave Splat running.
 
-- **Controls** shows actions, fields, choices, messages, menus, a dialog and Markdown.
+- **Controls** shows actions, fields, choices, pickers, menus, messages, Undo and a dialog.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
-  Open the map. Zoom out at Fit, resize, then zoom to 800% and check both limits.
-  At 960 × 640, choose Storyline in Kind. Reopen Kind and press Home. Scroll down over
-  Creature until its row and hint disappear. Press Enter to see both again, then Space to choose it.
-  Hover over Globe of Invulnerability or focus it with Tab. The card shows Read spell above its casting facts.
-  Open Globe of Invulnerability to read the reference in place. Focus it again and check that the card stays closed.
-  Press Strength or Dagger for a sample roll. Press Prestidigitation or either line of
-  the Fireball link to read the spell. Old Ford shows how to repair a missing link.
-  Use the wheel or, with the link focused, Page Down and Page Up to scroll a long card.
-- **List and editor** lets you search, choose a session with the arrows and Enter,
-  edit its Markdown and move the splitter. Type `the` to try place suggestions.
-  Press Escape to dismiss them or select a place with Down and Enter. Remove the
-  chip to clear the filter. The filter button uses the open session’s place.
-  At desktop width a live preview appears. Follow **a clue** to jump to **Next time**.
-  Open the second session and narrow the editor.
-  Find `Ninth watch`, scroll the table sideways, then use Previous to return to the match.
-- **Sample settings** lets you edit, save with Ctrl+S and discard. In Players, press Escape
-  to restore the saved count without changing the other fields. Resize the
-  window to see the groups stack while the save row stays in view. Choose **Go to About**
-  to focus the section heading, then press Space to open or close it.
+  Press Ctrl+Z after a press in one of the two panes: it undoes that pane's action.
+- **List and editor** lets you search, choose a session with the arrows and Enter, edit its
+  Markdown and move the splitter.
 
-Ctrl+Tab and Ctrl+Shift+Tab step through the tabs in the current group. The
-gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
+The gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.
 
 ### Test a layout
 
 Use [`gui::harness::layout`](../src/gui/harness.rs) for each changed layout. The first closure
 opens the same populated state at six sizes. The harness settles and captures each window,
 then calls the second closure to measure it. Keep the data, selection and open panels the same.
-Use `layout_pixels` when a measurement also reads the image. For successive states of
-one fixture, use `layouts` and `shell.capture_layout(name)` at each step. Return all
-measurements together and use `Layout::map` to compare each step across sizes.
+For successive states of one fixture, use `layouts` and `shell.capture_layout(name)` at each
+step. Return all measurements together and use `Layout::map` to compare each step across sizes.
 
 | Measurement | Window in pixels | Purpose |
 | --- | --- | --- |
@@ -579,18 +552,15 @@ fn library_browse() {
   when a change during layout needs another frame. Call `settle()`
   yourself only for a change outside those helpers, such as setting a scroll offset directly,
   or to check what a quiet frame does.
-  The isolated note editor comparisons keep the rail's width and both editor positions.
-  They leave the rail empty and draw the other editor only when it can take part.
-  After a key they use GPUI's own draw when the layout stayed still. Page tests
-  and captures always use the full window and follow delayed scroll changes.
-- Use `click_first_frame(name)` to inspect the first draw after the mouse release. It fails
-  if GPUI did not draw exactly once. Read the controls, text or state of that window before
-  any other action, then call `settle()` to check the later state. A capture can draw again.
+  An isolated note editor (`root.pages.reader.isolated`) leaves the rail empty. After a key it uses
+  GPUI's own draw when the layout stayed still. Page tests and captures always use the full window.
+- `update_unsettled` changes state with no settle, and `asked_frames()` then delivers only the frames
+  that the change asked for: a check that a change asks for its own frame.
 - `settle()` runs pending tasks, draws one quiet frame and waits for the reads in
-  `BACKGROUND_READS` in `src/gui/harness.rs`, including the open Packages tab. It draws
+  `background_reads` in `src/gui/harness.rs`, including the open Packages tab. It draws
   again for their results. Use `expect_campaign_content()` to assert readiness. Add a new read
-  that changes what a page shows to that list. For other jobs use `wait_until` with the result
-  you need. Use `wait(Duration)` to advance the clock for timers.
+  that changes what a page shows to that list. For other jobs use `wait_until` with a reason and
+  the result you need. Use `wait(Duration)` to advance the clock for timers.
 - `expect_index()` checks that the content index is ready. After editing fixture files,
   `reload_index(Some(id))` checks that a new index contains the note. Use `None` to check
   only that the index changed. `new_index_in_one_frame()` delivers a new index in exactly
@@ -600,10 +570,12 @@ fn library_browse() {
   and returns whether the window closed. A draft can veto the close.
 - `screen_reader()` starts accessibility for that window. Use `accessible(role, label)` to check
   a control and read its state, or `accessibility_tree()` to read all of GPUI's AccessKit nodes.
-- `outside_change(bytes)` is the one way a test lands an outside change of the DM screen's file: the
-  bytes go in, the page's follower is brought to the wake it asked for on its own clock (a page that
-  forgot to ask fails there), and one pass of the frame logic takes it, with no sleep, no other part's
-  timer and no forced draw before it.
+- `outside_change(bytes)` lands an outside change of the DM screen's file, and the page must read it at
+  the wake it asked for. `outside_change_of(name, bytes, took)` changes a campaign file that the app finds
+  when its window gets the focus back. `synced_change_of` does it while the DM stays in the window, so an
+  open field or menu stays open. `took` must hold only for the new bytes.
+- `restart(name, Exit::Close)` closes the app and starts it again over the same folder. `Exit::Quit` and
+  `Exit::Crash` test what a draft keeps.
 - `type_then_press_unsettled(words, keys)` sends each letter and then each key as its own event, with
   no settle and no task run between, then settles: a check that the last letters before Ctrl+S reach
   the file. It cannot hold a draw back: GPUI's test mode draws a dirty window when an event ends, so
@@ -651,23 +623,17 @@ fn library_browse() {
 - A shell's ids and dice come from a hash of its name (`first_uuid` in `src/gui/harness.rs`), so a run
   repeats. Renaming a shell gives it new ids and dice. App code that makes a new identity on the screen
   thread takes it from `crate::hermetic::new_uuid`, which follows that seed.
-- The [kit gallery](#kit-gallery) captures its controls, list and editor, and settings at six sizes
-  (`gallery-*__layout__*`). Its interaction tests also capture
-  `artifacts/screenshots/gpui/gpui-kit__01-gallery__1200x800.png`, `__02-menu` and `__03-dialog`. A test
-  sets `root.gallery = Some(Gallery::default())` to show it in place of the page. A test sets
-  `root.pages.reader.preview = Some(Rc::new(|root, window, cx| element))` to show one part on its own
-  (the Reader's tests show an entry view without its page this way).
+- A test sets `root.gallery = Some(Gallery::default())` to show the [kit gallery](#kit-gallery) in place of
+  the page, and calls `shell.show_preview(..)` to show one part on its own (the Reader's tests show an
+  entry view without its page this way).
 - Under load a GUI test can time out. Run it again alone before you call it a fault.
 - To prove that a cache keeps input-sized work (a parse, a lookup, a read of the whole draft)
-  off unchanged frames, use `CachedWork` in `src/test_support.rs`. Count the work inside the
-  function that does it, then move the work outside its guard once: `steady` must fail.
+  off unchanged frames, count the work inside the function that does it and read the count with
+  `shell.frame_work(frames, count)`. Then move the work outside its guard once: the check must fail.
 
 ### Lints
 
-`src/design/lint.rs` fails on raw colours, text sizes and raw icon text outside `src/design/`, on
-a straight apostrophe in a UI string, on a phrase or fact written outside its owner, and on an
-alias of a `clippy.toml` ban. It reads every Rust file of the app, `src/gui/` included.
-`src/design/tokens.rs` tests WCAG contrast.
+[Design system: Tests](design-system.md#tests) says what the design lint, Clippy and the token tests hold.
 
 ### GPUI notes
 

@@ -1,0 +1,1972 @@
+//! One reader of World notes: the note it shows, its open fields and Log lines, and each act on
+//! the note. The World page, Lookup and a canvas have one each.
+use super::{
+    files::{Target, Watch},
+    *,
+};
+use crate::requests::Ask;
+use crate::{
+    design::Acts, file_act::WriteUndo, lookup::Changed, note_draft::SaveDeadline,
+    roll_table::TableAct,
+};
+use std::{ops::Range, time::Instant};
+
+pub enum Nav {
+    Item(usize),
+    Missing(String),
+    Show(Uuid),
+}
+
+/// A written change of one note, with the notes made for its new links.
+#[derive(Clone)]
+pub struct Change {
+    pub campaign: Uuid,
+    pub path: String,
+    pub undo: WriteUndo,
+    pub word: String,
+    pub label: String,
+    pub created: Vec<MadeNote>,
+}
+
+impl Change {
+    pub fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<(), String> {
+        if campaign.id != self.campaign {
+            return Err("This change belongs to another campaign. Nothing was changed.".into());
+        }
+        if let (Some(id), _) = self.ids().filter(|(left, back)| left != back).unzip() {
+            texts.guard_identity(id)?;
+            crate::canvas::check_retired_id(&campaign.path, id)?;
+        }
+        for made in &self.created {
+            made_unchanged(&campaign.path, made)?;
+        }
+        texts.undo_write(campaign, &self.path, &self.undo)?;
+        for made in &self.created {
+            made.act.undo()?;
+            texts.file_written(&campaign.path.join(&made.relative));
+        }
+        Ok(())
+    }
+
+    /// The note's id as the change left it and as its Undo puts it back.
+    fn ids(&self) -> Option<(Uuid, Uuid)> {
+        let id = |text| texts::file_id(&self.path, text);
+        Some((id(self.undo.written())?, id(self.undo.replaced())?))
+    }
+}
+
+#[derive(Clone, Default)]
+pub enum FieldState {
+    #[default]
+    Idle,
+    Waiting(SaveDeadline<Instant>),
+    Failed(String),
+    /// The file holds another value: its words.
+    Conflict(String),
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct FieldDraft {
+    #[serde(skip)]
+    campaign: Uuid,
+    pub note: Uuid,
+    pub field: InlineField,
+    start: String,
+    pub words: String,
+    name: String,
+    #[serde(skip)]
+    pub state: FieldState,
+}
+
+impl FieldDraft {
+    pub fn dirty(&self) -> bool {
+        self.words.trim() != self.start.trim()
+            && (self.field.value(&self.words)).map_or(true, |value| {
+                self.field.words(Some(&value)).trim() != self.start.trim()
+            })
+    }
+
+    fn follow(&mut self, entry: &Entry) {
+        let start = self.field.read(entry);
+        // The same value keeps the words: the DM can have typed a space so far.
+        if start != self.start {
+            self.words.clone_from(&start);
+            self.start = start;
+            self.state = FieldState::Idle;
+        }
+    }
+}
+
+/// The session and the day of a Log line. Without both, the line has no stamp.
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct LogStamp {
+    session: Option<Uuid>,
+    link: Option<String>,
+    day: Option<u64>,
+}
+
+impl LogStamp {
+    fn words(self) -> Option<String> {
+        match (self.link, self.day) {
+            (Some(link), Some(day)) => Some(format!("{link}, Day {day}")),
+            (Some(link), None) => Some(link),
+            (None, Some(day)) => Some(format!("Day {day}")),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum LogSource {
+    #[default]
+    Manual,
+    Scene(SceneSession),
+    Reminder(stories::Reminder),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SceneSession {
+    pub id: Uuid,
+    pub link: String,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct LogDraft {
+    id: Uuid,
+    #[serde(skip)]
+    campaign: Uuid,
+    note: Uuid,
+    name: String,
+    words: String,
+    #[serde(rename = "scene")]
+    source: LogSource,
+    stamp: Option<LogStamp>,
+    from: Option<Uuid>,
+    #[serde(skip)]
+    select: bool,
+    #[serde(skip)]
+    focus: bool,
+}
+
+impl LogDraft {
+    fn unsaved(&self) -> bool {
+        !self.words.trim().is_empty()
+    }
+
+    fn owner(&self) -> (Uuid, Uuid) {
+        (self.campaign, self.note)
+    }
+
+    fn reminder(&self) -> Option<&stories::Reminder> {
+        match &self.source {
+            LogSource::Reminder(reminder) => Some(reminder),
+            _ => None,
+        }
+    }
+}
+
+/// What the Log line editor shows.
+pub struct LogView {
+    pub more: bool,
+    pub reminder: Option<String>,
+    /// The stamp, and what a press on it does.
+    pub stamp: Option<(String, String)>,
+    pub words: String,
+    pub name: String,
+    pub select: bool,
+    pub focus: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Field(InlineField),
+    Log(Uuid),
+    Text,
+}
+
+impl Part {
+    pub fn key(self) -> String {
+        match self {
+            Self::Field(field) => field.key().to_owned(),
+            Self::Log(id) => format!("log-{id}"),
+            Self::Text => "text".to_owned(),
+        }
+    }
+}
+
+/// Unsaved words whose note is gone.
+pub struct Waiting {
+    pub note: Uuid,
+    pub part: Part,
+    pub message: String,
+    pub words: String,
+}
+
+/// The draft store keeps another form aside, so none may be read in part.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    fields: Vec<FieldDraft>,
+    logs: Vec<LogDraft>,
+}
+
+#[derive(Clone)]
+pub struct Picker {
+    pub key: &'static str,
+    pub focus: bool,
+    pub creation: Option<FieldCreation>,
+}
+
+/// A note to make for a link field, before the DM confirms it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldCreation {
+    pub name: String,
+    pub kind: WorldType,
+    pub place: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PickAct {
+    Match(usize),
+    /// Takes one link out of the list that the DM saw.
+    Remove(usize, Vec<Value>),
+    Clear,
+    Create(FieldCreation),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValueShown {
+    Link(usize, String),
+    PlaceChoices(String),
+    Missing(String),
+    NotSet,
+    NotRead,
+    Words(String),
+    Groups(Vec<(String, Option<usize>)>),
+}
+
+pub struct ValueRow {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub value: ValueShown,
+    pub blocked: Option<String>,
+}
+
+type RunId = (Uuid, Uuid);
+
+/// The form that adds the shown note to a fight.
+#[derive(Clone, Default)]
+pub struct Adding {
+    run: Option<RunId>,
+    entry: Uuid,
+    pub stat_block: Option<Uuid>,
+    pub save: bool,
+    pub side: String,
+    pub initiative: String,
+}
+
+impl Adding {
+    pub fn total(&self) -> Result<Option<i64>, &'static str> {
+        match self.initiative.trim() {
+            "" => Ok(None),
+            text => design::parse_signed(text)
+                .map(Some)
+                .ok_or("Initiative must be a whole number."),
+        }
+    }
+}
+
+pub struct Join {
+    pub run: Option<RunId>,
+    pub group: Arc<RunGroup>,
+    pub total: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AddToFight {
+    pub entry: Uuid,
+    pub stat_block: Uuid,
+    pub npc: bool,
+}
+
+pub struct LinkChoice {
+    pub positions: Vec<usize>,
+    pub words: String,
+    heading: Option<String>,
+}
+
+pub struct TitleFacts {
+    pub title: String,
+    pub kind_line: String,
+    pub add_log: bool,
+    pub fight: Option<StartFight>,
+}
+
+#[derive(Default)]
+pub struct Reader {
+    pub acts: Acts<Reader>,
+    watch: Watch,
+    /// Results that another note shows too: the group of a new member, the source of a reminder.
+    elsewhere: Vec<(String, Uuid)>,
+    pub campaign: Option<Campaign>,
+    pub index: Option<Arc<ContentIndex>>,
+    pub reload: Changed,
+    pub nav: Option<Nav>,
+    texts: texts::Texts,
+    draft_editor: splat_content::recovery::Editor,
+    showing: Option<(Uuid, String)>,
+    fields: Vec<FieldDraft>,
+    pub focus_field: Option<InlineField>,
+    logs: Vec<LogDraft>,
+    links_from: Option<(Uuid, u64)>,
+    pub picker: Option<Picker>,
+    pub adding: Option<Adding>,
+    pub many: Option<LinkChoice>,
+    /// A jump in a note. It can name the note that it is for.
+    pub passage: Option<(Option<Uuid>, Passage)>,
+    pub focus_text: Option<Uuid>,
+    pub form_focused: bool,
+    pub compact: bool,
+    facts: Option<((Uuid, u64), Arc<NoteFacts>)>,
+    pub asks: Vec<Ask>,
+    pub run_owner: Option<RunId>,
+    pub start_blocked: Option<&'static str>,
+    pub beside_editor: bool,
+    pub sides: Option<Vec<String>>,
+    pub in_run: std::collections::BTreeMap<Uuid, (usize, Option<i64>)>,
+    pub played: Option<String>,
+    pub played_id: Option<Uuid>,
+    pub day: Option<u64>,
+}
+
+pub struct NoteFacts {
+    pub warnings: Vec<String>,
+    /// The note without its faults, for the parts that Splat can still read.
+    pub unflagged: Option<Arc<crate::design::memo::Revised<Entry>>>,
+    pub has_prose: bool,
+}
+
+fn object(campaign: Uuid, note: Uuid, part: &str) -> String {
+    format!("{campaign}/{note}/{part}")
+}
+
+const NOT_SHOWN: &str = "The note changed. Choose it again.";
+const TAKEN: &str = "New unsaved words are here now. Save or discard them first.";
+
+impl Reader {
+    pub fn new(texts: texts::Texts) -> Self {
+        Self {
+            texts,
+            ..Default::default()
+        }
+    }
+
+    pub fn texts(&self) -> &texts::Texts {
+        &self.texts
+    }
+
+    /// Takes the campaign and index of this frame. After a change, clean fields take the note's
+    /// new values, and a result ends when its file no longer is as the act left it.
+    pub fn follow_index(
+        &mut self,
+        campaign: Option<&Campaign>,
+        index: Option<&Arc<ContentIndex>>,
+        written: bool,
+    ) {
+        let index = index.filter(|index| index.campaign.as_ref() == campaign);
+        let generation = |index: Option<&Arc<ContentIndex>>| index.map(|index| index.generation());
+        let moved = generation(self.index.as_ref()) != generation(index);
+        if self.campaign.as_ref() != campaign {
+            self.campaign = campaign.cloned();
+            self.acts.campaign(campaign.map(|campaign| campaign.id));
+        }
+        if moved {
+            self.index = index.cloned();
+            self.many = None;
+        }
+        if !moved && !written {
+            return;
+        }
+        if let Some(index) = index {
+            for draft in self.fields.iter_mut().filter(|draft| !draft.dirty()) {
+                // An index from before a write holds the value that the write replaced.
+                if let Some(at) = index.position(draft.note)
+                    && let entry = &index.items[at].entry
+                    && index.is_current(&entry.path)
+                {
+                    draft.follow(entry);
+                }
+            }
+        }
+        for object in self.watch.ended() {
+            self.acts.changed(object);
+        }
+    }
+
+    /// The shown note, as the last frame drew it.
+    fn shown(&self) -> Option<(Campaign, Arc<ContentIndex>, usize)> {
+        let (id, path) = self.showing.as_ref()?;
+        let index = self.index.clone()?;
+        let at = index.at_file(*id, path)?;
+        Some((self.campaign.clone()?, index, at))
+    }
+
+    pub fn showing(&self) -> Option<Uuid> {
+        self.showing.as_ref().map(|(id, _)| *id)
+    }
+
+    pub fn open_item(&mut self, item: &Item) {
+        let id = item.entry.id;
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        self.acts.open(object(campaign.unwrap_or_default(), id, ""));
+        if self.showing() == Some(id) {
+            self.showing = Some((id, item.entry.path.clone()));
+            return;
+        }
+        self.fields.retain(FieldDraft::dirty);
+        self.logs.retain(|log| log.unsaved() || log.note == id);
+        self.showing = Some((id, item.entry.path.clone()));
+        self.focus_field = None;
+        self.many = None;
+        self.picker = None;
+    }
+
+    /// Whether the reader shows the result of `object` beside the note `open`.
+    pub fn shows_act(&self, object: &str, open: Option<Uuid>) -> bool {
+        let (Some((campaign, Some(note), part)), Some(own)) =
+            (files::act_parts(object), &self.campaign)
+        else {
+            return false;
+        };
+        let lost = |index: &Arc<ContentIndex>| index.position(note).is_none();
+        let mut elsewhere = self.elsewhere.iter();
+        own.id == campaign
+            && (open == Some(note)
+                || elsewhere.any(|(other, on)| other == object && open == Some(*on))
+                || (!part.is_empty() && self.index.as_ref().is_some_and(lost)))
+            && (part != "reload" || self.texts.reloaded(campaign, note))
+    }
+
+    pub fn clear(&mut self) {
+        let old = std::mem::replace(self, Self::new(self.texts.clone()));
+        *self = Self {
+            acts: old.acts,
+            watch: old.watch,
+            elsewhere: old.elsewhere,
+            campaign: old.campaign,
+            index: old.index,
+            reload: old.reload,
+            draft_editor: old.draft_editor,
+            fields: old.fields,
+            logs: old.logs,
+            compact: old.compact,
+            ..Self::new(self.texts.clone())
+        };
+        self.fields.retain(FieldDraft::dirty);
+    }
+
+    pub fn recover(
+        &mut self,
+        drafts: &mut splat_content::recovery::Drafts,
+        key: &'static str,
+        campaign: Uuid,
+    ) {
+        let (claim, saved) = drafts.claim::<Saved>(&self.draft_editor, key);
+        let saved = saved.unwrap_or_default();
+        for draft in saved.fields {
+            if self.field_in(campaign, draft.note, draft.field).is_none() {
+                self.fields.push(FieldDraft { campaign, ..draft });
+            }
+        }
+        for log in saved.logs {
+            if !self.logs.iter().any(|held| held.id == log.id) {
+                self.logs.push(LogDraft { campaign, ..log });
+            }
+        }
+        let fields = self.fields.iter();
+        let fields = fields.filter(|draft| draft.campaign == campaign && draft.dirty());
+        let logs = self.logs.iter();
+        let logs = logs.filter(|log| log.campaign == campaign && log.unsaved());
+        let work = Saved {
+            fields: fields.cloned().collect(),
+            logs: logs.cloned().collect(),
+        };
+        let unsaved = !work.fields.is_empty() || !work.logs.is_empty();
+        claim.changes(drafts, unsaved, || work);
+    }
+
+    fn place(&self) -> texts::Place {
+        if self.compact {
+            texts::Place::Lookup
+        } else {
+            texts::Place::World
+        }
+    }
+
+    /// The fields and Log lines of the open campaign that hold unsaved words.
+    fn dirty(
+        &self,
+    ) -> (
+        impl Iterator<Item = &FieldDraft>,
+        impl Iterator<Item = &LogDraft>,
+    ) {
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let here = move |owner| Some(owner) == campaign;
+        let fields = self.fields.iter();
+        let logs = self.logs.iter();
+        (
+            fields.filter(move |draft| here(draft.campaign) && draft.dirty()),
+            logs.filter(move |log| here(log.campaign) && log.unsaved()),
+        )
+    }
+
+    /// Each of them: its note, the note's name and the words.
+    fn unsaved_words(&self) -> impl Iterator<Item = (Uuid, &str, &str)> {
+        let (fields, logs) = self.dirty();
+        fields
+            .map(|draft| (draft.note, draft.name.as_str(), draft.words.as_str()))
+            .chain(logs.map(|log| (log.note, log.name.as_str(), log.words.as_str())))
+    }
+
+    pub fn unsaved(&self, id: Uuid) -> bool {
+        self.unsaved_in(id, self.place())
+    }
+
+    pub fn unsaved_in(&self, id: Uuid, place: texts::Place) -> bool {
+        self.unsaved_words().any(|(note, ..)| note == id) || self.texts.unsaved_at(id, place)
+    }
+
+    pub fn unsaved_edits_in(&self, place: texts::Place) -> Vec<(Uuid, String)> {
+        let own = self
+            .unsaved_words()
+            .map(|(id, name, _)| (id, name.to_owned()));
+        let mut names: Vec<_> = own.collect();
+        if let Some(campaign) = &self.campaign {
+            let texts = self.texts.waiting(campaign.id, place, |_| false);
+            names.extend(texts.into_iter().map(|(id, name, _)| (id, name)));
+        }
+        names.sort_by(|a, b| a.1.cmp(&b.1));
+        names.dedup();
+        names
+    }
+
+    /// The drafts here that may link a note, for a check before that note goes.
+    pub fn draft_uses(&self) -> Vec<texts::DraftUse> {
+        let adding = self.adding.iter().map(|form| (form.entry, "", ""));
+        self.unsaved_words()
+            .chain(adding)
+            .map(|(id, _, words)| texts::DraftUse::of(self.index.as_deref(), Some(id), words))
+            .collect()
+    }
+
+    pub fn takes_escape(&self) -> bool {
+        self.picker.is_some() || self.form_focused
+    }
+
+    /// The unsaved words of notes that are gone, or that cannot be written.
+    pub fn waiting(&self) -> Vec<Waiting> {
+        let (Some(campaign), Some(index)) = (&self.campaign, &self.index) else {
+            return Vec::new();
+        };
+        let gone = |note: &Uuid| index.position(*note).is_none();
+        let lost = |note, part, name: &str, what: String, words: &str| Waiting {
+            note,
+            part,
+            message: format!("“{name}” was deleted. {what}: “{}”", words.trim()),
+            words: words.to_owned(),
+        };
+        let (fields, logs) = self.dirty();
+        let fields = fields.filter(|draft| gone(&draft.note)).map(|draft| {
+            let (field, name) = (draft.field, &draft.name);
+            let what = format!("{} was not saved", field.name());
+            lost(draft.note, Part::Field(field), name, what, &draft.words)
+        });
+        let logs = logs.filter(|log| gone(&log.note)).map(|log| {
+            let what = "The Log line was not added".to_owned();
+            lost(log.note, Part::Log(log.id), &log.name, what, &log.words)
+        });
+        let mut waiting: Vec<_> = fields.chain(logs).collect();
+        let writable = |id: Uuid| {
+            index
+                .position(id)
+                .is_some_and(|at| edit::editable_text(&index.items[at], index))
+        };
+        for (note, name, gone) in self.texts.waiting(campaign.id, self.place(), writable) {
+            waiting.push(Waiting {
+                note,
+                part: Part::Text,
+                message: if gone {
+                    format!("The note for your unsaved text of {name} is gone from its folder. It was deleted or moved out of the campaign.")
+                } else {
+                    format!("Your unsaved text of {name} waits: its note changed on disk and cannot be written now. Copy the text, or repair the note.")
+                },
+                words: self.texts.words(campaign.id, note).unwrap_or_default(),
+            });
+        }
+        waiting
+    }
+
+    pub fn discard_waiting(&mut self, note: Uuid, part: Part) {
+        let Some(campaign) = self.campaign.as_ref().map(|campaign| campaign.id) else {
+            return;
+        };
+        match part {
+            Part::Field(field) => {
+                if let Some(at) = self.field_at(note, field) {
+                    self.discard_draft(at);
+                }
+            }
+            Part::Log(id) => {
+                if let Some(at) = self.logs.iter().position(|log| log.id == id) {
+                    self.discard_log_at(at);
+                }
+            }
+            Part::Text => {
+                let Some(discarded) = self.texts.discard(campaign, note) else {
+                    return;
+                };
+                let name = discarded.name().to_owned();
+                let held = RefCell::new(Some(discarded));
+                self.discarded(object(campaign, note, "text"), &name, move |reader| {
+                    let Some(discarded) = held.borrow_mut().take() else {
+                        return Ok(());
+                    };
+                    reader.texts.restore(discarded).map_err(|(back, why)| {
+                        *held.borrow_mut() = Some(back);
+                        why
+                    })
+                });
+            }
+        }
+    }
+
+    fn discarded(
+        &mut self,
+        object: String,
+        name: &str,
+        undo: impl Fn(&mut Self) -> Result<(), String> + 'static,
+    ) {
+        self.acts.done(
+            object,
+            format!("Discarded the draft of “{name}”."),
+            format!("Undo discard of {name}"),
+            undo,
+        );
+    }
+}
+
+/// Writes and their results.
+impl Reader {
+    fn record(&mut self, campaign: &Campaign, note: Uuid, change: Change) -> String {
+        let object = object(campaign.id, note, "");
+        let path = |relative: &str| campaign.path.join(relative);
+        let made = change
+            .created
+            .iter()
+            .map(|made| (path(&made.relative), made.text()));
+        let files = std::iter::once((path(&change.path), change.undo.written())).chain(made);
+        self.watch.keep(
+            &object,
+            files.map(|(path, text)| (path, Some(text.to_owned()))),
+        );
+        self.changed_files(&change);
+        self.elsewhere.retain(|(other, _)| *other != object);
+        self.acts.done(
+            &object,
+            change.word.clone(),
+            change.label.clone(),
+            move |reader| {
+                let campaign = reader.campaign.clone().ok_or(NOT_SHOWN)?;
+                if !change.created.is_empty() {
+                    let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
+                    let fresh = files::fresh(&reader.texts, index)?;
+                    for made in &change.created {
+                        let host = (change.path.as_str(), change.undo.replaced());
+                        Target::made(made, &fresh)?.unused(
+                            &campaign,
+                            &fresh,
+                            &reader.texts,
+                            Some(host),
+                            None,
+                        )?;
+                    }
+                }
+                change.undo(&reader.texts, &campaign)?;
+                reader.changed_files(&change);
+                if let Some((left, back)) = change.ids()
+                    && left != back
+                {
+                    reader.nav = Some(Nav::Show(back));
+                }
+                Ok(())
+            },
+        );
+        object
+    }
+
+    fn changed_files(&mut self, change: &Change) {
+        self.reload
+            .add(Changed::note(change.campaign, &change.path));
+        for made in &change.created {
+            self.reload
+                .add(Changed::note(change.campaign, &made.relative));
+        }
+    }
+
+    /// Writes one file and keeps its result, or says why nothing was written.
+    fn write(
+        &mut self,
+        (campaign, item): (&Campaign, &Item),
+        (word, label): (String, String),
+        patch: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Option<String> {
+        let entry = &item.entry;
+        let written = self
+            .texts
+            .write(campaign, &entry.path, entry.id, patch)
+            .and_then(|written| written.change(campaign.id, &entry.path, word, label));
+        match written {
+            Ok(change) => Some(self.record(campaign, entry.id, change)),
+            Err(why) => {
+                self.acts.refuse(why);
+                None
+            }
+        }
+    }
+
+    pub fn overwrite_text(&mut self, id: Uuid) {
+        let Some(campaign) = self.campaign.clone() else {
+            return;
+        };
+        match self.texts.overwrite(&campaign, id) {
+            Ok(change) => drop(self.record(&campaign, id, change)),
+            Err(why) => self.acts.refuse(why),
+        }
+    }
+
+    pub fn reload_text(&mut self, id: Uuid, name: &str) {
+        let Some(campaign) = self.campaign.as_ref().map(|campaign| campaign.id) else {
+            return;
+        };
+        match self.texts.reload(campaign, id) {
+            Ok(()) => self.acts.done(
+                object(campaign, id, "reload"),
+                "Reloaded from disk. Your previous text is kept until you type in it again.",
+                format!("Undo reload {name}"),
+                move |reader| {
+                    reader.texts.undo_reload(campaign, id);
+                    Ok(())
+                },
+            ),
+            Err(why) => self.acts.refuse(why),
+        }
+    }
+
+    /// Gives the note the name of its file.
+    pub fn rename_note(&mut self, stem: &str) {
+        let Some((campaign, index, at)) = self.shown() else {
+            return;
+        };
+        let item = &index.items[at];
+        let links = if index.mentions_of(item.entry.id).is_empty() {
+            ""
+        } else {
+            " Links that use the old name were not changed."
+        };
+        let word = format!("Name changed to {stem}.{links}");
+        let labels = (word, "Undo change to Name".to_owned());
+        self.write((&campaign, item), labels, |before| {
+            let name = [("splat_name", Some(stem.to_owned().into()))];
+            let after = crate::content_workspace::patch_fields(before, &name)?;
+            Ok(crate::content_workspace::rename_first_heading(
+                after,
+                &item.entry.name,
+                stem,
+            ))
+        });
+    }
+
+    /// Gives one of two files with one id its own id.
+    pub fn separate(&mut self, copy: &DuplicateCopy) {
+        let Some(campaign) = self.campaign.clone() else {
+            return;
+        };
+        match new_identity(&self.texts, &campaign, copy) {
+            Ok((change, id)) => {
+                self.record(&campaign, id, change);
+                self.nav = Some(Nav::Show(id));
+            }
+            Err(why) => self.acts.refuse(why),
+        }
+    }
+
+    pub fn make_type(&mut self, kind: &WorldType) {
+        let Some((campaign, index, at)) = self.shown() else {
+            return;
+        };
+        match make_entry(&self.texts, &campaign, &index.items[at], kind) {
+            Ok((id, change)) => {
+                self.record(&campaign, id, change);
+                self.nav = Some(Nav::Show(id));
+            }
+            Err(why) => self.acts.refuse(why),
+        }
+    }
+
+    pub fn link_mention(
+        &mut self,
+        source: &Item,
+        target: &str,
+        patch: impl FnOnce(&str) -> Result<String, String>,
+    ) -> bool {
+        let Some(campaign) = self.campaign.clone() else {
+            return false;
+        };
+        let name = &source.entry.name;
+        let labels = (
+            format!("Linked to {target}."),
+            format!("Undo change to {name}"),
+        );
+        let object = self.write((&campaign, source), labels, |file| {
+            let file = splat_content::normalise_line_endings(file);
+            let (head, body) = edit::split_text(&file, name).ok_or("The note changed.")?;
+            Ok(format!("{head}{}", patch(body)?))
+        });
+        self.elsewhere.extend(object.clone().zip(self.showing()));
+        object.is_some()
+    }
+
+    /// Adds a person to the shown group, in the person's note.
+    pub fn add_member(&mut self, person: Uuid) -> Result<(), String> {
+        let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
+        let member = &index.items[index.position(person).ok_or(NOT_SHOWN)?];
+        if !accepts_members(&index.items[at], &index)
+            || !edit::editable(member, &index)
+            || world_type(&member.entry) != WorldType::NPC
+        {
+            return Err(NOT_SHOWN.into());
+        }
+        let group = Some(picked_link(&index, at, true));
+        let object = self.link(member, "part_of", group, None, None)?;
+        self.elsewhere.extend(object.zip(self.showing()));
+        Ok(())
+    }
+
+    pub fn press_table(&mut self, act: TableAct) {
+        let Some((campaign, index, at)) = self.shown() else {
+            return;
+        };
+        let item = &index.items[at];
+        if !edit::editable(item, &index) {
+            return;
+        }
+        let mut table = match act {
+            TableAct::Log(roll) => {
+                let owner = (campaign.id, item.entry.id);
+                return self.open_log(owner, &item.entry.name, &roll, None);
+            }
+            TableAct::Mark(table) => table,
+        };
+        let taken = |key: &str| {
+            let tables = &index.loot_sources().tables;
+            tables.iter().any(|table| table.key == key)
+        };
+        let stem = table.marker.key.clone();
+        for n in 2.. {
+            if !taken(&table.marker.key) {
+                break;
+            }
+            table.marker.key = format!("{stem}_{n}");
+        }
+        let word = format!(
+            "Added the {} table from “{}” to the roll tables. File {}.",
+            design::reader::human_label(&table.marker.key),
+            item.entry.name,
+            item.entry.path
+        );
+        let labels = (word, "Undo add roll table".to_owned());
+        self.write((&campaign, item), labels, |before| {
+            let before = splat_content::normalise_line_endings(before);
+            let (head, words) =
+                edit::split_text(&before, &item.entry.name).ok_or(crate::roll_table::MARK_STALE)?;
+            let marked = crate::roll_table::mark_table(words, &table)?;
+            Ok(format!("{head}{marked}"))
+        });
+    }
+
+    /// Writes a link of a note on the values that its file holds now: `out` goes, by its places
+    /// in the list that the DM saw, and `to` comes, with the new note that `to` names. Gives the
+    /// object of the result.
+    fn link(
+        &mut self,
+        item: &Item,
+        key: &str,
+        to: Option<Value>,
+        out: Option<(&[Value], Range<usize>)>,
+        plan: Option<PlannedNote>,
+    ) -> Result<Option<String>, String> {
+        let campaign = self.campaign.clone().ok_or(NOT_SHOWN)?;
+        let index = self.index.clone().ok_or(NOT_SHOWN)?;
+        let (entry, list) = (&item.entry, is_link_list(key));
+        let label = field_label(key, item);
+        let name = |value: &Value| {
+            let values = value
+                .as_sequence()
+                .map_or(std::slice::from_ref(value), Vec::as_slice);
+            let values = values.iter().filter(|value| !empty_optional(value));
+            let names = values.map(|value| match edit::value_target(&index, value) {
+                Some(at) => index.shown_name(at),
+                None => link_name(value, label),
+            });
+            names.collect::<Vec<_>>().join(", ")
+        };
+        let stamp = self.log_as();
+        let texts = self.texts.clone();
+        let (mut word, mut made) = (String::new(), None);
+        let written = texts.write(&campaign, &entry.path, entry.id, |now| {
+            let value = if list {
+                let target = |value: &Value| index.world_value_target(value);
+                let same = |a: &Value, b: &Value| {
+                    a == b || target(a).is_some_and(|at| target(b) == Some(at))
+                };
+                let mut links = link_values(&Entry::parse(&entry.path, now)?, key).to_vec();
+                if let Some((seen, gone)) = out {
+                    if links != seen {
+                        return Err(NOT_SHOWN.into());
+                    }
+                    links.drain(gone);
+                }
+                links.extend(to.filter(|to| !links.iter().any(|link| same(link, to))));
+                Value::Sequence(links)
+            } else {
+                to.unwrap_or_default()
+            };
+            let stored = edit::stored_value(&index, value.clone());
+            let (before, after) = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
+            if let Some(plan) = plan {
+                if !list && before.as_ref() != reader_field(entry, key) {
+                    return Err(crate::library::NOTE_CHANGED.into());
+                }
+                if after.is_none() {
+                    let path = &entry.path;
+                    return Err(format!(
+                        "{path} already holds that value. Nothing was made."
+                    ));
+                }
+                made = Some(plan.make(&texts, &campaign)?);
+            }
+            word = change_words(
+                label,
+                &before.as_ref().map(name).unwrap_or_default(),
+                &name(&value),
+            );
+            if self.showing() != Some(entry.id) {
+                word = format!("{}: {word}", entry.name);
+            }
+            Ok(after.unwrap_or_else(|| now.to_owned()))
+        });
+        let change = written.and_then(|written| {
+            let undo = format!("Undo change to {label}");
+            let change = written.changed();
+            change
+                .then(|| written.change(campaign.id, &entry.path, word, undo))
+                .transpose()
+        });
+        match change {
+            Ok(Some(mut change)) => {
+                change.created.extend(made);
+                Ok(Some(self.record(&campaign, entry.id, change)))
+            }
+            Ok(None) => Ok(None),
+            Err(why) => Err(
+                match made.map(|made| (unmake(&campaign, &made, &texts), made)) {
+                    Some((Err(stays), made)) => {
+                        format!(
+                            "{why} {} was made and stays. {}",
+                            made.relative,
+                            stays.reason()
+                        )
+                    }
+                    _ => why,
+                },
+            ),
+        }
+    }
+
+    /// Changes a link of the shown note.
+    fn change(
+        &mut self,
+        key: &str,
+        to: Option<Value>,
+        out: Option<(&[Value], Range<usize>)>,
+        plan: Option<PlannedNote>,
+    ) -> Result<(), String> {
+        let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
+        self.link(&index.items[at], key, to, out, plan)?;
+        self.picker = None;
+        Ok(())
+    }
+}
+
+/// The link fields: the value picker and a note made for a link.
+impl Reader {
+    pub fn press_change(&mut self, key: &'static str) {
+        let Some((campaign, index, at)) = self.shown() else {
+            return;
+        };
+        let entry = &index.items[at].entry;
+        if details::unread(entry, key).is_some() {
+            return;
+        }
+        let Some(field) = InlineField::of_key(key) else {
+            self.picker = Some(Picker {
+                key,
+                focus: true,
+                creation: None,
+            });
+            return;
+        };
+        self.picker = None;
+        self.focus_field = Some(field);
+        if self.field_at(entry.id, field).is_none() {
+            let words = field.read(entry);
+            self.fields.push(FieldDraft {
+                campaign: campaign.id,
+                note: entry.id,
+                field,
+                start: words.clone(),
+                words,
+                name: entry.name.clone(),
+                state: FieldState::Idle,
+            });
+        }
+    }
+
+    pub fn escape(&mut self) -> bool {
+        self.picker.take().is_some()
+    }
+
+    pub fn choose_place(&mut self, at: usize) {
+        if let Some((_, index, _)) = self.shown() {
+            let path = index.items[at].entry.path.trim_end_matches(".md");
+            let link = Some(format!("[[{path}]]").into());
+            if let Err(why) = self.change("in", link, None, None) {
+                self.acts.refuse(why);
+            }
+        }
+    }
+
+    pub fn pick(&mut self, act: PickAct) {
+        let (Some((_, index, at)), Some(picker)) = (self.shown(), &self.picker) else {
+            return;
+        };
+        let key = picker.key;
+        let done = match act {
+            PickAct::Match(to) => {
+                let link = picked_link(&index, to, is_link_list(key));
+                self.change(key, Some(link), None, None)
+            }
+            PickAct::Remove(at, seen) => self.change(key, None, Some((&seen, at..at + 1)), None),
+            PickAct::Clear => {
+                let seen = link_values(&index.items[at].entry, key);
+                self.change(key, None, Some((seen, 0..seen.len())), None)
+            }
+            PickAct::Create(new) => self
+                .plan_creation(key, &new)
+                .and_then(|(link, plan)| self.change(key, Some(link), None, Some(plan))),
+        };
+        if let Err(why) = done {
+            self.acts.refuse(why);
+        }
+    }
+
+    fn plan_creation(
+        &self,
+        key: &str,
+        creation: &FieldCreation,
+    ) -> Result<(Value, PlannedNote), String> {
+        let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
+        let mut above = creation.place.filter(|_| key == "in");
+        while let Some(id) = above {
+            if id == index.items[at].entry.id || index.in_place_loop(id) {
+                return Err("This would create a place loop. Choose another place.".into());
+            }
+            above = index.place_of(id).map(|at| index.items[at].entry.id);
+        }
+        let place = creation
+            .place
+            .map(|parent| {
+                SuggestedPlace::picked(&index, parent)
+                    .and_then(|place| place.checked_link(&campaign, &index))
+                    .ok_or("The place changed. Choose a place again.")
+            })
+            .transpose()?;
+        PlannedNote::of(&campaign, &index, &creation.name, &creation.kind, place)
+    }
+}
+
+impl FieldCreation {
+    pub fn of(key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
+        let kind = field_creation(key)?.kind();
+        let name = name.trim().to_owned();
+        (!name.is_empty()).then_some(Self { name, kind, place })
+    }
+}
+
+/// The text fields.
+impl Reader {
+    /// The place of a draft. A copy of a campaign has the same note ids and other drafts.
+    fn field_in(&self, campaign: Uuid, note: Uuid, field: InlineField) -> Option<usize> {
+        self.fields
+            .iter()
+            .position(|draft| (draft.campaign, draft.note, draft.field) == (campaign, note, field))
+    }
+
+    fn field_at(&self, note: Uuid, field: InlineField) -> Option<usize> {
+        self.field_in(self.campaign.as_ref()?.id, note, field)
+    }
+
+    /// The place of a draft of the shown note.
+    fn open_at(&self, field: InlineField) -> Option<usize> {
+        self.field_at(self.showing()?, field)
+    }
+
+    pub fn field(&self, field: InlineField) -> Option<&FieldDraft> {
+        Some(&self.fields[self.open_at(field)?])
+    }
+
+    pub fn open_fields(&self) -> impl Iterator<Item = InlineField> + '_ {
+        let open = |field: &InlineField| self.field(*field).is_some();
+        InlineField::ALL.iter().copied().filter(open)
+    }
+
+    pub fn field_words(&self, field: InlineField) -> Option<&str> {
+        Some(&self.field(field)?.words)
+    }
+
+    pub fn field_unsaved(&self, field: InlineField) -> bool {
+        self.field(field).is_some_and(FieldDraft::dirty)
+    }
+
+    /// Opens every text field of the note for writing.
+    pub fn edit_text_fields(&mut self) {
+        let Some((_, index, at)) = self.shown() else {
+            return;
+        };
+        let item = &index.items[at];
+        if !edit::editable(item, &index) {
+            return;
+        }
+        let mut first = None;
+        for row in self.value_rows(item, &index) {
+            if let Some(field) = InlineField::of_key(row.key)
+                && field.autosaves()
+                && row.blocked.is_none()
+            {
+                first.get_or_insert(field);
+                self.press_change(row.key);
+            }
+        }
+        self.focus_field = first;
+    }
+
+    pub fn set_field_text(&mut self, field: InlineField, words: &str) {
+        let Some(at) = self.open_at(field) else {
+            return;
+        };
+        let draft = &mut self.fields[at];
+        if draft.words == words {
+            return;
+        }
+        words.clone_into(&mut draft.words);
+        let previous = match &draft.state {
+            FieldState::Conflict(_) => return,
+            FieldState::Waiting(deadline) => Some(*deadline),
+            _ => None,
+        };
+        draft.state = if draft.dirty() && field.autosaves() {
+            FieldState::Waiting(SaveDeadline::edited(previous, Instant::now()))
+        } else {
+            FieldState::Idle
+        };
+    }
+
+    fn focus_next(&mut self, after: InlineField) {
+        self.focus_field = self
+            .open_fields()
+            .min_by_key(|&field| (field <= after, field));
+    }
+
+    /// Escape and Discard: a clean field closes, a changed one leaves an Undo.
+    pub fn close_field(&mut self, field: InlineField) {
+        if let Some(at) = self.open_at(field) {
+            if self.fields[at].dirty() {
+                self.discard_draft(at);
+            } else {
+                self.fields.remove(at);
+            }
+            self.focus_next(field);
+        }
+    }
+
+    fn discard_draft(&mut self, at: usize) {
+        let mut draft = self.fields.remove(at);
+        // Undo saves nothing by itself: the words wait for the next key or Save.
+        if let FieldState::Waiting(_) = draft.state {
+            draft.state = FieldState::Idle;
+        }
+        let name = draft.field.name();
+        self.discarded(draft.object(), name, move |reader| reader.put_back(&draft));
+    }
+
+    fn put_back(&mut self, draft: &FieldDraft) -> Result<(), String> {
+        if let Some(at) = self.field_in(draft.campaign, draft.note, draft.field) {
+            if self.fields[at].dirty() {
+                return Err(TAKEN.into());
+            }
+            self.fields.remove(at);
+        }
+        self.focus_field = Some(draft.field);
+        self.fields.push(draft.clone());
+        Ok(())
+    }
+
+    /// Saves over the value that the file holds now, after the DM saw it.
+    pub fn overwrite_field(&mut self, field: InlineField) {
+        let Some(at) = self.open_at(field) else {
+            return;
+        };
+        let draft = &mut self.fields[at];
+        if let FieldState::Conflict(theirs) = std::mem::take(&mut draft.state) {
+            draft.start = theirs;
+            self.save_field(field);
+        }
+    }
+
+    /// Enter and Save. They wait while the file holds another value.
+    pub fn save_field(&mut self, field: InlineField) {
+        let Some(at) = self.open_at(field) else {
+            return;
+        };
+        if !self.fields[at].dirty() {
+            self.close_field(field);
+        } else if self.commit_field(at, false) {
+            self.focus_next(field);
+        }
+    }
+
+    pub fn next_field_save(&self) -> Option<Instant> {
+        self.fields
+            .iter()
+            .filter_map(|draft| match draft.state {
+                FieldState::Waiting(deadline) => Some(deadline.due),
+                _ => None,
+            })
+            .min()
+    }
+
+    pub fn save_fields_due(&mut self, now: Instant) {
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let mut due = Vec::new();
+        for draft in &mut self.fields {
+            if Some(draft.campaign) == campaign
+                && matches!(draft.state, FieldState::Waiting(deadline) if deadline.due <= now)
+            {
+                draft.state = FieldState::Idle;
+                if self.played.is_none() || !logged_in_play(draft.field.key()) {
+                    due.push((draft.note, draft.field));
+                }
+            }
+        }
+        for (note, field) in due {
+            if let Some(at) = self.field_at(note, field) {
+                self.commit_field(at, true);
+            }
+        }
+    }
+
+    fn commit_field(&mut self, at: usize, timer: bool) -> bool {
+        let (Some(campaign), Some(index)) = (self.campaign.clone(), self.index.clone()) else {
+            return false;
+        };
+        let draft = self.fields[at].clone();
+        let (field, key) = (draft.field, draft.field.key());
+        let Some(item) = index.position(draft.note).map(|at| &index.items[at]) else {
+            return false;
+        };
+        let Ok(value) = field.value(&draft.words) else {
+            return false;
+        };
+        if !edit::editable(item, &index) || matches!(draft.state, FieldState::Conflict(_)) {
+            return false;
+        }
+        let entry = &item.entry;
+        let saved = field.words(Some(&value));
+        let label = field_label(key, item);
+        let stamp = self.log_as();
+        let (mut word, mut conflict) = (String::new(), None);
+        let written = self.texts.write(&campaign, &entry.path, entry.id, |now| {
+            let (before, after) =
+                set_value(&index, now, key, &value, value.clone(), stamp.as_deref())?;
+            let theirs = field.words(before.as_ref());
+            word = change_words(label, &theirs, &saved);
+            if after.is_some() && theirs.trim() != draft.start.trim() {
+                conflict = Some(theirs);
+                return Err(String::new());
+            }
+            Ok(after.unwrap_or_else(|| now.to_owned()))
+        });
+        match written {
+            Err(why) => {
+                self.fields[at].state =
+                    conflict.map_or(FieldState::Failed(why), FieldState::Conflict);
+                return false;
+            }
+            Ok(written) if written.changed() => {
+                let label = format!("Undo change to {label}");
+                let change = written.change(campaign.id, &entry.path, word, label);
+                if let Ok(change) = change {
+                    self.record(&campaign, entry.id, change);
+                }
+            }
+            Ok(_) => {}
+        }
+        self.acts.changed(draft.object());
+        if timer && self.showing() == Some(draft.note) {
+            self.fields[at] = FieldDraft {
+                start: saved,
+                state: FieldState::Idle,
+                ..draft
+            };
+        } else {
+            self.fields.remove(at);
+        }
+        true
+    }
+}
+
+impl FieldDraft {
+    fn object(&self) -> String {
+        object(self.campaign, self.note, self.field.key())
+    }
+}
+
+/// The Log lines.
+impl Reader {
+    fn log_at(&self) -> Option<usize> {
+        let owner = (self.campaign.as_ref()?.id, self.showing()?);
+        self.logs.iter().position(|log| log.owner() == owner)
+    }
+
+    fn log(&mut self) -> Option<&mut LogDraft> {
+        self.log_at().map(|at| &mut self.logs[at])
+    }
+
+    pub fn can_log(&self, item: &Item, index: &ContentIndex) -> bool {
+        self.campaign.is_some() && edit::editable(item, index)
+    }
+
+    pub fn add_to_log(&mut self) {
+        let Some((campaign, index, at)) = self.shown() else {
+            return;
+        };
+        let entry = &index.items[at].entry;
+        if let Some(open) = self.log() {
+            open.focus = true;
+        } else if edit::editable(&index.items[at], &index) {
+            self.open_log((campaign.id, entry.id), &entry.name, "", None);
+        }
+    }
+
+    pub fn open_log(
+        &mut self,
+        (campaign, note): (Uuid, Uuid),
+        name: &str,
+        words: &str,
+        session: Option<SceneSession>,
+    ) {
+        self.start_log(LogDraft {
+            campaign,
+            note,
+            name: name.to_owned(),
+            words: words.to_owned(),
+            source: session.map_or(LogSource::Manual, LogSource::Scene),
+            ..Default::default()
+        });
+    }
+
+    pub fn open_reminder(&mut self, item: &Item, reminder: stories::Reminder, from: Option<Uuid>) {
+        self.open_item(item);
+        let Some(campaign) = self.campaign.as_ref().map(|campaign| campaign.id) else {
+            return;
+        };
+        self.start_log(LogDraft {
+            campaign,
+            note: item.entry.id,
+            name: item.entry.name.clone(),
+            source: LogSource::Reminder(reminder),
+            from: from.filter(|origin| *origin != item.entry.id),
+            ..Default::default()
+        });
+    }
+
+    /// Opens a line in front of the note's other lines. The same reminder opens once.
+    fn start_log(&mut self, mut next: LogDraft) {
+        self.links_from = None;
+        let same = |log: &LogDraft| {
+            let both = log.reminder().zip(next.reminder());
+            log.owner() == next.owner() && both.is_some_and(|(a, b)| a.same_prompt(b))
+        };
+        if let Some(at) = self.logs.iter().position(same) {
+            next = self.logs.remove(at);
+        } else {
+            next.id = Uuid::new_v4();
+            if !next.words.is_empty() {
+                next.stamp = Some(self.first_stamp(&next.source));
+                next.select = true;
+            }
+        }
+        next.focus = true;
+        self.put_log(next);
+    }
+
+    fn put_log(&mut self, log: LogDraft) {
+        self.logs
+            .retain(|other| other.owner() != log.owner() || other.unsaved());
+        self.logs.insert(0, log);
+    }
+
+    pub fn next_log(&mut self) {
+        if let Some(at) = self.log_at() {
+            let log = self.logs.remove(at);
+            self.logs.push(log);
+            if let Some(next) = self.log() {
+                next.focus = true;
+            }
+        }
+    }
+
+    fn log_as(&self) -> Option<String> {
+        self.played.as_ref()?;
+        self.current_stamp().words()
+    }
+
+    fn current_stamp(&self) -> LogStamp {
+        LogStamp {
+            session: self.played_id,
+            link: self.played.clone(),
+            day: self.day,
+        }
+    }
+
+    fn first_stamp(&self, source: &LogSource) -> LogStamp {
+        match source {
+            LogSource::Scene(scene) => LogStamp {
+                session: Some(scene.id),
+                link: Some(scene.link.clone()),
+                day: self
+                    .day
+                    .filter(|_| self.played.as_ref() == Some(&scene.link)),
+            },
+            _ => self.current_stamp(),
+        }
+    }
+
+    fn stamp_of(&self, log: &LogDraft) -> LogStamp {
+        let stamp = log.stamp.clone();
+        stamp.unwrap_or_else(|| self.first_stamp(&log.source))
+    }
+
+    /// The stamp after a press on it: the session and day of now, and then none.
+    fn next_stamp(&self, shown: &LogStamp) -> LogStamp {
+        let now = self.current_stamp();
+        if *shown == now {
+            LogStamp::default()
+        } else {
+            now
+        }
+    }
+
+    pub fn press_stamp(&mut self) {
+        if let Some(at) = self.log_at() {
+            let next = self.next_stamp(&self.stamp_of(&self.logs[at]));
+            self.logs[at].stamp = Some(next);
+        }
+    }
+
+    pub fn relink_log_sessions(
+        &mut self,
+        campaign: Uuid,
+        listing: u64,
+        mut link: impl FnMut(Uuid) -> Option<String>,
+    ) {
+        if self.links_from == Some((campaign, listing)) {
+            return;
+        }
+        self.links_from = Some((campaign, listing));
+        for log in self.logs.iter_mut().filter(|log| log.campaign == campaign) {
+            if let LogSource::Scene(scene) = &mut log.source
+                && let Some(now) = link(scene.id)
+            {
+                scene.link = now;
+            }
+            if let Some(stamp) = &mut log.stamp
+                && let Some(now) = stamp.session.and_then(&mut link)
+            {
+                stamp.link = Some(now);
+            }
+        }
+    }
+
+    pub fn log_view(&self, item: &Item, index: &ContentIndex) -> Option<LogView> {
+        if !edit::editable(item, index) {
+            return None;
+        }
+        let owner = (self.campaign.as_ref()?.id, item.entry.id);
+        let mut lines = self.logs.iter().filter(|log| log.owner() == owner);
+        let open = lines.next()?;
+        let named = |stamp: LogStamp| {
+            let words = stamp.words()?;
+            Some(plain_named_links(&words, &index.session_names))
+        };
+        let shown = self.stamp_of(open);
+        let next = self.next_stamp(&shown);
+        let stamp = (shown != next).then(|| {
+            let next = named(next).map(|next| format!("Use {next}"));
+            (
+                named(shown).map_or("No session".to_owned(), |words| format!("{words}:")),
+                next.unwrap_or_else(|| "Remove the session and day".to_owned()),
+            )
+        });
+        Some(LogView {
+            more: lines.next().is_some(),
+            reminder: open.reminder().map(stories::Reminder::describe),
+            stamp,
+            words: open.words.clone(),
+            name: format!("Log line for {}", item.entry.name),
+            select: open.select,
+            focus: open.focus,
+        })
+    }
+
+    pub fn log_selected(&mut self) {
+        if let Some(open) = self.log() {
+            (open.select, open.focus) = (false, false);
+        }
+    }
+
+    pub fn set_log_words(&mut self, words: &str) {
+        let Some(at) = self.log_at() else {
+            return;
+        };
+        let stamp = self.stamp_of(&self.logs[at]);
+        let open = &mut self.logs[at];
+        open.stamp = (!words.is_empty()).then_some(stamp);
+        words.clone_into(&mut open.words);
+    }
+
+    pub fn save_log(&mut self) {
+        let (Some((campaign, index, at)), Some(open)) = (self.shown(), self.log()) else {
+            return;
+        };
+        let item = &index.items[at];
+        if !open.unsaved() {
+            open.focus = true;
+            return;
+        }
+        let open = open.clone();
+        let words = open.words.trim();
+        let line = match self.stamp_of(&open).words() {
+            Some(stamp) => format!("{stamp}: {words}"),
+            None => words.to_owned(),
+        };
+        let reminder = open.reminder();
+        let labels = match reminder {
+            Some(_) => (
+                "Logged the outcome and cleared the reminder.".to_owned(),
+                "Undo log and clear".to_owned(),
+            ),
+            None => (
+                format!("Added to the Log for “{}”.", item.entry.name),
+                "Undo add Log line".to_owned(),
+            ),
+        };
+        let object = self.write((&campaign, item), labels, |before| match reminder {
+            Some(reminder) => reminder.record(before, &line),
+            None => lines::add_log(before, &line),
+        });
+        let Some(object) = object else {
+            return;
+        };
+        self.logs.retain(|log| log.id != open.id);
+        if let Some(from) = open.from {
+            self.elsewhere.push((object, from));
+            self.nav = Some(Nav::Show(from));
+        }
+    }
+
+    pub fn discard_log(&mut self) {
+        if let Some(at) = self.log_at() {
+            self.discard_log_at(at);
+        }
+    }
+
+    fn discard_log_at(&mut self, at: usize) {
+        let mut log = self.logs.remove(at);
+        if log.unsaved() {
+            log.focus = true;
+            let part = Part::Log(log.id).key();
+            let object = object(log.campaign, log.note, &part);
+            self.discarded(object, "Log line", move |reader| {
+                reader.put_log(log.clone());
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Links, headings and passages.
+impl Reader {
+    pub fn follow(
+        &mut self,
+        index: &ContentIndex,
+        to: &crate::lookup::card::Destination,
+    ) -> Option<Nav> {
+        use crate::lookup::card::Destination;
+        match to {
+            Destination::Pending(link) => self.follow(index, &link.resolve(index)),
+            Destination::Object { id, path, heading } => {
+                self.go(index.at_file(*id, path)?, heading.clone())
+            }
+            Destination::Several {
+                files,
+                words,
+                heading,
+            } => {
+                self.choose_link(index, files, words, heading.clone());
+                None
+            }
+            Destination::Nothing { words } => {
+                let name = words.split(['|', '#']).next().unwrap_or(words);
+                Some(Nav::Missing(name.trim().to_owned()))
+            }
+            Destination::Timeline(id) => {
+                self.asks.push(Ask::Event(id.clone()));
+                None
+            }
+        }
+    }
+
+    pub fn go(&mut self, at: usize, heading: Option<String>) -> Option<Nav> {
+        self.many = None;
+        self.show_passage(None, heading.map(Passage::Heading));
+        Some(Nav::Item(at))
+    }
+
+    pub fn choose_link(
+        &mut self,
+        index: &ContentIndex,
+        files: &[crate::lookup::NoteFile],
+        words: &str,
+        heading: Option<String>,
+    ) {
+        let found = |file: &crate::lookup::NoteFile| index.at_file(file.id(), file.path());
+        let positions: Vec<_> = files.iter().filter_map(found).collect();
+        self.many = (!positions.is_empty()).then(|| LinkChoice {
+            positions,
+            words: words.to_owned(),
+            heading,
+        });
+    }
+
+    pub fn link_choices(&self) -> &[usize] {
+        self.many.as_ref().map_or(&[], |choice| &choice.positions)
+    }
+
+    pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
+        let choice = self
+            .many
+            .take_if(|choice| choice.positions.contains(&position))?;
+        let target = choice.heading.map(Passage::Heading);
+        self.show_passage(Some(index.items[position].entry.id), target);
+        Some(Nav::Item(position))
+    }
+
+    pub fn show_passage(&mut self, document: Option<Uuid>, target: Option<Passage>) {
+        self.passage = target.map(|target| (document, target));
+    }
+}
+
+/// The run: a fight to start, and the form that adds the note to one.
+impl Reader {
+    pub fn title_facts(&self, item: &Item, index: &ContentIndex) -> TitleFacts {
+        let (id, own) = (item.entry.id, self.campaign.is_some());
+        let duplicate = index.duplicate_world.contains_key(&item.entry.path);
+        let kind = if own && has_status_row(item, index) {
+            type_label(&world_type(&item.entry))
+        } else if duplicate {
+            crate::library::presentation::subtitle(&item.entry)
+        } else {
+            item.subtitle.clone()
+        };
+        let path = (self.compact && own && duplicate).then(|| format!(" · {}", item.entry.path));
+        let here = self.in_run.contains_key(&id) || self.join_form(id).is_some();
+        let offers = self.sides.is_some() || !self.beside_editor;
+        let fight = offers.then(|| start_fight(item, index)).flatten();
+        TitleFacts {
+            title: item.reading().map_or_else(
+                || index.name_of(item).to_owned(),
+                |reading| reading.title.clone(),
+            ),
+            kind_line: format!("{kind} · {}{}", item.owner, path.unwrap_or_default()),
+            add_log: self.can_log(item, index),
+            fight: fight.filter(|fight| self.sides.is_none() || !fight.npc || !here),
+        }
+    }
+
+    pub fn press_fight(&mut self) {
+        let Some((_, index, at)) = self.shown() else {
+            return;
+        };
+        let item = &index.items[at];
+        let Some(fight) = self.title_facts(item, &index).fight else {
+            return;
+        };
+        if self.sides.is_none() {
+            if self.start_blocked.is_none() {
+                self.asks.push(Ask::StartFight(fight));
+            }
+        } else if let Some(add) = fight.addition(item.entry.id) {
+            self.asks.push(Ask::AddToFight(add));
+        } else {
+            self.adding = Some(self.new_join(item, &index));
+        }
+    }
+
+    fn new_join(&self, item: &Item, index: &ContentIndex) -> Adding {
+        let sides = self.sides.as_deref().unwrap_or_default();
+        let enemies = "enemies".to_owned();
+        Adding {
+            run: self.run_owner,
+            entry: item.entry.id,
+            stat_block: index
+                .world_target(&item.entry, "creature")
+                .map(|at| index.items[at].entry.id),
+            save: true,
+            side: if sides.is_empty() || sides.contains(&enemies) {
+                enemies
+            } else {
+                sides[0].clone()
+            },
+            initiative: String::new(),
+        }
+    }
+
+    pub fn join_form(&self, id: Uuid) -> Option<&Adding> {
+        self.sides.as_ref()?;
+        self.adding
+            .as_ref()
+            .filter(|form| form.run == self.run_owner && form.entry == id)
+    }
+
+    /// Whether the form can save the chosen stat block in the note.
+    pub fn join_saves(&self, item: &Item) -> bool {
+        self.campaign.is_some() && item.is_private() && creature(&item.entry).is_none()
+    }
+
+    pub fn press_join(&mut self) {
+        let Some((_, index, at)) = self.shown() else {
+            return;
+        };
+        let item = &index.items[at];
+        let Some(form) = self.join_form(item.entry.id).cloned() else {
+            return;
+        };
+        let stat = form.stat_block.and_then(|id| index.position(id));
+        let (Some(stat), Ok(total)) = (stat, form.total()) else {
+            return;
+        };
+        let stat = &index.items[stat].entry;
+        if form.save && self.join_saves(item) {
+            if let Err(why) = self.change("creature", Some(stored_link(stat)), None, None) {
+                self.acts.refuse(format!("{why} To add without saving, clear “Save this as their stat block” and try again."));
+                return;
+            }
+            if let Some(form) = &mut self.adding {
+                form.save = false;
+            }
+        }
+        self.asks.push(Ask::Join(Join {
+            run: form.run,
+            group: npc_group(&item.entry, stat, &form.side),
+            total,
+        }));
+    }
+
+    pub fn has_pending_join(&self, campaign: Uuid, run: Uuid) -> bool {
+        self.adding
+            .as_ref()
+            .is_some_and(|form| form.run == Some((campaign, run)))
+    }
+
+    pub fn adopt_run_file(&mut self, campaign: Uuid, previous: Uuid, current: Uuid) {
+        let form = self.adding.as_mut().map(|form| &mut form.run);
+        for run in form.into_iter().chain([&mut self.run_owner]) {
+            if *run == Some((campaign, previous)) {
+                *run = Some((campaign, current));
+            }
+        }
+    }
+}
+
+/// What the note's body shows.
+impl Reader {
+    /// What the note's words say of themselves, read once for each index.
+    pub fn facts(&mut self, item: &Item, index: &ContentIndex) -> Arc<NoteFacts> {
+        let entry = &item.entry;
+        let key = (entry.id, index.generation());
+        if let Some((_, facts)) = self.facts.as_ref().filter(|(kept, _)| *kept == key) {
+            return facts.clone();
+        }
+        let prefix = format!("{}:", entry.path);
+        let errors = index
+            .errors
+            .iter()
+            .filter(|error| error.starts_with(&prefix));
+        let warnings = errors
+            .cloned()
+            .chain(index.place_loop_words(entry.id))
+            .chain(super::date_warning(entry))
+            .collect();
+        let unflagged = (!entry.flags.is_empty()).then(|| {
+            let mut entry = entry.clone();
+            entry.flags.clear();
+            Arc::new(crate::design::memo::Revised::new(entry))
+        });
+        let sections = crate::library::presentation::reading_sections(&entry.body, &entry.name);
+        let facts = Arc::new(NoteFacts {
+            warnings,
+            unflagged,
+            has_prose: !sections.is_empty(),
+        });
+        self.facts = Some((key, facts.clone()));
+        facts
+    }
+
+    pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
+        let entry = &item.entry;
+        let definition = world_type(entry).definition();
+        let editable = edit::editable(item, index);
+        let offered = |key| {
+            editable
+                && definition
+                    .map_or_else(|| WorldDefinition::common(key), |kind| kind.suggests(key))
+        };
+        let joining = self.join_form(entry.id).is_some();
+        let links = std::iter::once("creature").chain(CREATION_FIELDS.iter().copied());
+        let fields = InlineField::ALL.iter().map(|field| field.key());
+        let rows = links.chain(fields).filter_map(|key| {
+            let field = InlineField::of_key(key);
+            let blocked = details::unread(entry, key);
+            let value = match field {
+                _ if blocked.is_some() => ValueShown::NotRead,
+                None => linked_value(item, index, key),
+                Some(field) => {
+                    let words = match field {
+                        InlineField::Status if stories::is_story(item) => stories::group(item).1,
+                        _ => field.read(entry),
+                    };
+                    match words.trim().is_empty() {
+                        true => ValueShown::NotSet,
+                        false => ValueShown::Words(words),
+                    }
+                }
+            };
+            let set = value != ValueShown::NotSet;
+            let shows = match key {
+                "status" => has_status_row(item, index),
+                "creature" if joining => set,
+                _ => set || offered(key),
+            };
+            let open = field.is_some_and(|field| self.field_at(entry.id, field).is_some());
+            (shows || open).then(|| ValueRow {
+                key,
+                label: field_label(key, item),
+                value,
+                blocked,
+            })
+        });
+        rows.collect()
+    }
+}
+
+/// The buttons that give one of two files with one id its own id, first the one to choose.
+pub fn separations(item: &Item, index: &ContentIndex) -> Vec<(DuplicateCopy, String, String)> {
+    let mut copies = index
+        .duplicate_copies(item)
+        .map(<[_]>::to_vec)
+        .unwrap_or_default();
+    let file = |copy: &DuplicateCopy| copy.root().join(copy.path());
+    let first = crate::content_workspace::duplicate_repair_path(copies.iter().map(file));
+    copies.sort_by_key(|copy| Some(file(copy)) != first);
+    let paths: Vec<_> = copies.iter().map(|copy| copy.path().to_owned()).collect();
+    let consequence = |at: usize| match (at, paths.as_slice()) {
+        (0, [_, other, ..]) => format!("Existing links keep {other}."),
+        (_, [other, ..]) => format!("Existing links will then use {other}."),
+        _ => String::new(),
+    };
+    copies
+        .into_iter()
+        .enumerate()
+        .map(|(at, copy)| {
+            let file = copy.path().rsplit('/').next().unwrap_or(copy.path());
+            let label = format!("Make {file} a separate note");
+            (copy, label, consequence(at))
+        })
+        .collect()
+}
+
+pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown {
+    let entry = &item.entry;
+    let name = |value| link_name(value, field_label(key, item));
+    if is_link_list(key) {
+        let links = link_values(entry, key).iter().map(|value| {
+            let target = index.world_value_target(value);
+            let shown = target.map(|at| index.shown_name(at));
+            (shown.unwrap_or_else(|| name(value)), target)
+        });
+        let links: Vec<_> = links.collect();
+        return match links.is_empty() {
+            true => ValueShown::NotSet,
+            false => ValueShown::Groups(links),
+        };
+    }
+    let Some(value) = reader_field(entry, key) else {
+        return ValueShown::NotSet;
+    };
+    let place = key == "in" && !index.duplicate_world.contains_key(&entry.path);
+    let (target, choices) = match place {
+        true => (
+            index.place_of(entry.id),
+            index.place_choices(entry.id).len(),
+        ),
+        false => (index.world_value_target(value), 0),
+    };
+    match target {
+        Some(at) => ValueShown::Link(at, index.shown_name(at)),
+        None if choices > 0 => {
+            ValueShown::PlaceChoices(format!("{} · {choices} matches", name(value)))
+        }
+        None => ValueShown::Missing(name(value)),
+    }
+}
+
+pub fn accepts_members(item: &Item, index: &ContentIndex) -> bool {
+    edit::editable(item, index)
+        && matches!(world_type(&item.entry).as_str(), "organization" | "faction")
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

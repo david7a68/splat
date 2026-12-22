@@ -16,7 +16,7 @@ use splat_campaign_packages::campaign_content;
 use splat_content_ui::{campaigns, content_workspace, lookup, persistence, requests};
 use splat_design::state_context;
 use splat_encounters_ui::encounters;
-use splat_library_page::library::{self, presentation::Section};
+use splat_library_page::library;
 use std::time::Instant;
 use std::{fs, path::Path};
 
@@ -81,8 +81,7 @@ fn library_load(module: Option<&persistence::Module>, expected: usize) {
         if module.is_some() {
             assert!(loaded.notes.iter().all(|note| note.entry.is_some()));
         }
-        let _ = loaded.subtitles();
-        let _ = loaded.count(Section::All);
+        let _ = loaded.index();
         let elapsed = start.elapsed();
         eprintln!("{label} run {run}: load={load:?}, ready={elapsed:?}");
         assert!(
@@ -155,22 +154,17 @@ fn campaign(path: &Path) {
             for late in [false, false, true] {
                 ctx.put(requests::LINK_INDEX, (!late).then(|| index.clone()));
                 time("start", || {
-                    library.refresh_destination(&campaign.path, &ctx, &campaigns);
+                    library.refresh_destination(&campaign.path);
                     library.begin(&ctx, &mut campaigns);
                 });
                 time("worker", || library.wait_for_load());
                 time("accept", || library.begin(&ctx, &mut campaigns));
                 if late {
-                    time("before lookup", || library.header(&campaigns, None, true));
                     ctx.set(requests::LINK_INDEX, index.clone());
                 }
-                time("header", || library.header(&campaigns, Some(&index), true));
-                let list = time("list", || {
-                    library.list_view(&campaigns, Some(&index), false, 1060.0)
-                })
-                .unwrap();
+                let rows = library.found().unwrap().len();
                 time("rows", || {
-                    for i in 0..list.rows.min(24) {
+                    for i in 0..rows.min(24) {
                         std::hint::black_box(library.entry_row(i, Some(&index))).unwrap();
                     }
                 });
@@ -183,9 +177,8 @@ fn campaign(path: &Path) {
         }
         "packages" => {
             time("packages", || {
-                campaign_content::load_snapshot(campaign, modules)
+                campaign_content::load_snapshot(campaign, modules, &[])
             })
-            .1
             .unwrap();
         }
         "app" => time("app", || {
@@ -195,9 +188,8 @@ fn campaign(path: &Path) {
                 });
                 scope.spawn(|| {
                     time("  packages", || {
-                        campaign_content::load_snapshot(campaign, modules)
+                        campaign_content::load_snapshot(campaign, modules, &[])
                     })
-                    .1
                     .unwrap();
                 });
                 scope.spawn(|| {

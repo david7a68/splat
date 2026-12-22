@@ -1,20 +1,13 @@
-//! What a note uses: the entries that its visible links and embeds can open, and the entries
-//! its reference fields name. A folder reading keeps each file's uses and an index of them by
-//! target (`Folder::users`), so "which notes use this entry" reads the index, never the notes.
 use super::links::{LinkText, NOTE_LINK, RelativePath, names_of};
 use super::{Entry, Reference, Requirements, required_references};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
 
-/// What a link or a field can name: an entry's id, its key as written, or a name in lower
-/// case (an entry's name, file name, path or alias).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum UseTarget {
     Id(Uuid),
     Key(String),
     Name(String),
-    /// Any entry: a note whose requirements cannot be read (`Requirements::Unknown`), or a
-    /// Splat note that does not parse, may require anything.
     Anything,
 }
 
@@ -26,12 +19,6 @@ impl UseTarget {
         }
     }
 
-    /// What a link's target can open, read by the one link rule (`links::LinkText`): an id;
-    /// else a key as written, then a name, file name or path in any case. A link to a heading
-    /// of its own note (`[[#Ford]]`) names no other entry. Which of them the link opens is
-    /// `links::leads`; the index keeps each, so a question about one entry reads only its own.
-    /// A link with a `#` may name a note whose name holds the `#` (`links::leads_to`): it
-    /// counts both that whole name and the note before the `#`.
     pub fn of_link(target: &str) -> Vec<Self> {
         let link = LinkText::of(target);
         // A Timeline event's link names no entry (`LinkText::event`).
@@ -53,8 +40,6 @@ impl UseTarget {
         targets
     }
 
-    /// A relative wiki link names only the file at the resolved path.
-    /// Its heading and display words do not name other notes.
     fn in_folder(target: &str, folder: &str) -> Vec<Self> {
         if let Some(link) = RelativePath::wiki(LinkText::of(target).name) {
             return link
@@ -66,7 +51,6 @@ impl UseTarget {
         Self::of_link(target)
     }
 
-    /// Every target that opens `entry`: its id, its key, and its names (`links::names_of`).
     pub fn of_entry(entry: &Entry) -> Vec<Self> {
         let mut targets = vec![Self::Id(entry.id)];
         targets.extend(entry.key.clone().map(Self::Key));
@@ -75,8 +59,6 @@ impl UseTarget {
     }
 }
 
-/// World properties which accept a bare name, id or key as well as a wiki link.
-/// Text such as an occupation is never a reference just because a note has that name.
 pub fn world_references(world: &Value) -> impl Iterator<Item = &Value> {
     super::formats::WORLD_REFERENCES
         .into_iter()
@@ -89,7 +71,6 @@ pub fn world_references(world: &Value) -> impl Iterator<Item = &Value> {
         )
 }
 
-/// The readable text of a World reference. A stored id or key can accompany a link.
 pub fn world_targets(value: &Value) -> Vec<UseTarget> {
     world_targets_in(value, "")
 }
@@ -102,23 +83,15 @@ fn world_targets_in(value: &Value, folder: &str) -> Vec<UseTarget> {
             .and_then(|link| link.strip_suffix("]]"));
         targets.extend(UseTarget::in_folder(inside.unwrap_or(raw), folder));
     }
-    if let Some(id) = value
-        .get("id")
-        .and_then(Value::as_str)
-        .and_then(|id| Uuid::parse_str(id).ok())
-    {
+    if let Some(id) = value["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()) {
         targets.push(UseTarget::Id(id));
     }
-    if let Some(key) = value.get("key").and_then(Value::as_str) {
+    if let Some(key) = value["key"].as_str() {
         targets.push(UseTarget::Key(key.into()));
     }
     targets
 }
 
-/// The targets of a file's text: its visible links and embeds (outside code and outside
-/// `%%` and `<!-- -->` comments, which the reader hides), its relative Markdown links read from
-/// `folder` (the file's folder, from the campaign's root) by `links::RelativePath`, and, for a
-/// note, its reference fields as written.
 pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
     let mut targets: Vec<UseTarget> = visible_links(text)
         .iter()
@@ -163,18 +136,16 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
         Some(Requirements::Unknown(_)) => targets.push(UseTarget::Anything),
         None => {}
     }
-    if let Some(entry) = entry
-        && let Some(world) = entry.fields.get("splat_world")
-    {
+    if let Some(entry) = entry {
         let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        targets.extend(world_references(world).flat_map(|value| world_targets_in(value, folder)));
-        // A YAML value can spell a link with escapes, invisible to the raw text scan.
-        if let Some(relationships) = world.get("relationships").and_then(Value::as_sequence) {
-            for words in relationships.iter().filter_map(Value::as_str) {
-                for (_, inside) in link_spans(words, "[[") {
-                    targets.extend(UseTarget::in_folder(inside, folder));
-                }
-            }
+        if let Some(world) = entry.fields.get("splat_world") {
+            targets
+                .extend(world_references(world).flat_map(|value| world_targets_in(value, folder)));
+        }
+        for value in entry.fields.values() {
+            property_links(value, &mut |link| {
+                targets.extend(UseTarget::in_folder(link, folder))
+            });
         }
     }
     targets.sort_unstable();
@@ -182,9 +153,24 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
     targets
 }
 
-/// The byte range and inner text of each closed wiki link, in source order.
-/// `opening` is `[[` for ordinary links, or a specific opening such as `[[Timeline#^`.
-/// An unfinished link and the text after its opening stay outside the returned ranges.
+/// Each link in a property. YAML reads an unquoted `[[Name]]` as a list in a list.
+pub fn property_links(value: &Value, each: &mut dyn FnMut(&str)) {
+    match value {
+        Value::String(words) => link_spans(words, "[[").for_each(|(_, link)| each(link)),
+        Value::Sequence(list) => {
+            if let [Value::Sequence(inner)] = list.as_slice()
+                && let [Value::String(link)] = inner.as_slice()
+            {
+                each(link);
+            }
+            list.iter().for_each(|value| property_links(value, each));
+        }
+        Value::Mapping(map) => map.values().for_each(|value| property_links(value, each)),
+        Value::Tagged(tagged) => property_links(&tagged.value, each),
+        _ => {}
+    }
+}
+
 pub fn link_spans<'a>(
     text: &'a str,
     opening: &'static str,
@@ -199,7 +185,6 @@ pub fn link_spans<'a>(
     })
 }
 
-/// Copy the text around its links exactly. Each complete link supplies its own replacement.
 pub fn map_link_words<'a>(text: &'a str, words: impl Fn(&'a str) -> &'a str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
@@ -212,8 +197,6 @@ pub fn map_link_words<'a>(text: &'a str, words: impl Fn(&'a str) -> &'a str) -> 
     out
 }
 
-/// Each part of `text` a reader shows as text: outside fenced and inline code, and outside
-/// comments.
 fn visible_parts(text: &str, mut each: impl FnMut(&str)) {
     let text = without_comments(text);
     let mut fence = false;
@@ -232,8 +215,6 @@ fn visible_parts(text: &str, mut each: impl FnMut(&str)) {
     }
 }
 
-/// The targets of the `[[links]]` and `![[embeds]]` a reader shows: outside fenced and inline
-/// code, and outside comments.
 pub fn visible_links(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     visible_parts(text, |part| {
@@ -248,8 +229,6 @@ pub fn visible_links(text: &str) -> Vec<String> {
     found
 }
 
-/// The destinations of the Markdown links a reader shows (`[words](destination)`, and
-/// `<destination>` for one with spaces), as written.
 pub fn markdown_destinations(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     visible_parts(text, |part| {
@@ -275,12 +254,10 @@ pub fn markdown_destinations(text: &str) -> Vec<String> {
     found
 }
 
-/// The visible note text after removing Obsidian and HTML comments.
 pub fn without_comments(text: &str) -> String {
     without(&without(text, "%%", "%%"), "<!--", "-->")
 }
 
-/// `text` without each span from `open` to `close`. An open span runs to the end.
 fn without(text: &str, open: &str, close: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;

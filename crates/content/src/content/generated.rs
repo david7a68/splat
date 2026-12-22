@@ -5,8 +5,6 @@ pub const MARKER: &str = "\n<!-- splat-generated-sha256:";
 pub const PERSONAL_NOTES: &str =
     "\n## Personal notes\n\nThis section is kept when the sheet refreshes.\n";
 
-/// A note's generated words and personal notes, and whether its checksum holds. A note with no
-/// readable checksum is all generated words, with the first personal notes.
 pub struct Parts<'a> {
     pub generated: &'a str,
     pub notes: &'a str,

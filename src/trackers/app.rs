@@ -4,17 +4,19 @@ use uuid::Uuid;
 
 pub use splat_trackers::trackers::*;
 
-#[path = "reader.rs"]
-mod reader;
-pub(super) use reader::Reader;
-
 pub fn clock(book: &Book) -> Clock<'_> {
     Clock {
         changes: book.changes(),
         conflict: book.conflict(),
         unreadable: book.unreadable(),
-        events: book.events(),
+        day: book.shape().day_now(),
     }
+}
+
+/// The clock at a click: the Timeline follows its file first.
+pub fn clock_now(book: &mut Book) -> Clock<'_> {
+    book.read_if_changed();
+    clock(book)
 }
 
 pub(super) fn poll(
@@ -30,6 +32,9 @@ pub(super) fn poll(
         played,
         clock(timeline),
     );
+    if timeline.unreadable().is_none() {
+        trackers.follow_events(|event| timeline.position(event).is_some());
+    }
 }
 
 #[cfg(test)]

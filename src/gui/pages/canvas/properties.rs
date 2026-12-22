@@ -1,16 +1,16 @@
-//! A small World reader for the selected card. It shares the window's drafts
-//! and uses World's checked picker and Undo, without opening a note on another page.
+//! The type and the place fields of a card's note. World's reader makes each change.
 use super::Subject;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::world::{self, reader};
 use crate::gui::theme::{Density, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::lookup::{ContentIndex, Item};
+use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
-use crate::world::model::{FINISH_FIELD_EDIT, NOT_FOUND_WORDS, PickAct, ValueShown, missing_text};
-use crate::world::{Nav, Reader, edit};
+use crate::world::reader::{PickAct, ValueShown};
+use crate::world::{Reader, edit};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
+    div, px,
 };
 use uuid::Uuid;
 
@@ -20,60 +20,53 @@ pub(super) struct State {
     writes: splat_campaign::changes::FileWrites,
 }
 
-fn active_reader<'a>(
+fn own(root: &mut SplatRoot) -> &mut Reader {
+    let new = || Box::new(root.app.world_notes.reader());
+    let state = &mut root.pages.canvas.active.properties;
+    state.reader.get_or_insert_with(new)
+}
+
+/// The reader that makes the changes of the cards. It follows World's session and day.
+fn reader<'a>(
     root: &'a mut SplatRoot,
     campaign: &Campaign,
-    item: &Item,
-    index: &ContentIndex,
+    index: &std::sync::Arc<ContentIndex>,
+    at: usize,
 ) -> &'a mut Reader {
-    let state = &mut root.pages.canvas.active.properties;
-    let reader = state
-        .reader
-        .get_or_insert_with(|| Box::new(root.app.world_notes.reader()));
-    if state.writes.changed() {
-        reader.end_superseded();
-    }
-    reader.open_item(item);
-    reader.check_disk(index, Some(campaign));
+    let world = &root.app.world_page.reader;
+    let (played, day) = (world.played.clone(), world.day);
+    let written = root.pages.canvas.active.properties.writes.changed();
+    let reader = own(root);
+    reader.follow_index(Some(campaign), Some(index), written);
+    reader.open_item(&index.items[at]);
+    (reader.played, reader.day) = (played, day);
     reader
 }
 
-fn editing(root: &SplatRoot, id: Uuid, campaign: &Campaign) -> bool {
-    root.app.world_page.reader.reviewing(id, campaign)
-}
-
-/// Re-resolve the placement and the note on a press. A switch of canvas,
-/// campaign, selection or file must never redirect a pick or an Undo.
-fn act(
+fn choose(
     root: &mut SplatRoot,
     owner: &Subject,
-    apply: impl FnOnce(&mut Reader, &Item, &ContentIndex, &Campaign) -> Option<Nav>,
-) -> kit::Answer {
-    let Some((campaign, index)) = world::world(root) else {
-        return kit::Answer::Took;
-    };
-    let Some(at) = super::resolved(root, &owner.card) else {
-        return kit::Answer::Took;
+    pick: impl FnOnce(&ContentIndex) -> Option<PickAct>,
+) {
+    let (Some((campaign, index)), Some(at)) =
+        (world::world(root), super::resolved(root, &owner.card))
+    else {
+        return;
     };
     let item = &index.items[at];
     if Subject::new(root, &owner.card, &campaign, item) != *owner || !edit::editable(item, &index) {
-        return kit::Answer::Took;
-    }
-    if editing(root, item.entry.id, &campaign) {
-        return kit::Answer::Refused(FINISH_FIELD_EDIT.as_str().to_owned().into());
+        return;
     }
     if super::selected(root) != Some(owner.card.as_str()) {
         super::choose_card(root, &owner.card);
     }
-    let world = &root.app.world_page.reader;
-    let (played, day) = (world.played.clone(), world.day);
-    let reader = active_reader(root, &campaign, item, &index);
-    reader.played = played;
-    reader.day = day;
-    if let Some(Nav::Reload(id)) = apply(reader, item, &index, &campaign) {
-        root.app.world_page.reload.add(index.changed_note(id));
+    if let Some(pick) = pick(&index) {
+        let reader = reader(root, &campaign, &index, at);
+        reader.press_change("in");
+        reader.pick(pick);
+        let changed = std::mem::take(&mut reader.reload);
+        root.app.world_page.reload.add(changed);
     }
-    kit::Answer::Took
 }
 
 pub(super) fn result(
@@ -87,29 +80,75 @@ pub(super) fn result(
         return Vec::new();
     };
     let item = &index.items[at];
-    if !edit::editable(item, &index) {
+    if !edit::editable(item, &index) || root.pages.canvas.active.properties.reader.is_none() {
         return Vec::new();
     }
-    let owner = Subject::new(root, card, &campaign, item);
-    let blocked = editing(root, item.entry.id, &campaign);
-    let reader = active_reader(root, &campaign, item, &index);
-    let lines = reader.place_feedback(item, &campaign, blocked);
-    kit::messages::lines(
-        "canvas-place-result",
-        scope,
-        lines,
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            if super::selected(root) != Some(owner.card.as_str()) {
-                return;
-            }
-            act(root, &owner, |reader, item, _, campaign| {
-                reader
-                    .footer_press(press, Some(item.entry.id), campaign, None)
-                    .0
+    let reader = reader(root, &campaign, &index, at);
+    let changed = std::mem::take(&mut reader.reload);
+    let open = Some(item.entry.id);
+    let acts = (reader.acts).shown(|owner| reader.shows_act(owner, open));
+    let lines = kit::acts("canvas-place-result", scope, acts, cx, own, |reader| {
+        &mut reader.acts
+    });
+    root.app.world_page.reload.add(changed);
+    lines
+}
+
+fn shown_value(value: ValueShown, index: &ContentIndex) -> (String, Option<Uuid>) {
+    let words = match value {
+        ValueShown::Link(at, name) => return (name, Some(index.items[at].entry.id)),
+        ValueShown::Groups(groups) => {
+            let names = groups.into_iter().map(|(name, target)| match target {
+                Some(_) => name,
+                None => format!("{} {name}", crate::gui::icons::WARN),
             });
+            names.collect::<Vec<_>>().join(", ")
+        }
+        ValueShown::NotSet => "Not set".to_owned(),
+        ValueShown::NotRead => "Not read".to_owned(),
+        ValueShown::Missing(name) => {
+            format!("{} {name} · Not found", crate::gui::icons::WARN)
+        }
+        ValueShown::Words(words) | ValueShown::PlaceChoices(words) => words,
+    };
+    (words, None)
+}
+
+fn place_picker(
+    owner: Subject,
+    words: String,
+    chosen: Option<Uuid>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let id = owner.file.id();
+    let name = format!(
+        "canvas-place-{}-{}-{}-{id}",
+        owner.campaign, owner.board, owner.card
+    );
+    let choices = reader::place_choices(id);
+    kit::Picker::new(ElementId::Name(name.into()), "Change Place", choices, cx)
+        .one_line()
+        .density(Density::Read)
+        .chosen(words, chosen)
+        .search_name("Find a location")
+        .clear("Clear value")
+        .on_pick(move |root, pick, _, cx| {
+            if let kit::Pick::Row(to) = &pick
+                && let Some(index) = root.app.lookup.index()
+                && let Some(at) = index.position(*to)
+                && index.items[at].entry.kind != "world"
+            {
+                return kit::Answer::Refused(reader::NEEDS_TYPE.into());
+            }
             cx.notify();
-        }),
-    )
+            choose(root, &owner, |index| match pick {
+                kit::Pick::Row(to) => index.position(to).map(PickAct::Match),
+                kit::Pick::Clear => Some(PickAct::Clear),
+                kit::Pick::Create(_) => None,
+            });
+            kit::Answer::Took
+        })
+        .into_any_element()
 }
 
 pub(super) fn render(
@@ -118,136 +157,62 @@ pub(super) fn render(
     kind: Option<String>,
     active: bool,
     cx: &mut Context<SplatRoot>,
-) -> (Option<AnyElement>, gpui::Pixels) {
+) -> (Option<AnyElement>, Pixels) {
+    let line = Density::Read.control();
+    let mut height = if kind.is_some() { line } else { px(0.) };
     let mut type_row = kind.map(|kind| {
+        let kind = kit::secondary_text(kind).min_w_0().truncate();
         kit::h_flex()
             .min_w_0()
             .gap(XS)
-            .h(Density::Read.control())
+            .h(line)
             .flex_none()
-            .child(kit::secondary_text(kind).min_w_0().truncate())
+            .child(kind)
     });
-    let mut height = if type_row.is_some() {
-        Density::Read.control()
-    } else {
-        gpui::Pixels::ZERO
-    };
     let mut fields = kit::v_flex().flex_none().min_w_0();
     let (Some((campaign, index)), Some(at)) = (world::world(root), super::resolved(root, card))
     else {
-        return (None, gpui::Pixels::ZERO);
+        return (None, px(0.));
     };
     let item = &index.items[at];
-    let id = item.entry.id;
-    let values =
-        edit::editable(item, &index).then(|| root.app.world_page.reader.value_rows(item, &index));
-    for row in values.into_iter().flatten() {
-        if !matches!(row.key, "in" | "home" | "part_of") {
-            continue;
-        }
+    let rows = match edit::editable(item, &index) {
+        true => root.app.world_page.reader.value_rows(item, &index),
+        false => Vec::new(),
+    };
+    for row in rows {
         let place = row.key == "in";
         let unset = matches!(row.value, ValueShown::NotSet);
+        if !matches!(row.key, "in" | "home" | "part_of") || unset && !place {
+            continue;
+        }
         let change = place && !super::connect_mode(root) && (active || !unset);
-        let (words, key) = match row.value {
-            ValueShown::Link(at, name) => (name, Some(index.items[at].entry.id)),
-            ValueShown::Groups(groups) => (
-                groups
-                    .into_iter()
-                    .map(|(name, target)| {
-                        if target.is_some() {
-                            name
-                        } else {
-                            missing_text(&name)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                None,
-            ),
-            ValueShown::NotSet if !place => continue,
-            ValueShown::NotSet if !change => ("Not set".to_owned(), None),
-            ValueShown::NotSet => ("Choose a place".to_owned(), None),
-            ValueShown::NotRead => ("Not read".to_owned(), None),
-            ValueShown::Missing(name) => {
-                (format!("{}{NOT_FOUND_WORDS}", missing_text(&name)), None)
-            }
-            ValueShown::Words(words) | ValueShown::PlaceChoices(words) => (words, None),
-        };
+        let (mut words, chosen) = shown_value(row.value, &index);
         let value = if change {
+            if unset {
+                words = "Choose a place".to_owned();
+            }
             let owner = Subject::new(root, card, &campaign, item);
-            kit::Picker::new(
-                ElementId::Name(
-                    format!("canvas-place-{}-{}-{card}-{id}", campaign.id, owner.board).into(),
-                ),
-                "Change Place",
-                reader::place_choices(id),
-                cx,
-            )
-            .one_line()
-            .density(Density::Read)
-            .chosen(words, key)
-            .search_name("Find a location")
-            .clear("Clear value")
-            .blocked(editing(root, id, &campaign).then(|| FINISH_FIELD_EDIT.as_str().to_owned()))
-            .on_pick(move |root, pick, _, cx| {
-                if let kit::Pick::Row(to) = &pick
-                    && let Some(index) = root.app.lookup.index()
-                    && let Some(at) = index.position(*to)
-                    && index.items[at].entry.kind != "world"
-                {
-                    return kit::Answer::Refused(reader::NEEDS_TYPE.into());
-                }
-                let answer = act(root, &owner, |reader, item, index, campaign| {
-                    let pick = match pick {
-                        kit::Pick::Row(to) => PickAct::Match(index.position(to)?),
-                        kit::Pick::Clear => PickAct::Clear,
-                        kit::Pick::Create(_) => return None,
-                    };
-                    reader.press_change("in", item);
-                    reader.pick_and_change(pick, item, index, campaign)
-                });
-                cx.notify();
-                answer
-            })
-            .into_any_element()
+            place_picker(owner, words, chosen, cx)
         } else {
             kit::text::one_line(Type::Small, colors().text, words.clone())
                 .id(ElementId::Name(format!("canvas-{card}-{}", row.key).into()))
                 .with_tooltip(words)
                 .into_any_element()
         };
+        let value = div().min_w_0().flex_1().child(value);
         if unset && let Some(kind) = type_row.take() {
-            type_row = Some(kind.child(div().min_w_0().flex_1().child(value)));
+            type_row = Some(kind.child(value));
             continue;
         }
-        // Keep the prose in place when selection or targeting toggles the picker.
-        let row_height = if place {
-            Density::Read.control()
-        } else {
-            Type::Small.line_px()
-        };
+        let row_height = if place { line } else { Type::Small.line_px() };
         height += row_height;
-        fields = fields.child(
-            kit::h_flex()
-                .h(row_height)
-                .flex_none()
-                .gap(XS)
-                .child(kit::secondary_text(row.label).w(px(72.)).flex_none())
-                .child(div().min_w_0().flex_1().child(value)),
-        );
+        let label = kit::secondary_text(row.label).w(px(72.)).flex_none();
+        let row = kit::h_flex().h(row_height).flex_none().gap(XS);
+        fields = fields.child(row.child(label).child(value));
     }
-    if height == gpui::Pixels::ZERO {
-        (None, height)
-    } else {
-        (
-            Some(
-                kit::v_flex()
-                    .flex_none()
-                    .children(type_row)
-                    .child(fields)
-                    .into_any_element(),
-            ),
-            height + XS,
-        )
+    if height == px(0.) {
+        return (None, height);
     }
+    let column = kit::v_flex().flex_none().children(type_row).child(fields);
+    (Some(column.into_any_element()), height + XS)
 }

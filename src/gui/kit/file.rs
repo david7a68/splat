@@ -1,9 +1,25 @@
-//! A file can disappear between drawing its link and pressing it. Keep the path until the
-//! press, so a URL never stands in for a check that the file is still there.
 use super::Link;
-use crate::design::outcome::{EDIT_IN_OBSIDIAN, SHOW_FILE, file_url, obsidian_url};
 use gpui::ElementId;
 use std::path::{Path, PathBuf};
+
+pub const EDIT_IN_OBSIDIAN: &str = "Edit in Obsidian";
+pub const SHOW_FILE: &str = "Show file";
+
+/// Obsidian reads each byte outside this set as `%XX`.
+pub fn obsidian_url(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    let encoded = path.bytes().map(|byte| match byte {
+        b'-' | b'.' | b'_' | b'~' | b'/' => (byte as char).to_string(),
+        byte if byte.is_ascii_alphanumeric() => (byte as char).to_string(),
+        byte => format!("%{byte:02X}"),
+    });
+    format!("obsidian://open?path={}", encoded.collect::<String>())
+}
+
+/// By the platform's rules: a Windows drive is a path, never a host. A relative path has none.
+pub fn file_url(path: &Path) -> Option<String> {
+    url::Url::from_file_path(path).ok().map(String::from)
+}
 
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = splat, no_json)]
@@ -37,6 +53,11 @@ impl OpenFile {
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
     }
 
+    pub fn menu_item(self) -> super::MenuItem {
+        super::MenuItem::new(self.label())
+            .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
+    }
+
     pub(crate) fn url(&self) -> Result<String, String> {
         let path = self.path();
         if !path.is_absolute() {
@@ -55,5 +76,24 @@ impl OpenFile {
             }
             Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_opens_the_right_file() {
+        let odd = Path::new("/vault/A & B/#é%?.md");
+        assert_eq!(
+            obsidian_url(odd),
+            "obsidian://open?path=/vault/A%20%26%20B/%23%C3%A9%25%3F.md"
+        );
+        assert_eq!(
+            file_url(odd).as_deref(),
+            Some("file:///vault/A%20&%20B/%23%C3%A9%25%3F.md")
+        );
+        assert_eq!(file_url(Path::new("vault/a.md")), None);
     }
 }

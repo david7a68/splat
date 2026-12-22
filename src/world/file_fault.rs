@@ -1,20 +1,15 @@
 //! A World note's read and write in plain words. The words themselves have one owner,
-//! `splat_content::file_fault`, which every crate uses. Nothing here changes the file.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use crate::persistence::Campaign;
 use splat_content::file_fault::shown;
 use std::{io, path::Path};
 
 pub use splat_content::file_fault::{Act, FileFault, Kind};
 
-/// A note's text, or a message that names the file in plain words.
 pub fn read_note(root: &Path, relative: &str) -> Result<String, String> {
     let path = crate::library::note_path(root, relative)?;
     std::fs::read_to_string(path).map_err(|error| FileFault::read(relative, &error).message())
 }
 
-/// Read a file named by [`super::indexed_path`]. Only the campaign’s current
-/// session folder can supply a note outside the campaign.
 pub fn read_indexed_note(campaign: &Campaign, path: &str) -> Result<String, String> {
     let file = Path::new(path);
     if !file.is_absolute() {
@@ -29,7 +24,6 @@ pub fn read_indexed_note(campaign: &Campaign, path: &str) -> Result<String, Stri
     read_note(&folder, relative)
 }
 
-/// A failed write, as one message that names the file.
 pub fn write_error(relative: &str) -> impl Fn(io::Error) -> String + '_ {
     move |error| FileFault::write(relative, &error).message()
 }
@@ -56,7 +50,6 @@ mod tests {
             "Splat cannot read Notes/Broken.md as text.",
             "AD2-headline"
         );
-        // Round 24 FG6: in its own pane the file is named by the title and file line already.
         assert_eq!(
             fault.pane_headline(),
             "Splat cannot read this note as text.",
@@ -74,7 +67,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe, b'\n']);
     }
 
-    /// Whether this user can be refused by file permissions (root is not).
     #[cfg(unix)]
     fn permissions_hold(dir: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
@@ -101,7 +93,6 @@ mod tests {
         std::fs::write(&file, before).unwrap();
         assert_eq!(read_note(dir.path(), "NPCs/Rook.md").unwrap(), before);
 
-        // A save the folder refuses: the note's own path and the recovery, never `os error`.
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
         let saved = crate::test_support::write_note_fixture(
             dir.path(),
@@ -118,7 +109,6 @@ mod tests {
         assert!(!error.contains("os error"), "write-raw: {error}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
 
-        // A read the file refuses.
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         let read = read_note(dir.path(), "NPCs/Rook.md");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -129,7 +119,6 @@ mod tests {
         );
         assert!(!error.contains("os error"), "read-raw: {error}");
 
-        // Text that is not UTF-8.
         std::fs::write(&file, [0xff, 0xfe]).unwrap();
         let error = read_note(dir.path(), "NPCs/Rook.md").unwrap_err();
         assert!(
@@ -139,7 +128,6 @@ mod tests {
         assert!(!error.contains("stream"), "{error}");
         assert_eq!(std::fs::read(&file).unwrap(), [0xff, 0xfe]);
 
-        // A campaign folder that is gone.
         let gone = dir.path().join("Gone");
         let error = read_note(&gone, "NPCs/Rook.md").unwrap_err();
         assert!(error.starts_with("Splat cannot find "), "{error}");

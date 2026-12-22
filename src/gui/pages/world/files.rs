@@ -1,8 +1,9 @@
-//! Row commands own the file they were offered for, including when a menu
-//! survives a reload. The rename field belongs to the local draft.
-use super::{SplatRoot, on_key, on_words};
+//! Rename and delete, in the menu of a row and of the title, and the rename dialog.
+use super::{SplatRoot, footer::protect, on_key, on_words, reader::Host};
 use crate::gui::pages::canvas;
-use crate::{gui::kit, lookup::ContentIndex, world::files::Note};
+use crate::lookup::{ContentIndex, Item};
+use crate::world::files::{Note, Rename};
+use crate::{gui::kit, persistence::Campaign};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window};
 
 struct Command {
@@ -18,48 +19,37 @@ impl Command {
         if self.reason.is_some() || root.app.campaigns.active_id() != Some(self.campaign) {
             return;
         }
-        let page = &mut root.app.world_page;
-        page.press_note(self.note.id);
+        root.app.world_page.press_note(self.note.id);
         if self.action == kit::RowAction::Rename {
-            page.files
-                .rename(self.note.clone(), root.app.world_notes.texts());
+            root.app.world_page.files.rename = Some(Rename {
+                note: self.note.clone(),
+                words: self.note.name.clone(),
+            });
             root.pages.world.focus_rename = true;
-        } else if let Some(index) = root.app.lookup.index() {
-            page.files.delete(self.note.clone(), index, &root.ctx);
+        } else {
+            protect(root);
+            root.app.world_page.files.delete(&self.note);
         }
     }
 }
 
-/// Both the title and the list operate on the same revision and draft guards.
 fn choices(root: &SplatRoot, id: uuid::Uuid) -> Option<[Command; 2]> {
     let (campaign, index) = super::world(root)?;
     let note = Note::of(&index, id)?;
-    let page = &root.app.world_page;
-    let reason = (page.files.checking() || page.creations.checking())
-        .then_some("Wait until the file check ends.")
-        .or_else(|| {
-            root.app
-                .world_note_unsaved(id)
-                .then_some("Save or discard the unsaved changes first.")
-        });
+    let reason = root
+        .app
+        .world_note_unsaved(id)
+        .then_some("Save or discard the unsaved changes first.");
+    let command = |action, label| Command {
+        action,
+        label,
+        reason,
+        note: note.clone(),
+        campaign: campaign.id,
+    };
     Some([
-        Command {
-            action: kit::RowAction::Rename,
-            label: "Rename…",
-            reason,
-            note: note.clone(),
-            campaign: campaign.id,
-        },
-        Command {
-            action: kit::RowAction::Delete,
-            label: "Delete note",
-            reason: reason.or_else(|| {
-                page.has_name_draft(id)
-                    .then_some("Finish or discard the name in Rename first.")
-            }),
-            note,
-            campaign: campaign.id,
-        },
+        command(kit::RowAction::Rename, "Rename…"),
+        command(kit::RowAction::Delete, "Delete note"),
     ])
 }
 
@@ -70,23 +60,18 @@ pub(super) fn commands(
 ) {
     if let Some(commands) = choices(root, id) {
         let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
-        let choose = add.clone();
-        rows.push(kit::RowCommand::menu(
-            format!("Add to canvas · {}", add.destination()),
-            move |root, _, cx| {
-                add.press(root);
+        let choose = add.can_choose().then(|| add.clone());
+        let label = format!("Add to canvas · {}", add.destination());
+        rows.push(kit::RowCommand::menu(label, move |root, _, cx| {
+            add.press(root);
+            cx.notify();
+        }));
+        rows.extend(choose.map(|add| {
+            kit::RowCommand::menu("Choose canvas…", move |root, _, cx| {
+                add.choose(root);
                 cx.notify();
-            },
-        ));
-        if choose.can_choose() {
-            rows.push(kit::RowCommand::menu(
-                "Choose canvas…",
-                move |root, _, cx| {
-                    choose.choose(root);
-                    cx.notify();
-                },
-            ));
-        }
+            })
+        }));
         rows.extend(commands.into_iter().map(|command| {
             let reason = command.reason;
             kit::RowCommand::keyed(command.action, command.label, move |root, _, cx| {
@@ -98,58 +83,68 @@ pub(super) fn commands(
     }
 }
 
+/// The acts on the file of the shown note. A note that has a second copy has only its file here.
 pub(super) fn title_menu(
     root: &SplatRoot,
-    id: uuid::Uuid,
-    files: Option<[kit::MenuItem; 2]>,
+    host: Host,
+    item: &Item,
+    campaign: &Campaign,
     cx: &Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let commands = choices(root, id)?;
-    let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
-    let choose = add.clone();
-    let mut menu = kit::MenuButton::more(
-        ("world-file-menu", id.as_u128() as u64),
-        "world-file-more",
-        &commands[0].note.name,
-    )
-    .item(
-        kit::MenuItem::new("Copy link").on_click(cx.listener(move |root, _, window, cx| {
+) -> Option<kit::MenuButton> {
+    let id = item.entry.id;
+    if !item.is_private() || !(item.entry.kind == "world" || item.is_world_note()) {
+        return None;
+    }
+    let commands = match host {
+        Host::World => choices(root, id),
+        Host::Lookup => None,
+    };
+    let menu = host.id(("world-file-menu", id.as_u128() as u64));
+    let mut menu = kit::MenuButton::more(menu, host.id("world-file-more"), &item.entry.name);
+    let choice = |label, press: Box<dyn Fn(&mut SplatRoot)>| {
+        kit::MenuItem::new(label).on_click(kit::clicked(cx, press))
+    };
+    if let Some([command, _]) = &commands {
+        let add = canvas::Add::new(root, command.campaign, &command.note);
+        let copy = cx.listener(move |root, _, window, cx| {
             super::list::copy_title(root, id, window, cx);
-        })),
-    )
-    .item(
-        kit::MenuItem::new("Open in Lookup").on_click(kit::clicked(cx, move |root| {
-            root.app.open_in_lookup(id);
-        })),
-    )
-    .item(
-        kit::MenuItem::new("Add to canvas")
-            .detail(add.destination().to_owned())
-            .on_click(kit::clicked(cx, move |root| add.press(root))),
-    );
-    if choose.can_choose() {
-        menu = menu.item(
-            kit::MenuItem::new("Choose canvas…")
-                .on_click(kit::clicked(cx, move |root| choose.choose(root))),
-        );
-    }
-    if let Some([edit, show]) = files {
-        menu = menu.item(edit).item(show);
-    }
-    for command in commands {
-        let mut item = kit::MenuItem::new(command.label).blocked(command.reason);
-        if command.action == kit::RowAction::Delete {
-            item = item.removal();
+        });
+        let open = Box::new(move |root: &mut SplatRoot| root.app.open_in_lookup(id));
+        let destination = add.destination().to_owned();
+        let choose = add.can_choose().then(|| add.clone());
+        menu = menu
+            .item(kit::MenuItem::new("Copy link").on_click(copy))
+            .item(choice("Open in Lookup", open))
+            .item(
+                choice("Add to canvas", Box::new(move |root| add.press(root))).detail(destination),
+            );
+        if let Some(add) = choose {
+            menu = menu.item(choice(
+                "Choose canvas…",
+                Box::new(move |root| add.choose(root)),
+            ));
         }
-        menu = menu.item(item.on_click(kit::clicked(cx, move |root| command.press(root))));
     }
-    Some(menu.into_any_element())
+    let path = campaign.path.join(&item.entry.path);
+    let edit = kit::OpenFile::Edit(path.clone()).menu_item();
+    let show = kit::OpenFile::Show(path).menu_item();
+    menu = menu.item(edit.detail(item.entry.path.clone())).item(show);
+    for command in commands.into_iter().flatten() {
+        let (label, reason) = (command.label, command.reason);
+        let removal = command.action == kit::RowAction::Delete;
+        let item = choice(label, Box::new(move |root| command.press(root))).blocked(reason);
+        menu = menu.item(if removal { item.removal() } else { item });
+    }
+    Some(menu)
 }
 
-fn submit(root: &mut SplatRoot) {
-    if let Some(index) = root.app.lookup.index() {
-        root.app.world_page.files.submit(index, &root.ctx);
-    }
+fn submit(root: &mut SplatRoot, keep_alias: bool) {
+    protect(root);
+    root.app.world_page.files.submit_rename(keep_alias);
+}
+
+fn close(root: &mut SplatRoot) {
+    root.app.world_page.files.rename = None;
 }
 
 pub(super) fn dialog(
@@ -159,91 +154,51 @@ pub(super) fn dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let files = &root.app.world_page.files;
-    let form = files.form()?;
-    let checking = files.checking().then_some("Checking notes for links.");
-    let error = files.error(root.app.campaigns.active_id()?);
+    let form = files.rename.as_ref()?;
     let focus = std::mem::take(&mut root.pages.world.focus_rename);
     let status = form.path(index);
     let field = kit::TextField::new("world-rename-name", form.words.clone())
         .name("New name")
         .focus_selected(focus)
-        .disabled(checking.is_some())
         .on_change(on_words(cx, |root, words| {
-            root.app.world_page.files.type_name(words)
+            let files = &mut root.app.world_page.files;
+            files.error = None;
+            if let Some(form) = &mut files.rename {
+                words.clone_into(&mut form.words);
+            }
         }))
-        .on_enter(on_key(cx, |root, _, _, _, _| submit(root)))
-        .on_escape(on_key(cx, |root, _, _, _, _| {
-            root.app.world_page.files.close(false)
-        }));
-    let mut dialog = kit::Dialog::new("world-rename", format!("Rename “{}”", form.note.name))
+        .on_enter(on_key(cx, |root, _, _, _, _| submit(root, false)))
+        .on_escape(on_key(cx, |root, _, _, _, _| close(root)));
+    let result = match (&files.error, &status) {
+        (Some(reason), _) => kit::Message::new(kit::Tone::Error, reason.clone())
+            .small()
+            .into_any_element(),
+        (_, Ok(path)) => {
+            let words = format!("Splat will move the note to {path} and update links to it.");
+            kit::body_text(words).into_any_element()
+        }
+        (_, Err(reason)) => kit::body_text(reason.clone()).into_any_element(),
+    };
+    let blocked = status.err();
+    let dialog = kit::Dialog::new("world-rename", format!("Rename “{}”", form.note.name))
         .child(kit::secondary_text(form.note.path.clone()))
         .child(kit::field("New name", None, None, field))
-        .child(match (checking, error, &status) {
-            (Some(reason), _, _) => kit::secondary_text(reason).into_any_element(),
-            (_, Some(reason), _) => kit::Message::new(kit::Tone::Error, reason.to_owned())
-                .small()
-                .into_any_element(),
-            (_, _, Ok(path)) => kit::body_text(format!(
-                "Splat will move the note to {path} and update links to it."
-            ))
-            .into_any_element(),
-            (_, _, Err(reason)) => kit::body_text(reason.clone()).into_any_element(),
-        })
+        .child(result)
         .action(
-            kit::Button::secondary(
-                "world-rename-close",
-                if form.changed() {
-                    "Keep draft"
-                } else {
-                    "Cancel"
-                },
-            )
-            .blocked(checking)
-            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                root.app.world_page.files.close(false)
-            })),
-        );
-    if form.changed() {
-        let expected = form.words.clone();
-        let id = form.note.id;
-        dialog = dialog.action(
-            kit::Button::quiet("world-rename-discard", "Discard draft")
-                .blocked(checking)
-                .on_click(kit::clicked(cx, move |root| {
-                    let files = &mut root.app.world_page.files;
-                    if files
-                        .form()
-                        .is_some_and(|form| form.note.id == id && form.words == expected)
-                    {
-                        files.close(true);
-                    }
-                })),
-        );
-    }
-    Some(
-        dialog
-            .action(
-                kit::Button::secondary("world-rename-alias", "Rename and keep alias")
-                    .hint("Keep the old name as an alias for this note.")
-                    .blocked(checking.map(str::to_owned).or_else(|| status.clone().err()))
-                    .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                        if let Some(index) = root.app.lookup.index() {
-                            root.app.world_page.files.submit_rename(
-                                index,
-                                &root.ctx,
-                                crate::world::files::OldName::KeepAlias,
-                            );
-                        }
-                    })),
-            )
-            .action(
-                kit::Button::primary("world-rename-save", "Rename")
-                    .blocked(checking.map(str::to_owned).or_else(|| status.err()))
-                    .on_click(kit::clicked(cx, submit)),
-            )
-            .on_escape(on_key(cx, |root, _, _, _, _| {
-                root.app.world_page.files.close(false)
-            }))
-            .present(window, cx),
-    )
+            kit::Button::secondary("world-rename-close", "Cancel")
+                .on_click(kit::clicked(cx, close)),
+        )
+        .action(
+            kit::Button::secondary("world-rename-alias", "Rename and keep alias")
+                .hint("Keep the old name as an alias for this note.")
+                .blocked(blocked.clone())
+                .on_click(kit::clicked(cx, |root| submit(root, true))),
+        )
+        .action(
+            kit::Button::primary("world-rename-save", "Rename")
+                .blocked(blocked)
+                .on_click(kit::clicked(cx, |root| submit(root, false))),
+        )
+        .on_escape(on_key(cx, |root, _, _, _, _| close(root)));
+    Some(dialog.present(window, cx))
 }

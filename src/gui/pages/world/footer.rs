@@ -1,223 +1,151 @@
-//! A pane's footer messages (`design::outcome::Messages` in a `PaneFrame`): every result
-//! with its Undo, then the reasons, then the notices, from the stores' own lines
-//! (`design::outcome::plain`), drawn by `kit::messages`. Each control's press carries its store's
-//! ticket, so an Undo acts only on the result its line showed; a replaced result's press does
-//! nothing.
+//! The results of acts on notes, with their Undo, for the World page and Lookup.
 use super::{SplatRoot, reader::Host, world};
-use crate::design::outcome::Press;
-use crate::design::outcome::plain::PlainLine;
-use crate::gui::kit;
-use crate::world::FooterAct;
-use gpui::{AnyElement, Context, Window};
+use crate::gui::{kit, kit::acts::Guard};
+use crate::world::texts::DraftUse;
+use gpui::{AnyElement, Context, IntoElement};
+use uuid::Uuid;
 
-/// A receipt belongs to one reader, campaign and choice. A later Rename gets a new ticket.
-pub(super) type CopyOwner = (uuid::Uuid, FooterAct, Option<crate::design::ResultOrder>);
-
-impl Host {
-    pub(crate) fn receipts(
-        self,
-        root: &mut SplatRoot,
-        mut lines: Vec<PlainLine<FooterAct>>,
-    ) -> Vec<PlainLine<FooterAct>> {
-        let Some(campaign) = root.app.campaigns.active_id() else {
-            return lines;
-        };
-        let receipt = self.jump(root).copied.as_ref().and_then(kit::Copied::owner);
-        for line in &mut lines {
-            for at in 0..line.choices.len() {
-                let Some(press) = line.press_choice(at) else {
-                    continue;
-                };
-                if matches!(
-                    press.id,
-                    FooterAct::GoneCopy(_)
-                        | FooterAct::LostCopy(_)
-                        | FooterAct::TextCopy(_)
-                        | FooterAct::CopyKeptLinks
-                        | FooterAct::CopyLinkingFiles(_)
-                ) {
-                    let copied = receipt == Some(&(campaign, press.id, line.ticket_order()));
-                    line.choices[at].form =
-                        crate::design::outcome::plain::ChoiceForm::Copy { copied };
-                }
-            }
-        }
-        lines
-    }
-}
-
-/// A footer press, as the page takes it: its own result and ticks, the trackers' Undo, the
-/// reader's results; then what the view does beside (copy, open).
-pub(super) fn pressed(
-    root: &mut SplatRoot,
-    press: Press<FooterAct>,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if press.id == FooterAct::UndoLinks {
-        root.undo_links(Host::World, press.ticket, cx);
-        return;
-    }
-    if let FooterAct::UndoCreation(id) = press.id {
-        root.undo_creation(id, press.ticket, cx);
-        return;
-    }
-    let Some((campaign, index)) = world(root) else {
+/// Tells the file store the unsaved words of the whole app: no file act may break a link in them.
+pub(super) fn protect(root: &mut SplatRoot) {
+    let Some((campaign, _)) = world(root) else {
         return;
     };
-    let owner = (campaign.id, press.id.clone(), press.ticket_order());
     let app = &mut root.app;
-    if press.id == FooterAct::UndoNameDraft {
-        let page = &mut app.world_page;
-        if let Some(ticket) = press.ticket
-            && let Some(id) = page
-                .files
-                .undo_name(ticket, &index, app.world_notes.texts())
-        {
-            page.press_note(id);
-            root.pages.world.focus_rename = true;
-            cx.notify();
-        }
-        return;
-    }
-    if matches!(press.id, FooterAct::UndoDelete | FooterAct::DeletedPage(_)) {
-        if let Some(ticket) = press.ticket {
-            app.world_page
-                .files
-                .press(press.id, ticket, index, &root.ctx);
-            cx.notify();
-        }
-        return;
-    }
-    if press.id == FooterAct::UndoAnswerDraft {
-        root.pages.world.focus_answer = true;
-    }
-    if press.id == FooterAct::UndoThreadDraft {
-        if let (Some(id), Some(ticket)) = (app.world_page.selected(), press.ticket) {
-            root.pages
-                .world
-                .threads
-                .undo_discard(campaign.id, id, ticket);
-            cx.notify();
-        }
-        return;
-    }
-    if press.id == FooterAct::UndoThread {
-        if let (Some(id), Some(ticket)) = (app.world_page.selected(), press.ticket) {
-            app.sessions.undo_thread(id, ticket);
-            app.world_page
-                .reload
-                .add(crate::lookup::Changed::Everything);
-            cx.notify();
-        }
-        return;
-    }
-    let effect = app.world_page.footer_press_plain(
-        press,
-        &index,
-        &campaign,
-        &mut crate::trackers::Reader(&mut app.trackers),
-        &app.lookup.reader,
+    let mut drafts = app.world_page.draft_uses();
+    drafts.extend(app.world_page.reader.draft_uses());
+    drafts.extend(app.lookup.reader.draft_uses());
+    drafts.extend(
+        app.lookup
+            .generated_card()
+            .and_then(|card| Some(card.place.as_ref()?.draft_use())),
     );
-    root.reader_effect(Host::World, owner, effect, window, cx);
+    drafts.extend(root.pages.world.thread_uses(campaign.id));
+    drafts.extend(app.sessions.draft_uses(&campaign.path, &app.timeline));
+    drafts.extend(app.encounters.draft_uses());
+    if app.library.dirty()
+        && let Some(file) = app.library.open_file()
+    {
+        drafts.push(DraftUse {
+            note: None,
+            path: crate::world::indexed_path(&campaign.path, &file),
+            words: app.library.draft_text().to_owned(),
+        });
+    }
+    app.world_notes.texts().set_drafts(drafts);
+    app.world_page.files.npc_waits = [
+        app.world_page.has_generated(),
+        app.lookup.npc.is_some() || app.lookup.acts.newest_first().any(|act| !act.dismissed),
+    ];
 }
 
-impl SplatRoot {
-    pub(crate) fn undo_links(
-        &mut self,
-        host: Host,
-        ticket: Option<crate::design::results::Ticket>,
-        cx: &mut Context<Self>,
-    ) {
-        if let (Some(ticket), Some(index)) = (ticket, self.app.lookup.index()) {
-            let page = &mut self.app.world_page;
-            let reader = match host {
-                Host::World => &page.reader,
-                Host::Lookup => &self.app.lookup.reader,
-            };
-            page.creations.press_links(reader, ticket, index, &self.ctx);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn undo_creation(
-        &mut self,
-        id: uuid::Uuid,
-        ticket: Option<crate::design::results::Ticket>,
-        cx: &mut Context<Self>,
-    ) {
-        if let (Some(ticket), Some(index)) = (ticket, self.app.lookup.index()) {
-            let page = &mut self.app.world_page;
-            page.creations.press(id, ticket, &index, &self.ctx);
-            cx.notify();
-        }
-    }
-
-    /// Recheck the drafts in this window after the disk check answers.
-    pub(in crate::gui::pages) fn follow_creation_undo(&mut self) {
-        let app = &mut self.app;
-        if !app.world_page.creations.checking() && !app.world_page.files.checking() {
-            return;
-        }
-        let open = app.campaigns.active_campaign();
-        let deleted =
-            app.world_page
-                .follow_creation_undo(open.as_ref(), &mut app.lookup, |target| {
-                    open.as_ref().is_some_and(|campaign| {
-                        self.pages
-                            .world
-                            .thread_protects(campaign, &mut app.sessions, target)
-                            || app
-                                .sessions
-                                .draft_links_to(&campaign.path, &app.timeline, target)
-                            || app.encounters.draft_links_to(target)
-                            || (app.library.dirty()
-                                && app.library.open_file().is_some_and(|file| {
-                                    let path = crate::world::indexed_path(&campaign.path, &file);
-                                    target.source(&path, app.library.draft_text())
-                                }))
-                    })
-                });
-        if let Some(id) = deleted {
-            super::list::after_delete(self, id);
-        } else if app.world_page.files.form().is_some() && !app.world_page.files.checking() {
-            self.pages.world.focus_rename = true;
-        }
-    }
-
-    /// World and Lookup share the same reader and the same file and clipboard actions.
-    pub(crate) fn reader_effect(
-        &mut self,
-        host: Host,
-        owner: CopyOwner,
-        effect: Option<crate::world::model::Effect>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match effect {
-            Some(crate::world::model::Effect::Copy(words)) => {
-                host.jump(self).copied = Some(kit::Copied::write(owner, words, window, cx));
-            }
-            Some(crate::world::model::Effect::Edit(path)) => {
-                self.open_file(&kit::OpenFile::Edit(path), cx)
-            }
-            None => {}
-        }
-        cx.notify();
+fn guard() -> Guard {
+    Guard {
+        blocked: None,
+        allow: |root| {
+            protect(root);
+            true
+        },
     }
 }
 
-/// The lines as kit messages.
-pub(super) fn render(
+/// The results of the shown note, and the unsaved words of notes that are gone.
+pub(crate) fn note_acts(
     root: &mut SplatRoot,
-    id: impl Into<kit::messages::Footer>,
-    lines: Vec<PlainLine<FooterAct>>,
+    host: Host,
+    open: Option<Uuid>,
+    scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    kit::messages::lines(
+    if let Some(words) = root.app.world_page.files.copy.take() {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
+    }
+    let (id, files_id) = match host {
+        Host::World => ("world-result", "world-file-result"),
+        Host::Lookup => ("lookup-result", "lookup-file-result"),
+    };
+    let files = &root.app.world_page.files;
+    let gone = host == Host::World;
+    let acts = (files.acts).shown(|owner| files.shows_act(owner, open, gone));
+    let mut lines = kit::acts::guarded(
+        files_id,
+        scope,
+        acts,
+        cx,
+        |root| &mut root.app.world_page.files,
+        |files| &mut files.acts,
+        guard(),
+    );
+    let (reader, store): (_, fn(&mut SplatRoot) -> &mut crate::world::Reader) = match host {
+        Host::World => (&root.app.world_page.reader, |root| {
+            &mut root.app.world_page.reader
+        }),
+        Host::Lookup => (&root.app.lookup.reader, |root| &mut root.app.lookup.reader),
+    };
+    let acts = (reader.acts).shown(|owner| reader.shows_act(owner, open));
+    lines.extend(kit::acts::guarded(
         id,
-        &super::detail_scope(),
-        Host::World.receipts(root, lines),
-        kit::messages::handler(cx, pressed),
-    )
+        scope,
+        acts,
+        cx,
+        store,
+        |reader| &mut reader.acts,
+        guard(),
+    ));
+    for waiting in reader.waiting() {
+        let (note, part) = (waiting.note, waiting.part);
+        let id = |act: &str| host.id(format!("world-waiting-{act}-{note}-{}", part.key()));
+        let discard = kit::Button::quiet(id("discard"), "Discard")
+            .density(crate::gui::theme::Density::Read)
+            .on_click(kit::clicked(cx, move |root| {
+                host.reader(root).discard_waiting(note, part);
+            }));
+        let message = kit::Message::new(kit::Tone::Warning, waiting.message)
+            .copy_draft(id("copy"), waiting.words)
+            .action(discard);
+        lines.push(message.into_any_element());
+    }
+    lines
+}
+
+/// Every result that the World page shows in its pane.
+pub(super) fn page_acts(
+    root: &mut SplatRoot,
+    open: Option<Uuid>,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let scope = &super::detail_scope();
+    let shown = open.unwrap_or_default();
+    root.app.sessions.thread_acts.open(shown);
+    let page = &root.app.world_page;
+    let acts = page.acts.shown(|owner| page.shows_act(owner));
+    let mut lines = kit::acts(
+        "world-page-result",
+        scope,
+        acts,
+        cx,
+        |root| &mut root.app.world_page,
+        |page| &mut page.acts,
+    );
+    if let Some((campaign, note)) = root.app.campaigns.active_id().zip(open) {
+        let threads = &root.pages.world.threads;
+        lines.extend(kit::acts(
+            "world-thread-draft-result",
+            scope,
+            (threads.acts).shown(|owner| super::threads::Fields::is_of(owner, campaign, note)),
+            cx,
+            |root| &mut root.pages.world.threads,
+            |threads| &mut threads.acts,
+        ));
+        let (note, acts) = (note.to_string(), &root.app.sessions.thread_acts);
+        lines.extend(kit::acts(
+            "world-thread-result",
+            scope,
+            acts.shown(|owner| owner.contains(&note)),
+            cx,
+            |root| &mut root.app.sessions,
+            |sessions| &mut sessions.thread_acts,
+        ));
+    }
+    lines.extend(note_acts(root, Host::World, open, scope, cx));
+    lines
 }

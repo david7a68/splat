@@ -1,10 +1,13 @@
 //! Schema-2 notes: their flat properties, model edits, and the writer. Loading never writes files.
 use super::{
-    Entry, Mapping, Value,
+    DataFence, Entry, Mapping, Value,
     layout::{Field, Flag, FlagKind},
     links::fold,
     patch_fields,
 };
+use super::{Yaml, list_formats, stat_blocks};
+use std::collections::HashMap;
+use uuid::Uuid;
 
 // Declare each key once. Copies, link checks and edits need the same reference shapes
 // as the reader and writer. Stat block and aliases predate the usual property spelling.
@@ -37,8 +40,6 @@ world_properties! {
         "reward";
 }
 
-/// A hand-written, unquoted `[[Name]]` reads as two nested YAML lists. Never take just
-/// the first name from a larger list.
 fn bare_link(value: &Value) -> Option<Value> {
     let [inner] = value.as_sequence()?.as_slice() else {
         return None;
@@ -49,7 +50,6 @@ fn bare_link(value: &Value) -> Option<Value> {
     Some(format!("[[{name}]]").into())
 }
 
-/// One Obsidian list property may also be a single text value, or empty.
 fn text_list(value: &Value) -> bool {
     value.is_null()
         || value.is_string()
@@ -103,7 +103,6 @@ fn world_field(key: &str) -> Field {
     }
 }
 
-/// The parser's warning for this property. A fault on another field leaves it editable.
 pub fn unread_world<'a>(entry: &'a Entry, key: &str) -> Option<&'a Flag> {
     if entry.flags.is_empty() {
         return None;
@@ -112,7 +111,6 @@ pub fn unread_world<'a>(entry: &'a Entry, key: &str) -> Option<&'a Flag> {
     entry.flags.iter().find(|flag| flag.kind == kind)
 }
 
-/// The name and correction for a property the reader could not use.
 fn world_fault(key: &'static str, line: usize, text: &str) -> Flag {
     let (shown, line) = unread_value(text, line);
     let label = layout_label(key);
@@ -144,7 +142,6 @@ fn layout_label(key: &str) -> String {
     }
 }
 
-/// A World type can be a built-in name or the DM's own words.
 fn type_word(word: &str) -> bool {
     word.len() <= 40
         && word.starts_with(|c: char| c.is_alphabetic())
@@ -154,15 +151,10 @@ fn type_word(word: &str) -> bool {
 }
 
 pub fn flat_reference(value: &Value) -> Value {
-    if let Some(link) = value.get("link").and_then(Value::as_str) {
+    if let Some(link) = value["link"].as_str() {
         let terms = ["id", "key"]
             .iter()
-            .filter_map(|key| {
-                value
-                    .get(*key)
-                    .and_then(Value::as_str)
-                    .map(|v| format!("{key}={v}"))
-            })
+            .filter_map(|key| value[*key].as_str().map(|v| format!("{key}={v}")))
             .collect::<Vec<_>>();
         if !terms.is_empty() {
             return format!("{link} %% splat {} %%", terms.join(" ")).into();
@@ -181,7 +173,7 @@ pub(super) fn model_reference(value: Value) -> Value {
         if let Some((link, _)) = raw.split_once(" %% splat ") {
             let mut fields = Mapping::new();
             for key in ["id", "key"] {
-                if let Some(value) = super::list_formats::machine(raw, key) {
+                if let Some(value) = list_formats::machine(raw, key) {
                     fields.insert(key.into(), value.into());
                 }
             }
@@ -193,14 +185,13 @@ pub(super) fn model_reference(value: Value) -> Value {
         if super::resource_key(raw) {
             return Value::Mapping([("key".into(), value)].into_iter().collect());
         }
-        if uuid::Uuid::parse_str(raw).is_ok() {
+        if Uuid::parse_str(raw).is_ok() {
             return Value::Mapping([("id".into(), value)].into_iter().collect());
         }
     }
     value
 }
 
-/// Give each reference in `fields` its model form. The reader and the writer share this.
 pub(super) fn model_references(fields: &mut Mapping) {
     // Not an edit in place: `remove` puts the last field where the origin was, and `insert`
     // puts the origin last. The writer lays out marked data in field order, so this order is
@@ -213,10 +204,7 @@ pub(super) fn model_references(fields: &mut Mapping) {
             *value = model_reference(std::mem::take(value));
         }
     }
-    if let Some(world) = fields
-        .get_mut("splat_world")
-        .and_then(Value::as_mapping_mut)
-    {
+    if let Some(world) = fields.mapping_mut("splat_world") {
         for key in WORLD_REFERENCES {
             if let Some(value) = world.get_mut(key) {
                 *value = model_reference(std::mem::take(value));
@@ -225,8 +213,6 @@ pub(super) fn model_references(fields: &mut Mapping) {
     }
 }
 
-/// A value the reader could not read, as UI words name it: in curly quotation marks, on one
-/// line. A control character, such as a tab, reads as a space.
 pub(crate) fn quoted(value: &str) -> String {
     let words: String = value
         .chars()
@@ -235,11 +221,8 @@ pub(crate) fn quoted(value: &str) -> String {
     format!("“{words}”")
 }
 
-/// The longest unread value a warning quotes whole, in characters.
 pub const SHORT_VALUE: usize = 40;
 
-/// `quoted`, cut to its first and last words around `…` when the value is longer than
-/// [`SHORT_VALUE`] characters. None when the whole value fits.
 pub(crate) fn quoted_short(value: &str) -> Option<String> {
     const END: usize = 12;
     let chars: Vec<char> = value
@@ -254,19 +237,31 @@ pub(crate) fn quoted_short(value: &str) -> Option<String> {
     Some(format!("“{}…{}”", start.trim_end(), end.trim_start()))
 }
 
-/// The text of a value that was not read, without its comment, and its line. A list written
-/// below its key names its first item that is not text; the key's line names the rest.
+/// Each comment of some YAML, to the end of its line: without it, the YAML reads as the same value.
+pub fn comments(yaml: &str) -> Vec<&str> {
+    let read = |yaml: &str| serde_yaml_ng::from_str::<Value>(yaml).ok();
+    let mut found = Vec::new();
+    let (mut value, mut after) = (None, 0);
+    for (at, _) in yaml.match_indices('#') {
+        if at < after || !yaml[..at].is_empty() && !yaml[..at].ends_with(char::is_whitespace) {
+            continue;
+        }
+        let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
+        let value = value.get_or_insert_with(|| read(yaml));
+        if value.is_some() && read(&format!("{}{}", &yaml[..at], &yaml[end..])) == *value {
+            found.push(&yaml[at..end]);
+            after = end;
+        }
+    }
+    found
+}
+
 fn unread_value(text: &str, key_line: usize) -> (String, usize) {
     let lines: Vec<&str> = text.lines().collect();
     let shown = |raw: &str| {
         let raw = raw.trim();
-        let parsed = serde_yaml_ng::from_str::<Value>(raw).ok();
-        // A comment starts at ` #` outside quotes: cutting there reads as the same value.
-        raw.match_indices(" #")
-            .map(|(at, _)| raw[..at].trim_end())
-            .find(|cut| parsed.is_some() && serde_yaml_ng::from_str::<Value>(cut).ok() == parsed)
-            .unwrap_or(if raw.starts_with('#') { "" } else { raw })
-            .to_owned()
+        let comment = comments(raw).first().map_or(0, |comment| comment.len());
+        raw[..raw.len() - comment].trim_end().to_owned()
     };
     let on_key = lines
         .get(key_line.saturating_sub(1))
@@ -317,132 +312,102 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
             }
         }
     }
-    let flag = |flags: &mut Vec<Flag>, key: &str, message: &str| {
-        let line = text
-            .lines()
-            .position(|line| {
-                !line.starts_with([' ', '\t'])
-                    && line.split_once(':').is_some_and(|(raw, _)| {
-                        serde_yaml_ng::from_str::<Value>(raw)
-                            .ok()
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                            .as_deref()
-                            == Some(key)
+    let line = |key: &str| {
+        text.lines()
+            .position(|s| {
+                !s.starts_with([' ', '\t'])
+                    && s.split_once(':').is_some_and(|(k, _)| {
+                        serde_yaml_ng::from_str::<Value>(k).is_ok_and(|v| v.as_str() == Some(key))
                     })
             })
-            .map_or(1, |at| at + 1);
-        flags.push(Flag::new(line, message.into()));
+            .map_or(1, |i| i + 1)
     };
-    {
-        super::list_formats::read(text, fields, &mut flags);
-        let kind = fields
-            .get("splat_kind")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        if [
-            "rule",
-            "effect",
-            "sequence",
-            "strategy",
-            "seed",
-            "rule_group",
-        ]
-        .contains(&kind.as_str())
-        {
-            fields
-                .entry(Value::from(format!("splat_{kind}")))
-                .or_insert_with(|| Value::Mapping(Mapping::new()));
+    list_formats::read(text, fields, &mut flags);
+    let kind = fields.field("splat_kind").as_str().unwrap_or("").to_owned();
+    if matches!(
+        kind.as_str(),
+        "rule" | "effect" | "sequence" | "strategy" | "seed" | "rule_group"
+    ) {
+        fields
+            .entry(Value::from(format!("splat_{kind}")))
+            .or_insert_with(|| Value::Mapping(Mapping::new()));
+    }
+    for key in REFERENCE_FIELDS {
+        let Some(value) = fields.get_mut(key) else {
+            continue;
+        };
+        if key != "splat_origin" && value.is_string() {
+            *value = Value::Sequence(vec![std::mem::take(value)]);
         }
-        for key in ["splat_origin", "splat_sources", "splat_requires"] {
-            // One text reads as a list of one, as Obsidian shows a text property.
-            if key != "splat_origin"
-                && let Some(value) = fields.get_mut(key)
-                && value.is_string()
-            {
-                *value = Value::Sequence(vec![std::mem::take(value)]);
-            }
-            let invalid = fields.get(key).is_some_and(|value| {
-                if key == "splat_origin" {
-                    !value.is_string() && !value.is_null()
-                } else {
-                    !value
-                        .as_sequence()
-                        .is_some_and(|values| values.iter().all(Value::is_string))
-                }
-            });
-            if invalid {
-                fields.remove(key);
-                flag(&mut flags, key, &format!("{key}: value not read"));
-                // What the note requires is then unknown, not nothing (`required_references`).
-                if key == "splat_requires"
-                    && let Some(last) = flags.last_mut()
-                {
-                    last.kind = FlagKind::Unread(Field::Requires);
-                }
-            }
-        }
-        if fields.get("splat_kind").and_then(Value::as_str) == Some("world") {
-            if !fields.contains_key("splat_type") {
-                flag(&mut flags, "splat_type", "splat_type: value not set");
-            }
-            if fields.remove("splat_world").is_some() {
-                flag(&mut flags, "splat_world", "Unused data ignored");
-            }
-            let mut world = Mapping::new();
-            let mut unread = |key, flat| {
-                flag(&mut flags, flat, "");
-                let last = flags.last_mut().unwrap();
-                *last = world_fault(key, last.line, text);
+        let valid = match key {
+            "splat_origin" => value.is_string() || value.is_null(),
+            _ => value
+                .as_sequence()
+                .is_some_and(|a| a.iter().all(Value::is_string)),
+        };
+        if !valid {
+            fields.remove(key);
+            let kind = if key == "splat_requires" {
+                FlagKind::Unread(Field::Requires)
+            } else {
+                FlagKind::Plain
             };
-            // Tags and the older Obsidian spellings remain top-level properties.
-            for (key, old) in [("tags", "tag"), ("aliases", "alias")] {
-                let flat = if fields.contains_key(key) { key } else { old };
-                if flat != "aliases" && fields.get(flat).is_some_and(|value| !text_list(value)) {
-                    unread(key, flat);
-                }
-            }
-            for &(key, flat) in WORLD_FIELDS {
-                if let Some(value) = fields.remove(flat) {
-                    match world_value(key, value) {
-                        Some(value) => {
-                            world.insert(key.into(), value);
-                        }
-                        None => unread(key, flat),
-                    }
-                }
-            }
-            fields.insert("splat_world".into(), Value::Mapping(world));
+            flags.push(Flag::of(kind, line(key), format!("{key}: value not read")));
         }
-        if let Some(pages) = fields.remove("splat_pages") {
-            let reference = fields
-                .entry(Value::String("splat_reference".into()))
-                .or_insert(Value::Mapping(Mapping::new()));
-            if let Some(reference) = reference.as_mapping_mut() {
-                match expand_pages(&pages) {
-                    Some(pages) => {
-                        reference.insert("pages".into(), pages);
+    }
+    if kind == "world" {
+        if !fields.contains_key("splat_type") {
+            flags.push(Flag::new(
+                line("splat_type"),
+                "splat_type: value not set".into(),
+            ));
+        }
+        if fields.remove("splat_world").is_some() {
+            flags.push(Flag::new(line("splat_world"), "Unused data ignored".into()));
+        }
+        let mut world = Mapping::new();
+        let mut unread = |key, flat: &str| flags.push(world_fault(key, line(flat), text));
+        // Tags and the older Obsidian spellings remain top-level properties.
+        for (key, old) in [("tags", "tag"), ("aliases", "alias")] {
+            let flat = if fields.contains_key(key) { key } else { old };
+            if flat != "aliases" && fields.get(flat).is_some_and(|value| !text_list(value)) {
+                unread(key, flat);
+            }
+        }
+        for &(key, flat) in WORLD_FIELDS {
+            if let Some(value) = fields.remove(flat) {
+                match world_value(key, value) {
+                    Some(value) => {
+                        world.insert(key.into(), value);
                     }
-                    None => flag(
-                        &mut flags,
-                        "splat_pages",
-                        "splat_pages: use page numbers or ranges",
-                    ),
+                    None => unread(key, flat),
                 }
+            }
+        }
+        fields.insert("splat_world".into(), Value::Mapping(world));
+    }
+    if let Some(pages) = fields.remove("splat_pages") {
+        let reference = fields
+            .entry(Value::String("splat_reference".into()))
+            .or_insert(Value::Mapping(Mapping::new()));
+        if let Some(reference) = reference.as_mapping_mut() {
+            match expand_pages(&pages) {
+                Some(pages) => {
+                    reference.insert("pages".into(), pages);
+                }
+                None => flags.push(Flag::new(
+                    line("splat_pages"),
+                    "splat_pages: use page numbers or ranges".into(),
+                )),
             }
         }
     }
     model_references(fields);
-    let kind = fields
-        .get("splat_kind")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    if super::stat_blocks::owns(&kind, fields.contains_key("splat_character")) {
-        super::stat_blocks::read_tables(&kind, text, fields, &mut flags);
+    if stat_blocks::owns(&kind, fields.contains_key("splat_character")) {
+        stat_blocks::read_tables(&kind, text, fields, &mut flags);
     }
     if kind == "creature" && !fields.contains_key("splat_character") {
-        super::stat_blocks::normalize_plain_stats(fields);
+        stat_blocks::normalize_plain_stats(fields);
     }
     flags
 }
@@ -470,35 +435,37 @@ fn expand_pages(value: &Value) -> Option<Value> {
     Some(Value::Sequence(pages))
 }
 
-/// Patch canonical fields in their original flat property or marked end fence.
-/// This is for model-based copy and repair code. It never renders the note body.
+pub(super) fn changed(original: &Entry, changes: &[(&str, Option<Value>)]) -> Mapping {
+    let mut fields = (*original.fields).clone();
+    for (key, value) in changes {
+        match value {
+            Some(value) => fields.insert((*key).into(), value.clone()),
+            None => fields.remove(*key),
+        };
+    }
+    fields
+}
+
 pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
     let text = crate::normalise_line_endings(text);
     let original = Entry::parse("note.md", &text)?;
-    if ["campaign", "encounter_group", "encounter"].contains(&original.kind.as_str()) {
-        return super::list_formats::patch(&text, changes);
+    if list_formats::resolves_fields(&original) {
+        return list_formats::patch_parsed(&text, original, changes, None);
     }
-    let roots = if super::stat_blocks::owns(
+    let roots = if stat_blocks::owns(
         &original.kind,
         original.fields.contains_key("splat_character"),
     ) {
-        super::stat_blocks::data_roots(&original.kind)
+        stat_blocks::data_roots(&original.kind)
     } else {
         &[]
     };
-    let mut expected = (*original.fields).clone();
-    for (key, value) in changes {
-        if let Some(value) = value {
-            expected.insert((*key).into(), value.clone());
-        } else {
-            expected.remove(*key);
-        }
-    }
+    let mut expected = changed(&original, changes);
     // Facts and their import fingerprint must change together. Read back the complete edit.
     let edit_table = changes.iter().any(|(key, _)| roots.contains(key));
     let mut after = text.into_owned();
     if edit_table {
-        after = super::stat_blocks::patch(&original, after, &mut expected)?;
+        after = stat_blocks::patch(&original, after, &mut expected)?;
     }
     for (key, value) in changes {
         if roots.contains(key) {
@@ -507,84 +474,37 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
         if *key == "splat_world"
             && let Some(world) = value.as_ref().and_then(Value::as_mapping)
         {
-            let changes: Vec<_> = WORLD_FIELDS
-                .iter()
-                .filter_map(|(old, flat)| {
-                    let previous = original
-                        .fields
-                        .get("splat_world")
-                        .and_then(|world| world.get(*old));
-                    (previous != world.get(*old))
-                        .then(|| (*flat, world.get(*old).map(flat_reference)))
-                })
-                .collect();
-            after = patch_fields(&after, &changes)?;
+            let old = original.fields.field("splat_world");
+            after = patch_fields(&after, &world_changes(old, world))?;
             continue;
         }
-        let direct = format!("<!-- splat:yaml path={key} -->");
-        let payload = "<!-- splat:yaml path=splat_payload -->";
-        let direct = fence_value(&after, &direct)?;
-        let payload = fence_value(&after, payload)?.filter(|range| {
-            serde_yaml_ng::from_str::<Mapping>(&fence_text(&after[range.clone()]))
-                .is_ok_and(|payload| payload.contains_key(*key))
+        let payload = DataFence::find(&after, "splat_payload")?.and_then(|fence| {
+            let data = serde_yaml_ng::from_str::<Mapping>(&fence.code).ok()?;
+            data.contains_key(*key).then_some((fence, data))
         });
-        let marked = direct
-            .map(|range| (range, false))
-            .or_else(|| payload.map(|range| (range, true)));
-        if let Some((range, in_payload)) = marked {
-            let (start, stop) = (range.start, range.end);
-            let encoded = if in_payload {
-                let mut payload: Mapping =
-                    serde_yaml_ng::from_str(&fence_text(&after[start..stop]))
-                        .map_err(|e| e.to_string())?;
-                if let Some(value) = value {
-                    payload.insert((*key).into(), value.clone());
-                } else {
-                    payload.remove(*key);
-                }
-                serde_yaml_ng::to_string(&payload).map_err(|e| e.to_string())?
-            } else {
-                serde_yaml_ng::to_string(
-                    value
-                        .as_ref()
-                        .ok_or("Cannot remove a required data fence")?,
-                )
-                .map_err(|e| e.to_string())?
+        if let Some(fence) = DataFence::find(&after, key)? {
+            let value = value
+                .as_ref()
+                .ok_or("Cannot remove a required data fence")?;
+            fence.replace(&mut after, &yaml(value)?);
+        } else if let Some((fence, mut data)) = payload {
+            match value {
+                Some(v) => data.insert((*key).into(), v.clone()),
+                None => data.remove(*key),
             };
-            let encoded = if after[start..stop].starts_with('>') {
-                encoded
-                    .lines()
-                    .map(|line| format!("> {line}\n"))
-                    .collect::<String>()
-            } else {
-                encoded
-            };
-            after.replace_range(start..stop, &encoded);
+            fence.replace(&mut after, &yaml(&data)?);
         } else {
-            let flat = value.as_ref().map(|value| {
-                if let Value::Sequence(values) = value {
-                    Value::Sequence(values.iter().map(flat_reference).collect())
-                } else {
-                    flat_reference(value)
-                }
-            });
-            if key.starts_with("splat_") && flat.as_ref().is_some_and(Value::is_mapping) {
-                let encoded =
-                    serde_yaml_ng::to_string(flat.as_ref().unwrap()).map_err(|e| e.to_string())?;
-                after = patch_fields(&after, &[(*key, None)])?;
-                after.push_str(&format!(
-                    "\n## Splat data\n\n<!-- splat:yaml path={key} -->\n\n```yaml\n{encoded}```\n"
-                ));
-                after = folded_data(&after);
+            let flat = value.as_ref().map(flatten);
+            if key.starts_with("splat_")
+                && let Some(data) = flat.as_ref().filter(|v| v.is_mapping())
+            {
+                after = patch_fence(&patch_fields(&after, &[(*key, None)])?, key, data)?;
                 continue;
             }
             after = patch_fields(&after, &[(*key, flat)])?;
         }
     }
     let checked = Entry::parse("note.md", &after)?;
-    if edit_table {
-        super::stat_blocks::include_printed_vitals(&original, &checked, &mut expected);
-    }
     // A repair of individual cells may leave other flagged cells for the DM.
     let table_only = edit_table && changes.iter().all(|(key, _)| roots.contains(key));
     if *checked.fields != expected || (!table_only && !checked.flags.is_empty()) {
@@ -593,49 +513,24 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
     Ok(after)
 }
 
-/// Replace non-printing data while retaining the surrounding note and fence.
+fn yaml(value: &impl serde::Serialize) -> Result<String, String> {
+    serde_yaml_ng::to_string(value).map_err(|e| e.to_string())
+}
+
 pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String, String> {
-    let marker = format!("<!-- splat:yaml path={key} -->");
-    let encoded = serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?;
+    let encoded = yaml(value)?;
     let mut after = text.to_owned();
-    if let Some(range) = fence_value(text, &marker)? {
-        let encoded = if text[range.clone()].starts_with('>') {
-            encoded
-                .lines()
-                .map(|line| format!("> {line}\n"))
-                .collect::<String>()
-        } else {
-            encoded
-        };
-        after.replace_range(range, &encoded);
+    if let Some(fence) = DataFence::find(text, key)? {
+        fence.replace(&mut after, &encoded);
     } else {
         after.push_str(&format!(
-            "\n## Splat data\n\n{marker}\n\n```yaml\n{encoded}```\n"
+            "\n## Splat data\n\n<!-- splat:yaml path={key} -->\n\n```yaml\n{encoded}```\n"
         ));
         after = folded_data(&after);
     }
     Ok(after)
 }
 
-fn fence_value(text: &str, marker: &str) -> Result<Option<std::ops::Range<usize>>, String> {
-    let Some(at) = text.find(marker).map(|at| at + marker.len()) else {
-        return Ok(None);
-    };
-    let open = text[at..].find("```yaml").ok_or("Missing data fence")? + at + "```yaml".len();
-    let start = text[open..].find('\n').ok_or("Missing data line")? + open + 1;
-    let stop = ["\n```", "\n> ```"]
-        .into_iter()
-        .filter_map(|close| text[start..].find(close))
-        .min()
-        .ok_or("Missing fence end")?
-        + start
-        + 1;
-    Ok(Some(start..stop))
-}
-
-/// The other names an entry answers to: a World note's `aliases`, or the top-level `aliases`
-/// (Obsidian's property, or its older `alias`) of any other entry, such as a plain note or a
-/// built-in rule's old name after a rename. Obsidian takes one name or a list (`one_or_many`).
 pub fn aliases(entry: &Entry) -> Vec<&str> {
     entry
         .fields
@@ -647,8 +542,6 @@ pub fn aliases(entry: &Entry) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-/// The words of a property that Obsidian lets hold one value or a list of them (`aliases`,
-/// `tags`): `aliases: Champion` is one name, as `aliases: [Champion]` is. Other values hold none.
 pub fn one_or_many(value: &Value) -> Vec<&str> {
     match value {
         Value::String(one) => vec![one.as_str()],
@@ -659,7 +552,6 @@ pub fn one_or_many(value: &Value) -> Vec<&str> {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many entries the [`Readable`] indexes and answers visited on this thread (tests).
     pub static READABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg_attr(not(any(test, feature = "test-support")), allow(unused_variables))]
@@ -668,18 +560,13 @@ fn visited(entries: usize) {
     READABLE_VISITS.with(|count| count.set(count.get() + entries));
 }
 
-/// The entries a readable requirement or link can name, indexed once (a load makes one for all
-/// of its notes and keeps it), so each answer reads only the entries that match: by path and
-/// file name (a `[[link]]`), by key, by id, and by name or alias. Names compare without regard
-/// to ASCII case. It holds its own handles to the entries (`Entry` is shared), so an owner such
-/// as the catalogue keeps one beside its entries; nothing builds one to answer a single question.
 #[derive(Clone, Debug, Default)]
 pub struct Readable {
     entries: Vec<Entry>,
-    by_file: std::collections::HashMap<String, Vec<usize>>,
-    by_key: std::collections::HashMap<String, Vec<usize>>,
-    by_id: std::collections::HashMap<uuid::Uuid, Vec<usize>>,
-    by_name: std::collections::HashMap<String, Vec<usize>>,
+    by_file: HashMap<String, Vec<usize>>,
+    by_key: HashMap<String, Vec<usize>>,
+    by_id: HashMap<Uuid, Vec<usize>>,
+    by_name: HashMap<String, Vec<usize>>,
 }
 
 impl Readable {
@@ -687,7 +574,7 @@ impl Readable {
         let entries: Vec<Entry> = entries.into_iter().cloned().collect();
         visited(entries.len());
         let mut index = Self::default();
-        fn add(map: &mut std::collections::HashMap<String, Vec<usize>>, key: String, at: usize) {
+        fn add(map: &mut HashMap<String, Vec<usize>>, key: String, at: usize) {
             let list = map.entry(key).or_default();
             if list.last() != Some(&at) {
                 list.push(at);
@@ -716,47 +603,44 @@ impl Readable {
         index
     }
 
-    /// The entries in `map` under `name` (in any case, by the one fold) that `keep` keeps, each
-    /// once.
     fn found(
         &self,
-        map: &std::collections::HashMap<String, Vec<usize>>,
+        map: &HashMap<String, Vec<usize>>,
         name: &str,
         keep: &impl Fn(&Entry) -> bool,
     ) -> Vec<&Entry> {
-        let mut places: Vec<usize> = map
-            .get(&fold(name))
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect();
-        places.sort_unstable();
-        places.dedup();
+        let Some(places) = map.get(&fold(name)) else {
+            return vec![];
+        };
         visited(places.len());
         places
-            .into_iter()
-            .map(|at| &self.entries[at])
-            .filter(|entry| keep(entry))
+            .iter()
+            .map(|&i| &self.entries[i])
+            .filter(|e| keep(e))
             .collect()
     }
 
-    /// The entry with this id, when one was indexed.
-    pub fn entry(&self, id: uuid::Uuid) -> Option<&Entry> {
+    pub fn entry(&self, id: Uuid) -> Option<&Entry> {
         let at = *self.by_id.get(&id)?.first()?;
         visited(1);
         Some(&self.entries[at])
     }
 
-    /// The entries that `keep` keeps with this name or alias, in any case.
     pub fn named(&self, name: &str, keep: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
         self.found(&self.by_name, name, &keep)
     }
 
-    /// The one entry that `keep` keeps which `raw` names: a `[[link]]` by path or file name
-    /// (else its words, read as below), else a key, an id, or a name or alias that one entry
-    /// has. An ambiguous name resolves to nothing.
-    pub fn resolve(&self, raw: &str, keep: impl Fn(&Entry) -> bool) -> Result<uuid::Uuid, String> {
-        self.resolve_kept(raw, &keep)
+    /// The entries whose file, name or alias is `lower`.
+    pub fn files_named(&self, lower: &str) -> Vec<&Entry> {
+        let maps = [&self.by_file, &self.by_name].into_iter();
+        let mut found: Vec<usize> = maps
+            .filter_map(|map| map.get(lower))
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found.into_iter().map(|at| &self.entries[at]).collect()
     }
 
     fn link_target(raw: &str) -> Option<&str> {
@@ -769,77 +653,61 @@ impl Readable {
         )
     }
 
-    /// Copying a folder used to apply one redirect per entry in order. Keep
-    /// the first match across all spellings, including names shared by two
-    /// files. Ordinary editing still rejects ambiguous names in `resolve`.
+    fn identities(&self, raw: &str) -> impl Iterator<Item = usize> + '_ {
+        let id = Uuid::parse_str(raw).ok().and_then(|id| self.by_id.get(&id));
+        self.by_key
+            .get(raw)
+            .into_iter()
+            .chain(id)
+            .flatten()
+            .copied()
+    }
+
     pub fn first_copy_target(&self, mut raw: &str) -> Option<usize> {
         let mut first = None;
         while let Some(target) = Self::link_target(raw) {
-            first = first
-                .into_iter()
-                .chain(
-                    self.by_file
-                        .get(&fold(target))
-                        .and_then(|v| v.first())
-                        .copied(),
-                )
-                .min();
+            if let Some(&i) = self.by_file.get(&fold(target)).and_then(|v| v.first()) {
+                first = Some(first.map_or(i, |n: usize| n.min(i)));
+            }
             raw = target;
         }
-        [
-            first.as_ref(),
-            self.by_key.get(raw).and_then(|v| v.first()),
-            uuid::Uuid::parse_str(raw)
-                .ok()
-                .and_then(|id| self.by_id.get(&id)?.first()),
-            self.by_name.get(&fold(raw)).and_then(|v| v.first()),
-        ]
-        .into_iter()
-        .flatten()
-        .copied()
-        .min()
+        first
+            .into_iter()
+            .chain(self.identities(raw))
+            .chain(
+                self.by_name
+                    .get(&fold(raw))
+                    .and_then(|v| v.first())
+                    .copied(),
+            )
+            .min()
     }
 
-    fn resolve_kept(
-        &self,
-        raw: &str,
-        keep: &impl Fn(&Entry) -> bool,
-    ) -> Result<uuid::Uuid, String> {
-        let ambiguous =
-            |many: usize| format!("Requirement {raw} matches {many} entries; use a link");
-        if let Some(target) = Self::link_target(raw) {
-            return match self.found(&self.by_file, target, keep).as_slice() {
-                [entry] => Ok(entry.id),
-                [] => self.resolve_kept(target, keep),
-                many => Err(ambiguous(many.len())),
+    pub fn resolve(&self, mut raw: &str, keep: impl Fn(&Entry) -> bool) -> Result<Uuid, String> {
+        loop {
+            let target = Self::link_target(raw);
+            let matches = if let Some(target) = target {
+                self.found(&self.by_file, target, &keep)
+            } else {
+                for at in self.identities(raw) {
+                    visited(1);
+                    let entry = &self.entries[at];
+                    if keep(entry) {
+                        return Ok(entry.id);
+                    }
+                }
+                self.named(raw, &keep)
             };
-        }
-        if let Some(entry) = self
-            .by_key
-            .get(raw)
-            .into_iter()
-            .flatten()
-            .map(|&at| &self.entries[at])
-            .inspect(|_| visited(1))
-            .find(|entry| keep(entry))
-        {
-            return Ok(entry.id);
-        }
-        if let Ok(id) = uuid::Uuid::parse_str(raw)
-            && self
-                .by_id
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .inspect(|_| visited(1))
-                .any(|&at| keep(&self.entries[at]))
-        {
-            return Ok(id);
-        }
-        match self.named(raw, keep).as_slice() {
-            [entry] => Ok(entry.id),
-            [] => Err(format!("Requirement {raw} not found")),
-            many => Err(ambiguous(many.len())),
+            match matches.as_slice() {
+                [entry] => return Ok(entry.id),
+                [] => raw = target.ok_or_else(|| format!("Requirement {raw} not found"))?,
+                many => {
+                    return Err(format!(
+                        "Requirement {raw} matches {} entries; use a link",
+                        many.len()
+                    ));
+                }
+            }
         }
     }
 }
@@ -870,19 +738,6 @@ pub(super) fn folded_data(text: &str) -> String {
     format!("{}{folded}{}", &text[..at], &text[end..])
 }
 
-fn fence_text(raw: &str) -> String {
-    raw.lines()
-        .map(|line| {
-            line.strip_prefix("> ")
-                .or_else(|| line.strip_prefix('>'))
-                .unwrap_or(line)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The text of a note: its `fields` with `changes` as the properties, then its `body`.
-/// A changed property keeps its place. A new one goes to the end.
 pub(super) fn note(
     fields: &Mapping,
     changes: Vec<(&str, Option<Value>)>,
@@ -905,12 +760,25 @@ pub(super) fn note(
     Ok(format!("---\n{front}---\n{body}"))
 }
 
-/// The properties that hold a reference, or a list of references, as readable text.
 const REFERENCE_FIELDS: [&str; 3] = ["splat_origin", "splat_sources", "splat_requires"];
 
-/// The flat properties that replace a World note's `splat_world`.
+fn world_changes(old: &Value, world: &Mapping) -> Vec<(&'static str, Option<Value>)> {
+    WORLD_FIELDS
+        .iter()
+        .filter_map(|&(key, flat)| {
+            let value = world.get(key);
+            (value != old.get(key)).then(|| (flat, value.map(flat_reference)))
+        })
+        .collect()
+}
+fn flatten(value: &Value) -> Value {
+    match value {
+        Value::Sequence(values) => Value::Sequence(values.iter().map(flat_reference).collect()),
+        _ => flat_reference(value),
+    }
+}
 fn world_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Value>)>, String> {
-    let Some(world) = fields.get("splat_world").and_then(Value::as_mapping) else {
+    let Some(world) = fields.field("splat_world").as_mapping() else {
         return Ok(Vec::new());
     };
     if world.keys().any(|key| {
@@ -921,25 +789,17 @@ fn world_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Value>
         return Err("Unknown World properties need review before writing.".into());
     }
     let mut changes = vec![("splat_world", None)];
-    for &(old, flat) in WORLD_FIELDS {
-        if let Some(value) = world.get(old) {
-            changes.push((flat, Some(flat_reference(value))));
-        }
-    }
+    changes.extend(world_changes(&Value::Null, world));
     Ok(changes)
 }
 
-/// Each reference property of `fields`, with its references as readable text.
 fn reference_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Value>)>, String> {
     let mut changes = Vec::new();
     for key in REFERENCE_FIELDS {
         let Some(value) = fields.get(key) else {
             continue;
         };
-        let flat = match value {
-            Value::Sequence(values) => Value::Sequence(values.iter().map(flat_reference).collect()),
-            _ => flat_reference(value),
-        };
+        let flat = flatten(value);
         if flat.is_mapping()
             || flat
                 .as_sequence()
@@ -952,7 +812,6 @@ fn reference_properties(fields: &Mapping) -> Result<Vec<(&'static str, Option<Va
     Ok(changes)
 }
 
-/// Marked data for the end of a note: `value` in a YAML fence that names its `path`.
 fn fence(path: &str, value: &impl serde::Serialize) -> Result<String, String> {
     Ok(format!(
         "\n<!-- splat:yaml path={path} -->\n\n```yaml\n{}```\n",
@@ -960,22 +819,20 @@ fn fence(path: &str, value: &impl serde::Serialize) -> Result<String, String> {
     ))
 }
 
-/// Write a schema-2 note from its model: `fields`, and the `body` below the properties, which can
-/// also hold marked data. The written note must read back to the same model, or nothing is returned.
 pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String> {
     let body = crate::normalise_line_endings(body);
     let entry = super::model::entry(path, &body, fields)?;
     let kind = entry.kind.as_str();
-    if ["campaign", "encounter_group", "encounter"].contains(&kind) {
-        return super::list_formats::write(&entry, fields, &body);
+    if list_formats::resolves_fields(&entry) {
+        return list_formats::write(&entry, fields, &body);
     }
     let character = entry.fields.contains_key("splat_character");
     // The stat table holds the data of these roots. Marked data holds what the table cannot.
-    let stats = super::stat_blocks::owns(kind, character)
-        .then(|| super::stat_blocks::section_and_extras(&entry.fields, kind))
+    let stats = stat_blocks::owns(kind, character)
+        .then(|| stat_blocks::section_and_extras(&entry.fields, kind))
         .transpose()?;
     let table_roots = match stats {
-        Some(_) => super::stat_blocks::data_roots(kind),
+        Some(_) => stat_blocks::data_roots(kind),
         None => &[],
     };
     let mut changes: Vec<_> = table_roots.iter().map(|root| (*root, None)).collect();
@@ -996,15 +853,7 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
             || value
                 .as_sequence()
                 .is_some_and(|a| a.iter().any(|v| v.is_mapping() || v.is_sequence()));
-        let sheet_data = character
-            && ![
-                "splat_schema",
-                "splat_id",
-                "splat_kind",
-                "splat_key",
-                "splat_name",
-            ]
-            .contains(&key);
+        let sheet_data = character && !super::IDENTITY_FIELDS.contains(&key);
         if !(nested || sheet_data) || !fields.contains_key(key) {
             continue;
         }
@@ -1030,19 +879,19 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
         for (key, value) in extras {
             fences.push_str(&fence(key, value)?);
         }
-        body = super::stat_blocks::without_marked_stats(&body, kind);
+        body = stat_blocks::without_marked_stats(&body, kind);
         if kind == "creature" {
-            body = super::stat_blocks::fold_printed_stats(&body);
+            body = stat_blocks::fold_printed_stats(&body);
         }
-        body = super::stat_blocks::insert_section(&body, section, kind);
+        body = stat_blocks::insert_section(&body, section, kind);
     }
     if character {
         fences.push_str(&fence("splat_payload", &payload)?);
     }
     if let Some(pages) = entry
         .fields
-        .get("splat_reference")
-        .and_then(Value::as_mapping)
+        .field("splat_reference")
+        .as_mapping()
         .and_then(|reference| reference.get("pages"))
     {
         changes.push(("splat_pages", Some(pages.clone())));
@@ -1071,8 +920,6 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
     Ok(after)
 }
 
-/// Write a note from `fields` given as YAML, and the body below the properties.
-/// Tests and seeded example data use this.
 pub fn fixture(path: &str, fields: &str, body: &str) -> Result<String, String> {
     write(
         path,

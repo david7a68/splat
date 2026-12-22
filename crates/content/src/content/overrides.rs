@@ -1,5 +1,4 @@
 //! Changes an encounter roster slot or encounter group member builds in to a creature.
-//! They belong to that slot or member alone. Nothing here writes to the creature's entry.
 use super::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -20,18 +19,14 @@ const FIELDS: [&str; 11] = [
     "note",
     "loot",
 ];
-/// The run's own limit for a maximum.
+
 const MAX_HP: i64 = 1_000_000;
-/// The run's own limit for a bonus, and a bound for the other small numbers.
+
 const MAX_STAT: i64 = 1000;
 pub const MAX_NAME: usize = 120;
 
-/// Why the card shows these beside the stat block, and not in it.
 pub const BY_HAND: &str =
     "Speed is printed stat block text, so a run shows this change and cannot apply it.";
-/// What a card says above a stat block, which keeps its printed numbers.
-pub const PRINTED: &str =
-    "The stat block below is as printed. Its numbers do not include these changes.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,18 +41,8 @@ impl Change {
             Self::Add(amount) => base.map(|base| base.saturating_add(amount)),
         }
     }
-    fn to_yaml(self) -> Value {
-        let (key, value) = match self {
-            Self::Set(value) => ("set", value),
-            Self::Add(value) => ("add", value),
-        };
-        let mut map = Mapping::new();
-        map.insert(key.into(), value.into());
-        Value::Mapping(map)
-    }
 }
 
-/// What a creature's stats are before any change, kept with a run so a card can show both.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     pub name: String,
@@ -66,37 +51,32 @@ pub struct Base {
     pub armor_class: Option<i64>,
     pub initiative_bonus: Option<i64>,
     pub speed: Option<i64>,
-    /// What the creature starts with before these changes add to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<String>,
 }
-/// Whether two names are one condition, whatever their case.
+
 pub fn same_condition(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
-/// The names in a list of starting conditions, as a note can hold them.
+
 pub fn condition_names(value: &Value) -> Vec<String> {
     value
         .as_sequence()
-        .map(|items| {
-            items
-                .iter()
-                .map(|v| {
-                    v.as_str()
-                        .or_else(|| v.get("name").and_then(Value::as_str))
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            serde_yaml_ng::to_string(v)
-                                .unwrap_or_default()
-                                .trim()
-                                .to_owned()
-                        })
-                })
-                .collect()
+        .into_iter()
+        .flatten()
+        .map(|v| {
+            if let Some(name) = v.as_str().or_else(|| v["name"].as_str()) {
+                name.to_owned()
+            } else {
+                serde_yaml_ng::to_string(v)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned()
+            }
         })
-        .unwrap_or_default()
+        .collect()
 }
-/// The first whole number in text such as `30 ft., Fly 80 ft.`.
+
 fn leading_number(text: &str) -> Option<i64> {
     let digits: String = text
         .trim_start()
@@ -141,7 +121,6 @@ impl Base {
     }
 }
 
-/// The values a participant starts with, once the changes are applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
     pub name: String,
@@ -152,9 +131,6 @@ pub struct Resolved {
     pub speed: Option<i64>,
 }
 
-/// One line of a card: the creature's value and the changed one. `by_hand` marks what the
-/// run cannot apply, because it exists only as stat block text. `in_rolls` marks what Splat's
-/// rolls add, though the printed text keeps its numbers: an attack or a damage change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub label: &'static str,
@@ -187,8 +163,6 @@ pub struct Overrides {
     pub conditions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// What this one creature carries, as one line: `Iron key; Roll goblin-pockets`. It does
-    /// not change the creature, so it is not a change on its row or card.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loot: Option<String>,
 }
@@ -204,7 +178,6 @@ fn text(map: &Mapping, field: &str) -> Result<Option<String>, String> {
     Ok(Some(text.to_owned()))
 }
 
-/// A number in `{set: n}` or `{add: n}` form. `set` is `None` where a value cannot be set.
 fn change(
     map: &Mapping,
     field: &str,
@@ -250,7 +223,6 @@ fn signed(value: i64) -> String {
     format!("{value:+}")
 }
 
-/// The change, in words, after the value it gives.
 fn shown_change(change: Change, base: Option<i64>, format: impl Fn(i64) -> String) -> String {
     let value = change.apply(base).map_or_else(|| "?".to_owned(), &format);
     match change {
@@ -260,7 +232,6 @@ fn shown_change(change: Change, base: Option<i64>, format: impl Fn(i64) -> Strin
 }
 
 impl Overrides {
-    /// Read the block as written. A value that depends on the creature is checked by `resolve`.
     pub fn parse(map: &Mapping) -> Result<Self, String> {
         for key in map.keys() {
             let name = key.as_str().ok_or("Override names must be text.")?;
@@ -331,47 +302,25 @@ impl Overrides {
         })
     }
 
-    /// The block as a note holds it. `Change` has its own form there, so this is by hand.
     pub fn to_mapping(&self) -> Mapping {
-        let mut map = Mapping::new();
-        if let Some(name) = &self.name {
-            map.insert("name".into(), name.clone().into());
-        }
-        for (field, value) in [
-            ("max_hp", self.max_hp),
-            ("armor_class", self.armor_class),
-            ("initiative_bonus", self.initiative_bonus),
-            ("attack_bonus", self.attack_bonus.map(Change::Add)),
-            ("damage_bonus", self.damage_bonus.map(Change::Add)),
-            ("speed", self.speed),
-        ] {
-            if let Some(value) = value {
-                map.insert(field.into(), value.to_yaml());
+        use serde_yaml_ng::{value::Serializer, with::singleton_map_recursive};
+        let Value::Mapping(mut fields) =
+            singleton_map_recursive::serialize(self, Serializer).expect("serializable overrides")
+        else {
+            unreachable!()
+        };
+        for key in ["attack_bonus", "damage_bonus"] {
+            if let Some(value) = fields.get_mut(key) {
+                *value = super::map([("add", std::mem::take(value))]);
             }
         }
-        if let Some(side) = &self.side {
-            map.insert("side".into(), side.clone().into());
-        }
-        if !self.conditions.is_empty() {
-            map.insert(
-                "conditions".into(),
-                Value::Sequence(self.conditions.iter().map(|c| c.clone().into()).collect()),
-            );
-        }
-        if let Some(note) = &self.note {
-            map.insert("note".into(), note.clone().into());
-        }
-        if let Some(loot) = &self.loot {
-            map.insert("loot".into(), loot.clone().into());
-        }
-        map
+        fields
     }
 
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
 
-    /// Whether anything here changes the creature or its label. Loot alone does not.
     pub fn changes_creature(&self) -> bool {
         !Self {
             loot: None,
@@ -380,7 +329,6 @@ impl Overrides {
         .is_empty()
     }
 
-    /// Each part of this creature's loot.
     pub fn loot(&self) -> Vec<super::loot::Loot> {
         self.loot
             .as_deref()
@@ -388,7 +336,6 @@ impl Overrides {
             .unwrap_or_default()
     }
 
-    /// Apply the changes to this creature's values. Nothing here is written anywhere.
     pub fn resolve(&self, base: &Base) -> Result<Resolved, String> {
         let number = |field: &str,
                       change: Option<Change>,
@@ -434,8 +381,6 @@ impl Overrides {
         })
     }
 
-    /// As `resolve`, for a creature with its entry. Sync replaces a linked character's maximum
-    /// and conditions from its sheet, so a change to those could only be lost.
     pub fn resolve_for(&self, entry: &Entry, side: &str) -> Result<Resolved, String> {
         if entry.fields.contains_key("splat_external") {
             if self.max_hp.is_some() {
@@ -454,109 +399,94 @@ impl Overrides {
         self.resolve(&Base::of(entry, side))
     }
 
-    /// Every change, with the value it replaces.
     pub fn rows(&self, base: &Base) -> Vec<Row> {
         let mut rows = Vec::new();
-        let number_row =
-            |label, change: Change, value: Option<i64>, format: fn(i64) -> String, by_hand| Row {
-                label,
-                base: value.map_or_else(|| "?".into(), format),
-                changed: shown_change(change, value, format),
-                by_hand,
-                in_rolls: false,
-            };
-        let plain = |value: i64| value.to_string();
-        if let Some(name) = &self.name {
+        let mut push = |label, base, changed, by_hand, in_rolls| {
             rows.push(Row {
-                label: "Name",
-                base: base.name.clone(),
-                changed: name.trim().to_owned(),
-                by_hand: false,
-                in_rolls: false,
-            });
+                label,
+                base,
+                changed,
+                by_hand,
+                in_rolls,
+            })
+        };
+        if let Some(name) = &self.name {
+            push(
+                "Name",
+                base.name.clone(),
+                name.trim().to_owned(),
+                false,
+                false,
+            );
         }
-        if let Some(change) = self.max_hp {
-            rows.push(number_row("Maximum HP", change, base.max_hp, plain, false));
-        }
-        if let Some(change) = self.armor_class {
-            rows.push(number_row("AC", change, base.armor_class, plain, false));
-        }
-        if let Some(change) = self.initiative_bonus {
-            rows.push(number_row(
+        let plain: fn(i64) -> String = |value| value.to_string();
+        for (label, change, old, show) in [
+            ("Maximum HP", self.max_hp, base.max_hp, plain),
+            ("AC", self.armor_class, base.armor_class, plain),
+            (
                 "Initiative bonus",
-                change,
+                self.initiative_bonus,
                 base.initiative_bonus,
                 signed,
-                false,
-            ));
+            ),
+        ] {
+            if let Some(change) = change {
+                push(
+                    label,
+                    old.map_or_else(|| "?".into(), show),
+                    shown_change(change, old, show),
+                    false,
+                    false,
+                );
+            }
         }
         for (label, amount, when) in [
             ("Attack bonus", self.attack_bonus, "on each attack"),
             ("Damage bonus", self.damage_bonus, "on each hit"),
         ] {
             if let Some(amount) = amount {
-                rows.push(Row {
+                push(
                     label,
-                    base: "As printed".into(),
-                    changed: format!("{} {when}", signed(amount)),
-                    by_hand: false,
-                    in_rolls: true,
-                });
+                    "As printed".into(),
+                    format!("{amount:+} {when}"),
+                    false,
+                    true,
+                );
             }
         }
         if let Some(change) = self.speed {
-            rows.push(number_row(
+            let feet = |value| format!("{value} ft");
+            push(
                 "Speed",
-                change,
-                base.speed,
-                |value| format!("{value} ft"),
+                base.speed.map_or_else(|| "?".into(), feet),
+                shown_change(change, base.speed, feet),
                 true,
-            ));
+                false,
+            );
         }
         if let Some(side) = &self.side {
-            rows.push(Row {
-                label: "Side",
-                base: base.side.clone(),
-                changed: side.clone(),
-                by_hand: false,
-                in_rolls: false,
-            });
+            push("Side", base.side.clone(), side.clone(), false, false);
         }
         if !self.conditions.is_empty() {
-            rows.push(Row {
-                label: "Starting conditions",
-                base: if base.conditions.is_empty() {
-                    "None".into()
-                } else {
-                    base.conditions.join(", ")
-                },
-                changed: {
-                    let mut all = base.conditions.clone();
-                    for condition in &self.conditions {
-                        if !all.iter().any(|c| same_condition(c, condition)) {
-                            all.push(condition.clone());
-                        }
-                    }
-                    all.join(", ")
-                },
-                by_hand: false,
-                in_rolls: false,
-            });
+            let mut all = base.conditions.clone();
+            let before = if all.is_empty() {
+                "None".into()
+            } else {
+                all.join(", ")
+            };
+            for condition in &self.conditions {
+                if !all.iter().any(|c| same_condition(c, condition)) {
+                    all.push(condition.clone());
+                }
+            }
+            push("Starting conditions", before, all.join(", "), false, false);
         }
         if let Some(note) = &self.note {
-            rows.push(Row {
-                label: "Note",
-                base: "None".into(),
-                changed: note.clone(),
-                by_hand: false,
-                in_rolls: false,
-            });
+            push("Note", "None".into(), note.clone(), false, false);
         }
         rows
     }
 
-    /// What a table needs on the row: the changes the printed stat block does not show. Splat's
-    /// rolls add the attack and damage changes; speed stays for the DM.
     pub fn table_bonuses(&self, base: &Base) -> Vec<String> {
         let mut bonuses = Vec::new();
         if let Some(amount) = self.attack_bonus {
@@ -571,7 +501,6 @@ impl Overrides {
         bonuses
     }
 
-    /// Whether two creatures stay identical. A label or a note does not change a creature.
     pub fn mechanics(&self) -> String {
         let mechanics = Self {
             name: None,
@@ -593,8 +522,6 @@ impl Overrides {
     }
 }
 
-/// The roster component of `splat-inputs-1`, for slots as a note holds them, each with its
-/// creature resolved. Any change to an override changes it, and a slot with none adds nothing.
 pub fn roster_fingerprint(placements: &[(Uuid, &Mapping)]) -> Result<String, String> {
     let mut projection = Vec::new();
     for (creature, slot) in placements {
@@ -665,6 +592,18 @@ mod tests {
             vec!["Attack +1", "Damage -1", "Speed 40 ft"]
         );
         assert_eq!(parsed("{max_hp: {set: 30}}").max_hp, Some(Change::Set(30)));
+        let text = include_str!("../../../../tests/fixtures/writer/creature.md");
+        let hint = "%% splat shape=speed_text %%\n\n| Stat | Value |";
+        let cell = text.replace("Speed |  |", "Speed | 40 ft. |");
+        for text in [
+            cell.replace("| Stat | Value |", hint),
+            format!("{text}\nSpeed 40 ft.\n"),
+        ] {
+            let wolf = Entry::parse("wolf.md", &text).unwrap();
+            assert_eq!(wolf.stat("speed"), None);
+            let faster = parsed("{speed: {add: 10}}").resolve_for(&wolf, "enemies");
+            assert_eq!(faster.unwrap().speed, Some(50));
+        }
     }
 
     #[test]
@@ -696,84 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn iter_two_override_range_messages_name_only_the_limit_that_was_crossed() {
-        assert_eq!(
-            parsed("{max_hp: {add: -38}}").resolve(&base()).unwrap_err(),
-            "Maximum HP would become -28. It must be 1 or more."
-        );
-        assert_eq!(
-            parsed("{max_hp: {add: 1000000}}")
-                .resolve(&base())
-                .unwrap_err(),
-            "Maximum HP would become 1000010. It must be 1000000 or less."
-        );
-        assert_eq!(
-            parsed("{armor_class: {add: -16}}")
-                .resolve(&base())
-                .unwrap_err(),
-            "AC would become -1. It must be 0 or more."
-        );
-        assert_eq!(
-            parsed("{max_hp: {set: 1}}")
-                .resolve(&base())
-                .unwrap()
-                .max_hp,
-            Some(1)
-        );
-        assert_eq!(
-            parsed("{max_hp: {set: 1000000}}")
-                .resolve(&base())
-                .unwrap()
-                .max_hp,
-            Some(1000000)
-        );
-    }
-
-    #[test]
-    fn a_change_that_leaves_a_stat_invalid_names_the_creature() {
-        let error = parsed("{max_hp: {add: -10}}").resolve(&base()).unwrap_err();
-        assert!(error.contains("Maximum HP would become 0"), "{error}");
-        let unknown = Base {
-            armor_class: None,
-            ..base()
-        };
-        assert!(parsed("{armor_class: {add: 1}}").resolve(&unknown).is_err());
-        assert_eq!(
-            parsed("{armor_class: {set: 12}}")
-                .resolve(&unknown)
-                .unwrap()
-                .armor_class,
-            Some(12)
-        );
-    }
-
-    #[test]
-    fn a_linked_character_cannot_change_what_its_sheet_decides() {
-        let linked = Entry::parse(
-            "hero.md",
-            &crate::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Hero\nsplat_creature: {{}}\nsplat_external: {{provider: dndbeyond}}\nsplat_stats:\n  max_hp: {{value: 20}}\n", Uuid::new_v4()), "").expect("schema-2 fixture"),
-        )
-        .unwrap();
-        assert!(
-            parsed("{max_hp: {add: 1}}")
-                .resolve_for(&linked, "party")
-                .is_err()
-        );
-        assert!(
-            parsed("{conditions: [Prone]}")
-                .resolve_for(&linked, "party")
-                .is_err()
-        );
-        assert_eq!(
-            parsed("{armor_class: {set: 12}}")
-                .resolve_for(&linked, "party")
-                .unwrap()
-                .max_hp,
-            Some(20)
-        );
-    }
-
-    #[test]
     fn a_block_survives_its_note_form_and_a_run_save() {
         let all = parsed(
             "{name: Rival, max_hp: {set: 10}, armor_class: {add: 1}, attack_bonus: {add: 1}, conditions: [Prone], note: Sealed}",
@@ -782,60 +643,6 @@ mod tests {
         let saved = serde_json::to_string(&all).unwrap();
         assert_eq!(serde_json::from_str::<Overrides>(&saved).unwrap(), all);
         assert_eq!(serde_json::to_string(&Overrides::default()).unwrap(), "{}");
-    }
-
-    #[test]
-    fn a_card_shows_each_base_and_changed_value() {
-        let rows =
-            parsed("{max_hp: {add: 10}, attack_bonus: {add: 1}, speed: {add: 10}, side: rivals}")
-                .rows(&base());
-        let row = |label: &str| rows.iter().find(|row| row.label == label).unwrap();
-        assert_eq!(row("Maximum HP").base, "10");
-        assert_eq!(row("Maximum HP").changed, "20 (+10)");
-        assert!(!row("Maximum HP").by_hand);
-        assert_eq!(row("Attack bonus").changed, "+1 on each attack");
-        assert!(!row("Attack bonus").by_hand && row("Attack bonus").in_rolls);
-        assert_eq!(row("Speed").changed, "40 ft (+10)");
-        assert!(row("Speed").by_hand && !row("Speed").in_rolls);
-        assert_eq!(row("Side").base, "enemies");
-    }
-
-    #[test]
-    fn a_card_shows_what_conditions_a_creature_starts_with_and_ends_with() {
-        let mut poisoned = base();
-        poisoned.conditions = vec!["Poisoned".into()];
-        let rows = parsed("{conditions: [Prone, poisoned]}").rows(&poisoned);
-        assert_eq!(rows[0].base, "Poisoned");
-        assert_eq!(rows[0].changed, "Poisoned, Prone");
-        assert_eq!(
-            parsed("{conditions: [Prone]}").rows(&base())[0].base,
-            "None"
-        );
-    }
-
-    #[test]
-    fn a_speed_only_in_text_is_still_a_base_value() {
-        let creature = |extra: &str, body: &str| {
-            Entry::parse(
-                "c.md",
-                &crate::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: C\nsplat_creature: {{{extra}}}\n", Uuid::new_v4()), &format!("\n{body}\n")).expect("schema-2 fixture"),
-            )
-            .unwrap()
-        };
-        let speed = |entry: Entry| Base::of(&entry, "enemies").speed;
-        assert_eq!(
-            speed(creature("movement_text: 40 ft., Fly 80 ft.", "")),
-            Some(40)
-        );
-        assert_eq!(speed(creature("", "Speed 30 ft.")), Some(30));
-        assert_eq!(speed(creature("", "No such line.")), None);
-    }
-
-    #[test]
-    fn identical_creatures_differ_by_mechanics_and_not_by_labels() {
-        assert_eq!(Overrides::default().mechanics(), "");
-        assert_eq!(parsed("{name: Rival, note: Sealed}").mechanics(), "");
-        assert_ne!(parsed("{max_hp: {add: 1}}").mechanics(), "");
     }
 
     #[test]

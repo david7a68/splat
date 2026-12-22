@@ -1,71 +1,39 @@
 //! A common reading layout for all non-creature entries.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
-use super::presentation::{self};
+use super::presentation;
 use crate::design::reader as style;
+use serde_yaml_ng::Value;
 use splat::content::Entry;
 
-const LABELS: &[&str] = &[
-    "Casting Time",
-    "Range",
-    "Components",
-    "Duration",
-    "Creature Type",
-    "Size",
-    "Speed",
-    "Prerequisite",
-    "Prerequisites",
-    "Category",
-    "Ability Scores",
-    "Skill Proficiencies",
-    "Tool Proficiency",
-    "Equipment",
-    "Feat",
-];
-
-/// Promote only explicit source labels. Everything else remains in the prose.
+/// The `Label: value` lines at the start of a built-in entry, then the rest of its text.
 pub fn source_facts(source: &str) -> (Vec<(String, String)>, String) {
-    let mut facts: Vec<(String, String)> = Vec::new();
-    let mut prose = Vec::new();
-    let mut preamble = true;
-    for raw in source.lines() {
-        let line = raw.trim().trim_end_matches('\\').trim();
-        if line.is_empty() || line.starts_with("<!-- SRD page ") {
-            prose.push(raw);
-            continue;
-        }
-        if preamble
-            && let Some((_, value)) = facts.last_mut()
-            && value.matches('(').count() > value.matches(')').count()
-        {
-            value.push(' ');
-            value.push_str(line);
-            continue;
-        }
-        if preamble
-            && let Some((label, value)) = line.split_once(':')
-            && LABELS.contains(&label)
-            && !value.trim().is_empty()
-        {
-            facts.push((label.to_owned(), value.trim().to_owned()));
-            continue;
-        }
-        if preamble
-            && (line.starts_with("Level ")
-                || line.contains("Cantrip (")
-                || line.ends_with(" Feat")
-                || line.starts_with("Wondrous Item,"))
-        {
-            facts.push(("Identity".into(), line.to_owned()));
-            continue;
-        }
-        preamble = false;
-        prose.push(raw);
+    let text = presentation::overview_markdown(source);
+    let (first, rest) = text.split_once("\n\n").unwrap_or((&text, ""));
+    let facts = first.lines().map(|line| {
+        let (label, value) = line.trim_end_matches('\\').split_once(": ")?;
+        let name = label.split(' ').count() <= 2 && !value.trim().is_empty();
+        name.then(|| (label.to_owned(), value.trim().to_owned()))
+    });
+    match facts.collect::<Option<Vec<_>>>() {
+        Some(facts) => (facts, rest.to_owned()),
+        None => (Vec::new(), text),
     }
-    (facts, prose.join("\n"))
 }
 
-pub fn display_value(value: &serde_yaml_ng::Value) -> String {
-    use serde_yaml_ng::Value;
+/// The facts that the page has for an item or a spell.
+pub fn shown_facts(entry: &Entry) -> Vec<String> {
+    let item = item_summary_parts(entry).unwrap_or_default();
+    let casting = entry.fields.get("splat_spell");
+    let casts = casting.map(spell_facts).unwrap_or_default();
+    let kind = casting.and_then(super::spell_kind).map(|(_, kind)| {
+        let classes = casts.iter().find(|(label, _)| label == "Classes");
+        format!("{kind} {}", classes.map_or("", |(_, names)| names))
+    });
+    let rows = item.facts.iter().chain(&item.details).chain(&casts);
+    let rows = rows.map(|(label, value)| format!("{label} {value}"));
+    rows.chain(kind).chain([item.identity]).collect()
+}
+
+pub fn display_value(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
         Value::Bool(v) => if *v { "Yes" } else { "No" }.into(),
@@ -94,8 +62,6 @@ pub fn display_value(value: &serde_yaml_ng::Value) -> String {
     }
 }
 
-/// An item's summary, as the reader shows it under its title: its identity line, its facts, and
-/// its other plain details (each a label and its value).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemSummary {
     pub identity: String,
@@ -103,115 +69,81 @@ pub struct ItemSummary {
     pub details: Vec<(String, String)>,
 }
 
-/// The summary of an item entry; `printed` is the identity line its source prints.
-pub fn item_summary_parts(entry: &Entry, printed: Option<&str>) -> Option<ItemSummary> {
-    let item = entry
-        .fields
-        .get("splat_item")
-        .and_then(|v| v.as_mapping())?;
-    let identity = ["weapon_category", "category", "rarity"]
-        .into_iter()
-        .filter_map(|key| item.get(key).map(display_value))
-        .map(|value| presentation::book_case(&value))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let attunement = item
-        .get("equipment")
-        .and_then(|v| v.get("attunement"))
-        .and_then(|v| v.as_str());
-    let identity = match attunement {
-        Some("required") => format!("{identity} (Requires Attunement)"),
-        Some(value) if !["none", ""].contains(&value) => format!(
-            "{identity} (Requires Attunement {})",
-            style::human_label(value)
-        ),
-        _ => identity,
-    };
-    let identity = printed.map_or(identity, str::to_owned);
+pub fn item_summary_parts(entry: &Entry) -> Option<ItemSummary> {
+    let fields = entry.fields.get("splat_item")?;
+    let item = fields.as_mapping()?;
+    let kinds = ["weapon_category", "category", "rarity"];
+    let kinds = kinds.into_iter().filter_map(|key| item.get(key));
+    let kinds: Vec<_> = kinds
+        .map(|value| presentation::book_case(&display_value(value)))
+        .collect();
+    let mut identity = kinds.join(", ");
+    match fields["equipment"]["attunement"].as_str() {
+        None | Some("none" | "") => {}
+        Some("required") => identity.push_str(" (Requires Attunement)"),
+        Some(value) => {
+            let value = style::human_label(value);
+            identity.push_str(&format!(" (Requires Attunement {value})"));
+        }
+    }
     let mut facts = Vec::new();
-    for key in ["damage", "armor_class", "price", "mass"] {
-        if let Some(value) = item.get(key) {
-            let label = match key {
-                "armor_class" => "Armor class",
-                "mass" => "Weight",
-                "price" => "Cost",
-                _ => "Damage",
-            };
-            let simple = value.as_mapping().is_some_and(|m| m.len() <= 2);
-            let text = if simple && let Some(value) = value.get("value") {
-                format!(
-                    "{} {}",
-                    display_value(value),
-                    item[key].get("unit").map(display_value).unwrap_or_default()
-                )
-            } else if simple && let Some(expression) = value.get("expression") {
-                format!(
-                    "{} {}",
-                    display_value(expression),
-                    value.get("type").map(display_value).unwrap_or_default()
-                )
-            } else {
-                display_value(value)
-            };
-            facts.push((label.into(), text));
-        }
+    if let Some(ac) = fields["armor"].get("base_ac") {
+        facts.push(("Base AC".into(), display_value(ac)));
     }
-    if let Some(ac) = item.get("armor").and_then(|armor| armor.get("base_ac")) {
-        facts.insert(0, ("Base AC".into(), display_value(ac)));
+    for (key, label) in [
+        ("damage", "Damage"),
+        ("armor_class", "Armor class"),
+        ("price", "Cost"),
+        ("mass", "Weight"),
+    ] {
+        let Some(value) = item.get(key) else { continue };
+        let pair = |amount: &str, unit: &str| {
+            let amount = display_value(value.get(amount)?);
+            let unit = value.get(unit).map(display_value).unwrap_or_default();
+            Some(format!("{amount} {unit}"))
+        };
+        let simple = value.as_mapping().is_some_and(|map| map.len() <= 2);
+        let words = simple.then(|| pair("value", "unit").or_else(|| pair("expression", "type")));
+        let words = words.flatten().unwrap_or_else(|| display_value(value));
+        facts.push((label.into(), words));
     }
-    let mut details = Vec::new();
-    for (key, value) in item {
-        let Some(key) = key.as_str() else { continue };
-        if ![
-            "damage",
-            "armor_class",
-            "price",
-            "mass",
-            "category",
-            "rarity",
-            "weapon_category",
-        ]
-        .contains(&key)
-        {
-            if value.is_mapping() || value.is_sequence() {
-                continue;
-            }
-            details.push((
-                key.trim_end_matches("_text").replace('_', " "),
-                display_value(value),
-            ));
-        }
-    }
+    let shown = [
+        "damage",
+        "armor_class",
+        "price",
+        "mass",
+        "category",
+        "rarity",
+        "weapon_category",
+    ];
+    let details = item.iter().filter_map(|(key, value)| {
+        let key = key.as_str().filter(|key| !shown.contains(key))?;
+        let label = key.trim_end_matches("_text").replace('_', " ");
+        (!value.is_mapping() && !value.is_sequence()).then(|| (label, display_value(value)))
+    });
     Some(ItemSummary {
         identity,
         facts,
-        details,
+        details: details.collect(),
     })
 }
 
-/// A value with nothing to read. Sheet copies often have these, and they must not show
-/// as a label with no text after it.
-pub fn blank(value: &serde_yaml_ng::Value) -> bool {
+pub fn blank(value: &Value) -> bool {
     match value {
-        serde_yaml_ng::Value::Null => true,
-        serde_yaml_ng::Value::String(text) => text.trim().is_empty(),
-        serde_yaml_ng::Value::Sequence(values) => values.iter().all(blank),
-        serde_yaml_ng::Value::Mapping(values) => values.values().all(blank),
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Sequence(values) => values.iter().all(blank),
+        Value::Mapping(values) => values.values().all(blank),
         _ => false,
     }
 }
 
-/// Search keeps concentration with duration so a search for it finds only spells
-/// that require it. The full display gives it an explicit Yes or No.
-pub fn spell_facts(spell: &serde_yaml_ng::Value) -> Vec<(String, String)> {
+pub fn spell_facts(spell: &Value) -> Vec<(String, String)> {
     casting_rows(splat::content::spell::casting_rows(spell), false)
 }
 
-/// The words and casting facts shared by a spell's reader, hover card and combat panel.
-/// Prepare once per revision, leaving the original spelling intact for roll parsing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SpellDisplay {
-    /// The description gives the base rules when the creature casts at a different level.
     pub printed_level: Option<u32>,
     pub facts: Vec<(String, String)>,
     pub description: std::sync::Arc<str>,
@@ -226,8 +158,7 @@ impl SpellDisplay {
         )
     }
 
-    /// A linked sheet supplies its own description, even when the spell is also in the Library.
-    pub fn from_casting(casting: &serde_yaml_ng::Value, description: std::sync::Arc<str>) -> Self {
+    pub fn from_casting(casting: &Value, description: std::sync::Arc<str>) -> Self {
         Self {
             printed_level: None,
             facts: casting_rows(splat::content::spell::casting_rows(casting), true),
@@ -236,16 +167,14 @@ impl SpellDisplay {
     }
 }
 
+/// The facts of a spell in the words of the reader. A card also has its level and school.
 fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> {
     let mut facts = Vec::new();
     let mut classes = None;
     for (label, value) in rows {
-        if value.trim().is_empty() {
-            continue;
-        }
         let (label, value) = match label {
             "Classes" => {
-                classes = Some(value);
+                classes = Some((label.to_owned(), value));
                 continue;
             }
             "Casting Time" => {
@@ -258,28 +187,20 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
                 (if card { "Casting time" } else { label }, value)
             }
             "Duration" if card => {
-                let duration = value
-                    .strip_prefix("Concentration, ")
-                    .map(str::to_owned)
-                    .unwrap_or(value);
-                (label, duration)
+                let words = value.strip_prefix("Concentration, ").unwrap_or(&value);
+                (label, words.to_owned())
             }
             "Duration" | "Range" | "Components" => (label, value),
             "Level" | "School" | "Concentration" if card => (label, value),
             _ => continue,
         };
-        if !value.trim().is_empty() {
-            facts.push((label.to_owned(), value));
-        }
+        facts.push((label.to_owned(), value));
     }
-    if let Some(classes) = classes {
-        facts.push(("Classes".into(), classes));
-    }
+    facts.extend(classes);
+    facts.retain(|(_, value)| !value.trim().is_empty());
     facts
 }
 
-/// Library and Lookup index and quote the facts the reader shows. The
-/// description no longer needs to repeat them for a material search to work.
 pub(crate) fn spell_search(entry: &Entry) -> String {
     let Some(casting) = entry
         .fields
@@ -290,15 +211,12 @@ pub(crate) fn spell_search(entry: &Entry) -> String {
     };
     let mut words = match super::spell_kind(casting) {
         Some((_, kind)) => kind,
-        None => {
-            // A mistyped level must not hide a readable school, or vice versa.
-            casting_rows(splat::content::spell::casting_rows(casting), true)
-                .into_iter()
-                .filter(|(label, _)| matches!(label.as_str(), "Level" | "School"))
-                .map(|(label, value)| format!("{label}: {value}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+        None => casting_rows(splat::content::spell::casting_rows(casting), true)
+            .into_iter()
+            .filter(|(label, _)| matches!(label.as_str(), "Level" | "School"))
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
     };
     for (label, value) in spell_facts(casting) {
         words.push_str(&format!("\n{label}: {value}"));
@@ -307,39 +225,33 @@ pub(crate) fn spell_search(entry: &Entry) -> String {
     crate::note_editor::comments::without_comments(&words).into_owned()
 }
 
-/// Encounter facts and completion mode.
-pub fn preparation_parts(entry: &Entry) -> (Vec<Vec<(String, String)>>, Option<String>) {
-    let mut groups = Vec::new();
-    let mut completion = None;
-    if let Some(encounter) = entry.fields.get("splat_encounter") {
-        let mut facts = Vec::new();
-        if let Some(roster) = encounter.get("roster").and_then(|v| v.as_sequence()) {
-            let participants = splat::content::row_count::participants(roster);
-            facts.push(("Participants".into(), participants.to_string()));
-        }
-        if let Some(sides) = encounter.get("sides").and_then(|v| v.as_mapping()) {
-            facts.push(("Sides".into(), sides.len().to_string()));
-        }
-        if let Some(rounds) = encounter.get("limits").and_then(|v| v.get("rounds")) {
-            facts.push(("Round limit".into(), display_value(rounds)));
-        }
-        groups.push(facts);
-        completion = encounter
-            .get("completion")
-            .and_then(|v| v.get("mode"))
-            .map(display_value);
-    }
-    (groups, completion)
+/// The counts of an encounter's setup, and how the fight ends.
+pub fn preparation_parts(entry: &Entry) -> (Vec<(String, String)>, Option<String>) {
+    let Some(encounter) = entry.fields.get("splat_encounter") else {
+        return Default::default();
+    };
+    let roster = encounter["roster"].as_sequence();
+    let count = |roster| splat::content::row_count::participants(roster).to_string();
+    let sides = encounter["sides"].as_mapping();
+    let rounds = encounter["limits"].get("rounds");
+    let facts = [
+        ("Participants", roster.map(|roster| count(roster))),
+        ("Sides", sides.map(|sides| sides.len().to_string())),
+        ("Round limit", rounds.map(display_value)),
+    ];
+    let facts = facts
+        .into_iter()
+        .filter_map(|(label, value)| Some((label.to_owned(), value?)));
+    let completion = encounter["completion"].get("mode").map(display_value);
+    (facts.collect(), completion)
 }
 
-/// Generated item source tables contain JSON. Hide it only if it exactly
-/// matches the item fields displayed above; unmatched source always stays.
 pub fn represented_item_source(entry: &Entry, source: &str) -> bool {
     let Some((caption, json)) = source.trim().split_once("\n\n") else {
         return false;
     };
     caption.starts_with("Source table, SRD 5.2.1 page ")
-        && serde_yaml_ng::from_str::<serde_yaml_ng::Value>(json)
+        && serde_yaml_ng::from_str::<Value>(json)
             .ok()
             .as_ref()
             .is_some_and(|value| Some(value) == entry.fields.get("splat_item"))
@@ -375,7 +287,6 @@ mod tests {
         let facts = spell_facts(&spell);
         assert_eq!(facts[0].1, "Action or Ritual");
         assert_eq!(facts[3].1, "Concentration, up to 1 minute");
-        // A spell with a class list shows it, after the facts a DM casts by.
         spell["classes"] = serde_yaml_ng::from_str("[wizard, sorcerer]").unwrap();
         let facts = spell_facts(&spell);
         assert_eq!(
@@ -387,18 +298,20 @@ mod tests {
     }
 
     #[test]
-    fn source_facts_keep_wrapped_materials_and_unrecognised_prose() {
-        let source = "Level 1 Abjuration (Wizard)\\\nCasting Time: Action\\\nComponents: V, M (a long\\\nstrand of copper wire)\\\nDuration: 1 hour\\\nKeep this custom rule.\\\nRange: This is part of the rule.";
-        let (facts, prose) = source_facts(source);
-        assert_eq!(facts[2].1, "V, M (a long strand of copper wire)");
-        assert_eq!(facts[0].1, "Level 1 Abjuration (Wizard)");
-        assert!(prose.contains("Keep this custom rule."));
-        assert!(prose.contains("Range: This is part of the rule."));
-        assert!(!prose.contains("Casting Time:"));
+    fn source_facts_are_the_labelled_lines_of_the_first_paragraph() {
+        let (facts, prose) = source_facts("Type: Trap\\\nCost: 5 GP\n\nRange: This is a rule.");
+        assert_eq!(facts[1], ("Cost".to_owned(), "5 GP".to_owned()));
+        assert_eq!(prose, "Range: This is a rule.");
+        let custom = "Type: Trap\\\nKeep this rule.";
+        assert_eq!(source_facts(custom), (Vec::new(), custom.to_owned()));
+
+        let text = crate::library::note_text("Veil", "item", None);
+        let item = Entry::parse("Veil.md", &text).unwrap();
+        let source = "Wondrous Item, Common\\\nCurse: fades at noon";
+        let kept = presentation::without_shown(source, &shown_facts(&item));
+        assert_eq!(kept, "Curse: fades at noon");
     }
 
-    /// An encounter's Participants figure counts what each Roster row brings
-    /// (`row_count::brings`): a row's Count, and one for a party row whatever its Count says.
     #[test]
     fn an_encounter_counts_the_creatures_its_rows_bring() {
         let text = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\n\
@@ -410,9 +323,9 @@ mod tests {
                     | enemies | 3 | [[Wolf]] | | | |\n\
                     | enemies | | [[Bat]] | | | |\n";
         let entry = Entry::parse("Encounters/Bridge.md", text).unwrap();
-        let (groups, _) = preparation_parts(&entry);
+        let (facts, _) = preparation_parts(&entry);
         assert_eq!(
-            groups[0][0],
+            facts[0],
             ("Participants".to_owned(), "5".to_owned()),
             "one hero, three wolves and a bat"
         );

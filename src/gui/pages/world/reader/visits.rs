@@ -1,6 +1,4 @@
 //! A reader's place follows a visit. Keep the two most recent editors, plus
-//! any with a result of their own. For older visits keep the selection on its
-//! shared words, without the input, layout, subscriptions or an old index.
 use crate::gui::kit;
 use gpui::{App, Window};
 use splat_content_ui::note_editor::history::Snapshot;
@@ -84,14 +82,13 @@ fn restore(
     cx: &mut App,
 ) {
     let mut selection = read.selection;
-    if let Some(changes) = read.revision.and_then(|revision| now.since(revision)) {
-        for write in changes {
-            for change in write.changes.iter() {
-                selection = change.covering(selection);
-            }
+    if let Some(changes) = (read.revision)
+        .and_then(|revision| splat_content_ui::note_editor::history::path(now, revision, None))
+    {
+        for (change, _) in changes {
+            selection = change.covering(selection);
         }
     } else if read.words.as_ref() != now.words.as_ref() {
-        // The note was replaced or reloaded. Never select a stranger's words.
         return;
     }
     handle.follow(now, window, cx);

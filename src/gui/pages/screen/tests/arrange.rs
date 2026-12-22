@@ -1,0 +1,359 @@
+//! Arrange: tiles, tabs and grids by the pointer and by the keys, each with its Undo.
+use super::*;
+use crate::gui::harness::MouseInput::{Down, Move, Up};
+
+const PLACES: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "fight", "col": 4, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "run" }] },
+  { "id": "what-happened", "col": 7, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "view", "kind": "section",
+    "heading": "What happened" }] } ] } ] }"#;
+
+fn arranged(name: &str, window: (f32, f32), file: &str) -> Shell {
+    let mut shell = playing_screen(name, window, file);
+    shell.click("Arrange");
+    shell
+}
+
+#[track_caller]
+fn expect_place(shell: &mut Shell, tile: &str, place: crate::screen::Place, why: &str) {
+    assert_eq!(place_of(shell, tile), Some(place), "{why}");
+}
+
+/// The size of one column and of one row, each with its gap, from tiles of `PLACES`.
+fn cell(shell: &mut Shell) -> (Pixels, Pixels) {
+    let (party, fight) = (tile(shell, "Party").size, tile(shell, "Fight").size);
+    (party.width - fight.width, party.height - fight.height)
+}
+
+#[test]
+fn the_pointer_moves_swaps_and_resizes_tiles() {
+    let mut shell = arranged("screen-arrange", SIZES[1], PLACES);
+    let none = Modifiers::default();
+    let file = shell.screen_file();
+    let from = place_of(&mut shell, "fight").unwrap();
+    let fight = shell.expect_unclipped("move Fight").center();
+    let party = shell.expect_unclipped("move Party").center();
+    let (column, row) = cell(&mut shell);
+    shell.expect_no_target("id:screen-table-5:fight-view-open-fight", "a preview only");
+
+    let free = gpui::point(fight.x + column, fight.y + row * 5.);
+    shell.mouse(Down, fight, none);
+    shell.mouse(Move, free, none);
+    shell.expect_unclipped("drag outline");
+    shell.capture("screen-arrange__01-drag__1920x1080");
+    shell.mouse(Up, free, none);
+    let moved = place_of(&mut shell, "fight").unwrap();
+    assert_eq!((moved.col, moved.row), (from.col + 1, from.row + 5));
+    assert!(footer_words(&mut shell).contains("Moved “Fight” in Table, column 6, row 6."));
+    shell.click("Undo move “Fight”");
+    file.expect_bytes(PLACES.as_bytes(), "Undo gives the exact bytes back");
+
+    shell.mouse(Down, fight, none);
+    shell.mouse(Move, party, none);
+    shell.expect_unclipped("drag outline swap");
+    shell.mouse(Up, party, none);
+    expect_place(&mut shell, "party", from, "over one tile, a swap");
+    shell.press("ctrl-z");
+    expect_place(&mut shell, "fight", from, "Ctrl+Z puts both back");
+
+    let handle = shell.expect_bounds("resize Fight", "the handle").center();
+    let lower = gpui::point(handle.x, handle.y + row * 2.);
+    shell.mouse(Down, handle, none);
+    shell.mouse(Move, lower, none);
+    shell.press("escape");
+    shell.mouse(Up, lower, none);
+    file.expect_bytes(PLACES.as_bytes(), "Escape drops the drag");
+    assert!(arranging(&mut shell), "and Arrange stays");
+    shell.mouse(Down, handle, none);
+    shell.mouse(Move, lower, none);
+    shell.mouse(Up, lower, none);
+    assert_eq!(
+        place_of(&mut shell, "fight").unwrap().span.rows,
+        from.span.rows + 2
+    );
+    shell.press("ctrl-z");
+
+    // Undo over a change from outside puts nothing back.
+    shell.mouse(Down, fight, none);
+    shell.mouse(Move, free, none);
+    shell.mouse(Up, free, none);
+    let outside = file.read_to_string().unwrap().replace("Table", "Night");
+    shell.update_and_notify(|root| {
+        Shell::unread_screen_change(root, outside.as_bytes());
+        let screen = &mut root.app.screen;
+        let id = screen.acts.newest_first().next().expect("the move").id;
+        crate::design::acts::undo(screen, |screen| &mut screen.acts, id);
+    });
+    file.expect_bytes(outside.as_bytes(), "the outside change stays");
+    shell.expect_painted("Nothing was put back. DM screen.json changed since.", "why");
+}
+
+/// Events that arrive with no frame between them act on the grid shown at that moment.
+#[test]
+fn a_drag_ends_with_its_grid_and_its_measures() {
+    let mut shell = arranged("screen-arrange-events", SIZES[1], PLACES);
+    let none = Modifiers::default();
+    let from = place_of(&mut shell, "fight").unwrap();
+    let fight = shell.expect_bounds("move Fight", "the cover").center();
+    let (_, row) = cell(&mut shell);
+    let free = gpui::point(fight.x, fight.y + row * 4.);
+    shell.pointer_batch(vec![button(true, fight), button(false, fight)]);
+    shell.mouse(Move, free, none);
+    shell.mouse(Up, free, none);
+    expect_place(&mut shell, "fight", from, "a tap is no drag");
+    // Lookup opens beside the page and changes the columns under the drag.
+    shell.mouse(Down, fight, none);
+    shell.mouse(Move, free, none);
+    shell.pointer_batch(vec![keystroke("ctrl-k"), moved(free), button(false, free)]);
+    assert!(side_panel(&mut shell) && arranging(&mut shell));
+    expect_place(&mut shell, "fight", from, "its cells are gone");
+    shell.press("ctrl-k");
+    shell.click_through(&["Add grid", "Keep Grid 2"]);
+    shell.press("ctrl-1");
+    shell.mouse(Down, fight, none);
+    shell.mouse(Move, free, none);
+    shell.pointer_batch(vec![keystroke("ctrl-2"), button(false, free)]);
+    shell.expect_grid("Grid 2", "the key");
+    expect_place(&mut shell, "fight", from, "the drag ended with its grid");
+    shell.press("ctrl-1");
+    let remove = shell.expect_unclipped("Remove tile “Fight”").center();
+    shell.pointer_batch(vec![
+        keystroke("ctrl-2"),
+        button(true, remove),
+        button(false, remove),
+    ]);
+    expect_place(&mut shell, "fight", from, "its grid is hidden");
+
+    // The pointer held at the edge pans the grid until Escape.
+    let tall = PLACES.replace(r#""col": 7, "row": 0"#, r#""col": 7, "row": 30"#);
+    write_screen(&mut shell, &tall);
+    let scroll = shell.read(|root| root.pages.screen.arrange.scroll.clone());
+    let edge = gpui::point(fight.x, scroll.bounds().bottom() - XS);
+    shell.mouse(Down, fight, none);
+    shell.mouse(Move, edge, none);
+    let start = scroll.offset().y;
+    shell.asked_frames();
+    assert!(scroll.offset().y < start);
+    shell.press("escape");
+    let stopped = scroll.offset();
+    shell.asked_frames();
+    assert_eq!(scroll.offset(), stopped);
+}
+
+#[test]
+fn the_keys_move_resize_and_remove_a_tile() {
+    let mut shell = arranged("screen-arrange-keys", crate::gui::WINDOW_MIN_SIZE, PLACES);
+    let from = place_of(&mut shell, "party").unwrap();
+    shell.press("alt-1 right");
+    expect_place(&mut shell, "party", from, "taken cells");
+    shell.expect_painted("Taken by “Fight”.", "why");
+    shell.press("up down");
+    assert_eq!(place_of(&mut shell, "party").unwrap().row, 1);
+    shell.press("shift-down shift-left shift-left shift-left");
+    let place = place_of(&mut shell, "party").unwrap();
+    assert_eq!((place.span.cols, place.span.rows), (2, from.span.rows + 1));
+    shell.expect_painted("This tile needs at least 2 columns", "the least span");
+    shell.press("down down down down down down down down");
+    shell.expect_unclipped("tile Party");
+    shell.expect_tile_focus("party", "the page follows the tile");
+    shell.press("delete");
+    assert_eq!(place_of(&mut shell, "party"), None);
+    shell.press("ctrl-z");
+    assert_eq!(place_of(&mut shell, "party").unwrap().row, 9, "Undo");
+    // The results of other tiles stay behind the newest one.
+    shell.click("Remove tile “Fight”");
+    shell.press("alt-2 up");
+    shell.expect_no_target("Undo remove tile “Fight”", "only the newest shows");
+    let older = shell.target_starting("1 older");
+    shell.click(&older);
+    shell.click("Undo remove tile “Fight”");
+    let row = place_of(&mut shell, "party").unwrap().row;
+    assert_eq!(row, 8, "the move stays");
+    assert!(place_of(&mut shell, "fight").is_some());
+    shell.press("escape");
+    assert!(!arranging(&mut shell), "Escape is Done");
+}
+
+/// The words of a rename stay through a fault of the file, and are never written on another grid.
+#[test]
+fn a_rename_waits_for_a_file_that_cannot_be_read() {
+    let mut shell = arranged("screen-arrange-fault", SIZES[1], PLACES);
+    let file = shell.screen_file();
+    let broken = b"{ broken";
+    let rename = |shell: &mut Shell, words: &str| {
+        shell.press("f2");
+        shell.type_text(words);
+        shell.update(|root, window, cx| {
+            Shell::unread_screen_change(root, broken);
+            super::super::settings::save(root, None, window, cx);
+        });
+        assert_eq!(renamed_to(shell).as_deref(), Some(words), "the form waits");
+    };
+    rename(&mut shell, "Dawn");
+    shell.expect_painted("Splat cannot read line 1 of DM screen.json.", "the fault");
+    shell.expect_painted("Your last change was not saved.", "and the answer");
+    shell.capture("screen-arrange-fault__01-waiting__1920x1080");
+    shell.press("enter");
+    file.expect_bytes(broken, "nothing is written over the fault");
+    shell.outside_change(PLACES.as_bytes());
+    shell.expect_unclipped("id:screen-rename-name");
+    shell.press("enter");
+    shell.expect_grid("Dawn", "the words, not typed again");
+    rename(&mut shell, "Dusk");
+    let other = PLACES.replace(r#""id": "table""#, r#""id": "other""#);
+    shell.outside_change(other.as_bytes());
+    shell.expect_no_target("id:screen-rename-name", "the form's grid is gone");
+    shell.press("enter");
+    file.expect_bytes(other.as_bytes(), "its words go nowhere");
+}
+
+#[test]
+fn grids_tiles_and_tabs_are_added_named_and_removed() {
+    let mut shell = at("screen-arrange-band", SIZES[1]);
+    playing(&mut shell);
+    new_session(&mut shell);
+    load_session(&mut shell, "## What happened\n\nWolves.\n");
+    shell.expect_index();
+    shell.click_through(&["Arrange", "Add grid", "Keep Grid 2"]);
+    let file = shell.screen_file();
+    let tiles = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let tiles = app.screen.screen().unwrap().grids[1].tiles.iter();
+            tiles
+                .map(|tile| tile.title().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    shell.click("Add tile");
+    let words = painted(&mut shell);
+    for kind in super::super::arrange::addable() {
+        assert!(words.contains(kind.spec().about), "{}", kind.spec().about);
+    }
+    shell.capture("screen-arrange-band__01-add-tile__1920x1080");
+    shell.click(Query::menu("Party"));
+    assert!(
+        focused_tile(&mut shell).is_some(),
+        "the new tile has the keyboard"
+    );
+    let before = file.read().unwrap();
+    shell.click_through(&["Add tab", "Fight"]);
+    shell.expect_unclipped("Tile actions for “Fight +1”");
+    shell.click("Undo add “Fight”");
+    file.expect_bytes(&before, "Undo of a tab");
+    for kind in ["Section", "Quick actions"] {
+        shell.click_through(&["Add tile", kind, "Cancel"]);
+        file.expect_bytes(&before, "Cancel adds nothing");
+    }
+    // Two entries of one name: each row names its source.
+    let npc = shell.world_entry("NPCs/Cinder Wolf.md", "npc", "");
+    shell.reload_index(Some(npc));
+    for add in ["Add tile", "Add tab"] {
+        shell.click_through(&[add, "Entry"]);
+        shell.type_text("cinder wolf");
+        let row = crate::gui::kit::probe::unique_name(|name| {
+            name.starts_with("Cinder Wolf · ") && name.contains("Campaign")
+        });
+        shell.click(&row.expect("the campaign's own"));
+        assert!(
+            file.read_to_string().unwrap().contains(&npc.to_string()),
+            "{add}"
+        );
+        shell.press("ctrl-z");
+        file.expect_bytes(&before, add);
+    }
+    shell.click_through(&["Add tile", "Section", "What happened"]);
+    for kind in ["Lookup", "Empty tile"] {
+        shell.choose_menu("Add tile", kind);
+    }
+    let four = ["Party", "What happened", "Lookup", "Empty tile"];
+    assert_eq!(tiles(&mut shell), four);
+    shell.click("Add tile");
+    shell.expect_painted("This grid has the Lookup tile.", "one Lookup in a grid");
+    shell.click(Query::menu("Lookup"));
+    assert_eq!(tiles(&mut shell), four);
+    shell.press("escape f2");
+    shell.type_text(" ");
+    shell.press("enter");
+    shell.expect_painted("Give it a name.", "a blank name is refused");
+    shell.press("backspace");
+    shell.type_text("Table");
+    shell.press("enter");
+    shell.expect_grid("Table", "renamed");
+    shell.capture("screen-arrange-band__02-two-grids__1920x1080");
+    shell.click_through(&["More actions for grid “2 · Table”", "Remove grid"]);
+    assert_eq!(
+        shell.read_app(|app| app.screen.screen().unwrap().grids.len()),
+        1
+    );
+
+    // The row height is this computer's own.
+    let height = |shell: &mut Shell| shell.read_app(|app| app.screen_kept.row_height);
+    let field = "id:screen-row-height-well";
+    shell.replace_in(field, "70");
+    shell.press("enter");
+    assert_eq!(height(&mut shell), Some(72), "fitted to its step");
+    shell.click("Increase Row height");
+    assert_eq!(height(&mut shell), Some(76));
+    shell.replace_in(field, "92");
+    shell.press("escape");
+    assert_eq!(height(&mut shell), Some(76), "Escape commits nothing");
+    assert!(arranging(&mut shell), "and leaves Arrange open");
+    shell.click("Automatic");
+    assert_eq!(height(&mut shell), None);
+
+    // A sync takes the tile away under an open search.
+    write_screen(&mut shell, NO_LOOKUP);
+    shell.press("alt-1");
+    click_in(&mut shell, "party", "Add tab");
+    shell.click("Entry");
+    let outside = NO_LOOKUP.replace(r#""id": "party", "col""#, r#""id": "crew", "col""#);
+    write_screen(&mut shell, &outside);
+    shell.expect_no_target("id:arrange-entry-search", "the search ends");
+    file.expect_bytes(outside.as_bytes(), "and adds nothing");
+}
+
+/// The band in half a window beside Lookup, with more grids than fit as tabs.
+#[test]
+fn the_arrange_band_fits_a_narrow_page() {
+    let mut shell = arranged("screen-arrange-compact", SIZES[0], NO_LOOKUP);
+    let names = [
+        "Merchants and their wares",
+        "Questions at the watchtower",
+        "Chase through the old city",
+    ];
+    for name in names {
+        shell.click("Add grid");
+        shell.type_text(name);
+        shell.press("enter");
+    }
+    let more = format!("More actions for grid “{}”", names[2]);
+    let mut right = px(0.);
+    for control in ["Switch grid", "Add grid", &more, "Add tile", "Done"] {
+        let bounds = shell.expect_unclipped(control);
+        assert!(
+            bounds.left() >= right,
+            "{control} is clear of its neighbour"
+        );
+        right = bounds.right();
+    }
+    shell.press("ctrl-k");
+    assert!(side_panel(&mut shell) && arranging(&mut shell));
+    shell.expect_unclipped("Done");
+    shell.capture("screen-arrange-compact__01-band__960x1080");
+    shell.click("Switch grid");
+    shell.click(Query::menu("Table"));
+    shell.expect_grid("Table", "the list of grids");
+    shell.press("f2");
+    shell.type_text("Camp");
+    shell.update_app(|app| app.toggle_lookup());
+    assert_eq!(
+        renamed_to(&mut shell).as_deref(),
+        Some("Camp"),
+        "a panel ends no form"
+    );
+    shell.press("enter");
+    shell.expect_grid("Camp", "written");
+    shell.press("ctrl-2");
+    shell.click("Done");
+    shell.expect_painted("This grid has no tiles.", "an empty grid in Play");
+}

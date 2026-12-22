@@ -1,5 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
+use super::plan::action;
 use crate::gui::kit::list::TreeRow;
 use crate::gui::kit::{RowIds, note_outline::HeadingOrder};
 use crate::gui::{
@@ -10,16 +11,17 @@ use crate::sessions::{
     self, HeadingKey, SharedHeadings,
     page::play::{Resume, Section},
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
-use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
-use std::{rc::Rc, sync::Arc};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
+use std::{ops::Range, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
+/// A section of a session's note: its name and its number among equal names.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Scene {
     pub(crate) session: Uuid,
     name: HeadingKey,
-    /// None holds the old name for the DM to resolve. Never infer its former ordinal.
+    /// `None` holds the old name for the DM to resolve. Never infer its former number.
     occurrence: Option<usize>,
 }
 
@@ -27,6 +29,7 @@ pub(crate) struct Scene {
 pub(crate) struct State {
     campaign: Option<Uuid>,
     chosen: Option<Scene>,
+    /// The section in play. It stays after End play, for the next Play of its session.
     live: Option<Scene>,
     prep: Option<Uuid>,
     outline: kit::KeyList,
@@ -36,74 +39,38 @@ pub(crate) struct State {
 }
 
 impl State {
-    fn outline(&mut self, id: Uuid, s: &Snapshot) -> Rc<Outline> {
-        if let Some(model) = &self.model
-            && model.revision == s.revision
+    fn outline(&mut self, session: Uuid, note: &Snapshot) -> Rc<Outline> {
+        let old = self.model.take();
+        if let Some(kept) = old
+            .as_ref()
+            .filter(|old| old.note.revision == note.revision)
         {
-            model.clone()
-        } else {
-            self.error = None;
-            let model = Outline::new(id, s);
-            let before = self
-                .model
-                .as_ref()
-                .and_then(|old| old.find(self.chosen.as_ref()));
-            // Follow a rename through the editor's log. A deleted heading has no
-            // place to follow. Moving a section keeps its name and subtree.
-            if let Some(old) = &self.model
-                && let Some(steps) = s.since(old.revision)
-            {
-                for scene in [&mut self.chosen, &mut self.live] {
-                    let Some(at) = old.find(scene.as_ref()) else {
-                        continue;
-                    };
-                    let heading = &old.headings.as_slice()[at];
-                    if let Some(matches) = model.order.places.get(&heading.key) {
-                        if matches.len() == 1 && old.order.places[&heading.key].len() == 1 {
-                            continue;
-                        }
-                        // A move or Undo can change the order of repeated headings.
-                        let before = old.section(at);
-                        let mut kept = matches
-                            .iter()
-                            .copied()
-                            .filter(|&i| model.section(i) == before);
-                        if let Some(moved) = kept.next()
-                            && kept.next().is_none()
-                        {
-                            *scene = Some(model.scene(moved));
-                            continue;
-                        }
-                    }
-                    // On a rename another heading can take the old name and position.
-                    // The editor may keep the first identical heading line when
-                    // deleting its passage. Never transfer play to its sibling.
-                    let start = heading.lines.start;
-                    let mut mark = start..start + 1;
-                    for change in steps.iter().flat_map(|step| step.changes.iter()) {
-                        mark = change.covering(mark);
-                    }
-                    if !mark.is_empty()
-                        && let Some(now) = model.headings.starting_at(mark.start)
-                        && !old.order.places[&heading.key]
-                            .iter()
-                            .any(|&other| other != at && old.section(other) == model.section(now))
-                    {
-                        *scene = Some(model.scene(now));
-                    } else if let Some(lost) = scene {
-                        lost.occurrence = None;
-                    }
+            self.model = old.clone();
+            return kept.clone();
+        }
+        self.error = None;
+        let model = Rc::new(Outline::new(session, note));
+        let row = |of: &Outline, state: &Self| of.find(state.chosen.as_ref());
+        let before = old.as_ref().and_then(|old| row(old, self));
+        // The sections follow a rename through the editor's log.
+        if let Some(old) = &old
+            && let Some(steps) = history::path(note, old.note.revision, None)
+        {
+            for scene in [&mut self.chosen, &mut self.live].into_iter().flatten() {
+                let Some(at) = old.find(Some(scene)) else {
+                    continue;
+                };
+                match model.followed(old, at, steps.iter().map(|(change, _)| change)) {
+                    Some(now) => *scene = model.scene(now),
+                    None => scene.occurrence = None,
                 }
             }
-            // Position keys belong to this note. Undo can also move a heading
-            // without going through the outline buttons.
-            if self.model.as_ref().is_some_and(|old| old.session != id)
-                || before != model.find(self.chosen.as_ref())
-            {
-                self.outline.reset();
-            }
-            Rc::clone(self.model.insert(Rc::new(model)))
         }
+        // The keys of the rows are places in this note.
+        if old.is_some_and(|old| old.session != session) || before != row(&model, self) {
+            self.outline.reset();
+        }
+        self.model.insert(model).clone()
     }
 }
 
@@ -115,62 +82,49 @@ enum Line {
 /// The outline belongs to the editor revision. Only visible links need a lookup.
 struct Outline {
     session: Uuid,
-    revision: BodyRevision,
+    note: Snapshot,
+    headings: SharedHeadings,
+    order: HeadingOrder,
     rows: Vec<Line>,
     index: Rc<kit::RowIndex>,
-    order: HeadingOrder,
-    earlier: Vec<Option<usize>>,
-    words: Arc<str>,
-    headings: SharedHeadings,
 }
+
 impl Outline {
-    fn new(session: Uuid, s: &Snapshot) -> Self {
-        let h = s.headings();
-        let mut rows = Vec::new();
-        let mut earlier = Vec::with_capacity(h.as_slice().len());
-        let mut stack: Vec<usize> = Vec::new();
-        let mut links = crate::world::visible_links(&s.words)
-            .filter(|(_, _, name)| !name.starts_with("Timeline#"))
-            .peekable();
-        for (at, item) in h.as_slice().iter().enumerate() {
-            while let Some((_, _, name)) = links.next_if(|(start, _, _)| *start < item.lines.start)
-            {
-                rows.push(Line::Link(name));
-            }
-            // Only the latest heading at each enclosing level can be a sibling.
-            while stack
-                .last()
-                .is_some_and(|&i| h.as_slice()[i].level > item.level)
-            {
-                stack.pop();
-            }
-            earlier.push(stack.pop_if(|i| h.as_slice()[*i].level == item.level));
-            stack.push(at);
-            rows.push(Line::Heading(at));
-        }
-        rows.extend(links.map(|(_, _, name)| Line::Link(name)));
-        let index = Rc::new(kit::RowIndex::new(rows.iter().enumerate().map(
-            |(i, line)| {
-                Some(match line {
-                    Line::Heading(j) => format!("heading-{j}").into(),
-                    Line::Link(_) => format!("link-{i}").into(),
-                })
-            },
-        )));
+    fn new(session: Uuid, note: &Snapshot) -> Self {
+        let headings = note.headings();
+        let links = crate::world::visible_links(&note.words);
+        let links = links.filter(|(_, _, name)| !name.starts_with("Timeline#"));
+        let mut rows: Vec<_> = links.map(|(at, _, name)| (at, Line::Link(name))).collect();
+        let starts = headings.iter().enumerate();
+        rows.extend(starts.map(|(at, heading)| (heading.lines.start, Line::Heading(at))));
+        // A link in a heading comes after its row.
+        rows.sort_by_key(|(at, line)| (*at, matches!(line, Line::Link(_))));
+        let rows: Vec<_> = rows.into_iter().map(|(_, line)| line).collect();
+        let keys = rows.iter().enumerate().map(|(row, line)| {
+            Some(SharedString::from(match line {
+                Line::Heading(at) => format!("heading-{at}"),
+                Line::Link(_) => format!("link-{row}"),
+            }))
+        });
         Self {
             session,
-            revision: s.revision,
+            note: note.clone(),
+            order: HeadingOrder::new(&headings),
+            index: Rc::new(kit::RowIndex::new(keys)),
+            headings,
             rows,
-            index,
-            order: HeadingOrder::new(&h),
-            earlier,
-            words: s.words.clone(),
-            headings: h,
         }
     }
-    fn section(&self, i: usize) -> &str {
-        self.words[self.headings.as_slice()[i].lines.start..self.headings.section_end(i)].trim_end()
+
+    fn section(&self, at: usize) -> &str {
+        let start = self.headings.as_slice()[at].lines.start;
+        self.note.words[start..self.headings.section_end(at)].trim_end()
     }
+
+    fn twins(&self, at: usize) -> &[usize] {
+        &self.order.places[&self.headings.as_slice()[at].key]
+    }
+
     fn scene(&self, at: usize) -> Scene {
         Scene {
             session: self.session,
@@ -178,30 +132,69 @@ impl Outline {
             occurrence: Some(self.order.occurrences[at]),
         }
     }
+
     fn resumed_scene(&self, section: &Section) -> Scene {
         let name = HeadingKey::of(&section.words);
-        let unique = !section.repeated
-            && self
-                .order
-                .places
-                .get(&name)
-                .is_some_and(|places| places.len() == 1);
+        let places = self.order.places.get(&name);
+        let unique = !section.repeated && places.is_some_and(|places| places.len() == 1);
         Scene {
             session: self.session,
             name,
             occurrence: unique.then_some(0),
         }
     }
+
     fn label(&self, at: usize) -> String {
         self.order.label(at, &self.headings.as_slice()[at])
     }
+
     fn find(&self, scene: Option<&Scene>) -> Option<usize> {
-        let scene = scene.filter(|s| s.session == self.session)?;
-        self.order
-            .places
-            .get(&scene.name)?
-            .get(scene.occurrence?)
-            .copied()
+        let scene = scene.filter(|scene| scene.session == self.session)?;
+        let places = self.order.places.get(&scene.name)?;
+        places.get(scene.occurrence?).copied()
+    }
+
+    /// The section that the one at `at` of `old` is now. `None` when it is gone or not sure.
+    fn followed<'a>(
+        &self,
+        old: &Self,
+        at: usize,
+        mut steps: impl Iterator<Item = &'a history::Change>,
+    ) -> Option<usize> {
+        let (heading, twins) = (&old.headings.as_slice()[at], old.twins(at));
+        if let Some(now) = self.order.places.get(&heading.key) {
+            if let ([only], [_]) = (now.as_slice(), twins) {
+                return Some(*only);
+            }
+            // A move or Undo can change the order of repeated headings.
+            let mut same = now
+                .iter()
+                .filter(|now| self.section(**now) == old.section(at));
+            if let (Some(moved), None) = (same.next(), same.next()) {
+                return Some(*moved);
+            }
+        }
+        // On a rename another heading can take the old name and place. The editor may keep the
+        // first of two equal heading lines when its passage goes: play never moves to the other.
+        let start = heading.lines.start;
+        let mark = steps.try_fold(start..start + 1, |mark, change| {
+            let mark = change.covering(mark);
+            (!mark.is_empty()).then_some(mark)
+        })?;
+        let now = self.headings.starting_at(mark.start)?;
+        let taken = |twin: &usize| *twin != at && old.section(*twin) == self.section(now);
+        (!twins.iter().any(taken)).then_some(now)
+    }
+
+    /// The section beside the one at `at`, on the same level and under the same heading.
+    fn sibling(&self, at: usize, up: bool) -> Option<usize> {
+        let headings = self.headings.as_slice();
+        let level = headings[at].level;
+        let beside = match up {
+            true => (0..at).rev().find(|other| headings[*other].level <= level),
+            false => self.headings.starting_at(self.headings.section_end(at)),
+        };
+        beside.filter(|other| headings[*other].level == level)
     }
 }
 
@@ -212,50 +205,46 @@ enum Change {
 }
 
 /// Whole sibling subtrees move together. Keep an unterminated final line at the end.
-fn changed(s: &Snapshot, how: Change) -> Option<(String, usize)> {
-    let mut words = s.words.to_string();
-    let h = s.headings();
-    let headings = h.as_slice();
+fn changed(headings: &sessions::Headings<'_>, how: Change) -> Option<(String, usize)> {
+    let (mut words, list) = (headings.body().to_owned(), headings.as_slice());
     let start = match how {
         Change::Insert(at) => {
-            let level = at.map_or(2, |at| headings[at].level);
-            let end = at.map_or(words.len(), |at| h.section_end(at));
-            let break_line = if end > 0 && !words[..end].ends_with('\n') {
-                "\n"
-            } else {
-                ""
-            };
+            let level = at.map_or(2, |at| list[at].level);
+            let end = at.map_or(words.len(), |at| headings.section_end(at));
+            let joined = end > 0 && !words[..end].ends_with('\n');
+            let line = if joined { "\n" } else { "" };
             let marks = "#".repeat(level.into());
-            words.insert_str(end, &format!("{break_line}{marks} New section\n\n"));
-            end + break_line.len()
+            words.insert_str(end, &format!("{line}{marks} New section\n\n"));
+            end + line.len()
         }
         Change::Move { from, to } => {
             let (a, b) = (from.min(to), from.max(to));
-            let (left, mid, end) = (
-                headings[a].lines.start,
-                headings[b].lines.start,
-                h.section_end(b),
-            );
-            let first = &s.words[left..mid];
-            let second = &s.words[mid..end];
-            let replacement = if second.ends_with('\n') {
-                format!("{second}{first}")
-            } else {
-                format!("{second}\n{}", first.strip_suffix('\n')?)
+            let (left, mid) = (list[a].lines.start, list[b].lines.start);
+            let end = headings.section_end(b);
+            let (first, second) = (&headings.body()[left..mid], &headings.body()[mid..end]);
+            let ends = second.ends_with('\n');
+            let swapped = match ends {
+                true => format!("{second}{first}"),
+                false => format!("{second}\n{}", first.strip_suffix('\n')?),
             };
-            words.replace_range(left..end, &replacement);
-            if a == from {
-                left + second.len() + usize::from(!second.ends_with('\n'))
-            } else {
-                left
+            words.replace_range(left..end, &swapped);
+            match a == from {
+                true => left + second.len() + usize::from(!ends),
+                false => left,
             }
         }
     };
     // A fence or a setext underline may absorb a heading at the join.
     let after = sessions::headings(&words);
-    let wanted = headings.len() + usize::from(matches!(how, Change::Insert(_)));
+    let wanted = list.len() + usize::from(matches!(how, Change::Insert(_)));
     (after.as_slice().len() == wanted && after.starting_at(start).is_some())
         .then_some((words, start))
+}
+
+/// The open note, while it still is what the outline was drawn from.
+fn drawn_note(root: &SplatRoot, base: BodyRevision) -> Option<(Snapshot, SharedHeadings)> {
+    let note = root.app.sessions.gv_note_headings();
+    note.filter(|(note, _)| note.revision == base)
 }
 
 fn change(
@@ -265,39 +254,33 @@ fn change(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some(s) = root.app.sessions.gv_note_snapshot() else {
+    let note = drawn_note(root, base).filter(|_| !root.app.sessions.gv_conflict());
+    let Some(((_, headings), id)) = note.zip(root.app.sessions.gv_selected()) else {
         return;
     };
-    let Some(id) = root.app.sessions.gv_selected() else {
-        return;
-    };
-    if s.revision != base || root.app.sessions.gv_conflict() {
-        return;
-    }
-    let state = &mut root.pages.sessions.planner;
-    let Some((words, start)) = changed(&s, how) else {
-        state.error =
-            Some("Cannot move or insert the section here. Check the surrounding Markdown.".into());
-        cx.notify();
-        return;
-    };
+    cx.notify();
     let sessions = &mut root.app.sessions;
-    sessions.gv_note_own(words, start);
-    let (s, h) = sessions.gv_note_headings().unwrap();
-    let at = h.starting_at(start).unwrap();
-    let model = state.outline(id, &s);
-    state.chosen = Some(model.scene(at));
+    let state = &mut root.pages.sessions.planner;
+    let moved = changed(&headings, how).and_then(|(words, start)| {
+        sessions.gv_note_own(words, start);
+        let (note, headings) = sessions.gv_note_headings()?;
+        Some((note, headings.starting_at(start)?, headings))
+    });
+    let Some((note, at, headings)) = moved else {
+        let why = "Cannot move or insert the section here. Check the surrounding Markdown.";
+        state.error = Some(why.to_owned());
+        return;
+    };
+    state.chosen = Some(state.outline(id, &note).scene(at));
     state.outline.reset();
-    state.error = None;
-    let range = h.as_slice()[at].text.clone();
+    let range = headings.as_slice()[at].text.clone();
     if let Some(editor) = super::note::page_editor(root) {
-        editor.follow(&s, window, cx);
+        editor.follow(&note, window, cx);
         editor.select(range, window, cx);
         editor.focus(window, cx);
     } else {
         root.app.sessions.gv_show_in_note(range.start);
     }
-    cx.notify();
 }
 
 /// The outline and the Headings menu give an empty prompt the same spacing
@@ -310,48 +293,29 @@ pub(super) fn jump_to_heading(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some((s, headings)) = root.app.sessions.gv_note_headings() else {
-        return;
-    };
-    if s.revision != base {
-        return;
-    }
-    let Some(editor) = super::note::handle(root, view) else {
+    let editor = super::note::handle(root, view);
+    let Some(((note, headings), editor)) = drawn_note(root, base).zip(editor) else {
         return;
     };
     if view != super::NoteView::Panel
         && let Some(id) = root.app.sessions.gv_selected()
     {
         let state = &mut root.pages.sessions.planner;
-        state.chosen = Some(state.outline(id, &s).scene(at));
+        state.chosen = Some(state.outline(id, &note).scene(at));
         state.error = None;
     }
     root.app.sessions.gv_cancel_note_jump();
-    editor.follow(&s, window, cx);
+    editor.follow(&note, window, cx);
     let heading = &headings.as_slice()[at];
-    if let Some(empty) = sessions::empty_sections(&headings)
-        .into_iter()
-        .find(|range| range.start == heading.lines.start)
-    {
-        editor.open_line(sessions::fresh_line_at(&s.words, empty.end), window, cx);
-    } else {
-        editor.set_caret(heading.text.start, window, cx);
+    let mut empty = sessions::empty_sections(&headings).into_iter();
+    match empty.find(|range| range.start == heading.lines.start) {
+        Some(empty) => {
+            editor.open_line(sessions::fresh_line_at(&note.words, empty.end), window, cx);
+        }
+        None => editor.set_caret(heading.text.start, window, cx),
     }
     editor.focus(window, cx);
     cx.notify();
-}
-
-fn choose(
-    root: &mut SplatRoot,
-    model: &Outline,
-    at: usize,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if !root.pages.lookup.keep_open {
-        root.app.lookup.close();
-    }
-    jump_to_heading(root, super::NoteView::Page, model.revision, at, window, cx);
 }
 
 /// The empty DM screen names a prepared session. Never follow a later change of destination.
@@ -367,11 +331,12 @@ pub(crate) fn play_prepared(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spl
 }
 
 fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_selected() != Some(id) {
+    let sessions = &mut root.app.sessions;
+    if sessions.gv_selected() != Some(id) {
         return;
     }
-    let target = root.app.sessions.gv_explicit_play();
-    if (show || target.is_none()) && !root.app.sessions.gv_start_play(id) {
+    let starts = show || sessions.gv_explicit_play().is_none();
+    if starts && !sessions.gv_start_play(id) {
         return;
     }
     if show {
@@ -388,21 +353,17 @@ pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spla
 }
 
 pub(super) fn play_action(returning: bool, words_only: bool) -> kit::Button {
-    let button = if words_only && returning {
-        kit::Button::quiet("session-play", "Return")
+    let button = match (returning, words_only) {
+        (true, true) => action("session-play", "Return")
             .name("Return to play")
-            .hint("Return to play")
-    } else if returning {
-        kit::Button::quiet("session-play", "Return to play")
-    } else {
-        kit::Button::quiet("session-play", "Play session").hint("Start play on the DM screen")
+            .hint("Return to play"),
+        (true, false) => action("session-play", "Return to play"),
+        (false, _) => action("session-play", "Play session").hint("Start play on the DM screen"),
     };
-    let button = if words_only {
-        button
-    } else {
-        button.icon(icons::RUN)
-    };
-    button.density(Density::Read)
+    match words_only {
+        true => button,
+        false => button.icon(icons::RUN),
+    }
 }
 
 pub(super) fn play_button(
@@ -413,188 +374,163 @@ pub(super) fn play_button(
 ) -> kit::Button {
     let sessions = &mut root.app.sessions;
     let returning = sessions.gv_explicit_play().is_some();
+    let blocked = match returning {
+        _ if sessions.gv_locked() => Some("Choose what to keep before playing."),
+        true => None,
+        false => sessions.play_blocked(Some(id)),
+    };
     play_action(returning, words_only)
-        .blocked(if sessions.gv_locked() {
-            Some("Choose what to keep before playing.")
-        } else if returning {
-            None
-        } else {
-            sessions.play_blocked(Some(id))
-        })
+        .blocked(blocked)
         .on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx)))
 }
 
-pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let Some((s, h)) = root.app.sessions.gv_note_headings() else {
-        return div().into_any_element();
+/// The number of sections, New section, and the arrows of the section at the cursor.
+fn outline_tools(model: &Outline, at: Option<usize>, cx: &Context<SplatRoot>) -> gpui::Div {
+    let base = model.note.revision;
+    let press = |how: Change| {
+        cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+            change(root, base, how, window, cx)
+        })
     };
-    let Some(id) = root.app.sessions.gv_selected() else {
-        return div().into_any_element();
-    };
-    let base = s.revision;
-    let state = &mut root.pages.sessions.planner;
-    let model = state.outline(id, &s);
-    let at = model.find(state.chosen.as_ref());
-    let playing = root.app.sessions.gv_explicit_play() == Some(id);
-    let live = model.find(state.live.as_ref().filter(|_| playing));
-    let mut tools = kit::wrapping_row()
+    let count = crate::design::count(model.headings.as_slice().len(), "section", "sections");
+    let add = action("outline-add", "New section")
+        .hint("Insert a new section after this one")
+        .icon(icons::ADD)
+        .on_click(press(Change::Insert(at)));
+    let arrows = at.map(|from| {
+        let arrows = [true, false].map(|up| {
+            let (button, end) = match up {
+                true => (
+                    kit::IconButton::new("outline-up", icons::MOVE_UP, "Move section up"),
+                    "This is the first section at this level.",
+                ),
+                false => (
+                    kit::IconButton::new("outline-down", icons::MOVE_DOWN, "Move section down"),
+                    "This is the last section at this level.",
+                ),
+            };
+            match model.sibling(from, up) {
+                Some(to) => button.on_click(press(Change::Move { from, to })),
+                None => button.blocked(Some(end)),
+            }
+        });
+        kit::h_flex().gap(XS).flex_none().children(arrows)
+    });
+    kit::wrapping_row()
         .gap(XS)
-        .child(kit::secondary_text(crate::design::count(
-            h.as_slice().len(),
-            "section",
-            "sections",
-        )))
+        .child(kit::secondary_text(count))
         .child(div().flex_1())
-        .child(
-            kit::Button::quiet("outline-add", "New section")
-                .hint("Insert a new section after this one")
-                .icon(icons::ADD)
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    change(root, base, Change::Insert(at), window, cx)
-                })),
-        );
-    if let Some(at) = at {
-        let later = h
-            .starting_at(h.section_end(at))
-            .filter(|&i| model.earlier[i] == Some(at));
-        let mut arrows = kit::h_flex().gap(XS).flex_none();
-        for (key, icon, name, sibling) in [
-            (
-                "outline-up",
-                icons::MOVE_UP,
-                "Move section up",
-                model.earlier[at],
-            ),
-            ("outline-down", icons::MOVE_DOWN, "Move section down", later),
-        ] {
-            arrows = arrows.child(
-                kit::IconButton::new(key, icon, name)
-                    .blocked(sibling.is_none().then_some(if key == "outline-up" {
-                        "This is the first section at this level."
-                    } else {
-                        "This is the last section at this level."
-                    }))
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        if let Some(to) = sibling {
-                            change(root, base, Change::Move { from: at, to }, window, cx)
-                        }
-                    })),
-            );
-        }
-        tools = tools.child(arrows);
-    }
-    let mut bottom = Vec::new();
-    bottom.push(
-        kit::Button::quiet("outline-link", "Link")
-            .name("Link a note at the cursor")
-            .hint("Link a note at the cursor or over selected words")
-            .icon(icons::LINK)
-            .density(Density::Read)
-            .on_click(cx.listener(move |root, _, window, cx| {
-                if root
-                    .app
-                    .sessions
-                    .gv_note_snapshot()
-                    .is_some_and(|s| s.revision == base)
-                    && let Some(note) = super::note::page_editor(root)
-                {
-                    let opened = note.pick_link(window, cx);
-                    root.pages.sessions.planner.error =
-                        (!opened).then(|| "Choose a place for the link in the note.".to_owned());
-                    cx.notify();
-                }
-            })),
-    );
-    bottom.push(
-        kit::Button::quiet("outline-story", "Make storyline…")
-            .density(Density::Read)
-            .hint("Turn the unfinished scene at the cursor into a linked World note")
-            .on_click(cx.listener(move |root, _, window, cx| {
-                let mut open = || {
-                    let missing = sessions::StoryTask::NO_TASK;
-                    let note = super::note::page_editor(root).ok_or(missing)?;
-                    let (s, h) = root
-                        .app
-                        .sessions
-                        .gv_note_headings()
-                        .filter(|(s, _)| s.revision == base)
-                        .ok_or(missing)?;
-                    let task = sessions::StoryTask::at(&h, note.caret(cx))?;
-                    note.story_title(&s.words, task, window, cx)
-                        .then_some(())
-                        .ok_or(missing)
-                };
-                root.pages.sessions.planner.error = open().err().map(str::to_owned);
+        .child(add)
+        .children(arrows)
+}
+
+/// What the outline can do at the cursor and with the chosen section.
+fn outline_actions(
+    root: &mut SplatRoot,
+    model: &Outline,
+    at: Option<usize>,
+    show: bool,
+    cx: &Context<SplatRoot>,
+) -> Vec<kit::Button> {
+    let (id, base) = (model.session, model.note.revision);
+    let link = action("outline-link", "Link")
+        .name("Link a note at the cursor")
+        .hint("Link a note at the cursor or over selected words")
+        .icon(icons::LINK)
+        .on_click(cx.listener(move |root, _, window, cx| {
+            let note = drawn_note(root, base).and_then(|_| super::note::page_editor(root));
+            if let Some(note) = note {
+                let opened = note.pick_link(window, cx);
+                let why = "Choose a place for the link in the note.";
+                root.pages.sessions.planner.error = (!opened).then(|| why.to_owned());
                 cx.notify();
-            })),
-    );
-    let error = state.error.clone();
-    if let Some(at) = at {
-        let name = h.as_slice()[at].words.clone();
-        if let Some(active) = root.app.campaigns.active_campaign()
-            && let Some(note) = root.app.sessions.gv_note_of(id)
-        {
-            let path = crate::world::indexed_path(&active.path, &note.path);
-            bottom.push(
-                kit::Button::quiet("outline-pin", "Pin")
-                    .icon(icons::PIN)
-                    .density(Density::Read)
-                    .blocked(if root.app.screen.screen().is_err() {
-                        Some("Fix DM screen.json before pinning.")
-                    } else {
-                        (model.order.places[&h.as_slice()[at].key].len() != 1)
-                            .then_some("Give this section a unique name before pinning.")
-                    })
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        super::super::screen::placement::open(
-                            root,
-                            crate::screen::Kind::Section(crate::screen::Section {
-                                target: crate::screen::Target::Note(path.clone()),
-                                heading: name.clone(),
-                            }),
-                            window,
-                            cx,
-                        )
-                    })),
-            );
-        }
-        if playing && live != Some(at) {
-            bottom.push(
-                kit::Button::secondary("outline-show", "Show in play")
-                    .density(Density::Read)
-                    .on_click(cx.listener(move |root, _, _, cx| go(root, id, true, cx))),
-            );
-        }
+            }
+        }));
+    let story = action("outline-story", "Make storyline…")
+        .hint("Turn the unfinished scene at the cursor into a linked World note")
+        .on_click(cx.listener(move |root, _, window, cx| {
+            let mut open = || {
+                let missing = sessions::StoryTask::NO_TASK;
+                let editor = super::note::page_editor(root).ok_or(missing)?;
+                let (note, headings) = drawn_note(root, base).ok_or(missing)?;
+                let task = sessions::StoryTask::at(&headings, editor.caret(cx))?;
+                let opened = editor.story_title(&note.words, task, window, cx);
+                opened.then_some(()).ok_or(missing)
+            };
+            root.pages.sessions.planner.error = open().err().map(str::to_owned);
+            cx.notify();
+        }));
+    let mut actions = vec![link, story];
+    if let Some(at) = at
+        && let Some(active) = root.app.campaigns.active_campaign()
+        && let Some(note) = root.app.sessions.gv_note_of(id)
+    {
+        let path = crate::world::indexed_path(&active.path, &note.path);
+        let name = model.headings.as_slice()[at].words.clone();
+        let blocked = if root.app.screen.screen().is_err() {
+            Some("Fix DM screen.json before pinning.")
+        } else {
+            let unique = model.twins(at).len() == 1;
+            (!unique).then_some("Give this section a unique name before pinning.")
+        };
+        let pin = action("outline-pin", "Pin")
+            .icon(icons::PIN)
+            .blocked(blocked);
+        actions.push(pin.on_click(cx.listener(move |root, _, window, cx| {
+            let section = crate::screen::Section {
+                target: crate::screen::Target::Note(path.clone()),
+                heading: name.clone(),
+            };
+            let kind = crate::screen::Kind::Section(section);
+            super::super::screen::placement::open(root, kind, window, cx)
+        })));
     }
-    let from = root
-        .app
-        .sessions
+    if show {
+        let show = kit::Button::secondary("outline-show", "Show in play").density(Density::Read);
+        actions.push(show.on_click(cx.listener(move |root, _, _, cx| go(root, id, true, cx))));
+    }
+    actions
+}
+
+pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let sessions = &mut root.app.sessions;
+    let Some((note, id)) = sessions.gv_note_snapshot().zip(sessions.gv_selected()) else {
+        return div().into_any_element();
+    };
+    let state = &mut root.pages.sessions.planner;
+    let model = state.outline(id, &note);
+    let at = model.find(state.chosen.as_ref());
+    let error = state.error.clone();
+    let playing = sessions.gv_explicit_play() == Some(id);
+    let live = model.find(state.live.as_ref().filter(|_| playing));
+    let from = sessions
         .gv_note_of(id)
         .and_then(|note| super::note::document(&root.app.campaigns, &note.path));
-    let source = from.clone();
-    let acted = model.clone();
-    let index = model.index.clone();
+    let tools = outline_tools(&model, at, cx);
+    let show = playing && at.is_some() && live != at;
+    let actions = outline_actions(root, &model, at, show, cx);
+
+    let (acted, source, index) = (model.clone(), from.clone(), model.index.clone());
     let keys = kit::Keys::new(
         model.rows.len(),
         8,
         |root: &mut SplatRoot| &mut root.pages.sessions.planner.outline,
         move |root, row, window, cx| {
-            if root
-                .app
-                .sessions
-                .gv_note_snapshot()
-                .is_none_or(|s| s.revision != base)
-            {
+            let base = acted.note.revision;
+            if drawn_note(root, base).is_none() {
                 return;
             }
             match &acted.rows[row] {
-                Line::Heading(j) => choose(root, &acted, *j, window, cx),
+                Line::Heading(at) => {
+                    if !root.pages.lookup.keep_open {
+                        root.app.lookup.close();
+                    }
+                    jump_to_heading(root, super::NoteView::Page, base, *at, window, cx);
+                }
                 Line::Link(name) => {
                     let index = root.app.lookup.index();
-                    root.app
-                        .sessions
-                        .gv_open_link(index.as_deref(), name, source.as_ref());
+                    let sessions = &mut root.app.sessions;
+                    sessions.gv_open_link(index.as_deref(), name, source.as_ref());
                     cx.notify();
                 }
             }
@@ -611,75 +547,54 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     // scrolls in the room left above the actions.
     let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));
     let row_keys = keys.clone();
-    let list = keys.fill(
-        "outline-scroll",
-        "Session outline",
-        root,
-        cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
-                let index = root.app.lookup.index();
-                range
-                    .map(|row| {
-                        let (name, indent, selected, is_live, to) = match &model.rows[row] {
-                            Line::Heading(j) => {
-                                let item = &h.as_slice()[*j];
-                                (
-                                    model.label(*j),
-                                    TreeRow::Plain.inset(usize::from(item.level.saturating_sub(1))),
-                                    at == Some(*j),
-                                    live == Some(*j),
-                                    None,
-                                )
-                            }
-                            Line::Link(name) => (
-                                name.clone(),
-                                L * 2.,
-                                false,
-                                false,
-                                Some(crate::lookup::card::Destination::from_note(
-                                    index.as_deref(),
-                                    name,
-                                    from.as_ref(),
-                                )),
-                            ),
-                        };
-                        let color = if to.is_some() {
-                            colors().accent
-                        } else {
-                            colors().text
-                        };
-                        kit::Row::new(("outline-row", row), name.clone())
-                            .bind(&row_keys, row, cx.weak_entity())
-                            .height(Density::Read.row())
-                            .selected(selected)
-                            .object(to, &root.pages.sessions.planner.outline, Some(row), window)
-                            .child(
-                                kit::h_flex()
-                                    .pl(indent)
-                                    .gap(S)
-                                    .min_w_0()
-                                    .child(
-                                        kit::text::one_line(
-                                            if selected { Type::Strong } else { Type::Body },
-                                            color,
-                                            name,
-                                        )
-                                        .min_w_0(),
-                                    )
-                                    .children(is_live.then(|| kit::secondary_text("Live"))),
-                            )
-                    })
-                    .collect::<Vec<_>>()
-            },
-        ),
-        cx,
+    let row = move |root: &mut SplatRoot,
+                    row: usize,
+                    index: Option<&crate::lookup::ContentIndex>,
+                    window: &mut Window,
+                    cx: &mut Context<SplatRoot>| {
+        let (name, indent, heading, to) = match &model.rows[row] {
+            Line::Heading(at) => {
+                let level = model.headings.as_slice()[*at].level;
+                let indent = TreeRow::Plain.inset(usize::from(level.saturating_sub(1)));
+                (model.label(*at), indent, Some(*at), None)
+            }
+            Line::Link(name) => {
+                let to = crate::lookup::card::Destination::from_note(index, name, from.as_ref());
+                (name.clone(), L * 2., None, Some(to))
+            }
+        };
+        let selected = heading.is_some() && heading == at;
+        let color = [colors().text, colors().accent][usize::from(to.is_some())];
+        let ty = if selected { Type::Strong } else { Type::Body };
+        let is_live = heading.is_some() && heading == live;
+        let words = kit::h_flex()
+            .pl(indent)
+            .gap(S)
+            .min_w_0()
+            .child(kit::text::one_line(ty, color, name.clone()).min_w_0())
+            .children(is_live.then(|| kit::secondary_text("Live")));
+        let list = &root.pages.sessions.planner.outline;
+        kit::Row::new(("outline-row", row), name)
+            .bind(&row_keys, row, cx.weak_entity())
+            .height(Density::Read.row())
+            .selected(selected)
+            .object(to, list, Some(row), window)
+            .child(words)
+    };
+    let rows = cx.processor(
+        move |root: &mut SplatRoot, range: Range<usize>, window, cx| {
+            let index = root.app.lookup.index();
+            let rows = range.map(|at| row(root, at, index.as_deref(), window, cx));
+            rows.collect::<Vec<_>>()
+        },
     );
+    let list = keys.fill("outline-scroll", "Session outline", root, rows, cx);
     kit::v_flex()
         .size_full()
         .child(tools)
         .child(kit::rule())
         .child(div().flex_1().min_h_0().max_h(rows_height).child(list))
-        .child(div().pl(L).child(kit::button::line(bottom)))
+        .child(div().pl(L).child(kit::button::line(actions)))
         .children(error.map(|words| kit::Message::new(kit::Tone::Warning, words).small()))
         .into_any_element()
 }
@@ -697,63 +612,57 @@ pub(super) fn follow_play(root: &mut SplatRoot) {
     }
     let sessions = &mut root.app.sessions;
     let Some(id) = sessions.live_place().map(|place| place.session) else {
-        // Keep the last section in this window. Its session id guards the next Play.
         return;
     };
     if state.live.as_ref().is_some_and(|live| live.session != id) {
         state.live = None;
     }
-    if sessions.gv_selected() != Some(id) {
-        return;
+    if sessions.gv_selected() == Some(id)
+        && let Some(note) = sessions.gv_played_snapshot(id)
+    {
+        follow_section(state, sessions, &note, id);
     }
-    let Some(s) = sessions.gv_played_snapshot(id) else {
-        return;
-    };
-    let model = state.outline(id, &s);
-    follow_section(state, sessions, &model);
 }
 
-fn follow_section(state: &mut State, sessions: &mut sessions::page::Sessions, model: &Outline) {
-    let id = model.session;
+/// The outline of the note in play, with its section kept for a later visit.
+fn follow_section(
+    state: &mut State,
+    sessions: &mut sessions::page::Sessions,
+    note: &Snapshot,
+    id: Uuid,
+) -> (Rc<Outline>, Option<usize>) {
+    let model = state.outline(id, note);
     if state.live.as_ref().is_none_or(|live| live.session != id)
         && !model.headings.as_slice().is_empty()
     {
-        let section = sessions
-            .live_place()
-            .and_then(|place| place.section.as_ref());
-        state.live = Some(match section {
-            Some(section) => model.resumed_scene(section),
-            None => model.scene(model.find(state.chosen.as_ref()).unwrap_or(0)),
-        });
+        let place = sessions.live_place();
+        let section = place.and_then(|place| place.section.as_ref());
+        let chosen = || model.scene(model.find(state.chosen.as_ref()).unwrap_or(0));
+        state.live = Some(section.map_or_else(chosen, |section| model.resumed_scene(section)));
     }
-    if let Some(at) = model.find(state.live.as_ref()) {
-        let heading = &model.headings.as_slice()[at];
-        sessions.keep_section(
-            id,
-            Section {
-                words: heading.words.clone(),
-                repeated: model.order.places[&heading.key].len() > 1,
-            },
-        );
+    let at = model.find(state.live.as_ref());
+    if let Some(at) = at {
+        let section = Section {
+            words: model.headings.as_slice()[at].words.clone(),
+            repeated: model.twins(at).len() > 1,
+        };
+        sessions.keep_section(id, section);
     }
+    (model, at)
 }
 
 fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
+    cx.notify();
     let sessions = &mut root.app.sessions;
     if !sessions.resume_play(offer) {
-        cx.notify();
         return;
     }
     let state = &mut root.pages.sessions.planner;
-    let id = offer.session;
-    let scene = offer.section.as_ref().and_then(|section| {
-        let model = state.outline(id, &sessions.gv_note_snapshot()?);
-        Some(model.resumed_scene(section))
-    });
-    state.live = scene;
-    state.prep = Some(id);
+    let section = offer.section.as_ref().zip(sessions.gv_note_snapshot());
+    state.live =
+        section.map(|(section, note)| state.outline(offer.session, &note).resumed_scene(section));
+    state.prep = Some(offer.session);
     root.app.lookup.close();
-    cx.notify();
 }
 
 /// The last played session is an offer, including when a fight reopened.
@@ -761,38 +670,36 @@ fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
     let sessions = &mut root.app.sessions;
     let offer = sessions.resume_offer()?.clone();
     let campaign = root.app.campaigns.active_id();
-    let label = sessions
-        .gv_note_of(offer.session)
-        .map_or_else(|| offer.label.clone(), sessions::Note::label);
+    let note = sessions.gv_note_of(offer.session);
+    let label = note.map_or_else(|| offer.label.clone(), sessions::Note::label);
     let words = match &offer.section {
         Some(section) => format!("Last played “{label}” at “{}”.", section.words),
         None => format!("Last played “{label}”."),
     };
     let blocked = sessions.resume_blocked(offer.session);
-    let shown = offer.clone();
+    let press = |act: fn(&mut SplatRoot, &Resume, &mut Context<SplatRoot>)| {
+        let offer = offer.clone();
+        cx.listener(move |root, _: &gpui::ClickEvent, _, cx| {
+            if root.app.campaigns.active_id() == campaign {
+                act(root, &offer, cx);
+            }
+        })
+    };
+    let accept = kit::Button::secondary("resume-session", "Resume session")
+        .density(Density::Read)
+        .blocked(blocked)
+        .on_click(press(resume));
+    let dismiss = action("dismiss-resume", "Dismiss")
+        .hint("Forget this place without changing the session note")
+        .on_click(press(|root, offer, cx| {
+            root.app.sessions.dismiss_resume(offer);
+            cx.notify();
+        }));
     let prompt = kit::h_flex()
         .gap(S)
         .child(kit::text::one_line(Type::Body, colors().text, words).min_w_0())
-        .child(
-            kit::Button::secondary("resume-session", "Resume session")
-                .density(Density::Read)
-                .blocked(blocked)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    if root.app.campaigns.active_id() == campaign {
-                        resume(root, &shown, cx)
-                    }
-                })),
-        )
-        .child(
-            kit::Button::quiet("dismiss-resume", "Dismiss")
-                .density(Density::Read)
-                .hint("Forget this place without changing the session note")
-                .on_click(kit::clicked(cx, move |root| {
-                    if root.app.campaigns.active_id() == campaign {
-                        root.app.sessions.dismiss_resume(&offer)
-                    }
-                })),
-        );
+        .child(accept)
+        .child(dismiss);
     Some(play_line(prompt, blocked))
 }
 
@@ -827,22 +734,20 @@ fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), Li
             LiveIssue::NoSession
         });
     };
-    if let Some(snapshot) = sessions.gv_played_snapshot(id) {
-        let state = &mut root.pages.sessions.planner;
-        let model = state.outline(id, &snapshot);
-        if sessions.gv_selected() != Some(id) {
-            follow_section(state, sessions, &model);
-        }
-        let at = model.find(state.live.as_ref());
-        return Ok((model, at));
+    let open = sessions.gv_selected() == Some(id);
+    let Some(note) = sessions.gv_played_snapshot(id) else {
+        return Err(LiveIssue::Note(match open && sessions.gv_conflict() {
+            true => "The session note changed on disk",
+            false => "The session note could not be opened",
+        }));
+    };
+    let state = &mut root.pages.sessions.planner;
+    if !open {
+        return Ok(follow_section(state, sessions, &note, id));
     }
-    Err(LiveIssue::Note(
-        if sessions.gv_selected() == Some(id) && sessions.gv_conflict() {
-            "The session note changed on disk"
-        } else {
-            "The session note could not be opened"
-        },
-    ))
+    let model = state.outline(id, &note);
+    let at = model.find(state.live.as_ref());
+    Ok((model, at))
 }
 
 pub(crate) fn has_current_section(root: &mut SplatRoot) -> bool {
@@ -855,7 +760,7 @@ pub(crate) struct LiveSection {
     pub(crate) revision: BodyRevision,
     pub(crate) scene: Scene,
     pub(crate) words: Arc<str>,
-    pub(crate) body: std::ops::Range<usize>,
+    pub(crate) body: Range<usize>,
     pub(crate) reminder: Option<AnyElement>,
 }
 
@@ -864,32 +769,62 @@ pub(crate) fn live_section(
     cx: &mut Context<SplatRoot>,
 ) -> Result<LiveSection, LiveIssue> {
     let (model, at) = live_outline(root)?;
-    let at = at.ok_or(if model.headings.as_slice().is_empty() {
-        LiveIssue::Note("Add a section to the session note")
-    } else {
-        LiveIssue::Choice("Choose a section in the play bar")
+    let at = at.ok_or(match model.headings.as_slice().is_empty() {
+        true => LiveIssue::Note("Add a section to the session note"),
+        false => LiveIssue::Choice("Choose a section in the play bar"),
     })?;
-    let body = model.headings.as_slice()[at].lines.end..model.headings.section_end(at);
+    let revision = model.note.revision;
+    let note = root.app.sessions.gv_note_of(model.session);
+    let from = note.and_then(|note| super::note::document(&root.app.campaigns, &note.path));
     let reminder = root.app.lookup.index().and_then(|index| {
-        root.pages.world.scene.live(
-            &index,
-            model.revision,
-            model.scene(at),
-            root.app
-                .sessions
-                .gv_note_of(model.session)
-                .and_then(|note| super::note::document(&root.app.campaigns, &note.path)),
-            model.section(at),
-            cx,
-        )
+        let (scene, words) = (model.scene(at), model.section(at));
+        let reminders = &mut root.pages.world.scene;
+        reminders.live(&index, revision, scene, from, words, cx)
     });
     Ok(LiveSection {
         label: model.label(at),
-        revision: model.revision,
+        revision,
         scene: model.scene(at),
-        words: model.words.clone(),
-        body,
+        words: model.note.words.clone(),
+        body: model.headings.as_slice()[at].lines.end..model.headings.section_end(at),
         reminder,
+    })
+}
+
+/// The menu of the sections, which moves play to the one that the DM takes.
+fn section_menu(
+    model: Rc<Outline>,
+    at: Option<usize>,
+    (title, label): (String, &str),
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let trigger = kit::Button::secondary("play-current", title)
+        .icon(icons::DOWN)
+        .hint(format!("Choose a section in {label}"))
+        .density(Density::Read)
+        .fit();
+    let host = cx.weak_entity();
+    kit::MenuButton::new("play-scenes", trigger).items_when_open(move || {
+        let take = |to: usize| {
+            let (host, model) = (host.clone(), model.clone());
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                let taken = host.update(cx, |root, cx| {
+                    let now = root.app.sessions.gv_played_snapshot(model.session);
+                    if now.is_some_and(|now| now.revision == model.note.revision) {
+                        root.pages.sessions.planner.live = Some(model.scene(to));
+                        cx.notify();
+                    }
+                });
+                taken.ok();
+            }
+        };
+        let sections = 0..model.headings.as_slice().len();
+        let item = |to| {
+            kit::MenuItem::keyed(format!("live-{to}"), model.label(to))
+                .checked(at == Some(to))
+                .on_click(take(to))
+        };
+        sections.map(item).collect()
     })
 }
 
@@ -897,18 +832,16 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
     let Some(place) = root.app.sessions.live_place().cloned() else {
         return resume_prompt(root, cx);
     };
-    let label = root.app.sessions.gv_note_of(place.session).map_or_else(
-        || format!("{} · Note missing", place.label),
-        sessions::Note::label,
-    );
-    let prep = kit::Button::quiet("play-prep", "Prep")
+    let missing = || format!("{} · Note missing", place.label);
+    let note = root.app.sessions.gv_note_of(place.session);
+    let label = note.map_or_else(missing, sessions::Note::label);
+    let prep = action("play-prep", "Prep")
         .icon(icons::HISTORY_BACK)
-        .density(Density::Read)
-        .on_click(cx.listener(move |root, _, _, cx| {
-            if let Some(prep) = root.pages.sessions.planner.prep
-                && root.app.sessions.gv_note_of(prep).is_some()
-            {
-                root.app.sessions.select(Some(prep));
+        .on_click(cx.listener(|root, _, _, cx| {
+            let sessions = &mut root.app.sessions;
+            let prep = root.pages.sessions.planner.prep;
+            if let Some(prep) = prep.filter(|prep| sessions.gv_note_of(*prep).is_some()) {
+                sessions.select(Some(prep));
             }
             root.show_page(crate::Page::Sessions, cx);
         }));
@@ -916,94 +849,47 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
     let current = live_outline(root).ok();
     let title = current
         .as_ref()
-        .and_then(|(model, at)| at.map(|i| model.label(i)));
+        .and_then(|(model, at)| Some(model.label((*at)?)));
     if title.as_deref() != Some(label.as_str()) {
-        bar = bar.child(
-            kit::text::one_line(Type::Strong, colors().text, label.clone())
-                .max_w(theme::LIST_MEASURE),
-        );
+        let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
+        bar = bar.child(words.max_w(theme::LIST_MEASURE));
     }
     if let Some((model, at)) = current {
         if root.pages.sessions.planner.live.is_some() && at.is_none() {
-            bar = bar.child(kit::secondary_text(
-                "The last section is missing or its name is repeated.",
-            ));
+            let why = "The last section is missing or its name is repeated.";
+            bar = bar.child(kit::secondary_text(why));
         }
-        let has_headings = !model.headings.as_slice().is_empty();
-        let title = title.unwrap_or_else(|| "Choose section".to_owned());
-        let mut menu = kit::MenuButton::new(
-            "play-scenes",
-            kit::Button::secondary("play-current", title)
-                .icon(icons::DOWN)
-                .hint(format!("Choose a section in {label}"))
-                .density(Density::Read)
-                .fit(),
-        );
-        let entity = cx.entity().downgrade();
-        let scenes = model;
-        menu = menu.items_when_open(move || {
-            scenes
-                .headings
-                .iter()
-                .enumerate()
-                .map(|(i, _)| {
-                    let entity = entity.clone();
-                    let scenes = scenes.clone();
-                    kit::MenuItem::keyed(format!("live-{i}"), scenes.label(i))
-                        .checked(at == Some(i))
-                        .on_click(move |_, _, cx| {
-                            let _ = entity.update(cx, |root, cx| {
-                                if root
-                                    .app
-                                    .sessions
-                                    .gv_played_snapshot(scenes.session)
-                                    .is_some_and(|s| s.revision == scenes.revision)
-                                {
-                                    root.pages.sessions.planner.live = Some(scenes.scene(i));
-                                    cx.notify();
-                                }
-                            });
-                        })
-                })
-                .collect()
-        });
-        if has_headings {
+        if !model.headings.as_slice().is_empty() {
+            let title = title.unwrap_or_else(|| "Choose section".to_owned());
+            let menu = section_menu(model, at, (title, &label), cx);
             bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
         }
     }
-    // Keep End play with the other live controls when a long section warning wraps.
-    let mut actions = vec![
-        kit::Button::quiet("play-notes", "Notes")
-            .key("Ctrl+J")
+    let notes = action("play-notes", "Notes")
+        .key("Ctrl+J")
+        .selected(root.app.sessions.notes_open)
+        .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
+    let resume = super::super::screen::resume_button(root, false, cx);
+    let resume = resume.map(|button| button.density(Density::Read));
+    let stop = root.app.sessions.recording().then(|| {
+        kit::Button::secondary("play-stop", "Stop recording")
+            .icon(icons::STOP_RECORDING)
             .density(Density::Read)
-            .selected(root.app.sessions.notes_open)
-            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
-    ];
-    if let Some(resume) = super::super::screen::resume_button(root, false, cx) {
-        actions.push(resume.density(Density::Read));
-    }
-    if root.app.sessions.recording() {
-        actions.push(
-            kit::Button::secondary("play-stop", "Stop recording")
-                .icon(icons::STOP_RECORDING)
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_stop_recording(&root.ctx)
-                })),
-        );
-    }
-    actions.push(
-        kit::Button::quiet("play-end", "End play")
-            .density(Density::Read)
-            .hint("Return to prep and clear the session in play")
-            .blocked(root.app.sessions.play_lock())
-            .on_click(cx.listener(move |root, _, _, cx| {
-                if root.app.sessions.gv_end_play() {
-                    root.show_page(crate::Page::Sessions, cx);
-                }
-            })),
-    );
-    let actions = kit::button::inline_line(actions)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.stop_recording(&root.ctx)
+            }))
+    });
+    // End play stays with the other live controls when a long section warning wraps.
+    let end = action("play-end", "End play")
+        .hint("Return to prep and clear the session in play")
+        .blocked(root.app.sessions.play_lock())
+        .on_click(cx.listener(|root, _, _, cx| {
+            if root.app.sessions.gv_end_play() {
+                root.show_page(crate::Page::Sessions, cx);
+            }
+        }));
+    let actions = [Some(notes), resume, stop, Some(end)];
+    let actions = kit::button::inline_line(actions.into_iter().flatten())
         .ml_auto()
         .max_w_full()
         .justify_end();

@@ -1,0 +1,912 @@
+//! The words of the plan: how they are read, and what each act and its Undo write.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test writes its fixtures and outside changes in a temporary folder"
+)]
+use super::super::{RewardRow, RewardStatus, RoadFight, RunRewards};
+use super::*;
+use crate::{
+    design::{acts, memo::Revised},
+    encounter_run::{RunGroup, SavedRunInfo, Standing},
+    persistence::Campaign,
+    sessions::{NewNote, Note, create_note, headings},
+    timeline::{Check, page::PlanNames},
+};
+use std::fs;
+
+const MARK: &str = "<!-- splat:check journey=t-road at=24 sum=12345678 -->";
+
+fn fight(name: &str) -> PlanFight {
+    PlanFight::unprepared(Uuid::new_v4(), name.into(), format!("Encounters/{name}.md"))
+}
+
+fn group(name: &str) -> Arc<RunGroup> {
+    let path = format!("Groups/{name}.md");
+    Arc::new(RunGroup::empty(Uuid::new_v4(), path, name.into()))
+}
+
+/// The run of `fight`, with the id `run`.
+fn ended(fight: &PlanFight, run: u128) -> SavedRunInfo {
+    SavedRunInfo {
+        id: Some(Uuid::from_u128(run)),
+        source: fight.id,
+        ..SavedRunInfo::fixture(format!("{run}.json"), &fight.name, Standing::Ended)
+    }
+}
+
+fn read(body: &str, targets: &Arc<Targets>) -> Rows {
+    let words = Words {
+        session: None,
+        path: None,
+        headings: &headings(body),
+        linked: &[],
+    };
+    let files = Files {
+        targets,
+        runs: SavedRuns::none(),
+        read: [None; 2],
+    };
+    Rows::read(&words, &[], &[], files, None)
+}
+
+/// A folder of sessions, each with `plan` in its note. The first is open.
+struct Page {
+    dir: tempfile::TempDir,
+    notes: Vec<Note>,
+    it: Sessions,
+}
+
+impl Page {
+    fn new(plans: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let note = |(at, plan): (usize, &&str)| {
+            let new = NewNote {
+                number: u32::try_from(at).unwrap() + 1,
+                title: ["Road", "Keep", "Mill"][at],
+                date: "2026-11-01",
+                campaign: "Marches",
+                template: &format!("## Plan for tonight\n{plan}## What happened\n"),
+            };
+            create_note(dir.path(), &new).unwrap()
+        };
+        let notes: Vec<_> = plans.iter().enumerate().map(note).collect();
+        let mut it = Sessions {
+            campaign: Some(Campaign::local(Uuid::from_u128(1), "Marches", dir.path())),
+            folder: Some(dir.path().to_owned()),
+            ..Sessions::default()
+        };
+        it.refresh();
+        it.select(Some(notes[0].id));
+        Self { dir, notes, it }
+    }
+
+    fn file(&self, at: usize) -> String {
+        fs::read_to_string(&self.notes[at].path).unwrap()
+    }
+
+    fn write(&self, at: usize, words: &str) {
+        fs::write(&self.notes[at].path, words).unwrap();
+    }
+
+    fn words(&self) -> &str {
+        self.it.draft.as_ref().unwrap().body.as_str()
+    }
+
+    fn type_words(&mut self, words: &str) {
+        let draft = self.it.draft.as_mut().unwrap();
+        draft.body.own(|body| body.push_str(words));
+        draft.edited();
+    }
+
+    /// Press the Undo of the newest result with these words. The answer is why it did nothing.
+    fn undo(&mut self, words: &str) -> Option<String> {
+        let act = self.it.acts.newest_first();
+        let mut act = act.filter(|act| act.words.contains(words) && act.undo.is_some());
+        let id = act.next().unwrap_or_else(|| panic!("no Undo: {words}")).id;
+        drop(act);
+        acts::undo(&mut self.it, |page| &mut page.acts, id);
+        let mut left = self.it.acts.newest_first();
+        left.find(|act| act.id == id)?.refused.clone()
+    }
+
+    fn refusal(&self) -> &str {
+        let newest = self.it.acts.newest_first().next().unwrap();
+        assert!(acts::Acts::is_refusal(newest), "{}", newest.words);
+        &newest.words
+    }
+
+    /// The folder takes no new file while `act` runs.
+    fn read_only<R>(&mut self, act: impl FnOnce(&mut Self) -> R) -> R {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |page: &Self, mode| {
+            fs::set_permissions(page.dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(self, 0o555);
+        let done = act(self);
+        mode(self, 0o755);
+        done
+    }
+}
+
+#[test]
+fn each_link_of_the_plan_is_read_one_way() {
+    let names = ["Wolf Pack", "Bridge Ambush", "Shrine"].into_iter();
+    let mut fights: Vec<_> = names.chain(["Élan", "Twin", "Twin"]).map(fight).collect();
+    fights[4].path = "Twin.md".into();
+    fights[5].path = "South/Twin.md".into();
+    let targets = targets(&fights, &[group("Ash Pack"), group("Île")]);
+    let done = format!("- [x] [[Captain Varra]] {MARK} Bring silver weapons.");
+    for (plan, expected) in [
+        (
+            "- [[Wolf Pack]]\n- [[wolf pack|the wolves]] again\n- [x] [[Bridge Ambush]]\n- ~~[[Shrine]]~~\n- [ ] Warn [[Hobb]] of the [[Shrine]]\n- [ ] Scout the [[Shrine]] first\n",
+            "Wolf Pack, Wolf Pack, Bridge Ambush, Shrine, scene Warn Hobb of the Shrine, scene Scout the Shrine first",
+        ),
+        (
+            "- [ ] [[Encounters/Bridge Ambush|the bridge]] Bring silver.\n- [ ] [[encounters/shrine.md]]\n- [ ] [[élan|Ambush]]\n- [[South/Twin.md|at dawn]]\n",
+            "Bridge Ambush, Shrine, Élan, Twin",
+        ),
+        ("### [[Shrine]] at dusk\n\n- [[Shrine]]\n", "Shrine, Shrine"),
+        (
+            "```\n[[Ash Pack]]\n- [[Wolf Pack]]\n```\n- [[île]]\n",
+            "group Île",
+        ),
+        (
+            "- [ ] Cross\n  - at dawn\n- [ ] Cross\n",
+            "scene Cross · 1 of 2, scene Cross · 2 of 2",
+        ),
+        (
+            &format!("{done}\n"),
+            "scene Captain Varra  Bring silver weapons.",
+        ),
+    ] {
+        let rows = read(&format!("## Plan for tonight\n\n{plan}"), &targets);
+        let shown = rows.list.iter().map(|row| match row.what {
+            What::Scene(_) => format!("scene {}", row.name),
+            What::Group(_) => format!("group {}", row.name),
+            What::Fight(..) => row.name.clone(),
+            What::Many(..) => format!("many {}", row.name),
+        });
+        assert_eq!(shown.collect::<Vec<_>>().join(", "), expected);
+        if let What::Scene(scene) = &rows.list[0].what
+            && scene.task.line == done
+        {
+            assert_eq!(scene.log_words(), "Bring silver weapons.");
+        }
+    }
+    // Search reads the words with no mark, and follows the file and the open draft.
+    let mut page = Page::new(&["", &format!("{done}\n")]);
+    let (book, mut lookup, mut seen) = (Book::default(), crate::lookup::Lookup::default(), None);
+    let mut found = |page: &mut Page, words: &str| {
+        page.it.follow_written(&book, &mut lookup, &mut seen);
+        let texts = [0, 1].map(|at| lookup.written_at(at).unwrap().text.clone());
+        assert!(texts.iter().any(|text| text.contains(words)), "{texts:?}");
+        assert!(texts.iter().all(|text| !text.contains("splat:check")));
+    };
+    found(&mut page, "Bring silver weapons.");
+    page.write(1, &page.file(1).replace("silver", "iron"));
+    page.it.refresh();
+    found(&mut page, "Bring iron weapons.");
+    page.it.gv_note_set("New words only in the draft.");
+    found(&mut page, "New words only in the draft.");
+    let two = "## Plan for tonight\n- [[wolf pack]]\n- [[Île]]\n";
+    let rows = read(two, &targets);
+    let asked = ["WOLF PACK", "île", "Shrine", "Ravens"].map(|name| rows.plans(name));
+    assert_eq!(asked, [Some(true), Some(true), Some(false), None]);
+}
+
+#[test]
+fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
+    let fights = [fight("Bridge")];
+    let mut twin = group("Twins");
+    Arc::get_mut(&mut twin).unwrap().path = "South/Twins.md".into();
+    let targets = targets(&fights, &[group("Ash Pack"), group("Twins"), twin]);
+    let marked = format!("- [[Bridge]] {MARK} Bring silver.\n");
+    let [line, meet, cross] = ["- [[Bridge]]\n", "Meet [[Bridge|her]].\n", "- [ ] Cross\n"];
+    let two = [line, meet].concat();
+    let task = "- [ ] [[Bridge]]\n";
+    let again = format!("{task}- [x] [[Bridge|Again]]\n");
+    let dusk = format!("### [[Bridge]] at dusk\n\n{line}");
+    let fence = format!("```\n{line}```\n");
+    let without = |words: &str| words.replacen("[[Bridge]]", "Bridge", 1);
+    for (plan, at, left) in [
+        (&*two, 0, meet),
+        (&two, 1, &*[line, "Meet her.\n"].concat()),
+        (&again, 1, task),
+        (&marked, 0, &without(&marked)),
+        (&format!("- [[Bridge]] {MARK}\n"), 0, ""),
+        (&dusk, 0, &without(&dusk)),
+        (&format!("{fence}{line}"), 0, &fence),
+        ("- [[Groups/Ash Pack|the wolves]]\n", 0, ""),
+        ("Meet [[Ash Pack|them]] late.\n", 0, "Meet them late.\n"),
+        ("[x] [[Bridge|West]]\n", 0, "[x] West\n"),
+        (&format!("- [[Twins]]\n{task}"), 0, task),
+        (&format!("{cross}  - at dawn\n{cross}"), 0, cross),
+    ] {
+        let mut page = Page::new(&[&format!("{plan}## Notes\n- [[Bridge]]\n- [[Ash Pack]]\n")]);
+        let (before, words) = (page.file(0), page.words().to_owned());
+        let rows = read(&words, &targets);
+        page.it.remove_row(&rows.list[at]);
+        assert_eq!(page.file(0), before.replacen(plan, left, 1), "{plan}");
+        assert_eq!(page.undo("Removed “"), None);
+        assert_eq!(page.file(0), before, "{plan}");
+
+        // The row's line, or a line under it, changes after it was drawn: its words stay.
+        let nested = words.replace("at dawn", "at noon");
+        let lines = words.split_inclusive('\n');
+        let changed: String = lines.map(|line| format!("> {line}")).collect();
+        for changed in [&nested, &changed].into_iter().filter(|now| **now != words) {
+            page.it.gv_note_set(changed);
+            page.it.remove_row(&rows.list[at]);
+            assert!(page.refusal().contains("was not removed."), "{plan}");
+            assert_eq!(page.words(), changed);
+        }
+        if let What::Scene(scene) = &rows.list[at].what {
+            page.it.tick(&scene.task);
+            assert!(page.refusal().contains("was not changed."));
+            assert_eq!(page.words(), changed);
+        }
+    }
+}
+
+#[test]
+fn undo_follows_a_moved_note_and_not_a_copy() {
+    for copy in [false, true] {
+        let targets = targets(&[fight("Bridge")], &[]);
+        let mut page = Page::new(&["- [[Bridge]]\n", "- [[Bridge]]\n"]);
+        let before = page.file(0);
+        let rows = read(page.words(), &targets);
+        page.it.remove_row(&rows.list[0]);
+        let moved = page.dir.path().join("Session 1, at the ford.md");
+        fs::rename(&page.notes[0].path, &moved).unwrap();
+        if copy {
+            fs::copy(&moved, page.dir.path().join("S.md")).unwrap();
+        }
+        page.it.scan_folder();
+        page.it.follow_left();
+        if copy {
+            assert!(page.it.acts.is_empty(), "two notes of one id have no Undo");
+            continue;
+        }
+        page.it.select(Some(page.notes[1].id));
+        page.it.remove_row(&rows.list[0]);
+        let other = page.file(1);
+        assert!(!other.contains("- [[Bridge]]"));
+        page.it.select(Some(page.notes[0].id));
+        let first = page.it.acts.of(page.notes[0].id).unwrap().id;
+        acts::undo(&mut page.it, |page| &mut page.acts, first);
+        assert_eq!(fs::read_to_string(&moved).unwrap(), before);
+        assert_eq!(page.file(1), other, "the other removal stays");
+        page.it.select(Some(page.notes[1].id));
+        let outside = format!("{other}Edited outside.\n");
+        page.write(1, &outside);
+        assert!(page.undo("Removed “").is_some());
+        assert_eq!(page.file(1), outside);
+    }
+}
+
+/// A journey of session 1 with a check for `Shrine` and `Bridge`, and session 2 open.
+struct Road {
+    page: Page,
+    book: Book,
+    journey: String,
+    check: Check,
+    names: PlanNames,
+}
+
+impl Road {
+    fn new(plan: &str) -> Self {
+        let fights = ["Shrine", "Bridge", "Wolves"].map(fight);
+        let page = Page::new(&[plan, "- [ ] Watch the ford\n"]);
+        let mut book = Book::default();
+        book.open(Some(page.dir.path()));
+        let session = Some(page.notes[0].id);
+        book.add(Kind::Day, session);
+        let journey = book.add(Kind::Travel, session);
+        let event = book.event_mut(&journey).unwrap();
+        event.duration = "2 days".into();
+        event.checks = [0, 24]
+            .map(|at| Check::new(at, "19 · [[Shrine]] and [[Bridge]] wait.".into()))
+            .to_vec();
+        let check = event.checks[1].clone();
+        for (run, fight) in [(8, &fights[2]), (9, &fights[1])] {
+            let id = book.add(Kind::Encounter, session);
+            let event = book.event_mut(&id).unwrap();
+            event.title = fight.name.clone();
+            event.run = Some(Uuid::from_u128(run));
+        }
+        book.touch();
+        book.save();
+        let names = PlanNames {
+            targets: targets(&fights, &[]),
+            saved_runs: SavedRuns::new(vec![ended(&fights[2], 8)]),
+            ..PlanNames::default()
+        };
+        let mut road = Self {
+            page,
+            book,
+            journey,
+            check,
+            names,
+        };
+        road.open(1);
+        road
+    }
+
+    fn open(&mut self, at: usize) {
+        self.page.it.select(Some(self.page.notes[at].id));
+    }
+
+    fn plan(&mut self, name: &str) -> Result<(), String> {
+        let chosen = checks::Planned {
+            name: name.into(),
+            check: self.check.clone(),
+        };
+        let (page, files) = (&mut self.page.it, self.names.files());
+        page.plan_check(&self.book, &self.journey, &chosen, files)
+    }
+
+    /// Whether the check offers no `Plan` button for `name`.
+    fn planned(&mut self, name: &str) -> Option<bool> {
+        self.page.it.disk_checks += 1;
+        let (page, files) = (&mut self.page.it, self.names.files());
+        let rows = page.journey_plan(&self.book, &self.journey, files);
+        rows.plans(name)
+    }
+}
+
+#[test]
+fn a_check_plans_its_fight_before_the_first_one_to_come() {
+    // `Wolves` was played once: its first line is not to come.
+    for (start, next) in [
+        ("\n- [[Wolves]]\n", "- [[Bridge]]\n\n"),
+        ("\n- [[Wolves]]\n", "\n"),
+        ("\n- [ ] Rest\n- [[Wolves]]\n", "- [[Wolves]]\n"),
+    ] {
+        let plan = &[start, next].concat();
+        let mut road = Road::new(plan);
+        let before = road.page.file(0);
+        assert_eq!(road.planned("Shrine"), Some(false));
+        road.plan("Shrine").unwrap();
+        assert_eq!(road.planned("Shrine"), Some(true));
+        let journey = &road.journey;
+        let after = road.page.file(0);
+        let line = after.lines().find(|line| line.contains("Shrine")).unwrap();
+        let mark = checks::marked(line.strip_prefix("- [[Shrine]]").unwrap()).1;
+        assert_eq!(mark, checks::RoadMark::new(journey, &road.check));
+        let added = [start, line, "\n", next].concat();
+        assert_eq!(after, before.replacen(plan, &added, 1));
+        assert_eq!(road.page.undo("to the plan"), None);
+        assert_eq!(road.page.file(0), before);
+    }
+    // A long rest names the paused fight, which keeps its HP.
+    let mut road = Road::new("");
+    let paused = SavedRunInfo {
+        standing: Standing::Unfinished,
+        round: 2,
+        ..ended(&fight("Bridge"), 9)
+    };
+    let runs = SavedRuns::new(vec![paused]);
+    let rest = road.book.add_long_rest(road.page.notes[0].id);
+    road.book.record_added(&rest, None, &runs);
+    let words = &road.book.acts.newest_first().next().unwrap().words;
+    assert!(words.contains("The saved fight “Bridge” was not changed."));
+    // A sync wrote another order since the rows were drawn: nothing moves the other way.
+    road.book.save();
+    let mut outside = Book::default();
+    outside.open(Some(road.page.dir.path()));
+    let ids = |book: &Book| -> Vec<_> {
+        let ids = book.events().iter().map(|event| event.id.clone());
+        ids.map(RowId::Event).collect()
+    };
+    let drawn = ids(&road.book);
+    let [road_id, rest] = [1, 4].map(|at| drawn[at].to_string());
+    outside.place(&rest, Some(&road_id)).unwrap();
+    outside.save();
+    road.open(0);
+    let rows = Rc::default();
+    let page = &mut road.page.it;
+    page.move_row(&mut road.book, &rows, "Wolves", &drawn, (2, 4));
+    assert!(road.page.refusal().contains("The plan changed."));
+    assert_eq!(ids(&road.book), ids(&outside));
+    // The line would be code: the note stays, and the reason shows.
+    let mut road = Road::new("\n```\nsignal\n");
+    let before = road.page.file(0);
+    let why = road.plan("Shrine").unwrap_err();
+    assert!(why.starts_with("Plan line not added. "), "{why}");
+    assert_eq!(road.page.file(0), before);
+}
+
+#[test]
+fn a_check_plans_into_its_session_and_the_open_one_stays() {
+    let mut road = Road::new("");
+    let (mine, open) = (road.page.notes[0].id, road.page.notes[1].id);
+    road.page.it.add_scene("Pay the toll", "scene");
+    road.page.it.scene_drafts.open(open);
+    road.page.it.type_scene(open, "Unsent scene".into());
+    road.page.type_words("Typed, not saved.\n");
+    let typed = road.page.words().to_owned();
+    let before = road.page.file(0);
+    road.plan("Shrine").unwrap();
+    let with_line = road.page.file(0);
+    road.plan("shrine").unwrap();
+    assert_eq!(road.page.file(0), with_line, "one line for one fight");
+    assert_eq!(road.page.it.selected, Some(open));
+    assert_eq!(road.page.words(), typed);
+    let unsent = Some((open, "Unsent scene"));
+    assert_eq!(road.page.it.scene_drafts.line(), unsent);
+
+    // The folder takes no file: the Undo keeps its line, says why, and works later.
+    let why = road.page.read_only(|page| page.undo("to the plan"));
+    assert!(why.is_some());
+    assert_eq!(road.page.file(0), with_line);
+    assert_eq!(road.page.undo("to the plan"), None);
+    assert_eq!(road.page.file(0), before);
+    let why = road.page.read_only(|page| {
+        let chosen = checks::Planned {
+            name: "Shrine".into(),
+            check: road.check.clone(),
+        };
+        let files = road.names.files();
+        page.it
+            .plan_check(&road.book, &road.journey, &chosen, files)
+    });
+    assert!(why.unwrap_err().starts_with("Plan line not added. "));
+    assert_eq!(road.page.file(0), before);
+    assert_eq!(road.planned("Shrine"), Some(false));
+
+    // An outside change of the note since the act: its words stay.
+    road.plan("Shrine").unwrap();
+    let outside = road.page.file(0) + "Outside.\n";
+    road.page.write(0, &outside);
+    assert!(road.page.undo("to the plan").is_some());
+    assert_eq!(road.page.file(0), outside);
+
+    // Its session is open and holds words that are not saved: both are written.
+    road.page.write(0, &before);
+    road.open(0);
+    road.page.type_words("The ferry is late.\n");
+    road.plan("Shrine").unwrap();
+    assert!(road.page.file(0).contains("The ferry is late."));
+    road.open(1);
+    assert_eq!(road.page.undo("to the plan"), None);
+    assert_eq!(road.page.file(0), before + "The ferry is late.\n");
+
+    // Its file moves while it holds words that are not saved: neither file is written.
+    road.open(0);
+    road.page.type_words("Late again.\n");
+    let moved = road.page.dir.path().join("Moved.md");
+    let words = road.page.file(0);
+    fs::rename(&road.page.notes[0].path, &moved).unwrap();
+    road.page.it.refresh();
+    assert!(road.plan("Shrine").is_err());
+    assert_eq!(fs::read_to_string(&moved).unwrap(), words);
+    assert!(!road.page.notes[0].path.exists() && road.page.words().contains("Late again."));
+    assert_eq!(road.page.it.selected, Some(mine));
+}
+
+#[test]
+fn a_fight_starts_at_the_check_that_its_plan_line_names() {
+    let mut road = Road::new("");
+    let (session, journey) = (Some(road.page.notes[0].id), road.journey.clone());
+    let checks = road.book.event_mut(&journey).unwrap().checks.clone();
+    let marks: Vec<_> = checks
+        .iter()
+        .map(|check| checks::RoadMark::new(&journey, check).unwrap())
+        .collect();
+    let bridge = fight("Bridge");
+    let fight = RoadFight {
+        source: Some(bridge.id),
+        targets: targets(std::slice::from_ref(&bridge), &[]),
+        runs: SavedRuns::new(vec![ended(&bridge, 124)]),
+    };
+    let first = format!("- [[Bridge]] {}\n", marks[0].comment());
+    let second = format!("- [[Encounters/Bridge|ford]] {}\n", marks[1].comment());
+    let before = road.page.file(0);
+    let plan = |lines: &str| before.replacen("tonight\n", &format!("tonight\n{lines}"), 1);
+    road.page.write(0, &plan(&format!("{first}{second}")));
+    let shown = Plan {
+        targets: targets(std::slice::from_ref(&bridge), &[]),
+        fights: std::slice::from_ref(&bridge),
+        ..Plan::empty(Revised::new(()).revision())
+    };
+    road.open(0);
+    let rows = road.page.it.open_plan(&road.book, &shown, None);
+    let days = rows.list.iter().map(|row| match &row.what {
+        What::Fight(_, Some(day)) => day.as_str(),
+        _ => "no day",
+    });
+    assert!(days.eq(["Day 1 · Travel", "Day 2 · Travel"]));
+    road.open(1);
+    let (page, book) = (&road.page.it, &mut road.book);
+    let (mark, within) = page.road_at_begin(book, session, &fight).unwrap().unwrap();
+    assert_eq!(mark, marks[0]);
+    let setup = timeline::RunFact {
+        id: Uuid::from_u128(456),
+        copied_from: None,
+        name: "Bridge".into(),
+        round: 1,
+        state: timeline::RunState::Setup,
+        steps: 1,
+    };
+    let mut running = setup.clone();
+    running.state = timeline::RunState::Running;
+    book.record_change(Some(&setup), &running, session, Some(&within));
+
+    // While the fight starts, a sync brings a play of the first line. The fight goes after the
+    // last event, not to a check that is not its own.
+    let mut outside = Book::default();
+    outside.open(Some(road.page.dir.path()));
+    let mut played = outside.events().iter();
+    let played = played.find(|event| event.title == "Bridge").unwrap();
+    let played = played.id.clone();
+    outside.event_mut(&played).unwrap().run = Some(Uuid::from_u128(124));
+    outside.touch();
+    outside.save();
+    let why = page.confirm_road(book, session, running.id, &fight, &mark);
+    assert_eq!(why, Some(checks::ROAD_CHANGED));
+    let at = book.of_run(running.id).next().unwrap().0;
+    assert_eq!(timeline::clock(book.events())[at], Some(2 * 1440));
+
+    // The note is read as its file is now: the second line, no mark, no note.
+    let mark = page.road_mark(session, &fight, book.events());
+    assert_eq!(mark.as_ref(), Some(&marks[1]));
+    road.page.write(0, &plan("- [[Bridge]]\n- [[Bridge]]\n"));
+    assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
+    fs::remove_file(&road.page.notes[0].path).unwrap();
+    assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
+}
+
+#[test]
+fn a_menu_pick_links_its_own_file() {
+    let mut fights: Vec<_> = (0..10_000)
+        .map(|at| fight(&format!("Fight {at}")))
+        .collect();
+    fights.extend(["Bridge", "Bridge #2", "Wolf Den", "Old Den", "Ash"].map(fight));
+    fights[10_003].id = fights[10_002].id;
+    fights[10_004].path = "Ash.md".into();
+    let groups = [group("Ash")];
+    let still = Revised::new(()).revision();
+    let plan = Plan {
+        targets: targets(&fights, &groups),
+        fights: &fights,
+        groups: &groups,
+        ..Plan::empty(still)
+    };
+    for (at, answer) in [
+        (7, "[[Encounters/Fight 7|Fight 7]]"),
+        (10_000, "[[Encounters/Bridge|Bridge]]"),
+        (10_001, "would not lead to Encounters/Bridge #2.md"),
+        (10_002, "Another file has the id of Encounters/Wolf Den.md"),
+        (10_004, "More than one fight or group is named Ash"),
+    ] {
+        let file = AddFile {
+            id: fights[at].id,
+            path: fights[at].path.as_str().into(),
+        };
+        let link = plan_link_to(&plan.targets, false, &file);
+        let (Ok(words) | Err(words)) = &link;
+        let same = words == answer || link.is_err() && words.contains(answer);
+        assert!(same, "{link:?}");
+        let gone = AddFile {
+            id: Uuid::new_v4(),
+            ..file
+        };
+        let why = plan_link_to(&plan.targets, false, &gone).unwrap_err();
+        assert!(why.contains("is no longer in the campaign"), "{why}");
+    }
+    // A frame with no change makes neither the rows nor the names again.
+    let mut page = Page::new(&["- [[Fight 7]]\n"]).it;
+    let book = Book::default();
+    let mut frame = || {
+        let rows = page.open_plan(&book, &plan, None);
+        (rows, page.add_names(&plan).clone())
+    };
+    let (first, next) = (frame(), frame());
+    assert_eq!(first.0.list.len(), 1);
+    assert!(Rc::ptr_eq(&first.0, &next.0) && Arc::ptr_eq(&first.1, &next.1));
+}
+
+#[test]
+fn scene_words_stay_with_their_session() {
+    let mut page = Page::new(&["", ""]);
+    let [a, b] = [0, 1].map(|at| page.notes[at].id);
+    for (session, words) in [(a, "At the bridge"), (b, "At the mill")] {
+        page.it.select(Some(session));
+        page.it.open_scene_field();
+        page.it.type_scene(session, words.into());
+        page.it
+            .type_scene(if session == a { b } else { a }, "Late".into());
+    }
+    page.it.select(Some(a));
+    assert_eq!(page.it.scene_field(), Some((a, "At the bridge")));
+    page.it.close_scene_field();
+    assert_eq!(page.it.scene_field(), None);
+    page.it.add_typed_scene(a);
+    page.it.open_scene_field();
+    page.it.add_typed_scene(b);
+    assert!(!page.file(0).contains("- [ ]"), "an Enter that came late");
+    page.it.add_typed_scene(a);
+    assert!(page.file(0).contains("- [ ] At the bridge\n"));
+    assert_eq!(page.it.scene_field(), Some((a, "")));
+    // The words of a deleted session come back with it, and newer words stay.
+    let taken = page.it.scene_drafts.delete(b, true).unwrap();
+    assert!(page.it.scene_drafts.delete(b, true).is_none());
+    page.it.scene_drafts.undo(taken.clone());
+    page.it.select(Some(b));
+    assert_eq!(page.it.scene_field(), Some((b, "At the mill")));
+    page.it.type_scene(b, "Newer".into());
+    page.it.scene_drafts.undo(taken);
+    assert_eq!(page.it.scene_field(), Some((b, "Newer")));
+}
+
+/// Two ended fights of session 1, `Bridge` and `Shrine`, with their run files.
+struct Fights {
+    page: Page,
+    book: Book,
+    runs: PathBuf,
+    ids: [Uuid; 2],
+    events: [String; 2],
+}
+
+const LOOT: &str = "## Loot and rewards\n\n## Open threads\n";
+
+/// The saved run that holds this id.
+fn run_file(runs: &Path, id: Uuid) -> PathBuf {
+    let holds = |path: &PathBuf| fs::read_to_string(path).unwrap().contains(&id.to_string());
+    let mut files = fs::read_dir(runs).unwrap().map(|file| file.unwrap().path());
+    files.find(holds).unwrap()
+}
+
+impl Fights {
+    fn new(headings: &str) -> Self {
+        // The run writer is the app's, reached here through Encounters.
+        use splat_encounters_ui::encounter_run::{Participant, write_ended_run};
+        let page = Page::new(&[headings, headings]);
+        let runs = page.dir.path().join("Runs");
+        fs::create_dir_all(&runs).unwrap();
+        let mut book = Book::default();
+        book.open(Some(page.dir.path()));
+        let ids = [("Bridge", "1 (XP 200; PB +2)"), ("Shrine", "")].map(|(name, cr)| {
+            let fields = format!(
+                "splat_id: {}\nsplat_kind: creature\nsplat_name: Wolf\nsplat_creature: {{type: beast, cr_text: \"{cr}\"}}\nsplat_stats:\n  max_hp: {{value: 11}}\n  armor_class: {{value: 13}}\n",
+                Uuid::new_v4()
+            );
+            let text = splat::content::formats::fixture("Wolf.md", &fields, "\n## Actions\nBite.\n");
+            let wolf = splat::content::Entry::parse("Wolf.md", &text.unwrap()).unwrap();
+            let none = serde_yaml_ng::Mapping::new();
+            let wolf = Participant::new("wolf".into(), "enemies".into(), wolf, &none, true);
+            let (campaign, wolves) = (Uuid::from_u128(1), vec![wolf.unwrap()]);
+            let details = format!("# {name}\n\n## Loot\n\n- 30 gp\n");
+            let source = Uuid::new_v4();
+            let fact = write_ended_run(campaign, &runs, name, source, "Won", wolves, &details);
+            let fact = fact.unwrap();
+            let path = run_file(&runs, fact.id);
+            let text = fs::read_to_string(&path).unwrap();
+            let mut run: serde_json::Value = serde_json::from_str(&text).unwrap();
+            run["state"]["participants"][0]["hp"] = 0.into();
+            fs::write(&path, run.to_string()).unwrap();
+            book.record_run(&fact, Some(page.notes[0].id), false);
+            fact.id
+        });
+        book.save();
+        let events = ids.map(|run| {
+            let at = book.of_run(run).next().unwrap().0;
+            book.events()[at].id.clone()
+        });
+        Self {
+            page,
+            book,
+            runs,
+            ids,
+            events,
+        }
+    }
+
+    fn block(&self, at: usize) -> String {
+        let (event, name) = (&self.events[at], ["Bridge", "Shrine"][at]);
+        let xp = [
+            "XP 200 for 1 at 0 HP",
+            "XP 0. XP not known for Wolf: enter an award here.",
+        ][at];
+        format!("- [[Timeline#^{event}|{name}]]\n  - {xp}\n  - 30 gp\n")
+    }
+
+    fn add(&mut self, at: usize) {
+        let (event, run) = (self.events[at].clone(), self.ids[at]);
+        let offer = self.page.it.plan_offer(&event, run, &self.book).unwrap();
+        let plan = Plan {
+            run_directory: Some(self.runs.clone()),
+            ..Plan::empty(Revised::new(()).revision())
+        };
+        self.page.it.add_plan_rewards(&offer, &mut self.book, &plan);
+    }
+
+    /// The XP line under the plan of the open note.
+    fn xp(&mut self) -> Option<String> {
+        let plan = Plan::empty(Revised::new(()).revision());
+        self.page.it.open_plan(&self.book, &plan, None).xp.clone()
+    }
+
+    fn undo(&mut self, at: usize) -> Option<String> {
+        self.page
+            .undo(["for “Bridge” added", "for “Shrine” added"][at])
+    }
+
+    /// The rewards of `Bridge` on the page of its run.
+    fn shown(&mut self) -> Result<RunRewards, String> {
+        match self.page.it.gv_run_rewards(&mut self.book, self.ids[0])? {
+            Some(RewardRow::Ready(row, _)) => Ok(row),
+            Some(RewardRow::Choose(sessions)) => Err(format!("{} sessions", sessions.len())),
+            None => Err("no session".into()),
+        }
+    }
+
+    fn press(&mut self, shown: &RunRewards) {
+        let runs = Some(self.runs.as_path());
+        let page = &mut self.page.it;
+        page.gv_press_run_rewards(shown, &mut self.book, runs, None, SavedRuns::none());
+    }
+}
+
+#[test]
+fn rewards_take_back_their_own_bytes_in_any_order() {
+    for (headings, crlf) in [
+        (LOOT, false),
+        ("", false),
+        ("## Loot and rewards\n## Open threads\n", false),
+        (LOOT, true),
+    ] {
+        for order in [[0, 1], [1, 0]] {
+            let mut fights = Fights::new(headings);
+            let start = fights.page.file(0);
+            if crlf {
+                fights.page.write(0, &start.replace('\n', "\r\n"));
+            }
+            fights.add(0);
+            let act = fights.page.it.acts.newest_first().next().unwrap();
+            let said = "Rewards for “Bridge” added under Loot and rewards. XP 200.";
+            assert_eq!(act.words, said);
+            fights.add(1);
+            let xp = "XP this session: 200 for 2 fights.";
+            assert_eq!(fights.xp().as_deref(), Some(xp));
+            let both = [0, 1].map(|at| fights.block(at)).concat();
+            let file = fights.page.file(0);
+            assert!(file.contains(&both), "{file}");
+            assert_eq!(fights.undo(order[0]), None);
+            assert!(fights.page.file(0).contains(&fights.block(order[1])));
+            assert_eq!(fights.undo(order[1]), None);
+            assert_eq!(fights.xp(), None);
+            assert_eq!(fights.page.file(0), start, "{headings:?} {order:?}");
+        }
+    }
+    // Words that came after the act, typed or from outside, keep the block.
+    for outside in [false, true] {
+        let mut fights = Fights::new(LOOT);
+        fights.add(0);
+        fights.add(1);
+        if outside {
+            let later = fights.page.file(0);
+            let later = later.replace("## Open", "The gate shut.\n\n## Open");
+            fights.page.write(0, &later);
+        } else {
+            fights.page.type_words("Q");
+            fights.page.it.flush();
+        }
+        let later = fights.page.file(0);
+        for at in [0, 1] {
+            let why = fights.undo(at).unwrap();
+            assert!(why.contains("not taken back. The note changed"), "{why}");
+        }
+        assert_eq!(fights.page.file(0), later);
+    }
+}
+
+#[test]
+fn rewards_that_the_disk_refuses_wait_or_say_so() {
+    let mut fights = Fights::new(LOOT);
+    let before = fights.page.file(0);
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
+    fights.add(0);
+    assert_eq!(fights.page.file(0), before);
+    assert_eq!(fights.shown().unwrap().status, RewardStatus::InDraft);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
+    fights.page.it.flush();
+    assert_eq!(fights.shown().unwrap().status, RewardStatus::InNotes);
+    assert!(fights.page.file(0).contains(&fights.block(0)));
+    assert_eq!(fights.undo(0), None);
+    assert_eq!(fights.page.file(0), before);
+
+    // The note is closed: nothing waits, the reason shows, and the next press writes it.
+    fights.page.it.select(Some(fights.page.notes[1].id));
+    let shown = fights.shown().unwrap();
+    splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
+    fights.press(&shown);
+    splat_content_ui::note_draft::FAILING_WRITES.set(None);
+    let shown = fights.shown().unwrap();
+    assert!(shown.notice.is_some() && shown.status == RewardStatus::Available);
+    assert_eq!(fights.page.file(0), before);
+    fights.press(&shown);
+    assert!(fights.page.file(0).contains(&fights.block(0)));
+}
+
+#[test]
+fn the_page_of_a_run_adds_rewards_to_a_closed_note() {
+    let mut fights = Fights::new(LOOT);
+    let [mine, other] = [0, 1].map(|at| fights.page.notes[at].id);
+    let before = fights.page.file(0);
+    fights.page.it.select(Some(other));
+    fights.page.type_words("A question for the mayor.");
+    let typed = fights.page.words().to_owned();
+    let add = fights.shown().unwrap();
+    fights.press(&add);
+    let added = fights.page.file(0);
+    assert!(added.contains(&fights.block(0)));
+    fights.press(&add);
+    assert_eq!(fights.page.file(0), added, "two presses, one award");
+    let undo = fights.shown().unwrap();
+    assert_eq!(undo.notice, None);
+    let moved = fights.page.dir.path().join("Renamed.md");
+    fs::rename(&fights.page.notes[0].path, &moved).unwrap();
+    fights.press(&undo);
+    assert_eq!(fs::read_to_string(&moved).unwrap(), before);
+    fs::rename(&moved, &fights.page.notes[0].path).unwrap();
+    fights.page.it.refresh();
+
+    // Files that changed since the press was drawn: no award goes to a wrong place.
+    let copy = fights.page.dir.path().join("copy.md");
+    fs::copy(&fights.page.notes[0].path, &copy).unwrap();
+    fights.press(&add);
+    fs::remove_file(&copy).unwrap();
+    fights.page.it.refresh();
+    let run = run_file(&fights.runs, fights.ids[0]);
+    fs::copy(run, fights.runs.join("copy.json")).unwrap();
+    fights.press(&add);
+    assert!(fights.shown().unwrap().notice.is_some());
+    fs::remove_file(fights.runs.join("copy.json")).unwrap();
+    let mut outside = Book::default();
+    outside.open(Some(fights.page.dir.path()));
+    outside.edit_event(&fights.events[0], |event| event.move_run_to(other));
+    outside.save();
+    fights.press(&add);
+    assert_eq!(fights.page.file(0), before);
+    assert_eq!(fights.page.it.selected, Some(other));
+    assert_eq!(fights.page.words(), typed);
+
+    // A fight over two sessions asks which one. An award with no XP there is the next choice.
+    fights.book.edit_event(&fights.events[0], |event| {
+        event.move_run_to(mine);
+        event.record_play(Some(other), 9);
+    });
+    fights.book.save();
+    assert_eq!(fights.shown().err().as_deref(), Some("2 sessions"));
+    let no_xp =
+        format!("{LOOT}\n").replacen("\n\n", "\n\n- [[Timeline#^{}|Shrine]]\n  - Key\n\n", 1);
+    let no_xp = no_xp.replace("{}", &fights.events[1]);
+    fights.page.write(0, &before.replace(LOOT, &no_xp));
+    fights.page.it.gv_choose_reward_session(fights.ids[0], mine);
+    fights.page.it.refresh();
+    let shown = fights.shown().unwrap();
+    assert_eq!(shown.note(), mine);
+    assert!(!shown.offer.include_xp);
+}
+
+#[test]
+fn the_players_of_a_played_fight_follow_the_party_bar() {
+    let row = |id: u128, player| crate::encounter_run::FightRow {
+        id: Uuid::from_u128(id),
+        name: id.to_string(),
+        player,
+        hp: Some(1),
+        max_hp: Some(2),
+        temporary_hp: 0,
+        conditions: Vec::new(),
+        present: true,
+        concentration: false,
+    };
+    let rows = [row(3, true), row(9, false), row(8, true), row(2, true)];
+    let party = [1, 2, 3].map(Uuid::from_u128);
+    let names = in_party_order(&rows, &party)
+        .into_iter()
+        .map(|row| row.id.as_u128());
+    assert_eq!(names.collect::<Vec<_>>(), [2, 3, 8]);
+}

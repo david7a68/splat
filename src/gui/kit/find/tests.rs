@@ -1,0 +1,97 @@
+use super::*;
+
+#[test]
+fn matches_keep_whole_characters_and_words() {
+    let options = |match_case, whole_word| FindOptions {
+        match_case,
+        whole_word,
+    };
+    for (text, query, options, found) in [
+        ("İ", "i", options(false, false), vec![]),
+        (
+            "STRAẞE straße",
+            "Straße",
+            options(false, false),
+            vec!["STRAẞE", "straße"],
+        ),
+        ("aaa", "aa", options(false, false), vec!["aa"]),
+        (
+            "Ash ash washed",
+            "ash",
+            options(false, false),
+            vec!["Ash", "ash", "ash"],
+        ),
+        (
+            "Ash ash washed",
+            "ash",
+            options(true, false),
+            vec!["ash", "ash"],
+        ),
+        (
+            "Ash ash éash",
+            "ash",
+            options(false, true),
+            vec!["Ash", "ash"],
+        ),
+        ("Ash", "", options(false, false), vec![]),
+    ] {
+        let ranges = match query {
+            "" => matches(text, 0..text.len(), query),
+            _ => Needle::with_options(query, options).matches(text, 0..text.len()),
+        };
+        let words: Vec<_> = ranges.into_iter().map(|range| &text[range]).collect();
+        assert_eq!(words, found, "{query:?} in {text:?}");
+    }
+}
+
+fn part(id: &'static str, places: &[usize]) -> Part {
+    let found = places.iter().map(|at| Match {
+        block: *at,
+        place: Place::Words(*at..at + 3),
+        anchor: *at,
+        source: None,
+    });
+    Part {
+        id: ElementId::Name(id.into()),
+        found: Rc::new(Revised::new(found.collect())),
+        replace: None,
+    }
+}
+
+/// The current match is the same words when the matches around it change.
+#[test]
+fn the_current_match_is_kept_by_what_it_is() {
+    let mut state = State {
+        open: true,
+        ..State::default()
+    };
+    state.search("ash".into(), FindOptions::default());
+    let held_after = |from| {
+        Some(Held {
+            part: Owner::Part(ElementId::Name("note".into())),
+            from,
+            moved: true,
+        })
+    };
+    for (held, drawing, current) in [
+        (None, [&[0, 9][..], &[4, 40, 70]], Some(0)),
+        (held_after(40), [&[0, 9], &[4, 40, 70]], Some(3)),
+        // A match before it appears, and then the match itself goes.
+        (None, [&[0, 9], &[4, 20, 40, 70]], Some(4)),
+        (None, [&[0, 9], &[4, 20, 70]], Some(4)),
+        (None, [&[0, 9], &[4, 20]], Some(3)),
+        // After the last match only the DM starts over.
+        (held_after(23), [&[0, 9], &[4, 20]], None),
+        (None, [&[0], &[4, 20]], None),
+    ] {
+        state.held = held.or(state.held.take());
+        state.drawing = vec![part("other", drawing[0]), part("note", drawing[1])];
+        state.count();
+        assert_eq!(state.current, current, "{drawing:?}");
+    }
+    let reversed = vec![part("note", &[4]), part("other", &[0, 9])];
+    state.held = held_after(7);
+    state.drawing = reversed;
+    state.count();
+    assert_eq!(state.current, Some(1), "the next document");
+}

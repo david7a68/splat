@@ -1,4 +1,4 @@
-//! Select once per process. Keep tests independent of the host's language and files.
+//! The computer's dictionary, selected once. Tests always use the one for US English.
 use icu_locale_core::DataLocale;
 use spellbook::Dictionary;
 use std::{path::PathBuf, sync::OnceLock};
@@ -34,22 +34,20 @@ pub(super) fn dictionary() -> &'static Selected {
 
         #[cfg(not(any(test, feature = "test-support")))]
         {
-            let mut dirs = Vec::new();
-            if let Some(paths) = std::env::var_os("DICPATH") {
-                dirs.extend(std::env::split_paths(&paths).filter(|p| p.is_absolute()));
-            }
+            let folders = |variable: &str| -> Vec<PathBuf> {
+                let paths = std::env::var_os(variable).unwrap_or_default();
+                std::env::split_paths(&paths)
+                    .filter(|path| path.is_absolute())
+                    .collect()
+            };
+            let mut dirs = folders("DICPATH");
             if let Some(base) = directories::BaseDirs::new() {
                 dirs.push(base.data_dir().join("hunspell"));
                 #[cfg(target_os = "macos")]
                 dirs.push(base.home_dir().join("Library/Spelling"));
             }
-            if let Some(paths) = std::env::var_os("XDG_DATA_DIRS") {
-                dirs.extend(
-                    std::env::split_paths(&paths)
-                        .filter(|p| p.is_absolute())
-                        .map(|p| p.join("hunspell")),
-                );
-            }
+            let shared = folders("XDG_DATA_DIRS");
+            dirs.extend(shared.iter().map(|path| path.join("hunspell")));
             dirs.extend(
                 [
                     "/usr/local/share/hunspell",
@@ -78,20 +76,17 @@ fn select(locales: impl IntoIterator<Item = impl AsRef<str>>, dirs: &[PathBuf]) 
         })
     };
 
-    // sys-locale supplies BCP 47 tags. Use only parsed subtags as file names.
     for tag in locales {
         let Ok(locale) = tag.as_ref().parse::<DataLocale>() else {
             continue;
         };
         let language = locale.language.as_str();
         let english = language == "en";
-        if let Some(region) = locale.region {
+        let regional = locale.region.and_then(|region| {
             let name = format!("{language}_{region}");
-            if let Some(book) = installed(&name).or_else(|| bundled(&name)) {
-                return Selected { book, english };
-            }
-        }
-        if let Some(book) = installed(language) {
+            installed(&name).or_else(|| bundled(&name))
+        });
+        if let Some(book) = regional.or_else(|| installed(language)) {
             return Selected { book, english };
         }
     }
@@ -128,57 +123,43 @@ fn bundled(name: &str) -> Option<Dictionary> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use splat_campaign::file_batch::{self, Written};
+    use splat_campaign::file_batch;
 
     #[test]
-    fn regional_english_and_fallback() {
-        for tag in ["en-CA", "en-Latn-gb", "en-AU", "en-ZA"] {
+    fn a_locale_picks_its_english_or_an_installed_pair() {
+        for (tag, own) in [
+            ("en-CA", "aluminum"),
+            ("en-Latn-gb", "aluminium"),
+            ("en-AU", "centre"),
+        ] {
             let selected = select(["C", "fr-FR", tag, "en-US"], &[]);
-            assert!(selected.book.check("colour"), "{tag} should accept colour");
-            assert!(selected.book.check("centre"), "{tag} should accept centre");
             assert!(
-                selected.book.check(if tag == "en-CA" {
-                    "aluminum"
-                } else {
-                    "aluminium"
-                }),
+                selected.book.check("colour") && selected.book.check(own),
                 "{tag}"
             );
-            let choices = selected.suggestions("colur");
-            assert!(choices.iter().any(|s| s == "colour"), "{tag} {choices:?}");
+            assert!(selected.suggestions("colur").iter().any(|s| s == "colour"));
         }
         let fallback = select(["POSIX", "xx-YY"], &[]);
-        assert!(fallback.book.check("color"));
-        assert!(!fallback.book.check("colour"));
-    }
+        assert!(fallback.book.check("color") && !fallback.book.check("colour"));
 
-    #[test]
-    fn installed_pairs_follow_locale_order_and_skip_unusable_files() {
         let dir = tempfile::tempdir().unwrap();
         let dirs = [dir.path().to_owned()];
         let put = |name: &str, text: &str| {
-            assert!(matches!(
-                file_batch::write(&dir.path().join(name), None, text.as_bytes()),
-                Written::Done(())
-            ));
+            file_batch::write(&dir.path().join(name), None, text.as_bytes()).unwrap();
         };
-        put("fr_CA.aff", "SET UTF-8\n");
-        put("fr.aff", "SET UTF-8\n");
+        for name in ["fr_CA.aff", "fr.aff", "en_CA.aff"] {
+            put(name, "SET UTF-8\n");
+        }
         put("fr.dic", "1\nforêt\n");
-        let french = || select(["fr-CA", "en-US"], &dirs);
-        let generic = french();
-        let mut checked = Vec::new();
-        super::super::words("FORÊT forêtt fore\u{302}t", |_, word| {
-            checked.push(generic.check(word, &super::super::key(word)));
-        });
-        assert_eq!(checked, [true, false]);
-        put("fr_CA.dic", "1\nbleuet\n");
-        assert!(french().book.check("bleuet"));
-        put("en_CA.aff", "SET UTF-8\n");
         put("en_CA.dic", "invalid\ncolourless\n");
-        assert!(select(["en-CA"], &dirs).book.check("colour"));
-        put("en_GB.aff", "SET UTF-8\n");
-        put("en_GB.dic", "1\nzogwort\n");
-        assert!(select(["en-GB"], &dirs).book.check("zogwort"));
+        let generic = select(["fr-CA", "en-US"], &dirs);
+        let check = |word: &str| generic.check(word, &super::super::key(word));
+        assert!(check("FORÊT") && !check("forêtt"));
+        put("fr_CA.dic", "1\nbleuet\n");
+        assert!(select(["fr-CA"], &dirs).book.check("bleuet"));
+        assert!(
+            select(["en-CA"], &dirs).book.check("colour"),
+            "its own file is broken"
+        );
     }
 }

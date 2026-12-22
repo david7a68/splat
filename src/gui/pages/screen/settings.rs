@@ -1,37 +1,20 @@
-//! A tile's settings: the contract's hook for a kind that has some (a section tile's note and
-//! heading, a quick-action tile's actions). `Settings` in Arrange mode, or `Add tile` for a kind
-//! with settings, opens a dialog with the kind's own form (`tiles::settings_form`). The draft
-//! holds its tile as it was (`DmScreen::pending`); `Save` commits it (`DmScreen::commit_pending`),
-//! which writes only while the tile is as held, so the result and its Undo are the page's. When
-//! the tile changed since (a sync), the dialog stays open and says so, with `Keep editing` (the
-//! hold now holds the tile as it is, so a second Save replaces those settings) and `Discard`;
-//! when the tile is gone, only `Discard`. Escape preserves a refused edit. An
-//! interruption keeps it for the next time this same form opens. Only Save changes the file.
-use super::{Form, FormOwner, arrange, tabs, tile, tiles};
-use crate::gui::theme::{Density, Type, colors};
-use crate::gui::{SplatRoot, kit};
-use crate::screen::{
-    GridId, GridKey, Kind, OnGrid, OnTile, Pending, QuickActions, Reason, Section, SettingsDraft,
-    TabId, TabKey, Tile, TileId, TileKey, Why,
-};
+//! The form of the DM screen: a grid's name, a section's note and heading, or quick actions.
+use super::{Loaded, acts_on, arrange, tabs, tiles};
+use crate::gui::theme::{Density, L, Type, colors};
+use crate::gui::{SplatRoot, icons, kit};
+use crate::screen::{DmScreen, Kind, QUICK_MOST, Tab, TabKey, Tile, TileKey};
+use crate::trackers::ActionRef;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{AnyElement, Context, FocusHandle, Window, div};
+use serde::{Deserialize, Serialize};
+use tiles::section::Settings;
 
 mod recovery;
-pub(super) use recovery::{Edits, Field};
+pub(super) use recovery::open_draft;
+pub(crate) use recovery::resume_draft;
 
-/// The settings dialog open, as the mode holds it now (for drawing).
-fn shown(root: &SplatRoot) -> Option<&Open> {
-    match root.pages.screen.mode.last().form()? {
-        Form::Settings(open) => Some(open),
-        Form::Rename(_) => None,
-    }
-}
-
-#[derive(
-    Clone, Copy, Debug, PartialOrd, Ord, Eq, PartialEq, serde::Serialize, serde::Deserialize,
-)]
-pub(super) enum SettingsKind {
+#[derive(Clone, Copy, Debug, PartialOrd, Ord, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) enum SettingsKind {
     Section,
     QuickActions,
 }
@@ -53,848 +36,614 @@ impl SettingsKind {
     }
 }
 
-enum Draft {
-    Section(SectionDraft, SectionForm),
-    QuickActions(SettingsDraft<QuickActions, tiles::quick::Draft>),
-    NewQuick {
-        pending: Pending<GridKey, tiles::quick::Draft>,
-        id: TileId,
-    },
+/// What a form edits, by ids. Drafts on disk have it.
+#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Field {
+    Name(String),
+    NewSection(String),
+    NewQuick(String),
+    AddSection(String, String),
+    Tab(String, String, String, SettingsKind),
 }
 
-enum SectionDraft {
-    NewTile {
-        pending: Pending<GridKey, tiles::section::Settings>,
-        id: TileId,
-    },
-    Add {
-        pending: Pending<TileKey, tiles::section::Settings>,
-        previous: Option<TabId>,
-    },
-    Change(SettingsDraft<Section, tiles::section::Settings>),
-}
+impl Field {
+    pub(super) fn tab(key: &TabKey, kind: SettingsKind) -> Self {
+        let TileKey { grid, tile } = key.tile.clone();
+        Self::Tab(grid, tile, key.tab.clone(), kind)
+    }
 
-enum SectionForm {
-    Headings(kit::KeyList),
-    Picking(kit::KeyList),
-    Settings,
-}
-
-impl SectionDraft {
-    fn settings(&self) -> &tiles::section::Settings {
+    pub(super) fn grid(&self) -> &String {
         match self {
-            Self::NewTile { pending, .. } => pending.draft(),
-            Self::Add { pending, .. } => pending.draft(),
-            Self::Change(pending) => pending.draft(),
+            Self::Name(grid)
+            | Self::NewSection(grid)
+            | Self::NewQuick(grid)
+            | Self::AddSection(grid, _)
+            | Self::Tab(grid, ..) => grid,
         }
     }
 
-    fn settings_mut(&mut self) -> &mut tiles::section::Settings {
-        match self {
-            Self::NewTile { pending, .. } => pending.draft_mut(),
-            Self::Add { pending, .. } => pending.draft_mut(),
-            Self::Change(pending) => pending.draft_mut(),
-        }
-    }
-
-    fn save(
-        &mut self,
-        screen: &mut crate::screen::DmScreen,
-        section: Section,
-    ) -> Option<Result<crate::screen::Committed, Reason>> {
-        Some(match self {
-            Self::NewTile { pending, id } => {
-                let kind = Kind::Section(section);
-                let place = pending.was()?.first_free(kind.spec().default);
-                screen.commit_pending(pending, OnGrid::AddTile(Tile::new(id.clone(), place, kind)))
-            }
-            Self::Add { pending, previous } => screen.commit_pending(
-                pending,
-                OnTile::add_tab(Kind::Section(section), previous.clone()),
-            ),
-            Self::Change(pending) => screen.commit_pending(pending, section),
+    fn tile(&self) -> Option<TileKey> {
+        let (Self::AddSection(grid, tile) | Self::Tab(grid, tile, ..)) = self else {
+            return None;
+        };
+        Some(TileKey {
+            grid: grid.clone(),
+            tile: tile.clone(),
         })
     }
-}
 
-pub(super) enum DraftRef<'a> {
-    Section(&'a tiles::section::Settings),
-    QuickActions(&'a tiles::quick::Draft),
-}
-
-pub(super) enum DraftMut<'a> {
-    Section(&'a mut tiles::section::Settings),
-    QuickActions(&'a mut tiles::quick::Draft),
-}
-
-/// Check against the note as it is now, both when drawing Save and on each press.
-fn section(root: &mut SplatRoot, picked: Option<&str>) -> Option<Result<Section, &'static str>> {
-    let DraftRef::Section(settings) = draft(root)? else {
-        return None;
-    };
-    Some(settings.clone().for_heading(root, picked))
-}
-
-pub(super) fn draft(root: &SplatRoot) -> Option<DraftRef<'_>> {
-    Some(match &shown(root)?.draft {
-        Draft::Section(draft, _) => DraftRef::Section(draft.settings()),
-        Draft::QuickActions(draft) => DraftRef::QuickActions(draft.draft()),
-        Draft::NewQuick { pending, .. } => DraftRef::QuickActions(pending.draft()),
-    })
-}
-
-fn draft_mut<'r>(
-    root: &'r mut SplatRoot,
-    owner: FormOwner,
-    window: &Window,
-    cx: &gpui::App,
-) -> Option<DraftMut<'r>> {
-    let open = current(root, owner, window, cx)?;
-    if matches!(open.refused, Some(Reason::Changed | Reason::Gone)) {
-        return None;
-    }
-    open.refused = None;
-    Some(match &mut open.draft {
-        Draft::Section(draft, _) => DraftMut::Section(draft.settings_mut()),
-        Draft::QuickActions(draft) => DraftMut::QuickActions(draft.draft_mut()),
-        Draft::NewQuick { pending, .. } => DraftMut::QuickActions(pending.draft_mut()),
-    })
-}
-
-fn current<'r>(
-    root: &'r mut SplatRoot,
-    owner: FormOwner,
-    window: &Window,
-    cx: &gpui::App,
-) -> Option<&'r mut Open> {
-    if root.app.page != crate::Page::Screen {
-        return None;
-    }
-    let Form::Settings(open) = owner.current(super::mode(root, window, cx))? else {
-        return None;
-    };
-    Some(open)
-}
-
-/// The one way a kind's settings form gets a handler: `change` takes the draft of the settings
-/// dialog open at the event (`draft_mut`), and nothing else of the app; with no dialog open
-/// (Arrange ended, or waits for its file) nothing changes. Then the window draws again.
-pub(super) fn on_draft<E: ?Sized + 'static>(
-    root: &SplatRoot,
-    cx: &Context<SplatRoot>,
-    change: impl Fn(DraftMut<'_>, &E) + 'static,
-) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
-    let owner = shown(root).expect("the open draft").owner;
-    cx.listener(move |root, event: &E, window, cx| {
-        if let Some(draft) = draft_mut(root, owner, window, cx) {
-            change(draft, event);
-            root.pages.screen.edited();
+    fn tab_key(&self) -> Option<TabKey> {
+        match self {
+            Self::Tab(_, _, tab, _) => Some(self.tile()?.with(tab)),
+            _ => None,
         }
-        cx.notify();
-    })
+    }
+
+    /// The whole tab, with the fields that the form does not show.
+    fn tab_now(&self, screen: &DmScreen) -> Option<Tab> {
+        screen.tab(&self.tab_key()?).cloned()
+    }
+
+    fn value(&self, screen: &DmScreen) -> Option<Value> {
+        let held = screen.screen().ok()?.grid(self.grid())?;
+        match self {
+            Self::Name(_) => Some(Value::Name(held.name.clone())),
+            Self::NewQuick(_) => Some(Value::Quick(Vec::new())),
+            Self::NewSection(_) => Some(Value::Section(Settings::default())),
+            Self::AddSection(_, tile) => {
+                let there = held.tile(tile).is_some();
+                there.then(|| Value::Section(Settings::default()))
+            }
+            Self::Tab(_, tile, tab, kind) => match (&held.tile(tile)?.tab(tab)?.kind, kind) {
+                (Kind::Section(at), SettingsKind::Section) => {
+                    Some(Value::Section(Settings::of(at)))
+                }
+                (Kind::QuickActions(actions), SettingsKind::QuickActions) => {
+                    let keyed = actions.iter().take(QUICK_MOST);
+                    Some(Value::Quick(keyed.cloned().collect()))
+                }
+                _ => None,
+            },
+        }
+    }
 }
 
-/// A settings dialog that is open: the draft with its hold, and why its last Save was refused,
-/// while that is said.
-pub(crate) struct Open {
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(super) enum Value {
+    Name(String),
+    Section(Settings),
+    Quick(Vec<ActionRef>),
+}
+
+pub(super) type Edits = std::collections::BTreeMap<Field, (Value, Value)>;
+
+enum Refused {
+    Changed,
+    Gone,
+    Words(String),
+}
+
+pub(crate) struct Form {
+    pub(super) field: Field,
     title: String,
-    field: Field,
-    pub(super) owner: FormOwner,
-    draft: Draft,
-    pub(super) refused: Option<Reason>,
+    was: Value,
+    tab: Option<Tab>,
+    pub(super) draft: Value,
+    pick: Option<kit::KeyList>,
+    /// The headings opened from the form: a pick fills it, and Save writes.
+    fills: bool,
+    refused: Option<Refused>,
+    pub(super) focus: bool,
+    pub(super) added: bool,
 }
 
-impl Open {
-    /// A heading press belongs to one showing of the picker, even in the same draft.
-    fn show_section(&mut self, next: SectionForm) {
-        if let Draft::Section(_, form) = &mut self.draft {
-            *form = next;
-            self.owner = FormOwner::new();
-        }
+impl Form {
+    fn stopped(&self) -> bool {
+        matches!(self.refused, Some(Refused::Changed | Refused::Gone))
     }
 
-    pub(super) fn grid(&self) -> &GridId {
-        self.field.grid()
-    }
-
-    pub(super) fn opens_in_play(&self) -> bool {
-        matches!(
-            self.draft,
-            Draft::Section(SectionDraft::Add { .. } | SectionDraft::Change(_), _)
-                | Draft::QuickActions(_)
-        )
-    }
-
-    /// The file reads again: a refusal for a file that could not be read ends with that fault.
-    pub(super) fn read_again(&mut self) {
-        if self.refused == Some(Reason::Unreadable) {
-            self.refused = None;
+    /// The file's actions past the ninth, which have no key. Save writes them back as they are.
+    fn rest(&self) -> &[ActionRef] {
+        match self.tab.as_ref().map(|tab| &tab.kind) {
+            Some(Kind::QuickActions(actions)) => actions.get(QUICK_MOST..).unwrap_or_default(),
+            _ => &[],
         }
     }
 }
 
-/// Open the settings of the tile `key` names, in Arrange mode: true when its kind has any.
 pub(super) fn open(
     root: &mut SplatRoot,
-    key: &TabKey,
-    title: String,
-    window: &Window,
-    cx: &gpui::App,
-) -> bool {
-    if !arrange::acts_on(root, window, cx, key.grid())
-        || super::current_tab(root, key.tile_key()).as_ref() != Some(key)
-    {
-        return false;
-    }
-    let screen = &root.app.screen;
-    let Some(kind) = screen.tab(key).and_then(|tab| SettingsKind::of(tab.kind())) else {
-        return false;
-    };
-    let draft = match kind {
-        SettingsKind::Section => screen
-            .tab_settings(key.clone(), tiles::section::Settings::of)
-            .map(|draft| Draft::Section(SectionDraft::Change(draft), SectionForm::Settings)),
-        SettingsKind::QuickActions => screen
-            .tab_settings(key.clone(), tiles::quick::Draft::of)
-            .map(Draft::QuickActions),
-    };
-    let Some(draft) = draft else {
-        return false;
-    };
-    show(root, Field::tab(key, kind), title, draft, window, cx)
-}
-
-/// The settings loop starts from the tile or tab held at the moment the chooser opens.
-pub(super) enum SectionFor<'a> {
-    NewTile(&'a GridKey),
-    Add(&'a TileKey),
-    Change(&'a TabKey),
-}
-
-pub(super) fn choose_section(
-    root: &mut SplatRoot,
-    target: SectionFor<'_>,
+    field: Field,
+    pick: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let field = match target {
-        SectionFor::NewTile(grid) if arrange::acts_on(root, window, cx, grid.grid()) => {
-            Field::NewSection(grid.grid().clone())
-        }
-        SectionFor::Add(tile)
-            if (tile::plays_on(root, window, cx, tile.grid())
-                || arrange::acts_on(root, window, cx, tile.grid()))
-                && tabs::can_leave(root, tile, window, cx) =>
-        {
-            Field::AddSection(tile.grid().clone(), tile.tile().clone())
-        }
-        SectionFor::Change(tab)
-            if tile::plays_on(root, window, cx, tab.grid())
-                && tabs::can_leave(root, tab.tile_key(), window, cx) =>
-        {
-            Field::tab(tab, SettingsKind::Section)
-        }
-        _ => return,
-    };
-    let screen = &root.app.screen;
-    let (title, draft) = match target {
-        SectionFor::NewTile(grid) => {
-            let Some(pending) = screen.pending(grid.clone(), |_| {
-                Some(tiles::section::Settings::this_session())
-            }) else {
-                return;
-            };
-            let id = TileId(crate::hermetic::new_uuid().to_string());
-            ("Section".to_owned(), SectionDraft::NewTile { pending, id })
-        }
-        SectionFor::Add(tile) => {
-            let Some(pending) = screen.pending(tile.clone(), |_| {
-                Some(tiles::section::Settings::this_session())
-            }) else {
-                return;
-            };
-            let previous = super::current_tab(root, tile).map(|key| key.tab().clone());
-            (
-                "Section".to_owned(),
-                SectionDraft::Add { pending, previous },
-            )
-        }
-        SectionFor::Change(tab) => {
-            if super::current_tab(root, tab.tile_key()).as_ref() != Some(tab) {
-                return;
-            }
-            let Some(pending) = screen.tab_settings(tab.clone(), tiles::section::Settings::of)
-            else {
-                return;
-            };
-            let title = screen
-                .tab(tab)
-                .expect("the held tab")
-                .kind()
-                .title()
-                .to_string();
-            (title, SectionDraft::Change(pending))
-        }
-    };
-    let form = if draft.settings().unresolved(root).is_some() {
-        SectionForm::Settings
-    } else {
-        SectionForm::Headings(kit::KeyList::default())
-    };
-    show(root, field, title, Draft::Section(draft, form), window, cx);
-    cx.notify();
-}
-
-const CHANGE_SECTION: &str = "Change section";
-
-pub(super) fn section_button(
-    root: &SplatRoot,
-    tab: &TabKey,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let id = format!("screen-change-section-{}", tab.element_name());
-    kit::IconButton::new(
-        id,
-        crate::gui::icons::OUTLINE,
-        SettingsKind::Section.action(),
-    )
-    .on_click(section_settings(root, tab, cx))
-    .into_any_element()
-}
-
-pub(super) fn section_settings(
-    root: &SplatRoot,
-    tab: &TabKey,
-    cx: &Context<SplatRoot>,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    let selected = tab.clone();
-    tile::on(root, tab, cx, move |root, _, window, cx| {
-        choose_section(root, SectionFor::Change(&selected), window, cx);
-    })
-}
-
-pub(super) fn add_quick(
-    root: &mut SplatRoot,
-    grid: &GridKey,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    let Some(pending) = root.app.screen.pending(grid.clone(), |_| {
-        Some(tiles::quick::Draft::of(&QuickActions::default()))
-    }) else {
+    let in_play = matches!(field, Field::AddSection(..) | Field::Tab(..));
+    if !acts_on(root, field.grid(), true) && !(in_play && acts_on(root, field.grid(), false)) {
+        return;
+    }
+    if let Some(tile) = field.tile()
+        && !tabs::can_leave(root, &tile, window, cx)
+    {
+        return;
+    }
+    let Some(was) = field.value(&root.app.screen) else {
         return;
     };
-    let id = TileId(crate::hermetic::new_uuid().to_string());
-    show(
-        root,
-        Field::NewQuick(grid.grid().clone()),
-        "Quick actions".into(),
-        Draft::NewQuick { pending, id },
-        window,
-        cx,
-    );
+    let tab = field.tab_key();
+    let kind = tab.and_then(|key| Some(&root.app.screen.tab(&key)?.kind));
+    let title = kind.map_or_else(|| "Section".to_owned(), |kind| kind.title().to_string());
+    let mut form = Form {
+        title,
+        draft: was.clone(),
+        was,
+        tab: field.tab_now(&root.app.screen),
+        pick: None,
+        fills: false,
+        refused: None,
+        focus: true,
+        added: false,
+        field,
+    };
+    let edits = &mut root.pages.screen.loaded().edits;
+    let kept = edits.get(&form.field).cloned();
+    match kept {
+        Some((_, draft)) if draft == form.was => {
+            edits.remove(&form.field);
+        }
+        Some((before, draft)) => {
+            form.draft = draft;
+            form.refused = (before != form.was).then_some(Refused::Changed);
+        }
+        None => {}
+    }
+    if pick
+        && form.draft == form.was
+        && let Value::Section(section) = &form.draft
+        && section.unresolved(root).is_none()
+    {
+        form.pick = Some(kit::KeyList::default());
+    }
+    root.pages.screen.arrange.drag = None;
+    root.pages.screen.form = Some(form);
     cx.notify();
 }
 
-pub(super) fn quick_button(
-    root: &SplatRoot,
-    tab: &TabKey,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Link {
-    kit::Link::new(
-        format!("screen-choose-actions-{}", tab.element_name()),
-        SettingsKind::QuickActions.action(),
-    )
-    .on_click(quick_settings(root, tab, cx))
+fn close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    if let Some(form) = root.pages.screen.form.take() {
+        root.pages.screen.loaded().edits.remove(&form.field);
+    }
+    cx.notify();
 }
 
-pub(super) fn quick_settings(
-    root: &SplatRoot,
-    tab: &TabKey,
+fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    match &mut root.pages.screen.form {
+        Some(form) if form.pick.is_some() && form.fills => form.pick = None,
+        // A refused edit stays for the next time that the form opens.
+        Some(form) if form.refused.is_some() => root.pages.screen.form = None,
+        _ => close(root, cx),
+    }
+    cx.notify();
+}
+
+/// Keep what the DM typed, for a close or a crash.
+fn edited(root: &mut SplatRoot) {
+    let state = &mut root.pages.screen;
+    let Some(form) = &mut state.form else { return };
+    let edits = &mut state.loaded.get_or_insert_with(Loaded::default).edits;
+    if form.was == form.draft {
+        edits.remove(&form.field);
+    } else {
+        let edit = (form.was.clone(), form.draft.clone());
+        edits.insert(form.field.clone(), edit);
+    }
+}
+
+pub(super) fn on_draft<E: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    let target = tab.clone();
-    tile::on(root, tab, cx, move |root, _, window, cx| {
-        if let Some(pending) = root
-            .app
-            .screen
-            .tab_settings(target.clone(), tiles::quick::Draft::of)
-        {
-            show(
-                root,
-                Field::tab(&target, SettingsKind::QuickActions),
-                "Quick actions".to_owned(),
-                Draft::QuickActions(pending),
-                window,
-                cx,
-            );
-            cx.notify();
+    change: impl Fn(&mut Value, &E) + 'static,
+) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
+    kit::on_edit(cx, move |root, event: &E| {
+        let form = root.pages.screen.form.as_mut();
+        if let Some(form) = form.filter(|form| !form.stopped()) {
+            form.refused = None;
+            change(&mut form.draft, event);
+            edited(root);
         }
     })
 }
 
-fn show(
-    root: &mut SplatRoot,
-    field: Field,
-    title: String,
-    draft: Draft,
-    window: &Window,
-    cx: &gpui::App,
-) -> bool {
-    let mut form = Form::Settings(Open {
-        title,
-        field,
-        owner: FormOwner::new(),
-        draft,
-        refused: None,
-    });
-    root.pages.screen.resume(&mut form);
-    super::mode(root, window, cx).open(form)
+pub(super) fn on_settings(
+    tab: &TabKey,
+    kind: SettingsKind,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let field = Field::tab(tab, kind);
+    super::tile::on(tab, cx, move |root, _, window, cx| {
+        open(root, field.clone(), true, window, cx);
+    })
 }
 
-/// Why a dialog's commit was refused, in its words; `thing` names its target (`tile`, `grid`).
-pub(super) fn refusal(reason: &Reason, thing: &str) -> kit::Message {
-    let (tone, words) = match reason {
-        Reason::Gone => (
-            kit::Tone::Warning,
-            format!("This {thing} is no longer in DM screen.json."),
-        ),
-        Reason::Changed => (
-            kit::Tone::Warning,
-            format!("This {thing} changed in DM screen.json since you opened it."),
-        ),
-        Reason::Rule(Why::BlankName) => (kit::Tone::Error, "Give it a name.".to_owned()),
-        Reason::Rule(_) => (
-            kit::Tone::Error,
-            "Not saved. This change does not fit the grid.".to_owned(),
-        ),
-        Reason::Unreadable => (
-            kit::Tone::Error,
-            "Not saved. Splat cannot read DM screen.json.".to_owned(),
-        ),
-        Reason::ChangedOutside => (
-            kit::Tone::Error,
-            "DM screen.json changed outside Splat. Your last change was not saved.".to_owned(),
-        ),
-        Reason::NotSaved(error) => (
-            kit::Tone::Error,
-            format!("Could not save DM screen.json. {error}"),
-        ),
+pub(super) fn section_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let id = format!("screen-change-section-{}", tab.element_name());
+    kit::IconButton::new(id, icons::OUTLINE, SettingsKind::Section.action())
+        .on_click(on_settings(tab, SettingsKind::Section, cx))
+        .into_any_element()
+}
+
+pub(super) fn quick_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> kit::Link {
+    let id = format!("screen-choose-actions-{}", tab.element_name());
+    let kind = SettingsKind::QuickActions;
+    kit::Link::new(id, kind.action()).on_click(on_settings(tab, kind, cx))
+}
+
+fn unresolved(root: &mut SplatRoot) -> Option<String> {
+    match root.pages.screen.form.as_ref()?.draft.clone() {
+        Value::Section(section) => section.unresolved(root),
+        _ => None,
+    }
+}
+
+/// The DM keeps the draft over what the file holds now.
+fn keep(root: &mut SplatRoot) {
+    let screen = &root.app.screen;
+    if let Some(form) = &mut root.pages.screen.form
+        && let Some(now) = form.field.value(screen)
+    {
+        (form.was, form.tab) = (now, form.field.tab_now(screen));
+        form.refused = None;
+    }
+    edited(root);
+}
+
+fn refusal(refused: &Refused, thing: &str, cx: &mut Context<SplatRoot>) -> kit::Message {
+    let words = match refused {
+        Refused::Words(words) => return kit::Message::new(kit::Tone::Error, words.clone()),
+        Refused::Gone => format!("This {thing} is no longer in DM screen.json."),
+        Refused::Changed => format!("This {thing} changed in DM screen.json since you opened it."),
     };
-    kit::Message::new(tone, words)
+    let mut message = kit::Message::new(kit::Tone::Warning, words).actions_under();
+    if matches!(refused, Refused::Changed) {
+        let edit = kit::Button::secondary("screen-settings-keep", "Keep editing");
+        let edit = edit.on_click(kit::clicked(cx, keep));
+        let words = crate::design::OVERWRITE_DRAFT;
+        let write = kit::Button::secondary("screen-settings-overwrite", words);
+        let write = write.on_click(cx.listener(|root, _, window, cx| {
+            keep(root);
+            if unresolved(root).is_none() {
+                save(root, None, window, cx);
+            }
+            cx.notify();
+        }));
+        message = message.action(edit.density(Density::Read));
+        message = message.action(write.density(Density::Read));
+    }
+    let discard = kit::Button::destructive("screen-settings-discard", "Discard");
+    let discard = discard.on_click(cx.listener(|root, _, _, cx| close(root, cx)));
+    message.action(discard.density(Density::Read))
 }
 
-/// The settings dialog, while one is open.
 pub(super) fn dialog(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let open = shown(root)?;
-    let (title, save_name) = match &open.draft {
-        Draft::QuickActions(_) => ("Change actions".to_owned(), "Save actions"),
-        Draft::NewQuick { .. } => ("Add quick actions".to_owned(), "Save actions"),
-        Draft::Section(_, _) => (format!("{CHANGE_SECTION} · {}", open.title), "Save section"),
-    };
-    let refused = open.refused.clone();
-    let thing = match open.draft {
-        Draft::Section(SectionDraft::NewTile { .. }, _) | Draft::NewQuick { .. } => "grid",
-        _ => "tile",
-    };
-    let owner = open.owner;
-    let picker = if let Draft::Section(draft, SectionForm::Headings(_)) = &open.draft {
-        let title = match draft {
-            SectionDraft::Add { .. } | SectionDraft::NewTile { .. } => "Add section",
-            SectionDraft::Change(_) => CHANGE_SECTION,
-        };
-        Some((title, draft.settings().clone()))
-    } else {
-        None
-    };
-    let inline = if let Draft::Section(draft, SectionForm::Picking(_)) = &open.draft {
-        Some(draft.settings().clone())
-    } else {
-        None
-    };
-    let quick_actions = matches!(draft(root), Some(DraftRef::QuickActions(_)));
-    let picking = picker.is_some();
-    let waits = if picking {
-        None
-    } else {
-        section(root, None).and_then(Result::err)
-    };
-    let unresolved = unresolved_path(root);
-    let mut dialog = if let Some((title, settings)) = picker {
-        let mut dialog = kit::Dialog::new("screen-section-picker", title);
-        if !matches!(refused, Some(Reason::Changed | Reason::Gone)) {
-            let (choices, focus) = section_choices(root, &settings, owner, window, cx);
-            dialog = dialog.child(choices);
-            if let Some(focus) = focus {
-                dialog = dialog.initial_focus(focus);
+    let form = root.pages.screen.form.as_mut()?;
+    let focus = std::mem::take(&mut form.focus);
+    let (field, draft) = (form.field.clone(), form.draft.clone());
+    let picking = form.pick.is_some();
+    let stopped = form.stopped();
+    let rest = form.rest().to_vec();
+    let (mut cancel, mut waits, mut missing) = ("Cancel".to_owned(), None, None);
+    let mut dialog = match &draft {
+        Value::Name(words) => {
+            if form.added
+                && let Value::Name(was) = &form.was
+            {
+                cancel = format!("Keep {was}");
             }
-        }
-        dialog
-    } else {
-        let dialog = kit::Dialog::new("screen-settings", title);
-        let dialog = if quick_actions {
-            dialog.wide(crate::gui::theme::FORM_WIDTH * 2.0)
-        } else {
-            dialog
-        };
-        dialog.child(tiles::settings_form(root, window, cx)?)
-    };
-    if let Some(settings) = inline {
-        let (list, _) = section_choices(root, &settings, owner, window, cx);
-        dialog = dialog.child(list);
-    }
-    if let Some(reason) = waits {
-        dialog = dialog.child(kit::secondary_text(reason));
-    }
-    let discard = || {
-        kit::Button::destructive("screen-settings-discard", "Discard")
-            .density(crate::gui::theme::Density::Read)
-            .on_click(cx.listener(move |root, _, window, cx| owner.close(root, window, cx)))
-    };
-    // A refusal's choices are the message's (`kit::Message`): they start at its text, the safe
-    // one first, then `L` before `Discard`.
-    match &refused {
-        Some(reason @ Reason::Changed) => {
-            let keep = kit::Button::secondary("screen-settings-keep", "Keep editing")
-                .density(crate::gui::theme::Density::Read)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    if let Some(open) = current(root, owner, window, cx) {
-                        open.refused = None;
-                    }
-                    cx.notify();
+            let input = kit::TextField::new("screen-rename-name", words.clone())
+                .name("Name")
+                .focus_selected(focus)
+                .on_change(on_draft(cx, |draft, words: &str| {
+                    *draft = Value::Name(words.to_owned());
+                }))
+                .on_enter(kit::on_window_act(cx, |root, window, cx| {
+                    save(root, None, window, cx);
                 }));
-            dialog = dialog.child(
-                refusal(reason, thing)
-                    .actions_under()
-                    .action(keep)
-                    .action(discard()),
-            );
+            let dialog = kit::Dialog::new("screen-rename-grid", "Rename grid");
+            dialog.child(kit::field("Name", None, None, input))
         }
-        Some(reason @ Reason::Gone) => {
-            dialog = dialog.child(refusal(reason, thing).actions_under().action(discard()));
+        Value::Quick(actions) => {
+            let title = match field {
+                Field::NewQuick(_) => "Add quick actions",
+                _ => "Change actions",
+            };
+            kit::Dialog::new("screen-settings", title)
+                .wide(crate::gui::theme::FORM_WIDTH * 2.0)
+                .child(tiles::quick::form(root, (actions, &rest), window, cx))
         }
-        other => {
-            if let Some(reason) = other {
-                dialog = dialog.child(refusal(reason, thing));
+        Value::Section(settings) if picking => {
+            let title = match field {
+                Field::Tab(..) => "Change section",
+                _ => "Add section",
+            };
+            let dialog = kit::Dialog::new("screen-section-picker", title);
+            match (!stopped).then(|| headings(root, settings, cx)) {
+                Some((choices, Some(focus))) => dialog.child(choices).initial_focus(focus),
+                Some((choices, None)) => dialog.child(choices),
+                None => dialog,
             }
-            dialog = dialog.action(
-                kit::Button::secondary("screen-settings-cancel", "Cancel").on_click(
-                    cx.listener(move |root, _, window, cx| owner.close(root, window, cx)),
-                ),
-            );
-            if picking {
-                dialog = dialog.action(
-                    kit::Button::quiet("screen-section-options", "Choose another note…").on_click(
-                        cx.listener(move |root, _, window, cx| {
-                            if let Some(open) = current(root, owner, window, cx) {
-                                open.show_section(SectionForm::Settings);
-                            }
-                            cx.notify();
-                        }),
-                    ),
-                );
-            } else {
-                let button = if unresolved.is_some() {
+        }
+        Value::Section(settings) => {
+            let title = format!("Change section · {}", form.title);
+            waits = settings.for_heading(root, None).err();
+            missing = settings.unresolved(root);
+            let form = tiles::section::settings_form(root, settings, cx);
+            kit::Dialog::new("screen-settings", title).children(form)
+        }
+    };
+    dialog = dialog.children(waits.map(kit::secondary_text));
+    let form = root.pages.screen.form.as_ref()?;
+    let thing = match field {
+        Field::Tab(..) | Field::AddSection(..) => "tile",
+        _ => "grid",
+    };
+    dialog = dialog.children(form.refused.as_ref().map(|why| refusal(why, thing, cx)));
+    if !stopped {
+        dialog = dialog.action(
+            kit::Button::secondary("screen-settings-cancel", cancel)
+                .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
+        );
+        dialog = if picking {
+            let other = kit::Button::quiet("screen-section-options", "Choose another note…");
+            dialog.action(other.on_click(kit::clicked(cx, |root| {
+                if let Some(form) = &mut root.pages.screen.form {
+                    form.pick = None;
+                }
+            })))
+        } else {
+            let button = match &draft {
+                Value::Name(_) => kit::Button::primary("screen-rename-save", "Rename"),
+                _ if missing.is_some() => {
                     kit::Button::primary("screen-settings-save", "Save without a matching note")
-                } else {
-                    dialog = dialog.on_save(kit::on_window_act(cx, move |root, window, cx| {
-                        if unresolved_path(root).is_none() {
-                            save(root, owner, None, window, cx)
+                }
+                _ => {
+                    let name = match &draft {
+                        Value::Quick(_) => "Save actions",
+                        _ => "Save section",
+                    };
+                    dialog = dialog.on_save(kit::on_window_act(cx, |root, window, cx| {
+                        if unresolved(root).is_none() {
+                            save(root, None, window, cx);
                         }
                     }));
-                    kit::Button::primary("screen-settings-save", "Save")
-                        .name(save_name)
-                        .hint(save_name)
-                        .key("Ctrl+S")
-                };
-                dialog = dialog.action(button.blocked(waits).on_click(cx.listener(
-                    move |root, _, window, cx| {
-                        if unresolved_path(root) == unresolved {
-                            save(root, owner, None, window, cx);
-                        } else {
-                            cx.notify();
-                        }
-                    },
-                )));
-            }
-        }
-    }
-    Some(
-        dialog
-            .on_escape(kit::on_window_act(cx, move |root, window, cx| {
-                if let Some(open) = current(root, owner, window, cx)
-                    && matches!(open.draft, Draft::Section(_, SectionForm::Picking(_)))
-                {
-                    open.show_section(SectionForm::Settings);
-                    cx.notify();
-                } else {
-                    owner.escape(root, window, cx)
+                    let button = kit::Button::primary("screen-settings-save", "Save");
+                    button.name(name).hint(name).key("Ctrl+S")
                 }
-            }))
-            .present(window, cx),
-    )
+            };
+            let press = cx.listener(move |root, _, window, cx| {
+                // The button says that the note is missing: save only what it said.
+                if unresolved(root) == missing {
+                    save(root, None, window, cx);
+                }
+                cx.notify();
+            });
+            dialog.action(button.blocked(waits).on_click(press))
+        };
+    }
+    let escape = kit::on_window_act(cx, |root, _, cx| escape(root, cx));
+    Some(dialog.on_escape(escape).present(window, cx))
 }
 
-pub(super) fn headings_button(
-    root: &SplatRoot,
-    unresolved: bool,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    let owner = shown(root).expect("section form").owner;
+pub(super) fn headings_button(unresolved: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet("screen-section-headings", "")
-        .icon(crate::gui::icons::DOWN)
+        .icon(icons::DOWN)
         .density(Density::Read)
         .name("Headings of the note")
         .blocked(unresolved.then_some("Choose a note first."))
-        .on_click(cx.listener(move |root, _, window, cx| {
-            if let Some(open) = current(root, owner, window, cx)
-                && let Draft::Section(_, form) = &mut open.draft
-            {
-                let next = match form {
-                    SectionForm::Settings => {
-                        let mut picker = kit::KeyList::default();
-                        let focus = picker.focus_handle(cx, true);
-                        window.focus(&focus, cx);
-                        SectionForm::Picking(picker)
-                    }
-                    SectionForm::Picking(_) => SectionForm::Settings,
-                    SectionForm::Headings(_) => return,
-                };
-                open.show_section(next);
-                cx.notify();
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            if let Some(form) = &mut root.pages.screen.form {
+                (form.pick, form.fills) = (Some(kit::KeyList::default()), true);
             }
         }))
 }
 
-fn section_choices(
+fn picker(root: &mut SplatRoot) -> Option<&mut kit::KeyList> {
+    root.pages.screen.form.as_mut()?.pick.as_mut()
+}
+
+fn picked(root: &mut SplatRoot, heading: &str, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    match &mut root.pages.screen.form {
+        Some(form) if form.fills => {
+            if let Value::Section(section) = &mut form.draft {
+                heading.clone_into(&mut section.heading);
+            }
+            (form.pick, form.refused) = (None, None);
+            edited(root);
+            cx.notify();
+        }
+        _ => save(root, Some(heading), window, cx),
+    }
+}
+
+fn headings(
     root: &mut SplatRoot,
-    settings: &tiles::section::Settings,
-    owner: FormOwner,
-    window: &Window,
+    settings: &Settings,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<FocusHandle>) {
     let Some(note) = settings.offered(root) else {
-        return (
-            kit::secondary_text("Choose another note to see its headings.").into_any_element(),
-            None,
-        );
+        let words = "Choose another note to see its headings.";
+        return (kit::secondary_text(words).into_any_element(), None);
     };
     let caption = kit::secondary_text(note.found);
     let Some(headings) = note.headings else {
         return (caption.into_any_element(), None);
     };
-    if headings.names.is_empty() {
+    let count = headings.names.len();
+    let Some(list) = picker(root).filter(|_| count > 0) else {
         let words = kit::body_text("The note has no headings yet.");
         return (div().child(caption).child(words).into_any_element(), None);
-    }
-    let Some(open) = current(root, owner, window, cx) else {
-        return (caption.into_any_element(), None);
-    };
-    let inline = matches!(open.draft, Draft::Section(_, SectionForm::Picking(_)));
-    let Draft::Section(_, SectionForm::Headings(picker) | SectionForm::Picking(picker)) =
-        &mut open.draft
-    else {
-        return (caption.into_any_element(), None);
     };
     let selected = settings.selected_heading(&headings);
-    let count = headings.names.len();
-    let active = picker.active(count).unwrap_or_else(|| {
-        let at = selected.unwrap_or(0);
-        picker.select(at);
-        at
+    let active = list.active(count).unwrap_or_else(|| {
+        list.select(selected.unwrap_or(0));
+        selected.unwrap_or(0)
     });
-    let rows = if inline { 4 } else { 10 };
     let reason = headings.blocked(&headings.names[active]);
-    let focus = picker.focus_handle(cx, true);
+    let focus = list.focus_handle(cx);
     let keys = headings.clone();
-    let entity = cx.entity().downgrade();
     let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
-        let Some(open) = current(root, owner, window, cx) else {
-            return;
-        };
-        let Draft::Section(_, SectionForm::Headings(list) | SectionForm::Picking(list)) =
-            &mut open.draft
-        else {
-            return;
-        };
-        match list.key(&event.keystroke, count, rows, false) {
+        let taken = picker(root).and_then(|list| {
+            let command = list.key(&event.keystroke, count, 10, false)?;
+            Some((command, list.active(count)?))
+        });
+        match taken {
             None => return,
-            Some(kit::ListEffect::Select(_)) => {}
-            Some(kit::ListEffect::Open(at)) => save(root, owner, Some(&keys.names[at]), window, cx),
+            Some((kit::ListCommand::Open, at)) => picked(root, &keys.names[at], window, cx),
+            Some(_) => {}
         }
         cx.stop_propagation();
         cx.notify();
     });
-    let Some(open) = current(root, owner, window, cx) else {
-        return (caption.into_any_element(), None);
+    let entity = cx.entity().downgrade();
+    let row = move |at: usize| {
+        let heading = headings.names[at].clone();
+        let blocked = headings.blocked(&heading);
+        let (label, color, hint) = match blocked {
+            Some(why) => (
+                format!("{heading} · Repeated"),
+                colors().muted,
+                why.to_owned(),
+            ),
+            None => (heading.clone(), colors().text, heading.clone()),
+        };
+        let id = format!("screen-section-heading-choice-{heading}");
+        let mark = || kit::text::icon(icons::OK, Type::Body, colors().text);
+        let mark = (Some(at) == selected).then(mark);
+        let words = kit::text::one_line(Type::Body, color, label.clone()).id("heading-words");
+        let row = kit::Row::new(id, label)
+            .height(Density::Read.control())
+            .listed(kit::Listed::by_hand())
+            .selected(at == active)
+            .child(div().w(L).flex_none().children(mark))
+            .child(kit::WithTooltip::with_tooltip(words, hint));
+        if blocked.is_some() {
+            return row;
+        }
+        let entity = entity.clone();
+        row.on_click(move |_, window, cx| {
+            let _ = entity.update(cx, |root, cx| picked(root, &heading, window, cx));
+        })
     };
-    let Draft::Section(_, SectionForm::Headings(picker) | SectionForm::Picking(picker)) =
-        &open.draft
-    else {
-        return (caption.into_any_element(), None);
-    };
-    let choices = picker.draw(
-        "screen-section-heading-choices",
-        "Headings",
-        Density::Read.control(),
-        (count, rows),
-        move |range, _, _| {
-            range
-                .map(|at| {
-                    use kit::WithTooltip as _;
-                    let heading = headings.names[at].clone();
-                    let blocked = headings.blocked(&heading);
-                    let mark = div().w(crate::gui::theme::L).flex_none().when(
-                        Some(at) == selected,
-                        |mark| {
-                            mark.child(kit::text::icon(
-                                crate::gui::icons::OK,
-                                Type::Body,
-                                colors().text,
-                            ))
-                        },
-                    );
-                    let (label, color, hint) = match blocked {
-                        Some(reason) => (
-                            format!("{heading} · Repeated"),
-                            colors().muted,
-                            reason.to_owned(),
-                        ),
-                        None => (heading.clone(), colors().text, heading.clone()),
-                    };
-                    let row = kit::Row::new(
-                        if inline {
-                            format!("screen-section-headings-menu-{heading}")
-                        } else {
-                            format!("screen-section-heading-choice-{at}")
-                        },
-                        label.clone(),
-                    )
-                    .height(Density::Read.control())
-                    .listed(kit::Listed::by_hand())
-                    .selected(at == active)
-                    .child(mark)
-                    .child(
-                        kit::text::one_line(Type::Body, color, label)
-                            .id("heading-words")
-                            .with_tooltip(hint),
-                    );
-                    if blocked.is_some() {
-                        return row;
-                    }
-                    let entity = entity.clone();
-                    row.on_click(move |_, window, cx| {
-                        let _ = entity
-                            .update(cx, |root, cx| save(root, owner, Some(&heading), window, cx));
-                    })
-                })
-                .collect()
-        },
-        key,
-    );
-    (
-        div()
-            .when(!inline, |view| view.child(caption))
-            .child(choices)
-            .children(reason.map(kit::secondary_text))
-            .into_any_element(),
-        Some(focus),
-    )
+    let list = picker(root).map(|list| {
+        list.draw(
+            "screen-section-heading-choices",
+            "Headings",
+            Density::Read.control(),
+            (count, 10),
+            move |range, _, _| range.map(&row).collect(),
+            key,
+        )
+    });
+    let body = div()
+        .child(caption)
+        .children(list)
+        .children(reason.map(kit::secondary_text));
+    (body.into_any_element(), Some(focus))
 }
 
-fn unresolved_path(root: &mut SplatRoot) -> Option<String> {
-    let DraftRef::Section(settings) = draft(root)? else {
-        return None;
-    };
-    settings.clone().unresolved(root)
-}
-
-/// Commit the draft: a successful choice closes it, and a refusal keeps it with its reason.
-fn save(
+pub(super) fn save(
     root: &mut SplatRoot,
-    owner: FormOwner,
     heading: Option<&str>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.app.page != crate::Page::Screen {
-        return;
-    }
-    let checked = section(root, heading);
-    let ground = super::ground(root, window, cx);
-    let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
-    let Some(Form::Settings(open)) = owner.current(mode) else {
-        return;
-    };
-    if matches!(open.refused, Some(Reason::Changed | Reason::Gone)) {
-        return;
-    }
-    if let (Draft::Section(draft, SectionForm::Picking(_)), Some(words)) =
-        (&mut open.draft, heading)
-    {
-        if checked.is_some_and(|result| result.is_ok()) {
-            draft.settings_mut().choose(words);
-            open.show_section(SectionForm::Settings);
-            root.pages.screen.edited();
-            cx.notify();
-        }
-        return;
-    }
-    let added = match &open.draft {
-        Draft::Section(SectionDraft::NewTile { id, .. }, _) | Draft::NewQuick { id, .. } => {
-            Some((open.grid().clone(), id.clone()))
-        }
-        _ => None,
-    };
-    let result = match (&mut open.draft, heading, checked) {
-        (Draft::Section(draft, SectionForm::Headings(_)), Some(_), Some(Ok(section)))
-        | (
-            Draft::Section(draft, SectionForm::Settings | SectionForm::Picking(_)),
-            None,
-            Some(Ok(section)),
-        ) => {
-            let Some(result) = draft.save(&mut root.app.screen, section) else {
-                return;
-            };
-            result
-        }
-        (Draft::NewQuick { pending, id }, None, _) => {
-            let kind = Kind::QuickActions(pending.draft().settings());
-            let Some(grid) = pending.was() else { return };
-            let tile = Tile::new(id.clone(), grid.first_free(kind.spec().default), kind);
-            root.app
-                .screen
-                .commit_pending(pending, OnGrid::AddTile(tile))
-        }
-        (Draft::QuickActions(draft), None, _) => {
-            let settings = draft.draft().settings();
-            root.app.screen.commit_pending(draft, settings)
-        }
-        _ => return,
-    };
-    match result {
-        Ok(result) => {
-            root.pages
-                .screen
-                .finish_edit(owner, &ground, &root.app.screen);
-            if matches!(result, crate::screen::Committed::Written)
-                && let Some((grid, id)) = added
-            {
-                if let Some(crate::screen::View::Grid(shown)) = super::view(root)
-                    && let Some(key) = shown.tile_key(&id)
-                {
-                    let target = root.pages.screen.tile(&key, cx).focus.clone();
-                    window.focus(&target, cx);
-                }
-                root.pages.screen.grid(&grid).reveal = Some(id);
-            }
-            super::tab_changed(root, Ok::<_, Reason>(result), window, cx);
-        }
-        Err(reason) => open.refused = Some(reason),
-    }
     cx.notify();
+    let form = root.pages.screen.form.as_ref();
+    let Some(form) = form.filter(|form| !form.stopped()) else {
+        return;
+    };
+    let (field, was, draft) = (form.field.clone(), form.was.clone(), form.draft.clone());
+    let (tab, rest) = (form.tab.clone(), form.rest().to_vec());
+    let kind = match &draft {
+        Value::Name(_) => None,
+        Value::Quick(actions) => {
+            let actions = actions.iter().chain(&rest).cloned();
+            Some(Kind::QuickActions(actions.collect()))
+        }
+        Value::Section(section) => match section.for_heading(root, heading) {
+            Ok(section) => Some(Kind::Section(section)),
+            Err(_) => return,
+        },
+    };
+    let screen = &root.app.screen;
+    let now = field.value(screen);
+    let changed = now.as_ref() != Some(&was) || field.tab_now(screen) != tab;
+    if screen.screen().is_ok() && changed {
+        let refused = now.map_or(Refused::Gone, |_| Refused::Changed);
+        if let Some(form) = &mut root.pages.screen.form {
+            form.refused = Some(refused);
+        }
+        return;
+    }
+    match write(root, &field, &draft, kind) {
+        Err(why) => {
+            // The form is not drawn while the file cannot be read.
+            if root.app.screen.screen().is_err() {
+                root.app.screen.acts.refuse(why.clone());
+            }
+            if let Some(form) = &mut root.pages.screen.form {
+                form.refused = Some(Refused::Words(why));
+            }
+        }
+        Ok(tab) => {
+            close(root, cx);
+            match (tab, field) {
+                (Some(tab), Field::AddSection(..)) => {
+                    super::select_tab(root, &tab.tile, Some(tab.tab), window, cx);
+                }
+                (Some(tab), _) => arrange::focus(root, &tab.tile, window, cx),
+                (None, Field::Tab(..)) => root.place_lookup(window, cx),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn write(
+    root: &mut SplatRoot,
+    field: &Field,
+    draft: &Value,
+    kind: Option<Kind>,
+) -> Result<Option<TabKey>, String> {
+    let tile = field.tile();
+    let shown = tile
+        .as_ref()
+        .and_then(|tile| super::current_tab(root, tile));
+    let screen = &mut root.app.screen;
+    match (field, kind) {
+        (Field::Name(grid), _) => {
+            if let Value::Name(name) = draft {
+                screen.rename_grid(grid, name)?;
+            }
+        }
+        (Field::NewSection(_) | Field::NewQuick(_), Some(kind)) => {
+            let tile = arrange::add_to_free_space(root, field.grid(), Some(kind))?;
+            return Ok(Some(tile.with(Tile::FIRST_TAB)));
+        }
+        (Field::AddSection(..), Some(kind)) => {
+            let shown = shown.map(|tab| tab.tab);
+            return screen
+                .add_tab(&tile.ok_or("No tile.")?, kind, shown)
+                .map(Some);
+        }
+        (Field::Tab(..), Some(kind)) => {
+            let key = field.tab_key().ok_or("No tab.")?;
+            let was = screen.tab(&key).map(|tab| tab.kind.clone());
+            screen.set_kind(&key, &was.ok_or("No tab.")?, kind)?;
+        }
+        _ => {}
+    }
+    Ok(None)
 }

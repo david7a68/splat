@@ -1,5 +1,3 @@
-//! Imported creature records. Provider totals are supplied stats, never recalculated.
-//! Source records project into shared campaign content; simulation support is separate.
 pub mod build;
 mod cache;
 mod campaign;
@@ -25,21 +23,18 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-/// The version of a cached record.
 pub const VERSION: u32 = 3;
 
-fn source_actions(raw: &Value) -> impl Iterator<Item = (&str, &Value)> {
-    raw["actions"]
+fn groups(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value
         .as_object()
         .into_iter()
         .flatten()
-        .flat_map(|(group, actions)| {
-            list(actions)
-                .iter()
-                .map(move |action| (group.as_str(), action))
-        })
+        .flat_map(|(key, rows)| list(rows).iter().map(move |v| (key, v)))
 }
-
+fn source_actions(raw: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    groups(&raw["actions"])
+}
 fn feature_definition(feature: &Value) -> &Value {
     feature.get("definition").unwrap_or(feature)
 }
@@ -83,16 +78,7 @@ pub struct InventoryItem {
     pub definition: Value,
     pub source: Value,
 }
-#[derive(Clone, Debug, Serialize)]
-pub struct Check {
-    pub name: String,
-    pub stat: String,
-    pub proficient: bool,
-    pub expertise: bool,
-    pub half_proficient: bool,
-    pub advantage: bool,
-    pub disadvantage: bool,
-}
+pub use crate::content::character::Check;
 #[derive(Clone, Debug, Serialize)]
 pub struct CharacterDetails {
     pub level: u64,
@@ -117,105 +103,32 @@ pub struct Source {
     pub fetched_at: u64,
     pub raw_fetched_at: u64,
     pub content_hash: String,
-    /// Complete source records preserve fields not yet understood by the shared model.
-    /// The raw sheet supplies current HP and death saves when present.
-    /// Both keep every object's keys in sorted order: see [`sorted`].
     #[serde(deserialize_with = "sorted_value")]
     pub raw: Value,
     #[serde(deserialize_with = "sorted_value")]
     pub computed: Value,
 }
 
-/// `value` with every object's keys in sorted order, at any depth.
-///
-/// serde_json's map keeps insertion order when a crate in the build turns on its
-/// `preserve_order` feature (GPUI does). A D&D Beyond record then keeps the service's key order,
-/// and so would its source hash, the order of its action, spell, modifier and choice groups, and
-/// the notes made from it. Sorted, they are the same in every build and for every source order.
 pub(crate) fn sorted(mut value: Value) -> Value {
     value.sort_all_objects();
     value
 }
 
-/// The pin of a D&D Beyond definition: a SHA-256 of `keys` of `source`, as compact JSON with every
-/// object's keys sorted. `scripts/dndbeyond_class_links.py` makes the same pin (its `pin`), and
-/// the built-in catalogues hold the pins it made.
-pub(crate) fn pin(source: &Value, keys: &[&str]) -> Pin {
+fn pin(source: &Value, keys: &[&str]) -> String {
     let selected: serde_json::Map<_, _> = keys
         .iter()
         .map(|key| ((*key).to_owned(), source[*key].clone()))
         .collect();
     let bytes = serde_json::to_vec(&sorted(Value::Object(selected))).expect("JSON source");
-    Pin(Sha256::digest(bytes).into())
+    format!("{:x}", Sha256::digest(bytes))
 }
 
-/// A SHA-256 [`pin`]. A built-in catalogue holds it as exactly 64 lowercase hex digits: any
-/// other text does not load, so a catalogue with a cut or mistyped pin fails where it loads.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Pin([u8; 32]);
-
-impl std::fmt::Debug for Pin {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+fn bundled<T: serde::de::DeserializeOwned>(text: &str, key: &str) -> Result<T, String> {
+    let mut catalog: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if catalog["version"] != 1 {
+        return Err(format!("Unsupported version of D&D Beyond {key}."));
     }
-}
-
-impl<'de> Deserialize<'de> for Pin {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        let digit = |c: u8| match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
-            _ => None,
-        };
-        let mut bytes = [0; 32];
-        let parsed = text.len() == 64
-            && bytes
-                .iter_mut()
-                .zip(text.as_bytes().chunks(2))
-                .all(|(byte, pair)| match (digit(pair[0]), digit(pair[1])) {
-                    (Some(high), Some(low)) => {
-                        *byte = high << 4 | low;
-                        true
-                    }
-                    _ => false,
-                });
-        if parsed {
-            Ok(Self(bytes))
-        } else {
-            Err(serde::de::Error::invalid_value(
-                serde::de::Unexpected::Str(&text),
-                &"64 lowercase hex digits",
-            ))
-        }
-    }
-}
-
-/// The version of a built-in catalogue. This build reads version 1 only: any other number does
-/// not load.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct One;
-
-impl<'de> Deserialize<'de> for One {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match u64::deserialize(deserializer)? {
-            1 => Ok(Self),
-            other => Err(serde::de::Error::invalid_value(
-                serde::de::Unexpected::Unsigned(other),
-                &"version 1",
-            )),
-        }
-    }
-}
-
-/// A built-in catalogue, parsed into its typed form (each pin a [`Pin`], each version [`One`]).
-/// One that does not load (another version, a cut pin) gives `refusal`, the catalogue's own
-/// words, to every entry point that reads it: never a panic.
-pub(crate) fn bundled<T: serde::de::DeserializeOwned>(
-    text: &str,
-    refusal: &str,
-) -> Result<T, String> {
-    serde_json::from_str(text).map_err(|_| refusal.to_owned())
+    serde_json::from_value(catalog[key].take()).map_err(|e| e.to_string())
 }
 
 fn sorted_value<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
@@ -232,7 +145,6 @@ pub struct EntitySnapshot {
 }
 
 impl EntitySnapshot {
-    /// The portrait the player chose on D&D Beyond, if any.
     pub fn portrait_url(&self) -> Option<&str> {
         self.source.raw["decorations"]["avatarUrl"]
             .as_str()
@@ -260,7 +172,6 @@ pub fn list(value: &Value) -> &[Value] {
 pub fn string(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
-/// A local key that no earlier entry in `taken` has: `base`, then `base_2`, `base_3` and so on.
 fn unique<T>(taken: &BTreeMap<String, T>, base: String) -> String {
     let mut key = base.clone();
     let mut occurrence = 1;
@@ -286,7 +197,6 @@ fn id(value: &Value) -> Option<String> {
     value.as_u64().filter(|n| *n > 0).map(|n| n.to_string())
 }
 
-/// D&D Beyond sends a null counter for zero.
 pub fn combat_counter(value: &Value, field: &str) -> Result<i64, String> {
     if value.is_null() {
         return Ok(0);
@@ -297,7 +207,6 @@ pub fn combat_counter(value: &Value, field: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("D&D Beyond returned invalid {field}."))
 }
 
-/// An absent group leaves the calculated values alone.
 pub fn combat_health(raw: &Value) -> Result<BTreeMap<String, Value>, String> {
     let mut groups = BTreeMap::new();
     if let (Some(removed), Some(temp)) =
@@ -312,24 +221,15 @@ pub fn combat_health(raw: &Value) -> Result<BTreeMap<String, Value>, String> {
         );
     }
     if let Some(death) = raw.get("deathSaves") {
-        let (success, fail) = if death.is_null() {
-            (0, 0)
-        } else {
-            (
-                combat_counter(
-                    death
-                        .get("successCount")
-                        .ok_or("Missing death save successes.")?,
-                    "death saves",
-                )?,
-                combat_counter(
-                    death
-                        .get("failCount")
-                        .ok_or("Missing death save failures.")?,
-                    "death saves",
-                )?,
-            )
+        let count = |key: &str| {
+            if death.is_null() {
+                Ok(0)
+            } else {
+                combat_counter(death.get(key).ok_or("Missing death saves.")?, "death saves")
+            }
         };
+        let success = count("successCount")?;
+        let fail = count("failCount")?;
         if success > 3 || fail > 3 {
             return Err("Invalid death save counts.".into());
         }
@@ -390,26 +290,30 @@ impl EntitySnapshot {
         source.validate()?;
         let (raw, computed) = (&source.raw, &source.computed);
         let character_id = &source.character_id;
+        let hp_info = &computed["hitPointInfo"];
+        let race = &raw["race"];
         let name = string(&computed["name"]);
         if name.is_empty() {
             return Err("D&D Beyond omitted the character name.".into());
         }
-        // Different revisions can arrive from these two independent services. Do not hide it.
         let mut coverage = vec!["Computed totals, checks, attacks, defenses and casting values are supplied by D&D Beyond; their internal modifier contributions are not exposed.".into(),
             "Descriptions, choices, inventory and custom fields are retained from character v5. Campaign copies use the shared content schema. Simulation rule conversion is reported separately.".into()];
         if string(&raw["name"]) != name {
             coverage.push("The two D&D Beyond services returned different names. A later refresh may reconcile them.".into());
         }
         let mut stats = BTreeMap::new();
-        let mut put = |key: String, value: i64, unit: Option<&str>| {
-            stats.insert(
-                key,
-                Stat {
-                    value,
-                    unit: unit.map(str::to_owned),
-                    includes: vec!["dndbeyond:supplied_total".into()],
-                },
-            );
+        let mut put = |key: String, value: i64| {
+            let unit = key.starts_with("speed_").then_some("ft".to_owned());
+            stats
+                .insert(
+                    key,
+                    Stat {
+                        value,
+                        unit,
+                        includes: vec!["dndbeyond:supplied_total".into()],
+                    },
+                )
+                .is_some()
         };
         for (key, field) in [
             ("armor_class", "armorClass"),
@@ -419,15 +323,11 @@ impl EntitySnapshot {
             ("passive_insight", "passiveInsight"),
             ("passive_investigation", "passiveInvestigation"),
         ] {
-            put(key.into(), number(&computed[field], field)?, None);
+            put(key.into(), number(&computed[field], field)?);
         }
-        put(
-            "max_hp".into(),
-            number(&computed["hitPointInfo"]["maximum"], "maximum HP")?,
-            None,
-        );
-        for (index, ability) in ABILITIES.iter().enumerate() {
-            let abbreviated = ["str", "dex", "con", "int", "wis", "cha"][index];
+        put("max_hp".into(), number(&hp_info["maximum"], "maximum HP")?);
+        for ability in ABILITIES {
+            let abbreviated = &ability[..3];
             let values = list(&computed["abilities"])
                 .iter()
                 .filter(|a| a["name"] == abbreviated)
@@ -437,22 +337,17 @@ impl EntitySnapshot {
             }
             let a = values[0];
             for (suffix, field) in [("", "score"), ("_modifier", "modifier"), ("_save", "save")] {
-                put(
-                    format!("{ability}{suffix}"),
-                    number(&a[field], ability)?,
-                    None,
-                );
+                put(format!("{ability}{suffix}"), number(&a[field], ability)?);
             }
         }
         let mut skills = Vec::new();
-        let mut skill_names = BTreeSet::new();
         for skill in list(&computed["skills"]) {
             let name = string(&skill["name"]);
             let stat = format!("skill_{}", key(name));
-            if name.is_empty() || !skill_names.insert(stat.clone()) {
+            if name.is_empty() || put(stat.clone(), number(&skill["modifier"], name)?) {
                 return Err("Invalid computed skill list.".into());
             }
-            put(stat.clone(), number(&skill["modifier"], name)?, None);
+
             skills.push(Check {
                 name: name.into(),
                 stat,
@@ -470,29 +365,25 @@ impl EntitySnapshot {
             put(
                 format!("speed_{}", key(string(&speed["name"]))),
                 number(&speed["distance"], "movement speed")?,
-                Some("ft"),
             );
         }
-        let size = raw["modifiers"]["race"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let sizes = [
+            "unknown",
+            "unknown",
+            "tiny",
+            "small",
+            "medium",
+            "large",
+            "huge",
+            "gargantuan",
+        ];
+        let size = list(&raw["modifiers"]["race"])
+            .iter()
             .find(|m| m["type"] == "size")
             .and_then(|m| m["subType"].as_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                match raw["race"]["sizeId"].as_u64() {
-                    Some(2) => "tiny",
-                    Some(3) => "small",
-                    Some(4) => "medium",
-                    Some(5) => "large",
-                    Some(6) => "huge",
-                    Some(7) => "gargantuan",
-                    _ => "unknown",
-                }
-                .into()
-            });
-        let creature_type = match raw["race"]["creatureTypeId"].as_u64() {
+            .or_else(|| sizes.get(race["sizeId"].as_u64()? as usize).copied())
+            .unwrap_or("unknown");
+        let creature_type = match race["creatureTypeId"].as_u64() {
             Some(11) => "humanoid",
             Some(8) => "fey",
             Some(4) => "construct",
@@ -508,6 +399,7 @@ impl EntitySnapshot {
         let entity_id = stable_id(&format!("dndbeyond:character:{character_id}"));
         let mut inventory = Vec::new();
         for item in list(&raw["inventory"]) {
+            let d = &item["definition"];
             let source_id = id(&item["id"]).ok_or("An inventory item has no stable ID.")?;
             inventory.push(InventoryItem {
                 id: stable_id(&format!(
@@ -515,58 +407,63 @@ impl EntitySnapshot {
                 )),
                 definition_id: stable_id(&format!(
                     "dndbeyond:item:{}:{}",
-                    item["definition"]["entityTypeId"], item["definition"]["id"]
+                    d["entityTypeId"], d["id"]
                 )),
                 source_id,
-                name: string(&item["definition"]["name"]).into(),
+                name: string(&d["name"]).into(),
                 quantity: item["quantity"]
                     .as_u64()
                     .ok_or("An item has no quantity.")?,
                 equipped: item["equipped"] == true,
                 attuned_to: (item["isAttuned"] == true).then_some(entity_id),
                 holder_source_id: id(&item["containerEntityId"]),
-                definition: item["definition"].clone(),
+                definition: d.clone(),
                 source: item.clone(),
             });
         }
         let mut pools = BTreeMap::new();
         let mut resource_state = BTreeMap::new();
         let classes = list(&raw["classes"]);
-        if classes.len() == 1 {
-            let class = &classes[0];
+        let mut pool = |k: String, name: String, max: i64, used: i64, level: Option<i64>| {
+            if pools.contains_key(&k) {
+                return false;
+            }
+            let kind = level.map_or("feature", |_| "spell_slot");
+            resource_state.insert(k.clone(), (max - used).max(0));
+            pools.insert(
+                k,
+                Pool {
+                    name,
+                    max,
+                    initial: None,
+                    kind: Some(kind.into()),
+                    level,
+                },
+            );
+            true
+        };
+        if let [class] = classes {
             let level = class["level"].as_u64().unwrap_or(0) as usize;
-            let pact = class["definition"]["name"] == "Warlock";
-            let source = if pact { "pactMagic" } else { "spellSlots" };
-            for (i, count) in list(&class["definition"]["spellRules"]["levelSpellSlots"][level])
-                .iter()
-                .enumerate()
-            {
-                if let Some(max) = count.as_i64().filter(|n| *n > 0) {
+            let d = &class["definition"];
+            let (source, prefix) = if d["name"] == "Warlock" {
+                ("pactMagic", "pact_slots")
+            } else {
+                ("spellSlots", "spell_slots")
+            };
+            for (i, value) in (1_i64..).zip(list(&d["spellRules"]["levelSpellSlots"][level])) {
+                if let Some(max) = value.as_i64().filter(|n| *n > 0) {
                     let used = list(&raw[source])
                         .iter()
-                        .find(|v| v["level"] == (i + 1) as u64)
+                        .find(|v| v["level"] == i)
                         .and_then(|v| v["used"].as_i64())
                         .ok_or("D&D Beyond omitted slot usage.")?;
-                    let key = format!(
-                        "{}_{}",
-                        if pact { "pact_slots" } else { "spell_slots" },
-                        i + 1
+                    pool(
+                        format!("{prefix}_{i}"),
+                        format!("Level {i} {}", prefix.replace('_', " ")),
+                        max,
+                        used,
+                        Some(i),
                     );
-                    pools.insert(
-                        key.clone(),
-                        Pool {
-                            name: format!(
-                                "Level {} {}",
-                                i + 1,
-                                if pact { "pact slots" } else { "spell slots" }
-                            ),
-                            max,
-                            initial: None,
-                            kind: Some("spell_slot".into()),
-                            level: Some((i + 1) as i64),
-                        },
-                    );
-                    resource_state.insert(key, (max - used).max(0));
                 }
             }
         } else {
@@ -580,66 +477,31 @@ impl EntitySnapshot {
             if !limited.is_object() {
                 continue;
             }
-            let mut max = limited["maxUses"].as_i64().filter(|n| *n >= 0).unwrap_or(0);
-            if let Some(id) = limited["statModifierUsesId"]
-                .as_u64()
-                .filter(|id| (1..=6).contains(id))
-            {
-                let modifier = stats
-                    .get(&format!("{}_modifier", ABILITIES[id as usize - 1]))
-                    .ok_or("Missing resource ability.")?
-                    .value;
-                if limited["operator"] == 2 {
-                    max *= modifier;
-                } else {
-                    max += modifier;
-                }
+            let mut max = limited["maxUses"].as_i64().unwrap_or(0).max(0);
+            let mut adjust = |op: &str, n| if limited[op] == 2 { max *= n } else { max += n };
+            if let Some(a) = rules::ability(&limited["statModifierUsesId"]) {
+                adjust("operator", stats[&format!("{a}_modifier")].value)
             }
             if limited["useProficiencyBonus"] == true {
-                let bonus = stats["proficiency_bonus"].value;
-                if limited["proficiencyBonusOperator"] == 2 {
-                    max *= bonus;
-                } else {
-                    max += bonus;
-                }
+                adjust("proficiencyBonusOperator", stats["proficiency_bonus"].value)
             }
+            let name = string(&action["name"]);
             if max <= 0 {
                 coverage.push(format!(
-                    "Resource '{}' has no resolved maximum; source usage is preserved.",
-                    string(&action["name"])
+                    "Resource '{name}' has no resolved maximum; source usage is preserved."
                 ));
                 continue;
             }
             let used = limited["numberUsed"]
                 .as_i64()
                 .ok_or("Missing resource usage.")?;
-            let key = format!(
-                "feature_{}",
-                id(&action["id"]).unwrap_or_else(|| key(string(&action["name"])))
-            );
-            if pools.contains_key(&key) {
+            if !pool(pool_key(action), name.into(), max, used, None) {
                 coverage.push(format!(
-                    "Repeated resource '{}' needs shared-pool mapping.",
-                    string(&action["name"])
-                ));
-                continue;
+                    "Repeated resource '{name}' needs shared-pool mapping."
+                ))
             }
-            pools.insert(
-                key.clone(),
-                Pool {
-                    name: string(&action["name"]).into(),
-                    max,
-                    initial: None,
-                    kind: Some("feature".into()),
-                    level: None,
-                },
-            );
-            resource_state.insert(key, (max - used).max(0));
         }
-        let mut features = Vec::new();
-        for trait_ in list(&raw["race"]["racialTraits"]) {
-            features.push(trait_.clone());
-        }
+        let mut features = list(&race["racialTraits"]).to_vec();
         for class in classes {
             for feature in list(&class["classFeatures"]) {
                 if feature["definition"]["requiredLevel"].as_u64().unwrap_or(0)
@@ -650,18 +512,10 @@ impl EntitySnapshot {
             }
         }
         features.extend(list(&raw["feats"]).iter().cloned());
-        let mut spells = raw["spells"]
-            .as_object()
-            .into_iter()
-            .flat_map(|v| v.values())
-            .flat_map(list)
-            .cloned()
-            .collect::<Vec<_>>();
+        let mut spells: Vec<_> = groups(&raw["spells"]).map(|(_, s)| s.clone()).collect();
         for class in list(&raw["classSpells"]) {
-            spells.extend(list(&class["spells"]).iter().cloned());
+            spells.extend_from_slice(list(&class["spells"]))
         }
-        // Current counters on the character sheet can change before the
-        // calculated totals catch up. Use one rule for all readers.
         let groups = combat_health(raw)?;
         let (hp, temporary_hp) = match groups.get("hp") {
             Some(hp) => (
@@ -669,8 +523,8 @@ impl EntitySnapshot {
                 hp["temporaryHitPoints"].as_i64().unwrap(),
             ),
             None => (
-                number(&computed["hitPointInfo"]["current"], "current HP")?,
-                number(&computed["hitPointInfo"]["temp"], "temporary HP")?,
+                number(&hp_info["current"], "current HP")?,
+                number(&hp_info["temp"], "temporary HP")?,
             ),
         };
         let saves = groups.get("death").unwrap_or(&computed["deathSaveInfo"]);
@@ -689,7 +543,7 @@ impl EntitySnapshot {
                 splat_kind: "creature".into(),
                 splat_name: name.into(),
                 splat_creature: Creature {
-                    size,
+                    size: size.into(),
                     creature_type: creature_type.into(),
                     tags: vec!["player_character".into()],
                 },
@@ -732,11 +586,11 @@ impl EntitySnapshot {
             source,
             coverage,
         };
-        record.validate_sheet()?;
+        record.check_identity()?;
+        record.entry()?;
         Ok(record)
     }
 
-    /// A new fetch time alone does not change the sheet.
     pub fn same_sheet(&self, other: &Self) -> bool {
         self.source.content_hash == other.source.content_hash
     }
@@ -746,10 +600,11 @@ impl EntitySnapshot {
     }
     pub fn validate(&self) -> Result<(), String> {
         self.source.validate()?;
-        self.validate_sheet()
+        self.check_identity()?;
+        self.entry().map(|_| ())
     }
 
-    fn validate_sheet(&self) -> Result<(), String> {
+    fn check_identity(&self) -> Result<(), String> {
         if self.definition.splat_kind != "creature" {
             return Err("Invalid imported creature.".into());
         }
@@ -766,15 +621,8 @@ impl EntitySnapshot {
         {
             return Err("Cached character identity is inconsistent.".into());
         }
-        // A load and a save each validate the same sheet; its note parses the same each time.
-        static PARSED: crate::memo::Memo<Result<(), String>> = crate::memo::Memo::new(16);
-        let markdown = self.entry_markdown()?;
-        PARSED.get_or(&[markdown.as_bytes()], || {
-            Entry::parse("imported-character.md", &markdown).map(|_| ())
-        })
+        Ok(())
     }
-    /// The same Entry reader used for authored creature definitions accepts this definition.
-    /// Source inventory remains instance state, not a second authored inventory table.
     pub fn entry(&self) -> Result<Entry, String> {
         Entry::parse("imported-character.md", &self.entry_markdown()?)
     }
@@ -784,4 +632,10 @@ impl EntitySnapshot {
             .map(|n| n.markdown)
             .ok_or_else(|| "No creature content generated".into())
     }
+}
+fn pool_key(a: &Value) -> String {
+    format!(
+        "feature_{}",
+        id(&a["id"]).unwrap_or_else(|| key(string(&a["name"])))
+    )
 }

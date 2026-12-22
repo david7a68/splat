@@ -21,8 +21,8 @@
   or choose another match by its heading and line number. Alt+Left and Alt+Right
   also work for jumps within the same note.
 - In **Connections**, **Backlinks** shows links to this note. **Mentions**
-  shows plain references. Select **Show all** to see more excerpts from one
-  source. Use **Link mention** to add a link there. Use **Undo** to remove it.
+  shows plain references. Select **Show 5 more**, for example, to see more
+  excerpts. Use **Link mention** to add a link there. Use **Undo** to remove it.
 - Edit plain notes and typed entries in World or Lookup. Click a line or
   press Tab to edit the formatted words. In an empty note, type at the prompt.
   Editing a plain note keeps its properties and adds no Splat fields.
@@ -43,32 +43,29 @@
   **Updating…** means Splat is still checking the index.
 - In **Questions**, filter by question or source. Select **Answer…** in the
   list or in a note. Select **Save answer** or press Enter or Ctrl+S to add
-  your answer and tick the task. Escape keeps a separate draft for each
-  question. You can answer another question and then select **Resume…**
-  on the first one.
+  your answer and tick the task. Each question keeps its own draft until you
+  save or discard it.
 - **Add to Log** keeps the session and day from when you started the line.
-  If either changes, you can choose the new stamp before saving. A line
-  from a scene keeps the session that contains it.
+  Select the stamp before the line to use the session and day of the moment,
+  or to remove them. A line from a scene keeps the session that contains it.
 - Open **⋯** on a note or its row for **Copy link** and **Open in Lookup**.
   Select **Rename…**, or press F2 on the row. Enter a new name and select
   **Rename** to move the file and update its links and canvas cards.
   **Rename and keep alias** lets you find the note by its old name too.
-  Escape keeps the new name as a draft. Open **Rename…** again to finish
-  or discard it. If the name cannot change, the dialog shows the reason.
+  If the name cannot change, the dialog shows the reason. Escape closes it
+  and drops the new name.
   If you moved a note outside Splat, choose **Reconnect** on its card. When
   the note has a unique ID, Splat suggests its new name. Check the path first.
 - Select **Delete note** on the same menu, or press Delete on the row. Splat
   keeps the note if a link or a draft needs it. Open the linking note from the
-  warning. Use **More files** for the next links or **Copy file list** for all
-  paths. Use **Undo** in the footer to restore a deleted note while Splat is
-  open. Use **Older** and **Newer** to find another deletion.
-- Choose **Edit in Obsidian** on the file line or under **⋯** on a typed note.
+  warning, or use **Copy file list** for all paths. Use **Undo** in the footer
+  to restore a deleted note while Splat is open.
+- Choose **Edit in Obsidian** under **⋯** on a note.
   Splat tries to save your text first and checks for changes when you return.
   If the write fails, Splat keeps your words. Fix the problem and select **Retry save**.
 - A warning above the text tells you if the file or campaign folder is read only.
   Keep typing in your local draft. Make the file or folder writable and press
-  Ctrl+S. **Text saved to file** confirms the write. **World draft saved locally**
-  means this computer has a recovery copy.
+  Ctrl+S. **Text saved to file** confirms the write.
 - Change a typed entry where you read it. Use the plus buttons for common
   fields. On an NPC you can add a place, group, status, stat block or home
   base. Select **Add field** for other fields and **Change** to edit a value.
@@ -88,18 +85,14 @@
   save it. Editing a field restarts its timer except for Status during play.
 - If the file changes while you write, keep typing in the local draft.
   On a card or a screen tile, select **Choose in Lookup** to review your work.
-  **Compare changes** shows the two versions below the editor. If you continue
-  typing, choose **Refresh comparison** to see the latest draft.
+  **Compare changes** shows the two versions below the editor.
   **Overwrite with my draft** saves your latest words and keeps the properties
   on disk. It offers Undo. If the file changed again while you looked,
   Overwrite writes nothing and shows the new version.
   **Use disk version** opens the file. **Undo reload** brings
-  back your draft. If its text still conflicts with the file, Splat asks you
-  to choose again before it saves. If the saved status changed while you
-  edited it, Splat asks which value to keep. If Splat cannot read **Status**,
-  review the warning and choose **Overwrite with my draft** to replace it.
-  If **Part of** is invalid, fix its group links in Obsidian. You can still save
-  other fields.
+  back your draft. If a value changed in the file while you edited it, Splat
+  asks which one to keep. If Splat cannot read a value, the warning says how
+  to write it. Fix it in Obsidian. You can still save the other fields.
 
 World includes campaign Markdown notes. Session notes, templates, recordings,
 tracker and Timeline files, and files in hidden folders have their own views or
@@ -201,10 +194,9 @@ You can follow the link from either page.
 New notes use the headings above unless you supply a template. A template or
 plain note keeps any status and dates you set. Giving an existing note a type
 also keeps the text you already wrote. In World or Lookup, open **Change type**
-on a typed note. Check the proposed type before you confirm. The same file
+under the text of a typed note and choose the type. The same file
 keeps all its values, even those the new type hides. Use **Undo** to restore
-the previous type or return to a plain note. Before you give a plain note a
-type or undo that change, finish or discard its answers in **Questions**.
+the previous type or return to a plain note.
 
 Choose **Note** and leave Type empty for a plain note. Open the menu in
 **Type** to choose a type. Use **Organization** for a guild. Select
@@ -226,11 +218,11 @@ Press Enter to save each date. Leave When blank until you know the date.
 A dated entry appears in **History** on the pages it links to.
 Creating a World event leaves the play Timeline unchanged.
 
-- In World, open **New** and choose a kind of note. Escape puts your work
-  away. Choose the same kind again to resume it, including after a restart.
-  In **Things to check**, **New note…** starts the named note. Use **Continue**
-  to switch back to a draft you started earlier.
-  When Splat makes a note, you can type in its body immediately.
+- In World, open **New** and choose a kind of note. Escape puts the form
+  away and a row above the pane brings it back with **Show**. Create or discard
+  that note before you start another. In **Things to check**, **New note…**
+  starts the named note. When Splat makes a note, you can type in its body
+  immediately.
 - If an unfiltered World search finds no matching title or alias, select
   **Create “name”…** or press Ctrl+N to use the search words as the name.
   This works even when the name appears in the text of another note.
@@ -302,23 +294,23 @@ value, type the number and press Enter. A tracker with `per` has one line
 per name. A value that crosses a mark raises a **Due** notice. Review the
 suggested rolls and changes. For a table with several names, Trackers shows
 who rolls next and how many rolls you made. Select **Done** to apply the checked
-changes or **Dismiss** from the menu to skip them. Undo restores your choices. After a restart, select the changes again before you press **Done**. [Example house-rule note](design/world-examples/heralds-tournament.md)
+changes or **Dismiss** from the menu to skip them. Undo restores your choices.
+See an [example house-rule note](design/world-examples/heralds-tournament.md).
 
 Day marks use the Timeline clock. In `day_marks`, `at: 721` means the start of
 Day 721. `every: 30, from: 2` means Day 32, Day 62 and so on. If several days
 are due, **Done** names the oldest day and handles that day only.
 **Dismiss 2 days of Market**, for example, clears both Market reminders.
-Single dates move to **Finished** with the day and outcome. Splat pauses day notices if it cannot read the Timeline or if its file has changed
-during an unsaved edit.
+Single dates move to **Finished** with the day and outcome. Splat pauses day
+notices if it cannot read the Timeline or if its file changed during an unsaved
+edit.
 
 Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
 result in Trackers or on the DM screen to record it as a Major event. You
-can edit the result in the event's Notes. Use **Undo** to reverse the latest
-action in the session, even after restarting. If that would also remove later
-rolls or changes, review them by session and select **Cancel** or **Undo together**. To remove an older action, open the
-tracker's history in its house-rule note. If a later notice depends on the old
-action, remove the dependent entry first. If a save fails, resolve the error
-before trying again.
+can edit the result in the event's Notes. Use **Undo** on a result to reverse
+that action while Splat is open. If later changes depend on it, select
+**Review delete…** to see them, then **Cancel** or **Delete together**. To remove
+an older action, open the tracker's history in its house-rule note.
 
 ## Prepare and award loot
 
@@ -330,7 +322,7 @@ before trying again.
    Select **Roll all** to make the remaining rolls as one Undo step.
 3. Select **Copy loot** for a Markdown list. From the session plan, select
    **Add rewards** to add the fight link, XP and loot to **Loot and rewards**.
-   **Undo rewards** removes that block. Delete the XP line from the latest
+   **Undo add rewards** removes that block. Delete the XP line from the latest
    block to leave XP out of future blocks.
 
 Splat saves encounter loot in the note under `## Loot`.

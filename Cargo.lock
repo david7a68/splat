@@ -6700,7 +6700,6 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
- "splat-execution",
  "splat-library-page",
  "splat-party",
  "splat-party-page",
@@ -6767,7 +6766,6 @@ dependencies = [
  "sha2 0.10.9",
  "splat-campaign",
  "splat-content",
- "splat-execution",
  "tempfile",
  "uuid",
 ]
@@ -6781,7 +6779,6 @@ dependencies = [
  "serde_yaml_ng",
  "splat-character",
  "splat-content",
- "splat-execution",
 ]
 
 [[package]]
@@ -6789,7 +6786,6 @@ name = "splat-content"
 version = "0.1.0"
 dependencies = [
  "fst",
- "image",
  "imbl",
  "include_dir",
  "levenshtein_automata",
@@ -6819,6 +6815,7 @@ dependencies = [
  "imbl",
  "indexmap",
  "inotify",
+ "jiff 1.0.2",
  "libc",
  "memchr",
  "petgraph",
@@ -6831,19 +6828,18 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
+ "similar",
  "spellbook",
  "splat-campaign",
  "splat-character",
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "splat-trackers",
  "sys-locale",
  "tempfile",
  "tungstenite",
  "unicode-properties",
- "unicode-segmentation",
  "uuid",
  "zeroize",
 ]
@@ -6856,13 +6852,12 @@ dependencies = [
  "proptest",
  "quote",
  "serde_json",
+ "similar",
  "splat-assets",
  "splat-campaign",
  "splat-design",
  "syn 2.0.119",
  "tempfile",
- "unicode-segmentation",
- "url",
  "uuid",
 ]
 
@@ -6881,24 +6876,9 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "splat-party",
  "splat-session-records",
  "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "splat-execution"
-version = "0.1.0"
-dependencies = [
- "include_dir",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2 0.10.9",
- "splat-assets",
- "splat-content",
  "uuid",
 ]
 
@@ -6915,7 +6895,6 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "tempfile",
  "uuid",
 ]
@@ -6924,9 +6903,7 @@ dependencies = [
 name = "splat-party"
 version = "0.1.0"
 dependencies = [
- "directories",
  "htmd",
- "keyring",
  "reqwest",
  "serde",
  "serde_json",
@@ -6939,7 +6916,6 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -6952,7 +6928,6 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-party",
- "uuid",
 ]
 
 [[package]]
@@ -6967,7 +6942,6 @@ dependencies = [
  "splat-content",
  "splat-content-ui",
  "splat-design",
- "splat-execution",
  "tempfile",
  "uuid",
 ]
@@ -6992,7 +6966,6 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-encounters-ui",
- "splat-execution",
  "splat-session-records",
  "tempfile",
  "uuid",

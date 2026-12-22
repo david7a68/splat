@@ -1,6 +1,5 @@
-//! Campaign → Rules and runs: one save row for the initiative and inspiration choices,
-//! fight difficulty and house rules. The footer keeps the results and unread rules.
 use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
+use crate::gui::pages::encounters::settings;
 use crate::gui::theme::{L, S, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
@@ -8,18 +7,13 @@ use gpui::{
 };
 use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _};
 use splat_encounters_ui::encounters::PartyNumber;
-
-/// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
-/// The campaign's party always takes precedence, even while a fallback is being edited.
 const WEIGH_FOR_HELP: &str =
     "If the campaign has no party, Splat rates fights for the group you save here.";
-/// A new stated party: four characters at level 1.
 const WEIGH_FOR_NEW: (u64, u64) = (4, 1);
-/// The house rules' help (`HOUSE_RULES_HELP`).
 const HOUSE_RULES_HELP: &str = "Trackers (Ctrl+T) shows the trackers of each note in play.";
 
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -45,23 +39,15 @@ pub(super) fn render(
         .encounters
         .draft_dirty()
         .then_some("Save or discard the open encounter first.");
-    let lines = root.app.encounters.run_settings_lines(&active);
-    let row = root.app.encounters.run_row(&active);
+    let save = root.app.encounters.run_save(&active);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
     let scope = kit::UndoScope::new("run-settings");
-    let handler = || {
-        let press_active = active.clone();
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            super::super::trackers::rule_press(root, &press_active, press, cx);
-        })
-    };
-    let footer = kit::messages::lines("run-settings-footer", &scope, lines, handler());
-    let warnings = kit::messages::lines(
-        "run-rule-warnings",
-        &scope,
-        root.app.encounters.rule_warnings(&active),
-        handler(),
-    );
+    let notes = root.app.encounters.run_settings_notes();
+    let mut footer = settings::notes("run-settings-note", notes, cx);
+    let results = root.app.encounters.settings_results(None);
+    footer.extend(settings::acts("run-settings-footer", &scope, results, cx));
+    let warnings = root.app.encounters.rule_warnings(&active);
+    let warnings = settings::notes("run-rule-warnings", warnings, cx);
     let mut initiative = kit::v_flex().child(kit::field(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),
@@ -73,7 +59,7 @@ pub(super) fn render(
             Some(form.grouping),
         )
         .blocked(closed)
-        .on_select(crate::gui::kit::on_edit(cx, |root, &mode| {
+        .on_select(kit::on_edit(cx, |root, &mode| {
             root.app.encounters.set_grouping(mode);
         })),
     ));
@@ -85,8 +71,8 @@ pub(super) fn render(
             ties,
         )
         .blocked(closed)
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.encounters.set_roster_ties(!ties);
+        .on_click(kit::clicked(cx, move |r| {
+            r.app.encounters.set_roster_ties(!ties)
         })),
     );
     if let Some(choices) = form.inspiration.take() {
@@ -144,7 +130,6 @@ pub(super) fn render(
                 1..=i64::try_from(max).unwrap_or(1),
             )
             .well(well)
-            .grouped()
             .blocked(closed)
             .review(
                 form.rejected(field),
@@ -177,21 +162,17 @@ pub(super) fn render(
         None,
         weigh,
     ));
-    // The one next step, as the Trackers empty state says it (`house_rule_step`).
-    if crate::trackers::view::house_rule_step(Some(form.house_rules.len()))
-        == crate::trackers::view::HouseRuleStep::MakeNote
-    {
-        let (_, words) = crate::trackers::view::HouseRuleStep::MakeNote.words();
+    if form.house_rules.is_empty() {
         let reason = root.app.encounters.make_house_rule_blocked();
         rules = rules.child(kit::field(
             "House rules in play",
-            Some(words.into()),
+            Some(crate::trackers::view::HOUSE_RULE_HELP.into()),
             None,
             kit::button::toolbar(
                 kit::Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
                     .blocked(reason)
                     .on_click(cx.listener(|root, _, _, cx| {
-                        root.app.trackers.wants_house_rule_note = true;
+                        root.app.make_house_rule_note();
                         cx.notify();
                     })),
             )
@@ -205,8 +186,8 @@ pub(super) fn render(
             switches = switches.child(
                 Checkbox::new(("run-house-rule", at), name, on)
                     .blocked(closed)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.encounters.set_in_play(note, !on);
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.encounters.set_in_play(note, !on)
                     })),
             );
         }
@@ -220,29 +201,19 @@ pub(super) fn render(
     let layout = kit::FormLayout::new(root.page_width(window, cx));
     let groups = layout.groups(initiative, rules);
     let mut pane = Pane::form("run-settings", &scope)
-        .children(crate::gui::pages::settings::campaign_list::blocked_reason(
-            closed,
-        ))
+        .children(closed.map(kit::secondary_text))
         .children(warnings)
         .child(groups.pt(S));
-    if let Some(row) = row {
-        let save_active = active.clone();
-        let save = kit::SaveRow::new(
-            crate::SettingsForm::RunSettings,
-            "Save run settings",
-            &row.state,
-        )
-        .key(root.pages.save.on_page())
-        .discard_locked(closed.is_some())
-        .reason_said_above(closed.is_some())
-        .on_save(cx.listener(move |root, _, _, cx| {
-            root.app.encounters.save_run_settings(&save_active);
-            cx.notify();
-        }))
-        .on_discard(cx.listener(|root, _, _, cx| {
-            root.app.encounters.discard_run_settings();
-            cx.notify();
-        }));
+    if let Some(save) = save {
+        let id = crate::SettingsForm::RunSettings.id();
+        let save = kit::SaveBar::new(id, "Save run settings", &save)
+            .key(root.pages.save.on_page())
+            .on_save(kit::clicked(cx, move |root| {
+                root.app.encounters.save_run_settings(&active);
+            }))
+            .on_discard(kit::clicked(cx, |root| {
+                root.app.encounters.discard_run_settings();
+            }));
         pane = pane.header(
             kit::v_flex()
                 .w(layout.groups_width())
