@@ -1,5 +1,5 @@
 //! Where a link goes, and what its card says (`kit::link_card`).
-//! A link's host finds its [`Destination`] once, by the rule its press follows: a note link by
+//! A link's host finds its [`Destination`] once, by the rule that its press follows.
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;

@@ -167,13 +167,9 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
 
 pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     let lookup = &root.app.lookup;
-    if !lookup.drawn() || lookup.on_trackers() {
-        return None;
-    }
-    let Showing::Entry(at) = lookup.showing() else {
-        return None;
-    };
-    lookup.index()?.items.get(at).map(|item| item.entry.id)
+    let reads = matches!(lookup.showing(), Showing::Entry(_));
+    let id = lookup.current_id()?;
+    (reads && lookup.drawn() && !lookup.on_trackers()).then_some(id)
 }
 
 pub(crate) fn render_panel(
