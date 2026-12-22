@@ -8,7 +8,10 @@ use crate::gui::{SplatRoot, pages};
 use crate::sessions::page::CloseWork as Session;
 use crate::timeline::RunState;
 use crate::world::texts::Place;
-use crate::{Page, PageTab, SettingsTab, Splat, StateContext, encounter_run::Phase};
+use crate::{
+    Page, PageTab, SettingsTab, Splat, StateContext,
+    encounter_run::{Participant, Phase},
+};
 pub(crate) use settings::SettingsForm;
 use splat_content::recovery::key;
 use splat_party::combat_sync::{SyncState, UNSENT_SHEET_CHANGES};
@@ -129,8 +132,11 @@ pub(crate) fn matches_key(name: &str, key: &str) -> bool {
     key == name || (name.ends_with('/') && key.starts_with(name))
 }
 
-fn show_run(root: &mut SplatRoot) {
-    pages::run::review_conflict(root, None);
+/// `of`: the key of the participant that the row names.
+fn show_run(root: &mut SplatRoot, of: Option<&str>) {
+    if of.is_some() {
+        pages::run::review_conflict(root, of);
+    }
     root.app.lookup.open = false;
     root.app.sessions.notes_open = false;
     root.app.page = Page::Run;
@@ -406,22 +412,26 @@ impl Splat {
             kind: Kind::Run,
             ..Work::page("run", back, Page::Run)
         });
-        let mut row = |kind, loses, line: String, advice: &str| {
+        let mut row = |kind, loses, line: String, advice: &str, of: Option<&Participant>| {
+            let of = of.map(|p| p.key.clone());
+            let key = format!("{line}{}", of.as_deref().unwrap_or_default());
+            let open = move |root: &mut SplatRoot| show_run(root, of.as_deref());
             rows.push(Work {
+                line,
                 advice: advice.to_owned(),
                 kind,
                 loses,
-                ..Work::new(line.clone(), "", Page::Run.name(), show_run)
+                ..Work::new(key, "", Page::Run.name(), open)
             });
-            rows.last_mut().unwrap().line = line;
         };
         if let Some(loss) = run.sync_loss() {
-            row(Kind::Sheet, true, loss, "");
+            let mut lost = run.synced(|sync| !sync.unsent_group_names().is_empty());
+            row(Kind::Sheet, true, loss, "", lost.next());
         }
-        for name in run.sync_names(|sync| sync.state() == SyncState::Conflict) {
-            let line = format!("{name} has values that differ from the sheet.");
+        for p in run.synced(|sync| sync.state() == SyncState::Conflict) {
+            let line = format!("{} has values that differ from the sheet.", p.shown_name());
             let advice = crate::encounter_run::view::CONFLICT_ADVICE;
-            row(Kind::Sheet, false, line, advice);
+            row(Kind::Sheet, false, line, advice, Some(p));
         }
         let kept = run.sync_names(|sync| {
             sync.unconfirmed() && !sync.unsent_only_here() && sync.state() != SyncState::Conflict
@@ -429,17 +439,17 @@ impl Splat {
         if !kept.is_empty() {
             let names = kept.join(", ");
             let line = format!("D&D Beyond has not confirmed changes to {names}.");
-            row(Kind::Sheet, false, line, "");
+            row(Kind::Sheet, false, line, "", None);
         }
         let actions = run.sync_names(|sync| sync.awaiting_action());
         if !actions.is_empty() {
             let line = unconfirmed_action(&actions.join(", "));
-            row(Kind::Sheet, false, line, "");
+            row(Kind::Sheet, false, line, "", None);
         }
         if let Some(name) = page.run_not_saved() {
             let problem = run.save_problem().unwrap_or_default();
             let line = format!("Run “{name}” could not be saved. {problem}");
-            row(Kind::Run, true, line.trim_end().to_owned(), "");
+            row(Kind::Run, true, line.trim_end().to_owned(), "", None);
         }
     }
 

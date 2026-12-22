@@ -813,7 +813,16 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     whole(&mut shell, &["Close now", "Stay here"]);
-    shell.click("id:close-editor-0");
+    // Each line of the question opens the participant that it names.
+    shell.update_app(|app| app.encounters.simulate_sync_conflict(PLAYER));
+    for name in [PLAYER, HERO] {
+        assert!(!shell.close_window());
+        shell.click_starting(&format!("{name} has values that differ"));
+        assert_eq!(selected(&mut shell), name);
+    }
+    on_run(&mut shell, |run| {
+        run.simulate_sync_state(PLAYER, SyncState::Off)
+    });
     let sync_of = |shell: &mut Shell, name: &str| {
         shell.read_run(|run| {
             run.syncs()

@@ -43,8 +43,7 @@ kit::key_table::actions! {
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
             "Close the menu or dialog. Leave the active edit before closing a side panel",
-        Undo [Chord::Ctrl("z")] =>
-            "Undo typing or the latest action in this pane. If Undo is off screen, reveal it first. Press again to undo.",
+        Undo [Chord::Ctrl("z")] => "Undo typing or the latest action in this pane",
         Settings [Chord::Ctrl(",")] => "Open Settings",
         FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
