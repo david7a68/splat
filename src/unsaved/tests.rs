@@ -100,10 +100,8 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Sessions => {
             shell.update_app(|app| {
                 app.sessions.gv_open_form();
-                app.sessions.gv_form_set(
-                    crate::sessions::page::gpui_facade::FormField::Title,
-                    "Winter",
-                );
+                app.sessions
+                    .gv_form_set(crate::sessions::page::FormField::Title, "Winter");
             });
             Case {
                 key: key::SESSION_FORM,
@@ -135,11 +133,8 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.type_text("Docked");
             shell.update_app(|app| {
                 app.world_page
-                    .open_repair(&campaign, "Factions/Reed Ferry.md");
-                app.world_page
-                    .repair_mut()
-                    .unwrap()
-                    .set_text("Work in progress");
+                    .press_repair(&campaign, "Factions/Reed Ferry.md");
+                app.world_page.edit_repair("Work in progress");
             });
             Case {
                 key: key::WORLD_READER,

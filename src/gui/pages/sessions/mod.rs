@@ -1,11 +1,7 @@
 //! The Session page, the notes panel beside other pages, and the session banner (state:
 //! `src/sessions/`, `src/sessions.rs`, `src/sessions_ui/`, `src/session_records/`).
-//!
-//! The page's state is `root.app.sessions` (`crate::sessions::page::Sessions`). The view reads
-//! it through `Sessions::gv_*` (`src/sessions/gpui_facade.rs`) and acts through its methods; this
-//! folder keeps only GPUI state.
 mod banner;
-pub(crate) use banner::{prepare as prepare_banner, render as render_banner};
+pub(crate) use banner::render as render_banner;
 mod comparison;
 mod footer;
 mod form;
@@ -28,6 +24,7 @@ pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 #[cfg(test)]
 pub(crate) mod tests;
 
+use crate::design::acts::Act;
 use crate::encounter_run::SavedRunInfo;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
@@ -36,69 +33,45 @@ use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::ops::Range;
 
-// The DM screen's encounter tile reads the plan as the plan does and acts through its acts.
 pub(crate) use plan::act as plan_act;
 
-/// The list's default width and the widths the DM can drag it to (`LIST_WIDTH`, `LIST_WIDTHS`).
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
 const SWITCH_BLOCKED: &str = "Other sessions wait until you choose what to keep.";
 const LIST_MAX: Pixels = px(420.0);
-/// Templates use a separate list and editor above this width.
 const TWO_COLUMNS_FROM: Pixels = px(640.0);
 
-/// This area's GPUI-only state, kept in `root.pages.sessions`.
 #[derive(Default)]
 pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
     header: Option<(header::Inputs, header::Plan)>,
-    /// Prepared before the panes draw and consumed by the footer in the same frame.
-    banner: Option<crate::sessions::page::gpui_facade::Banner>,
-    /// Brief confirmation on the Copy button, only for the words actually copied.
+    record_open: bool,
     copied_draft: Option<kit::Copied<splat_content_ui::note_editor::history::BodyRevision>>,
-    /// The note editor's last words as the editor sent them, by session, so a change the
-    /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
     copied_folder: Option<kit::Copied<String>>,
-    /// Each result keeps its own place. Find scrolls the full text independently.
     reading: [gpui::ScrollHandle; 5],
     recording_find: kit::FindHandle,
     recording_preview: Option<(&'static str, gpui::SharedString)>,
     found_recording: gpui::ScrollHandle,
     recording_excerpt: [Option<(crate::lookup::NoteFile, kit::markdown::Excerpt)>; 5],
-    /// Focus the template editor or name field once (New template or Keep editing).
     pub(crate) focus_template: bool,
-    /// The plan's scroll and what its last frame measured.
     pub(super) plan: plan::State,
-    /// The plan's Add menus (Fight, Group) were open last frame: a search takes the keyboard
-    /// as its menu opens.
     pub(super) add_menu_open: [bool; 2],
-    /// Each Add menu's picker (Fight, Group): its words, scroll and active row, made new as its
-    /// menu opens.
     pub(super) add_menu: [Option<plan::AddPicker>; 2],
-    /// The session list's scroll, its active row and its keyboard (`list::render`).
     pub(super) list_keys: crate::gui::kit::KeyList,
-    /// The templates list's keys (`kit::Keys`).
     pub(super) template_keys: crate::gui::kit::KeyList,
-    /// The list's rows by their sessions, for its keys (`list::keys`).
     pub(super) list_index: crate::gui::kit::KeptIndex,
-    /// The Add strip’s Fight button takes focus when the DM expands scenes and events.
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
-    /// The campaign's saved runs as the plan reads them, kept while they and the open run's
-    /// facts stay the same (`with_plan`).
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
 }
 
-/// What the plan's copy of the saved runs follows: the run list's revision, and the open run's
-/// facts as the list shows them (its words change with each round).
 #[derive(PartialEq)]
 struct SavedRunsKey {
     revision: crate::design::memo::Revision,
     open: Option<OpenRunKey>,
 }
 
-/// The open run's facts that its row in the saved runs shows.
 type OpenRunKey = (
     std::path::PathBuf,
     Option<uuid::Uuid>,
@@ -125,17 +98,14 @@ fn open_run_key(run: &SavedRunInfo) -> OpenRunKey {
 
 #[cfg(test)]
 thread_local! {
-    /// How many times the plan copied the campaign's saved runs (tests).
     pub(super) static SAVED_RUNS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     note::init(root, cx);
     form::init(cx);
 }
 
-/// What a key of the Session page does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionKey {
     List,
@@ -146,7 +116,6 @@ pub(crate) enum SessionKey {
     Newer,
 }
 
-/// The Session page's keys: GPUI binds each row to its action (`bindings`).
 const KEYS: &[kit::KeyRow<SessionKey>] = &[
     kit::KeyRow {
         action: SessionKey::List,
@@ -180,13 +149,10 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
     ),
 ];
 
-/// GPUI's bindings of the page's keys (`gui::keys::bind`). The action acts only on this page
-/// (`SplatRoot::toggle_session_list`).
 pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
         KEYS,
         |key| match key {
-            // Local to the notebook, including its editor.
             SessionKey::Draft | SessionKey::Compare | SessionKey::Older | SessionKey::Newer => {
                 Vec::new()
             }
@@ -203,7 +169,6 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     )
 }
 
-/// The header and the first session use the same forms.
 pub(super) fn new_item(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
@@ -220,7 +185,6 @@ pub(super) fn new_item(root: &mut SplatRoot) {
     }
 }
 
-/// The page's keys as the Keys panel shows them.
 pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     vec![
         kit::key_table::Section::new("On the Session page", KEYS),
@@ -232,15 +196,29 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     ]
 }
 
-/// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot) {
     planner::follow_play(root);
 }
 
-/// Run `act` with the page's state and what the rest of the app tells it about fights
-/// (`sessions::page::Plan`). `None` without a campaign. A frame calls it from each part that
-/// reads the plan, so the inputs are cheap to make: the saved runs are copied only when their
-/// list or the open run changes.
+fn acts(
+    root: &SplatRoot,
+    id: &'static str,
+    scope: &kit::UndoScope,
+    shown: impl Fn(&Sessions, &Act<Sessions>) -> bool,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let sessions = &root.app.sessions;
+    let acts = sessions.acts.newest_first();
+    kit::acts(
+        id,
+        scope,
+        acts.filter(|act| shown(sessions, act)),
+        cx,
+        |root| &mut root.app.sessions,
+        |sessions| &mut sessions.acts,
+    )
+}
+
 pub(crate) fn with_plan<R>(
     root: &mut SplatRoot,
     act: impl FnOnce(&mut Sessions, &ProcessingSettings, &mut Book, &Plan<'_>) -> R,
@@ -307,14 +285,12 @@ pub(crate) fn with_plan<R>(
     ))
 }
 
-/// A row and the title picker switch drafts without changing the left panel.
 fn choose_draft(root: &mut SplatRoot, id: uuid::Uuid) {
     if !root.app.sessions.gv_locked() && root.app.sessions.gv_note_of(id).is_some() {
         root.app.sessions.gv_choose(id);
     }
 }
 
-/// The heading and its menus use the same columns, even as a picker opens.
 struct Columns {
     first: Pixels,
     draft: Range<Pixels>,
@@ -344,7 +320,6 @@ impl Columns {
     }
 }
 
-/// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -352,7 +327,6 @@ pub(crate) fn render(
 ) -> AnyElement {
     root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
-    // The page can show two views of the same note.
     root.app.sessions.gv_note_has_focus(false);
     let width = root.page_width(window, cx);
     let sessions = &root.app.sessions;
@@ -365,8 +339,6 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    // A disk comparison beside a lone draft shares the page header. Opening
-    // it must not wrap the recording controls and move the editor down.
     let wrap = if columns.draft.start > px(0.) {
         columns.draft.end
     } else {
@@ -386,8 +358,6 @@ pub(crate) fn render(
     };
     let dialog = recordings::delete_dialog(root, window, cx)
         .or_else(|| form::delete_dialog(root, window, cx));
-    // The page and notebook headers sit above the columns. Their menus may
-    // use the full page height, but only the width of the column below.
     kit::v_flex()
         .relative()
         .size_full()
@@ -409,7 +379,6 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// The session folder cannot be used: the page says why, with `Edit session folder`.
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let words = root.app.sessions.gv_folder_fault();
     kit::v_flex()
@@ -426,7 +395,6 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         .into_any_element()
 }
 
-/// Without a draft, show the empty state, the form or the list on its own.
 fn notes_view(
     root: &mut SplatRoot,
     width: Pixels,
@@ -454,18 +422,8 @@ fn notes_view(
         } else {
             list::render(root, width, false, cx)
         };
-        // Deleting the last note or the last search match keeps Undo in view.
-        // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
         let scope = kit::UndoScope::new("session-empty");
-        let history = kit::messages::Footer::new("session-empty-footer", window, cx);
-        let lines = root.app.sessions.gv_deleted_footer(&history.frame);
-        let footer = footer::lines(
-            history,
-            &scope,
-            lines,
-            std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
-            cx,
-        );
+        let footer = acts(root, "session-empty-acts", &scope, Sessions::act_here, cx);
         let pane = kit::Pane::form("session-empty", &scope)
             .fixed()
             .child(div().flex_1().min_h_0().child(content))
@@ -485,7 +443,6 @@ fn notes_view(
                 ))
                 .pb(theme::S)
             });
-        // Include the quiet Cancel button's hanging target in the scroll area.
         let form = div().h_full().ml(-theme::S).child(kit::scroll_column(
             "session-form",
             kit::v_flex()
@@ -513,7 +470,6 @@ fn notes_view(
     session::render(root, width, window, cx)
 }
 
-/// Only the focused form may create. Use the same validation as its primary button.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let focused = form::owns_save(root);
     let group_focused = super::encounters::group_owns_save(root);
@@ -538,18 +494,14 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     }
 }
 
-/// An act of the session plan from outside its rows: an open journey's checks block, which the
-/// Timeline's view draws for the plan (`timeline::checks::Host::Plan`).
-pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::gpui_facade::PlanAct) {
+pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::PlanAct) {
     plan::act(root, act);
 }
 
-/// The note in the side panel beside another page (`Sessions::notes_panel`), with the
-/// `NoteText` of the note it drew when it drew an editable note (`note::set_page_text`).
 pub(crate) fn render_notes_panel(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<note::NoteText>) {
+) -> (AnyElement, Option<kit::NoteHandle>) {
     panel::render(root, window, cx)
 }

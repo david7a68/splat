@@ -368,4 +368,20 @@ mod tests {
             assert_eq!(word_count(body), words, "{body}");
         }
     }
+
+    #[test]
+    fn typing_on_older_words_takes_no_other_word() {
+        for (writes, now) in [(1, "Ash 0. One six."), (65, "Ash 64. One two.")] {
+            let mut body = NoteBody::new("One two.");
+            let old = body.revision();
+            for write in 0..writes {
+                body.act(&format!("Ash {write}. One two."));
+            }
+            let caret = Selection::of(7..7, false);
+            body.edit(old, Edit::alone(4..7, "six".into(), caret, caret));
+            // Past the log's reach the typed words go in beside the others.
+            let typed = if writes > 1 { "six" } else { "" };
+            assert_eq!(body.as_str().replacen(typed, "", 1), now);
+        }
+    }
 }

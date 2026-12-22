@@ -882,14 +882,6 @@ fn from_folder(from: Option<&NoteFile>) -> &str {
 }
 
 impl ContentIndex {
-    pub(crate) fn campaign_stamps(&self, root: &std::path::Path) -> HashMap<PathBuf, world::Stamp> {
-        let seen = self
-            .files_seen
-            .iter()
-            .map(|(path, stamp)| (path.clone(), *stamp));
-        seen.filter(|(path, _)| path.starts_with(root) && splat::content::is_note_file(path))
-            .collect()
-    }
     pub(crate) fn read_as_seen(&self, path: &str) -> Result<Option<String>, String> {
         let campaign = self
             .campaign
@@ -1127,7 +1119,7 @@ impl ContentIndex {
         self.parents.get(&self.position(id)?).copied()
     }
 
-    pub(crate) fn place_choices(&self, id: Uuid) -> Vec<usize> {
+    pub fn place_choices(&self, id: Uuid) -> Vec<usize> {
         let choices = || {
             let entry = &self.items[self.position(id)?].entry;
             let link = entry.fields.get("splat_world")?.get("in")?.as_str()?;

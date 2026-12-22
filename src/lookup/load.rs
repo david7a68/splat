@@ -474,11 +474,6 @@ impl ContentIndex {
         }
     }
 
-    pub(crate) fn notes_moved(&self) -> bool {
-        let moved = self.moved_files();
-        moved.iter().any(|file| splat::content::is_note_file(file))
-    }
-
     fn moved_files(&self) -> Vec<PathBuf> {
         let now = walk_stamps(&self.modules, self.campaign.as_ref());
         let seen = self.files_seen.iter();

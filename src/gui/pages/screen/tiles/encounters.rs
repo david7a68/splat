@@ -5,13 +5,13 @@ use crate::encounter_run::{JoinRefused, RunGroup, RunTarget};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::sessions::page::gpui_facade::{ComingRow, PlanAct, PlayedFault, SecondLine};
+use crate::sessions::page::{ComingRow, PlanAct, PlayedFault, SecondLine};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
 
-pub(crate) const NOTHING_LEFT: &str = "No upcoming fights or groups.";
-pub(crate) const NAME_LEAST: f32 = 96.0;
+const NOTHING_LEFT: &str = "No upcoming fights or groups.";
+const NAME_LEAST: f32 = 96.0;
 
 pub(super) fn view(room: &mut Room) -> View {
     let index = room.root.app.lookup.index();

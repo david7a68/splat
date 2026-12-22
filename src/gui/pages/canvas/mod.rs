@@ -744,7 +744,9 @@ impl Add {
         let here = root.app.page == crate::Page::World
             && root.app.campaigns.active_id() == Some(self.campaign);
         if here {
-            root.app.world_page.show_canvases();
+            root.app
+                .world_page
+                .open_view(crate::world::page::View::Canvases);
             root.pages.canvas.reset();
         }
         here

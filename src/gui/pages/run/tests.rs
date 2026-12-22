@@ -1719,8 +1719,6 @@ fn run_end_undo_and_close() {
     setup.type_text("Bridge Warden");
     let pending = setup.read_app(|app| {
         let index = app.lookup.index().unwrap();
-        let item = &index.items[index.position(npc).unwrap()];
-        let campaign = app.campaigns.active_campaign();
         let run = app.encounters.run().unwrap();
         run.state().phase == Phase::Setup
             && !run
@@ -1728,16 +1726,15 @@ fn run_end_undo_and_close() {
                 .participants
                 .iter()
                 .any(|p| p.name == "Bridge Warden")
-            && app
-                .lookup
-                .reader
-                .join_view(item, &index, campaign.as_ref())
-                .is_some_and(|form| {
-                    form.initiative == "19"
-                        && form
-                            .stat_block
-                            .is_some_and(|(_, name)| name.starts_with("Guard"))
-                })
+            && app.lookup.reader.join_form(npc).is_some_and(|form| {
+                form.initiative == "19"
+                    && form.stat_block.is_some_and(|block| {
+                        index.items[index.position(block).unwrap()]
+                            .entry
+                            .name
+                            .starts_with("Guard")
+                    })
+            })
     });
     assert!(
         pending,
@@ -2200,7 +2197,10 @@ fn run_loot() {
     assert_eq!(read(), unrolled);
     shell.click("Open session note");
     assert_eq!(shell.page(), Page::Sessions);
-    assert_eq!(shell.read_app(|app| app.sessions.selected()), Some(note.id));
+    assert_eq!(
+        shell.read_app(|app| app.sessions.gv_selected()),
+        Some(note.id)
+    );
     assert_eq!(read(), unrolled);
 }
 

@@ -1,20 +1,23 @@
+//! House rule notes, and the replay of their tracker ledger.
 pub mod ledger;
 mod record;
-pub use record::{Act, ActionRef, QuickRef, find_quick, roll_range};
+pub use record::{Act, ActionRef, find_quick, roll_range};
 
+use crate::content::Entry as Note;
 use crate::loot::Sources;
 use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op, TableRoll};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_yaml_ng::Value;
 use splat_content::dice::Dice;
-use std::{collections::HashMap, sync::Arc};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub const IMPLEMENTATION: &str = "splat:house_rules";
 
 pub trait RuleSource {
     fn manifest(&self, campaign: &crate::campaign::Campaign) -> Result<String, String>;
-    fn note(&self, id: Uuid) -> Option<(&crate::content::Entry, bool)>;
+    fn note(&self, id: Uuid) -> Option<(&Note, bool)>;
     fn loot_sources(&self) -> Arc<Sources>;
     fn generation(&self) -> u64;
 }
@@ -25,9 +28,7 @@ pub struct Definition {
     pub name: String,
     #[serde(default)]
     pub start: Start,
-    #[serde(default)]
     pub min: Option<i64>,
-    #[serde(default)]
     pub goal: Option<i64>,
     #[serde(default)]
     pub per: Vec<String>,
@@ -62,11 +63,12 @@ pub struct Quick {
     pub does: Does,
 }
 
-#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracker: Option<String>,
+    /// The line of a tracker with `per`. With none, the line the act was made on.
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,7 +77,7 @@ pub struct Change {
     pub set: Option<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(
     untagged,
     deny_unknown_fields,
@@ -100,67 +102,64 @@ pub enum Does {
 }
 
 impl Does {
-    fn table(&self) -> Option<&str> {
-        match self {
-            Self::Add { table, .. } | Self::Set { table, .. } | Self::Changes { table, .. } => {
-                table.as_deref()
-            }
-        }
-    }
-
-    fn changes(&self) -> std::borrow::Cow<'_, [Change]> {
-        let (add, set) = match self {
-            Self::Add { add, .. } => (Some(add.clone()), None),
-            Self::Set { set, .. } => (None, Some(*set)),
-            Self::Changes { changes, .. } => return changes.as_slice().into(),
+    fn parts(&self) -> (Vec<Change>, Option<&str>) {
+        let own = |add, set| {
+            let (tracker, instance) = (None, None);
+            vec![Change {
+                tracker,
+                instance,
+                add,
+                set,
+            }]
         };
-        vec![Change {
-            tracker: None,
-            instance: None,
-            add,
-            set,
-        }]
-        .into()
+        let (changes, table) = match self {
+            Self::Add { add, table } => (own(Some(add.clone()), None), table),
+            Self::Set { set, table } => (own(None, Some(*set)), table),
+            Self::Changes { changes, table } => (changes.clone(), table),
+        };
+        (changes, table.as_deref())
     }
 }
 
 impl Quick {
     pub fn asks(&self) -> bool {
-        let asks = |amount: &Amount| matches!(amount.read(), Ok(Add::Ask { .. }));
-        match &self.does {
-            Does::Add { add, .. } => asks(add),
-            Does::Set { .. } => false,
-            Does::Changes { changes, .. } => changes
-                .iter()
-                .any(|change| change.add.as_ref().is_some_and(asks)),
-        }
+        self.does.parts().0.iter().any(Change::asks)
     }
 }
 
-#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+impl Change {
+    fn asks(&self) -> bool {
+        matches!(
+            self.add.as_ref().map(Amount::read),
+            Some(Ok(Add::Ask { .. }))
+        )
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Amount {
     Number(i64),
     Words(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Add {
+enum Add<'a> {
     Number(i64),
-    Dice(String),
+    Dice(&'a str),
     Ask { minus: bool },
 }
 
 impl Amount {
-    fn read(&self) -> Result<Add, String> {
+    fn read(&self) -> Result<Add<'_>, String> {
         match self {
             Self::Number(n) => Ok(Add::Number(*n)),
             Self::Words(words) => match words.trim() {
                 "ask" => Ok(Add::Ask { minus: false }),
                 "-ask" => Ok(Add::Ask { minus: true }),
-                dice => Dice::parse(dice)
-                    .map(|_| Add::Dice(dice.to_owned()))
-                    .map_err(|_| format!("“{dice}” is not a number, dice, ask or -ask.")),
+                dice => match Dice::parse(dice) {
+                    Ok(_) => Ok(Add::Dice(dice)),
+                    Err(_) => Err(format!("“{dice}” is not a number, dice, ask or -ask.")),
+                },
             },
         }
     }
@@ -206,13 +205,11 @@ impl MarkTable {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DayMark {
-    #[serde(default)]
+    /// With none, the first sentence of `say`.
     pub name: Option<String>,
-    #[serde(default)]
     pub at: Option<u64>,
-    #[serde(default)]
     pub every: Option<u64>,
-    #[serde(default)]
+    /// With none, a schedule counts from Day 1.
     pub from: Option<u64>,
     pub say: String,
     #[serde(default)]
@@ -222,6 +219,12 @@ pub struct DayMark {
 }
 
 impl DayMark {
+    pub fn title(&self) -> &str {
+        let name = self.name.as_deref();
+        name.unwrap_or_else(|| first_sentence(&self.say))
+    }
+
+    /// The next occurrence strictly after today, without replaying earlier days.
     pub fn next_day(&self, today: u64) -> Option<u64> {
         match (self.at, self.every) {
             (Some(day), None) => (day > today).then_some(day),
@@ -240,13 +243,7 @@ impl DayMark {
             .take_while(move |day| *day <= today)
     }
 
-    pub fn title(&self) -> &str {
-        self.name
-            .as_deref()
-            .unwrap_or_else(|| first_sentence(&self.say))
-    }
-
-    pub fn says(&self) -> Says<'_> {
+    fn says(&self) -> Says<'_> {
         Says {
             say: &self.say,
             tables: &self.tables,
@@ -263,7 +260,7 @@ pub struct Says<'a> {
 }
 
 impl Mark {
-    pub fn says(&self) -> Says<'_> {
+    fn says(&self) -> Says<'_> {
         Says {
             say: &self.say,
             tables: &self.tables,
@@ -286,10 +283,9 @@ impl Definition {
 
     pub fn instances(&self) -> Vec<Option<&str>> {
         if self.per.is_empty() {
-            vec![None]
-        } else {
-            self.per.iter().map(|word| Some(word.as_str())).collect()
+            return vec![None];
         }
+        self.per.iter().map(|word| Some(word.as_str())).collect()
     }
 
     fn has_line(&self, instance: Option<&str>) -> bool {
@@ -301,17 +297,18 @@ impl Definition {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Tracker {
+pub struct Member<T> {
     pub key: String,
-    pub def: Result<Definition, String>,
+    pub def: Result<T, String>,
     pub note: Uuid,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Dated {
-    pub key: String,
-    pub def: Result<DayMark, String>,
-    pub note: Uuid,
+pub type Tracker = Member<Definition>;
+pub type Dated = Member<DayMark>;
+
+fn def_of<'a, T>(members: &'a [Member<T>], key: &str) -> Option<&'a T> {
+    let member = members.iter().find(|member| member.key == key)?;
+    member.def.as_ref().ok()
 }
 
 #[derive(Clone, Default)]
@@ -323,7 +320,6 @@ pub struct Rules {
     pub day_marks: Vec<Dated>,
     pub problems: Vec<(Option<Uuid>, String)>,
     pub unreadable: Option<String>,
-    pub unreadable_file: Option<RulesFile>,
     pub tables: Option<Arc<Sources>>,
 }
 
@@ -333,37 +329,21 @@ impl Rules {
     }
 
     pub fn same_definitions(&self, other: &Rules) -> bool {
-        (
-            &self.notes,
-            &self.empty_notes,
-            &self.member_names,
-            &self.trackers,
-            &self.day_marks,
-            &self.problems,
-            &self.unreadable,
-        ) == (
-            &other.notes,
-            &other.empty_notes,
-            &other.member_names,
-            &other.trackers,
-            &other.day_marks,
-            &other.problems,
-            &other.unreadable,
-        )
+        self.notes == other.notes
+            && self.empty_notes == other.empty_notes
+            && self.member_names == other.member_names
+            && self.trackers == other.trackers
+            && self.day_marks == other.day_marks
+            && self.problems == other.problems
+            && self.unreadable == other.unreadable
     }
 
     pub fn def(&self, key: &str) -> Option<&Definition> {
-        self.trackers
-            .iter()
-            .find(|tracker| tracker.key == key)
-            .and_then(|tracker| tracker.def.as_ref().ok())
+        def_of(&self.trackers, key)
     }
 
     pub fn day_mark(&self, key: &str) -> Option<&DayMark> {
-        self.day_marks
-            .iter()
-            .find(|mark| mark.key == key)
-            .and_then(|mark| mark.def.as_ref().ok())
+        def_of(&self.day_marks, key)
     }
 
     pub fn day_title<'a>(&'a self, key: &'a str) -> &'a str {
@@ -371,10 +351,15 @@ impl Rules {
     }
 
     pub fn table_name<'a>(&'a self, key: &'a str) -> &'a str {
-        self.tables
-            .as_ref()
-            .and_then(|tables| tables.table(key))
-            .map_or(key, |table| table.name())
+        let table = self.tables.as_ref().and_then(|tables| tables.table(key));
+        table.map_or(key, |table| table.name())
+    }
+
+    pub fn cannot_read(error: String) -> Self {
+        Self {
+            unreadable: Some(error),
+            ..Self::default()
+        }
     }
 }
 
@@ -383,55 +368,51 @@ pub fn read_in_play(value: Option<&Value>) -> Result<Vec<Uuid>, String> {
     struct Reference {
         id: Uuid,
     }
-    match value {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(value) => serde_yaml_ng::from_value::<Vec<Reference>>(value.clone())
-            .map(|list| list.into_iter().map(|r| r.id).collect())
-            .map_err(|error| format!("splat_in_play: {error}")),
-    }
+    let list: Option<Vec<Reference>> =
+        serde_yaml_ng::from_value(value.cloned().unwrap_or_default())
+            .map_err(|error| format!("splat_in_play: {error}"))?;
+    Ok(list.into_iter().flatten().map(|r| r.id).collect())
 }
 
-pub fn is_house_rule_note(entry: &crate::content::Entry) -> bool {
+pub fn is_house_rule_note(entry: &Note) -> bool {
     entry.kind == "rule" && entry.fields.rule_implementation() == Some(IMPLEMENTATION)
 }
 
-impl Rules {
-    pub fn cannot_read(file: RulesFile, error: String) -> Self {
-        Self {
-            unreadable: Some(error),
-            unreadable_file: Some(file),
-            ..Self::default()
-        }
-    }
+const TRACKERS: &str = "trackers";
+const DAY_MARKS: &str = "day_marks";
+
+fn members<'a>(entry: &'a Note, part: &str) -> impl Iterator<Item = (&'a str, &'a Value)> {
+    let members = entry.fields.get("splat_members");
+    let part = members.and_then(|members| members.get(part)?.as_mapping());
+    let part = part.into_iter().flatten();
+    part.filter_map(|(key, value)| Some((key.as_str()?, value)))
 }
 
-fn members<'a>(
-    entry: &'a crate::content::Entry,
-    part: &str,
-) -> impl Iterator<Item = (String, Value)> + 'a {
-    entry
-        .fields
-        .get("splat_members")
-        .and_then(|members| members.get(part))
-        .and_then(Value::as_mapping)
-        .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value.clone())))
+fn read_members<T: DeserializeOwned>(entry: &Note, part: &str) -> impl Iterator<Item = Member<T>> {
+    members(entry, part).map(|(key, value)| Member {
+        key: key.to_owned(),
+        def: serde_yaml_ng::from_value(value.clone())
+            .map_err(|error| format!("In {}, {error}", entry.name)),
+        note: entry.id,
+    })
 }
 
+/// A bad member stops only itself.
 pub fn read_rules(
     tables: Arc<Sources>,
-    notes: Vec<Result<crate::content::Entry, (Uuid, String)>>,
-    unreadable: Vec<&crate::content::Entry>,
+    notes: Vec<Result<Note, (Uuid, String)>>,
+    unreadable: Vec<&Note>,
 ) -> Rules {
     let mut rules = Rules {
         tables: Some(tables),
         ..Rules::default()
     };
     let mut owners: HashMap<String, Vec<String>> = HashMap::new();
+    // Reserve the keys from the last readable copy. Never use a stale definition.
     for entry in unreadable {
-        for (key, _) in members(entry, "trackers").chain(members(entry, "day_marks")) {
-            owners.entry(key).or_default().push(entry.name.clone());
+        for (key, _) in members(entry, TRACKERS).chain(members(entry, DAY_MARKS)) {
+            let owners = owners.entry(key.to_owned()).or_default();
+            owners.push(entry.name.clone());
         }
     }
     for note in notes {
@@ -442,81 +423,64 @@ pub fn read_rules(
                 continue;
             }
         };
-        let entry = &entry;
-        if !is_house_rule_note(entry) {
-            rules.problems.push((
-                Some(entry.id),
-                format!(
-                    "{} is in play, but it is not a house rule note.",
-                    entry.name
-                ),
-            ));
+        let name = &entry.name;
+        if !is_house_rule_note(&entry) {
+            let words = format!("{name} is in play, but it is not a house rule note.");
+            rules.problems.push((Some(entry.id), words));
             continue;
         }
-        rules.notes.push(entry.name.clone());
+        rules.notes.push(name.clone());
         let mut empty = true;
-        for (key, value) in members(entry, "trackers").chain(members(entry, "day_marks")) {
+        for (key, value) in members(&entry, TRACKERS).chain(members(&entry, DAY_MARKS)) {
             empty = false;
             if let Some(name) = value.get("name").and_then(Value::as_str) {
-                let pin = value.get("pin").and_then(Value::as_bool).unwrap_or(false);
-                rules
-                    .member_names
-                    .insert((entry.id, key.clone()), (name.to_owned(), pin));
+                let pin = value.get("pin").and_then(Value::as_bool) == Some(true);
+                let member = (entry.id, key.to_owned());
+                rules.member_names.insert(member, (name.to_owned(), pin));
             }
-            owners.entry(key).or_default().push(entry.name.clone());
+            let owners = owners.entry(key.to_owned()).or_default();
+            owners.push(name.clone());
         }
         if empty {
-            rules.empty_notes.push((entry.id, entry.name.clone()));
+            rules.empty_notes.push((entry.id, name.clone()));
         }
-        for (key, value) in members(entry, "trackers") {
-            rules.trackers.push(Tracker {
-                key,
-                def: serde_yaml_ng::from_value::<Definition>(value)
-                    .map_err(|error| format!("In {}, {error}", entry.name)),
-                note: entry.id,
-            });
-        }
-        for (key, value) in members(entry, "day_marks") {
-            rules.day_marks.push(Dated {
-                key,
-                def: serde_yaml_ng::from_value::<DayMark>(value).map_err(|error| error.to_string()),
-                note: entry.id,
-            });
-        }
+        rules.trackers.extend(read_members(&entry, TRACKERS));
+        rules.day_marks.extend(read_members(&entry, DAY_MARKS));
     }
-    let shared = |key: &str| {
-        owners.get(key).filter(|o| o.len() > 1).map(|notes| {
-            format!(
-                "The key {key} is in {}. A key names one tracker or day mark.",
+    let trackers = checked(&rules.trackers, &owners, |def| {
+        validate_definition(def, &rules)
+    });
+    let day_marks = checked(&rules.day_marks, &owners, |def| {
+        validate_day_mark(def, &rules)
+    });
+    Rules {
+        trackers,
+        day_marks,
+        ..rules
+    }
+}
+
+fn checked<T: Clone>(
+    members: &[Member<T>],
+    owners: &HashMap<String, Vec<String>>,
+    check: impl Fn(&T) -> Result<(), String>,
+) -> Vec<Member<T>> {
+    let mut members = members.to_vec();
+    for member in &mut members {
+        let Ok(def) = &member.def else { continue };
+        let fault = match owners.get(&member.key).filter(|notes| notes.len() > 1) {
+            Some(notes) => Some(format!(
+                "The key {} is in {}. A key names one tracker or day mark.",
+                member.key,
                 notes.join(" and ")
-            )
-        })
-    };
-    let checked: Vec<_> = rules
-        .trackers
-        .iter()
-        .map(
-            |tracker| match (&tracker.def, shared(&tracker.key).as_ref()) {
-                (Err(error), _) | (Ok(_), Some(error)) => Err(error.clone()),
-                (Ok(def), None) => validate_definition(def, &rules).map(|()| def.clone()),
-            },
-        )
-        .collect();
-    let dated: Vec<_> = rules
-        .day_marks
-        .iter()
-        .map(|mark| match (&mark.def, shared(&mark.key).as_ref()) {
-            (Err(error), _) | (Ok(_), Some(error)) => Err(error.clone()),
-            (Ok(def), None) => validate_day_mark(def, &rules).map(|()| def.clone()),
-        })
-        .collect();
-    for (tracker, def) in rules.trackers.iter_mut().zip(checked) {
-        tracker.def = def;
+            )),
+            None => check(def).err(),
+        };
+        if let Some(fault) = fault {
+            member.def = Err(fault);
+        }
     }
-    for (mark, def) in rules.day_marks.iter_mut().zip(dated) {
-        mark.def = def;
-    }
-    rules
+    members
 }
 
 fn check_table(rules: &Rules, key: &str) -> Result<(), String> {
@@ -526,6 +490,7 @@ fn check_table(rules: &Rules, key: &str) -> Result<(), String> {
     }
 }
 
+/// `own` is the tracker the change belongs to. `alone`: the act has no other change, so it may ask.
 fn check_change(
     rules: &Rules,
     own: Option<&Definition>,
@@ -534,117 +499,109 @@ fn check_change(
 ) -> Result<(), String> {
     let (key, target) = match &change.tracker {
         Some(key) => {
-            let Some(target) = rules.trackers.iter().find(|t| t.key == *key) else {
-                return Err(format!("No tracker in play has the key “{key}”."));
-            };
+            let target = rules.trackers.iter().find(|t| t.key == *key);
+            let target =
+                target.ok_or_else(|| format!("No tracker in play has the key “{key}”."))?;
             (key.as_str(), target.def.as_ref().ok())
         }
-        None => (
-            "This tracker",
-            Some(own.ok_or("A day mark’s change names its tracker.")?),
-        ),
+        None => {
+            let own = own.ok_or("A day mark’s change names its tracker.")?;
+            ("This tracker", Some(own))
+        }
     };
     if let Some(target) = target {
-        match (&change.instance, target.per.is_empty()) {
-            (Some(_), true) => {
+        let no_line = |word| Err(format!("{key} has no line for {word}."));
+        match &change.instance {
+            Some(_) if target.per.is_empty() => {
                 return Err(format!(
                     "{key} has no per, so a change to it names no line."
                 ));
             }
-            (Some(word), false) if !target.per.contains(word) => {
-                return Err(format!("{key} has no line for {word}."));
-            }
-            (None, false) if change.tracker.is_some() => {
+            Some(word) if !target.per.contains(word) => return no_line(word),
+            None if change.tracker.is_some() && !target.per.is_empty() => {
                 let lines = own.map_or(&[][..], |own| own.per.as_slice());
                 if lines.is_empty() {
                     return Err(format!("{key} has per, so a change to it needs a name."));
                 }
                 if let Some(word) = lines.iter().find(|word| !target.per.contains(word)) {
-                    return Err(format!("{key} has no line for {word}."));
+                    return no_line(word);
                 }
             }
             _ => {}
         }
     }
-    let number = |n| {
-        i32::try_from(n)
-            .map(|_| ())
-            .map_err(|_| "Use a number from -2,147,483,648 to 2,147,483,647.".to_owned())
-    };
-    match (&change.add, change.set) {
+    let number = match (&change.add, change.set) {
         (Some(add), None) => match add.read()? {
-            Add::Ask { .. } if !alone => Err("ask works only in an action of one change.".into()),
-            Add::Number(n) => number(n),
-            _ => Ok(()),
+            Add::Ask { .. } if !alone => {
+                return Err("ask works only in an action of one change.".into());
+            }
+            Add::Number(n) => n,
+            _ => 0,
         },
-        (None, Some(set)) => number(set),
-        _ => Err("A change has add or set.".into()),
+        (None, Some(set)) => set,
+        _ => return Err("A change has add or set.".into()),
+    };
+    match i32::try_from(number) {
+        Ok(_) => Ok(()),
+        Err(_) => Err("Use a number from -2,147,483,648 to 2,147,483,647.".into()),
     }
 }
 
 fn check_says(rules: &Rules, own: Option<&Definition>, says: Says<'_>) -> Result<(), String> {
-    for t in says.tables {
-        check_table(rules, t.key())?;
+    for table in says.tables {
+        check_table(rules, table.key())?;
     }
-    for c in says.changes {
-        check_change(rules, own, c, false)?;
-        if matches!(c.add.as_ref().map(Amount::read), Some(Ok(Add::Ask { .. }))) {
-            return Err("A mark’s change cannot ask.".into());
-        }
+    for change in says.changes {
+        check_change(rules, own, change, false)?;
     }
     Ok(())
 }
 
+fn repeated<'a>(names: impl IntoIterator<Item = &'a String>) -> Option<&'a String> {
+    let mut seen = HashSet::new();
+    names.into_iter().find(|name| !seen.insert(*name))
+}
+
 pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String> {
-    let mut lines = std::collections::HashSet::new();
-    for line in &def.per {
-        if !lines.insert(line) {
-            return Err(format!(
-                "Two lines are named “{line}”. Give each line its own name."
-            ));
-        }
+    if let Some(line) = repeated(&def.per) {
+        return Err(format!(
+            "Two lines are named “{line}”. Give each line its own name."
+        ));
     }
     if let Start::Per(values) = &def.start
         && let Some(word) = values.keys().find(|word| !def.per.contains(word))
     {
         return Err(format!("start names “{word}”, which is not in per."));
     }
-    let mut labels = std::collections::HashSet::new();
+    if let Some(label) = repeated(def.quick.iter().map(|quick| &quick.label)) {
+        return Err(format!(
+            "Two actions are named “{label}”. Give each action its own name."
+        ));
+    }
     for quick in &def.quick {
-        if !labels.insert(&quick.label) {
-            return Err(format!(
-                "Two actions are named “{}”. Give each action its own name.",
-                quick.label
-            ));
-        }
-        let changes = quick.does.changes();
+        let named = |error| format!("{}: {error}", quick.label);
+        let (changes, table) = quick.does.parts();
         if changes.is_empty() {
             return Err(format!("{} needs at least one change.", quick.label));
         }
-        for change in changes.iter() {
-            check_change(rules, Some(def), change, changes.len() == 1)
-                .map_err(|error| format!("{}: {error}", quick.label))?;
+        for change in &changes {
+            check_change(rules, Some(def), change, changes.len() == 1).map_err(named)?;
         }
-        if let Some(key) = quick.does.table() {
-            check_table(rules, key).map_err(|error| format!("{}: {error}", quick.label))?;
+        if let Some(key) = table {
+            check_table(rules, key).map_err(named)?;
         }
     }
-    for mark in &def.marks {
-        check_says(rules, Some(def), mark.says())?;
-    }
-    Ok(())
+    let mut marks = def.marks.iter();
+    marks.try_for_each(|mark| check_says(rules, Some(def), mark.says()))
 }
 
 pub fn validate_day_mark(mark: &DayMark, rules: &Rules) -> Result<(), String> {
     match (mark.at, mark.every, mark.from) {
-        (Some(0), None, _) | (None, Some(0), _) => {
-            return Err("A day mark’s day is 1 or more.".into());
-        }
-        (Some(_), None, Some(_)) => return Err("from works only with every.".into()),
-        (Some(_), None, _) | (None, Some(_), _) => {}
-        _ => return Err("A day mark has at or every.".into()),
+        (Some(0), None, _) | (None, Some(0), _) => Err("A day mark’s day is 1 or more.".into()),
+        (Some(_), None, Some(_)) => Err("from works only with every.".into()),
+        (Some(_), None, _) | (None, Some(_), _) => check_says(rules, None, mark.says()),
+        _ => Err("A day mark has at or every.".into()),
     }
-    check_says(rules, None, mark.says())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -665,114 +622,105 @@ pub struct Notice {
     pub key: String,
     pub instance: Option<String>,
     pub rolls: Vec<TableRoll>,
+    /// One notice for all its open days, oldest first. It acts on the first.
     pub days: Vec<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct Effect {
+    pub value: i64,
+    pub raised: Vec<i64>,
+    pub lowered: Vec<i64>,
+}
+
+type Line = (String, Option<String>);
+
+#[derive(Clone, Debug, Default)]
 pub struct State {
-    values: HashMap<(String, Option<String>), i64>,
+    values: HashMap<Line, i64>,
     pub due: Vec<Notice>,
-    after: HashMap<String, i64>,
-    raised: HashMap<String, Vec<i64>>,
-    lowered: HashMap<String, Vec<i64>>,
+    pub effects: HashMap<String, Effect>,
+    /// How many entries name each tracker that no note in play has, in the file's order.
     pub unknown: Vec<(String, usize)>,
-    pub missing_lines: std::collections::BTreeMap<(String, Option<String>), usize>,
+    pub missing_lines: BTreeMap<Line, usize>,
+    /// How each one-time day mark ended, also when the clock moved back since.
     pub finished_days: HashMap<String, &'static str>,
+    /// Entries that would take their tracker out of the range of a number. They do not count.
     pub overflowed: Vec<String>,
-    pub too_many_days: std::collections::BTreeSet<String>,
+    pub too_many_days: BTreeSet<String>,
     pub clock_not_read: Option<String>,
 }
 
 impl State {
-    pub fn value_after(&self, entry: &str) -> Option<i64> {
-        self.after.get(entry).copied()
-    }
-
-    pub fn lowered(&self, entry: &str) -> &[i64] {
-        self.lowered.get(entry).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn raised_by(&self, entry: &str) -> &[i64] {
-        self.raised.get(entry).map_or(&[], Vec::as_slice)
-    }
     pub fn value(&self, rules: &Rules, key: &str, instance: Option<&str>) -> i64 {
-        self.values
-            .get(&(key.to_owned(), instance.map(str::to_owned)))
-            .copied()
-            .or_else(|| rules.def(key).map(|def| def.start(instance)))
-            .unwrap_or(0)
-    }
-
-    pub fn notice(&self, id: &NoticeRef) -> Option<&Notice> {
-        self.due.iter().find(|notice| notice.id == *id)
+        let line = (key.to_owned(), instance.map(str::to_owned));
+        self.values.get(&line).copied().unwrap_or_else(|| {
+            let def = rules.def(key);
+            def.map_or(0, |def| def.start(instance))
+        })
     }
 
     fn raised(&self, id: &NoticeRef) -> bool {
-        match id {
-            NoticeRef::Value { change, at } => self
-                .raised
-                .get(change)
-                .is_some_and(|marks| marks.contains(at)),
-            NoticeRef::Day { .. } => true,
+        let NoticeRef::Value { change, at } = id else {
+            return true;
+        };
+        let effect = self.effects.get(change);
+        effect.is_some_and(|effect| effect.raised.contains(at))
+    }
+
+    fn count_unknown(&mut self, key: &str) {
+        match self.unknown.iter_mut().find(|(known, _)| known == key) {
+            Some((_, count)) => *count += 1,
+            None => self.unknown.push((key.to_owned(), 1)),
         }
     }
 }
 
+/// Dismiss All writes one entry for each open day, so more days than this are refused.
+const MAX_OPEN_DAYS: usize = 30_000;
+
+/// A value is `start`, then every change in ledger order. A day mark's notices are its days up to
+/// `today` that no entry ends.
 pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
     let mut state = State::default();
-    let mut ended = std::collections::HashSet::new();
-    let mut day_rolls: HashMap<NoticeRef, Vec<TableRoll>> = HashMap::new();
-    let mut positions: HashMap<NoticeRef, usize> = HashMap::new();
-    let mut unknown = HashMap::new();
-    let mut count_unknown = |key: &str| {
-        let at = *unknown.entry(key.to_owned()).or_insert_with(|| {
-            state.unknown.push((key.to_owned(), 0));
-            state.unknown.len() - 1
-        });
-        state.unknown[at].1 += 1;
-    };
-    let mut pending: HashMap<_, Vec<(usize, i64)>> = HashMap::new();
-    let mut closed = std::collections::HashSet::new();
-    let acted_on: std::collections::HashSet<&NoticeRef> =
-        ledger.changes.iter().filter_map(Entry::notice).collect();
+    let mut ended = HashSet::new();
+    let mut day_rolls: HashMap<&NoticeRef, Vec<TableRoll>> = HashMap::new();
+    let mut due: Vec<Option<Notice>> = Vec::new();
+    // A fall ends the notices that no entry anywhere in the ledger names: `falling` holds them
+    // by line, with their place in `due`. `held` has the place of each other one.
+    let named: HashSet<&NoticeRef> = ledger.changes.iter().filter_map(Entry::notice).collect();
+    let mut held: HashMap<NoticeRef, usize> = HashMap::new();
+    let mut falling: HashMap<Line, Vec<(usize, i64)>> = HashMap::new();
     for entry in &ledger.changes {
         let change = match &entry.action {
             Action::Change(change) => change,
-            Action::Notice {
-                notice: id @ NoticeRef::Day { mark, day },
-                act,
-            } => {
-                if let Some(def) = rules.day_mark(mark) {
-                    match act {
-                        NoticeAct::Roll(roll) => {
-                            day_rolls.entry(id.clone()).or_default().push(roll.clone())
-                        }
-                        NoticeAct::Done | NoticeAct::Dismissed => {
-                            if def.at == Some(*day) {
-                                state.finished_days.insert(
-                                    mark.clone(),
-                                    if entry.dismissed() {
-                                        "Dismissed"
-                                    } else {
-                                        "Done"
-                                    },
-                                );
-                            }
-                            ended.insert(id.clone());
-                        }
-                    }
-                } else if !rules.day_marks.iter().any(|m| m.key == *mark) {
-                    count_unknown(mark);
-                }
-                continue;
-            }
             Action::Notice { notice, act } => {
-                if let Some(&at) = positions.get(notice) {
-                    match act {
-                        NoticeAct::Roll(roll) => state.due[at].rolls.push(roll.clone()),
-                        NoticeAct::Done | NoticeAct::Dismissed => {
-                            closed.insert(at);
+                if let NoticeRef::Day { mark, day } = notice {
+                    match (rules.day_mark(mark), act) {
+                        (Some(_), NoticeAct::Roll(roll)) => {
+                            day_rolls.entry(notice).or_default().push(roll.clone());
                         }
+                        (Some(def), _) => {
+                            if def.at == Some(*day) {
+                                let how = if entry.dismissed() {
+                                    "Dismissed"
+                                } else {
+                                    "Done"
+                                };
+                                state.finished_days.insert(mark.clone(), how);
+                            }
+                            ended.insert(notice);
+                        }
+                        (None, _) if rules.day_marks.iter().all(|m| m.key != *mark) => {
+                            state.count_unknown(mark);
+                        }
+                        (None, _) => {}
+                    }
+                } else if let Some(&at) = held.get(notice) {
+                    match (act, &mut due[at]) {
+                        (NoticeAct::Roll(roll), Some(open)) => open.rolls.push(roll.clone()),
+                        (NoticeAct::Roll(_), None) => {}
+                        (_, open) => *open = None,
                     }
                 }
                 continue;
@@ -780,157 +728,117 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
         };
         let key = &change.tracker;
         let Some(def) = rules.def(key) else {
-            if !rules.trackers.iter().any(|tracker| tracker.key == *key) {
-                count_unknown(key);
+            if rules.trackers.iter().all(|tracker| tracker.key != *key) {
+                state.count_unknown(key);
             }
             continue;
         };
         let instance = change.instance.as_deref();
-        let place = (key.clone(), change.instance.clone());
+        let line = (key.clone(), change.instance.clone());
         if !def.has_line(instance) {
-            *state.missing_lines.entry(place).or_default() += 1;
+            *state.missing_lines.entry(line).or_default() += 1;
             continue;
         }
-        let before = state
-            .values
-            .get(&place)
-            .copied()
-            .unwrap_or_else(|| def.start(instance));
-        let Some(after) = change.amount.value_after(before) else {
+        let before = state.values.get(&line).copied();
+        let before = before.unwrap_or_else(|| def.start(instance));
+        let Some(value) = change.amount.value_after(before) else {
             state.overflowed.push(entry.id.clone());
             continue;
         };
-        state.values.insert(place.clone(), after);
-        state.after.insert(entry.id.clone(), after);
-        if after < before
-            && let Some(open) = pending.get_mut(&place)
+        state.values.insert(line.clone(), value);
+        let mut effect = Effect {
+            value,
+            ..Effect::default()
+        };
+        if value < before
+            && let Some(open) = falling.get_mut(&line)
         {
-            open.retain(|&(index, at)| {
-                if at <= after {
-                    return true;
-                }
-                closed.insert(index);
-                state.lowered.entry(entry.id.clone()).or_default().push(at);
-                false
-            });
+            for (place, at) in open.extract_if(.., |(_, at)| *at > value) {
+                due[place] = None;
+                effect.lowered.push(at);
+            }
         }
         for mark in &def.marks {
-            if before < mark.at && mark.at <= after {
+            if before < mark.at && mark.at <= value {
                 let id = NoticeRef::Value {
                     change: entry.id.clone(),
                     at: mark.at,
                 };
-                let index = state.due.len();
-                if acted_on.contains(&id) {
-                    positions.insert(id.clone(), index);
+                if named.contains(&id) {
+                    held.insert(id.clone(), due.len());
                 } else {
-                    pending
-                        .entry(place.clone())
-                        .or_default()
-                        .push((index, mark.at));
+                    let open = falling.entry(line.clone()).or_default();
+                    open.push((due.len(), mark.at));
                 }
-                state.due.push(Notice {
+                due.push(Some(Notice {
                     id,
                     key: key.clone(),
                     instance: change.instance.clone(),
                     rolls: Vec::new(),
                     days: Vec::new(),
-                });
-                state
-                    .raised
-                    .entry(entry.id.clone())
-                    .or_default()
-                    .push(mark.at);
+                }));
+                effect.raised.push(mark.at);
             }
         }
+        state.effects.insert(entry.id.clone(), effect);
     }
-    state.due = state
-        .due
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, notice)| (!closed.contains(&index)).then_some(notice))
-        .collect();
-    let marks = rules
-        .day_marks
-        .iter()
-        .filter_map(|m| m.def.as_ref().ok().map(|def| (m.key.as_str(), def)));
-    let today = match today {
-        Today::Day(day) => *day,
+    let day_marks = rules.day_marks.iter();
+    let day_marks = day_marks.filter_map(|m| Some((&m.key, m.def.as_ref().ok()?)));
+    match today {
         Today::NotRead(why) => {
-            if marks.clone().next().is_some() {
-                state.clock_not_read = Some(why.clone());
-            }
-            return state;
+            let any = day_marks.count() > 0;
+            state.clock_not_read = any.then(|| why.clone());
         }
-    };
-    let mut dated: Vec<Notice> = marks
-        .filter_map(|(key, def)| {
-            let id = |day| NoticeRef::Day {
-                mark: key.to_owned(),
-                day,
-            };
-            const MAX_OPEN_DAYS: usize = 30_000;
-            let days: Vec<u64> = def
-                .days_until(today)
-                .filter(|day| !ended.contains(&id(*day)))
-                .take(MAX_OPEN_DAYS + 1)
-                .collect();
-            if days.len() > MAX_OPEN_DAYS {
-                state.too_many_days.insert(key.to_owned());
-                return None;
+        Today::Day(today) => {
+            for (mark, def) in day_marks {
+                let id = |day| NoticeRef::Day {
+                    mark: mark.clone(),
+                    day,
+                };
+                let open = def
+                    .days_until(*today)
+                    .filter(|day| !ended.contains(&id(*day)));
+                let days: Vec<u64> = open.take(MAX_OPEN_DAYS + 1).collect();
+                if days.len() > MAX_OPEN_DAYS {
+                    state.too_many_days.insert(mark.clone());
+                } else if let Some(first) = days.first() {
+                    state.due.push(Notice {
+                        rolls: day_rolls.remove(&id(*first)).unwrap_or_default(),
+                        id: id(*first),
+                        key: mark.clone(),
+                        instance: None,
+                        days,
+                    });
+                }
             }
-            let first = id(*days.first()?);
-            Some(Notice {
-                rolls: day_rolls.remove(&first).unwrap_or_default(),
-                id: first,
-                key: key.to_owned(),
-                instance: None,
-                days,
-            })
-        })
-        .collect();
-    dated.sort_by_key(|notice| notice.days.first().copied());
-    dated.append(&mut state.due);
-    state.due = dated;
+        }
+    }
+    state.due.sort_by_key(|notice| notice.days[0]);
+    state.due.extend(due.into_iter().flatten());
     state
-}
-
-fn open_as_drawn<'a>(state: &'a State, drawn: &Notice) -> Result<&'a Notice, Refused> {
-    if let (NoticeRef::Day { .. }, Some(_)) = (&drawn.id, &state.clock_not_read) {
-        return Err(Refused::TimelineUnreadable);
-    }
-    let open = state.notice(&drawn.id).ok_or(Refused::NoLongerDue)?;
-    if open.key != drawn.key || open.instance != drawn.instance {
-        return Err(Refused::Changed(Part::Notice));
-    }
-    Ok(open)
 }
 
 pub fn mark_of<'a>(rules: &'a Rules, notice: &Notice) -> Option<Says<'a>> {
     match &notice.id {
-        NoticeRef::Value { at, .. } => rules
-            .def(&notice.key)?
-            .marks
-            .iter()
-            .find(|mark| mark.at == *at)
-            .map(Mark::says),
+        NoticeRef::Value { at, .. } => {
+            let mut marks = rules.def(&notice.key)?.marks.iter();
+            marks.find(|mark| mark.at == *at).map(Mark::says)
+        }
         NoticeRef::Day { mark, .. } => rules.day_mark(mark).map(DayMark::says),
     }
 }
 
 pub fn short_name(rules: &Rules, tracker: &str, instance: Option<&str>, at: i64) -> String {
-    let say = rules
-        .def(tracker)
-        .and_then(|def| def.marks.iter().find(|mark| mark.at == at))
-        .map_or("Notice", |mark| mark.say.as_str());
-    let first = first_sentence(say);
+    let mut marks = rules.def(tracker).into_iter().flat_map(|def| &def.marks);
+    let mark = marks.find(|mark| mark.at == at);
+    let first = mark.map_or("Notice", |mark| first_sentence(&mark.say));
     match instance {
         Some(name) => format!("{first} for {name}"),
         None => first.to_owned(),
     }
 }
 
-pub fn day_name(rules: &Rules, mark: &str, day: u64) -> String {
+fn day_name(rules: &Rules, mark: &str, day: u64) -> String {
     format!("{}, Day {day}", rules.day_title(mark))
 }
 
@@ -953,15 +861,7 @@ pub fn place_name(rules: &Rules, key: &str, instance: Option<&str>) -> String {
     }
 }
 
-pub fn undo_target(ledger: &Ledger, session: Option<Uuid>) -> Vec<Entry> {
-    ledger
-        .changes
-        .iter()
-        .rev()
-        .find(|entry| entry.session == session)
-        .map_or_else(Vec::new, |newest| with_dependents(ledger, newest))
-}
-
+/// The others of its press, and every entry about a notice that they raised, in the ledger's order.
 pub fn with_dependents(ledger: &Ledger, seed: &Entry) -> Vec<Entry> {
     let mut by_press: HashMap<&str, Vec<&Entry>> = HashMap::new();
     let mut by_change: HashMap<&str, Vec<&Entry>> = HashMap::new();
@@ -974,26 +874,19 @@ pub fn with_dependents(ledger: &Ledger, seed: &Entry) -> Vec<Entry> {
         }
     }
     let mut pending = vec![seed];
-    let mut taken = std::collections::HashSet::new();
+    let mut taken = HashSet::new();
     while let Some(entry) = pending.pop() {
-        if !taken.insert(entry.id.as_str()) {
-            continue;
-        }
-        if let Some(press) = &entry.press
-            && let Some(others) = by_press.remove(press.as_str())
-        {
-            pending.extend(others);
-        }
-        if let Some(others) = by_change.remove(entry.id.as_str()) {
-            pending.extend(others);
+        if taken.insert(entry.id.as_str()) {
+            let press = entry
+                .press
+                .as_ref()
+                .and_then(|p| by_press.remove(p.as_str()));
+            pending.extend(press.into_iter().flatten());
+            pending.extend(by_change.remove(entry.id.as_str()).into_iter().flatten());
         }
     }
-    ledger
-        .changes
-        .iter()
-        .filter(|entry| taken.contains(entry.id.as_str()))
-        .cloned()
-        .collect()
+    let gone = |entry: &&Entry| taken.contains(entry.id.as_str());
+    ledger.changes.iter().filter(gone).cloned().collect()
 }
 
 pub trait ChangeLookup {
@@ -1010,22 +903,18 @@ pub fn notice_name(rules: &Rules, ledger: &impl ChangeLookup, notice: &NoticeRef
     match notice {
         NoticeRef::Value { change, at } => {
             let raised = ledger.change(change).and_then(Entry::change);
-            short_name(
-                rules,
-                raised.map(|e| e.tracker.as_str()).unwrap_or_default(),
-                raised.and_then(|e| e.instance.as_deref()),
-                *at,
-            )
+            let (tracker, line) = raised.map_or(("", None), |change| {
+                (change.tracker.as_str(), change.instance.as_deref())
+            });
+            short_name(rules, tracker, line, *at)
         }
         NoticeRef::Day { mark, day } => day_name(rules, mark, *day),
     }
 }
 
 pub fn head(entries: &[Entry]) -> Option<&Entry> {
-    entries
-        .iter()
-        .find(|e| e.ended().is_some())
-        .or_else(|| entries.iter().find(|e| e.change().is_some()))
+    let end = entries.iter().find(|entry| entry.ended().is_some());
+    end.or_else(|| entries.iter().find(|entry| entry.change().is_some()))
         .or(entries.first())
 }
 
@@ -1033,138 +922,51 @@ pub fn label(rules: &Rules, ledger: &impl ChangeLookup, entries: &[Entry]) -> St
     let Some(entry) = head(entries) else {
         return String::new();
     };
-    match &entry.action {
-        Action::Change(change) => change.why.clone().unwrap_or_else(|| {
-            format!(
-                "{} change",
-                place_name(rules, &change.tracker, change.instance.as_deref())
-            )
-        }),
-        Action::Notice { notice, act } => match act {
-            NoticeAct::Roll(roll) => format!("{} roll", rules.table_name(&roll.table)),
-            NoticeAct::Done => format!("{} done", notice_name(rules, ledger, notice)),
-            NoticeAct::Dismissed => {
-                let ends = entries.iter().filter(|e| e.dismissed()).count();
-                if let NoticeRef::Day { mark, .. } = notice
-                    && ends > 1
-                {
-                    return format!("{} ×{ends} dismissed", rules.day_title(mark));
-                }
-                format!("{} dismissed", notice_name(rules, ledger, notice))
-            }
-        },
+    let (notice, act) = match &entry.action {
+        Action::Change(change) => {
+            let place = || place_name(rules, &change.tracker, change.instance.as_deref());
+            let why = change.why.clone();
+            return why.unwrap_or_else(|| format!("{} change", place()));
+        }
+        Action::Notice { notice, act } => (notice, act),
+    };
+    let ends = entries.iter().filter(|entry| entry.dismissed()).count();
+    match (act, notice) {
+        (NoticeAct::Roll(roll), _) => format!("{} roll", rules.table_name(&roll.table)),
+        (NoticeAct::Done, _) => format!("{} done", notice_name(rules, ledger, notice)),
+        (NoticeAct::Dismissed, NoticeRef::Day { mark, .. }) if ends > 1 => {
+            format!("{} ×{ends} dismissed", rules.day_title(mark))
+        }
+        (NoticeAct::Dismissed, _) => {
+            format!("{} dismissed", notice_name(rules, ledger, notice))
+        }
     }
 }
 
-pub fn timeline_title(rules: &Rules, ledger: &Ledger, entries: &[Entry]) -> String {
-    let label = label(rules, ledger, entries);
-    match head(entries)
-        .and_then(Entry::change)
-        .and_then(|change| change.instance.as_deref())
-    {
-        Some(line) => format!("{label}: {line}"),
-        None => label,
-    }
-}
-
+/// The act on a notice that a change raises in `ledger` and raises no more in `next`.
 pub fn orphaned(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) -> Option<String> {
     let (before, after) = (replay(rules, ledger, today), replay(rules, next, today));
     let orphan = next.changes.iter().find(|entry| {
-        entry
-            .notice()
-            .is_some_and(|notice| before.raised(notice) && !after.raised(notice))
+        let notice = entry.notice();
+        notice.is_some_and(|notice| before.raised(notice) && !after.raised(notice))
     })?;
-    let press: Vec<Entry> = next
-        .changes
-        .iter()
-        .filter(|entry| entry.same_press(orphan))
-        .cloned()
-        .collect();
+    let press = next.changes.iter().filter(|entry| entry.same_press(orphan));
+    let press: Vec<Entry> = press.cloned().collect();
     Some(label(rules, next, &press))
 }
 
-pub fn undo_op(
-    rules: &Rules,
-    today: &Today,
-    ledger: &Ledger,
-    session: Option<Uuid>,
-    expected: &[Entry],
-) -> Result<Op, Refused> {
-    let target = undo_target(ledger, session);
-    if target != expected {
-        return Err(Refused::LedgerChanged);
+pub const LEDGER_CHANGED: &str = "Trackers.md changed. Check the new values, then press again.";
+pub const DAY_CHANGED: &str = "The campaign day changed. Check the notices, then press again.";
+pub const RULES_CHANGED: &str = "The house rule note changed. Check it, then press again.";
+
+/// Why an act waits for a later one, `label`, that needs what it takes away.
+pub fn depends_on(label: &str) -> String {
+    format!("Undo or delete “{label}” first.")
+}
+
+pub fn checked_op(rules: &Rules, today: &Today, ledger: &Ledger, op: Op) -> Result<Op, String> {
+    match orphaned(rules, today, ledger, &ledger.apply(&op)?) {
+        Some(label) => Err(depends_on(&label)),
+        None => Ok(op),
     }
-    let op = Op::Remove(target);
-    if let Some(name) = orphaned(rules, today, ledger, &ledger.apply(&op)?) {
-        return Err(Refused::DependsOn(name));
-    }
-    Ok(op)
-}
-
-pub enum RestoreFault {
-    Stale(Refused),
-    Dependent(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Refused {
-    BelowMin {
-        tracker: String,
-        min: i64,
-    },
-    EveryNameRolled,
-    NoLine {
-        tracker: String,
-        line: Option<String>,
-    },
-    UnknownTracker(String),
-    NoAmount(String),
-    BadAmount(String),
-    UnknownTable(String),
-    TableCannotRoll(String),
-    NoRow {
-        table: String,
-        total: i64,
-    },
-    NoNumber,
-    Changed(Part),
-    NoLongerDue,
-    Gone(Part),
-    LedgerChanged,
-    RulesChanged,
-    RulesUnreadable(RulesFile),
-    TimelineUnreadable,
-    DependsOn(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RulesFile {
-    Manifest,
-    HouseRuleNote,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Notice,
-    Mark,
-    Table,
-    Name,
-    Action,
-    Entry,
-    EntryBefore,
-    DayCount,
-}
-
-pub fn restore_op(
-    rules: &Rules,
-    today: &Today,
-    ledger: &Ledger,
-    placed: ledger::Placed,
-) -> Result<Op, RestoreFault> {
-    let op = Op::Restore(placed);
-    let next = ledger.apply(&op).map_err(RestoreFault::Stale)?;
-    if let Some(name) = orphaned(rules, today, ledger, &next) {
-        return Err(RestoreFault::Dependent(name));
-    }
-    Ok(op)
 }

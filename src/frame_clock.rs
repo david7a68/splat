@@ -47,7 +47,7 @@ mod tests {
     const READS: &[(&str, usize)] = &[
         ("src/design/results.rs", 4),
         ("src/gui/recovery.rs", 2),
-        ("src/recording.rs", 5),
+        ("src/recording.rs", 3),
         ("src/sessions/page.rs", 4),
         ("src/timeline.rs", 2),
     ];

@@ -362,7 +362,7 @@ fn encounter_list() {
     shell.capture("encounter-build__01b-search-and-plans__1200x800");
     shell.click("Session 5");
     assert_eq!(
-        shell.read_app(|app| (app.page, app.sessions.selected())),
+        shell.read_app(|app| (app.page, app.sessions.gv_selected())),
         (Page::Sessions, Some(uuid::Uuid::from_u128(9005))),
         "the link opens the right session"
     );
@@ -422,7 +422,7 @@ fn encounter_list() {
     shell.capture("encounter-build__01i-plan-names__960x640");
     shell.click(Query::menu(&item));
     assert_eq!(
-        shell.read_app(|app| (app.page, app.sessions.selected())),
+        shell.read_app(|app| (app.page, app.sessions.gv_selected())),
         (Page::Sessions, Some(uuid::Uuid::from_u128(9015))),
         "the menu opens the session in the named folder"
     );

@@ -12,10 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// What the last read of a run file found.
 pub struct Observation {
     pub campaign: Uuid,
-    /// `None` while a later write could have the same stamp.
     pub stamp: Option<crate::stamp::Stamp>,
     pub id: Option<Uuid>,
     pub party: BTreeMap<Uuid, (i64, i64)>,
@@ -23,20 +21,15 @@ pub struct Observation {
 }
 pub type Observations = HashMap<PathBuf, Arc<Observation>>;
 
-/// The place of a row: when the run closed, when it was saved, its encounter, its first label
-/// and its file.
 type Order = Arc<(Reverse<u64>, Reverse<Option<u64>>, String, String, PathBuf)>;
 
-/// The rows, newest first. A clone shares them.
 #[derive(Clone, Default)]
 pub struct SavedRuns {
     rows: OrdMap<Order, Arc<SavedRunInfo>>,
     unfinished: OrdSet<Order>,
-    /// The runs of each encounter: the unfinished ones (`true`), and the ended ones.
     by_source: HashMap<(Uuid, bool), OrdSet<Order>>,
     by_id: HashMap<Uuid, OrdSet<Order>>,
     by_path: HashMap<PathBuf, Order>,
-    /// The open run, which stands over the row of its own file.
     open: Option<Arc<SavedRunInfo>>,
     files: Observations,
     fault: Option<RunFolderFault>,
@@ -52,7 +45,6 @@ fn leave<K: Hash + Eq + Copy>(groups: &mut HashMap<K, OrdSet<Order>>, id: K, key
 }
 
 impl SavedRuns {
-    /// Rows that are in their order already.
     pub fn new(rows: Vec<SavedRunInfo>) -> Self {
         let mut saved = Self::default();
         for (at, row) in rows.into_iter().enumerate() {
@@ -121,7 +113,6 @@ impl SavedRuns {
         }
     }
 
-    /// The one file of run `id` in the last list.
     pub fn resolve(&self, directory: &Path, id: Uuid) -> Result<PathBuf, FindRunFault> {
         if let Some(fault) = &self.fault {
             return Err(FindRunFault::Folder(fault.clone()));
@@ -130,7 +121,6 @@ impl SavedRuns {
         crate::encounter_run::resolve_run(directory, id, found)
     }
 
-    /// The one file of run `id` in the folder now.
     pub fn recheck(
         &self,
         directory: &Path,
@@ -144,7 +134,6 @@ impl SavedRuns {
         self.files.get(path).map(Arc::as_ref)
     }
 
-    /// The run `id`, unless several files hold it.
     pub fn unique(&self, id: Uuid) -> Option<&SavedRunInfo> {
         let mut rows = self.with_id(id);
         let row = rows.next()?;
@@ -212,7 +201,6 @@ impl SavedRuns {
             .filter(|row| !self.covered(row))
     }
 
-    /// Each run with this id: a sync conflict can leave two files.
     pub fn with_id(&self, id: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         let open = self.open().filter(|open| open.id == Some(id));
         self.beside(self.by_id.get(&id)).chain(open)
@@ -223,7 +211,6 @@ impl SavedRuns {
             .find(|run| run.standing == Standing::Unfinished)
     }
 
-    /// Whether the run keeps its saved HP after a long rest: it is unfinished and past Setup.
     pub fn keeps_hp(&self, id: Uuid) -> bool {
         self.with_id(id)
             .any(|run| run.standing == Standing::Unfinished && run.round > 0)
@@ -241,7 +228,6 @@ impl SavedRuns {
         self.unfinished.len() + open.map_or(0, on) - covered.map_or(0, on)
     }
 
-    /// The runs of encounter `source`, unfinished or ended, the open one first.
     fn of(&self, source: Uuid, unfinished: bool) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         let standing = move |open: &&SavedRunInfo| {
             open.source == source && (open.standing == Standing::Unfinished) == unfinished

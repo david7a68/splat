@@ -40,7 +40,7 @@ fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act) {
         }
         Host::Plan => crate::gui::pages::sessions::travel_act(
             root,
-            crate::sessions::page::gpui_facade::PlanAct::Travel(id.to_owned(), act),
+            crate::sessions::page::PlanAct::Travel(id.to_owned(), act),
         ),
     }
 }

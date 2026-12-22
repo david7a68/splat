@@ -492,9 +492,9 @@ fn the_global_keys_open_and_close_panels() {
     shell.click("World");
     shell.expect_index();
     shell.press("f1 ctrl-n");
-    assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
+    assert!(shell.read_app(|app| app.world_page.new_form().is_none()));
     shell.press("escape ctrl-n");
-    assert!(shell.read_app(|app| app.world_page.new_kind() == Some("note")));
+    assert!(shell.read_app(|app| app.world_page.new_form().is_some_and(|form| form.kind == "note")));
     shell.click("Library");
     let form = |shell: &mut Shell| shell.read_app(|app| app.library.form);
     shell.press("ctrl-k ctrl-n");
@@ -535,7 +535,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     shell.press("escape");
     assert!(!shell.lookup_open());
     shell.click("id:session-empty-new");
-    let title = |shell: &mut Shell| shell.update_app(|app| app.sessions.gv_form().unwrap().title);
+    let title = |shell: &mut Shell| shell.update_app(|app| app.sessions.form.clone().unwrap().title);
     assert_eq!(title(&mut shell), "Bridge night");
 
     // The draft cannot be written, so a close asks and names the file.
@@ -678,7 +678,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.type_text("The winter court");
     assert!(locked(&mut shell));
     shell.click_through(&["Library", "Session draft"]);
-    let title = shell.update_app(|app| app.sessions.gv_form().unwrap().title);
+    let title = shell.update_app(|app| app.sessions.form.clone().unwrap().title);
     assert_eq!(title, "The winter court");
     shell.click_through(&["Create session", "Plan", "Add a scene"]);
     assert!(!locked(&mut shell));
@@ -1314,7 +1314,7 @@ fn discard_and_close_leaves_the_file() {
     // An edit arrives while the warning is open.
     let library_only = shell.read_app(super::CloseReview::read).unwrap();
     shell.update_and_notify(|root| {
-        use crate::sessions::page::gpui_facade::FormField;
+        use crate::sessions::page::FormField;
         let sessions = &mut root.app.sessions;
         sessions.gv_form_set(FormField::Title, "A winter night");
         sessions.gv_form_set(FormField::Date, "2026-");
@@ -1402,8 +1402,9 @@ fn a_list_keeps_its_place_after_a_visit() {
     assert_eq!(shell.selected_session(), Some(today));
     let world = shell.update(|root, _, _| {
         let index = root.app.lookup.index().expect("the index").clone();
-        let groups = root.app.world_page.list_groups(&index);
-        let row = groups[0].rows.first().expect("a note");
+        let groups = root.app.world_page.groups(&index);
+        let rows = groups.values().next().expect("a note");
+        let row = root.app.world_page.list_row(&index, rows[0].0);
         format!("{} · {}", row.name, row.detail)
     });
     for (page, row) in [("Session", &session), ("World", &world)] {

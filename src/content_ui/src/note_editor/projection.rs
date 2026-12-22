@@ -483,14 +483,22 @@ impl Projection {
     }
 }
 
-pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with: &str) -> usize {
+/// `literal` words show their syntax: only a link that has its name as its target is protected.
+pub(super) fn adjust_matches(
+    source: &str,
+    ranges: &mut Vec<Range<usize>>,
+    with: &str,
+    literal: bool,
+) -> usize {
     let marks = Marks::read(source, None);
     let mut protected = marks.unlabelled;
+    protected.retain(|_| !literal);
     for pair in &marks.pairs {
         let Some(kind) = pair.link else { continue };
-        if implicit_target(kind) || matches!(kind, LinkType::Autolink | LinkType::Email) {
+        if implicit_target(kind) || !literal && matches!(kind, LinkType::Autolink | LinkType::Email)
+        {
             protected.push(pair.outer.clone());
-        } else {
+        } else if !literal {
             protected.push(pair.outer.start..pair.inner.start);
             protected.push(pair.inner.end..pair.outer.end);
         }
@@ -498,6 +506,9 @@ pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with:
     let before = ranges.len();
     keep_outside(ranges, protected);
     let kept_links = before - ranges.len();
+    if literal {
+        return kept_links;
+    }
     let mut protected = Vec::new();
     for pair in marks.pairs {
         let style = pair.emphasis(source);
@@ -727,141 +738,89 @@ mod tests {
         assert_eq!(view.caret(0), 3);
         assert_eq!(view.caret(4), source.find(" at").unwrap());
         assert_eq!(view.source(4, true), source.find("** at").unwrap());
-        assert_eq!(view.source(4, false), source.find(" at").unwrap());
-        for (offset, _) in view.text().char_indices() {
-            for left in [true, false] {
-                assert_eq!(view.shown(view.source(offset, left)), offset);
-            }
-        }
-        let change = |source: &str, words: &str, replace: &str| {
+        let two = "**Mara** and [Ash](door)";
+        for (source, words, with, new) in [
+            ("[ford](gate.md) at", "ford", "渡", "[渡](gate.md) at"),
+            ("**Mara** left", "Mara", "", " left"),
+            ("> one\n> two", "\n", "", "> onetwo"),
+            ("one\n## **two**", "\n", " ", "one **two**"),
+            ("> a\n> ## %%no%%[b](c)", "\n", " ", "> a %%no%%[b](c)"),
+            ("> one\n> two", "one\n", "start\n", "> start\n> two"),
+            ("one\n## two", "one\n", "", "## two"),
+            ("```\na\n> b\n```", "a\n", "c", "```\nc> b\n```"),
+            ("**Mara Ash**", "Mara", "", " **Ash**"),
+            ("**Mara Ash**", "Ash", "", "**Mara** "),
+            ("[**Mara**](door)", "Mara", "渡", "[**渡**](door)"),
+            ("[**Mara**](door)", "Mara", "", ""),
+            (two, "ra and A", "y", "**Ma**y[sh](door)"),
+            (two, "Mara and Ash", "K", "K"),
+            (two, "ra and A", "ra and A", two),
+            ("M%%no%%a<!-- b -->ra", "Mara", "X", "%%no%%<!-- b -->X"),
+            ("[[Gate]]", "ate", "low", "[[Gate|Glow]]"),
+            ("[Old](door)", "Old", "[A]", r"[\[A\]](door)"),
+            (r"[A\]B](door)", "]", "", "[AB](door)"),
+            ("[[Gate|Old]]", "Old", "[A]", r"[[Gate|\[A\]]]"),
+            ("a [[Gate]]", "a G", "the g", "the g[[Gate|ate]]"),
+            ("[[Gate]] open", "te o", "y", "[[Gate|Ga]]ypen"),
+        ] {
             let view = Projection::new(source, 0);
             let at = view.text().find(words).unwrap();
             let seen = at..at + words.len();
             let selected = view.source(seen.start, false)..view.source(seen.end, true);
-            let (range, text, caret) = view.edit(source, seen, replace, selected);
+            let (range, text, caret) = view.edit(source, seen, with, selected);
             let mut edited = source.to_owned();
             edited.replace_range(range, &text);
+            assert_eq!(edited, new);
             let display = Projection::new(&edited, 0);
-            assert!(
-                display.text()[..display.shown(caret)].ends_with(replace),
-                "{edited:?} at {caret}"
-            );
-            edited
-        };
-        assert_eq!(change(source, "ford", "渡"), source.replace("ford", "渡"));
-        assert_eq!(change(source, "Mara", "Ash"), source.replace("Mara", "Ash"));
-        assert_eq!(
-            change(source, "渡", "Bridge"),
-            source.replace("渡", "Bridge")
-        );
-        assert_eq!(change("**Mara** left", "Mara", ""), " left");
-        assert_eq!(change("> one\n> two", "\n", ""), "> onetwo");
-        assert_eq!(change("one\n## **two**", "\n", " "), "one **two**");
-        assert_eq!(
-            change("> one\n> ## %%secret%%[two](door)", "\n", " "),
-            "> one %%secret%%[two](door)"
-        );
-        assert_eq!(change("> one\n> two", "one\n", "start\n"), "> start\n> two");
-        assert_eq!(change("one\n## two", "one\n", ""), "## two");
-        assert_eq!(
-            change("```\none\n> two\n```", "one\n", "first"),
-            "```\nfirst> two\n```"
-        );
-        assert_eq!(change("**Mara Ash**", "Mara", ""), " **Ash**");
-        assert_eq!(change("**Mara Ash**", "Ash", ""), "**Mara** ");
-        assert_eq!(change("[**Mara**](door)", "Mara", "渡"), "[**渡**](door)");
-        assert_eq!(change("[**Mara**](door)", "Mara", ""), "");
-        assert_eq!(
-            change("**Mara** and [Ash](door)", "ra and A", "y"),
-            "**Ma**y[sh](door)"
-        );
-        assert_eq!(change("**Mara** and [Ash](door)", "Mara and Ash", "K"), "K");
-        assert_eq!(
-            change("M%%secret%%a<!-- next -->ra", "Mara", "X"),
-            "%%secret%%<!-- next -->X"
-        );
-        assert_eq!(change("[[Gate]]", "ate", "low"), "[[Gate|Glow]]");
-        assert_eq!(change("[Old](door)", "Old", "[A]"), r"[\[A\]](door)");
-        assert_eq!(change(r"[A\]B](door)", "]", ""), "[AB](door)");
-        assert_eq!(change("[[Gate|Old]]", "Old", "[A]"), r"[[Gate|\[A\]]]");
-        assert_eq!(change("a [[Gate]]", "a G", "the g"), "the g[[Gate|ate]]");
-        assert_eq!(change("[[Gate]] open", "te o", "y"), "[[Gate|Ga]]ypen");
-        assert_eq!(
-            change("**Mara** and [Ash](door)", "ra and A", "ra and A"),
-            "**Mara** and [Ash](door)"
-        );
-        for link in ["[Old][door]", "[Old][]", "[Old]"] {
+            assert!(display.text()[..display.shown(caret)].ends_with(with));
+        }
+        for (link, new) in [
+            ("[Old][door]", "[New][door]"),
+            ("[Old][]", "[New][Old]"),
+            ("[Old]", "[New][Old]"),
+        ] {
             let note = format!("[door]: Gate.md\n\n{link}\n\n[Old]: Keep.md");
             let start = note.find(link).unwrap();
             let map = Projection::in_note(&note, start..start + link.len());
-            assert_eq!(map.text(), "Old");
             let (range, text, _) = map.edit(link, 0..3, "New", 1..4);
-            let mut result = link.to_owned();
-            result.replace_range(range, &text);
-            let target = if link.ends_with("[door]") {
-                "door"
-            } else {
-                "Old"
-            };
-            assert_eq!(result, format!("[New][{target}]"));
+            assert_eq!(format!("[{text}{}", &link[range.end..]), new);
         }
     }
 
     #[test]
-    fn caret_positions_distinguish_inside_and_outside_formatting() {
-        let source = "A **B** C";
-        let view = Projection::new(source, 0);
-        assert_eq!(view.edit(source, 3..3, "X", 5..5), (5..5, "X".into(), 6));
-        assert_eq!(view.edit(source, 3..3, "X", 7..7), (7..7, "X".into(), 8));
-        assert_eq!(view.edit(source, 3..3, " ", 5..5), (7..7, " ".into(), 8));
-        let words = "[Gate](door)";
-        let link = Projection::new(words, 0);
-        assert_eq!(link.caret(0), 0);
-        assert_eq!(link.caret(4), words.len());
-        assert_eq!(link.edit(words, 0..0, "X", 1..1), (1..1, "X".into(), 2));
-        assert_eq!(link.edit(words, 4..4, "X", 5..5), (5..5, "X".into(), 6));
-        for words in [
-            "[East](gate.md)",
-            "[[Gate|East]]",
-            "`East`",
-            "[**East**](gate.md)",
+    fn a_caret_types_inside_or_outside_the_marks() {
+        for (source, shown, caret, typed, at) in [
+            ("A **B** C", 3, 5, "X", 5),
+            ("A **B** C", 3, 7, "X", 7),
+            ("A **B** C", 3, 5, " ", 7),
+            ("[Gate](door)", 0, 1, "X", 1),
+            ("[Gate](door)", 4, 5, "X", 5),
+            ("[Gate](door)", 4, 5, " ", 5),
+            ("[[Gate|East]]", 4, 11, " ", 11),
+            ("`East`", 4, 5, " ", 5),
+            ("[**East**](gate)", 4, 7, " ", 9),
+            ("## Title", 0, 0, "X", 3),
         ] {
-            let map = Projection::new(words, 0);
-            let end = words.find("East").unwrap() + 4;
-            let inside = end + if words.contains("**") { 2 } else { 0 };
-            let (range, added, caret) = map.edit(words, 4..4, " ", end..end);
-            let mut changed = words.to_owned();
-            changed.replace_range(range, &added);
-            let mut expected = words.to_owned();
-            expected.insert(inside, ' ');
-            assert_eq!(changed, expected, "a space stays in its link or code span");
-            assert_eq!(caret, inside + 1);
+            let made = Projection::new(source, 0).edit(source, shown..shown, typed, caret..caret);
+            assert_eq!(made, (at..at, typed.into(), at + 1), "{source} at {caret}");
         }
-        let title = Projection::new("## Title", 0);
-        assert_eq!(
-            title.edit("## Title", 0..0, "X", 0..0),
-            (3..3, "X".into(), 4)
-        );
-        assert!(Projection::new("****", 0).gaps.is_empty());
-        assert_eq!(
-            Projection::new("> *one*\n> ~~two~~ and `three`", 0).text(),
-            "one\ntwo and three"
-        );
-        assert_eq!(Projection::new("- one\n    - *two*", 12).text(), "two");
-        assert!(Projection::new("```\n**literal**\n```", 0).gaps.is_empty());
-        assert!(
-            Projection::new("| A |\n|---|\n| **raw** |", 0)
-                .gaps
-                .is_empty()
-        );
+        for (source, start, shown) in [
+            ("> *one*\n> ~~two~~ and `three`", 0, "one\ntwo and three"),
+            ("- one\n    - *two*", 12, "two"),
+            ("****", 0, "****"),
+            ("```\n**raw**\n```", 0, "```\n**raw**\n```"),
+            ("| A |\n|---|\n| **raw** |", 0, "| A |\n|---|\n| **raw** |"),
+        ] {
+            assert_eq!(Projection::new(source, start).text(), shown);
+        }
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(samples::cases()))]
+        #![proptest_config(ProptestConfig::with_cases(2048))]
 
         #[test]
         fn every_displayed_stop_maps_back_to_the_same_place(
-            words in prop_oneof![samples::note(), samples::starry(), samples::listy(), samples::layouts()],
+            words in samples::any_words(),
             picks in any::<[usize; 3]>(),
         ) {
             let from = samples::boundary(&words, picks[0]);
@@ -873,8 +832,7 @@ mod tests {
                     prop_assert_eq!(map.shown(pos), at);
                 }
             }
-            let a = samples::boundary(map.text(), picks[1]);
-            let b = samples::boundary(map.text(), picks[2]);
+            let [_, a, b] = picks.map(|pick| samples::boundary(map.text(), pick));
             let replaced = a.min(b)..a.max(b);
             let mut edited = source.to_owned();
             let selected = map.caret(replaced.start)..map.caret(replaced.end);

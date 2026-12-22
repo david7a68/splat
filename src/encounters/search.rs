@@ -533,11 +533,9 @@ impl Encounters {
         };
         let ctx = ctx.clone();
         ctx.set(crate::requests::ENCOUNTER_IDENTITY_CHANGED, true);
-        let file = path.rsplit('/').next().unwrap_or(&path);
-        let words = change.identity_message(file);
         self.acts.done(
             format!("identity:{id}"),
-            words,
+            change.word.clone(),
             format!("Undo separate {path}"),
             move |world| {
                 change.undo(&texts, &active)?;

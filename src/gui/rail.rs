@@ -194,18 +194,7 @@ fn statuses(
         })));
     }
     let mut live = None;
-    if let (Some(status), Some(words)) = (
-        app.sessions.rail_recording_status(),
-        app.sessions.recording_detail(),
-    ) {
-        let warned = app.sessions.job_warned();
-        let state = match status.word {
-            "Processed" if warned => crate::sessions::page::processed_warning().word.to_owned(),
-            word => app
-                .sessions
-                .recording_hover()
-                .unwrap_or_else(|| word.to_owned()),
-        };
+    if let Some((status, words, state)) = app.sessions.recording_line() {
         let recording = app.sessions.recording_label();
         let hint = match recording {
             Some(session) => format!(
@@ -213,8 +202,8 @@ fn statuses(
             ),
             None => format!("{state} · Open the recording in Session."),
         };
-        let shown = Status::new(status.icon, words, theme::color(status.word_color()))
-            .icon_color(theme::color(status.icon_color()));
+        let shown = Status::new(status.icon, words, theme::color(status.word_color))
+            .icon_color(theme::color(status.icon_color));
         let line = status_link("rail-recording", shown)
             .hint(hint)
             .show_hint_on_focus();
@@ -224,7 +213,7 @@ fn statuses(
         }));
         if recording.is_some() {
             live = Some(line);
-        } else if warned || status.word == "Failed" {
+        } else if app.sessions.job_warned() {
             faults = faults.child(line);
         } else {
             facts = facts.child(line);

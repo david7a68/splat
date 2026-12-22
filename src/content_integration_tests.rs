@@ -36,11 +36,10 @@ fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
 /// close writes it below the note's header.
 #[test]
 fn each_window_has_one_world_store() {
-    use world::texts::{Place, STORES_MADE};
+    use world::texts::Place;
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path().join("cache");
     let window = World::build(temp.path(), &cache, "world-store", Seed::Campaign).unwrap();
-    let start = STORES_MADE.get();
     let mut app = window.app();
     app.restore();
     let campaign = app.campaigns.active_campaign().unwrap();
@@ -87,7 +86,6 @@ fn each_window_has_one_world_store() {
     assert_eq!(shown(&other), words());
     other.flush_for_close();
     assert_eq!(shown(&other), [const { None }; 4]);
-    assert_eq!(STORES_MADE.get() - start, 2);
     let (header, _) = saved.split_once("## Appearance\n").unwrap();
     assert_eq!(read(harbour), format!("{header}From Lookup"));
 

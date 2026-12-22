@@ -684,8 +684,9 @@ fn spell_rolls(
             .hint(rolls::inline_hint(&adjusted))
             .on_click(move |_, window, _| {
                 let keys = window.modifiers();
-                let control = keys.control || keys.platform;
-                plain::ask_pressed_at(&ctx, &entry, &link, occurrence, keys.shift, control);
+                let mut ask = plain::Ask::action(Some(&ctx), &entry, link.clone(), occurrence);
+                ask.hold(keys.shift, keys.control || keys.platform);
+                ask.send(&ctx);
                 window.refresh();
             });
         rolls = kit::button::toolbar(arm).gap(XS).flex_wrap();

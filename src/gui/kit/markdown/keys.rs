@@ -39,7 +39,10 @@ fn shown(words: &str) -> Vec<Shown> {
     for (event, range) in parse(words) {
         let mut push = |text: &str, kind, strong, emphasis| {
             let exact = words[range.start..].starts_with(text);
-            let chars = text.char_indices().filter(|(_, c)| !c.is_whitespace());
+            // A blank counts where the note shows it as written.
+            let exactly = matches!(kind, Some(TagEnd::CodeBlock | TagEnd::HtmlBlock));
+            let chars = text.char_indices();
+            let chars = chars.filter(|(_, c)| exactly || !c.is_whitespace());
             out.extend(chars.map(|(at, char)| Shown {
                 at: range.start + if exact { at } else { 0 },
                 char,

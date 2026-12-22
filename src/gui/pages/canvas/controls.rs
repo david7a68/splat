@@ -1,5 +1,5 @@
 //! The controls above a canvas, its short forms and its results.
-use super::{Field, Form, Mode, Subject, actions, board, properties, selected, title};
+use super::{Field, Form, Mode, Subject, board, properties, selected, title};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -580,7 +580,15 @@ pub(super) fn footer(
     ));
     if let Some(id) = selected(root).map(str::to_owned) {
         lines.extend(properties::result(root, &id, scope, cx));
-        lines.extend(actions::creation(root, &id, scope, cx));
+        let note = root
+            .app
+            .lookup
+            .index()
+            .and_then(|index| Some(index.items[super::resolved(root, &id)?].entry.id));
+        let host = crate::gui::pages::world::reader::Host::World;
+        lines.extend(crate::gui::pages::world::note_acts(
+            root, host, note, scope, cx,
+        ));
     }
     lines
 }

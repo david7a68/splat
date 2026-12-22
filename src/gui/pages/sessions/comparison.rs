@@ -2,7 +2,7 @@
 //! the reference does not change the session. Open switches to that note for editing.
 use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
-use crate::sessions::page::gpui_facade::{Comparison, Titles};
+use crate::sessions::page::{Comparison, Titles};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     Styled, div,
@@ -14,9 +14,7 @@ type Owner = (Option<Uuid>, Uuid);
 
 #[derive(Default)]
 pub(super) struct State {
-    /// A deliberate choice belongs to the draft. Otherwise follow its predecessor.
     chosen: HashMap<Owner, Uuid>,
-    /// Each reference keeps its own place, also across drafts.
     scrolls: HashMap<Owner, ScrollHandle>,
     body: Comparison,
     search: HashMap<Owner, kit::FindHandle>,
@@ -36,8 +34,6 @@ pub(super) fn choices(root: &mut SplatRoot, skip: Option<Uuid>) -> Choices {
     }
 }
 
-/// Empty search maps rows directly into the session list. A search with
-/// words maps only matches. Either can leave out the draft.
 #[derive(Default)]
 pub(super) struct Matches {
     rows: Option<Vec<usize>>,
@@ -81,8 +77,6 @@ impl kit::PickerSource<SplatRoot> for Choices {
     }
 
     fn find(&self, root: &SplatRoot, words: &str) -> Matches {
-        // A folder change can arrive between drawing a row and pressing it.
-        // Wait for the new title index before resolving any more positions.
         if self.revision(root).is_none() {
             return Matches::default();
         }
@@ -157,8 +151,6 @@ struct Page {
     newer: Option<Uuid>,
 }
 
-/// Notes are newest first. Both arrows skip the draft, including when the
-/// reference is newer than the draft. A removed choice falls back to its neighbour.
 fn page(root: &mut SplatRoot) -> Option<Page> {
     let sessions = &mut root.app.sessions;
     let owner = (root.app.campaigns.active_id(), sessions.gv_selected()?);
@@ -329,8 +321,6 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         )
         .into_any_element(),
     };
-    // Pane owns the scroll keys when the text overflows. The shared Find
-    // region also follows a press on a short page with no focusable links.
     let reader = kit::Pane::new("last-time-reader")
         .flush()
         .scroll(&scroll)

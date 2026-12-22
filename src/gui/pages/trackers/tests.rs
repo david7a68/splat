@@ -93,7 +93,7 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
             "## Plan for tonight\n\n- [[Shrine of Cinders]]\n",
         );
         root.app.sessions.gv_note_set(&words);
-        let id = root.app.sessions.selected().unwrap();
+        let id = root.app.sessions.gv_selected().unwrap();
         assert!(root.app.sessions.gv_start_play(id));
         root.app.sessions.flush();
     });

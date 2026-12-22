@@ -1,7 +1,5 @@
 //! What other pages say about the one on show. A fact has one home, and these lists bring it
-//! here: what is in this place, what is part of this group, the events that concern it, and
-//! each line elsewhere that names it. See `docs/design/world-data.md`.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+#![warn(deprecated)]
 use super::{
     Role, WorldType, date_words, lines::Line, stories, type_group, type_label, world_type,
 };
@@ -11,21 +9,15 @@ use std::{
     sync::Arc,
 };
 
-/// A group with more lines than this starts closed, so a page with many links stays short.
 const OPEN_LINES: usize = 8;
-/// About two rows of a reader's width.
 const LINE_WIDTH: usize = 220;
 
-/// Built-in links already have a row on the note that owns them. A custom
-/// relationship has the DM's own label, with no inverse we can infer.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Relation {
     Inverse(&'static str),
     Named(String),
 }
 
-/// The index and the note's warnings must agree on which links resolve.
-/// Only a custom relationship has a label supplied by the DM.
 pub(super) fn each_relationship(
     entry: &splat::content::Entry,
     index: &ContentIndex,
@@ -62,8 +54,6 @@ pub(super) fn each_relationship(
     }
 }
 
-/// Keep the facts only at their source. The reverse index holds pairs of item
-/// positions, so a change to one note can remove its old links without a scan.
 type Targets = BTreeMap<usize, BTreeSet<Relation>>;
 
 #[derive(Clone, Debug, Default)]
@@ -81,7 +71,6 @@ impl Relationships {
         links
     }
 
-    /// Return all the endpoints whose histories and checks can change.
     pub(crate) fn replace(&mut self, index: &ContentIndex, at: usize, item: &Item) -> Vec<usize> {
         let mut next = Targets::new();
         if item.entry.kind == "world" && !index.duplicate_world.contains_key(&item.entry.path) {
@@ -126,7 +115,6 @@ impl Relationships {
     }
 
     fn pages(&self, index: &ContentIndex, at: usize) -> Vec<PageFacts> {
-        // Use one link per page, even when the note has several roles.
         let mut rows = BTreeMap::<usize, Vec<String>>::new();
         let named = |source, label: &str, target| {
             format!(
@@ -165,7 +153,6 @@ impl Relationships {
     }
 }
 
-/// The World page's order: people, places, the DM's other types, plain notes, then play.
 pub(crate) fn page_group(item: &Item) -> (u8, String) {
     match item.note_role() {
         Some(Role::World) => (3, "Notes".into()),
@@ -185,9 +172,6 @@ pub(crate) fn page_group(item: &Item) -> (u8, String) {
     }
 }
 
-/// A source note's name: a session's as the Sessions page gives it (`ContentIndex::shown_name`).
-/// A copy of this note, or any file with its name, is named by its path, as search rows name
-/// duplicates.
 fn source_name(index: &ContentIndex, item: &Item, source: usize) -> String {
     let entry = &index.items[source].entry;
     if entry.name.eq_ignore_ascii_case(&item.entry.name)
@@ -199,7 +183,6 @@ fn source_name(index: &ContentIndex, item: &Item, source: usize) -> String {
     }
 }
 
-/// One page in a related list, as data: its place, name and what it is.
 #[derive(Clone)]
 pub struct PageFacts {
     pub position: usize,
@@ -207,7 +190,6 @@ pub struct PageFacts {
     pub detail: String,
 }
 
-/// A line from another page: its label, its words and its exact source.
 #[derive(Clone)]
 pub struct LineFacts {
     pub label: String,
@@ -215,7 +197,6 @@ pub struct LineFacts {
     pub source: super::lines::SourceLine,
 }
 
-/// Each page keeps all its excerpts. A reader takes only the slice on screen.
 #[derive(Clone)]
 pub struct FromGroup {
     pub mentions: bool,
@@ -225,8 +206,6 @@ pub struct FromGroup {
     pub pages: Vec<(usize, String, Arc<[LineFacts]>)>,
 }
 
-/// Evidence from play. The line and the note it belongs to travel together, even
-/// when it names several people. The session number comes from the session's own label.
 #[derive(Clone)]
 pub struct PlayedLine {
     pub source: usize,
@@ -236,7 +215,6 @@ pub struct PlayedLine {
     line: usize,
 }
 
-/// What the reader shows of related notes, as data.
 #[derive(Default, Clone)]
 pub struct RelatedFacts {
     pub recent: Vec<PlayedLine>,
@@ -244,11 +222,9 @@ pub struct RelatedFacts {
     pub linked: Vec<PageFacts>,
     pub here: Vec<PageFacts>,
     pub residents: Vec<PageFacts>,
-    /// Members by kind; the kind's title only when there are several kinds.
     pub members: Vec<(Option<String>, Vec<PageFacts>)>,
     pub history: Vec<(Option<String>, PageFacts)>,
     pub from: Vec<FromGroup>,
-    /// Sources with a bare link or name and no excerpt to show.
     pub also: Vec<(usize, String, bool)>,
 }
 
@@ -265,7 +241,6 @@ fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
     }
 }
 
-/// What is here, who is part of this, its history, and what other pages say about it, as data.
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     if stories::is_story(item) {
@@ -363,7 +338,6 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                 .then(|| &index.items[source].lines[line])
             })
             .filter(|line| {
-                // Consume one occurrence per visible cue, even for identical bullets.
                 if let Some(i) = shown.iter().position(|&(story, n)| {
                     story == source && index.items[story].reminders[n].matches(line)
                 }) {
@@ -378,8 +352,6 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
             })
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
             .collect();
-        // A note can link here in one paragraph and use the same name
-        // in plain text in another. Classify each paragraph separately.
         let from = &index.items[source];
         let file = crate::lookup::NoteFile::of(&from.entry);
         let linked = |line: &Line| {
@@ -447,8 +419,6 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     facts
 }
 
-/// Session lines about this entry and other entries’ Log lines. Its own Log is already here.
-/// A past task is never an active thread. Keep that decision with the session reader.
 pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
     const LIMIT: usize = 8;
     let mut recent = Vec::<(u32, usize, usize)>::new();
@@ -470,7 +440,6 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
             .and_then(|label| label.strip_prefix("Session "))
             .and_then(|number| number.split(':').next()?.parse().ok())
             .unwrap_or(0);
-        // Newest session first. Within a session the last line comes first.
         let position = recent.partition_point(|&(other, _, _)| other > number);
         recent.insert(position, (number, source, at));
         recent.truncate(LIMIT);
