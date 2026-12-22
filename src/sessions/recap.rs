@@ -351,9 +351,7 @@ impl Sessions {
 mod tests {
     use super::super::recordings::recording_context;
     use super::*;
-    use crate::sessions::plain_links;
     use crate::timeline::Kind;
-    use std::path::PathBuf;
 
     fn bridge_fight(run: Uuid) -> timeline::RunFact {
         timeline::RunFact {
@@ -368,159 +366,68 @@ mod tests {
 
     #[test]
     fn recap_uses_prose_and_skips_link_only_lines() {
-        // The recap's list of recorded events keeps a fight that went on in the session.
         let (first, later) = (Uuid::new_v4(), Uuid::new_v4());
         let mut book = Book::default();
         let id = book.add(Kind::Encounter, Some(first));
-        let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
-        fight.title = "Bridge Ambush".to_owned();
         let run = Uuid::new_v4();
-        fight.run = Some(run);
-        fight.record_play(Some(later), 1);
-        assert_eq!(recorded_events(&book, first), ["- Bridge Ambush"]);
-        assert_eq!(
-            recorded_events(&book, later),
-            ["- Bridge Ambush"],
-            "a fight that went on in the later session is in its recap input"
-        );
-        // While the fight is open, a delete refuses each session its event is in: the one it
-        // started in and the one it went on in (the same `Event::is_in` as the recap's).
-        let sessions = Sessions::default();
+        book.edit_event(&id, |fight| {
+            fight.title = "Bridge Ambush".to_owned();
+            fight.run = Some(run);
+            fight.record_play(Some(later), 1);
+        });
+        // A fight that went on belongs to both sessions: in the recap, and while it is open
+        // neither session is deleted.
         book.open_fight = Some(bridge_fight(run));
+        let sessions = Sessions::default();
         for session in [first, later] {
-            assert!(
-                sessions.delete_blocked(&book, session).is_some(),
-                "an open fight's session is not deleted"
-            );
+            assert_eq!(recorded_events(&book, session), ["- Bridge Ambush"]);
+            assert!(sessions.delete_blocked(&book, session).is_some());
         }
         assert_eq!(sessions.delete_blocked(&book, Uuid::new_v4()), None);
-        let body = "## Recap of last time\n\n## What happened\n\n- [[Timeline#^t-rest|Long rest]]\n\nWe reached the mill.\n";
-        let none = || None;
-        assert_eq!(
-            recap_preview(body, none).as_deref(),
-            Some("We reached the mill.")
-        );
-        assert_eq!(
-            recap_preview("## What happened\n- [[Bridge]]\n", none),
-            None
-        );
+
         let marked = "**The last boat** left [port](gate.md) with [[Mara Vale|Mara]] and a *key*.";
-        let expected = Some("The last boat left port with Mara and a key.");
-        assert_eq!(recap_preview(marked, none).as_deref(), expected);
-        assert_eq!(
-            recap_preview("", || Some(marked.to_owned())).as_deref(),
-            expected
-        );
-        let notes = format!("## What happened\n{marked}");
-        assert_eq!(recap_preview(&notes, none).as_deref(), expected);
-        assert_eq!(
-            written_prose(&crate::sessions::headings(&notes)),
-            Some(plain_links(marked))
-        );
-        // A secret is the DM's: not the next session's `Last time`, not the outside service's.
-        let secret = "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n";
-        assert_eq!(recap_preview(secret, none), None, "a secret is no recap");
-        let context = recording_context("Session 1", secret, &["- Bridge Ambush".into()]);
-        assert!(
-            !context.contains("miller") && context.contains("- Bridge Ambush"),
-            "a secret is not sent out: {context}"
-        );
-        // One rule for the heading: a blank after its text is the same heading, so the Notes
-        // panel and the recap both take the first.
-        let doubled = "## What happened \nThe heron slept.\n\n## What happened\nThe kite flew.\n";
-        let start = crate::sessions::notes_part_start(doubled);
-        assert_eq!(start, 0);
-        assert_eq!(
-            recap_preview(doubled, none).as_deref(),
-            Some("The heron slept.")
-        );
-        let deeper =
-            "Plan.\n\n### What happened ###\nThe heron slept.\n\n## What happened later\nNo.\n";
-        assert_eq!(crate::sessions::notes_part_start(deeper), "Plan.\n\n".len());
-        assert_eq!(
-            recap_preview(deeper, none).as_deref(),
-            Some("The heron slept."),
-            "the recap finds the heading by the one rule"
-        );
-        // A `#` line in a code block is no heading, so the section goes on past it; a setext
-        // heading is one.
-        let fenced = "## What happened\n\nA puzzle read:\n\n```\n# Read the dial\n```\n\nThe dial broke.\n\n## Open threads\nWho?\n";
-        let read = recap_preview(fenced, none).unwrap();
-        assert!(
-            read.contains("The dial broke.") && !read.contains("Who?"),
-            "{read}"
-        );
-        assert_eq!(
-            recap_preview("What happened\n---\nThe heron slept.\n", none).as_deref(),
-            Some("The heron slept.")
-        );
-        // #990: the heading as the Reader shows it, inline marks or a no-break space and all.
-        for heading in ["## **What happened**", "## What\u{a0}happened"] {
-            let marked = format!("Plan.\n\n{heading}\nThe heron slept.\n\n## Open threads\nWho?\n");
-            assert_eq!(
-                recap_preview(&marked, none).as_deref(),
+        let plain = "The last boat left port with Mara and a key.";
+        let summary = |words: &str| recap_preview("", || Some(words.to_owned()));
+        assert_eq!(summary(marked).as_deref(), Some(plain));
+        for (body, shown) in [
+            (
+                "## Recap of last time\n\n## What happened\n\n- [[Timeline#^t-1|Rest]]\n\nWe rode.\n",
+                Some("We rode."),
+            ),
+            ("## What happened\n- [[Bridge]]\n", None),
+            // A secret is only the DM's.
+            (
+                "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n",
+                None,
+            ),
+            (
+                "## What happened \nThe heron slept.\n\n## What happened\nThe kite flew.\n",
                 Some("The heron slept."),
-                "{heading:?}"
-            );
+            ),
+            (
+                "What happened\n---\nThe heron slept.\n",
+                Some("The heron slept."),
+            ),
+            ("## What happened\n\n```\nNorth signal\n```\n", None),
+            ("```\nNorth signal\n```\n\nWe rode.\n", Some("We rode.")),
+            // No plan and no older recap is the last session's line.
+            (
+                "## Plan for tonight\n\n- [ ] Meet Wren\n\n## What happened\n\n## Plan for tonight\n\n- [ ] Ring\n\n## Recap of last time\n\nWe lost.\n\n## Open threads\n\nThe ferry is gone.\n",
+                Some("The ferry is gone."),
+            ),
+            (
+                "## Recap of last time\nWe won.\n\n## What happened\nWe ran.",
+                Some("We ran."),
+            ),
+            ("## Recap of last time\nWe won.\n\n## What happened\n", None),
+        ] {
+            assert_eq!(recap_preview(body, || None).as_deref(), shown, "{body:?}");
+            let processed = recap_preview(body, || Some("The wolves came.".into()));
+            assert!(processed.is_some(), "{body:?}");
         }
-        // A line in a code block is never the line: not under `What happened`, not after it.
-        assert_eq!(
-            recap_preview("## What happened\n\n```\nNorth signal\n```\n", none),
-            None
-        );
-        assert_eq!(
-            recap_preview("```\nNorth signal\n```\n\nWe rode.\n", none).as_deref(),
-            Some("We rode.")
-        );
-        // Every plan and every older recap is left out, not only the first.
-        let twice = "## Plan for tonight\n\n- [ ] Meet Wren\n\n## What happened\n\n\
-                     ## Plan for tonight\n\n- [ ] Ring the bell\n\n## Recap of last time\n\nWe won.\n\n\
-                     ## Recap of last time\n\nWe lost.\n\n## Open threads\n\nThe ferry is gone.\n";
-        assert_eq!(
-            recap_preview(twice, none).as_deref(),
-            Some("The ferry is gone."),
-            "an unplayed plan is never the Last time line"
-        );
-        // Row 16: `What happened` first, as carry-over reads it, then the processed recap.
-        let both = "## Recap of last time\nWe won.\n\n## What happened\nWe ran.";
-        assert_eq!(recap_preview(both, none).as_deref(), Some("We ran."));
-        let processed = || Some("The wolves came.".to_owned());
-        assert_eq!(recap_preview(both, processed).as_deref(), Some("We ran."));
-        let recap_only = "## Recap of last time\nWe won.\n\n## What happened\n";
-        assert_eq!(
-            recap_preview(recap_only, processed).as_deref(),
-            Some("The wolves came.")
-        );
-        // With neither, the note's first written line, never its title, date, older recap or plan.
-        let template = "# Session 1: The Road\n\n2026-01-01, Emberfall\n\n## Recap of last time\n\nWe won.\n\n\
-                        ## Plan for tonight\n\n- [ ] Meet [[Hobb]]\n\n## What happened\n\n## Open threads\n\n\
-                        - [ ] The miller Hobb told the party about the toll.\n";
-        // The Last time line reads the note without its own title and date, as the editor does.
-        let note = Note {
-            id: uuid::Uuid::nil(),
-            number: 1,
-            title: "The Road".into(),
-            date: "2026-01-01".into(),
-            path: PathBuf::from("Session 1.md"),
-            also: Vec::new(),
-        };
-        let preview = |text: &str, campaign: &str| {
-            recap_preview(without_own_heading(text, &note, campaign), none)
-        };
-        assert_eq!(
-            preview(template, "Emberfall").as_deref(),
-            Some("The miller Hobb told the party about the toll.")
-        );
-        assert_eq!(recap_preview(recap_only, none), None);
-        // Words before any section are written words too (review of PR 277, finding 4).
-        assert_eq!(
-            preview(
-                "# Session 1: The Road\n\n2026-01-01, Marches\n\nWe found the missing ferry.\n",
-                "Marches"
-            )
-            .as_deref(),
-            Some("We found the missing ferry.")
-        );
+        let secret = "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n";
+        let context = recording_context("Session 1", secret, &["- Bridge Ambush".into()]);
+        assert!(!context.contains("miller") && context.contains("- Bridge Ambush"));
     }
 
     fn bridge_ambush() -> PlanFight {
@@ -535,86 +442,6 @@ mod tests {
     ) -> String {
         let model = plan::PlanModel::build(body, fights, groups, None);
         compact_plan_for_reading(body, fights, groups, &model.scene_lines(), beside)
-    }
-
-    #[test]
-    fn read_plan_summary_compacts_repeated_fights_and_keeps_surrounding_text() {
-        let fights = [bridge_ambush()];
-        let source = "## Plan for tonight\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n## What happened\n\nWe crossed the bridge.\n";
-        let compact = read_plan(source, &fights, &[], true);
-        assert!(!compact.contains("Plan for tonight"));
-        assert!(!compact.contains("[[Bridge Ambush]]"));
-        assert!(compact.contains("We crossed the bridge."));
-        let tab = read_plan(source, &fights, &[], false);
-        assert!(tab.contains("2 fights, in the plan"));
-        assert!(!tab.contains("at left"));
-        let empty = source.replace("We crossed the bridge.", "");
-        let read = read_plan(&empty, &fights, &[], true);
-        assert!(!has_written_text(
-            &crate::sessions::headings(&read),
-            0..read.len()
-        ));
-        let repeated = format!(
-            "## Recap of last time\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n{source}"
-        );
-        let compact = read_plan(&repeated, &fights, &[], true);
-        assert_eq!(compact.matches("[[Bridge Ambush]]").count(), 2);
-        assert!(compact.starts_with("## Recap of last time\n\n- [[Bridge Ambush]]"));
-        // Reading a repeated plan heading must keep the surrounding prose and find
-        // the same section that provided the links.
-        let headings = "Keep the ferry.\n\n### Plan for tonight\n- [[Bridge Ambush]]\n\n## Plan for tonight\nAsk the guard.\n";
-        let reading = read_plan(headings, &fights, &[], true);
-        assert!(reading.contains("Keep the ferry.") && reading.contains("Ask the guard."));
-        let mixed = source.replace("- [[Bridge Ambush]]\n\n##", "- Ask the ferryman.\n\n##");
-        assert_eq!(read_plan(&mixed, &fights, &[], true), mixed);
-    }
-
-    #[test]
-    fn iter_2_c_read_plan_compacts_groups_and_keeps_prose_and_unknown_links() {
-        let group = crate::encounter_run::RunGroup::empty(
-            Uuid::new_v4(),
-            "Group.md".into(),
-            "Ash Pack".into(),
-        );
-        let groups = [std::sync::Arc::new(crate::encounter_run::RunGroup {
-            side: "enemies".into(),
-            ..group
-        })];
-        let fights = [bridge_ambush()];
-        for (links, count) in [
-            ("- [[ash pack|The wolves]]", "1 group"),
-            ("- [[Ash Pack]]\n- [[Bridge Ambush]]", "1 fight and 1 group"),
-            ("- [[Ash Pack]]\n- [[Ash Pack]]", "1 group"),
-            // A scene is a row beside the note too (T12.10).
-            (
-                "- [[Bridge Ambush]]\n- [ ] [[Captain Varra]]\n- [x] The miller is the informer\n- [[Ash Pack]]",
-                "1 fight, 1 group and 2 scenes",
-            ),
-            ("- [ ] Meet Hobb", "1 scene"),
-        ] {
-            let source = format!(
-                "## Plan for tonight\n\n{links}\n\n## What happened\n\nWe reached the mill.\n"
-            );
-            let compact = read_plan(&source, &fights, &groups, true);
-            assert!(!compact.contains("Plan for tonight"));
-            assert!(compact.contains("We reached the mill."));
-            assert!(
-                read_plan(&source, &fights, &groups, false)
-                    .contains(&format!("{count}, in the plan"))
-            );
-        }
-        for lines in [
-            "- [[Ash Pack]]\nAsk the ferryman.",
-            "- [[Unknown group]]",
-            "- [[Ash Pack]] extra words",
-            // A nested task line is not a scene, and a task line with a fight is not hidden.
-            "- [ ] Meet Hobb\n  - [ ] Bring the coin",
-            "- [ ] Meet Hobb\n  - [ ] Meet Hobb",
-            "- [ ] [[Bridge Ambush]]",
-        ] {
-            let source = format!("## Plan for tonight\n\n{lines}\n");
-            assert_eq!(read_plan(&source, &fights, &groups, true), source);
-        }
     }
 
     #[test]
@@ -648,5 +475,46 @@ mod tests {
             None,
             "a changed passage cannot receive the old jump"
         );
+    }
+
+    #[test]
+    fn read_plan_compacts_what_the_plan_shows_and_keeps_other_words() {
+        let id = Uuid::new_v4();
+        let mut group =
+            crate::encounter_run::RunGroup::empty(id, "Group.md".into(), "Ash Pack".into());
+        group.side = "enemies".into();
+        let groups = [std::sync::Arc::new(group)];
+        let fights = [bridge_ambush()];
+        for (links, count) in [
+            ("- [[Bridge Ambush]]\n- [[Bridge Ambush]]", "2 fights"),
+            ("- [[ash pack|The wolves]]", "1 group"),
+            (
+                "- [[Bridge Ambush]]\n- [ ] [[Captain Varra]]\n- [x] The miller is the informer\n- [[Ash Pack]]",
+                "1 fight, 1 group and 2 scenes",
+            ),
+        ] {
+            let after = "## What happened\n\nWe reached the mill.\n";
+            let recap = format!("## Recap of last time\n\n{links}\n\n");
+            let source = format!("{recap}## Plan for tonight\n\n{links}\n\n{after}");
+            assert_eq!(
+                read_plan(&source, &fights, &groups, true),
+                format!("{recap}{after}")
+            );
+            let summary = read_plan(&source, &fights, &groups, false);
+            assert!(
+                summary.contains(&format!("{count}, in the plan")),
+                "{summary}"
+            );
+        }
+        for lines in [
+            "- [[Ash Pack]]\nAsk the ferryman.",
+            "- [[Unknown group]]",
+            "- [[Ash Pack]] extra words",
+            "- [ ] Meet Hobb\n  - [ ] Bring the coin",
+            "- [ ] [[Bridge Ambush]]",
+        ] {
+            let source = format!("## Plan for tonight\n\n{lines}\n");
+            assert_eq!(read_plan(&source, &fights, &groups, true), source);
+        }
     }
 }

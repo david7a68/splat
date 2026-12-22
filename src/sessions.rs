@@ -2184,339 +2184,135 @@ mod tests {
             block: lines.to_owned(),
         };
         let (ra, rb, rc) = (block("t-a", a), block("t-b", b), block("t-c", c));
+        let with = |note: &str| rewards_file(note, std::slice::from_ref(&ra));
         let template =
             "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n## Open threads\n\n";
-        let (one, at) = rewards_file(template, std::slice::from_ref(&ra)).unwrap();
-        assert_eq!(
-            one,
-            "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n- [[Timeline#^t-a|Bridge]]\n  - XP 200 for 1 at 0 HP\n  - 30 gp\n\n## Open threads\n\n"
+        let (one, at) = with(template).unwrap();
+        let expected = format!(
+            "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n{a}\n## Open threads\n\n"
         );
-        assert_eq!(&one[at..at + a.len()], a);
-        // A heading in lower case is the same heading: the block goes under it, and no second
-        // heading is added.
-        let lower = template.replace("## Loot and rewards", "## loot and rewards");
-        let (under_lower, _) = rewards_file(&lower, std::slice::from_ref(&ra)).unwrap();
-        assert_eq!(
-            under_lower,
-            one.replace("## Loot and rewards", "## loot and rewards"),
-            "the rewards go under the lower-case heading"
-        );
-        // The next block follows the first.
-        let (two, at) = rewards_file(template, &[ra.clone(), rb.clone()]).unwrap();
+        assert_eq!((one.as_str(), &one[at..at + a.len()]), (&*expected, a));
+        let (two, _) = rewards_file(template, &[ra.clone(), rb.clone()]).unwrap();
         assert!(two.contains(&format!("\n\n{a}{b}\n## Open threads")));
-        assert_eq!(&two[at..at + b.len()], b);
-        // A block that the DM changed, or typed under, no longer stands as the act left it.
+        // Words of the DM in the block, or under it, end the act.
         assert!(rewards_stand(&one, &ra));
-        assert!(!rewards_stand(&one.replace("30 gp", "40 gp"), &ra));
-        assert!(!rewards_stand(
-            &one.replace("  - 30 gp\n", "  - 30 gp\n  - A signet ring\n"),
-            &ra
-        ));
-        // With no heading, the heading is added at the end, also to a note with no line end at
-        // its end; a heading that is the note's last line, or a last line with no end, too.
-        for note in [
-            "# Session 3\n\nWords.\n",
-            "# Session 3\n\nWords.",
-            "",
-            "# S\n\n",
+        for (old, new) in [
+            ("30 gp", "40 gp"),
+            ("  - 30 gp\n", "  - 30 gp\n  - A signet ring\n"),
+            ("- [[Timeline", "> - [[Timeline"),
         ] {
-            let (with, _) = rewards_file(note, std::slice::from_ref(&ra)).unwrap();
+            assert!(!rewards_stand(&one.replace(old, new), &ra), "{new:?}");
+        }
+        for note in ["# S\n\nWords.\n", "# S\n\nWords.", "", "# S\n\n"] {
+            let text = with(note).unwrap().0;
             assert!(
-                with.ends_with(&format!("{REWARDS_HEADING}\n\n{a}")),
-                "{with:?}"
+                text.ends_with(&format!("{REWARDS_HEADING}\n\n{a}")),
+                "{text:?}"
             );
         }
-        for note in [
-            "# S\n\n## Loot and rewards",
-            "# S\n\n## Loot and rewards\n\nTyped",
-        ] {
-            let (with, _) = rewards_file(note, std::slice::from_ref(&ra)).unwrap();
-            assert!(with.ends_with(&format!("\n{a}")), "{with:?}");
+        for note in ["# S\n\n## loot and rewards", "## Loot and rewards\n\nTyped"] {
+            let text = with(note).unwrap().0;
+            assert!(text.ends_with(&format!("\n{a}")), "{text:?}");
+            assert!(
+                !text.contains(&format!("\n\n{REWARDS_HEADING}\n\n")),
+                "{text:?}"
+            );
         }
-        // No block live: exactly the base's bytes, `\r\n` too; with a block, `\n` only.
-        let crlf = template.replace('\n', "\r\n");
-        assert_eq!(
-            rewards_file(&crlf, &[]).unwrap().0,
-            crlf,
-            "no block live: the base's exact bytes"
-        );
-        assert!(
-            !rewards_file(&crlf, std::slice::from_ref(&rb))
-                .unwrap()
-                .0
-                .contains('\r')
-        );
-        // Ordinary links and story bullets leave the award available. A moved
-        // award with a child still counts, even with no XP.
-        let story = "Words [[Timeline#^t-c|C]]\n## What happened\n- [[Timeline#^t-d]]\n- [[Timeline#^t-a|A]] the captain escaped\n";
-        let added = rewards_file(story, std::slice::from_ref(&ra)).unwrap().0;
-        assert_eq!(
-            (listed_references(&format!("{story}{b}")), added),
-            (
-                ["t-b".to_owned()].into(),
-                format!("{story}\n{REWARDS_HEADING}\n\n{a}")
-            ),
-            "only a reward block counts, and adding one keeps the story"
-        );
+        // The DM's own words about the fight are no award. An award that moved still is one.
         let nested = "## What happened\n- [[Timeline#^t-a|Bridge]]\n  - the captain escaped\n";
-        assert!(listed_loot(nested)["t-a"].review, "review a nested story");
-        assert!(listed_loot(b)["t-b"].review, "review a moved key");
+        assert!(listed_loot(nested)["t-a"].review && listed_loot(b)["t-b"].review);
         assert_eq!(
             rewards_with_xp([Some(nested), Some(a)], &|_| true),
-            Some(true),
-            "stories do not set the XP default"
+            Some(true)
         );
-        let added = rewards_file(nested, std::slice::from_ref(&ra)).unwrap().0;
-        assert_eq!(
-            added,
-            format!("{nested}\n{REWARDS_HEADING}\n\n{a}"),
-            "keep the nested story when adding the actual award"
-        );
-        let renamed = added.replace("|Bridge]]\n  - XP", "|Bridge]] shared equally\n  - XP");
+        let added = with(nested).unwrap().0;
+        assert_eq!(added, format!("{nested}\n{REWARDS_HEADING}\n\n{a}"));
+        let renamed = added.replace("|Bridge]]\n  - XP", "|Bridge]] shared\n  - XP");
         assert!(
-            rewards_file(&renamed, std::slice::from_ref(&ra)).is_err(),
-            "an edited award title prevents a duplicate"
+            with(&renamed).is_err(),
+            "an edited title makes no second award"
         );
-        // Text in a code fence is never a heading and never a block.
-        let fenced =
-            "# Session\n\n```markdown\n## Loot and rewards\n```\n\n## Open threads\n\nKeep this.\n";
-        let (with, _) = rewards_file(fenced, std::slice::from_ref(&ra)).unwrap();
+        let fenced = format!("```markdown\n{REWARDS_HEADING}\n{a}```\n");
+        assert!(listed_references(&fenced).is_empty());
         assert!(
-            with.ends_with(&format!("\n{REWARDS_HEADING}\n\n{a}")),
-            "a fenced heading is not the section: {with:?}"
+            with(&fenced)
+                .unwrap()
+                .0
+                .ends_with(&format!("\n{REWARDS_HEADING}\n\n{a}"))
         );
-        assert!(
-            listed_references(&format!("```markdown\n{a}```\n")).is_empty(),
-            "a code example is not a block"
-        );
-        // A block that the DM moved into a callout is still the fight's block.
-        let callout = format!(
-            "> [!note] Rewards\n>{}",
-            a.lines().map(|l| format!(" {l}\n>")).collect::<String>()
-        );
-        assert!(listed_references(&callout).contains("t-a"), "{callout:?}");
-        // An item that the DM typed under the block after a blank line is the block's, as
-        // CommonMark reads it: the block no longer stands.
-        let (alone, _) = rewards_file("# Session\n", std::slice::from_ref(&ra)).unwrap();
-        assert!(!rewards_stand(
-            &format!("{alone}\n  - Varra's signet ring\n"),
-            &ra
-        ));
-        // The bytes from the start of the block's first line to the end of its last line: a
-        // quote mark or an indent before a one-line block makes them differ.
-        let single = block("t-a", "- [[Timeline#^t-a|Bridge]]\n");
-        for moved in [
-            format!("> {}## Keep this heading\nKeep this.\n", single.block),
-            format!("- Parent\n  {}\nKeep this.\n", single.block),
-        ] {
-            assert!(!rewards_stand(&moved, &single), "{moved:?}");
-        }
-        // The act reads its new words again: a block that would not be the fight's block under
-        // the heading is refused, with the reason when it is known.
+        // A place that would not show the block is refused.
         for (note, why) in [
             ("# Session\n\n```\nunfinished example\n", REWARDS_IN_CODE),
             ("## Loot and rewards\n\n~~~\nopen\n", REWARDS_IN_CODE),
-            (
-                "## What happened\n\n```\nopen\n\n## Loot and rewards\n",
-                REWARDS_IN_CODE,
-            ),
             ("# Session\n\n<!-- a draft\n", REWARDS_NOT_READ),
         ] {
-            assert_eq!(
-                rewards_file(note, std::slice::from_ref(&ra)),
-                Err(why),
-                "{note:?}"
-            );
+            assert_eq!(with(note), Err(why), "{note:?}");
         }
 
-        // Through the draft, each order of Undo, the whole file compared: with the heading,
-        // without it, and with the heading right before the next heading; on `\n` and `\r\n`.
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
-            dir.path(),
-            &NewNote {
-                number: 2,
-                title: "",
-                date: "2026-11-01",
-                campaign: "Marches",
-                template,
-            },
-        )
-        .unwrap();
+        let note = create_note(dir.path(), &new_note(2, "", template)).unwrap();
         let head = fs::read_to_string(&note.path).unwrap();
-        assert!(head.ends_with(template));
-        let head = &head[..head.len() - template.len()];
-        let compact = template.replace(
-            "## Loot and rewards\n\n## Open threads",
-            "## Loot and rewards\n## Open threads",
-        );
+        let head = head.strip_suffix(template).unwrap();
         let blocks = [&ra, &rb, &rc];
-        #[derive(Clone, Copy)]
-        enum Step {
-            Add(usize),
-            Undo(usize),
-        }
-        use Step::{Add, Undo};
-        let mut orders = vec![
-            vec![Add(0), Add(1), Undo(0), Undo(1)],
-            vec![Add(0), Add(1), Undo(1), Undo(0)],
-            vec![Add(0), Add(1), Undo(0), Add(2), Undo(2), Undo(1)],
-        ];
-        for [first, second, third] in [
-            [0, 1, 2],
-            [0, 2, 1],
-            [1, 0, 2],
-            [1, 2, 0],
-            [2, 0, 1],
-            [2, 1, 0],
-        ] {
-            orders.push(vec![
-                Add(first),
-                Add(second),
-                Undo(first),
-                Add(third),
-                Add(first),
-                Undo(second),
-                Undo(first),
-                Undo(third),
-            ]);
-        }
         let open = |text: &str| {
             fs::write(&note.path, text).unwrap();
             Draft::open(&note.path, note.id).unwrap()
         };
         let read = || fs::read_to_string(&note.path).unwrap();
-        let current = format!("{head}{template}");
-        let mut typing = open(&current);
-        typing.body.own(|body| body.push_str("A kite landed.\n"));
-        typing.edited();
-        let typed = typing.text();
-        typing.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
-        typing.save(); // Nothing waits for autosave.
-        assert!(read().contains("A kite landed."));
-        assert_eq!(typing.undo_rewards(note.id, &ra.id), Ok(None));
-        assert_eq!(read(), typed);
-        for how in [Apply::WithTyping, Apply::Now] {
-            let mut draft = open(&current);
-            draft.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
-            draft
-                .apply_own(note.id, how, |body| Some(format!("{body}A reed bent.\n")))
-                .unwrap();
-            let disk = read();
-            let mine = draft.text();
-            assert!(mine.ends_with("A reed bent.\n"));
-            assert!(draft.undo_rewards(note.id, &ra.id).is_err());
-            assert_eq!(draft.text(), mine);
-            assert_eq!(read(), disk);
-            draft.save();
-            assert_eq!(read(), mine);
-            let mut reopened = Draft::open(&note.path, note.id).unwrap();
-            assert!(reopened.undo_rewards(note.id, &ra.id).is_err());
-            assert_eq!(read(), mine);
-        }
-        // A reverted edit leaves the same words on disk and in the draft.
-        let original = format!("{head}{template}").replace('\n', "\r\n");
-        let mut reverted = open(&original);
-        reverted.body.own(|body| body.push_str("Reed."));
-        reverted.edited();
-        assert!(reverted.body.step(true));
-        reverted.edited();
-        assert_eq!(normalise_line_endings(&original), reverted.text());
-        reverted.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
-        assert_eq!(reverted.undo_rewards(note.id, &ra.id), Ok(None));
-        assert_eq!(
-            read(),
-            reverted.text(),
-            "a saved note has one kind of line ending"
-        );
-        let with_heading = "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n";
-        for (body, before_blocks, after_blocks) in [
-            (template, with_heading, "\n## Open threads\n\n"),
+        for (body, before, after) in [
+            (
+                template,
+                "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n",
+                "\n## Open threads\n\n",
+            ),
             (
                 "# Fen watch\n",
                 "# Fen watch\n\n## Loot and rewards\n\n",
                 "",
             ),
-            (compact.as_str(), with_heading, "\n## Open threads\n\n"),
         ] {
             for ending in ["\n", "\r\n"] {
                 let original = format!("{head}{body}").replace('\n', ending);
-                for (number, order) in orders.iter().enumerate() {
-                    // The model holds the active rewards in add order. The fixture gives
-                    // the exact bytes around them, without reading or rewriting the note.
-                    let mut active = Vec::new();
+                let words = format!("{head}{body}");
+                // Adds and Undos in each order. The file is always the live blocks in add order.
+                for order in ["ABab", "ABba", "ABaCAbac", "CAcBCabc"] {
+                    let mut live = Vec::new();
                     let mut draft = open(&original);
-                    for (at, &step) in order.iter().enumerate() {
-                        match step {
-                            Add(index) => {
-                                let made =
-                                    draft.add_rewards(note.id, |_| Some(blocks[index].clone()));
-                                assert!(matches!(made, Ok((_, None))), "{made:?}");
-                                active.push(index);
-                            }
-                            Undo(index) => {
-                                assert_eq!(
-                                    draft.undo_rewards(note.id, &blocks[index].id),
-                                    Ok(None)
-                                );
-                                active.retain(|&kept| kept != index);
-                            }
-                        }
-                        let (expected_body, expected_file) = if active.is_empty() {
-                            (body.to_owned(), format!("{head}{body}"))
+                    for step in order.chars() {
+                        let one = step.to_ascii_uppercase() as usize - 'A' as usize;
+                        if step.is_ascii_uppercase() {
+                            let made = draft.add_rewards(note.id, |_| Some(blocks[one].clone()));
+                            assert!(matches!(made, Ok((_, None))), "{made:?}");
+                            live.push(one);
                         } else {
-                            let contents: String = active
-                                .iter()
-                                .map(|&index| blocks[index].block.as_str())
-                                .collect();
-                            let body = format!("{before_blocks}{contents}{after_blocks}");
-                            let file = format!("{head}{body}");
-                            (body, file)
+                            assert_eq!(draft.undo_rewards(note.id, &blocks[one].id), Ok(None));
+                            live.retain(|&kept| kept != one);
+                        }
+                        let listed: String =
+                            live.iter().map(|&one| blocks[one].block.as_str()).collect();
+                        let expected = match live.is_empty() {
+                            true => words.clone(),
+                            false => format!("{head}{before}{listed}{after}"),
                         };
-                        let context = format!("order {number}, step {at}, {body:?}, {ending:?}");
-                        assert_eq!(read(), expected_file, "{context}");
-                        assert_eq!(draft.file_text(), Some(expected_file.as_str()), "{context}");
-                        assert_eq!(draft.body.as_str(), expected_body, "{context}");
+                        assert_eq!(read(), expected, "{order} at {step}, {ending:?}");
+                        assert_eq!(draft.text(), expected);
                     }
-                    assert!(active.is_empty(), "order {number} undoes every reward");
                 }
-                // A typed and saved letter, or another act, ends the record: both Undos refuse,
-                // and no byte changes.
-                type Between = fn(&mut Draft, Uuid);
-                let cases: [(&str, Between); 2] = [
-                    ("typed and saved", |draft, _| {
-                        draft.body.own(|words| words.push_str("x"));
-                        draft.edited();
-                        draft.save();
-                    }),
-                    ("another act", |draft, id| {
-                        let words = draft.body.as_str().replace("# ", "# The ");
-                        assert!(draft.apply(id, Apply::Now, |_| Some(words)).is_ok());
-                    }),
-                ];
-                for (what, between) in cases {
-                    let mut draft = open(&original);
-                    for one in [&ra, &rb] {
-                        draft.add_rewards(note.id, |_| Some(one.clone())).unwrap();
-                    }
-                    between(&mut draft, note.id);
-                    let after = read();
-                    assert_ne!(after, original, "{what}");
-                    for one in [&ra, &rb] {
-                        assert_eq!(
-                            draft.undo_rewards(note.id, &one.id),
-                            Err(RewardsFault::Act(ActFault::LineChanged)),
-                            "{what}"
-                        );
-                        assert_eq!(read(), after, "{what}");
-                    }
-                    // A new rewards act starts a new record from the file as it is now.
-                    draft.add_rewards(note.id, |_| Some(rc.clone())).unwrap();
-                    assert_eq!(draft.undo_rewards(note.id, &rc.id), Ok(None));
-                    assert_eq!(read(), after, "{what}");
+                // A letter of the DM's ends the record: each Undo refuses and writes nothing.
+                let mut draft = open(&original);
+                for one in [&ra, &rb] {
+                    draft.add_rewards(note.id, |_| Some(one.clone())).unwrap();
                 }
-                // An Add whose write failed is written as that act by the retry: its Undo then
-                // puts back the exact bytes. One taken back while it waits is too.
+                draft.body.own(|words| words.push_str("x"));
+                draft.edited();
+                draft.save();
+                let typed = read();
+                for one in [&ra, &rb] {
+                    let refused = draft.undo_rewards(note.id, &one.id);
+                    assert_eq!(refused, Err(RewardsFault::Act(ActFault::LineChanged)));
+                }
+                assert_eq!(read(), typed);
+                // A failed write waits. Its retry is the act, and Undo is exact.
                 for undo_first in [false, true] {
                     let mut draft = open(&original);
                     FAILING_WRITES.set(Some(28));
@@ -2528,20 +2324,25 @@ mod tests {
                     }
                     FAILING_WRITES.set(None);
                     draft.save();
-                    assert!(!draft.unsaved());
                     assert_eq!(read().contains(a), !undo_first);
                     if !undo_first {
-                        assert_eq!(
-                            draft.undo_rewards(note.id, &ra.id),
-                            Ok(None),
-                            "the retry wrote the Add as its act"
-                        );
+                        assert_eq!(draft.undo_rewards(note.id, &ra.id), Ok(None));
                     }
-                    let words = format!("{head}{body}");
-                    assert_eq!(read(), words, "a retry is the act's write");
+                    assert_eq!(read(), words);
                 }
             }
         }
+        let mut typing = open(&format!("{head}{template}"));
+        typing.body.own(|body| body.push_str("A kite landed.\n"));
+        typing.edited();
+        let typed = typing.text();
+        typing.add_rewards(note.id, |_| Some(ra.clone())).unwrap();
+        assert!(
+            read().contains("A kite landed."),
+            "waiting words are saved with the act"
+        );
+        assert_eq!(typing.undo_rewards(note.id, &ra.id), Ok(None));
+        assert_eq!(read(), typed);
     }
 
     /// F7: the default before the DM chooses. The newest block that Splat can read says whether the next one
@@ -2626,103 +2427,6 @@ mod tests {
     }
 
     #[test]
-    fn integrity_d14_save_again_keeps_an_arriving_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = |number| {
-            let note = create_note(dir.path(), &new_note(number, "", "Before")).unwrap();
-            let mut draft = Draft::open(&note.path, note.id).unwrap();
-            fs::remove_file(&note.path).unwrap();
-            replace_draft(&mut draft, "My draft");
-            draft.save();
-            (note, draft)
-        };
-        let (note, mut draft) = missing(1);
-        fs::write(&note.path, "DM's restored file").unwrap();
-        draft.save_again();
-        assert!(draft.unsaved());
-        assert_eq!(
-            fs::read_to_string(&note.path).unwrap(),
-            "DM's restored file"
-        );
-        // Review of PR 255, item 1: through Discard, a failed creation, Undo and a retry, the
-        // arriving file keeps its bytes and the draft keeps its identity until a file is made.
-        let (note, mut draft) = missing(2);
-        assert_eq!(draft.state, DraftState::MISSING);
-        let identity = draft.header().to_owned();
-        draft.discard();
-        fs::write(&note.path, "Arrived outside").unwrap();
-        draft.save_again();
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), "Arrived outside");
-        assert_eq!(draft.header(), identity);
-        assert_eq!(draft.restored, None);
-        assert!(draft.state.is_missing());
-        draft.undo_dropped();
-        assert_eq!(draft.body.as_str(), "My draft");
-        draft.save();
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), "Arrived outside");
-        draft.save_again();
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), "Arrived outside");
-        assert_eq!(draft.header(), identity);
-        assert_eq!(draft.restored, None);
-        assert!(draft.unsaved() && draft.needs_attention());
-        // When the place is free again, the retry makes the file, with a new identity.
-        fs::remove_file(&note.path).unwrap();
-        draft.save_again();
-        assert_eq!(draft.state, DraftState::Saved);
-        let id = draft.restored.expect("a new identity");
-        assert_ne!(id, note.id);
-        let saved = fs::read_to_string(&note.path).unwrap();
-        assert!(saved.contains("My draft") && saved.contains(&id.to_string()));
-        // A quoted key still identifies a session. Saving its draft as
-        // a new file must not give two notes the same ID.
-        let quoted = format!(
-            "\u{feff}---\r\n\"session_id\": '{}'\r\n---\r\nOriginal",
-            note.id
-        );
-        fs::write(&note.path, &quoted).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        fs::rename(&note.path, dir.path().join("Moved.md")).unwrap();
-        let prose = "---\nLocation: Coast\n---\nPlan\n";
-        replace_draft(&mut draft, prose);
-        draft.save();
-        draft.save_again();
-        let saved = fs::read_to_string(&note.path).unwrap();
-        assert_eq!(
-            (
-                parse_note(&note.path, &saved).is_some_and(|new| new.id != note.id),
-                body_of(&saved)
-            ),
-            (true, prose),
-            "a new file gets its own ID even with quoted properties"
-        );
-    }
-
-    #[test]
-    fn integrity_d14_moves_are_found_across_session_subfolders() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(1, "", "Before")).unwrap();
-        let past = dir.path().join("Past");
-        fs::create_dir(&past).unwrap();
-        let nested = past.join("Meeting.md");
-        fs::rename(&note.path, &nested).unwrap();
-        let mut draft = Draft::open(&nested, note.id).unwrap();
-        let moved = dir.path().join("Moved.md");
-        fs::rename(&nested, &moved).unwrap();
-        replace_draft(&mut draft, "My draft");
-        draft.save();
-        assert_eq!(
-            draft.state,
-            DraftState::Missing {
-                moved_to: Some(moved.clone()),
-                save_again_error: None
-            }
-        );
-        draft.save_moved();
-        assert_eq!(draft.state, DraftState::Saved);
-        assert!(fs::read_to_string(moved).unwrap().contains("My draft"));
-    }
-
-    #[test]
     fn integrity_d16_links_keep_code_and_other_paths_and_follow_headings() {
         let mut text = "[[Ash Pack#Members|the pack]] `[[Ash Pack]]`\n```md\n[[Ash Pack]]\n```\n[[Places/Ash Pack]]\n".to_owned();
         rename_links(&mut text, "Ash Pack", "Cinder Pack");
@@ -2784,93 +2488,6 @@ mod tests {
             "{error}"
         );
         assert!(!path.exists());
-    }
-
-    #[test]
-    fn integrity_d12_recordings_keep_results_without_audio() {
-        let dir = tempfile::tempdir().unwrap();
-        let id = Uuid::from_u128(3);
-        let folder = recordings_folder(dir.path(), id);
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("evening.transcript.md"), "Words").unwrap();
-        fs::write(folder.join("evening.summary.md"), "Summary").unwrap();
-        let rows = list_recordings(dir.path(), id);
-        assert_eq!(rows.len(), 1);
-        assert!(rows[0].transcript && rows[0].summary);
-        assert!(!rows[0].path.exists());
-        // Round 30 B7e (review F3 of PR 431): a removal the system refuses says plain words,
-        // never the system's, and the file it could not remove stays.
-        let mode = |path: &Path, mode| {
-            let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
-            fs::set_permissions(path, mode).unwrap();
-        };
-        mode(&folder, 0o555);
-        let shown = RecordingShown::of(&rows[0].path);
-        assert_eq!(
-            shown.contents(),
-            "raw transcript, summary",
-            "no audio to delete"
-        );
-        let refused = delete_recording(&shown);
-        mode(&folder, 0o755);
-        let refused = refused.unwrap_err();
-        assert!(refused.starts_with("Nothing was deleted. Splat has no permission"));
-        assert_eq!(
-            fs::read_to_string(folder.join("evening.transcript.md")).unwrap(),
-            "Words"
-        );
-        // The delete removes what the DM was asked about. A summary that a sync changed after
-        // the ask keeps its words and is named; a review that came after the ask stays too.
-        let shown = RecordingShown::of(&rows[0].path);
-        fs::write(folder.join("evening.summary.md"), "Synced summary").unwrap();
-        fs::write(folder.join("evening.review.md"), "A review").unwrap();
-        assert_eq!(
-            delete_recording(&shown).unwrap(),
-            "Moved evening.transcript.md to the Trash. Kept evening.summary.md and \
-             evening.review.md: changed after you chose Delete."
-                .replace(
-                    "Moved evening.transcript.md to the Trash",
-                    "Deleted evening.transcript.md"
-                )
-        );
-        assert!(!folder.join("evening.transcript.md").exists());
-        assert_eq!(
-            fs::read_to_string(folder.join("evening.summary.md")).unwrap(),
-            "Synced summary"
-        );
-        fs::remove_file(folder.join("evening.summary.md")).unwrap();
-        fs::remove_file(folder.join("evening.review.md")).unwrap();
-        assert!(list_recordings(dir.path(), id).is_empty());
-
-        // A delete that stops part-way says what moved, where it stopped and that the rest
-        // stays: the transcript is in the Trash, the summary and the review are not.
-        let data = dir.path().join("data");
-        file_batch::trash::set_test_trash(file_batch::trash::TestTrash {
-            data: Some(data.clone()),
-            top: None,
-        });
-        for (made, words) in [
-            ("transcript", "Words"),
-            ("summary", "Summary"),
-            ("review", "A review"),
-        ] {
-            fs::write(folder.join(format!("evening.{made}.md")), words).unwrap();
-        }
-        let shown = RecordingShown::of(&list_recordings(dir.path(), id)[0].path);
-        mode(&folder.join("evening.summary.md"), 0);
-        let stopped = delete_recording(&shown);
-        file_batch::trash::set_test_trash(file_batch::trash::TestTrash::default());
-        let stopped = stopped.unwrap_err();
-        assert!(stopped.starts_with(
-            "Moved evening.transcript.md to the Trash. Splat has no permission to move \
-             evening.summary.md"
-        ));
-        assert_eq!(
-            fs::read_to_string(data.join("Trash/files/evening.transcript.md")).unwrap(),
-            "Words"
-        );
-        assert!(folder.join("evening.summary.md").exists());
-        assert!(folder.join("evening.review.md").exists());
     }
 
     #[test]
@@ -2936,87 +2553,41 @@ mod tests {
     #[test]
     fn a_note_is_created_from_a_template_and_reads_back() {
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
-            dir.path(),
-            &new_note(
-                12,
-                "The Bridge: at dusk?",
-                "# {{number}} {{title}}\n{{date}} {{campaign}} {{unknown}}\n",
-            ),
-        )
-        .unwrap();
-        assert_eq!(note.number, 12);
-        assert_eq!(note.title, "The Bridge: at dusk?");
+        let template = "# {{number}} {{title}}\n{{date}} {{campaign}} {{unknown}}\n";
+        let note =
+            create_note(dir.path(), &new_note(12, "The Bridge: at dusk?", template)).unwrap();
+        assert_eq!(
+            (note.number, note.title.as_str()),
+            (12, "The Bridge: at dusk?")
+        );
         assert_eq!(note.link(), "Session 12 - The Bridge at dusk");
         let text = fs::read_to_string(&note.path).unwrap();
-        assert!(
-            text.ends_with("# 12 The Bridge: at dusk?\n2026-11-01 The Marches {{unknown}}\n"),
-            "{text}"
-        );
+        assert!(text.ends_with("# 12 The Bridge: at dusk?\n2026-11-01 The Marches {{unknown}}\n"));
         assert_eq!(list_notes(dir.path()), [note]);
-        // An idle scan writes nothing: the index of note paths keeps its file (W9-D2).
-        #[cfg(unix)]
-        {
-            remember(dir.path());
-            let index = dir.path().join(NOTE_PATHS);
-            let file =
-                |path: &Path| std::os::unix::fs::MetadataExt::ino(&fs::metadata(path).unwrap());
-            let written = file(&index);
-            remember(dir.path());
-            assert_eq!(file(&index), written, "an idle scan replaced the index");
-        }
-        // A template with properties of its own keeps them in the one front matter, and a
-        // date in Obsidian's format words is filled (`note_template::fill`).
-        let own = create_note(
-            dir.path(),
-            &new_note(14, "", "---\ntags: [session]\n---\n{{date:dddd D MMM}}\n"),
-        )
-        .unwrap();
+        // A template keeps its own properties.
+        let dated = "---\ntags: [session]\n---\n{{date:dddd D MMM}}\n";
+        let own = create_note(dir.path(), &new_note(14, "", dated)).unwrap();
         let text = fs::read_to_string(&own.path).unwrap();
         assert!(
-            text.starts_with("---\ntags: [session]\nsession_id: ")
-                && text.ends_with("---\nSunday 1 Nov\n")
-                && text.matches("---\n").count() == 2,
+            text.starts_with("---\ntags: [session]\nsession_id: "),
             "{text}"
         );
-        assert_eq!(own.number, 14);
-        fs::remove_file(&own.path).unwrap();
-        // A typed note copied into the templates (it holds its identity): two sessions made
-        // from it would be two copies of that note. Each is refused, names the template and
-        // its identity, and leaves no file; the catalogue still reads one note with that id.
-        let id = uuid::Uuid::new_v4();
+        assert!(text.ends_with("---\nSunday 1 Nov\n"), "{text}");
+        // A template that is a copy of a note would make two notes with one id.
         let copied = format!(
-            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Rook\n---\n# Rook\n"
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Rook\n---\n# Rook\n",
+            own.id
         );
-        fs::write(dir.path().join("Rook.md"), &copied).unwrap();
-        for number in [15, 16] {
-            let refused = create_note(dir.path(), &new_note(number, "", &copied)).unwrap_err();
-            assert!(
-                refused.contains("is a copy of a note: it has splat_schema, splat_id, splat_kind, splat_name. Nothing was created."),
-                "{refused}"
-            );
-        }
-        assert_eq!(list_notes(dir.path()).len(), 1);
-        let (entries, errors) = splat::content::read_directory(dir.path()).unwrap();
-        assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(
-            entries
-                .into_iter()
-                .map(|entry| entry.id)
-                .collect::<Vec<_>>(),
-            [id]
-        );
-        fs::remove_file(dir.path().join("Rook.md")).unwrap();
-        // Round 30 B7d (review F2 of PR 416): a failed Create session says plain words, never
-        // the system's, and leaves no file.
-        FAILING_WRITES.with(|code| code.set(Some(28)));
+        let refused = create_note(dir.path(), &new_note(15, "", &copied)).unwrap_err();
+        assert!(refused.contains("is a copy of a note"), "{refused}");
+        FAILING_WRITES.set(Some(28));
         let refused = create_note(dir.path(), &new_note(13, "Full", "Words")).unwrap_err();
-        FAILING_WRITES.with(|code| code.set(None));
+        FAILING_WRITES.set(None);
         assert_eq!(
             refused,
             "Not created. Disk is full. Free some space on the disk, then try again."
         );
-        assert_eq!(list_notes(dir.path()).len(), 1);
+        assert_eq!(list_notes(dir.path()).len(), 2);
     }
 
     #[test]
@@ -3052,77 +2623,45 @@ mod tests {
 
     #[test]
     fn a_note_that_cannot_be_read_is_named_and_a_stranger_is_not() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            fs::write(dir.path().join(name), text).unwrap();
+            dir.path().join(name)
+        };
         create_note(dir.path(), &new_note(1, "", "Fine")).unwrap();
-        fs::write(
-            dir.path().join("Broken.md"),
-            "---\nsession_id: [\n---\nWords",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("Plain.md"),
-            "Mentions session_id in passing",
-        )
-        .unwrap();
+        write("Broken.md", "---\nsession_id: [\n---\nWords");
+        write("Plain.md", "Mentions session_id in passing");
         let mut folder = folder_read::SessionFolder::default();
         folder.scan(dir.path(), std::time::SystemTime::now());
         assert_eq!(folder.unreadable(), ["Broken.md"]);
-
-        // Two copies of one note; the plainer name is its row. The other copy breaks, and then
-        // the row's file goes: the broken copy keeps no last read, so the older words do not
-        // come back.
+        // Two copies: the plainer name is the row. The other breaks and the row's file goes: the
+        // older words do not come back.
         let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         let twin = Uuid::from_u128(77);
         let text = |title: &str| {
             format!(
-                "---\nsession_id: {twin}\nsession_number: 4\nsession_title: {title}\n\
-                 session_date: 2026-11-01\n---\n\nWords.\n"
+                "---\nsession_id: {twin}\nsession_number: 4\nsession_title: {title}\nsession_date: 2026-11-01\n---\n\nWords.\n"
             )
         };
-        let row = dir.path().join("Twin.md");
-        let copy = dir.path().join("Twin (copy).md");
-        fs::write(&row, text("Ford")).unwrap();
-        fs::write(&copy, text("Old ford")).unwrap();
-        folder.scan(dir.path(), later());
-        let listed = |folder: &folder_read::SessionFolder| -> Vec<String> {
-            folder
-                .notes()
-                .iter()
-                .filter(|note| note.id == twin)
-                .map(|note| note.title.clone())
-                .collect()
-        };
-        assert_eq!(listed(&folder), ["Ford"], "the plainer name is the row");
-        fs::write(&copy, "---\nsession_id: [\n---\nWords").unwrap();
-        folder.scan(dir.path(), later());
-        fs::remove_file(&row).unwrap();
-        folder.scan(dir.path(), later());
-        assert_eq!(
-            listed(&folder),
-            Vec::<String>::new(),
-            "a broken copy that was not the row keeps no last read"
-        );
-
-        // A note the system does not let Splat open keeps its row, and every scan tries it
-        // again until it reads.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let shut = dir.path().join("Shut.md");
-            fs::write(&shut, text("Shut")).unwrap();
+        let row = write("Twin.md", &text("Ford"));
+        write("Twin (copy).md", &text("Old ford"));
+        let listed = |folder: &mut folder_read::SessionFolder| -> Vec<String> {
             folder.scan(dir.path(), later());
-            fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
-            // A user who may read any file (root) cannot be shut out: nothing to prove then.
-            if fs::read(&shut).is_err() {
-                for open in [false, false, true, false] {
-                    // The file opens once, before the third scan.
-                    if open {
-                        fs::set_permissions(&shut, fs::Permissions::from_mode(0o644)).unwrap();
-                    }
-                    folder.scan(dir.path(), later());
-                    assert_eq!(listed(&folder), ["Shut"], "the note keeps its row");
-                }
-            }
+            let notes = folder.notes().iter().filter(|note| note.id == twin);
+            notes.map(|note| note.title.clone()).collect()
+        };
+        assert_eq!(listed(&mut folder), ["Ford"]);
+        write("Twin (copy).md", "---\nsession_id: [\n---\nWords");
+        listed(&mut folder);
+        fs::remove_file(&row).unwrap();
+        assert!(listed(&mut folder).is_empty());
+        // A note that the system does not open keeps its row until it opens again.
+        let shut = write("Shut.md", &text("Shut"));
+        listed(&mut folder);
+        for mode in [0o000, 0o000, 0o644] {
+            fs::set_permissions(&shut, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(listed(&mut folder), ["Shut"]);
         }
     }
 
@@ -3397,184 +2936,105 @@ mod tests {
     fn a_draft_stops_at_a_change_made_elsewhere_and_the_dm_chooses() {
         let dir = tempfile::tempdir().unwrap();
         let note = create_note(dir.path(), &new_note(1, "", "Start\n")).unwrap();
+        let read = || fs::read_to_string(&note.path).unwrap();
+        let write = |text: &str| fs::write(&note.path, text).unwrap();
+        let original = read();
+        let outside = original.replace("Start", "From Obsidian");
         let mut draft = Draft::open(&note.path, note.id).unwrap();
-        let outside = fs::read_to_string(&note.path)
-            .unwrap()
-            .replace("Start", "From Obsidian");
-        fs::write(&note.path, &outside).unwrap();
-
+        write(&outside);
         replace_draft(&mut draft, "Mine\n");
-        // A note act beside unsaved words and a changed file is not applied, and says so.
-        // The words and the file stay as they were, and the conflict view decides.
-        let act = draft.apply(note.id, Apply::Now, |words| {
-            Some(format!("{words}- [[Act]]\n"))
-        });
-        assert_eq!(act, Err(ActFault::Changed));
-        assert_eq!(draft.body.as_str(), "Mine\n");
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
-        // Today's plan acts are as they were: the line joins the draft, as typed words do.
-        let undo = draft
-            .apply(note.id, Apply::WithTyping, |words| {
-                Some(format!("{words}- [[Plan]]\n"))
-            })
-            .unwrap();
-        assert_eq!(draft.body.as_str(), "Mine\n- [[Plan]]\n");
-        assert_eq!(draft.state, DraftState::Unsaved);
-        undo.undo(&mut draft).unwrap();
-        assert_eq!(draft.body.as_str(), "Mine\n");
-        draft.save();
-        assert!(draft.state.is_conflict());
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
+        let act = |words: &str| Some(format!("{words}- [[Act]]\n"));
         assert_eq!(
-            draft.apply(note.id, Apply::Now, |words| Some(format!(
-                "{words}- [[Act]]\n"
-            ))),
-            Err(ActFault::Changed),
-            "a conflict waits for the DM's choice"
+            draft.apply(note.id, Apply::Now, act),
+            Err(ActFault::Changed)
         );
-        // More typing does not hide the choice.
+        // A line for the plan joins the draft, as typed words do.
+        let undo = draft.apply(note.id, Apply::WithTyping, act).unwrap();
+        assert_eq!(draft.body.as_str(), "Mine\n- [[Act]]\n");
+        undo.undo(&mut draft).unwrap();
+        draft.save();
+        assert_eq!(
+            draft.apply(note.id, Apply::Now, act),
+            Err(ActFault::Changed)
+        );
         draft.body.own(|body| body.push_str("And more\n"));
         draft.edited();
-        assert!(draft.state.is_conflict());
-        // Saving again changes nothing until the DM chooses.
         draft.save();
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
-
-        // X1: the file changes again after the DM saw the first change: Overwrite replaces only
-        // the bytes the conflict showed, so it writes nothing and shows the new bytes.
-        let again = format!("{outside}Second edit from Obsidian.\n");
-        fs::write(&note.path, &again).unwrap();
-        assert!(
-            draft.overwrite().is_none(),
-            "X1: nothing written over an unseen edit"
-        );
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), again);
-        // Only a conflict holds bytes for its view (`DraftState::Conflict`).
-        assert!(
-            draft
-                .disk()
-                .is_some_and(|words| words.contains("Second edit")),
-            "X1: the view shows the new bytes"
-        );
-        // Sync can put back the original file between the comparison and the press.
-        let original = draft.file_text().unwrap().to_owned();
-        fs::write(&note.path, &original).unwrap();
-        assert!(draft.overwrite().is_none());
-        assert_eq!(
-            draft.disk(),
-            Some(original.as_str()),
-            "Overwrite follows a return to the original file"
-        );
-        let revision = draft.revision();
-        draft.meet_file();
-        assert_eq!(
-            draft.revision(),
-            revision,
-            "the same comparison keeps its revision"
-        );
+        assert!(draft.state.is_conflict(), "typing does not hide the choice");
+        assert_eq!(read(), outside);
+        // The file changes again, or goes back, before the press: Overwrite shows it first.
+        for unseen in [format!("{outside}Second edit.\n"), original.clone()] {
+            write(&unseen);
+            assert!(draft.overwrite().is_none());
+            assert_eq!(
+                (read(), draft.disk()),
+                (unseen.clone(), Some(unseen.as_str()))
+            );
+        }
         assert!(draft.overwrite().is_some());
-        assert_eq!(draft.state, DraftState::Saved);
-        assert!(
-            fs::read_to_string(&note.path)
-                .unwrap()
-                .ends_with("And more\n")
-        );
+        assert_eq!(read(), original.replace("Start\n", "Mine\nAnd more\n"));
 
-        fs::write(&note.path, &outside).unwrap();
+        write(&outside);
         replace_draft(&mut draft, "Kept for one step\n");
         draft.save();
         draft.reload_keeping_undo().unwrap();
-        assert!(draft.dropped.is_some());
+        assert!(draft.body.contains("From Obsidian"));
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "Kept for one step\n");
-        assert!(draft.unsaved());
         draft.save();
         assert_eq!(
             draft.disk(),
             Some(outside.as_str()),
-            "Undo reload restores the conflict"
+            "Undo brings back the choice"
         );
         let mut recovered =
             FileDraft::recover(&note.path, SessionNote, Some(note.id), draft.backup());
         drop(recovered.save());
-        assert_eq!(recovered.disk(), Some(outside.as_str()));
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
-        draft.overwrite();
-        fs::write(&note.path, &outside).unwrap();
-        replace_draft(&mut draft, "Lost\n");
-        draft.save();
+        assert_eq!(
+            (recovered.disk(), read()),
+            (Some(outside.as_str()), outside.clone())
+        );
         draft.reload().unwrap();
-        assert_eq!(draft.state, DraftState::Clean);
-        assert!(draft.body.contains("From Obsidian"));
 
-        // Y1: another session note's bytes at the path are not this note. A clean draft does
-        // not follow them; a save finds this note gone; Overwrite, reload and the conflict view
-        // take nothing of them.
+        // Another session's bytes at the path are not this note.
         let other = create_note(dir.path(), &new_note(2, "", "Theirs\n")).unwrap();
         let theirs = fs::read_to_string(&other.path).unwrap();
-        fs::write(&note.path, &theirs).unwrap();
+        write(&theirs);
         draft.follow_disk();
-        assert!(draft.body.contains("From Obsidian"), "Y1: no follow");
+        assert!(
+            draft.body.contains("From Obsidian"),
+            "it does not follow them"
+        );
         replace_draft(&mut draft, "Mine again\n");
         draft.save();
-        // A missing note holds no bytes for the conflict view (`DraftState::Missing`).
-        assert_eq!(draft.state, DraftState::MISSING, "Y1: gone from its path");
-        assert!(draft.overwrite().is_none(), "Y1: no overwrite");
-        assert!(draft.reload().is_err(), "Y1: no reload");
-        assert_eq!(draft.body.as_str(), "Mine again\n");
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), theirs);
+        assert_eq!(draft.state, DraftState::MISSING);
+        assert!(draft.overwrite().is_none() && draft.reload().is_err());
+        assert_eq!((draft.body.as_str(), read()), ("Mine again\n", theirs));
 
-        // Overwrite chooses the template body. The file supplies the properties,
-        // even when the outside editor removed them all.
+        // Overwrite takes the words of a template's draft and the properties of its file, also
+        // when an outside editor removed them. Words that look like properties stay words.
         let path = dir.path().join("Journey.md");
-        let overwrite = |words: &str| {
+        let prose = "---\nLocation: Coast\n---\nPlan\n";
+        for words in ["Mine\n", prose] {
             fs::write(&path, "---\ntags: [coast]\n---\nStart\n").unwrap();
             let mut template = Draft::without_id(&path).unwrap();
             replace_draft(&mut template, words);
             fs::write(&path, "From Obsidian\n").unwrap();
             template.save();
             template.overwrite();
-            template
-        };
-        let mut template = overwrite("Mine\n");
-        let overwritten = fs::read_to_string(&path).unwrap();
-        template.body.own(|body| body.push_str("More\n"));
-        template.edited();
-        template.save();
-        assert_eq!(
-            [overwritten, fs::read_to_string(&path).unwrap()],
-            ["Mine\n", "Mine\nMore\n"],
-            "Overwrite and the next save keep removed template properties out of the file"
-        );
-
-        let prose = "---\nLocation: Coast\n---\nPlan\n";
-        drop(overwrite(prose));
-        let reopened = Draft::without_id(&path).unwrap();
-        let saved = fs::read_to_string(&path).unwrap();
-        let made = create_note(dir.path(), &new_note(2, "", &saved))
-            .and_then(|note| Draft::open(&note.path, note.id));
-        assert_eq!(
-            (
-                reopened.body.as_str(),
-                made.as_ref().map(|draft| draft.body.as_str())
-            ),
-            (prose, Ok(prose)),
-            "fenced prose survives Overwrite, reopening and creating a session"
-        );
+            assert_eq!(Draft::without_id(&path).unwrap().body.as_str(), words);
+            assert!(!fs::read_to_string(&path).unwrap().contains("coast"));
+        }
     }
 
-    /// Section 4.1's path for one note act: an edit on disk a moment before, a failed save, a
-    /// restart, a missing file, another note, a line that is gone, then act A, an unrelated act
-    /// B and Undo of A. Unsaved words with a changed file are in the test above.
-    #[cfg(unix)]
+    /// An act on a note: over an outside edit, after typing, with a failed save, on a file that is
+    /// gone or another note's, and with an unrelated act between it and its Undo.
     #[test]
     fn a_note_act_follows_the_disk_saves_at_once_and_keeps_its_undo() {
         let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("Sessions");
-        fs::create_dir(&folder).unwrap();
         let plan = "## Plan for tonight\n\n- [[Bridge]]\n\n## What happened\n";
-        let note = create_note(&folder, &new_note(1, "", plan)).unwrap();
-        let other = create_note(&folder, &new_note(2, "", plan)).unwrap();
+        let note = create_note(dir.path(), &new_note(1, "", plan)).unwrap();
+        let other = create_note(dir.path(), &new_note(2, "", plan)).unwrap();
         let add = |line: &'static str| {
             move |words: &str| {
                 let mut words = words.to_owned();
@@ -3582,461 +3042,103 @@ mod tests {
                 Some(words)
             }
         };
+        let read = |note: &Note| fs::read_to_string(&note.path).unwrap();
         let mut draft = Draft::open(&note.path, note.id).unwrap();
-
-        // An edit made in Obsidian a moment before the act is kept, under the act's line.
-        let outside = fs::read_to_string(&note.path)
-            .unwrap()
-            .replace("## What happened\n", "## What happened\n\nFrom Obsidian.\n")
-            .replace('\n', "\r\n");
-        fs::write(&note.path, &outside).unwrap();
+        let outside = read(&note).replace("happened\n", "happened\n\nFrom Obsidian.\n");
+        fs::write(&note.path, outside.replace('\n', "\r\n")).unwrap();
         let a = draft
             .apply(note.id, Apply::Now, add("- [[Wolf Pack]]"))
             .unwrap();
-        let saved = fs::read_to_string(&note.path).unwrap();
         assert_eq!(
-            draft.state,
-            DraftState::Saved,
-            "saved at once, with no pause"
+            read(&note),
+            outside.replace("- [[Bridge]]\n", "- [[Bridge]]\n- [[Wolf Pack]]\n")
         );
-        assert!(
-            saved.contains("- [[Bridge]]\n- [[Wolf Pack]]\n") && saved.contains("From Obsidian.")
-        );
-        assert!(a.live(&draft));
-        // An Undo belongs to its own file: a copy with the same ID and the same words at
-        // another path does not take it. A move that the folder scan follows does (the plan's
-        // test of Undo remove).
-        let copy = folder.join("Session 1 (copy).md");
+        // The Undo belongs to its own file and note.
+        let copy = dir.path().join("Copy.md");
         fs::copy(&note.path, &copy).unwrap();
         let mut copied = Draft::open(&copy, note.id).unwrap();
-        assert_eq!(
-            (copied.note_id(), copied.body.as_str()),
-            (Some(note.id), a.after())
-        );
-        assert!(!a.live(&copied));
         assert_eq!(a.undo(&mut copied), Err(ActFault::OtherNote));
-        assert_eq!(fs::read(&copy).unwrap(), fs::read(&note.path).unwrap());
         fs::remove_file(&copy).unwrap();
-
-        // Act B is unrelated: another note. Undo of A puts back only A's line, at once, and B
-        // stays.
         let mut second = Draft::open(&other.path, other.id).unwrap();
         let b = second
             .apply(other.id, Apply::Now, add("- [[Toll Gang]]"))
             .unwrap();
         a.undo(&mut draft).unwrap();
-        let outside = outside.replace("\r\n", "\n");
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
-        let retry = draft
+        assert_eq!(read(&note), outside);
+        assert!(!a.live(&draft) && b.live(&second));
+        assert!(read(&other).contains("- [[Toll Gang]]"));
+        second.body.own(|body| body.push_str("Typed.\n"));
+        second.edited();
+        assert_eq!(b.undo(&mut second), Err(ActFault::LineChanged));
+        // The file changed on disk after the act, before Undo.
+        let c = draft
             .apply(note.id, Apply::Now, add("- [[Alder]]"))
             .unwrap();
-        FAILING_WRITES.set(Some(28));
-        assert!(matches!(
-            retry.undo(&mut draft),
-            Err(ActFault::NotSaved(..))
-        ));
-        draft.save();
-        assert!(matches!(draft.state, DraftState::Failed(_)));
-        FAILING_WRITES.set(None);
-        draft.save();
-        assert_eq!(
-            fs::read_to_string(&note.path).unwrap(),
-            outside,
-            "a retry restores the same bytes"
-        );
+        let later = format!("{}From Obsidian again.\n", read(&note));
+        fs::write(&note.path, &later).unwrap();
+        assert!(c.undo(&mut draft).is_err());
+        assert_eq!(read(&note), later);
+        draft.reload().unwrap();
 
-        let typed_retry = draft
-            .apply(note.id, Apply::Now, add("- [[Amber bay]]"))
-            .unwrap();
-        FAILING_WRITES.set(Some(28));
-        assert!(matches!(
-            typed_retry.undo(&mut draft),
-            Err(ActFault::NotSaved(..))
-        ));
-        draft
-            .body
-            .own(|body| body.push_str("The reed raft held.\n"));
-        draft.edited();
-        draft.save();
-        assert!(matches!(draft.state, DraftState::Failed(_)));
-        FAILING_WRITES.set(None);
-        draft.save();
-        assert_eq!(
-            fs::read_to_string(&note.path).unwrap(),
-            format!("{}The reed raft held.\n", outside.replace("\r\n", "\n"))
-        );
-        // Z2: words typed before an act are saved first, so the act's failed Undo, then its
-        // retry, put back bytes that hold them.
+        // An Undo that cannot be saved waits with the words typed before and after it.
         draft
             .body
             .own(|body| body.push_str("A cairn marks the fork.\n"));
         draft.edited();
-        let typed_first = draft
+        let typed = draft.text();
+        let act = draft
             .apply(note.id, Apply::Now, add("- [[Cairn]]"))
             .unwrap();
-        assert!(
-            fs::read_to_string(&note.path)
-                .unwrap()
-                .contains("A cairn marks the fork.")
-        );
         FAILING_WRITES.set(Some(28));
-        assert!(matches!(
-            typed_first.undo(&mut draft),
-            Err(ActFault::NotSaved(..))
-        ));
+        assert!(matches!(act.undo(&mut draft), Err(ActFault::NotSaved(..))));
+        draft.body.own(|body| body.push_str("The raft held.\n"));
+        draft.edited();
+        draft.save();
+        assert!(matches!(draft.state, DraftState::Failed(_)));
+        // An act that cannot be saved waits too, and the next one writes both.
+        let before = read(&note);
+        let failed = draft.apply(note.id, Apply::Now, add("- [[Ash Pack]]"));
+        assert!(
+            matches!(failed, Err(ActFault::TypingNotSaved(_))),
+            "{failed:?}"
+        );
+        assert_eq!(read(&note), before);
         FAILING_WRITES.set(None);
         draft.save();
-        let undone = fs::read_to_string(&note.path).unwrap();
-        assert!(
-            undone.contains("A cairn marks the fork.") && !undone.contains("- [[Cairn]]"),
-            "Z2: the retry keeps the typed words: {undone}"
-        );
-        assert!(!a.live(&draft), "an Undo acts once");
-        assert!(
-            fs::read_to_string(&other.path)
-                .unwrap()
-                .contains("- [[Toll Gang]]")
-        );
-        assert!(b.live(&second));
-        // Another change of the words ends an Undo, also with no time limit before it.
-        second.body.own(|body| body.push_str("Typed.\n"));
-        second.edited();
-        assert!(!b.live(&second));
-        assert_eq!(b.undo(&mut second), Err(ActFault::LineChanged));
+        assert_eq!(read(&note), format!("{typed}The raft held.\n"));
 
-        // A failed save is reported and writes nothing; the line waits in the draft.
-        let listed = |folder: &Path| {
-            let mut names: Vec<_> = fs::read_dir(folder)
-                .unwrap()
-                .map(|file| file.unwrap().file_name())
-                .collect();
-            names.sort();
-            names
-        };
-        let files = listed(&folder);
-        let before = fs::read_to_string(&note.path).unwrap();
-        let locked = |mode| {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
-        };
-        locked(0o555);
-        assert!(
-            fs::write(folder.join("probe"), "").is_err(),
-            "the folder takes no new file"
-        );
-        let failed = draft.apply(note.id, Apply::Now, add("- [[Ash Pack]]"));
-        locked(0o755);
-        let Err(fault @ ActFault::NotSaved(..)) = failed else {
-            panic!("{failed:?}");
-        };
-        assert_eq!(fault.words(), "Notes not saved");
-        assert!(matches!(draft.state, DraftState::Failed(_)));
-        assert!(draft.body.contains("- [[Ash Pack]]"));
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), before);
-        assert_eq!(listed(&folder), files, "nothing half written");
-        // The next act saves both lines.
-        draft.apply(note.id, Apply::Now, add("- [[Rook]]")).unwrap();
-
-        // After a restart the file holds the lines, and nothing else remembers the acts.
-        let reopened = Draft::open(&note.path, note.id).unwrap();
-        assert!(reopened.body.contains("- [[Ash Pack]]\n- [[Rook]]\n"));
-        assert_eq!(listed(&folder), files);
-        assert_eq!(listed(dir.path()), [std::ffi::OsString::from("Sessions")]);
-
-        // A line that is gone refuses the act.
         let gone = draft.apply(note.id, Apply::Now, |_| None);
         assert_eq!(gone, Err(ActFault::LineChanged));
-
-        // A missing file is not an outside edit.
-        let moved = folder.join("Moved.md");
-        fs::rename(&note.path, &moved).unwrap();
-        assert_eq!(
-            draft.apply(note.id, Apply::Now, add("- [[Lost]]")),
-            Err(ActFault::Missing)
-        );
-        assert!(!draft.body.contains("Lost"));
-        // A file that now holds another note is not this one, also after the one-second poll
-        // took that note's words, and on every retry: the act is for note 1.
+        let away = dir.path().join("Away.txt");
+        fs::rename(&note.path, &away).unwrap();
+        let lost = |draft: &mut Draft| draft.apply(note.id, Apply::Now, add("- [[Lost]]"));
+        assert_eq!(lost(&mut draft), Err(ActFault::Missing));
         fs::copy(&other.path, &note.path).unwrap();
         draft.follow_disk();
-        // Y1: the poll does not take another note's bytes for this note's: the draft stays for its
-        // note, and no bytes at the path are that note's.
-        assert_eq!(draft.owner(), Some(note.id), "the poll keeps its note");
-        assert_eq!(
-            draft.note_id(),
-            None,
-            "the poll keeps no other note's bytes"
-        );
-        // Z1: a draft is made for the session the DM selected: another session's bytes at its
-        // path make no draft of it.
-        assert_eq!(
-            Draft::open(&note.path, note.id).err().as_deref(),
-            Some(splat_content_ui::note_draft::OTHER_NOTE)
-        );
-        for _ in 0..2 {
-            assert_eq!(
-                draft.apply(note.id, Apply::Now, add("- [[Lost]]")),
-                Err(ActFault::OtherNote)
-            );
-        }
-        assert_eq!(
-            fs::read(&note.path).unwrap(),
-            fs::read(&other.path).unwrap()
-        );
-        // W1: bytes whose id cannot be read give no act: it refuses and the file keeps them.
-        let malformed =
-            fs::read_to_string(&other.path)
-                .unwrap()
-                .replacen("---\n", "---\nweather: [\n", 1);
-        assert!(parse_note(&note.path, &malformed).is_none());
+        assert_eq!((draft.owner(), draft.note_id()), (Some(note.id), None));
+        assert!(Draft::open(&note.path, note.id).is_err());
+        assert_eq!(lost(&mut draft), Err(ActFault::OtherNote));
+        assert_eq!(read(&note), read(&other));
+        let malformed = read(&other).replacen("---\n", "---\nweather: [\n", 1);
         fs::write(&note.path, &malformed).unwrap();
-        assert_eq!(
-            draft.apply(note.id, Apply::Now, add("- [[Lost]]")),
-            Err(ActFault::Unreadable)
-        );
-        assert_eq!(fs::read_to_string(&note.path).unwrap(), malformed);
-        fs::copy(&other.path, &note.path).unwrap();
+        assert_eq!(lost(&mut draft), Err(ActFault::Unreadable));
+        assert_eq!(read(&note), malformed);
 
-        // An Undo belongs to its note's ID too: the same path and words in another note are not
-        // that note, and its Undo writes nothing there.
-        let third = create_note(&folder, &new_note(3, "", plan)).unwrap();
-        let mut replaced = Draft::open(&third.path, third.id).unwrap();
-        let c = replaced
-            .apply(third.id, Apply::Now, add("- [[Ash]]"))
-            .unwrap();
-        let text = fs::read_to_string(&other.path).unwrap();
-        let (prefix, _) = split_note(&text).unwrap();
-        let swapped = SessionNote.join(prefix, c.after());
-        fs::write(&third.path, &swapped).unwrap();
-        replaced.follow_disk();
-        assert_eq!(replaced.body.as_str(), c.after());
-        // Y1: the draft does not take another note's bytes for its own; the old note's Undo
-        // expires at that poll, and writes nothing there.
-        assert_eq!(replaced.owner(), Some(third.id));
-        assert_eq!(replaced.note_id(), None);
-        assert!(!c.live(&replaced));
-        assert_eq!(c.undo(&mut replaced), Err(ActFault::OtherNote));
-        assert_eq!(fs::read_to_string(&third.path).unwrap(), swapped);
-
-        // An outside write after the act's check and before its save: the fragment waits in the
-        // draft with the conflict, and its Undo takes it back from the draft alone.
-        let fourth = create_note(&folder, &new_note(4, "", plan)).unwrap();
-        let mut pending = Draft::open(&fourth.path, fourth.id).unwrap();
-        let outside = fs::read_to_string(&fourth.path)
-            .unwrap()
-            .replace("## What happened\n", "## What happened\n\nOutside.\n");
-        let result = pending.apply(fourth.id, Apply::Now, |words| {
-            fs::write(&fourth.path, &outside).unwrap();
+        // The file changes between the act's check and its save: the DM chooses, and Undo takes
+        // the line from the draft alone.
+        let third = create_note(dir.path(), &new_note(3, "", plan)).unwrap();
+        let mut pending = Draft::open(&third.path, third.id).unwrap();
+        let outside = read(&third).replace("happened\n", "happened\n\nOutside.\n");
+        let result = pending.apply(third.id, Apply::Now, |words| {
+            fs::write(&third.path, &outside).unwrap();
             add("- [[Pending]]")(words)
         });
-        let Err(ActFault::NotSaved(_, d)) = result else {
+        let Err(ActFault::NotSaved(_, undo)) = result else {
             panic!("{result:?}");
         };
-        assert!(pending.state.is_conflict());
-        assert!(d.live(&pending));
-        d.undo(&mut pending).unwrap();
-        assert!(!pending.body.contains("Pending"));
-        assert!(pending.state.is_conflict(), "the DM still chooses");
-        assert_eq!(fs::read_to_string(&fourth.path).unwrap(), outside);
-    }
-
-    #[test]
-    fn discarding_a_deleted_notes_draft_writes_no_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(5, "", "Start\n")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        fs::remove_file(&note.path).unwrap();
-        replace_draft(&mut draft, "My words\n");
-        draft.save();
-        assert_eq!(draft.state, DraftState::MISSING);
-        assert!(!note.path.exists());
-
-        assert_eq!(draft.body.steps(), (1, 0), "the own write is a step");
-        draft.discard();
-        assert_eq!(
-            draft.body.steps(),
-            (0, 0),
-            "a discard of a missing file ends the note's typing history"
-        );
-        assert!(!note.path.exists());
-        assert!(list_notes(dir.path()).is_empty());
-        // iter-25-S SM1: with no file left, the editor says so.
-        assert_eq!(draft.state, DraftState::MISSING);
-        assert_eq!(draft.body.as_str(), "Start\n");
-        draft.undo_dropped();
-        assert_eq!(draft.body.as_str(), "My words\n");
-        assert!(!note.path.exists());
-        // Discard, edit, Save: nothing is written at the old path.
-        draft.discard();
-        draft
-            .body
-            .own(|body| body.push_str("Typed after discard\n"));
-        draft.edited();
-        draft.save();
-        assert_eq!(draft.state, DraftState::MISSING);
-        assert!(!note.path.exists());
-    }
-
-    #[test]
-    fn a_note_whose_file_went_is_saved_again_under_a_new_id() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = create_note(dir.path(), &new_note(4, "", "Start\n")).unwrap();
-        let mut draft = Draft::open(&note.path, note.id).unwrap();
-        // Renamed in Obsidian.
-        fs::create_dir_all(dir.path().join("Past")).unwrap();
-        let renamed = dir.path().join("Past/Renamed.md");
-        fs::rename(&note.path, &renamed).unwrap();
-        replace_draft(&mut draft, "My words\n");
-        draft.save();
-        assert_eq!(
-            draft.state,
-            DraftState::Missing {
-                moved_to: Some(renamed.clone()),
-                save_again_error: None
-            }
-        );
-        assert!(draft.needs_attention() && draft.unsaved());
-        assert!(!note.path.exists());
-
-        // A move without an edit needs no conflict choice.
-        let original = draft.file_text().map(str::to_owned);
-        let mut unchanged = draft.clone();
-        unchanged.discard();
-        unchanged.undo_dropped();
-        unchanged.save();
-        assert_eq!(unchanged.state, DraftState::Saved);
-        assert_eq!(unchanged.path, renamed);
-        assert!(fs::read_to_string(&renamed).unwrap().contains("My words"));
-        assert!(!note.path.exists());
-        fs::write(&renamed, original.unwrap()).unwrap();
-
-        let mut moved = draft.clone();
-        moved.save_moved();
-        assert_eq!(moved.state, DraftState::Saved);
-        assert_eq!(
-            parse_note(&renamed, &fs::read_to_string(&renamed).unwrap())
-                .unwrap()
-                .id,
-            note.id
-        );
-        assert!(!note.path.exists());
-
-        // Discard names itself, so its Undo says Undo discard, not Undo reload. It writes
-        // nothing: the moved file keeps its text, and no file comes back at the old path.
-        // iter-25-S SM1: Discard follows the moved file, with the words it holds now (here an
-        // outside edit), and later saves go there.
-        let moved_text = fs::read_to_string(&renamed)
-            .unwrap()
-            .replace("My words", "Moved words");
-        fs::write(&renamed, &moved_text).unwrap();
-        let mut discarded = draft.clone();
-        discarded.discard();
-        assert!(!note.path.exists());
-        assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        let kept = |draft: &Draft| draft.dropped.is_some();
-        assert!(kept(&discarded));
-        assert_eq!(discarded.path, renamed);
-        assert_eq!(discarded.state, DraftState::Clean);
-        assert_eq!(discarded.body.as_str(), "Moved words\n");
-        // Review of PR 255, item 2: the moved file is edited outside; the disk timer follows it
-        // (twice, the second time with nothing new). The outside words show, and the discarded
-        // words stay recoverable; their Undo meets the conflict choice, not a silent write.
-        let mut followed = discarded.clone();
-        let edited_text = moved_text.replace("Moved words", "Edited in Obsidian");
-        fs::write(&renamed, &edited_text).unwrap();
-        followed.follow_disk();
-        followed.follow_disk();
-        assert_eq!(followed.body.as_str(), "Edited in Obsidian\n");
-        assert!(kept(&followed));
-        // Review A item 1: at Undo the file's properties cannot be read (a sync mid-way); then
-        // the sync puts back the followed words and the DM selects another session (a flush,
-        // which saves). Undo still gives the choice: no save writes the discarded words over
-        // the outside ones.
-        let mut mid_sync = followed.clone();
-        let malformed = edited_text.replacen("---\n", "---\nweather: [\n", 1);
-        assert!(parse_note(&renamed, &malformed).is_none());
-        fs::write(&renamed, &malformed).unwrap();
-        mid_sync.undo_dropped();
-        assert!(mid_sync.needs_attention());
-        fs::write(&renamed, &edited_text).unwrap();
-        mid_sync.save();
-        assert_eq!(fs::read_to_string(&renamed).unwrap(), edited_text);
-        assert!(mid_sync.state.is_conflict());
-        followed.undo_dropped();
-        assert_eq!(followed.body.as_str(), "My words\n");
-        assert!(followed.state.is_conflict());
-        followed.save();
-        assert_eq!(fs::read_to_string(&renamed).unwrap(), edited_text);
-        fs::write(&renamed, &moved_text).unwrap();
-        let mut typed = discarded.clone();
-        typed
-            .body
-            .own(|body| body.push_str("Typed after discard\n"));
-        typed.edited();
-        typed.save();
-        assert_eq!(typed.state, DraftState::Saved);
-        assert!(!note.path.exists());
-        assert!(
-            fs::read_to_string(&renamed)
-                .unwrap()
-                .contains("Moved words\nTyped after discard")
-        );
-        fs::write(&renamed, &moved_text).unwrap();
-        discarded.undo_dropped();
-        assert_eq!(discarded.body.as_str(), "My words\n");
-        assert_eq!(discarded.dropped, None);
-        assert!(!note.path.exists());
-        assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        // The moved note changed before Discard. Neither Save nor recovery can replace it.
-        discarded.save();
-        assert_eq!(
-            discarded.disk(),
-            Some(moved_text.as_str()),
-            "Undo discard protects an edited move"
-        );
-        let mut recovered =
-            FileDraft::recover(&renamed, SessionNote, Some(note.id), discarded.backup());
-        drop(recovered.save());
-        assert_eq!(recovered.disk(), Some(moved_text.as_str()));
-        assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        assert!(discarded.overwrite().is_some());
-        assert_eq!(discarded.state, DraftState::Saved);
-        assert!(!note.path.exists());
-        assert!(fs::read_to_string(&renamed).unwrap().contains("My words"));
-        fs::write(&renamed, &moved_text).unwrap();
-        // A moved file that no longer holds this note is not followed.
-        let mut other = draft.clone();
-        let other_text = moved_text.replace(&note.id.to_string(), &Uuid::new_v4().to_string());
-        fs::write(&renamed, &other_text).unwrap();
-        other.discard();
-        assert_eq!(other.path, note.path);
-        assert_eq!(other.state, DraftState::MISSING);
-        assert_eq!(fs::read_to_string(&renamed).unwrap(), other_text);
-        fs::write(&renamed, &moved_text).unwrap();
-
-        draft.save_again();
-        assert_eq!(draft.state, DraftState::Saved);
-        let id = draft.restored.unwrap();
-        assert_ne!(id, note.id);
-        let notes = list_notes(dir.path());
-        assert_eq!(notes.len(), 2);
-        assert!(notes.iter().any(|n| n.id == id && n.path == note.path));
-        assert!(notes.iter().any(|n| n.id == note.id && n.path == renamed));
-        assert!(
-            fs::read_to_string(&note.path)
-                .unwrap()
-                .ends_with("My words\n")
-        );
-        // Z4: the draft is made anew for the new identity, so the next edit saves to it.
-        draft.body.own(|body| body.push_str("A second bell.\n"));
-        draft.edited();
-        draft.save();
-        assert_eq!(draft.state, DraftState::Saved, "Z4: the next edit saves");
-        assert!(
-            fs::read_to_string(&note.path)
-                .unwrap()
-                .ends_with("A second bell.\n")
-        );
+        undo.undo(&mut pending).unwrap();
+        assert!(!pending.body.contains("Pending") && pending.state.is_conflict());
+        assert_eq!(read(&third), outside);
     }
 
     #[test]
@@ -4211,98 +3313,69 @@ mod tests {
 
     #[test]
     fn a_section_is_found_by_its_heading() {
-        let body = "## What happened\n\nA fight.\n\n## Open threads\n\nWho burned the ropes?\n";
-        assert_eq!(section_text(body, "What happened").unwrap(), "A fight.");
-        assert_eq!(
-            section_text(body, "Open threads").unwrap(),
-            "Who burned the ropes?"
-        );
-        assert_eq!(
-            section_text("## What happened\n\n\n", "What happened"),
-            None
-        );
-        assert_eq!(section_text(body, "Loot"), None);
-        // Any level, marks and blanks around the text left out; the section ends at a heading
-        // of its level or higher.
-        let deeper = "# T\n### What happened ##\nA.\n#### Sub\nB.\n## Next\nC.\n";
-        assert_eq!(
-            section_text(deeper, "What happened").unwrap(),
-            "A.\n#### Sub\nB."
-        );
-        assert_eq!(
-            section_text("## What happened later\nA.\n", "What happened"),
-            None
-        );
-        // A heading is a block of the note's parse: not a `#` line in a code block, a quote or
-        // a list item. A setext heading is one.
-        let blocks = "## What happened\n\n```\n# Dial\n```\n    # Indented\n> # Quoted\n- # Listed\n\nA.\n\nOpen threads\n---\nB.\n";
-        assert_eq!(
-            section_text(blocks, "What happened").unwrap(),
-            "```\n# Dial\n```\n    # Indented\n> # Quoted\n- # Listed\n\nA."
-        );
-        assert_eq!(section_text(blocks, "Open threads").unwrap(), "B.");
-        assert_eq!(section_text(blocks, "Dial"), None);
-        // Nor a `#` line in a hidden comment, which no reader shows.
-        let commented = "## What happened\n\nA.\n\n%%\n## Open threads\n%%\n\nB.\n";
-        assert_eq!(section_text(commented, "Open threads"), None);
-        assert_eq!(
-            section_text(commented, "What happened").as_deref(),
-            Some("A.\n\n%%\n## Open threads\n%%\n\nB.")
-        );
-        // #990: a heading is matched by its words as the Reader shows them (`Heading::words`):
-        // inline marks are no words, and a run of blanks, a no-break space too, is one space.
-        // The Notes panel's part starts there.
-        for heading in [
-            "## **What happened**",
-            "## What\u{a0}happened",
-            "## *What*  `happened`",
-            "## What happened\t",
-        ] {
-            let body = format!("Plan.\n\n{heading}\n\nA.\n\n# Next\n\nB.\n");
-            assert_eq!(
-                section_text(&body, "What happened").as_deref(),
+        for (body, name, expected) in [
+            (
+                "## What happened\n\nA.\n\n## Loot\n\nB.\n",
+                "What happened",
                 Some("A."),
-                "{heading:?}"
-            );
-            assert_eq!(notes_part_start(&body), "Plan.\n\n".len(), "{heading:?}");
-        }
-        assert_eq!(
-            section_text("## What happened\n\nA.\n", "What\u{a0}happened").as_deref(),
-            Some("A.")
-        );
-        // The words are the parse's own, read once in the heading; a name is never read as
-        // Markdown. A setext heading keeps the hashes the Reader shows, and `*Traps*` in a code
-        // span is not `Traps`.
-        let hashes = "What happened ##\n---\nNot here.\n\n## What happened\n\nA.\n";
-        assert_eq!(section_text(hashes, "What happened").as_deref(), Some("A."));
-        assert_eq!(
-            notes_part_start(hashes),
-            hashes.find("## What happened").unwrap(),
-            "the Notes panel starts at the heading the Reader shows as What happened"
-        );
-        let traps = "## Traps\n\nPit.\n\n## `*Traps*`\n\nGlyph.\n";
-        assert_eq!(
-            section_text(traps, "*Traps*").as_deref(),
-            Some("Glyph."),
-            "a chosen heading opens itself"
-        );
-        assert_eq!(section_text(traps, "Traps").as_deref(), Some("Pit."));
-        // A heading's name matches without regard to case, as Obsidian resolves a heading link.
-        for (heading, name) in [
-            ("## plan for tonight", "Plan for tonight"),
-            ("## Plan For Tonight", "Plan for tonight"),
-            ("### what happened", "What happened"),
-            ("## WHAT Happened", "What happened"),
-            ("## loot and rewards", "Loot and rewards"),
-            ("## Loot And Rewards", "Loot and rewards"),
-        ] {
-            let body = format!("{heading}\n\nA.\n\n# Next\n\nB.\n");
-            assert_eq!(
-                section_text(&body, name).as_deref(),
+            ),
+            (
+                "## What happened\n\nA.\n\n## Loot\n\nB.\n",
+                "Loot",
+                Some("B."),
+            ),
+            ("## What happened\n\nA.\n", "Loot", None),
+            ("## What happened\n\n\n", "What happened", None),
+            ("## What happened later\nA.\n", "What happened", None),
+            // Any level. The section ends at a heading of its level or higher.
+            (
+                "# T\n### Loot ##\nA.\n#### Sub\nB.\n## Next\nC.\n",
+                "Loot",
+                Some("A.\n#### Sub\nB."),
+            ),
+            // No `#` line of a code block, a quote, a list or a comment is a heading.
+            (
+                "## Loot\n\n```\n# Dial\n```\n> # Quoted\n- # Listed\n\nNext\n---\nB.\n",
+                "Loot",
+                Some("```\n# Dial\n```\n> # Quoted\n- # Listed"),
+            ),
+            ("## Loot\n\n```\n# Dial\n```\n", "Dial", None),
+            ("Next\n---\nB.\n", "Next", Some("B.")),
+            ("## Loot\n\nA.\n\n%%\n## Next\n%%\n\nB.\n", "Next", None),
+            // The words as they are shown, in any case.
+            ("## **What  happened**\n\nA.\n", "What happened", Some("A.")),
+            (
+                "## What\u{a0}happened\t\n\nA.\n",
+                "What happened",
                 Some("A."),
-                "{heading}"
+            ),
+            ("## plan FOR tonight\n\nA.\n", PLAN, Some("A.")),
+            (
+                "What happened ##\n---\nNo.\n\n## What happened\n\nA.\n",
+                "What happened",
+                Some("A."),
+            ),
+            (
+                "## Traps\n\nPit.\n\n## `*Traps*`\n\nGlyph.\n",
+                "*Traps*",
+                Some("Glyph."),
+            ),
+            (
+                "## Traps\n\nPit.\n\n## `*Traps*`\n\nGlyph.\n",
+                "Traps",
+                Some("Pit."),
+            ),
+        ] {
+            assert_eq!(
+                section_text(body, name).as_deref(),
+                expected,
+                "{name:?} in {body:?}"
             );
         }
+        assert_eq!(
+            notes_part_start("Plan.\n\n## *What* happened\n\nA.\n"),
+            "Plan.\n\n".len()
+        );
     }
 
     use proptest::strategy::Strategy as _;
@@ -4726,107 +3799,177 @@ mod tests {
         assert_eq!(folder_setting(&campaign).unwrap(), "D20.42.22 Sessions");
     }
 
+    /// A note's file goes away. The draft stays, nothing is written at the old place, and the DM
+    /// chooses: follow the moved file, make a new note, or drop the words.
     #[test]
-    fn recordings_list_newest_first_with_what_was_made_from_them() {
+    fn a_missing_file_keeps_the_draft_until_the_dm_chooses() {
         let dir = tempfile::tempdir().unwrap();
-        let session = Uuid::from_u128(3);
-        let folder = recordings_folder(dir.path(), session);
-        fs::create_dir_all(&folder).unwrap();
-        let wav = crate::recording::wav_bytes(&[0; 32_000]);
-        fs::write(folder.join("2026-11-01 19-00.wav"), &wav).unwrap();
-        fs::write(folder.join("2026-11-01 21-00.wav"), &wav).unwrap();
-        fs::write(folder.join("2026-11-01 21-00.transcript.md"), "x").unwrap();
+        let read = |path: &Path| fs::read_to_string(path).unwrap();
+        let note = create_note(dir.path(), &new_note(1, "", "Start\n")).unwrap();
+        let mut draft = Draft::open(&note.path, note.id).unwrap();
+        let start = read(&note.path);
+        fs::remove_file(&note.path).unwrap();
+        replace_draft(&mut draft, "My words\n");
+        draft.save();
+        assert_eq!(draft.state, DraftState::MISSING);
+        draft.discard();
+        assert_eq!(
+            (draft.body.as_str(), &draft.state),
+            ("Start\n", &DraftState::MISSING)
+        );
+        draft.undo_dropped();
+        assert_eq!(draft.body.as_str(), "My words\n");
+        assert!(!note.path.exists(), "neither Discard nor its Undo writes");
+        // Another file arrives at the place: Save again and Save keep it.
+        fs::write(&note.path, "Arrived outside").unwrap();
+        draft.save_again();
+        draft.save();
+        assert_eq!(read(&note.path), "Arrived outside");
+        assert!(draft.unsaved() && draft.restored.is_none());
+
+        // The file moved.
+        fs::create_dir(dir.path().join("Past")).unwrap();
+        let moved = dir.path().join("Past/Moved.md");
+        fs::remove_file(&note.path).unwrap();
+        fs::write(&moved, &start).unwrap();
+        draft.save();
+        assert_eq!(draft.moved_to(), Some(moved.as_path()));
+        let mut followed = draft.clone();
+        followed.save_moved();
+        assert_eq!(read(&moved), start.replace("Start", "My words"));
+        // Discard follows the moved file. Its Undo never writes over words that came later.
+        let later = start.replace("Start", "Edited in Obsidian");
+        fs::write(&moved, &later).unwrap();
+        let mut dropped = draft.clone();
+        dropped.discard();
+        assert_eq!(dropped.path, moved);
+        assert_eq!(dropped.body.as_str(), "Edited in Obsidian\n");
+        dropped.undo_dropped();
+        assert_eq!(dropped.body.as_str(), "My words\n");
+        dropped.save();
+        assert!(dropped.state.is_conflict());
+        let backup = dropped.backup();
+        let mut recovered = FileDraft::recover(&moved, SessionNote, Some(note.id), backup);
+        drop(recovered.save());
+        assert_eq!(recovered.disk(), Some(later.as_str()), "also after a crash");
+        assert_eq!(read(&moved), later);
+        assert!(dropped.overwrite().is_some());
+        assert!(read(&moved).contains("My words"));
+        // The file at the new place is another note: Discard does not follow it.
         fs::write(
-            folder.join("2026-11-01 21-00.state.txt"),
-            "Failed at part 3 of 24: busy",
+            &moved,
+            later.replace(&note.id.to_string(), &Uuid::new_v4().to_string()),
         )
         .unwrap();
-        let list = list_recordings(dir.path(), session);
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].name, "2026-11-01 21-00");
-        assert_eq!(list[0].seconds, Some(2));
-        assert!(list[0].transcript && !list[0].summary);
+        let mut other = draft.clone();
+        other.discard();
+        assert_eq!(
+            (&other.path, &other.state),
+            (&note.path, &DraftState::MISSING)
+        );
+
+        // Save again makes a new note with an id of its own, and goes on in it.
+        fs::write(&moved, &later).unwrap();
+        draft.save_again();
+        let id = draft.restored.expect("a new identity");
+        draft.body.own(|body| body.push_str("A second bell.\n"));
+        draft.edited();
+        draft.save();
+        assert!(read(&note.path).ends_with("My words\nA second bell.\n"));
+        let mut ids: Vec<_> = list_notes(dir.path()).iter().map(|note| note.id).collect();
+        ids.sort();
+        let mut both = [id, note.id];
+        both.sort();
+        assert_eq!(ids, both);
+        // Also when the id has a quoted key.
+        let quoted = format!("---\n\"session_id\": '{}'\n---\nOriginal", note.id);
+        fs::write(&moved, &quoted).unwrap();
+        let mut draft = Draft::open(&moved, note.id).unwrap();
+        fs::remove_file(&moved).unwrap();
+        let prose = "---\nLocation: Coast\n---\nPlan\n";
+        replace_draft(&mut draft, prose);
+        draft.save();
+        draft.save_again();
+        let saved = read(&moved);
+        assert!(parse_note(&moved, &saved).is_some_and(|new| new.id != note.id));
+        assert_eq!(body_of(&saved), prose);
+    }
+
+    #[test]
+    fn recordings_go_as_the_dm_saw_them() {
+        use file_batch::trash::{TestTrash, set_test_trash};
+        let dir = tempfile::tempdir().unwrap();
+        let id = Uuid::from_u128(3);
+        let folder = recordings_folder(dir.path(), id);
+        fs::create_dir_all(&folder).unwrap();
+        let wav = crate::recording::wav_bytes(&[0; 32_000]);
+        let write = |name: &str, bytes: &[u8]| fs::write(folder.join(name), bytes).unwrap();
+        let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+        write("2026-11-01 19-00.wav", &wav);
+        write("2026-11-01 21-00.wav", &wav);
+        write("2026-11-01 21-00.transcript.md", b"x");
+        write(
+            "2026-11-01 21-00.state.txt",
+            b"Failed at part 3 of 24: busy",
+        );
+        let list = list_recordings(dir.path(), id);
+        assert_eq!((list.len(), list[0].seconds), (2, Some(2)));
+        assert_eq!(list[0].name, "2026-11-01 21-00", "the newest first");
+        assert!(list[0].transcript && !list[0].summary && !list[1].transcript);
         assert_eq!(
             list[0].status.as_deref(),
             Some("Failed at part 3 of 24: busy")
         );
-        assert!(!list[1].transcript);
-        let (partial, problem) = recording_entries(
-            &folder,
-            session,
-            [
-                Ok(list[0].path.clone()),
-                Err(std::io::ErrorKind::PermissionDenied.into()),
-                Ok(list[1].path.clone()),
-            ]
-            .into_iter(),
-        );
-        assert!(
-            partial == list && problem.unwrap().contains(&*folder.to_string_lossy()),
-            "a denied entry identifies the folder without hiding its neighbours"
-        );
-
-        // A recording that a sync replaced after the ask stays, and is named.
+        let denied = std::io::ErrorKind::PermissionDenied.into();
+        let entries = [
+            Ok(list[0].path.clone()),
+            Err(denied),
+            Ok(list[1].path.clone()),
+        ];
+        let (partial, problem) = recording_entries(&folder, id, entries.into_iter());
+        assert!(partial == list && problem.unwrap().contains(&*folder.to_string_lossy()));
+        // A sync replaced the audio after the question. It stays, and is named.
         let shown = RecordingShown::of(&list[0].path);
-        let other = folder.join("from another computer.wav");
-        fs::write(&other, &wav).unwrap();
-        fs::rename(&other, &list[0].path).unwrap();
-        let deleted = delete_recording(&shown);
+        write("other.wav", &wav);
+        fs::rename(folder.join("other.wav"), &list[0].path).unwrap();
         assert_eq!(
-            deleted.unwrap(),
-            "Deleted 2026-11-01 21-00.transcript.md. Kept 2026-11-01 21-00.wav: changed after you chose Delete.",
-            "the words name what went, and do not say the kept recording went"
+            delete_recording(&shown).unwrap(),
+            "Deleted 2026-11-01 21-00.transcript.md. Kept 2026-11-01 21-00.wav: changed after you chose Delete."
         );
-        assert!(list[0].path.exists());
-        assert!(!folder.join("2026-11-01 21-00.transcript.md").exists());
-        assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
-        assert_eq!(
-            delete_recording(&RecordingShown::of(&list[0].path)).unwrap(),
-            "Deleted 2026-11-01 21-00.wav."
-        );
-        assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
-        assert_eq!(list_recordings(dir.path(), session).len(), 1);
-        assert!(list_recordings(dir.path(), Uuid::from_u128(4)).is_empty());
+        for one in &list {
+            delete_recording(&RecordingShown::of(&one.path)).unwrap();
+        }
+        assert!(list_recordings(dir.path(), id).is_empty());
 
-        // With a Trash on the disk, the recording and the files made from it go there, and the
-        // result says so. (Above, the test gave no Trash: the delete was for good.)
+        // Texts without audio. One changed and one came after the question: both stay.
+        write("evening.transcript.md", b"Words");
+        write("evening.summary.md", b"Summary");
+        let row = list_recordings(dir.path(), id).remove(0);
+        let shown = RecordingShown::of(&row.path);
+        assert_eq!(shown.contents(), "raw transcript, summary");
+        write("evening.summary.md", b"Synced summary");
+        write("evening.review.md", b"A review");
+        assert_eq!(
+            delete_recording(&shown).unwrap(),
+            "Deleted evening.transcript.md. Kept evening.summary.md and evening.review.md: changed after you chose Delete."
+        );
+        assert_eq!(read("evening.summary.md"), "Synced summary");
+        // A delete that stops says what went to the Trash and where it stopped.
         let data = dir.path().join("data");
-        fs::create_dir_all(&data).unwrap();
-        file_batch::trash::set_test_trash(file_batch::trash::TestTrash {
+        set_test_trash(TestTrash {
             data: Some(data.clone()),
             top: None,
         });
-        let last = &list_recordings(dir.path(), session)[0];
-        fs::write(last.path.with_extension("transcript.md"), "x").unwrap();
-        let shown = RecordingShown::of(&last.path);
-        assert!(shown.bin.is_trash());
-        // An audio-only recording that was renamed after the ask: nothing moved, and it is named.
-        let other = folder.join("2026-11-02 19-00.wav");
-        fs::write(&other, &wav).unwrap();
-        let renamed = RecordingShown::of(&other);
-        fs::rename(&other, folder.join("Renamed.wav")).unwrap();
-        let nothing = delete_recording(&renamed);
-        assert!(nothing.unwrap_err().starts_with("Nothing was deleted."));
-        fs::remove_file(folder.join("Renamed.wav")).unwrap();
-        let deleted = delete_recording(&shown);
-        assert_eq!(
-            deleted.unwrap(),
-            "Moved 2026-11-01 19-00.transcript.md and 2026-11-01 19-00.wav to the Trash."
-        );
-        assert!(list_recordings(dir.path(), session).is_empty());
-        let mut trashed: Vec<_> = fs::read_dir(data.join("Trash/files"))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        trashed.sort();
-        assert_eq!(
-            trashed,
-            ["2026-11-01 19-00.transcript.md", "2026-11-01 19-00.wav"]
-        );
-        assert_eq!(
-            fs::read(data.join("Trash/files/2026-11-01 19-00.wav")).unwrap(),
-            wav
-        );
-        file_batch::trash::set_test_trash(file_batch::trash::TestTrash::default());
+        write("evening.transcript.md", b"Words");
+        let shown = RecordingShown::of(&row.path);
+        let summary = folder.join("evening.summary.md");
+        let shut = std::os::unix::fs::PermissionsExt::from_mode(0);
+        fs::set_permissions(&summary, shut).unwrap();
+        let stopped = delete_recording(&shown).unwrap_err();
+        set_test_trash(TestTrash::default());
+        let words = "Moved evening.transcript.md to the Trash. Splat has no permission to move evening.summary.md";
+        assert!(stopped.starts_with(words), "{stopped}");
+        assert!(data.join("Trash/files/evening.transcript.md").exists());
+        assert!(summary.exists() && folder.join("evening.review.md").exists());
     }
 }

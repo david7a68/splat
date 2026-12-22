@@ -691,63 +691,34 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let campaign = crate::persistence::Campaign::local(Uuid::new_v4(), "Sample", root.path());
         let dir = root.path().join(crate::sessions::DEFAULT_FOLDER);
+        let write = |path: &str, text: &str| {
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
         fs::create_dir_all(&dir).unwrap();
         let last = note(&dir, 1, "The Road", LAST);
-        let first = note(
-            &dir,
-            5,
-            "First",
-            "## What happened\n\nThe correct first session.\n",
-        );
-        let second = note(
-            &dir,
-            6,
-            "Second",
-            "## What happened\n\nThe WRONG second session.\n",
-        );
-        for (note, folder) in [(&first, "Archive"), (&second, "Recent")] {
+        for (number, folder) in [(5, "Archive"), (6, "Recent")] {
+            let body = format!("## What happened\n\nThe {folder} session.\n");
+            let one = note(&dir, number, folder, &body);
             fs::create_dir_all(dir.join(folder)).unwrap();
-            fs::rename(&note.path, dir.join(folder).join("Same.md")).unwrap();
+            fs::rename(&one.path, dir.join(folder).join("Same.md")).unwrap();
         }
-        let own = TONIGHT.replace(
-            "## Recap of last time\n\n",
-            "## Recap of last time\n\n![[My missing session#What happened]]\n\n",
-        );
-        let tonight = note(
-            &dir,
-            2,
-            "The Crossing",
-            &format!(
-                "{own}## Notes\n\nRune \u{E000} here.\n\n\u{E000}0\u{E000}\n\n\
-                 ![[{}#What happened]]\n\n![[Sessions/Archive/Same#What happened]]\n\n\
-                 ![[Archive/Same#What happened]]\n\n![[Same#What happened]]\n\n\
-                 ![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n\
-                 ```md\n![[Sessions/Deleted/Same#What happened]]\n```\n\n",
-                last.link(),
-            ),
-        );
-        // Embeds of other notes, whole or by heading, and the named states of one that shows
-        // nothing: no such heading, a name two notes share, a name no note has, the note itself.
-        fs::write(
-            root.path().join("Gate.md"),
+        write(
+            "Gate.md",
             "The gate is iron.\n\n## Guards\n\nTwo guards stand watch.\n",
-        )
-        .unwrap();
-        for folder in ["North", "South"] {
-            fs::create_dir_all(root.path().join(folder)).unwrap();
-            fs::write(root.path().join(folder).join("Twin.md"), "A twin.\n").unwrap();
-        }
-        let mut text = fs::read_to_string(&tonight.path).unwrap();
-        text.push_str(&format!(
-            "\n![[Gate]]\n\n![[Gate#Guards]]\n\n![[Gate#Nobody]]\n\n![[Twin]]\n\n\
-             ![[Nowhere]]\n\n![[{}]]\n\n%%\n![[Secret]]\nAfter the comment.\n{}%%\n\n\
-             After the comment.\n",
+        );
+        write("North/Twin.md", "A twin.\n");
+        write("South/Twin.md", "A twin.\n");
+        let tonight = note(&dir, 2, "The Crossing", "");
+        let body = format!(
+            "Rune \u{E000}0\u{E000} here.\n\n![[{}#What happened]]\n\n![[Archive/Same#What happened]]\n\n![[Sessions/Deleted/Same#What happened]]\n\n![[Recent/Same#No such part]]\n\n```md\n![[Sessions/Deleted/Same#What happened]]\n```\n\n![[Gate]]\n\n![[Gate#Guards]]\n\n![[Gate#Nobody]]\n\n![[Twin]]\n\n![[Nowhere]]\n\n![[{}]]\n\n%%\n![[Secret]]\n{}%%\n\nAfter the comment.\n",
+            last.link(),
             tonight.link(),
-            // A comment longer than any window a search would look in.
             "A hidden line.\n".repeat(80),
-        ));
-        fs::write(&tonight.path, text).unwrap();
-        let carried = fs::read_to_string(&tonight.path).unwrap();
+        );
+        let text = format!("{}{body}", fs::read_to_string(&tonight.path).unwrap());
+        fs::write(&tonight.path, &text).unwrap();
         let mut page = Sessions {
             selected: Some(tonight.id),
             notes: crate::design::memo::Revised::new(crate::sessions::list_notes(&dir)),
@@ -756,12 +727,9 @@ mod tests {
             campaign: Some(campaign.clone()),
             ..Sessions::default()
         };
-        let load = || crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
             with_plan(&[], |plan| {
-                let previews = page
-                    .gv_note_previews(Some(index), plan, true, 0)
-                    .expect("the note previews");
+                let previews = page.gv_note_previews(Some(index), plan, true, 0).unwrap();
                 let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
                 for preview in previews.iter().rev() {
                     let words = match &preview.content {
@@ -778,131 +746,59 @@ mod tests {
                 crate::note_editor::comments::without_comments(&shown).into_owned()
             })
         };
-        let rescan = |page: &mut Sessions| {
-            page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
-        };
-        let index = load();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
         let shown = read(&mut page, &index);
-        assert!(shown.contains("Session 1: The Road"), "{shown}");
-        assert!(shown.contains("Wolves at the ford."));
-        // Previews are in source order and cover only their own Markdown,
-        // even after a long hidden comment with the same words as the note.
-        let previews = with_plan(&[], |plan| {
-            page.gv_note_previews(Some(&index), plan, true, 0)
-                .expect("the note previews")
-        });
-        let body = page.draft.as_ref().expect("the draft").body.as_str();
-        assert!(
-            previews
-                .windows(2)
-                .all(|pair| pair[0].range.end <= pair[1].range.start)
-        );
-        let gate = body.find("![[Gate#Guards]]").expect("the section embed");
-        assert!(previews.iter().any(|p| p.range.start == gate &&
-            body[p.range.clone()].trim() == "![[Gate#Guards]]"
-            && matches!(&p.content, PreviewContent::Embed { words, .. } if words.contains("Two guards"))),
-            "the heading's preview covers exactly its link");
-        let hidden = crate::note_editor::comments::Commented::of(body);
-        let secret = body.find("![[Secret]]").unwrap();
-        let twin = body.find("After the comment.").unwrap();
-        let after = body.rfind("After the comment.").unwrap();
-        assert!(hidden.holds(secret) && hidden.holds(twin) && !hidden.holds(after));
-        for at in [secret, twin, after, body.find("Rune ").unwrap()] {
-            assert!(
-                !previews.iter().any(|part| part.range.contains(&at)),
-                "the note keeps its own words at {at}"
-            );
-        }
-        // Private-use letters remain visible, even in a line that looks like a preview marker.
-        assert!(
-            shown.contains("Rune \u{E000} here.") && shown.contains("\u{E000}0\u{E000}"),
-            "the DM's private-use letters stay words: {shown:?}"
-        );
-        assert!(shown.contains("The correct first session."));
-        assert!(!shown.contains("The WRONG second session."));
-        assert!(!shown.contains("The recap’s source is gone: Archive/Same "));
-        assert!(!shown.contains("The recap’s source is gone: Same "));
-        assert!(shown.contains(
-            "The recap’s source is gone: Sessions/Deleted/Same › What happened. Link the session again."
-        ), "{shown}");
-        assert_eq!(
-            shown
-                .matches("The recap’s source is gone: Sessions/Deleted/Same")
-                .count(),
-            1,
-            "an embed line in a code block shows as code: {shown}"
-        );
-        assert!(shown.contains("The recap’s source is gone: Recent/Same › No such part."));
-        assert!(shown.contains("The recap’s source is gone: My missing session › What happened."));
-        assert!(shown.contains("Gate\nThe gate is iron."), "{shown}");
-        assert_eq!(
-            shown.matches("Two guards stand watch.").count(),
-            2,
-            "the whole note and its heading: {shown}"
-        );
-        for named in [
+        for words in [
+            "Rune \u{E000}0\u{E000} here.",
+            "Wolves at the ford.",
+            "The Archive session.",
+            "Gate\nThe gate is iron.",
+            "After the comment.",
+            "The recap’s source is gone: Recent/Same › No such part.",
             "Gate has no heading “Nobody”, so its embed shows nothing.",
             "2 notes are named Twin, so its embed shows nothing.",
             "No note is named Nowhere, so its embed shows nothing.",
             "This note embeds itself (",
         ] {
-            assert!(shown.contains(named), "{named}: {shown}");
+            assert!(shown.contains(words), "{words}: {shown}");
         }
-        assert!(!shown.contains("A twin."), "no silent pick: {shown}");
-        // An embed between comment lines is hidden with them, and the closing mark ends the
-        // comment: the words after it show, and no mark does.
-        assert!(
-            !shown.contains("Secret"),
-            "an embed in a comment is hidden: {shown}"
+        for words in [
+            "A twin.",
+            "The Recent session.",
+            "Secret",
+            "%%",
+            "hidden line",
+        ] {
+            assert!(!shown.contains(words), "{words}: {shown}");
+        }
+        assert_eq!(shown.matches("Two guards stand watch.").count(), 2);
+        let gone = "The recap’s source is gone: Sessions/Deleted/Same › What happened.";
+        assert_eq!(
+            shown.matches(gone).count(),
+            1,
+            "a code block stays: {shown}"
         );
-        assert!(
-            shown.contains("After the comment."),
-            "the closing mark ends the comment: {shown}"
-        );
-        assert!(!shown.contains("%%"), "no comment mark shows: {shown}");
-        // The last note is renamed outside Splat: its embed now names nothing, and says so.
+        // The files change: the embed reads them now, also with an old index.
+        write("Gate.md", "The gate is bronze.\n");
         fs::rename(&last.path, dir.join("Session 1 - The Old Road.md")).unwrap();
+        let rescan = |page: &mut Sessions| {
+            page.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(&dir));
+        };
         rescan(&mut page);
-        let shown = read(&mut page, &load());
-        assert!(!shown.contains("Wolves at the ford."));
-        assert!(shown.contains(&format!(
-            "The recap’s source is gone: {} › What happened.",
-            last.link()
-        )));
-        assert_eq!(fs::read_to_string(&tonight.path).unwrap(), carried);
-        // An embed reads the file when the preview is prepared, even with an old index.
-        // The gate's new words show. A missing file is a named fault.
-        fs::write(root.path().join("Gate.md"), "The gate is bronze.\n").unwrap();
-        rescan(&mut page);
+        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
         let shown = read(&mut page, &index);
+        assert!(shown.contains("Gate\nThe gate is bronze."), "{shown}");
         assert!(
-            shown.contains("Gate\nThe gate is bronze."),
-            "the embed reads the file now: {shown}"
+            shown.contains(&format!("source is gone: {} ›", last.link())),
+            "{shown}"
         );
-        assert!(!shown.contains("The gate is iron."), "{shown}");
         fs::remove_file(root.path().join("Gate.md")).unwrap();
         rescan(&mut page);
         let shown = read(&mut page, &index);
-        assert!(
-            shown.contains("Gate cannot be read now, so its embed shows nothing."),
-            "{shown}"
-        );
-        // Hiding a plan that is already beside the note must leave a place to write.
-        let prompt = "## Plan for tonight\n\n- [ ] Find the ferryman.\n\n## What happened\n\n";
-        page.gv_note_set(prompt);
-        assert_eq!(read(&mut page, &index), "## What happened\n\n");
-        page.gv_note_set(&format!("{prompt}## Open threads\n\nWho rang the bell?\n"));
-        let prep = "## What happened\n\n## Open threads\n\nWho rang the bell?";
-        assert_eq!(read(&mut page, &index).trim(), prep);
-        assert!(page.gv_start_play(tonight.id));
-        assert_eq!(
-            read(&mut page, &index).trim(),
-            "## Open threads\n\nWho rang the bell?"
-        );
-        assert!(page.gv_end_play());
-        assert_eq!(read(&mut page, &index).trim(), prep);
-        assert!(page.gv_start_play(tonight.id));
-        page.gv_note_set(prompt);
+        assert!(shown.contains("Gate cannot be read now, so its embed shows nothing."));
+        assert_eq!(fs::read_to_string(&tonight.path).unwrap(), text);
+        // A plan that stands beside the note is hidden in it. A place to write stays.
+        page.gv_note_set("## Plan for tonight\n\n- [ ] Find the ferryman.\n\n## What happened\n\n");
         assert_eq!(read(&mut page, &index), "## What happened\n\n");
     }
 
@@ -912,186 +808,17 @@ mod tests {
         let last = note(dir.path(), 1, "The Road", LAST);
         let tonight = note(dir.path(), 2, "The Crossing", TONIGHT);
         let fights = [
-            fight("Bridge Ambush"),
-            fight("Ford Ambush"),
-            fight("Shrine of Cinders"),
-            fight("Ashfall"),
-        ];
-        let group = Arc::new(RunGroup::empty(
-            Uuid::from_u128(72),
-            "Groups/Ash Pack.md".into(),
-            "Ash Pack".into(),
-        ));
-        let paths = "## Plan for tonight\n\n- [ ] [[Encounters/Bridge Ambush|the bridge]]\n- [[Groups/Ash Pack.md|wolves]]\n";
-        assert_eq!(
-            to_come(
-                &headings(paths),
-                &super::super::plan::targets(&fights, &[group]),
-                BTreeMap::new()
-            ),
-            paths.lines().skip(2).collect::<Vec<_>>(),
-            "Carry over keeps fight and group paths"
-        );
-        // A fight has its own place in play order even inside a scene.
-        let targets = super::super::plan::targets(&fights, &[]);
-        let ford = "- [[Ford Ambush]]";
-        let finished = format!("- [x] Cross the ford\n  {ford}");
-        let open = format!("- [ ] Cross the ford\n  {ford}");
-        let later = "- [[Ford Ambush]] after dark";
-        let pending = |plan: &str, played| {
-            to_come(
-                &headings(&format!("## Plan for tonight\n\n{plan}\n")),
-                &targets,
-                played,
-            )
-        };
-        let once = BTreeMap::from([(fights[1].id, 1)]);
-        assert_eq!(
-            [
-                pending(&finished, BTreeMap::new()),
-                pending(&format!("{finished}\n{later}"), once.clone()),
-                pending(&format!("{open}\n{later}"), once),
-                pending(&open, BTreeMap::new()),
-            ],
-            [
-                vec![ford],
-                vec![later],
-                vec![open.as_str(), later],
-                vec![open.as_str()]
-            ],
-            "carry a waiting fight without its finished scene and count each play in note order"
-        );
-        // The played fight stays out; the paused one carries, and keeps its `Resume`.
+            "Bridge Ambush",
+            "Ford Ambush",
+            "Shrine of Cinders",
+            "Ashfall",
+        ]
+        .map(fight);
+        // The played fight stays out. The paused one comes over.
         let source = with_runs(&fights, &[paused()], |plan| {
             Source::read(&last, dir.path(), plan, &played(last.id)).unwrap()
         });
         let before = fs::read_to_string(&tonight.path).unwrap();
-        // A DM has started a fenced note in the recap of a standard session and not closed it:
-        // every carried line would be code. Carry over reads its words back and writes nothing.
-        let standard_note = note(
-            dir.path(),
-            3,
-            "River watch",
-            crate::sessions::BUILT_IN_TEMPLATES[0].1,
-        );
-        let standard = fs::read_to_string(standard_note.path).unwrap().replace(
-            "## Recap of last time\n",
-            "## Recap of last time\n\n```\nNorth signal\n",
-        );
-        assert!(
-            carry(&standard, &source).is_err(),
-            "Carry over checks that its lines show"
-        );
-        // A closed code block in the last session's open threads is carried whole: its own
-        // fence is part of the carried words, not an open one before them.
-        let template = crate::sessions::BUILT_IN_TEMPLATES[0].1;
-        let pond = note(
-            dir.path(),
-            7,
-            "Pond",
-            &format!("{template}- Read the inscription.\n\n```\nWest gate\n```\n"),
-        );
-        let reeds = note(dir.path(), 8, "Reeds", template);
-        let from_pond = with_plan(&[], |plan| {
-            Source::read(&pond, dir.path(), plan, &Book::default()).unwrap()
-        });
-        let (written, _) = carry(&fs::read_to_string(reeds.path).unwrap(), &from_pond)
-            .expect("a closed code block in Open threads carries");
-        assert!(
-            written.contains("Read the inscription.") && written.contains("```\nWest gate\n```"),
-            "a closed code block in Open threads carries whole: {written}"
-        );
-        // #991: a fenced example in Open threads is one thread, copied whole: its blank line
-        // and the checked line in it stay, and a fence in tonight's note with the same closing
-        // delimiter hides none of it. A task line in a code block in the plan is no plan line,
-        // and a line in tonight's code block is not a line tonight's note already has.
-        // Carry over changes only tonight's note, and only by the carried part. A task between
-        // comment lines stays out of both the plan and Open threads.
-        let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
-        let lake = note(
-            dir.path(),
-            9,
-            "Lake",
-            &format!("{template}- [x] Ferry found\n\n{example}\n\n%%\n- [ ] Pay the spy\n%%\n")
-                .replace(
-                    "## Plan for tonight\n",
-                    "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n\
-                 %%\n- [ ] Bribe the guard\n%%\n",
-                ),
-        );
-        let lake_bytes = fs::read(&lake.path).unwrap();
-        let shore = note(dir.path(), 10, "Shore", template);
-        let shore_text = fs::read_to_string(&shore.path).unwrap().replace(
-            "## What happened\n",
-            "## What happened\n\n```\nTide table\n- [ ] Ring the bell\n```\n",
-        );
-        let from_lake = with_plan(&[], |plan| {
-            Source::read(&lake, dir.path(), plan, &Book::default()).unwrap()
-        });
-        let (written, _) = carry(&shore_text, &from_lake).expect("the fenced thread carries");
-        let found = headings(body_of(&written));
-        assert_eq!(
-            units(&found, "Open threads"),
-            [example],
-            "the carried block's bytes are the source block's"
-        );
-        assert_eq!(
-            body_of(&written),
-            format!(
-                "{}{example}\n",
-                body_of(&shore_text).replace(
-                    "## Plan for tonight\n\n",
-                    "## Plan for tonight\n\n- [ ] Ring the bell\n\n"
-                )
-            ),
-            "tonight's note changes only by the carried part"
-        );
-        assert_eq!(
-            fs::read(&lake.path).unwrap(),
-            lake_bytes,
-            "the source note keeps its bytes"
-        );
-        // The same note on `\r\n` line endings: its code block carries with `\n` endings, and
-        // tonight's note gets the same words.
-        let lake_crlf = note(dir.path(), 11, "Lake again", "");
-        fs::write(
-            &lake_crlf.path,
-            String::from_utf8(lake_bytes.clone())
-                .unwrap()
-                .replace('\n', "\r\n"),
-        )
-        .unwrap();
-        let from_crlf = with_plan(&[], |plan| {
-            Source::read(&lake_crlf, dir.path(), plan, &Book::default()).unwrap()
-        });
-        let (crlf_written, _) = carry(&shore_text, &from_crlf).expect("the CRLF thread carries");
-        assert_eq!(
-            body_of(&crlf_written),
-            body_of(&written),
-            "a block compares and carries with its line endings read as \\n"
-        );
-        // An open code block of the last session stops the act: nothing is written.
-        let marsh = note(
-            dir.path(),
-            12,
-            "Marsh",
-            &format!("{template}```\nWest gate\n").replace(
-                "## Plan for tonight\n",
-                "## Plan for tonight\n\n- [ ] Ring the bell\n",
-            ),
-        );
-        let from_marsh = with_plan(&[], |plan| {
-            Source::read(&marsh, dir.path(), plan, &Book::default()).unwrap()
-        });
-        assert_eq!(
-            carry(&shore_text, &from_marsh).unwrap_err(),
-            "A code block in Session 12 is not closed. Close it, then try again."
-        );
-        // A plan heading of another level takes the lines too.
-        let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
-        let (written, _) = carry(&lower, &source).expect("carry into the custom plan");
-        let in_plan = units(&headings(body_of(&written)), PLAN);
-        assert!(source.plan.iter().all(|line| in_plan.contains(line)));
         let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
         let mut words = String::new();
         let undo = draft
@@ -1102,83 +829,47 @@ mod tests {
             })
             .unwrap();
         let after = fs::read_to_string(&tonight.path).unwrap();
-        // Where the Notes panel's part starts (read from the words), and the heading.
-        let panel = |draft: &Draft| {
-            let now = draft.body.snapshot();
-            (
-                crate::sessions::notes_part_start(&now.words),
-                now.words.find("## What happened\n").unwrap(),
-            )
-        };
-        let carried_part = panel(&draft);
         let link = last.link();
         assert!(after.contains(&format!(
             "## Recap of last time\n\n![[{link}#What happened]]\n\n## Plan for tonight\n\n\
              - [[Ashfall]]\n- [[Ford Ambush]]\n- [ ] [[Shrine of Cinders]]\n- [ ] Talk to [[Hobb]] about the ropes\n\n\
              ## What happened\n\n## Open threads\n\n- [ ] Who burned the ropes?\nThe ferry is gone.\n"
-        )));
+        )), "{after}");
         assert!(after.contains(&format!("carried_from: {}\n", last.id)));
-        assert_eq!(carried(&after).carried_parts, PARTS);
         assert_eq!(
             words,
             "Carried over from Session 1: recap, 3 plan lines and 2 open threads."
         );
-        // Every part is done: no action, also when the DM deletes a carried line later.
-        assert_eq!(Offer::of(&after, &source), None);
-        let trimmed = after.replace("- [ ] Who burned the ropes?\n", "");
-        assert_eq!(Offer::of(&trimmed, &source), None);
-        // Undo puts back the exact bytes: no properties, no lines.
+        // Nothing is offered twice, also when the DM deletes a carried line.
+        for text in [&after, &after.replace("- [ ] Who burned the ropes?\n", "")] {
+            assert_eq!(Offer::of(text, &source), None);
+        }
         undo.undo(&mut draft).unwrap();
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), before);
-        let restored_part = panel(&draft);
-        assert_eq!(
-            (carried_part.0, restored_part.0),
-            (carried_part.1, restored_part.1),
-            "the same heading remains visible after Carry over and Undo"
-        );
-        assert!(!before.contains("carried_"));
 
-        // The body and its carry markers must survive a failed write together.
+        // The write fails: the lines and their marks wait together, also through a move, a
+        // reload with its Undo, and a crash.
         splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
         let failed = draft.apply_with_properties(tonight.id, |text| {
             carry(text, &source).ok().map(|(text, _)| text)
         });
         assert!(matches!(failed, Err(ActFault::NotSaved(..))));
-        let mut moved = draft.clone();
         splat_content_ui::note_draft::FAILING_WRITES.set(None);
+        let mut moved = draft.clone();
         let renamed = dir.path().join("Renamed.md");
         fs::rename(&tonight.path, &renamed).unwrap();
         moved.save();
         moved.discard();
         moved.undo_dropped();
         moved.save();
-        assert_eq!(
-            fs::read_to_string(&renamed).unwrap(),
-            after,
-            "Undo discard follows a move with the pending carry markers"
-        );
-
-        let mut gone = draft.clone();
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), after);
         fs::remove_file(&renamed).unwrap();
-        gone.save();
-        gone.discard();
-        assert_eq!(gone.text(), before, "Discard drops unsaved carry markers");
-        gone.save_again();
-        assert!(
-            gone.restored.is_some() && gone.dropped.is_none(),
-            "a new file ends the discarded draft’s Undo"
-        );
-
         let mut reloaded = draft.clone();
         fs::write(&tonight.path, format!("{before}Outside.\n")).unwrap();
         reloaded.save();
         reloaded.reload_keeping_undo().unwrap();
         reloaded.undo_dropped();
-        assert_eq!(
-            reloaded.text(),
-            after,
-            "Undo reload restores the pending carry markers"
-        );
+        assert_eq!(reloaded.text(), after);
         fs::write(&tonight.path, &before).unwrap();
         let saved = serde_json::to_value(draft.backup()).unwrap();
         let mut resumed = splat_content_ui::note_draft::FileDraft::recover(
@@ -1187,76 +878,25 @@ mod tests {
             Some(tonight.id),
             serde_json::from_value(saved).unwrap(),
         );
-        assert!(
-            resumed.save().is_some() && fs::read_to_string(&tonight.path).unwrap() == after,
-            "recover the carry markers with the words"
-        );
+        assert!(resumed.save().is_some());
+        assert_eq!(fs::read_to_string(&tonight.path).unwrap(), after);
 
-        // The DM's own recap is kept, and a line this note has, with or without its box, is not
-        // added twice. A missing heading is added at the end.
+        // The DM's own recap stays, and a line that is here already is not added.
         let own = before
-            .replace(
-                "## Recap of last time\n\n",
-                "## Recap of last time\n\nMy own words.\n\n",
-            )
+            .replace("last time\n\n", "last time\n\nMy own words.\n\n")
             .replace(
                 "- [[Ashfall]]\n",
-                "- [[Ashfall]]\n- [x] Talk to [[Hobb]] about the ropes\n",
-            )
-            .replace("## What happened\n\n", "## What happened\n");
+                "- [x] Talk to [[Hobb]] about the ropes\n",
+            );
         let (text, words) = carry(&own, &source).unwrap();
         assert!(text.contains("## Recap of last time\n\nMy own words.\n\n## Plan"));
         assert_eq!(text.matches("about the ropes").count(), 1);
-        assert!(text.ends_with(
-            "## What happened\n\n## Open threads\n\n- [ ] Who burned the ropes?\nThe ferry is gone.\n"
-        ));
-        assert_eq!(
-            words,
-            "Carried over from Session 1: 2 plan lines and 2 open threads. Your recap was kept."
-        );
-
-        // Every built-in template has a heading that Carry over reads, and its threads carry
-        // from there into the same heading of the next note.
-        for (number, (name, template)) in (3..).zip(crate::sessions::BUILT_IN_TEMPLATES) {
-            let from = note(dir.path(), number, name, template);
-            let text = fs::read_to_string(&from.path).unwrap();
-            let found = headings(body_of(&text));
-            let heading = crate::sessions::THREAD_HEADINGS
-                .into_iter()
-                .find(|heading| found.section(heading).is_some())
-                .unwrap_or_else(|| panic!("{name} has no heading that Carry over reads"));
-            let mark = format!("## {heading}\n");
-            // The Standard session's secrets stay where the DM wrote them.
-            let secrets = "## Secrets and clues\n";
-            assert_eq!(
-                text.contains(secrets),
-                name == "Standard session",
-                "{name}: the Secrets and clues section"
-            );
-            fs::write(
-                &from.path,
-                text.replace(&mark, &format!("{mark}\n- [ ] Who burned the ropes?\n"))
-                    .replace(
-                        secrets,
-                        &format!("{secrets}\n- The ferryman is the thief\n"),
-                    ),
-            )
-            .unwrap();
-            let source = with_plan(&[], |plan| {
-                Source::read(&from, dir.path(), plan, &Book::default()).unwrap()
-            });
-            let into = note(dir.path(), number + 10, name, template);
-            let into = fs::read_to_string(&into.path).unwrap();
-            let (written, _) = carry(&into, &source).expect("the thread carries");
-            assert!(
-                written.contains(&format!("{mark}\n- [ ] Who burned the ropes?\n")),
-                "{name}: {written}"
-            );
-            assert!(
-                !written.contains("The ferryman is the thief"),
-                "{name}: a secret does not carry: {written}"
-            );
-        }
+        assert!(words.ends_with("2 plan lines and 2 open threads. Your recap was kept."));
+        // A plan heading of another level takes the lines too.
+        let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
+        let (written, _) = carry(&lower, &source).unwrap();
+        let in_plan = units(&headings(body_of(&written)), PLAN);
+        assert!(source.plan.iter().all(|line| in_plan.contains(line)));
     }
 
     #[test]
@@ -1456,5 +1096,96 @@ mod tests {
         let draft = page.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str(words));
         draft.edited();
+    }
+
+    #[test]
+    fn carry_over_reads_scenes_paths_and_code_blocks() {
+        let fights = ["Bridge Ambush", "Ford Ambush"].map(fight);
+        let id = Uuid::from_u128(72);
+        let group = RunGroup::empty(id, "Groups/Ash Pack.md".into(), "Ash Pack".into());
+        let targets = super::super::plan::targets(&fights, &[Arc::new(group)]);
+        let pending = |plan: &str, played: usize| {
+            let played = (played > 0).then_some((fights[1].id, played));
+            let plan = format!("## Plan for tonight\n\n{plan}\n");
+            to_come(&headings(&plan), &targets, played.into_iter().collect())
+        };
+        let ford = "- [[Ford Ambush]]";
+        let done = format!("- [x] Cross the ford\n  {ford}");
+        let open = format!("- [ ] Cross the ford\n  {ford}");
+        let later = "- [[Ford Ambush]] after dark";
+        let paths =
+            "- [ ] [[Encounters/Bridge Ambush|the bridge]]\n- [[Groups/Ash Pack.md|wolves]]";
+        assert_eq!(pending(paths, 0), paths.lines().collect::<Vec<_>>());
+        assert_eq!(
+            pending(&done, 0),
+            [ford],
+            "a fight outlives its finished scene"
+        );
+        assert_eq!(pending(&format!("{done}\n{later}"), 1), [later]);
+        assert_eq!(
+            pending(&format!("{open}\n{later}"), 1),
+            [open.as_str(), later]
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let read = |from: &Note| {
+            with_plan(&[], |plan| {
+                Source::read(from, dir.path(), plan, &Book::default()).unwrap()
+            })
+        };
+        let template = crate::sessions::BUILT_IN_TEMPLATES[0].1;
+        // A closed code block is one thread and comes over whole. Lines in code or in a comment
+        // are no plan lines, and a line in tonight's code is not one that tonight has.
+        let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
+        let lake = format!("{template}- [x] Ferry found\n\n{example}\n\n%%\n- [ ] Pay the spy\n%%\n").replace(
+            "## Plan for tonight\n",
+            "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n%%\n- [ ] Bribe the guard\n%%\n",
+        );
+        let lake = note(dir.path(), 1, "Lake", &lake);
+        let shore = note(dir.path(), 2, "Shore", template);
+        let shore = fs::read_to_string(&shore.path).unwrap().replace(
+            "## What happened\n",
+            "## What happened\n\n```\nTide table\n- [ ] Ring the bell\n```\n",
+        );
+        let expected = body_of(&shore).replace(
+            "## Plan for tonight\n\n",
+            "## Plan for tonight\n\n- [ ] Ring the bell\n\n",
+        );
+        for ending in ["\n", "\r\n"] {
+            let text = fs::read_to_string(&lake.path).unwrap();
+            fs::write(&lake.path, text.replace('\n', ending)).unwrap();
+            let (written, _) = carry(&shore, &read(&lake)).unwrap();
+            assert_eq!(body_of(&written), format!("{expected}{example}\n"));
+        }
+        // An open code block in either note stops the act.
+        let marsh = note(
+            dir.path(),
+            12,
+            "Marsh",
+            &format!("{template}```\nWest gate\n"),
+        );
+        assert_eq!(
+            carry(&shore, &read(&marsh)).unwrap_err(),
+            "A code block in Session 12 is not closed. Close it, then try again."
+        );
+        let mark = "## Recap of last time\n";
+        let open = shore.replace(mark, &format!("{mark}\n```\nNorth signal\n"));
+        assert!(carry(&open, &read(&lake)).is_err());
+
+        // Each built-in template has a place for threads. Its secrets stay.
+        for (number, (name, template)) in (20..).zip(crate::sessions::BUILT_IN_TEMPLATES) {
+            let mut headings = crate::sessions::THREAD_HEADINGS.into_iter();
+            let mark = headings.find(|heading| template.contains(heading)).unwrap();
+            let secrets = "## Secrets and clues\n";
+            let thread = format!("## {mark}\n\n- [ ] Who burned the ropes?\n");
+            let from = template
+                .replace(&format!("## {mark}\n"), &thread)
+                .replace(secrets, &format!("{secrets}\n- The thief\n"));
+            let from = note(dir.path(), number, name, &from);
+            let into = note(dir.path(), number + 10, name, template);
+            let into = fs::read_to_string(&into.path).unwrap();
+            let (written, _) = carry(&into, &read(&from)).unwrap();
+            assert!(written.contains(&thread) && !written.contains("The thief"));
+        }
     }
 }

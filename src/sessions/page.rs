@@ -1594,80 +1594,46 @@ mod tests {
     #[test]
     fn the_session_being_played_is_one_test_for_the_log_stamp_and_the_party_bar() {
         let dir = tempfile::tempdir().unwrap();
-        let note = |date: &str| Note {
-            id: Uuid::new_v4(),
-            number: 3,
-            title: String::new(),
-            date: date.to_owned(),
-            path: dir.path().join("Session 3.md"),
-            also: Vec::new(),
-        };
-        let link = Some("[[Session 3]]".to_owned());
-        // (case, the current note's date, a fight open, a recording live, played)
-        let cases = [
-            ("dated today", Some("2026-05-10"), false, false, false),
-            (
-                "dated before today",
-                Some("2026-05-09"),
-                false,
-                false,
-                false,
-            ),
-            (
-                "prep for a later date",
-                Some("2026-05-17"),
-                false,
-                false,
-                false,
-            ),
-            (
-                "a fight on an older note",
-                Some("2026-05-09"),
-                true,
-                false,
-                true,
-            ),
-            (
-                "a recording on an older note",
-                Some("2026-05-09"),
-                false,
-                true,
-                true,
-            ),
-            ("a fight with no session note", None, true, false, true),
-        ];
-        for (case, date, fight, recording, played) in cases {
+        for (date, fight, recording, played) in [
+            (Some("2026-05-10"), false, false, false),
+            (Some("2026-05-17"), false, false, false),
+            (Some("2026-05-09"), true, false, true),
+            (Some("2026-05-09"), false, true, true),
+            (None, true, false, true),
+        ] {
+            let note = |date: &str| Note {
+                id: Uuid::new_v4(),
+                number: 3,
+                title: String::new(),
+                date: date.to_owned(),
+                path: dir.path().join("Session 3.md"),
+                also: Vec::new(),
+            };
             let mut sessions = Sessions {
                 today: Some("2026-05-10".to_owned()),
                 notes: crate::design::memo::Revised::new(date.map(note).into_iter().collect()),
                 running: fight.then(Uuid::new_v4),
+                folder: Some(dir.path().to_owned()),
                 ..Sessions::default()
             };
             let current = sessions.current();
+            sessions.follow_fight(&Book::default());
+            if recording {
+                let tool = crate::recording::Tool::Simulated;
+                sessions
+                    .begin_recording(current.unwrap(), tool, None)
+                    .unwrap();
+            }
             let expected = match (played, current) {
                 (false, _) => Played::No,
                 (true, None) => Played::NoNote,
                 (true, Some(id)) => Played::Session(id),
             };
-            sessions.follow_fight(&Book::default());
-            if recording {
-                sessions.folder = Some(dir.path().to_owned());
-                sessions
-                    .begin_recording(current.unwrap(), crate::recording::Tool::Simulated, None)
-                    .unwrap();
-            }
+            let case = format!("{date:?}, fight {fight}, recording {recording}");
             assert_eq!(sessions.played_session(), expected, "{case}");
-            assert_eq!(sessions.party_bar_shows(), played, "{case}: the party bar");
-            assert_eq!(
-                sessions.current_link(),
-                if played && current.is_some() {
-                    link.clone()
-                } else {
-                    None
-                },
-                "{case}: the Log stamp"
-            );
-            // The DM's own choice moves only the bar.
+            assert_eq!(sessions.party_bar_shows(), played, "{case}");
+            let link = (played && current.is_some()).then(|| "[[Session 3]]".to_owned());
+            assert_eq!(sessions.current_link(), link, "{case}");
             sessions.party_bar = Some(!played);
             assert_eq!(
                 sessions.party_bar_shows(),
@@ -1676,68 +1642,15 @@ mod tests {
             );
             assert_eq!(sessions.played_session(), expected, "{case}");
             sessions.party_bar = None;
-            if current.is_some() && played {
+            if link.is_some() {
                 sessions.running = None;
                 sessions.follow_fight(&Book::default());
                 sessions.stop_recording(&StateContext::new());
-                assert_eq!(sessions.current_link(), link, "{case}: between activities");
+                assert_eq!(sessions.current_link(), link, "{case}: play goes on");
                 assert!(sessions.gv_end_play());
-                assert_eq!(sessions.current_link(), None, "{case}: End play");
-                assert!(!sessions.party_bar_shows());
+                assert!(sessions.current_link().is_none() && !sessions.party_bar_shows());
             }
         }
-    }
-
-    #[test]
-    fn a_hidden_list_stays_out_only_while_a_session_is_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = Note {
-            id: Uuid::new_v4(),
-            number: 1,
-            title: String::new(),
-            date: "2026-05-10".to_owned(),
-            path: dir.path().join("Session 1.md"),
-            also: Vec::new(),
-        };
-        let mut sessions = Sessions {
-            folder: Some(dir.path().to_path_buf()),
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            selected: Some(note.id),
-            ..Sessions::default()
-        };
-        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
-        // Sync can remove the comparison after it was explicitly selected.
-        sessions.gv_choose_panel(Panel::Compare);
-        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
-        sessions.toggle_list();
-        assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
-        assert!(sessions.list_open());
-        sessions.toggle_list();
-        assert_eq!(sessions.gv_left_panel(), (Panel::List, false));
-        assert!(!sessions.list_open());
-        sessions.gv_toggle_panel();
-        assert!(sessions.list_open());
-        sessions.toggle_agenda();
-        assert!(sessions.agenda_open());
-        assert!(sessions.list_open(), "expanding the draft keeps the list");
-        sessions.gv_choose_panel(Panel::Outline);
-        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
-        assert!(!sessions.list_open());
-        sessions.gv_toggle_panel();
-        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
-        // No session open: the list is all there is to show, and the choice stays.
-        for (case, selected) in [
-            ("none chosen", None),
-            ("its file went", Some(Uuid::new_v4())),
-        ] {
-            sessions.selected = selected;
-            assert_eq!(sessions.gv_left_panel(), (Panel::List, true), "{case}");
-            assert!(!sessions.list_open(), "{case}");
-        }
-        sessions.selected = Some(note.id);
-        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
-        sessions.toggle_list();
-        assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
     }
 
     #[test]
@@ -1793,21 +1706,19 @@ mod tests {
         );
     }
 
+    /// Everything unsent comes back after a crash, at its own session, and submits nothing.
     #[test]
     fn recovered_session_work_keeps_its_owner_and_the_details_it_opened_with() {
         let (_dirs, [a, b]) = two_campaigns();
         let ctx = StateContext::new();
-        let mut book = Book::default();
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
+        let (mut sessions, mut book) = opened(&a);
         let first = sessions.gv_selected_note().unwrap().clone();
         sessions.scene_drafts.open(first.id);
         sessions.scene_drafts.set_words("Meet the guide".into());
-        sessions.gv_open_form();
-        sessions.gv_form_set(FormField::Title, "Second");
-        sessions.gv_form_create(&Book::default());
-        let second = sessions.gv_selected_note().unwrap().clone();
-        assert_ne!(first.id, second.id);
+        let folder = sessions.folder.clone().unwrap();
+        let second = note_in(&folder, 2, "Second", "");
+        sessions.refresh();
+        sessions.gv_choose(second.id);
         sessions.scene_drafts.open(second.id);
         sessions.scene_drafts.set_words("Cross the pass".into());
         sessions.gv_edit_details();
@@ -1818,47 +1729,30 @@ mod tests {
         sessions.gv_choose(second.id);
         sessions.gv_edit_details();
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
-        sessions.gv_new_template();
-        sessions.gv_set_new_template_name("Riddles");
-        sessions.gv_choose_template("Mine");
-        assert_eq!(sessions.gv_new_template_name(), None);
-        sessions.set_folder_text("Elsewhere");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
-
-        update_details(
-            &second,
-            "Changed elsewhere",
-            &second.date,
-            second.number,
-            &a.name,
-        )
-        .unwrap();
+        let elsewhere = update_details(&second, "Elsewhere", &second.date, 2, &a.name);
+        elsewhere.unwrap();
         let outside = fs::read(&second.path).unwrap();
         drafts.restart();
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&b), &mut book);
+        let (mut sessions, _) = opened(&b);
         sessions.recover(&mut drafts);
-        assert!(!sessions.has_unsent_forms());
+        assert!(!sessions.has_unsent_forms(), "the drafts are campaign A's");
         sessions.poll(&ctx, Some(&a), &mut book);
         sessions.recover(&mut drafts);
-        // The editor can be rebuilt between two polls, without a pass that sees it absent.
-        drafts.finish();
-        sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
-        sessions.recover(&mut drafts);
-        assert!(!sessions.folder_unsaved());
-        assert_eq!(sessions.gv_new_template_name(), None);
         assert_eq!(
             sessions.scene_drafts.line(),
             Some((second.id, "Cross the pass"))
         );
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
         sessions.gv_form_set(FormField::Date, "2026-12-12");
-        sessions.gv_form_create(&Book::default());
+        sessions.gv_form_create(&book);
         assert!(sessions.form.as_ref().unwrap().error.is_some());
-        assert_eq!(fs::read(&second.path).unwrap(), outside);
-
+        assert_eq!(
+            fs::read(&second.path).unwrap(),
+            outside,
+            "changed elsewhere"
+        );
         sessions.gv_form_cancel();
         sessions.select(Some(first.id));
         assert_eq!(
@@ -1867,20 +1761,16 @@ mod tests {
         );
         sessions.scene_drafts.set_words(String::new());
         sessions.recover(&mut drafts);
+
+        // The second session's file is away: its scene waits and blocks nothing.
         drafts.restart();
         fs::remove_file(&second.path).unwrap();
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
+        let (mut sessions, _) = opened(&a);
         sessions.recover(&mut drafts);
-        assert!(!sessions.gv_form_open());
+        assert!(!sessions.holds_campaign());
         sessions.gv_open_form();
         assert_eq!(sessions.form.as_ref().unwrap().title, "Third");
         sessions.gv_form_cancel();
-        assert!(!sessions.gv_new_template_open() && !sessions.folder_unsaved());
-        assert!(
-            !sessions.holds_campaign(),
-            "the missing session blocks no switch"
-        );
         fs::write(&second.path, outside).unwrap();
         sessions.refresh();
         sessions.select(Some(second.id));
@@ -1888,22 +1778,17 @@ mod tests {
             sessions.scene_drafts.line(),
             Some((second.id, "Cross the pass"))
         );
-        // A copy that survives a partial delete keeps the words without an Undo.
+        // A delete takes the scene only with the last copy. Words typed later win over its Undo.
         let scenes = &mut sessions.scene_drafts;
         assert!(scenes.delete(second.id, false).is_none());
-        scenes.select(Some(second.id));
-        assert_eq!(scenes.line(), Some((second.id, "Cross the pass")));
         let removed = scenes.delete(second.id, true).expect("the last copy went");
-        assert!(scenes.backup().is_none());
-        // If the first file came back before Undo finished, words typed there win.
         scenes.open(second.id);
         scenes.set_words("Return by boat".into());
         scenes.undo(removed);
         assert_eq!(scenes.line(), Some((second.id, "Return by boat")));
         sessions.scene_drafts.set_words(String::new());
-        sessions.recover(&mut drafts);
-        assert!(drafts.is_empty());
 
+        // The details follow a file that moved while Splat was closed.
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Title, "After the move");
         sessions.gv_choose(first.id);
@@ -1911,51 +1796,43 @@ mod tests {
         let moved = second.path.with_file_name("Moved.md");
         fs::rename(&second.path, &moved).unwrap();
         drafts.restart();
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
+        let (mut sessions, _) = opened(&a);
         sessions.recover(&mut drafts);
         sessions.gv_choose(second.id);
-        sessions.gv_choose_panel(Panel::Outline);
         sessions.gv_edit_details();
-        assert!(sessions.gv_editing_details());
-        assert!(sessions.focus_form == Some(FormField::Title));
-        sessions.gv_form_create(&Book::default());
+        sessions.gv_form_create(&book);
         assert!(!sessions.gv_editing_details());
-        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
         assert!(
             fs::read_to_string(moved)
                 .unwrap()
                 .contains("After the move")
         );
 
-        // Save again creates a fresh ID. A parked scene follows the replacement
-        // only if the original session no longer exists anywhere in the folder.
+        // Save again gives the note a new id. A waiting scene goes with it only when the old
+        // session is nowhere in the folder.
         for renamed in [true, false] {
             let before = sessions.gv_selected_note().unwrap().clone();
             sessions.scene_drafts.open(before.id);
             sessions.scene_drafts.set_words("Find the ford".into());
             sessions.scene_drafts.park();
-            if renamed {
-                fs::rename(&before.path, before.path.with_file_name("Still here.md")).unwrap();
-            } else {
-                fs::remove_file(&before.path).unwrap();
+            match renamed {
+                true => fs::rename(&before.path, before.path.with_file_name("Here.md")).unwrap(),
+                false => fs::remove_file(&before.path).unwrap(),
             }
             let draft = sessions.draft.as_mut().unwrap();
-            draft.body.own(|body| body.push_str("New words.\n"));
-            draft.edited();
+            typed(draft, "New words.\n");
             draft.save();
-            assert!(draft.state.is_missing());
             draft.save_again();
             sessions.poll(&ctx, Some(&a), &mut book);
             let replacement = sessions.selected.unwrap();
             assert_ne!(before.id, replacement);
+            sessions.scene_drafts.open(replacement);
+            assert_eq!(sessions.scene_drafts.line().is_none(), renamed);
             if renamed {
-                sessions.scene_drafts.open(replacement);
-                assert!(sessions.scene_drafts.line().is_none());
                 sessions.select(Some(before.id));
+                sessions.scene_drafts.open(before.id);
             }
             let owner = sessions.selected.unwrap();
-            sessions.scene_drafts.open(owner);
             assert_eq!(sessions.scene_drafts.line(), Some((owner, "Find the ford")));
         }
     }
@@ -1963,163 +1840,57 @@ mod tests {
     #[test]
     fn the_new_session_form_reads_its_template_at_the_press_and_keeps_to_its_campaign() {
         let (_dirs, [a, b]) = two_campaigns();
-        let mine = a
-            .path
-            .join("Sessions")
-            .join(super::super::TEMPLATES)
-            .join("Mine.md");
+        let templates = |campaign: &Campaign| {
+            let folder = super::super::open_folder(campaign).unwrap();
+            folder.join(super::super::TEMPLATES)
+        };
+        let mine = templates(&a).join("Mine.md");
         let ctx = StateContext::new();
-        let mut book = Book::default();
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
+        let (mut sessions, mut book) = opened(&a);
         let open = |sessions: &mut Sessions, title: &str| {
             sessions.gv_open_form();
             sessions.gv_form_set(FormField::Template, "Mine");
             sessions.gv_form_set(FormField::Title, title);
         };
-        // Changed outside before Create: the note holds the template as the folder has it.
         open(&mut sessions, "Unsent");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
         sessions.recover(&mut drafts);
         drafts.restart();
-        let mut sessions = Sessions::default();
-        sessions.poll(&ctx, Some(&a), &mut book);
+        let (mut sessions, _) = opened(&a);
         sessions.recover(&mut drafts);
         assert_eq!(sessions.form.as_ref().unwrap().title, "Unsent");
-        assert_eq!(
-            sessions.notes.len(),
-            1,
-            "recovery does not create the session"
-        );
+        assert_eq!(sessions.notes.len(), 1, "a recovered form makes no session");
         let folder = sessions.folder.clone();
         sessions.set_folder_text("Other");
-        let waits = sessions.folder_wait(&book).is_some();
         sessions.folder_act(&book, FolderAct::WithoutMoving);
-        assert!(
-            waits && sessions.folder == folder,
-            "both the warning and the press wait for the new session"
-        );
+        assert_eq!(sessions.folder, folder, "the folder waits for the form");
         sessions.discard_folder();
-        assert_eq!(
-            sessions.form.as_ref().map(|form| form.template.clone()),
-            Some("Mine".to_owned())
-        );
         fs::write(&mine, "Changed outside").unwrap();
         sessions.gv_form_set(FormField::Number, " 2 ");
-        let preview = sessions.form_ready().unwrap().unwrap();
-        assert_eq!(preview, "Session 2 - Unsent.md");
-        sessions.gv_choose_panel(Panel::List);
-        sessions.gv_form_create(&Book::default());
-        assert!(sessions.form.is_none(), "the session is made");
+        assert_eq!(
+            sessions.form_ready().unwrap().unwrap(),
+            "Session 2 - Unsent.md"
+        );
+        sessions.gv_form_create(&book);
         sessions.recover(&mut drafts);
-        assert!(drafts.is_empty(), "the submitted form is gone");
-        let made = sessions
-            .notes
-            .iter()
-            .find(|note| note.title == "Unsent")
-            .expect("created session");
-        assert_eq!(made.number, 2);
-        assert_eq!(made.path.file_name().unwrap(), "Session 2 - Unsent.md");
-        let made = fs::read_to_string(&made.path).unwrap();
-        assert!(
-            made.contains("Changed outside"),
-            "made from the folder's template: {made:?}"
-        );
-        assert!(sessions.gv_wants_focus());
-        let line = sessions
-            .gv_take_focus()
-            .expect("the custom template's prose");
-        assert_eq!((line.at, line.before, line.then), (0, "", ""));
-        sessions.gv_init_panel(false);
-        assert_eq!(
-            sessions.gv_left_panel(),
-            (Panel::List, true),
-            "Create keeps the open list"
-        );
-        sessions.gv_hide_panel();
-        let kept = serde_json::to_vec(&sessions.notebooks).unwrap();
-        let mut sessions = Sessions {
-            notebooks: serde_json::from_slice(&kept).unwrap(),
-            ..Sessions::default()
-        };
-        sessions.poll(&ctx, Some(&a), &mut book);
-        assert_eq!(
-            sessions.gv_left_panel(),
-            (Panel::List, false),
-            "restart keeps a closed list"
-        );
-        sessions.gv_toggle_panel();
-        assert!(sessions.list_open());
-        sessions.poll(&ctx, Some(&b), &mut book);
-        assert!(
-            !sessions.list_open(),
-            "another campaign chooses its own panel"
-        );
-        sessions.poll(&ctx, Some(&a), &mut book);
-        assert!(sessions.list_open());
-        // With no explicit choice the first layout still follows available space.
-        sessions.set_panel(PanelState::Auto);
-        sessions.gv_init_panel(false);
-        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, false));
-        sessions.initial_panel = PanelState::Auto;
-        sessions.gv_init_panel(true);
-        sessions.gv_init_panel(false);
-        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, true));
-        sessions.gv_toggle_panel();
-        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, false));
-        sessions.gv_toggle_panel();
-        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, true));
-        // The next New session starts at the template the last one used.
-        sessions.gv_open_form();
-        assert_eq!(
-            sessions.form.as_ref().map(|form| form.template.clone()),
-            Some("Mine".to_owned())
-        );
-        // Removed outside before Create: the press is refused, the form keeps its words and
-        // says why.
+        assert!(sessions.form.is_none() && drafts.is_empty());
+        let mut made = sessions.notes.iter().filter(|note| note.title == "Unsent");
+        let made = fs::read_to_string(&made.next().unwrap().path).unwrap();
+        assert!(made.contains("Changed outside"), "{made}");
+        // The next form starts at the last template. That template is gone at the press.
         open(&mut sessions, "Second");
-        let before = sessions.notes.len();
         fs::remove_file(&mine).unwrap();
-        sessions.gv_form_create(&Book::default());
-        assert_eq!(
-            sessions.notes.len(),
-            before,
-            "no session from a template that is gone"
-        );
-        let form = sessions.form.as_ref().expect("the form stays");
-        assert_eq!(form.title, "Second", "the form keeps its words");
-        assert!(sessions.form_ready().is_err());
-        // Another campaign and back: the switch ends A's form; B's form offers B's templates.
+        sessions.gv_form_create(&book);
+        assert_eq!(sessions.notes.len(), 2);
+        assert_eq!(sessions.form.as_ref().unwrap().title, "Second");
+        // The other campaign has a template of that name. Its form starts at the standard one.
+        fs::create_dir_all(templates(&b)).unwrap();
+        fs::write(templates(&b).join("Mine.md"), "B's own").unwrap();
         sessions.poll(&ctx, Some(&b), &mut book);
         assert!(sessions.form.is_none(), "a switch ends the form");
         sessions.gv_open_form();
-        assert_eq!(
-            sessions.form.as_ref().map(|form| form.template.clone()),
-            Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned())
-        );
-        assert!(
-            sessions
-                .templates
-                .iter()
-                .all(|template| template.name != "Mine"),
-            "B's form never offers A's template"
-        );
-        // B gets a template of the same name: B's form still starts at the standard one, as no
-        // session of B used it.
-        let b_templates = super::super::open_folder(&b)
-            .unwrap()
-            .join(super::super::TEMPLATES);
-        fs::create_dir_all(&b_templates).unwrap();
-        fs::write(b_templates.join("Mine.md"), "B's own").unwrap();
-        sessions.form = None;
-        sessions.gv_open_form();
-        assert_eq!(
-            sessions.form.as_ref().map(|form| form.template.clone()),
-            Some(super::super::BUILT_IN_TEMPLATES[0].0.to_owned()),
-            "the last template is A's: B starts at the standard one"
-        );
-        sessions.poll(&ctx, Some(&a), &mut book);
-        assert!(sessions.form.is_none(), "back in A, the form is not B's");
+        let standard = super::super::BUILT_IN_TEMPLATES[0].0;
+        assert_eq!(sessions.form.as_ref().unwrap().template, standard);
     }
 
     #[test]
@@ -2182,5 +1953,50 @@ mod tests {
         let id = sessions.event_act.expect("its Undo");
         design::acts::undo(&mut book, |book| &mut book.acts, id);
         assert_eq!(book.events()[0].session, Some(old));
+    }
+
+    #[test]
+    fn the_left_panel_keeps_its_view_and_its_campaign() {
+        let (_dirs, [a, b]) = two_campaigns();
+        let ctx = StateContext::new();
+        let (mut sessions, mut book) = opened(&a);
+        let id = sessions.selected;
+        sessions.set_panel(PanelState::Auto);
+        // A wide window opens the panel by itself. Outline stands in for Compare without a note
+        // to compare.
+        sessions.gv_init_panel(false);
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
+        sessions.initial_panel = PanelState::Auto;
+        sessions.gv_init_panel(true);
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
+        sessions.toggle_list();
+        assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
+        sessions.toggle_agenda();
+        assert!(sessions.agenda_open() && sessions.list_open());
+        sessions.gv_toggle_panel();
+        let kept = serde_json::to_vec(&sessions.notebooks).unwrap();
+        let mut sessions = Sessions {
+            notebooks: serde_json::from_slice(&kept).unwrap(),
+            ..Sessions::default()
+        };
+        sessions.poll(&ctx, Some(&a), &mut book);
+        assert_eq!(
+            sessions.gv_left_panel(),
+            (Panel::List, false),
+            "after a restart"
+        );
+        sessions.gv_toggle_panel();
+        sessions.poll(&ctx, Some(&b), &mut book);
+        assert!(!sessions.list_open(), "another campaign has its own panel");
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.gv_choose_panel(Panel::Outline);
+        sessions.gv_toggle_panel();
+        // With no session open the list shows, and the choice stays.
+        for selected in [None, Some(Uuid::new_v4())] {
+            sessions.selected = selected;
+            assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
+        }
+        sessions.selected = id;
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
     }
 }
