@@ -159,14 +159,9 @@ pub(crate) fn results(
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let app = &root.app;
-    // Another campaign's events wait for their Timeline.
-    let events = app.tracker_events.newest_first().filter(|act| {
-        let own = app.timeline.path().zip(act.object.split_once('\n'));
-        own.is_some_and(|(path, (file, event))| {
-            let there = act.refused.is_some() || app.timeline.position(event).is_some();
-            there && path.to_string_lossy() == file
-        })
-    });
+    let events = app.tracker_events.newest_first();
+    let events =
+        events.filter(|act| act.refused.is_some() || app.timeline.position(&act.object).is_some());
     let mut lines = kit::acts(
         "tracker-events",
         scope,
@@ -273,11 +268,8 @@ fn render_body(
     };
     let scroll = root.pages.trackers.scroll.clone();
     let content = div().px(sides).pb(S).child(body);
-    let column = if footer.is_empty() {
-        kit::scroll::ruled_column("trackers-scroll", &scroll, content).into_any_element()
-    } else {
-        kit::scroll::scroll_column_with("trackers-scroll", &scroll, content).into_any_element()
-    };
+    let column = kit::scroll_column("trackers-scroll", content).tracked(&scroll);
+    let column = column.ruled(footer.is_empty());
     let footer = kit::panes::message_footer("trackers-scroll", footer);
     kit::v_flex()
         .size_full()
@@ -475,7 +467,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             more.len(),
             !folded,
             None,
-            kit::clicked(cx, |root| root.pages.trackers.more_folded ^= true),
+            kit::on_edit(cx, |root, open| root.pages.trackers.more_folded = !open),
         ));
     }
     for (key, note, def, lines) in more.iter().filter(|_| !folded) {
@@ -517,16 +509,14 @@ fn focused_heading(
     count: usize,
     open: bool,
     focus: Option<gpui::FocusHandle>,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_toggle: impl Fn(&bool, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let label = kit::text::group_label(title.to_owned(), count);
-    let heading = kit::fold::compact_header(id.clone(), title.to_owned().into(), open, label)
-        .mt(L)
-        .min_h(Density::Read.control())
-        .cursor_pointer()
-        .hover(|s| s.bg(colors().hover))
-        .on_click(on_click);
-    kit::focus::stop(heading, id, focus, kit::focus::Ring::Border)
+    let heading = kit::FoldHeading::new(id, title.to_owned(), open)
+        .small()
+        .focus_handle(focus)
+        .on_toggle(on_toggle);
+    div().mt(L).child(heading.child(label))
 }
 
 /// One notice: its words, its rolls with their results, its proposed changes, then Done.

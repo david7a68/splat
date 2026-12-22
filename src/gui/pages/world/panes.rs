@@ -209,7 +209,8 @@ fn new_form(
         .w_full()
         .max_w(theme::FORM_WIDTH)
         .child(kit::heading(
-            kit::Heading::Panel(&format!("New {subject}")),
+            theme::Type::Heading,
+            format!("New {subject}"),
             true,
         ));
     column = column.child(kit::field("Name", None, None, name));

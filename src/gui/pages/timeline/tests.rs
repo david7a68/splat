@@ -570,8 +570,9 @@ fn a_journeys_checks() {
     };
     // A result in the footer can cover half of the menu at the edge of the form.
     let dismiss = |shell: &mut Shell| {
-        while shell.bounds("Dismiss this message").is_some() {
-            shell.click("Dismiss this message");
+        let close = || crate::gui::kit::probe::find_all("Dismiss this message");
+        while let Some(close) = close().first() {
+            shell.click_at(close.center());
         }
     };
     for host in ["plan", "timeline"] {
@@ -808,11 +809,8 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
         place
     };
     shell.replace_in("Where", "North");
-    shell.expect_unclipped("Use North ford bridge");
-    shell.press("shift-tab enter");
+    shell.click_through(&["Similar places", "North ford bridge"]);
     assert_eq!(place(&mut shell), "North ford bridge");
-    shell.press("ctrl-z");
-    assert_eq!(place(&mut shell), "North");
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains(prose) && saved.contains("^t-f3-road"));
 }

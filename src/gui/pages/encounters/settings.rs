@@ -11,9 +11,7 @@ pub(crate) fn notes(id: &str, notes: Vec<Note>, cx: &mut Context<SplatRoot>) -> 
         for (label, act) in note.choices {
             let button = kit::Button::secondary(name_id(format!("{id}-{at}-{label}")), label)
                 .density(crate::gui::theme::Density::Read)
-                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.app.encounters.note_act(act);
-                }));
+                .on_click(page_act(cx, move |page| page.note_act(act)));
             message = message.action(button);
         }
         let file = note.file.map(kit::OpenFile::Edit);

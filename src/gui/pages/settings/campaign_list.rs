@@ -34,21 +34,17 @@ pub(crate) fn folder_status(path: &std::path::Path) -> Status {
     }
 }
 
-pub(crate) fn reload(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::title::Reload> {
+pub(crate) fn reload(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Button> {
     let campaigns = &root.app.campaigns;
     (!campaigns.all().is_empty() || !campaigns.writable).then(|| {
-        kit::title::Reload::new(
-            "campaigns-reload",
-            "Reload campaign settings from disk",
-            root.app.blocked_switch(),
-            kit::clicked(cx, |root| {
-                if !root.can_leave_campaign() {
-                    return;
-                }
+        let act = kit::clicked(cx, |root| {
+            if root.can_leave_campaign() {
                 root.app.campaigns.reload_from_disk();
                 super::archives::rescan(root);
-            }),
-        )
+            }
+        });
+        let hint = "Reload campaign settings from disk";
+        kit::title::reload("campaigns-reload", hint, act).blocked(root.app.blocked_switch())
     })
 }
 
@@ -340,7 +336,7 @@ pub(crate) fn campaign_form(
         let clear = kit::acts(
             "local-add",
             &scope,
-            c.forms.of("local"),
+            c.forms.shown(|owner| owner == "local"),
             cx,
             |r| &mut r.app.campaigns,
             |c| &mut c.forms,

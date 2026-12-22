@@ -14,6 +14,8 @@ use uuid::Uuid;
 struct Fields {
     name: String,
     path: String,
+    /// The name that the file or D&D Beyond gave. Another name in the field is the DM's.
+    given: String,
     suggested: bool,
 }
 
@@ -22,10 +24,7 @@ enum FormOwner {
     #[default]
     Local,
     Details(Uuid),
-    Import {
-        id: String,
-        name: String,
-    },
+    Import(String),
 }
 
 #[derive(Default)]
@@ -220,7 +219,7 @@ impl Campaigns {
 
     pub fn import_id(&self) -> Option<&str> {
         match &self.owner {
-            FormOwner::Import { id, .. } => Some(id),
+            FormOwner::Import(id) => Some(id),
             _ => None,
         }
     }
@@ -267,15 +266,14 @@ impl Campaigns {
     }
 
     pub fn begin_import(&mut self, id: &str, name: &str) {
-        let (id, name) = (id.to_owned(), name.to_owned());
-        self.show_form(FormOwner::Import {
-            id,
-            name: name.clone(),
-        });
+        self.show_form(FormOwner::Import(id.to_owned()));
         self.focus_name = true;
-        if self.fields == Fields::default() {
-            self.fields.name = name;
-            self.suggest_folder();
+        let given = std::mem::replace(&mut self.fields.given, name.to_owned());
+        if self.fields.name == given && given != name {
+            self.fields.name = name.to_owned();
+            if self.fields.path.is_empty() || self.fields.suggested {
+                self.suggest_folder();
+            }
         }
     }
 
@@ -284,6 +282,7 @@ impl Campaigns {
         self.focus_name = focus;
         if self.fields.name.is_empty() {
             self.fields.name.clone_from(&campaign.name);
+            self.fields.given.clone_from(&campaign.name);
         }
         if self.fields.path.is_empty() {
             self.fields.path = campaign.path.to_string_lossy().into_owned();
@@ -355,7 +354,7 @@ impl Campaigns {
         match self.owner {
             FormOwner::Details(id) => self.forms.changed(id),
             FormOwner::Local => self.forms.changed("local"),
-            FormOwner::Import { .. } => {}
+            FormOwner::Import(_) => {}
         }
     }
 
@@ -492,14 +491,8 @@ impl Campaigns {
 
     /// The D&D Beyond campaign that opening the checked folder links it to.
     pub fn open_link(&self) -> Option<&str> {
-        match &self.owner {
-            FormOwner::Import { name, .. }
-                if self.folder.campaign()?.dndbeyond_campaign_id.is_none() =>
-            {
-                Some(name)
-            }
-            _ => None,
-        }
+        let unlinked = self.folder.campaign()?.dndbeyond_campaign_id.is_none();
+        (self.import_open() && unlinked).then_some(self.fields.given.as_str())
     }
 
     pub fn existing_name(&self) -> Option<&str> {
@@ -524,7 +517,7 @@ impl Campaigns {
     fn edited(&self) -> Option<(bool, bool)> {
         let saved = self.campaign(self.editing()?)?;
         Some((
-            self.fields.name.trim() != saved.name,
+            self.fields.name.trim() != self.fields.given,
             Path::new(self.fields.path.trim()) != saved.path,
         ))
     }
@@ -601,14 +594,17 @@ impl Campaigns {
             (None, None) => Campaign::local(Uuid::new_v4(), name, path),
         };
         if self.edited().is_some_and(|(renamed, _)| renamed) {
+            if campaign.name != self.fields.given && campaign.name != name {
+                return Err("Campaign settings changed on disk. Reload before saving.".into());
+            }
             campaign.name = name.into();
         }
         if self.linked_elsewhere(&campaign) {
             return Err(OTHER_LINK.into());
         }
-        if let FormOwner::Import { id, name } = &self.owner {
+        if let FormOwner::Import(id) = &self.owner {
             campaign.dndbeyond_campaign_id = Some(id.clone());
-            campaign.dndbeyond_campaign_name = Some(name.clone());
+            campaign.dndbeyond_campaign_name = Some(self.fields.given.clone());
         }
         let mut data = self.data.clone();
         let id = campaign.id;
@@ -772,6 +768,7 @@ impl Campaigns {
                     && let Some(saved) = data.campaigns.iter().find(|c| c.id == id)
                 {
                     self.start_edit(saved, false);
+                    self.fields.given.clone_from(&saved.name);
                 }
                 self.replace_data(data);
                 self.error = None;
@@ -1288,6 +1285,24 @@ mod tests {
             campaigns.cancel_form();
             assert!(campaigns.error().is_none());
         }
+        // Another program renames North under its open form, and a save of South reads that name.
+        campaigns.start_edit(&owners[0], false);
+        campaigns.set_form_name("My draft");
+        let manifest = owners[0].path.join("Campaign.md");
+        let words = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, words.replace("North", "Outside")).unwrap();
+        campaigns.link(Some("123".into())).unwrap();
+        campaigns.focus_add();
+        campaigns.start_edit(&campaigns.all()[0].clone(), false);
+        let name = |campaigns: &Campaigns| {
+            let read = CampaignDocument::load(&campaigns.all()[0]).unwrap();
+            read.campaign.name
+        };
+        assert!(campaigns.save_form().is_err());
+        assert_eq!(name(&campaigns), "Outside");
+        campaigns.reload_from_disk();
+        campaigns.save_form().unwrap();
+        assert_eq!(name(&campaigns), "My draft");
     }
     #[test]
     fn unregistering_keeps_package_names_and_finding_a_folder_restores_one_registration() {
@@ -1295,7 +1310,15 @@ mod tests {
         let folder = temp.path().join("campaign");
         std::fs::create_dir(&folder).unwrap();
         let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        campaigns.begin_import("12", "First name");
+        campaigns.set_form_path("/typed/folder");
+        campaigns.focus_add();
         campaigns.begin_import("12", "Campaign");
+        assert_eq!(campaigns.form_words(), ("Campaign", "/typed/folder"));
+        campaigns.set_form_name("Typed name");
+        campaigns.focus_add();
+        campaigns.begin_import("12", "Third name");
+        assert_eq!(campaigns.form_words(), ("Typed name", "/typed/folder"));
         campaigns.fields.path = folder.to_string_lossy().into_owned();
         campaigns.save_form().unwrap();
         let campaign = campaigns.active_campaign().unwrap();

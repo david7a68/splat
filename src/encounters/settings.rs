@@ -209,7 +209,7 @@ fn folder_value(file: &crate::encounter_settings::Options, label: &str) -> Value
     let kind = CombatFolder::ALL
         .into_iter()
         .find(|kind| kind.label() == label);
-    kind.map_or(Value::Null, |kind| kind.value(file).as_str().into())
+    kind.map_or(Value::Null, |kind| kind.value(file).raw().clone())
 }
 
 /// What stays in the old run folder.
@@ -338,13 +338,10 @@ impl Encounters {
         folder: Option<CombatFolder>,
     ) -> impl Iterator<Item = &design::acts::Act<Self>> {
         let folder = folder.map(CombatFolder::label);
-        self.settings
-            .acts
-            .newest_first()
-            .filter(move |act| match folder {
-                Some(folder) => act.object == folder,
-                None => [RULES, HOUSE_RULE].iter().any(|form| act.object == *form),
-            })
+        self.settings.acts.shown(move |form| match folder {
+            Some(folder) => form == folder,
+            None => [RULES, HOUSE_RULE].contains(&form),
+        })
     }
 
     pub fn settings_unsaved(&self) -> bool {

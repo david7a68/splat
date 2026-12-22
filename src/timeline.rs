@@ -362,6 +362,7 @@ impl Book {
         let mut old = std::mem::take(self);
         let mut shelved = std::mem::take(&mut old.shelved);
         let (session_links, any) = (std::mem::take(&mut old.session_links), old.any.clone());
+        old.acts.take_refusal();
         if let Some(path) = old.path.clone() {
             let kept = Self {
                 draft_editor: Default::default(),
@@ -944,10 +945,9 @@ impl Book {
 
     /// The results of the acts on the events of `session`, newest first.
     pub fn acts_in(&self, session: Option<Uuid>) -> impl Iterator<Item = &Act<Self>> {
-        self.acts.newest_first().filter(move |act| {
-            self.acted
-                .get(&act.object)
-                .is_some_and(|event| event.is_in(session))
+        self.acts.shown(move |id| {
+            let event = self.acted.get(id);
+            event.is_some_and(|event| event.is_in(session))
         })
     }
 
@@ -1125,8 +1125,7 @@ impl Book {
     }
 
     pub fn undo(&mut self, id: ResultOrder) -> bool {
-        acts::undo(self, |book| &mut book.acts, id);
-        self.act(id).is_none()
+        acts::undo(self, |book| &mut book.acts, id).is_none()
     }
 
     pub fn set_kind(&mut self, id: &str, kind: Kind) {
@@ -2235,6 +2234,15 @@ mod tests {
             ["t-day", "t-fight", "t-ferry", "t-mill"],
             "no second one"
         );
+
+        // The read before the Undo finds the change and ends the result.
+        book.set_kind("t-fight", Kind::Event);
+        book.save();
+        let act = book.acts.of("t-fight").unwrap().id;
+        let newer = campaign.replace("**Bridge**", "**Tower**");
+        assert!(!book.undo(act));
+        assert_eq!(campaign.read(), newer);
+        assert!(book.acts.refusal().is_some(), "the page says why");
     }
 
     #[test]

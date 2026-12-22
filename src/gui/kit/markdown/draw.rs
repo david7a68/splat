@@ -278,7 +278,7 @@ impl Draw {
                     kit::ruled_heading(title.clone(), *first).into_any_element()
                 } else {
                     let top = *first || fold.is_some();
-                    kit::heading(kit::Heading::Section(title), top).into_any_element()
+                    kit::heading(Type::Section, title.to_owned(), top).into_any_element()
                 };
                 let heading = match fold {
                     Some(fold) => {
@@ -684,8 +684,8 @@ impl Draw {
         let card = to.clone().map(|to| {
             let to = link_card::Subject::Link(to);
             let keyboard = link_card::keyboard_on(&focus, window);
-            let drawn = link_card::prepare(&link_id, &to, keyboard, window, cx);
-            (to, drawn)
+            let shown = link_card::prepare(&link_id, &to, keyboard, window, cx);
+            (to, shown)
         });
         let rolls = matches!(target, LinkTarget::Roll(_));
         let answer = doc.ctx.clone().filter(|_| rolls);
@@ -711,10 +711,10 @@ impl Draw {
             let presses = draw.presses.as_ref();
             let editable = presses.filter(|_| target.editable());
             let whole = lines.iter().copied().reduce(|a, b| a.union(&b));
-            let layer = card.as_ref().zip(whole);
-            let layer = layer.and_then(|((_, drawn), whole)| {
-                link_card::layer(drawn, Some(whole), editable.is_some())
-            });
+            let shown = card.as_ref().and_then(|(_, shown)| shown.clone());
+            let layer = shown
+                .zip(whole)
+                .map(|(shown, whole)| link_card::layer(shown, Some(whole), editable.is_some()));
             let place = |(line, bounds): (usize, &Bounds<Pixels>)| {
                 let height = bounds.size.height.max(MIN_TARGET);
                 let id = draw.part(format!("link-{control}-{line}-{}", draw.version));
@@ -741,8 +741,8 @@ impl Draw {
                     element = element.child(ring.border_color(colors().focus));
                 }
                 element = source::control(element, presses);
-                if let Some((to, drawn)) = &card {
-                    element = link_card::hook(element, link_id.clone(), id, to.clone(), drawn);
+                if let Some((to, _)) = &card {
+                    element = link_card::hook(element, link_id.clone(), id, to.clone());
                 } else if let Some(tip) = follow::hint(&target) {
                     element = element.tooltip(kit::tooltip::tip(tip.into()));
                 }

@@ -208,7 +208,9 @@ pub(super) fn render(
         .children(rows.xp.clone().map(small))
         .children(empty)
         .children(scene);
-    let column = kit::scroll::fitting_column_with("session-plan", &scroll, content);
+    let column = kit::scroll_column("session-plan", content)
+        .fit()
+        .tracked(&scroll);
     let footer =
         (!footer.is_empty()).then(|| kit::v_flex().flex_none().gap(S).pt(S).children(footer));
     let section = plan_scope()
@@ -216,9 +218,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .child(header.flex_none())
-        .child(kit::layer::scroll_room_start(px(0.)))
         .child(column)
-        .child(kit::layer::room_end())
         .children(footer);
     match limit(shares && more) {
         Some(limit) => section.max_h(limit),
@@ -246,8 +246,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         let message = kit::Message::new(kit::Tone::Info, words).action(open);
         footer.push(message.into_any_element());
     }
-    let own = Sessions::act_here;
-    footer.extend(super::acts(root, "session-plan-acts", &scope, own, cx));
+    footer.extend(super::acts(root, "session-plan-acts", &scope, cx));
     if root.app.sessions.group_session == session {
         footer.extend(kit::acts(
             "plan-group-discard",
@@ -259,14 +258,10 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         ));
     }
     footer.extend(timeline::file_messages(root, cx));
-    let mine = root.app.timeline.acts_in(session);
-    let mine: Vec<_> = mine.map(|act| act.id).collect();
-    let shown = |act: &crate::design::acts::Act<_>| mine.contains(&act.id);
     footer.extend(timeline::acts(
-        root,
         "plan-timeline-acts",
         &scope,
-        shown,
+        root.app.timeline.acts_in(session),
         cx,
     ));
     footer
@@ -398,7 +393,7 @@ fn add_menu(
     group: bool,
     trigger: kit::Button,
     cx: &Context<SplatRoot>,
-) -> kit::Popover {
+) -> kit::MenuButton {
     let at = usize::from(group);
     let key = ["plan-add-fight", "plan-add-group"][at];
     let menu = with_plan(root, |sessions, _, _, plan| AddMenu {
@@ -408,7 +403,7 @@ fn add_menu(
         blocked: [plan.blocked, plan.group_blocked][at].map(str::to_owned),
         root: cx.entity(),
     });
-    kit::Popover::new(key, trigger, div().children(menu))
+    kit::MenuButton::popover(key, trigger, div().children(menu))
 }
 
 impl AddMenu {
@@ -423,20 +418,23 @@ impl AddMenu {
             false => |root: &SplatRoot| root.app.sessions.names_to_add(0),
         });
         // A refusal keeps the menu, its words and its rows, and the picker shows why.
-        let pick =
-            move |root: &mut SplatRoot, pick, window: &mut Window, cx: &mut Context<SplatRoot>| {
-                cx.notify();
-                if let kit::picker::Pick::Row(file) = pick {
-                    let added = with_plan(root, |sessions, _, _, plan| {
-                        sessions.gv_menu_choose(group, &file, plan)
-                    });
-                    if let Some(Err(why)) = added {
-                        return kit::Answer::Refused(why.into());
-                    }
-                    kit::menu::close_open_popup(window, cx);
+        let pick = move |root: &mut SplatRoot,
+                         pick,
+                         _: &str,
+                         window: &mut Window,
+                         cx: &mut Context<SplatRoot>| {
+            cx.notify();
+            if let kit::picker::Pick::Row(file) = pick {
+                let added = with_plan(root, |sessions, _, _, plan| {
+                    sessions.gv_menu_choose(group, &file, plan)
+                });
+                if let Some(Err(why)) = added {
+                    return kit::Answer::Refused(why.into());
                 }
-                kit::Answer::Took
-            };
+                kit::menu::close_open_popup(window, cx);
+            }
+            kit::Answer::Took
+        };
         let source = (choices.icon(icon), self.root.clone());
         let key = id(format!("{}-picker", self.key));
         kit::picker::Hosted::new(key, list, source, None, pick, cx)
@@ -554,19 +552,6 @@ impl Place {
     }
 }
 
-/// A short plan may have one row. Its menu can use the draft below that row.
-fn row_menu_room(menu: kit::MenuButton) -> AnyElement {
-    div()
-        .relative()
-        .child(kit::layer::body_height_start_inset(
-            S + L + menu_lane(),
-            kit::note_editor::frame_inset(),
-        ))
-        .child(menu)
-        .child(kit::layer::room_end())
-        .into_any_element()
-}
-
 /// One row: its lead, title and actions on one line, then its facts and the open details.
 #[derive(Default)]
 struct Line {
@@ -602,7 +587,7 @@ impl Line {
         }
         let menu = kit::MenuButton::icon(id(format!("plan-menu-{key}")), button);
         let menu = self.items.into_iter().fold(menu, kit::MenuButton::item);
-        self.actions.push(row_menu_room(menu));
+        self.actions.push(menu.into_any_element());
         let title = self.title.unwrap_or_else(|| {
             // The arrow and the title of a row that opens are one key stop.
             let toggle = key.clone();
@@ -1055,9 +1040,10 @@ impl Draw<'_> {
                     let button = button.icon_after(icons::DOWN);
                     let menu = kit::MenuButton::new(id(format!("scene-log-choice-{key}")), button);
                     let choices = scene.logs.iter().enumerate();
-                    row_menu_room(choices.fold(menu, |menu, (at, (_, name))| {
+                    let menu = choices.fold(menu, |menu, (at, (_, name))| {
                         menu.item(kit::MenuItem::new(name.clone()).on_click(log(at)))
-                    }))
+                    });
+                    menu.into_any_element()
                 }
             });
         }

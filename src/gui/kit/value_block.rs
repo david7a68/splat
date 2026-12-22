@@ -1,8 +1,8 @@
 use super::{Button, Message, Status, status};
 use crate::gui::kit::{h_flex, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, TypeExt, XS, colors};
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
+use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
+use gpui::{Div, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 pub enum HeadingNote {
     Status(Status),
@@ -34,19 +34,14 @@ impl HeadingRow {
     }
 
     fn row(self) -> Div {
-        let c = colors();
-        let note: Option<AnyElement> = self.note.map(|note| match note {
-            HeadingNote::Status(state) => status(&state).into_any_element(),
-            HeadingNote::Muted(words) => div()
-                .ty(Type::Body)
-                .text_color(c.muted)
-                .child(words)
-                .into_any_element(),
+        let muted = colors().muted;
+        let note = self.note.map(|note| match note {
+            HeadingNote::Status(state) => status(&state),
+            HeadingNote::Muted(words) => super::text(Type::Body, muted, words),
             HeadingNote::Busy(words) => h_flex()
                 .gap(XS)
-                .child(gpui_component::spinner::Spinner::new().color(c.muted))
-                .child(div().ty(Type::Body).text_color(c.muted).child(words))
-                .into_any_element(),
+                .child(gpui_component::spinner::Spinner::new().color(muted))
+                .child(super::text(Type::Body, muted, words)),
         });
         h_flex()
             .gap(S)
@@ -74,10 +69,6 @@ impl ValueBlock {
 
     pub fn field(self, field: impl IntoElement) -> Self {
         Self(self.0.child(field))
-    }
-
-    pub fn save_row(self, row: impl IntoElement) -> Self {
-        self.field(row)
     }
 
     pub fn messages(self, messages: Vec<Message>) -> Div {

@@ -1,5 +1,5 @@
 use crate::gui::theme::S;
-use gpui::{Div, IntoElement, ParentElement, Styled, px};
+use gpui::{Div, IntoElement, ParentElement, Styled};
 use std::fmt::Display;
 
 pub use crate::design::fact::words;
@@ -23,14 +23,9 @@ pub(super) fn keep_dots(words: &str) -> String {
 }
 
 pub fn secondary_summary(words: String) -> Div {
-    super::secondary_text(if words.contains(" · ") {
-        summary_words(&words)
-    } else {
-        words
-    })
-}
-
-fn summary_words(words: &str) -> String {
+    if !words.contains(" · ") {
+        return super::secondary_text(words);
+    }
     let mut line = String::with_capacity(words.len());
     let mut previous = "";
     for word in words.split(' ') {
@@ -43,7 +38,7 @@ fn summary_words(words: &str) -> String {
         line.push_str(word);
         previous = word;
     }
-    line
+    super::secondary_text(line)
 }
 
 pub fn score_line(label: &str, number: impl IntoElement, label_width: gpui::Pixels) -> Div {
@@ -56,10 +51,4 @@ pub fn score_line(label: &str, number: impl IntoElement, label_width: gpui::Pixe
                 .min_w_0(),
         )
         .child(number)
-}
-
-pub const SCORE_LABEL: gpui::Pixels = px(76.0);
-
-pub fn roll_tile(label: &str, number: impl IntoElement) -> Div {
-    score_line(label, number, SCORE_LABEL)
 }

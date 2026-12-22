@@ -38,9 +38,9 @@ fn menu(
     cx: &Context<SplatRoot>,
     items: impl FnOnce() -> Vec<kit::MenuItem>,
 ) -> AnyElement {
-    let mut menu = kit::StatusMenu::new(id, status).hint(hint);
+    let mut menu = kit::MenuButton::status(id, kit::status_link(id, status).hint(hint));
     if kit::menu::is_open(&id.into(), window, cx) {
-        menu = items().into_iter().fold(menu, kit::StatusMenu::item);
+        menu = items().into_iter().fold(menu, kit::MenuButton::item);
     }
     kit::layer::in_window(menu).into_any_element()
 }

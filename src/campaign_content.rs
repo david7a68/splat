@@ -428,6 +428,8 @@ pub struct Review {
     /// The changes that can be made come first.
     pub rows: Vec<Proposal>,
     pub failure: Option<String>,
+    /// The names that more than one change has.
+    repeated: BTreeSet<String>,
     declined: BTreeSet<String>,
     stored: BTreeSet<String>,
 }
@@ -474,7 +476,8 @@ impl Review {
         }
     }
 
-    pub fn words(&self, change: &Proposal) -> String {
+    /// What the change does, and its file when another change has the same name.
+    pub fn words<'a>(&self, change: &'a Proposal) -> (String, Option<&'a str>) {
         let act = match &change.change {
             Move::ToPackage(package) => format!("move to {package}"),
             Move::ToCampaign => {
@@ -485,15 +488,10 @@ impl Review {
             Move::UpdateSheet => "update links to the chosen definitions".to_owned(),
         };
         let kind = splat::content::dm_words::kind_word(&change.kind).to_lowercase();
-        let mut words = format!("{} ({kind}): {act}", change.name);
-        let named = |other: &&Proposal| other.name == change.name;
-        if self.rows.iter().filter(named).count() > 1 {
-            let file = change.review_file.as_ref().map(|(_, path)| path.as_str());
-            if let Some(path) = change.removal_path().or(file) {
-                words += &format!(" · {path}");
-            }
-        }
-        words
+        let words = format!("{} ({kind}): {act}", change.name);
+        let file = change.review_file.as_ref().map(|(_, path)| path.as_str());
+        let file = change.removal_path().or(file);
+        (words, file.filter(|_| self.repeated.contains(&change.name)))
     }
 }
 
@@ -1053,9 +1051,7 @@ impl CampaignContent {
     pub fn tick(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
-        if self.active.as_ref().is_some_and(|open| Some(open.id) != id) {
-            self.acts.clear();
-        }
+        self.acts.campaign(id);
         if self.review.campaign != id && !self.applying() {
             self.review = Review {
                 campaign: id,
@@ -1162,8 +1158,11 @@ impl CampaignContent {
         (review.pending, review.checked_at) = (None, Some(Instant::now()));
         (review.rows, review.failure) = match rows {
             Ok(rows) => {
-                let listed = |key: &String| rows.iter().any(|change| change.key == *key);
-                review.declined.retain(listed);
+                let keys: BTreeSet<_> = rows.iter().map(|change| &change.key).collect();
+                review.declined.retain(|key| keys.contains(key));
+                let mut names = BTreeSet::new();
+                let again = rows.iter().filter(|change| !names.insert(&change.name));
+                review.repeated = again.map(|change| change.name.clone()).collect();
                 (rows, None)
             }
             Err(why) => (Vec::new(), Some(why)),

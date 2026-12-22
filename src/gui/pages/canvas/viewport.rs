@@ -548,7 +548,9 @@ fn overview_card(
         hint.push_str(&format!("\n{} → {to}", edge.label));
     }
     let focus = kit::focus::own_stop(&named("overview", id), window, cx);
-    let tip = || kit::tooltip::focus_tip(hint.clone().into(), format!("Links from {title}"));
+    let tip = || {
+        kit::tooltip::anchored_named("canvas-links", hint.clone(), format!("Links from {title}"))
+    };
     let tip = focus.is_focused(window).then(tip);
     let (to, revision) = (id.clone(), layout.revision);
     let jump = frame
@@ -911,12 +913,12 @@ fn floating(
             false => picker,
         };
         let picker = kit::target(picker, "Canvas note picker");
-        return Some(kit::surface::raised(picker).into_any_element());
+        return Some(picker.into_any_element());
     }
     let (form, from, to) = super::controls::arrow_form(root, cx)?;
     let rect = layout.label(view, super::board(root)?, &from, &to);
     let form = kit::scroll_column("canvas-arrow-form", form).fit();
     let label = raised(rect).max_h(rect.size.height).flex().flex_col();
     let label = label.child(form);
-    Some(kit::surface::raised(label).into_any_element())
+    Some(label.into_any_element())
 }

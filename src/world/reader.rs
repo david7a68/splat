@@ -378,6 +378,7 @@ impl Reader {
         let moved = generation(self.index.as_ref()) != generation(index);
         if self.campaign.as_ref() != campaign {
             self.campaign = campaign.cloned();
+            self.acts.campaign(campaign.map(|campaign| campaign.id));
         }
         if moved {
             self.index = index.cloned();
@@ -411,11 +412,12 @@ impl Reader {
 
     pub fn open_item(&mut self, item: &Item) {
         let id = item.entry.id;
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        self.acts.open(object(campaign.unwrap_or_default(), id, ""));
         if self.showing() == Some(id) {
             self.showing = Some((id, item.entry.path.clone()));
             return;
         }
-        self.drop_refusal();
         self.fields.retain(FieldDraft::dirty);
         self.logs.retain(|log| log.unsaved() || log.note == id);
         self.showing = Some((id, item.entry.path.clone()));
@@ -426,25 +428,9 @@ impl Reader {
         self.place_choices_open = false;
     }
 
-    fn drop_refusal(&mut self) {
-        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act));
-        if let Some(id) = refusal.map(|act| act.id) {
-            self.acts.dismiss(id);
-        }
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.acts
-            .newest_first()
-            .find(|act| Acts::is_refusal(act))
-            .map(|act| act.words.as_str())
-    }
-
     pub fn take_picker_refusal(&mut self) -> Option<String> {
         self.picker.as_ref()?;
-        let words = self.error().map(str::to_owned);
-        self.drop_refusal();
-        words
+        self.acts.take_refusal()
     }
 
     /// Whether the reader shows the result of `object` beside the note `open`.
@@ -2064,7 +2050,7 @@ impl Reader {
         let stat = &index.items[stat].entry;
         if form.save && self.join_saves(item) {
             if !self.change("creature", stored_link(stat), None) {
-                let why = self.error().unwrap_or_default().to_owned();
+                let why = self.acts.take_refusal().unwrap_or_default();
                 self.acts.refuse(format!("{why} To add without saving, clear “Save this as their stat block” and try again."));
                 return;
             }

@@ -20,35 +20,16 @@ pub fn page_header(
     page_header_with(title, context, actions)
 }
 
-pub struct Reload(super::Button);
-
-impl Reload {
-    pub fn new(
-        id: &'static str,
-        hint: &'static str,
-        blocked: Option<impl Into<SharedString>>,
-        action: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-    ) -> Self {
-        Self(
-            super::Button::quiet(id, "Reload from disk")
-                .icon(crate::gui::icons::REFRESH)
-                .hint(hint)
-                .blocked(blocked)
-                .on_click(action),
-        )
-    }
-}
-
-pub fn with_reload(
-    title: impl Into<SharedString>,
-    context: Option<SharedString>,
-    mut actions: Vec<Action>,
-    reload: Option<Reload>,
-) -> Div {
-    if let Some(Reload(button)) = reload {
-        actions.push(button.into());
-    }
-    page_header(title, context, actions)
+/// The page's last action: it reads the files again.
+pub fn reload(
+    id: &'static str,
+    hint: &'static str,
+    action: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> kit::Button {
+    kit::Button::quiet(id, "Reload from disk")
+        .icon(crate::gui::icons::REFRESH)
+        .hint(hint)
+        .on_click(action)
 }
 
 pub fn page_header_with(

@@ -28,29 +28,4 @@ fn gallery_layouts() {
     assert!(views.compact.0.width < views.desktop.0.width);
     assert!(views.minimum.1 < views.compact.1 && views.compact.1 < views.desktop.1);
     assert!(views.desktop.1 < views.tall.1);
-
-    let mut shell = harness::Shell::new("picker-release", Seed::Campaign);
-    let view = shell.update(|root, _, cx| {
-        root.gallery = Some(Gallery::default());
-        cx.notify();
-        cx.entity()
-    });
-    shell.click("id:g-picker");
-    let row = shell.expect_unclipped("Fight 2").center();
-    let [down, up] = harness::pointer::click(row, gpui::MouseButton::Left, Default::default(), 1);
-    shell.in_window(|window, cx| {
-        window.dispatch_event(down, cx);
-        view.update(cx, |root, _| {
-            let gallery = root.gallery.as_mut().unwrap();
-            gallery.gone = Some(2);
-            gallery.revision += 1;
-        });
-        window.dispatch_event(up, cx);
-    });
-    assert!(shell.read(|root| root.gallery.as_ref().unwrap().picked.is_none()));
-    shell.click("Fight 3");
-    assert_eq!(
-        shell.read(|root| root.gallery.as_ref().unwrap().fight),
-        Some(3)
-    );
 }

@@ -108,7 +108,7 @@ fn small_button(
     if narrow {
         let button = kit::IconButton::new(id, icon, words);
         let button = match on {
-            Some(on) => button.toggled(on),
+            Some(on) => button.selected(on),
             None => button,
         };
         return button.hint(hint).on_click(act).into_any_element();
@@ -181,7 +181,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         .flex_none()
         .child(kit::secondary_text(heading).truncate())
         .child(input)
-        .child(kit::button::inline_form_actions(back, ok));
+        .child(kit::button::inline_form_actions(back, ok).flex_none());
     Some(form.into_any_element())
 }
 
@@ -568,8 +568,8 @@ pub(super) fn footer(
     let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
     let here = here.map(super::Tab::key);
     let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let acts = state.active.acts.newest_first();
-    let acts = acts.filter(|act| Some(&act.object) == here.as_ref() || !open.contains(&act.object));
+    let acts = (state.active.acts)
+        .shown(|owner| here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner));
     lines.extend(kit::acts(
         "canvas-acts",
         scope,

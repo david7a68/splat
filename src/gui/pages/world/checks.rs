@@ -177,7 +177,7 @@ pub(super) fn render(
             };
             let row = match rows.get(at) {
                 Some(Row::Head(title, help)) => kit::v_flex()
-                    .child(kit::heading(kit::Heading::Section(title), false))
+                    .child(kit::heading(theme::Type::Section, title.to_owned(), false))
                     .child(kit::secondary_text(*help)),
                 Some(Row::Found(lines)) => {
                     found_lines(root, &index, lines, (questions, preview), cx)

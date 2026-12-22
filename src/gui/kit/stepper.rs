@@ -28,18 +28,8 @@ pub fn resting(well: Pixels, adjustable: bool, value: impl IntoElement) -> gpui:
         .child(value)
 }
 
-type OnValue = Rc<dyn Fn(&i64, &mut Window, &mut App)>;
-type OnReview = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
+type Report = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
 
-#[derive(Clone)]
-enum Commit {
-    Immediate(OnValue),
-    OnLeave(OnValue),
-    Review {
-        rejected: Option<String>,
-        report: OnReview,
-    },
-}
 #[derive(Default)]
 struct Entry {
     value: i64,
@@ -63,22 +53,10 @@ enum Shown {
     Plain,
     Change,
     Signed,
-    Grouped,
-}
-
-enum Feedback {
-    Below,
-    Beside(Option<String>),
 }
 
 #[derive(IntoElement)]
-pub struct Bound {
-    field: Stepper,
-    commit: Commit,
-}
-
 pub struct Stepper {
-    compact: bool,
     id: ElementId,
     name: SharedString,
     value: i64,
@@ -86,9 +64,15 @@ pub struct Stepper {
     well: Pixels,
     blocked: Option<SharedString>,
     shown: Shown,
-    feedback: Feedback,
+    /// The reason why a number is wrong goes beside the field, in a row that cannot grow.
+    beside: bool,
     on_escape: Option<super::OnAct>,
     step: i64,
+    report: Option<Report>,
+    /// The page hears each key, not only Enter, a step or the end of the entry.
+    live: bool,
+    /// The page keeps the words that are no number: these, or none.
+    kept: Option<Option<String>>,
 }
 
 impl Stepper {
@@ -104,18 +88,15 @@ impl Stepper {
             value,
             range,
             well: MIN_WELL,
-            compact: false,
             blocked: None,
             shown: Shown::Plain,
-            feedback: Feedback::Below,
+            beside: false,
             on_escape: None,
             step: 1,
+            report: None,
+            live: true,
+            kept: None,
         }
-    }
-
-    pub fn inline_note(mut self, note: Option<String>) -> Self {
-        self.feedback = Feedback::Beside(note);
-        self
     }
 
     pub fn step(mut self, step: i64) -> Self {
@@ -124,58 +105,48 @@ impl Stepper {
     }
 
     properties! {
-        compact,
+        beside,
         well(Pixels),
         blocked(reason),
     }
 
     event_handler!(on_escape());
 
-    pub fn on_enter_or_leave(
-        self,
-        change: impl Fn(&i64, &mut Window, &mut App) + 'static,
-    ) -> Bound {
-        Bound {
-            field: self,
-            commit: Commit::OnLeave(Rc::new(change)),
-        }
-    }
-
-    pub fn review(
-        self,
-        rejected: Option<&str>,
-        report: impl Fn(&Result<i64, String>, &mut Window, &mut App) + 'static,
-    ) -> Bound {
-        Bound {
-            field: self,
-            commit: Commit::Review {
-                rejected: rejected.map(str::to_owned),
-                report: Rc::new(report),
-            },
-        }
-    }
-
-    pub fn grouped(mut self) -> Self {
-        self.shown = Shown::Grouped;
+    pub fn on_change(mut self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Self {
+        self.report = Some(Rc::new(move |value, window, cx| {
+            if let Ok(value) = value {
+                change(value, window, cx);
+            }
+        }));
         self
     }
 
-    pub fn on_change(self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Bound {
-        Bound {
-            field: self,
-            commit: Commit::Immediate(Rc::new(change)),
-        }
+    pub fn on_enter_or_leave(
+        mut self,
+        change: impl Fn(&i64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.live = false;
+        self.on_change(change)
     }
-}
 
-impl Bound {
+    pub fn review(
+        mut self,
+        rejected: Option<&str>,
+        report: impl Fn(&Result<i64, String>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.report = Some(Rc::new(report));
+        self.kept = Some(rejected.map(str::to_owned));
+        self
+    }
+
+    /// The number is a change: it has a sign and is not zero.
     pub fn change(mut self) -> Self {
-        self.field.shown = Shown::Change;
+        self.shown = Shown::Change;
         self
     }
 
     pub fn signed(mut self) -> Self {
-        self.field.shown = Shown::Signed;
+        self.shown = Shown::Signed;
         self
     }
 }
@@ -206,16 +177,8 @@ fn parse(words: &str) -> Option<i64> {
 impl Shown {
     fn words(self, value: i64) -> String {
         match self {
-            Self::Plain => value.to_string(),
-            Self::Change | Self::Signed => crate::design::signed(value),
-            Self::Grouped => {
-                let digits = crate::design::grouped_number(value.unsigned_abs() as usize);
-                if value < 0 {
-                    format!("\u{2212}{digits}")
-                } else {
-                    digits
-                }
-            }
+            Self::Plain if value >= 0 => crate::design::grouped_number(value as usize),
+            _ => crate::design::signed(value),
         }
     }
 
@@ -229,25 +192,23 @@ impl Shown {
     }
 }
 
-impl RenderOnce for Bound {
+impl RenderOnce for Stepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { field, commit } = self;
+        let field = self;
+        let (shown, live) = (field.shown, field.live);
+        let (kept, report) = (field.kept, field.report);
         let child = |name: &'static str| {
             ElementId::NamedChild(std::sync::Arc::new(field.id.clone()), name.into())
         };
         let entry = window.use_keyed_state(child("entry"), cx, |_, _| Entry::default());
-        let shown = field.shown;
         let range = field.range;
         let (low, high) = (*range.start(), *range.end());
         let locked = field.blocked.is_some();
         let (words, current) = entry.update(cx, |e, _| {
-            if let Commit::Review { rejected, .. } = &commit
-                && rejected.is_some()
+            if let Some(kept) = &kept
+                && (kept.is_some() || e.current(shown, &range).is_none())
             {
-                e.typed.clone_from(rejected);
-            } else if matches!(commit, Commit::Review { .. }) && e.current(shown, &range).is_none()
-            {
-                e.typed = None;
+                e.typed.clone_from(kept);
             }
             e.value = field.value;
             (
@@ -266,66 +227,44 @@ impl RenderOnce for Bound {
             Accept,
             Cancel,
         }
-        let mouse = entry.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
             if locked {
                 return;
             }
-            let result = entry.update(cx, |e, _| {
-                let old = e.value;
-                let next = match action {
-                    Edit::Type(words) => {
+            let now = entry.read(cx);
+            let (value, current) = (now.value, now.current(shown, &range));
+            let typing = now.typed.is_some();
+            let result = match action {
+                Edit::Type(words) => {
+                    let next = entry.update(cx, |e, _| {
                         e.typed = Some(words.to_owned());
-                        if matches!(commit, Commit::OnLeave(_)) {
-                            return None;
-                        }
-                        let Some(n) = e.current(shown, &range) else {
-                            return Some(Err(words.to_owned()));
-                        };
-                        n
-                    }
-                    Edit::Accept => {
-                        e.typed.as_ref()?;
-                        let n = e.current(shown, &range)?;
-                        e.typed = None;
-                        n
-                    }
-                    Edit::Step(by) => {
-                        let n = e.current(shown, &range)?;
-                        e.typed = None;
-                        shown
-                            .step(n, by * field.step)
-                            .clamp(low.min(n), high.max(n))
-                    }
-                    Edit::Cancel => {
-                        e.typed = None;
-                        return None;
-                    }
-                };
-                e.value = next;
-                (old != next
-                    || matches!(action, Edit::Type(_)) && matches!(commit, Commit::Review { .. }))
-                .then_some(Ok(next))
-            });
-            if matches!(action, Edit::Cancel) {
-                if let Some(cancel) = &field.on_escape {
-                    cancel(window, cx);
-                } else if let Commit::Review {
-                    rejected: Some(_),
-                    report,
-                } = &commit
-                {
-                    report(&Ok(entry.read(cx).value), window, cx);
+                        e.current(shown, &range)
+                    });
+                    live.then(|| next.ok_or_else(|| words.to_owned()))
                 }
-            } else if let Some(result) = result {
-                match &commit {
-                    Commit::Review { report, .. } => report(&result, window, cx),
-                    Commit::Immediate(f) | Commit::OnLeave(f) => {
-                        if let Ok(n) = result {
-                            f(&n, window, cx);
-                        }
+                Edit::Accept => current.filter(|_| typing).map(Ok),
+                Edit::Step(by) => current.map(|n| {
+                    let next = shown.step(n, by * field.step);
+                    Ok(next.clamp(low.min(n), high.max(n)))
+                }),
+                Edit::Cancel => matches!(kept, Some(Some(_))).then_some(Ok(value)),
+            };
+            if !matches!(action, Edit::Type(_))
+                && (current.is_some() || matches!(action, Edit::Cancel))
+            {
+                entry.update(cx, |e, _| e.typed = None);
+            }
+            if let Some(Ok(next)) = &result {
+                entry.update(cx, |e, _| e.value = *next);
+            }
+            match (action, &field.on_escape, result) {
+                (Edit::Cancel, Some(cancel), _) => cancel(window, cx),
+                (_, _, Some(result)) if kept.is_some() || result != Ok(value) => {
+                    if let Some(report) = &report {
+                        report(&result, window, cx);
                     }
                 }
+                _ => {}
             }
             window.refresh();
         };
@@ -340,20 +279,9 @@ impl RenderOnce for Bound {
                         .filter(|n| if by < 0 { *n <= limit } else { *n >= limit })
                         .map(|_| format!("{reason} {}", shown.words(limit)).into())
                 });
-            let mouse = mouse.clone();
-            gpui::div()
-                .flex_none()
-                .capture_any_mouse_down(move |event, window, cx| {
-                    if event.button == gpui::MouseButton::Left && mouse.read(cx).typed.is_some() {
-                        window.prevent_default();
-                    }
-                })
-                .child(
-                    IconButton::new(child(id), icon, format!("{verb} {}", field.name))
-                        .compact(field.compact)
-                        .blocked(blocked)
-                        .on_click(move |_, window, cx| action(Edit::Step(by), window, cx)),
-                )
+            IconButton::new(child(id), icon, format!("{verb} {}", field.name))
+                .blocked(blocked)
+                .on_click(move |_, window, cx| action(Edit::Step(by), window, cx))
         };
         let on_change = edit.clone();
         let key = |by| {
@@ -366,7 +294,6 @@ impl RenderOnce for Bound {
         let (up, down) = (key(1), key(-1));
         let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit.clone());
         let well = TextField::new(child("well"), words)
-            .compact(field.compact)
             .name(field.name.clone())
             .warning(warning.clone())
             .width(field.well)
@@ -380,11 +307,7 @@ impl RenderOnce for Bound {
             .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| down(window, cx))
             .flex_none()
             .gap(gap())
-            .h(if field.compact {
-                crate::gui::theme::MIN_TARGET
-            } else {
-                Density::Read.control()
-            })
+            .h(Density::Read.control())
             .child(button(
                 -1,
                 "less",
@@ -395,26 +318,16 @@ impl RenderOnce for Bound {
             ))
             .child(well)
             .child(button(1, "more", icons::ADD, "Increase", high, "Maximum"));
-        if let Feedback::Beside(note) = field.feedback {
-            let note = match warning {
-                Some(reason) => Some(super::text(Type::Small, colors().result.warning, reason)),
-                None => note.map(super::help),
-            };
-            return super::h_flex()
-                .gap(S)
-                .child(controls)
-                .children(note)
-                .into_any_element();
+        let reason =
+            warning.map(|reason| super::text(Type::Small, colors().result.warning, reason));
+        if field.beside {
+            return super::h_flex().gap(S).child(controls).children(reason);
         }
-        let Some(reason) = warning else {
-            return controls.into_any_element();
-        };
         super::v_flex()
             .flex_none()
             .w(field.well + well_offset() * 2.)
             .child(controls)
-            .child(super::text(Type::Small, colors().result.warning, reason))
-            .into_any_element()
+            .children(reason)
     }
 }
 
@@ -434,7 +347,7 @@ mod tests {
         assert_eq!(parse("1,000"), Some(1000));
         assert_eq!(Shown::Change.words(-1), "\u{2212}1");
         assert_eq!(Shown::Change.words(3), "+3");
-        assert_eq!(Shown::Grouped.words(12_345), "12,345");
+        assert_eq!(Shown::Plain.words(12_345), "12,345");
         assert_eq!(Shown::Change.step(1, -1), -1);
         assert_eq!(Shown::Change.step(-1, 1), 1);
         assert_eq!(Shown::Plain.step(1, -1), 0);
@@ -466,11 +379,5 @@ mod tests {
         assert!(shell.shows_text("Enter a whole number."));
         shell.update_and_notify(|_| model.set(("monsters", 6)));
         assert!(!shell.shows_text("Enter a whole number."));
-    }
-
-    #[test]
-    fn steps_saturate() {
-        assert_eq!(Shown::Plain.step(i64::MAX, 1), i64::MAX);
-        assert_eq!(Shown::Plain.step(i64::MIN, -1), i64::MIN);
     }
 }

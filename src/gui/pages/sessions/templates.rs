@@ -99,13 +99,10 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         },
     )
     .start_at(chosen.clone())
-    .row_menus(
+    .rows(
         move |_| Rc::clone(&index),
-        move |name| {
-            let own = |(row, kind): &(String, &str)| *row == name.as_str() && *kind == "Campaign";
-            kinds.iter().any(own).then(|| name.clone())
-        },
         |_, name| {
+            let name = name.to_owned();
             let word = delete_word(&name);
             let delete =
                 move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
@@ -115,7 +112,11 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
             let action = kit::RowAction::Delete;
             vec![kit::RowCommand::keyed(action, word, delete)]
         },
-    );
+    )
+    .menus_on(move |name| {
+        let own = |(row, kind): &(String, &str)| *row == name && *kind == "Campaign";
+        kinds.iter().any(own)
+    });
     let row_keys = keys.clone();
     let draw = move |_: &mut SplatRoot,
                      range: std::ops::Range<usize>,
@@ -339,7 +340,7 @@ fn new_template(
         .pl(L - S)
         .w(theme::FORM_WIDTH)
         .max_w_full()
-        .child(kit::heading(kit::Heading::Panel("New template"), true))
+        .child(kit::heading(Type::Heading, "New template", true))
         .child(kit::field(
             "Template name",
             Some("Starts with the title line only.".into()),

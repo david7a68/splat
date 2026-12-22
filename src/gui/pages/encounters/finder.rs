@@ -66,9 +66,7 @@ pub(super) fn render(
             .icon(icons::ADD)
             .density(Density::Read)
             .hint("Make up a creature for this campaign, then add it")
-            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                root.app.encounters.new_creature();
-            }))
+            .on_click(page_act(cx, |page| page.new_creature()))
     });
     let title = kit::h_flex()
         .justify_between()
@@ -221,9 +219,7 @@ fn offers(
             let id = name_id(format!("separate-copy:{at}:{n}"));
             let button = kit::Button::secondary(id, label.clone())
                 .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.app.encounters.separate_copy(&copy);
-                }));
+                .on_click(page_act(cx, move |page| page.separate_copy(&copy)));
             let help = help.clone().map(kit::help);
             files = files.child(
                 kit::v_flex()
@@ -271,10 +267,11 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
             }
         },
     )
-    .rows_with_controls(
+    .rows(
         move |root: &mut SplatRoot| index(root, roster),
         move |root: &mut SplatRoot, id| commands(root, roster, id),
     )
+    .no_menus()
 }
 
 fn found(root: &mut SplatRoot, roster: Roster) -> Arc<Found> {
@@ -306,7 +303,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
     let mut commands = Vec::new();
     if !row.in_roster {
         commands.push(kit::RowCommand::menu("Add", add(false)).blocked(row.unavailable.clone()));
-        if row.can_repeat {
+        if row.can_repeat() {
             commands.push(kit::RowCommand::menu("Add as a separate row", add(true)));
         }
     }
@@ -422,27 +419,20 @@ fn result(
             .name(format!("Add {}", row.name))
             .focus_handle(&focus)
             .blocked(row.unavailable.clone())
-            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                root.app.encounters.add_creature(roster, id, false);
+            .on_click(page_act(cx, move |page| {
+                page.add_creature(roster, id, false)
             }));
-        // Beside the button, clear of the rows around it.
         let mut add = div().id(name_id(format!("xp:{id}"))).relative().child(add);
         if let Some(hint) = hint.map(SharedString::from) {
             if focus.is_focused(window) && window.last_input_was_keyboard() {
                 add = add.child(kit::tooltip::anchored("fight-preview", hint.clone()));
             }
-            let place = Rc::new(Cell::default());
-            let measured = Rc::clone(&place);
-            add = add
-                .child(kit::on_prepaint(move |bounds, _, _| measured.set(bounds)))
-                .tooltip(move |_, cx| kit::tooltip::beside(place.get(), hint.clone(), cx));
+            add = add.tooltip(kit::tooltip::tip(hint));
         }
         let world = row.unavailable.is_some().then(|| {
             kit::Button::quiet(name_id(format!("open-in-world:{id}")), "Open in World")
                 .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.app.show_in_world(id);
-                }))
+                .on_click(app_act(cx, move |app| app.show_in_world(id)))
         });
         kit::h_flex().gap(S).child(add).children(world)
     };
@@ -513,9 +503,7 @@ pub(super) fn creature_link(
     cx: &mut Context<SplatRoot>,
 ) -> kit::Link {
     let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(creature));
-    let peek = kit::clicked(cx, move |root: &mut SplatRoot| {
-        root.app.peek_creature(creature);
-    });
+    let peek = app_act(cx, move |app| app.peek_creature(creature));
     kit::Link::object(id, name, to).on_click(peek)
 }
 
@@ -574,9 +562,7 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
             let add = kit::Button::secondary("encounter-add-party", "Add party")
                 .icon(icons::PARTY)
                 .blocked(blocked)
-                .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                    root.app.encounters.add_party();
-                }));
+                .on_click(page_act(cx, |page| page.add_party()));
             let add = div().flex().child(add);
             kit::v_flex()
                 .gap(S)
@@ -702,17 +688,15 @@ fn saved(root: &SplatRoot, at: usize, group: &Arc<RunGroup>, cx: &mut Context<Sp
     let add = kit::Button::row_add(("participant-add", at))
         .name(format!("Add {name}"))
         .blocked(group.problem.clone())
-        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.encounters.add_saved_group(&adding);
-        }));
+        .on_click(page_act(cx, move |page| page.add_saved_group(&adding)));
     let faulty = group.problem.is_some() || !group.warnings.is_empty();
     let later = kit::Button::quiet(("participant-later", at), "For later")
         .density(Density::Read)
         .name(format!("Copy {name} for later"))
         .hint("Copy this group so it can join during play.")
         .blocked(faulty.then_some("Repair the group before copying it."))
-        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.encounters.start_owned_group(Some(&copying));
+        .on_click(page_act(cx, move |page| {
+            page.start_owned_group(Some(&copying))
         }));
     let title = kit::wrapping_row()
         .gap_x(S)

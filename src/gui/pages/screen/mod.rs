@@ -1,5 +1,4 @@
 //! The DM screen page: tiles on a grid of 12 columns, the band under them, and their keys.
-use crate::design::acts::Acts;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::AskedIn;
@@ -245,11 +244,7 @@ fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
 }
 
 fn end_refusal(root: &mut SplatRoot) {
-    let acts = &mut root.app.screen.acts;
-    let refusal = acts.newest_first().find(|act| Acts::is_refusal(act));
-    if let Some(id) = refusal.map(|act| act.id) {
-        acts.dismiss(id);
-    }
+    root.app.screen.acts.take_refusal();
 }
 
 pub(crate) fn reveal_lookup(root: &mut SplatRoot) {
@@ -845,11 +840,12 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     if lines.is_empty() {
         return None;
     }
-    let content = kit::scroll::fitting_column_with(
+    let content = kit::scroll_column(
         "screen-result-scroll",
-        &root.pages.screen.result_scroll,
         kit::v_flex().gap(S).pt(S).px(XS).children(lines),
-    );
+    )
+    .fit()
+    .tracked(&root.pages.screen.result_scroll);
     let name = "DM screen results";
     let footer = kit::v_flex()
         .flex_none()
