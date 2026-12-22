@@ -1282,8 +1282,11 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
             assert_eq!(other.matches('#').count(), comment.matches('#').count());
         }
         // A `#` in a value is no comment.
-        let hash = original.replace("splat_type: npc", "splat_type: npc\nsplat_mood: 'sour #1'");
-        let mood = fields::patch(&hash, "mood", "calm".into()).unwrap();
+        let hash = original.replace(
+            "splat_type: npc",
+            "splat_type: npc\nsplat_occupation: 'sour #1'",
+        );
+        let mood = fields::patch(&hash, "occupation", "calm".into()).unwrap();
         assert_eq!(mood, hash.replace("'sour #1'", "calm"));
         let unread = with("[17]");
         assert!(fields::patch(&unread, key, list(&[first])).is_err());
