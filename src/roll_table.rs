@@ -177,7 +177,8 @@ mod tests {
         let note = format!(
             "## On the `road`\n\n<!-- splat:rolls key=gifts dice=1d2 per=4h -->\n\n{table}\n<!-- splat:rolls key=lost dice=1d2 -->\n\nWords break the link.\n\n{table}"
         );
-        let indexed = crate::world::with_links(&note, &Default::default());
+        let indexed =
+            crate::world::with_named_links(&note, &Default::default(), &Default::default());
         let tables = tables_in([("Road.md", &*note), ("Other.md", &*indexed)]);
         assert_eq!(tables.len(), 1, "the first table with a key decides it");
         let found = &tables[0];
