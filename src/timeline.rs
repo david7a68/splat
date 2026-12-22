@@ -1331,7 +1331,7 @@ impl Book {
         };
         let (offered, more) = notes.split_at(notes.len().min(3));
         if !notes.is_empty() {
-            words.push_str(" Notes still link to it.");
+            words.push_str(" Notes linked to it.");
         }
         if !more.is_empty() {
             let more: Vec<_> = more.iter().map(|(_, label)| label.as_str()).collect();
@@ -1930,7 +1930,14 @@ mod tests {
             (Standing::Unfinished, 5, true, "Round 5 · Paused"),
             (Standing::Ended, 5, false, "Ended · Round 5"),
         ] {
-            let runs = SavedRuns::new(vec![saved(standing, round)]);
+            // The run is found by its id, not by its encounter.
+            let of = |id| SavedRunInfo {
+                id: Some(Uuid::from_u128(id)),
+                ..saved(Standing::Unfinished, 9)
+            };
+            let twice = SavedRuns::new(vec![of(4), saved(standing, round)]);
+            assert_eq!(book.fight_status(&fight, &twice).summary(false), "Round 1");
+            let runs = SavedRuns::new(vec![of(5), saved(standing, round)]);
             for (session, there) in [(1, true), (2, true), (3, false)] {
                 let session = Some(Uuid::from_u128(session));
                 let names = fights_that_keep_hp(std::slice::from_ref(&fight), session, &runs);
@@ -2213,7 +2220,7 @@ mod tests {
         let act = book.acts.of("t-mill").unwrap();
         let (words, offers) = (&act.words, act.offers.clone());
         assert!(
-            words.ends_with("Notes still link to it. Also: Session 4, Session 5."),
+            words.ends_with("Notes linked to it. Also: Session 4, Session 5."),
             "{words}"
         );
         assert_eq!(offers.len(), 3);

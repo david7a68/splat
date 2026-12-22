@@ -181,7 +181,7 @@ pub(super) fn render(
         });
         kit::v_flex().child(heading).children(lines)
     });
-    let empty = lines.is_empty() && rows.list.is_empty() && scene.is_none();
+    let empty = lines.is_empty() && scene.is_none() && footer.is_empty();
     let empty = empty.then(|| {
         kit::secondary_text(match carry {
             true => "Choose Carry over to bring in last time’s notes.",
@@ -1450,14 +1450,17 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
         .on_click(on(cx, move |sessions, _, _| {
             sessions.add_typed_scene(session)
         }));
+    // A short window keeps Add in view: the field and its link share a line where they fit.
+    let half = || div().flex_1().min_w(MENU_WIDTH);
+    let line = kit::wrapping_row().gap(S).child(half().child(field));
+    let line = line.child(half().child(link));
     // Equal words in two sessions still have their own field.
     let column = kit::v_flex()
         .id(id(format!("plan-scene-{session}")))
         .relative()
         .gap(XS)
         .pt(S)
-        .child(field)
-        .child(link)
+        .child(line)
         .children(error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
         .child(kit::button::form_with_hint(
             Some(close),

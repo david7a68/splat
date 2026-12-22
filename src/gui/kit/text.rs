@@ -52,11 +52,10 @@ pub fn with_strong(words: String, strong: Vec<std::ops::Range<usize>>) -> Div {
         ..Default::default()
     };
     let strong = strong.into_iter().map(|range| (range, style));
-    let words = gpui::StyledText::new(words).with_highlights(strong);
-    div()
-        .ty(Type::Small)
-        .text_color(colors().muted)
-        .child(words)
+    let element = div().ty(Type::Small).text_color(colors().muted);
+    #[cfg(test)]
+    let element = element.child(super::probe::text(words.clone().into()));
+    element.child(gpui::StyledText::new(words).with_highlights(strong))
 }
 
 const HAIR_SPACE: char = '\u{200A}';

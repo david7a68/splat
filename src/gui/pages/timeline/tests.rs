@@ -253,7 +253,7 @@ fn session_notes_link_to_events() {
     assert_eq!(fs::read_to_string(&note).unwrap(), before);
 
     shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
-    shell.expect_contains("still link");
+    shell.expect_contains("Notes linked to it.");
     shell.capture("session-notes__22-timeline-removed__1200x800");
     shell.click_starting("Open “");
     assert_eq!(shell.page(), crate::Page::Sessions);

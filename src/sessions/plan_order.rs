@@ -217,21 +217,21 @@ mod tests {
 
     #[test]
     fn an_item_moves_whole_and_no_other_byte_changes() {
-        let body = "## Plan\n\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n- [[Ford fight]]\n\n- [ ] Mill\n\n## What happened\n- [ ] Gate\n";
+        let gate = "- [ ] Gate\n  - the bridge is out\n    keep the toll\n";
+        let (ford, mill) = ("- [[Ford fight]]\n", "- [ ] Mill\n");
+        let note = |[a, b, c]: [&str; 3]| {
+            format!("## Plan\n\n{a}{b}\n{c}\n## What happened\n- [ ] Gate\n")
+        };
+        let body = note([gate, ford, mill]);
         let lines: Vec<&str> = body.split('\n').collect();
         let plan = [2, 5, 7].map(|at| Item::read(&lines, at));
         let plan: Vec<_> = plan.iter().collect();
-        assert_eq!(
-            reorder(body, &plan, &[1, 0, 2]).as_deref(),
-            Some(
-                "## Plan\n\n- [[Ford fight]]\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n\n- [ ] Mill\n\n## What happened\n- [ ] Gate\n"
-            )
-        );
-        // Mill to the top (a drop): the rows between step aside; the Log's Gate is not touched.
-        assert_eq!(
-            reorder(body, &plan, &[2, 0, 1]).unwrap(),
-            "## Plan\n\n- [ ] Mill\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n\n- [[Ford fight]]\n\n## What happened\n- [ ] Gate\n"
-        );
+        for (order, moved) in [
+            ([1, 0, 2], [ford, gate, mill]),
+            ([2, 0, 1], [mill, gate, ford]),
+        ] {
+            assert_eq!(reorder(&body, &plan, &order), Some(note(moved)));
+        }
         // Another item stands where the view read one: nothing moves.
         let moved = body.replacen("[[Ford fight]]", "[[Keep]]", 1);
         assert_eq!(reorder(&moved, &plan, &[1, 0, 2]), None);
