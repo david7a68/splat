@@ -158,6 +158,8 @@ impl RollLink {
 pub struct Span {
     pub range: Range<usize>,
     pub link: RollLink,
+    /// Which of the link's damage parts these words print.
+    pub part: usize,
 }
 
 pub fn plain_dice(text: &str) -> String {
@@ -536,6 +538,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
             text[..range.start].rfind(". ").map_or(0, |at| at + 2)..sentence_end(text, range.start);
         spans.push(Span {
             range: range.clone(),
+            part: damage_in(sentence.start..range.start).len(),
             link: if *damage {
                 RollLink::Damage {
                     label: label.to_owned(),
@@ -557,6 +560,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
             let hit = text[end..].find("Hit:").map_or(end, |at| end + at);
             spans.push(Span {
                 range: start..end,
+                part: 0,
                 link: RollLink::D20 {
                     what: D20::Attack,
                     bonus,
@@ -606,6 +610,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
         let damage = save_damage(&text[..end], &groups, range.end);
         spans.push(Span {
             range: range.clone(),
+            part: 0,
             link: RollLink::SaveDc {
                 label: label.to_owned(),
                 ability: (*ability).to_owned(),
@@ -629,6 +634,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
         {
             spans.push(Span {
                 range: at..end,
+                part: 0,
                 link: RollLink::Dice {
                     label: label.to_owned(),
                     dice: plain_dice(&text[at..end]),

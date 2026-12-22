@@ -153,7 +153,7 @@ pub fn restore_files(act: &FileAct, root: &Path, relative: &str) -> Result<(), S
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "a Session note's save owns its draft"
+    reason = "a Session note’s save owns its draft"
 )]
 pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
     replace(None, path, before, after).map_err(|error| error.words(path))

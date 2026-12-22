@@ -815,9 +815,8 @@ impl Loaded {
         };
         let consequence = |copied: usize, remaining: &str, keeps: bool| {
             let users = self.encounters_of(copied);
-            let kept_by = crate::world::KeptBy::Encounters(&users);
             (!users.is_empty())
-                .then(|| crate::world::duplicate_consequence(kept_by, remaining, keeps).to_string())
+                .then(|| crate::world::duplicate_consequence(&users, remaining, keeps))
         };
         (files.iter().enumerate())
             .filter_map(|(position, file)| {

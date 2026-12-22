@@ -337,11 +337,7 @@ pub enum SaveWeight {
     Secondary,
 }
 
-/// Why Save waits while the file changed on disk.
-pub const CHANGED_ON_DISK: &str = "Choose what to do with the changed file first.";
-/// Why Save waits with nothing to save. It belongs only to Save's hover text and accessible
-/// description, never to the row.
-pub const NO_CHANGES: &str = "No changes to save.";
+pub use super::save::{CHANGED_ON_DISK, NO_CHANGES};
 /// The campaign-switch reason of a draft whose Save would write.
 pub const SAVE_OR_DISCARD_TO_SWITCH: &str = "Save or discard to switch campaign.";
 

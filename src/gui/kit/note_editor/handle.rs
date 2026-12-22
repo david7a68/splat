@@ -129,10 +129,10 @@ impl NoteHandle {
     }
 
     pub(crate) fn show_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
+        let to = Reveal::Keep(bytes.start, px(0.));
         self.jump_to(bytes.start, window, cx);
         self.mark_passage(bytes, window, cx);
-        self.0
-            .update(cx, |state, _| state.reveal = Some(Reveal::Keep(px(0.))));
+        self.0.update(cx, |state, _| state.reveal = Some(to));
     }
 
     pub(crate) fn mark_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
@@ -202,13 +202,7 @@ impl NoteHandle {
     }
 
     pub fn bounds_at(&self, at: usize, cx: &App) -> Option<Bounds<Pixels>> {
-        let state = self.0.read(cx);
-        let model = &state.model;
-        if !model.window().holds(at) {
-            return None;
-        }
-        let at = model.shown(model.seat()?.seat(model.byte(at))?);
-        state.input.read(cx).range_to_bounds(&(at..at))
+        self.0.read(cx).bounds_at(at, cx)
     }
 
     pub fn caret_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {

@@ -380,7 +380,7 @@ pub(super) fn render(
     let filter_bar = kit::FilterBar::new(
         "world-filter",
         &filter,
-        || index.world_choices(),
+        || index.world_choices.clone(),
         window,
         cx,
     )
@@ -686,7 +686,7 @@ fn draw(
             open,
         } => {
             let words = match key {
-                (3, folder) => crate::design::FolderGroup::of_path(folder).words(),
+                (3, folder) => crate::design::folder_heading(folder),
                 (_, title) => title.clone(),
             };
             let fold = open.map(|open| {
