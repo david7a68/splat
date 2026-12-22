@@ -1247,8 +1247,8 @@ impl Shell {
             }
             // A touchpad's scroll by the distance to the target, with the pointer where the DM
             // would put it: in the seen part nearest to the target, one pixel inside. A target
-            // clipped away whole has no seen part to point at: then the places up its column,
-            // inside the window, are tried until one scrolls it.
+            // clipped away whole has no seen part to point at: then the places up and down
+            // its column, inside the window, are tried until one scrolls it.
             let near = |at: Pixels, from: Pixels, to: Pixels| {
                 if at >= to {
                     to - px(1.0)
@@ -1269,9 +1269,11 @@ impl Shell {
             } else {
                 let x = near(middle.x, px(0.0), window.width);
                 let from = near(middle.y, px(0.0), window.height);
-                (0..)
-                    .map(|step| from - px(24.0 * step as f32))
-                    .take_while(|y| *y > px(0.0))
+                let step = |row: usize| px(24.0 * row as f32);
+                let up = (0..).map(|row| from - step(row));
+                let down = (1..).map(|row| from + step(row));
+                up.take_while(|y| *y > px(0.0))
+                    .chain(down.take_while(|y| *y < window.height))
                     .map(|y| point(x, y))
                     .collect()
             };
@@ -1343,19 +1345,6 @@ impl Shell {
     /// Press at a place in the window with `modifiers` held (a Ctrl+click), then settle.
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
         self.button_at(position, MouseButton::Left, modifiers);
-    }
-
-    /// Stop on the frame GPUI drew in response to the release. No refresh, idle
-    /// work or fallback to the previous frame. Call `settle` for the later state.
-    #[track_caller]
-    pub(crate) fn click_first_frame<'a>(&mut self, name: impl Into<Query<'a>>) {
-        let at = self.scroll_into_view(name);
-        let sent = self.dispatch_click(at, MouseButton::Left, Modifiers::default());
-        assert_eq!(
-            (kit::probe::drawn(), FRAMES.get().drawn),
-            (Some(self.read(|root| root.probe_window)), sent + 1),
-            "expected the first frame after release"
-        );
     }
 
     /// Press and let go `button` at a place in the window (a side button's Back), then settle.

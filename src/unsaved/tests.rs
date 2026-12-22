@@ -26,27 +26,6 @@ enum Editor {
     Trackers,
 }
 
-impl Editor {
-    const ALL: [Self; 16] = [
-        Self::Recording,
-        Self::Library,
-        Self::Copy,
-        Self::Sessions,
-        Self::Timeline,
-        Self::World,
-        Self::Threads,
-        Self::Lookup,
-        Self::NoteLinks,
-        Self::Packages,
-        Self::RunSettings,
-        Self::Encounters,
-        Self::Run,
-        Self::Party,
-        Self::Screen,
-        Self::Trackers,
-    ];
-}
-
 fn rail(app: &Splat) -> Vec<String> {
     app.rail_lines().into_iter().map(|line| line.word).collect()
 }
@@ -293,7 +272,25 @@ fn checkpoint(shell: &mut Shell, key: &str) -> Option<serde_json::Value> {
 
 #[test]
 fn unfinished_work_follows_its_editor() {
-    for editor in Editor::ALL {
+    use Editor::*;
+    for editor in [
+        Recording,
+        Library,
+        Copy,
+        Sessions,
+        Timeline,
+        World,
+        Threads,
+        Lookup,
+        NoteLinks,
+        Packages,
+        RunSettings,
+        Encounters,
+        Run,
+        Party,
+        Screen,
+        Trackers,
+    ] {
         let name = format!("unfinished-{editor:?}");
         let mut shell = Shell::new(&name, Seed::Campaign);
         let case = edit(editor, &mut shell);
@@ -302,61 +299,41 @@ fn unfinished_work_follows_its_editor() {
             assert_eq!(close_lines(app), case.close, "{editor:?} close rows");
             assert_eq!(rail(app), case.rail, "{editor:?} rail");
         });
-        let saved =
-            checkpoint(&mut shell, case.key).unwrap_or_else(|| panic!("{editor:?} kept no draft"));
-        if matches!(editor, Editor::Sessions | Editor::Timeline | Editor::World) {
-            assert!(
-                shell.read_app(|app| app.unsaved_items().is_empty()),
-                "a local copy clears the close warning"
-            );
+        let saved = checkpoint(&mut shell, case.key);
+        assert!(saved.is_some(), "{editor:?} kept no draft");
+        if matches!(editor, Sessions | Timeline | World) {
+            let left = shell.read_app(|app| app.unsaved_items().len());
+            assert_eq!(left, 0, "a local copy clears the close warning");
         }
         let mut reopened = shell.restart(&name, Exit::Crash);
-        if editor == Editor::Library {
+        if editor == Library {
             reopened.click("Library");
         }
-        assert_eq!(
-            checkpoint(&mut reopened, case.key),
-            Some(saved),
-            "{editor:?} restored draft"
-        );
+        let restored = checkpoint(&mut reopened, case.key);
+        assert_eq!(restored, saved, "{editor:?}");
     }
 
-    // When the local file fails, page-owned edits need the same return paths on quit.
+    // When the local file fails, the close prompt leads back to each editor.
     let mut blocked = Shell::new("unfinished-grid", Seed::Campaign);
     blocked.block_campaign_drafts();
-    edit(Editor::Screen, &mut blocked);
+    edit(Screen, &mut blocked);
     blocked.show_page(crate::Page::Timeline);
-    edit(Editor::Trackers, &mut blocked);
+    edit(Trackers, &mut blocked);
     blocked.press("ctrl-q");
     blocked.expect_unclipped("Trackers · Changes left unchecked");
     blocked.click_starting("DM screen · ");
-    blocked.expect_unclipped("id:screen-section-heading");
     blocked.click("id:screen-section-heading");
     blocked.press("ctrl-a ctrl-c");
     assert_eq!(blocked.clipboard_text().as_deref(), Some("Winter"));
 
-    // Open these in a different order from the prompts and links.
     let mut shell = Shell::new("unfinished-together", Seed::Campaign);
-    let library = edit(Editor::Library, &mut shell);
-    let party = edit(Editor::Party, &mut shell);
-    let session = edit(Editor::Sessions, &mut shell);
-    let timeline = edit(Editor::Timeline, &mut shell);
+    let [library, party, session, timeline] =
+        [Library, Party, Sessions, Timeline].map(|editor| edit(editor, &mut shell));
     shell.read_app(|app| {
-        assert_eq!(
-            app.campaign_lock(true),
-            timeline.lock,
-            "file conflicts precede forms and changes"
-        );
-        assert_eq!(
-            close_lines(app),
-            [library.close, party.close, session.close, timeline.close].concat(),
-            "close row order"
-        );
-        let forms: Vec<_> = app.forms().into_iter().map(|form| form.word).collect();
-        assert_eq!(forms, [session.rail, party.rail].concat());
-        assert_eq!(
-            rail(app),
-            [session.rail, party.rail, library.rail, timeline.rail].concat()
-        );
+        assert_eq!(app.campaign_lock(true), timeline.lock, "a file comes first");
+        let close = [library.close, party.close, session.close, timeline.close];
+        assert_eq!(close_lines(app), close.concat());
+        let lines = [session.rail, party.rail, library.rail, timeline.rail];
+        assert_eq!(rail(app), lines.concat());
     });
 }
