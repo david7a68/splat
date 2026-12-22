@@ -326,11 +326,10 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     let replaced = std::fs::read_to_string(&path).unwrap();
     assert!(!replaced.contains("my own text"), "{replaced}");
     // A campaign that closed gets no save that still waits.
-    std::fs::remove_file(&path).unwrap();
     reader.alive = Arc::default();
     reader.save(record.clone(), SheetRead::Refresh);
     assert!(reader.saver.take().unwrap().events.recv().is_err());
-    assert!(!path.exists());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), replaced);
 }
 #[test]
 fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
