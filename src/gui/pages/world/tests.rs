@@ -4975,6 +4975,12 @@ fn plain_note_folds_and_embeds() {
             !drawn(shell, code),
             "{host}: the callout closes with the bar"
         );
+        // The DM can close it while Find is open.
+        shell.press("ctrl-f");
+        shell.click(fold);
+        assert!(!drawn(shell, code), "{host}: a press closes it under Find");
+        shell.press("ctrl-f escape");
+        assert!(!drawn(shell, code), "{host}: and it stays closed");
         // A find matches the words a reader shows: no comment's words, but words across a bold
         // mark.
         let lamp = "A brass lamp.";

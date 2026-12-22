@@ -2,6 +2,7 @@
 mod events;
 mod literal;
 
+use super::draw::hash;
 use super::rows::{self, Row};
 use super::source::{BlockSource, Lines, Map};
 use crate::gui::icons;
@@ -56,6 +57,16 @@ pub(crate) struct Words {
     pub looks: Vec<(Range<usize>, Look)>,
     pub(super) source: Rc<Map>,
     pub line: Pixels,
+}
+
+impl Words {
+    /// Everything that can change their height.
+    pub fn hash_height(&self, key: &mut impl Hasher) {
+        (&self.text, self.line).hash(key);
+        for (range, look) in &self.looks {
+            (range, look.role, look.slant, look.icon).hash(key);
+        }
+    }
 }
 
 impl Words {
@@ -161,13 +172,23 @@ pub(crate) struct Table {
 pub(crate) struct Rolls {
     pub marker: Marker,
     pub rows: Rc<[(usize, RollRow)]>,
+    /// Tells it from the note's other tables, also from an equal one.
+    pub id: u64,
 }
 
 impl Rolls {
-    fn of(marker: Result<Marker, String>, rows: &[Vec<String>]) -> Result<Self, String> {
+    fn of(
+        marker: Result<Marker, String>,
+        rows: &[Vec<String>],
+        seen: &mut HashMap<u64, usize>,
+    ) -> Result<Self, String> {
         let marker = marker?;
+        let words = hash((&marker.key, &marker.dice, rows));
+        let nth = seen.entry(words).or_default();
+        *nth += 1;
+        let id = hash((words, *nth));
         let rows = roll_table::table_rows_at(&marker.dice, rows)?.into();
-        Ok(Self { marker, rows })
+        Ok(Self { marker, rows, id })
     }
 }
 
@@ -302,8 +323,8 @@ pub(crate) struct Inputs<'a> {
     pub art: Option<Art<'a>>,
     pub managed: Option<Managed>,
     pub sections: Option<Sections>,
-    /// Whether the DM holds a callout another way than written.
-    pub flipped: Option<&'a dyn Fn(FoldKey) -> bool>,
+    /// Whether the DM opened or closed a callout.
+    pub pressed: Option<&'a dyn Fn(FoldKey) -> Option<bool>>,
     pub all_open: bool,
     pub fold_headings: bool,
     /// The notes around this document's embeds and this one, or none when embeds are links.
@@ -394,6 +415,7 @@ struct Reader<'a> {
     table: Option<OpenTable>,
     inventory: bool,
     rolls: Option<Result<Marker, String>>,
+    rolled: HashMap<u64, usize>,
     section: Option<String>,
     callouts: usize,
     /// The end of a callout's first line, which is drawn as its title.
@@ -1187,8 +1209,8 @@ impl Reader<'_> {
         let folds = self.inputs.mode != Mode::Card && !self.inputs.source.source_view();
         if let Some(key) = key.filter(|_| folds) {
             let written = found.fold != callout::Fold::Folded;
-            let open = written != self.inputs.flipped.is_some_and(|flipped| flipped(key))
-                || self.inputs.all_open;
+            let pressed = self.inputs.pressed.and_then(|pressed| pressed(key));
+            let open = pressed.unwrap_or(written || self.inputs.all_open);
             let (control, key) = (marker.start, FoldOf::Callout(key));
             self.next.to.fold = Some(FoldMark {
                 control,
@@ -1307,7 +1329,7 @@ impl Reader<'_> {
             columns: rows.iter().map(Vec::len).max().unwrap_or(0),
             rows,
             compact,
-            rolls: marker.map(|marker| Rolls::of(marker, &texts)),
+            rolls: marker.map(|marker| Rolls::of(marker, &texts, &mut self.rolled)),
             implied: implied.is_some(),
             control,
         };

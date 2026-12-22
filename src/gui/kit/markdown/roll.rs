@@ -58,20 +58,6 @@ impl Draw {
         laid
     }
 
-    /// A table keeps its roll while the words around it change, but not its own.
-    fn roll_key(&self, at: usize, table: &parse::Table, key: &str) -> TableKey {
-        let same = |block: &&parse::Block| match block {
-            parse::Block::Table(table) => {
-                matches!(table.roll(), Some(Ok(r)) if r.marker.key == key)
-            }
-            _ => false,
-        };
-        let nth = self.blocks[..at].iter().filter(same).count();
-        let cells = table.rows.iter().flatten().map(|cell| &cell.words.text);
-        let words: Vec<_> = cells.collect();
-        self.reader.table(nth, super::draw::hash((key, words)))
-    }
-
     pub(super) fn table(
         self: &Rc<Self>,
         at: usize,
@@ -82,7 +68,8 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let rolls = table.roll().and_then(Result::ok).zip(table.control);
-        let key = |rolls: &parse::Rolls| self.roll_key(at, table, &rolls.marker.key);
+        // It keeps its roll while the words around it change, but not its own.
+        let key = |rolls: &parse::Rolls| self.reader.table(0, rolls.id);
         let rolls = rolls.map(|(rolls, control)| (rolls, control, key(rolls)));
         let shown = rolls.zip(self.doc.ctx.as_ref());
         let result = shown
@@ -131,7 +118,7 @@ impl Draw {
         let marker = &rolls.marker;
         let label = crate::design::reader::human_label(&marker.key);
         let ctx = self.doc.ctx.clone();
-        let part = |name: &str| self.part(format!("{name}-{control}"));
+        let part = |name: &str| self.part(format!("{name}-{}", rolls.id));
         let ask = Rc::new({
             let (ctx, rolls) = (ctx.clone(), rolls.clone());
             move |typed: Option<i64>, window: &mut Window| {
@@ -143,7 +130,7 @@ impl Draw {
         });
         let typed = ctx.as_ref().map(|ctx| roll_table::typed_in(ctx, key));
         let typed = typed.unwrap_or_default();
-        let focus = self.focus(control, &marker.key, window, cx);
+        let focus = self.focus("roll", control, rolls.id, window, cx);
         let button = {
             let ask = ask.clone();
             Button::secondary(part("roll"), format!("Roll {}", marker.dice))
@@ -196,7 +183,7 @@ impl Draw {
         });
         let acts = result.as_ref().and_then(RollResult::matched).map(|roll| {
             let words = roll.words().to_owned();
-            let owner = (control, words.clone());
+            let owner = (rolls.id, words.clone());
             let copied = self.kept.read(cx).copied_roll.as_ref();
             let copied = copied.and_then(Copied::owner) == Some(&owner);
             let kept = self.kept.clone();

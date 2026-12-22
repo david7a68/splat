@@ -1701,8 +1701,8 @@ fn control_state_follows_its_control_through_a_change() {
          **Old Mirelock** waits by [Ford](https://example.com/ford) and [Mill](https://example.com/mill).\n\n\
          [The long road north runs past the old mill and the ferry landing, then on through the \
          reeds to the far grey hills where the beacon stands](https://example.com/road)\n\n\
-         <!-- splat:rolls key=ferry_toll dice=1d20 -->\n\n| d20 | Toll |\n| --- | --- |\n\
-         | 1-10 | One copper. |\n| 11-20 | One silver. |\n\n\
+         <!-- splat:rolls key=ferry_toll dice=2d6 -->\n\n| 2d6 | Toll |\n| --- | --- |\n\
+         | 2-7 | One copper. |\n| 8-12 | One silver. |\n\n\
          See [the ferry][f] and *the plan* ([plan](https://a/plan.png)).\n\n\
          [f]: https://example.com/ferry\n"
             .to_owned(),
@@ -1755,6 +1755,19 @@ fn control_state_follows_its_control_through_a_change() {
         source.borrow().contains("- [ ] Shut"),
         "the box kept the keyboard through its own write: Space took the tick back"
     );
+    // A sync puts another task in the focused box's place: Space does not tick it.
+    let swap = |shell: &mut Shell, from: &str, to: &str| {
+        rewrite(shell, &|words| *words = words.replace(from, to));
+    };
+    swap(&mut shell, "Shut the gate", "Pay the toll");
+    shell.press("space");
+    assert!(
+        source.borrow().contains("- [ ] Pay the toll"),
+        "Space ticks no other task at the same place"
+    );
+    swap(&mut shell, "Pay the toll", "Shut the gate");
+    tab_to(&mut shell, "image");
+    shell.press("tab");
     // A sync inserts a task above the focused box: which box is which is not certain from the
     // bytes, so no box keeps the keyboard, and Space ticks neither.
     let both = "- [ ] Pay the toll\n- [ ] Shut the gate\n";
@@ -1885,11 +1898,15 @@ fn control_state_follows_its_control_through_a_change() {
         words.insert_str(0, "Rain all day.\n\n")
     });
     assert_eq!(result(), Some(rolled), "the result follows its table");
-    // A sync rewrites the table: its result goes.
-    rewrite(&mut shell, &|words| {
-        *words = words.replace("One copper.", "Two coppers.");
-    });
-    assert_eq!(result(), None, "a rewritten table shows no old result");
+    // A sync changes the table's dice, then its words: each time the result goes.
+    for (from, to) in [("dice=2d6", "dice=1d11+1"), ("One copper.", "Two coppers.")] {
+        shell.scroll_into_view("Your roll for Ferry toll");
+        shell.type_in("Your roll for Ferry toll", "7");
+        shell.press("enter");
+        assert!(result().is_some(), "a roll before the change to {to}");
+        swap(&mut shell, from, to);
+        assert_eq!(result(), None, "no old result after the change to {to}");
+    }
     // A sync puts a third equal link beside the focused one: the change could lie on either side
     // of it, so it is not certainly the same link, and Enter opens nothing.
     tab_to(&mut shell, "Ford");
@@ -2157,9 +2174,12 @@ fn the_heights_follow_the_display_scale() {
 /// heading, a task) and over a new window start keep true heights.
 fn kept_heights_carry_over_block_changes() {
     let mut shell = indexed("markdown-carry", Seed::Empty);
+    const LONG: &str = "Mist hangs on the mill pond, and the miller swears that every night \
+        for a month a lantern has moved along the far bank against the wind, slow as a cow, \
+        and gone out by the weir. Nobody from the village has crossed to look.";
     let chunk = "A line on the trail.\n\n".repeat(60);
     let body = format!(
-        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{chunk}[mill]: https://example.com/mill\n"
+        "{chunk}## Arrival\n\n1. **First**\n2. [The mill][mill]\n\n> Words by the ford.\n\n| Path | Water |\n| --- | --- |\n| Short | Deep |\n\n- [ ] Open\n\n{LONG}\n\n{chunk}[mill]: https://example.com/mill\n"
     );
     let state = Rc::new(RefCell::new(body.clone()));
     let start = Rc::new(Cell::new(0));
@@ -2183,6 +2203,7 @@ fn kept_heights_carry_over_block_changes() {
         ("| --- | --- |", "no delimiter"),
         ("## Arrival", "### Arrival"),
         ("[ ] Open", "[x] Open"),
+        (LONG, &format!("**{LONG}**")),
     ] {
         let next = state.borrow().replace(old, new);
         *state.borrow_mut() = next;
