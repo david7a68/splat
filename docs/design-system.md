@@ -1382,523 +1382,237 @@ table.
 
 ## The catalogue
 
-Library is one catalogue of built-in, package and campaign entries. It opens on what this campaign can
-use. Scope can show `All sources`, one package or `Campaign only`, without changing the active campaign.
-Keep search and selection when scope changes. Editing, save state and `Copy to…` stay in this page;
-package actions are inline. Do not use `module` in the interface. Manage packages uses `Heading` for its
-pane title and `Label` for its sections.
-Keep the catalogue aligned with the page title at every width. Wide tables and file comparisons
-can extend past the reading columns without moving the entry list.
+Library is one catalogue of built-in, package and campaign entries. Use `kit::page_header`, with the count
+of the scope beside the title when it is not zero and the page is at least `READER_MEASURE` wide. Then come
+`New entry…`, `Manage packages…`, the files to fix and `Reload from disk`. With no campaign open, say what
+the page is for, which actions need a campaign, and give one quiet action: `Add campaign`, or `Open a
+campaign`, which opens the rail's switcher.
 
-Anchor Filter at the start of the list. Put the result heading beside it when they fit.
-With search text, show the match count only at `Search results`. With filters alone, use `Matches`.
-Creature, spell and item lists each keep their own filters. All kinds and search show facts
-in groups by kind. Start a search with only the current list’s filters. Keep changes to search
-filters separate. Label the counts in the menu as totals for the selected sources. If the DM chooses
-facts from two kinds, explain why the list is empty and offer to keep just one kind of filter. Escape
-clears the search. The menu's choices are counted with each changed note and shared with the menu (`LibraryIndex::choices`);
-a fact with more than 40 values builds only the rows in view.
+**Scope and sections.** Library opens on `Available here`, what this campaign can use. `All sources`, one
+package or `Campaign only` changes the list, never the active campaign. Another scope starts at `All kinds`.
+Keep the search and the open entry. In the interface say package, never module. At 900 px and more the
+sections have a column, with the scope menu above them. In a narrower page the scope and section menus stand
+above Search with equal space, and stack when one would get less than 136 px. Hide the entry list when it
+would crowd the source editor. Counts are for the whole scope, also during a search. Hide an empty section
+and an empty heading. A group with one row has its count in the heading only. The total of `All kinds` is
+only in its accessible name.
 
-Show a matching fact on the row. For a match in the text alone, start the second line with the kind,
-then show a short excerpt. Show the folder on same-named campaign copies. Use Lookup's visible
-words. Find the excerpt once per visible row per search. Keep the source when shown. A warning
-or a folder that distinguishes two sources takes precedence over the excerpt. Hover shows the
-full details, file path and excerpt.
+`About <package>` is the first row of a package's sections. It opens the manifest, which is no entry and is
+never counted as one. Its mark is the error icon for a manifest that cannot be read, and the warning icon
+for a deleted manifest or another problem. A choice of section closes an About with no draft. With a draft
+open, the row says `Save or discard the open draft to read the package details.`
 
-A link, `Open in Library` or `Edit the copy` selects the entry's section, clears Search and
-widens the scope if needed. Keep the filters. Name an entry outside the results above the
-matches and leave it out of their count.
-Back and Forward restore the file, scope, section, filters, kind under `Cannot be read`, search
-and list position. Wait for text matches before restoring the top row. A new search, selection
-or scroll takes precedence. Keep the last 32 reader positions by campaign, owner and path.
-A link to a heading takes the reader to that heading.
+**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the
+words. The heading is `Search results` with a search, `Matches` with filters alone. When only close names
+match, say so (`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter.
+A search starts with the filter of the list and keeps its own changes. The menu's counts are for all the
+entries of the selected sources; `LibraryIndex::choices` works them out once for each change. With no match,
+offer `Search all sources`, or `Search all kinds` when the scope is already all sources, and keep the words.
+A scope with no entry gives one primary `New entry…`. Enter in Search opens the row, and Ctrl+F then opens
+Find in that entry.
 
-The scope menu and the closed control both say `Available here` and `Campaign only`.
-The search hint says `Search name or text…`. After Enter opens a search result, Ctrl+F opens Find
-in that entry. Typing still edits the search. Keep the scope picker above the section list.
-When space is tight beside Lookup, hide the section rows and put both pickers above Search.
-Give them equal space and stack them if either would get less than 136 px.
-Hide the entry list if it would crowd the source editor. A search stays in the selected kind.
-Changing the kind keeps the words. Choose `All kinds` to search every kind.
-About belongs to its package. Changing sources closes a clean About and keeps an edited manifest
-with its package name. About reads its counts from the catalogue index.
-A search without a match says `No entries match. Try fewer words.` Offer
-`Search all sources` where more sources could help. Keep the words and filters.
+**Rows.** A row has the name, then the kind and facts, the source unless the scope says it, and the folder
+that tells two files apart. When a filter fact matched, show it (`Class: Wizard`). When only the text
+matched, the second line is the kind and a short excerpt. A fault, or a folder that tells two entries apart,
+takes precedence over the excerpt. The folder comes last and is never cut. Hover gives the name, the
+details, the path and the excerpt. A built-in entry says `SRD` when a package or campaign entry has its
+name.
 
-The section list keeps a scroll lane clear of its labels. Counts describe the whole scope,
-even during search. Keep the scope total in the accessible name of `All kinds` and leave it
-off the visible row. For a group with one row, show its count only in the heading. Hide empty
-categories and their headings.
-Keep the closed scope control on one line. Cut long labels with an ellipsis. Preserve the whole
-choice in the accessible value and on hover.
-The About row stays one line, with or without its mark, so a fault moves no row below it. The row always keeps `About`, the word that says what it opens; a
-name that does not fit after it shortens by whole words (`⚠ About Ashen…`).  An open package About row uses selected fill with no selected category; choosing a category restores it. About is followed by the manifest name. A manifest is never
-counted or listed as an entry, even when unreadable. Keep its warning on About and in the file issue
-count: About marks any problem the header counts in the manifest, such as a first heading that differs from the
-name, not only when the manifest cannot be read. The mark has the fault's tone: the error icon for a manifest
-that cannot be read, the warning icon for a deleted manifest or another problem. New packages write `Package.md`. Messages and repair
-actions for existing files name the real file. A deleted manifest uses the registered package name
-as its reader title and `<package name> · Manifest deleted` on its owner line. Offer `Show folder`;
-show no file name or `Show file`. Keep the neutral missing-file warning and shared message action.
-Plain prose with no front matter and no `splat_` lines stays a README, even in `Package.md`.
-Write the missing manifest to `Package.md` only if the path is free. Tell the DM to move a README
-or another note that occupies the path. Empty files, front matter and malformed
-Splat fields stay in repair. Manifest repair selects the package scope and its warning About row.
-Draw the manifest error as a typed body fault (`BodyFault`, ruling M20; `library::catalogue::repair_notice`) with one
-repair: `Replace with a basic <file>` when a manifest file is there, `Write the manifest again` when none is, or
-`Fix in editor` in Read when there is no recovery. In Source with no recovery, the fault alone. What
-replacing keeps and replaces is that repair's help line (`Repair::help`, ruling M8): muted `Small` words `XS` under
-the repair, at the fault's words, wrapping at the fault's width, not at the repair's. In Source,
-keep the manifest's recovery action and its consequence directly below the error in the
-footer, at the message text edge. They depend on the saved file, so they stay while the DM edits.
-Show the chosen and total entries with any required entries counted separately. Offer `Use whole package now` with help that it saves immediately and includes future additions
-until the DM chooses the whole package, even if every current entry is available. New entry and
-Copy explain when the whole package already includes the new note. Keep the result
-and Undo in the pane's message footer, like manifest-write results (see Files and recovery). `Undo package
-choice` puts the campaign's choices back and leaves only when that write works: a campaign file that cannot be read or
-written keeps the result and its Undo, with the error, so the DM can try again, and so does a reload while it cannot be
-read; only a read that shows other choices ends it. Choices changed since end it with
-`Campaign choices changed. Keep them and edit the package choices in Campaign.`, as a reload would. Omit the entry breadcrumb and Engine support. Empty package counts have no separator.
+A link, `Open in Library` or `Edit the copy` selects the entry's section, clears Search and widens the scope
+when the scope hides the entry (`Scope is now All sources, to show <name>.`). An entry that the filters hide
+is named above the matches (`“<name>” is outside these results.`) and is not in their count. Back and
+Forward put back the file, the scope, the section, the filters, the search and the place in the list.
 
-Use `kit::page_header` for Library. Show the scope total beside the title when nonzero and
-the page is at least `READER_MEASURE` wide. Follow the count with `New entry…`, `Manage packages…`
-and any file status link. Put `Reload from disk` last. With no campaign open, show the page’s purpose,
-explain which actions need a campaign and give one quiet
-action, `Add campaign` or `Open a campaign`. The second action opens the rail switcher in place.
+**Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
+page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a
+file is its owner and its path. The error icon means that a file cannot be read; else the icon is the
+warning. While a draft holds the page, give that reason first and show the files as text. A row marks its
+file's faults: the error icon with the cause or `Line 4` for a file that cannot be read, and the warning
+icon with `Same entry in two files`, `2 broken links` or `Needs fixing` for any other. The kind `Cannot be
+read` holds the unreadable files.
 
-Reload from disk in Campaign's Packages also checks the index that Library uses for link
-warnings. The validation count gives the number of files to fix. Count a file once for any combination of
-validation messages, broken links and duplicate identities. Count both files of a duplicate identity.
-Use the most severe fault's tone. Show the amber warning icon unless a file cannot be read.
-Then show the red error icon. A file is
-its owner and its path, so two packages that each have `Rules/Watch.md` count as two files. In the
-menu, link each file problem to its entry or the package's About row. Use the reader's correction
-when available and keep the original error on hover. Wrap long links. Leave problems without a
-file as text. List files with broken links last, one link per file with the path and count.
-Show up to five issues per page, even when several belong to one file. For multiple pages, show
-`Previous`, `Next` and `Page N`. Only the popover scrolls. Cap its width at `READER_MEASURE`
-and open it under the count. On multiple pages, keep the same width and put the controls
-above the files. Keep this menu and `Packages` inside the column, clear of the
-scroll bar and splitters. While a load or draft blocks opening a file, show the reason once
-and list the files as text. For a draft, name the entry that needs a decision. Check again
-on press so a stale row cannot open a different file.
-When two owners have the same path, the message and link name the owner first (`Ashen Marches ·
-Rules/Watch.md`). Unreadable notes use `Cannot be read`. Rows name
-their kind, path and error line; the owner line says Cannot be read. The reader's title is the file name, and its
-error says `this file` (`Splat cannot read this file as text.`): the file line names the path once. Messages away
-from the reader keep the path. An entry row marks every fault the header counts in its file, one mark for each
-fault: the icon in the fault's tone, then a short cause in the row's muted words. A file that cannot be read is an
-error (the error icon in the error colour, then its cause or `Line 4`); every other fault is a warning (the warning
-icon in the warning colour: `Same entry in two files`, `First heading differs`, `1 broken link`, `Needs fixing` for
-any other). Each known repair cause is named: a duplicate whose first heading also differs says `⚠ Same entry in two
-files · First heading differs`. Where two packages share a name, the folder that tells them apart comes last, as on the
-reader's kind line (`Creature · CR 1 · Ashen Marches · ashen-marches/`); when the line does not fit, the words before
-the folder shorten, never the folder. In Source, each broken link the row counts has its own warning with its
-line (`Line 17: This link names no entry.`); the link Campaign sent the DM to fix keeps its longer words. When each counted problem of a file is a link to a missing entry, the row says `⚠ 2 broken links` only. About and
-Lookup rows draw their marks in the same tones. Opening one from a roster selects its
-kind under Cannot be read and opens repair. Repair errors use file line numbers. Source opens with
-the caret on the line to fix and scrolls that line into view. A repair draft's error and its save-row state
-come from the draft as it is now, checked as Save checks it. So does every other draft's: a ready state
-(`Unsaved`) means Save would accept the draft, and a draft that parses but that Save refuses (another UUID,
-kind or key) says Invalid with Save's reason, and Save and Ctrl+S are blocked with it. These checks never read the disk.
-A Save that fails on the disk (a read-only file or folder, a write error) is an action-time failure: the state
-slot says `Not saved` with the error icon, and Save's own reason sits where a refusal's reason does. A read-only
-file or campaign folder names the next step (`This file is read only. Make it writable, then Save again.`), and the
-owner line says `Read only` with the lock icon for as long as that failure lasts. It belongs to
-that draft: the next edit, another entry or a Save that succeeds ends it. Each reason Save would refuse it (a YAML fault,
-a UUID or key that another entry uses) is the error, with Invalid. Once Save would write it, the error goes and
-the state says Unsaved. The owner line and the row keep Cannot be read until Save. A fault that is not in the text (another identity, a
-deleted manifest, a file that is not text) stays until the file changes. Repair reloads campaign use at once. Validation
-messages also update after encounter or group edits.
-Other readable files stay available.
+A file that cannot be read has the file name as its title, and its message says `this file`, because the
+file line has the path. Offer `Try again` when the disk refused the file, and `Fix in editor` when its words
+are at fault. The editor opens with the caret on the line to fix. In the editor, name up to three broken
+links, each with `Go to line <N>`. The state of a repair draft comes from the draft, checked as Save checks
+it: `Unsaved` means that Save would take it. A draft that Save would refuse (another UUID, kind or key)
+gives Save's reason and blocks Save. A read-only file says `This file is read only. Make it writable, then
+Save again.`
 
-A deleted draft says `This entry’s file was deleted on disk. Your draft is safe until you choose.` and shows
-`Your draft`, `Save my draft again` and red `Close entry and lose draft`. Show `Closed “Ash Exposure” and discarded its draft.` with `Undo close Ash Exposure`. Its file line keeps
-the path and offers `Show folder` for the nearest folder still there: no link offers the missing file, and no
-Edit in Obsidian. The message names entries that need the deleted note. Undo close gives back the draft, the
-entry's campaign use and the header count as one step. A moved draft shows the new path, then the muted old folder (`moved from Rules/`), then
-`Show file`: no link splits the statement about the path. Its warning says saving replaces the text at the new path, and its two buttons
-name the choices. File actions use the new path. Offer `Save my draft to its new path`; saving checks the disk ID to
-prevent a second file after a move.
+A manifest that cannot be read offers `Replace with a basic <file>`, with help that names the fields which
+the replacement removes. A deleted one offers `Write the manifest again`. Both leave an Undo. Write to
+`Package.md` only when the path is free. A README stays a README: prose with no Splat field is not a broken
+manifest, even in `Package.md`.
 
-The mode control says `Edit Markdown` for local entries and `Source` for books. Source mode has one frame at the remaining pane height. All four edges stay visible; only text scrolls. Read
-mode keeps its outer body scroll. Form headings use text colour and an `L` gap; labels stay muted. New entries
-start in their kind folder and use `FORM_WIDTH`. Below the fields, show `Will create <path>` or the
-reason creation is blocked. Put Cancel or Discard before Create entry on the next line.
-Once the note is written, show its result and Undo even if the path changes before the editor opens.
-Explain any path or campaign choice failure. Do not open or undo the note through a symbolic link.
-Before Undo, check the paths of all the files together, including any campaign choice.
-Reveal the selected row after reload. Open New entry with focus on Entry name from every route.
-Suggest all folders before the DM types.
-Changing kind replaces only the default folder. A changed path ends a prior collision warning.
-When a draft blocks creation, name that entry and offer `Return to editor`. Keep the new
-entry's fields. Discard names the new entry and leaves Undo. New entry and Copy use the same
-folder help and suggestions anchored to the whole field. After creation widen only filters that
-hide the entry. Show `Created “<name>”.` and `Undo create <name>`. For a creature, focus its blank
-Armor Class cell. Show hints for empty Actions outside the file.
+A missing entry is named with up to three notes that need it, then a count (`Lost Patrol needs Scout, which
+was deleted.`). Its repair opens the note's source at the line of the link, and that line keeps the longer
+words while the entry is open. A package that is not there is named as a package, without a claim that a
+file was deleted.
 
-Reload from disk and Manage packages each have a button in the header. Close Manage packages
-from the foot of the form. Clear folder removes the path without clearing New package.
-Enter in a package field runs its section's ready action. New package shows the parent folder and the path the name will give
-it. A reserved name asks for another name. Put Unregister on each package row. Check all
-registered campaigns and the original package folder when the DM presses it. Ask first if a
-campaign needs the entries, a check is incomplete or Undo cannot restore the registration.
-Name the affected campaigns or the failed check, the number of entries and the folder that
-keeps the files. Name Campaign.md directly. Include folder or file paths when names repeat,
-including in the result and Undo. Offer `Keep the package` first. Otherwise unregister at once. Keep Undo in both cases.
+**The reader.** `Read` and `Edit Markdown` change the mode, and a built-in entry says `Source`. The tools
+that do not fit go to More. The state line names the owner and what the campaign does with the entry
+(`Chosen for this campaign`, `Required by this campaign`, `Not chosen`), then the path, `Edit in Obsidian`
+and `Show file`. A file that is gone shows its path with no link. `Choose for this campaign` saves the
+choice of one entry. `Use whole package now` on About takes the whole package, also when each entry of today
+is chosen, because it includes the entries of tomorrow; its help says so. `Undo package choice` puts the
+choices back. A failed Undo keeps its result.
 
-New entry, Create package and Copy to a package default Choose for this campaign to on. Help states which
-selection will be saved. A package entry distinguishes chosen, required and unchosen.
-Say when no campaign is open or its choices could not be read. `Choose for this
-campaign` saves the missing choice. It is a toolbar action (folded into More with Copy to… when the toolbar is
-narrow), so it never sends the file line's path to a second row and the title keeps one place. Empty campaign entries offer one primary New entry… action and link to the campaign’s available entries with
-`entry you can use`. An open draft or file conflict keeps its reader beside an empty list.
-Both Add package in Campaign and Manage packages in Library wait for that draft.
-Use Library draft in the rail to return to it. If that editor cannot open, the saved drafts
-menu offers Review with the package and file. Copy draft takes the exact words. Discard removes
-only the reviewed version and offers Undo while that source is free.
+A creature that the campaign uses offers `Start fight`, or `Add to fight` while a fight is open, and `Add to
+<name>` for the open encounter or group. A draft of the creature blocks them. `Make NPC note` makes one
+World note with a link to the campaign's creature, and opens it in World.
 
-Missing dependencies take the shared fault form (`fault_words`, M0044): one owner heads them, with the line of the
-row that links the missing member in its notes when the reader finds one, then what it needs and why:
-`Lost Patrol · line 13: Needs Scout, which was deleted.`; without a known name, `Lost Patrol · line 13: Needs a
-creature that is not in this campaign’s packages.` A member needed by several entries names them all in one sentence
-(`Devil, Elf, Fiend and 1 more need an entry that cannot be found.`). The repair opens Source with the caret on the missing link's line. The warning names
-the line and lets the DM return to it. The guidance belongs to its entry: when another entry is selected, by any path, it ends. The link is found as the reader reads the member's Creature cell, never by
-matching its id in the text, so notes that mention the id are not the repair. Link repair to the
-referring file; keep raw references in Technical details. A removed package is named without claiming its file
-was deleted.
+**A draft and its file.** While a draft or a changed file is open, the page's other actions wait and say
+why. When the file moved, say `This entry moved on disk. Saving your draft replaces the text in <path>.` and
+offer `Save my draft to <path>`. The file line has the new path, then `moved from <folder>/`. When the file
+is gone, say `This entry’s file was deleted on disk. Your draft is safe until you choose.` and offer `Save
+my draft again` and red `Close entry and lose draft`. The result of the second names the entries that need
+the deleted note and offers `Undo close <name>`.
+
+**New entry.** The form has Entry name, Kind, Destination and Folder, then `Will create <path>` or why it
+cannot. It opens with the keyboard in Entry name. The folder starts as the kind's own, and another kind
+changes only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for
+a package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
+When a draft blocks the form, name its entry and offer `Return to editor`. Discard names the new entry and
+leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's reader, and widen only a
+filter that hides the entry. A new creature starts in its empty Armor Class cell.
+
+**Manage packages.** `Add folder` registers a folder. A folder with the id of a registered package is a
+copy: say so, ask for a new name, and offer `Register as a new package`. Its result offers `Use the copy in
+encounters`, which points the campaign's encounters and groups at the copy. `Create package` shows the path
+that the name gives. Each registered package has `Unregister`, which leaves the files, names the campaigns
+that chose the package, and has an Undo. Enter in a field runs the action of its section. Name packages that
+share a name with their folder. `Close` stands at the foot of the form.
+
+**A rename.** After a new name is saved, offer `Change links from “<old>” to “<new>”.` with `Update links`,
+in that entry's reader only. The update reads the entry's file again first: when it does not hold the saved
+text, it writes nothing and says why. It changes only files that hold what Splat read, and names the ones
+that it kept. `Undo link update to <new>` puts back those files and brings the offer back.
 
 ### Lookup and copies
 
-Use the same search controls for World, Lookup, its tile and the canvas’s
-**Add note**. Keep the words, caret and Undo in the original search field.
-Offer **In place**, **Note type** and **Mentions** under **Filter World notes** in Lookup.
-Label active filters **World notes** or show **World** beside the count in the tile. In World
-put them under **Edit search** in **Filter notes**. Use **Insert type filter…** to add a
-condition to the search. The separate **Type** choice filters the list directly.
-The menu starts a quoted value so the DM can type a name with spaces.
-Typing `in:`, `type:` or `mentions:` at the start of a word offers the same
-choices. When typing the filter directly, quote names with spaces.
-While the value is unfinished, ask for a choice before reporting an empty
-search. Show paths for names that match more than one file. Up and Down
-move through the choices. Enter takes a choice. Escape dismisses the choices
-and leaves the search open. A chip removes only its own filter. Wrap the
-chips so their values remain visible. In World, put the removal actions for typed
-conditions under **Edit search**. The Filter button counts typed conditions and list filters together.
-In the Lookup tile and the canvas picker, keep the count on the button and the
-removal actions in its menu.
+Lookup searches the built-in rules, every registered package, the campaign's entries, session notes and the
+Timeline. To read a creature in Lookup does not choose it for the campaign.
 
-A query with filters searches World notes. Require all its filters and its
-free text. Use the current Place and its nested places, the note’s type or
-the names and links that World lists under **From other notes**. Use only
-the free words for highlights. Keep creation actions out of a filtered
-search, even while a value is unfinished. If an edit takes an open note out
-of the results while the list is closed, keep it in Lookup and show
-`Outside these results`.
+**Search filters.** World, Lookup, its tile and the canvas's **Add note** share one query
+(`lookup::filters`). `in:`, `type:` and `mentions:` at the start of a word offer their choices, and **Filter
+World notes** offers the same three as `In place`, `Note type` and `Mentions`. A query with a filter finds
+World notes only, and must match every filter and the free words. Quote a value with spaces; the menu writes
+the first quote. While a value is unfinished, ask for it (`Choose a place.`) before an empty result. A chip
+takes out only its own filter. In the tile and the canvas's picker, the count is on the button and the menu
+takes filters out, so the first result has room. World puts the typed filters under `Edit search` in `Filter
+notes`.
 
-Lookup searches built-in rules, every registered package, campaign entries, session notes and
-the timeline. `Open in Lookup` shows a creature beside the Library, including a creature the
-campaign has yet to choose. Reading it does not choose it or enable it for play.
-In either reader, offer `Start fight` on a creature the campaign uses. While a fight is open,
-offer `Add to fight` in its place. Show the run’s result and Undo in the Library footer while
-that creature is open and its addition is the run’s latest step. The Library toolbar puts these actions
-in More when space runs short. In Lookup, show the Back and Forward shortcuts in the arrow hints
-only while Lookup owns those keys.
+**Results.** List five results, or all six when exactly six match. `Show all <N>`, Down or Page Down past
+the end lists every match in place, eight rows tall. New words return to five. The rows are 40 px: the name
+and muted details, then an excerpt with the found words marked (`kit::marked`). Search what the reader
+shows, never hidden data, comments or source metadata. Exact titles and aliases come first, across entries,
+sessions and events, then headings and text. A heading has a row of its own with the file's path. Two World
+notes with the exact name show their types and paths, and none opens until the DM picks one.
 
-In Library, `Make NPC note` creates one World note with a link to the campaign creature.
-Open the NPC in World with the creation result and Undo. Undo removes only the unchanged
-NPC when no links or drafts need it. The creature stays in Library.
+The first match opens as the DM types, and Up and Down open a result as they reach it: that is one step in
+the history. A press or Enter closes the list and gives the keyboard to the reader. Enter also waits for a
+search that is not ready. A closed list has `Show <N> results`; a list of one has a down arrow beside
+Search, so that its row can still be dragged. An open note that an edit took out of the results stays, with
+`Outside these results`. The row menu has `Copy link` and `Add to <name>` for the open encounter or group. A
+drop and the copy both check the file and the heading again.
 
-Lookup starts with five results, or six if exactly six match. Select the open result.
-Down or Page Down past this preview expands it and keeps the keyboard in place.
-Do not cover the reader with a second preview of that result. A sole open result closes the list.
-Show exact titles and aliases before headings, even when a heading has the same name.
-When two World notes match the exact title or alias, show their types and paths.
-Keep the list open and leave both rows unselected until the DM picks one.
-A continuous search and its arrow previews make one visit. Rank exact titles across entries,
-sessions and events before matches in their text. Both the tile and panel use the session folder’s
-last read, the open draft and the current timeline. Follow the files that changed. Keep image
-and link resolution relative to the source. A press on a line under `Found here` takes Find
-to that occurrence in the note. Keep at most three short excerpts around the matches.
-Open this session takes the DM to the chosen occurrence.
-Back and Forward restore the query, its result and the reading position. A deliberate link to
-a heading keeps a separate position even within the same file. Back, Cancel and Escape dismiss
-an ambiguous link choice before leaving its source. Show the original link above its choices. On reopening, find the
-selected row by its file and heading, session or event. Expand the list if necessary to show
-that row. If it no longer matches, leave the selection empty. Changing campaigns clears the
-previous search, matches, reading positions and history before the new index loads.
-The panel and tile use the same 40 px rows. Put the Body name and muted Small details on the first
-line. Use the second line for a muted Small excerpt. Centre the first line when it stands alone.
-For entries, use the reader's visible text, including summaries, creature actions, link labels and
-table cells (`4 · Wolf`). Omit hidden data, comments, source metadata and repeated titles. World
-notes use the lines their reader shows. Find the first matching line once per drawn row and keep
-it with the search (`matching::match_line`). Mark matching words in both lines with `kit::marked`.
+With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
+open, fold them into `Recent (<N>)`. `Clear` empties the search, and `Clear entry` takes the open entry off
+the screen; Back returns to it. Another campaign starts Lookup again.
 
-Fold Recent into a `Recent (N)` button while reading an entry. Hide it on the generated card.
-With no words and no open entry, Lookup lists under a `Recent` label the entries and found notes this window opened last, newest first,
-each place once, at most five (`Lookup::recent`): they are read from Back's trail, its one record of what it showed, and a
-press opens one as a result does. Two rows of one title each add, muted, what tells them apart (the entry's type and
-source). Clear leaves the entry it takes off the screen on that trail; a press on the entry Back would open, from the
-empty reader, is that step, so Back then goes to the one before it. Campaign entries add `Campaign` and package
-entries add the package name. In Lookup and Library, a built-in entry adds `SRD` when a campaign or package entry
-has the same name. Shorten metadata only, by whole parts; hover and accessibility
-keep the whole row. The kind and other parts before a fault go first, then parts after it. The file, which tells
-duplicate rows apart, stays whole while the fault shortens to whole words and then to its warning mark; only then is
-the file cut. No cut is inside a word, and a cut ends with `…`, never on a separator. Results never scroll sideways.
-Clicking a result or pressing Enter on the active row closes the list and moves the keyboard
-to the reader, where Ctrl+F opens Find. During a search, Enter accepts the first match when it
-arrives unless the names are ambiguous. Then keep the list open for a choice. Escape or
-another search cancels the request. With no matches, Enter keeps the advice visible.
-When Conditions needs the room on Run, return with Ctrl+K to the same reference and list state.
-Scrolling the reader keeps the list in place. When a roster accepts a dropped result, its row menu
-offers `Add to roster` through Shift+F10 or a right-click.
-While the list is closed, the quiet `Show N results` opens it again. For a sole entry or Timeline event, put a
-down arrow beside the search instead. It reveals the row for dragging or copying its link.
-A sole session already on screen has no such action. Use Timeline’s Copy link on event
-rows and in the reader, including its Splat-only warning for a day. A heading in a typed World note has its
-own row with the file path, so two copies with the same name stay distinct. Copy link and a drop both
-check the file and the heading before writing the link. An action that shows hidden items starts with a verb; a bare count reads as a
-label. Its accessible name stays `Show the results`. `Show all N` is quiet and lists every match in place,
-in Lookup and in Arrivals: a scroll list at most eight rows tall that follows Tab and the arrow keys. New words
-return to five. The `Show all` line takes the space of one row. With six matches, show all six
-and omit the button. Offer Clear for search words and Clear entry for an open entry or note
-when the search is empty.
+**The reader.** Back and Forward put back the search, its result and the place in the text. Their hints name
+the keys only while Lookup has the keyboard. A link that matches several notes asks, and Back, Cancel or
+Escape return to its source. On Session, `Keep Lookup open` keeps the panel while the DM changes sections.
+The title line has `Open in World`, `Open in Library`, `Open this session` or `Open on the timeline`; the
+button takes its own line at the text edge when the title line has no room. The jump keeps the heading or
+the found passage. While a Library draft blocks it, say why above the entry. A session note or an event
+lists up to three lines under `Found here`, and a press goes to that line. World notes that cannot be read
+are one line with `Show`.
 
-Keep Back and Forward arrows and Close on the title line. Keep both arrows in place. Disable an arrow at the end of its trail. On Session, the eye button `Keep Lookup open` keeps the panel open
-across section changes. Reserve the lock for read-only files.
-Offer `Open in World` for a World note, typed or plain,
-and `Open in Library` for a Library entry. Keep the chosen heading. For a campaign
-section, offer `Pin section…` alongside the whole note. Give written results
-`Open this session` or `Open on the timeline` in the same header. Use the icon and
-words on the title line if they fit with an `L` gap. Otherwise put just the words on their own
-line at the text edge (`button::flush_line`), below the results rule and above the entry. When an unsaved
-Library draft blocks the action, show `To open this in Library, save or discard the Library draft
-first.` once in muted text above the entry. Omit that line when the action is available. Use
-the Reader's prose role (`ProseCompact` in the panel) for found notes and rules.
+**New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a
+menu of every type, with `Plain note`, under the name. When other notes match, fold these under `Create a
+new note`. Offer `Place for new note`; new words clear it. A search with a filter offers no new note. The
+result is World's own ([Messages and results](#messages-and-results)).
 
-An explicit transfer to Library closes Lookup. Open in Lookup keeps both readers open.
-A Library draft leaves `Open in World` available. `Open in Library` works on the first visit.
-Wait for the catalogue, then check the owner, path
-and entry ID. If the file no longer holds that entry, name the file and explain how to try again.
-Leaving Library or switching campaigns cancels the request.
+`Generate NPC` stands with an empty search while no NPC is held. The card keeps the NPC until the DM saves
+or discards it, also through a restart ([Keeping a draft](#keeping-a-draft)). While something else is open,
+one row names it with `Show`. Name and places scroll above Save, reroll and Discard.
 
-With a campaign open and no exact name, offer `New NPC`, `New location` and `Create by type` under the proposed name.
-Include **Plain note** in the type menu. Keep creation actions out of filtered searches.
-When the campaign has locations, offer a place for typed notes and generated NPCs.
-Keep a place with its card or search. Changing the search clears its place.
-When other results match the words, fold those actions under `Create a new note`.
-Keep the name in Search. Include it in full in both buttons' hints and accessible
-names. Place the hint below the entire action row, or above it when space is short.
-`Generate NPC` is a secondary button with the dice icon. Offer it on an empty search while no NPC is held,
-even beside folded Recent. Scroll the name, fields and sources above the Save, reroll and discard actions.
-Omit the row when there is no action. Keep the normal gap between the results or `Show N results`
-and the rule above the entry. An unsaved generated NPC stays on screen until another entry or note
-opens. Then show `✎ Unsaved NPC <name> · Show` below World's row (`world::page::unsaved_npc_row`).
-`Show` returns to the card. A restart resets Lookup's place. Keep its unsaved NPC in the
-campaign's [local drafts](#keeping-a-draft).
+**Trackers** is a view of Lookup, never a third panel. Ctrl+T shows it, and Ctrl+T again shows what Lookup
+held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` go to the search with its words
+selected; Ctrl+K inside Lookup closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in
+a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
+that control is gone.
 
-New NPC, New location, Create by type and Save NPC use the same creation result as World. Show `<name> created.`
-with `Undo create <name>`. The result stays with the note and shows in both readers.
+`Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
+action shows all its lines, else only the lines that match. The order is `Due`, `Pinned`, `More trackers`,
+`Coming up`, `Finished`, `Day marks`, then the problems, each with `Open note`. Use `Pinned` and the fold of
+`More trackers` only when both groups have a tracker and the filter is empty. A tracker that cannot be read
+is one of the problems, with its reason; the others go on.
 
-**Trackers** is a view of Lookup, never a third panel (F4). Ctrl+T shows it in the Lookup panel and Ctrl+T again
-shows what Lookup showed before: its entry, its found note or its results; when Ctrl+T opened Lookup, the second
-press closes it. Ctrl+K and the rail’s `Lookup` open the search with its words selected,
-including after Trackers. Ctrl+K from another pane focuses Lookup. From inside the Lookup
-search or reader it closes the panel. The Lookup tile stays open.
-Ctrl+K in a note links selected words, changes a link or resumes an unfinished link or Create command
-([Links in a note](#links-in-a-note)).
-`Back` and Alt+Left return to the entry that Lookup held. `Find a tracker…` (Ctrl+F) always
-filters tracker, instance, action and reminder names locally. Show a matching instance under its tracker.
-A tracker or action match shows the whole group. Escape clears the filter and keeps focus.
-`Lookup` (Ctrl+K) selects the previous global search. The panel heading has `Back` when Lookup
-holds an entry and `Close Trackers panel`.
-The Lookup tile has its own heading and no Close. Use a single scroll area. Ctrl+T restores
-its position and the last tracker control. Focus the search when that control is gone. When there is no campaign or no rule in play, focus the setup action.
-Show `Due N` above the notices. Leave `S` above the first heading. Show pinned trackers
-first in note order. Use `Pinned` and `More trackers N` only when both groups exist and
-the filter is empty. Start both open. Keep an invalid tracker in place with its name and
-warning. Name the note, the field and what it accepts. Offer `Open note`.
-Under `Coming up`, show upcoming day marks with the next known day and History.
-Under `Finished`, keep each resolved single date with its day, outcome and History
-even after a rewind. Use `Day marks` for dates with no known next day. Name a note with no members and
-offer `Open note`. With no campaign open, offer `Add campaign` or `Choose a campaign`.
+With no campaign, say `No campaign open` and offer the way to one. With no house rule note, offer `Make a
+house rule note`, which writes a new note with an invented tracker and puts it in play. The result offers
+`Edit rule` and `Undo add house rule note`. With notes but none in play, offer `Campaign → Rules and runs`.
+When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
+`Show file` for the second.
 
-**Due notices.** Start with the notice's words. Give each table its own `Roll <heading>` button
-(secondary, `icons::DICE`, `Read`). A blocked roll keeps its reason beside it in muted `Small`,
-wrapping as needed. List its results below it in Body, indented by `L`. Match by table key even when
-headings coincide. For repeated headings, use the table’s position and dice, such as
-`Roll Encounters (2, 1d8)`. Show the names it rolls for below. For every named table,
-show the next name and the number rolled until all names have a result. Keep results for a removed
-table after the other rolls. Tick proposed changes by default. Finish with quiet `Done`.
-Offer `Dismiss` only for a notice with proposed changes. Explain that it ends the notice
-without applying the changes. Undo of either choice restores the ticks. If a restart lost those choices,
-leave all proposals on the reopened notice unticked and ask the DM to choose again.
+**Due notices.** A notice is due when its value reaches its mark. When the value falls back and no roll,
+`Done` or `Dismiss` names the notice, it ends (`<name> is no longer due.`), and Undo brings it back. Start
+with the notice's words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
+with its results below. Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
+table with names rolls for the next one and says how many are done; after the last, the button is blocked
+with `Each name has its roll.` Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
+is in the menu of a notice with proposed changes, and says that it applies none.
 
-A jump from the rail, `Show notice` or a Due row uses the active Lookup tile in Play. Otherwise the panel
-takes the place of Notes. Leave Arrange alone. Scroll the first available roll fully into view and
-give it the keyboard. If no roll is available, use the first checkbox, then `Done` if there is none.
-Show the ring even after a pointer press. Tab still reaches blocked rolls. Keep focus with the
-notice when another row goes away.
+Days of one mark share a row: `Done: Day 32` ends the oldest, and the menu has `Dismiss 2 days of Market`.
+While the Timeline cannot be read, no day mark shows, and an error says so. When a notice may be missing,
+the rail, the Due tile and Trackers say so. A jump from the rail, `Show notice` or a Due row uses the active
+Lookup tile, else the panel, which takes the place of Notes. It gives the keyboard to the first control of
+the notice that can act.
 
-Keep a day mark’s name and History above its instructions when due (`Day 32: …`). Group days
-due for the same mark in one row. The quiet `Done` action names the oldest day (`Done: Day 32`).
-Distinguish notices with the same name by threshold and tracker in both the row and the action’s name.
-For several days the menu names the count and series, such as `Dismiss 2 days of Market`. A notice is due when the value reaches or passes its mark. When a later change takes the
-value back below the mark and no entry anywhere in the ledger names the notice (no roll, `Done` or `Dismiss`), the
-notice ends, and the result line of that act (a press, or a `Done` whose ticked change did it) adds `<name> is no
-longer due.` Nothing is written for that; Undo of the change brings the notice back. A notice with a roll on it
-stays, whatever act or outside edit puts the fall before the roll. Day rows come first, oldest day first,
-then the notices of marks at a value. While day marks are in play and the day count is not known (`Timeline.md` cannot be read, or it changed under a
-Timeline edit that is not saved), the top of the scroll area says so as a small error in the Timeline's words, then
-`No day mark shows until the Timeline is read.`, and no day row shows. With `for:` each roll is for the next name; after the
-last name the button is off and says `Each name has its roll.` beside it.
-Each open table also accepts a physical roll for the next name. Enter or `Use roll`
-checks the range before it records the result. Find matches the whole notice and its results.
+**Values and actions.** The value button has `Numeral`, `/ goal` and the edit icon. Enter, Space or a press
+opens its field with the number selected, at the same width and height. A tracker with `per` has a line for
+each name, `L` under its heading. Actions stand below the line. An action that asks for an amount ends with
+`…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists the
+effects of an action that changes more than its own line. Enter applies the number and Escape cancels. A
+wrong number stays in the field with a warning. Leaving the field closes it only when nothing was typed.
 
-**Tracker values.** In Pinned and More trackers, let the Strong name wrap beside the value button.
-Indent each `per` instance and its actions by `L` under the tracker name. Keep the right edges of
-the current values aligned in `Numeral`. Reserve room for the widest goal, show `/ goal` in muted
-`Small` where present, then a muted edit icon. The hint and accessible description give the current
-value and any goal. Tab reaches every value, including one without quick actions.
+When a quick action in Trackers or its Undo changes the notices above the list, measure how far the start of
+the list moved. Adjust the scroll by that distance so the action stays under a still pointer.
 
-Put secondary `Read` actions below the value, starting at the name's edge. Wrap with `S` between
-buttons and `XS` between rows. Allow for the focus ring. Shorten a label that exceeds the available
-width. Require unique action labels and unique line names within each tracker. A duplicate
-blocks that tracker and names the problem. Keep unrelated trackers available.
+An act's result says what changed (`Bell for Party changed to 1. First bell is due.`) and has its Undo. It
+offers `Show notice` when it raised one, and `Add to Timeline`, then `Show event` and `Undo add` while the
+event is there. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since
+the DM saw it, and says so (`Nothing was recorded for <action>.`). A failed save records nothing and nothing
+waits: the DM presses again. When a later change needs the act, Undo is refused, and the result offers
+`Review delete…`.
 
-In Trackers and the Quick actions tile, list the effects of an action with several changes
-or a change to another tracker or line in its hint and in the tile settings. End an action that asks for an amount with `…`.
-Reserve the width of its name, `S` and the `Amount` field. Keep the name beside the field
-while typing. Shorten the name as needed. Show `Enter` inside a number field.
-Enter applies the number. Invalid input keeps the typed words and shows a warning below
-the control. Align other actions at the top. Escape cancels the command and leaves Lookup
-open. A change of focus keeps an edited command open and does not submit it.
+**A tracker's history.** The clock icon, `History of <tracker>`, opens the house rule note in Lookup at that
+history, and Back returns to the button. Under the note's words, each tracker and day mark in play has a
+fold, `<name> history <N>`, with its start value and one row for each entry: its session where that changes,
+its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.
+Build only the rows in view. A deletion takes the rest of its press and the entries of a notice that it
+raised. When it takes more than its own entry, ask first: name each change and its session, then `Cancel`
+and `Delete together`. The result names what went with it and has an Undo.
 
-When a quick action in Trackers or its Undo changes the notices above the list, measure how far
-the start of the list moved. Adjust the scroll by that distance so the action stays under a still
-pointer. Give back spare room below the list as the DM scrolls up. A jump to a notice clears
-the adjustment.
+**Copies.** `Copy to…` opens a dialog with Destination, Copy name (selected) and Folder, and says what it
+will write. It checks what the entry needs. A copy to a package takes the campaign's own entries along that
+it links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review files and
+fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the name, say
+what a name link will do. A destination that changed since the review is refused, and a failed check offers
+`Try again`.
 
-The results sit in the view's message footer (`Footer::outcome`), pinned at the panel's bottom edge
-under a hairline while the scroll area fills the panel: the last act of the session being played as a success message in sentences
-(`Seals for Party changed to 1. First seal for Party is due.`; two notices with one name say their marks, `Bell at
-20 and Bell at 40 are due.`; an act on a notice says what happened: `Bell is done.`, `Rolled 5 on Rival Track for Old
-Guard: Moves one room on.`), then `Undo: <label>` (its words at the message's words, its icon in the
-message's icon column), which names the act. If Undo would also remove later entries,
-show their count in the label. On press name each result and its session, with `Cancel`
-first and `Undo together` second. Use this same review in the DM screen footer.
-A value change offers `Show notice` beside Undo while any notice it raised is still due. This includes
-earlier typed values with their own Undo. Check the result and the session being played again on
-press, then jump to the first such notice. The jump records nothing. `Done` also reports
-the values it changed and links to any new notice. Reserve the shortcut's width while a
-field owns Ctrl+Z. In a narrow panel put `Add to Timeline` in the result menu when it
-would wrap. The action makes a Major event with the act's label and line in its title
-and its result in Notes.
-Keep each event and its Undo with the tracker entry that added it.
-Keep the tracker result and its `Show notice` link. Add `Added to the Timeline.` with `Show event`
-and `Undo add`. Explain that the DM can undo the tracker change after undoing the addition.
-When an amount is invalid or an action fails, introduce the previous result with `Last change:`.
-That Undo is the Timeline's own result for the event (the Timeline shows it too): it ends at the next act on that event, a change of the event in the file, or the end of the session, never by time; while the Timeline cannot save that event, it says the Timeline's own words as an error (`The timeline was not saved. <reason>`) with `Undo add`, and the event waits in the Timeline's draft. Why an act pressed in Trackers recorded nothing shows on
-the result line too, above the last act, until the next act or until the ledger is read again: a refusal as a
-warning, and a failed save as the error `Trackers.md was not saved: <reason>. Nothing was recorded.` A press is
-for the session its view was drawn for (an amount, for the session its field opened in: `trackers::view::Asker`);
-when another session is played by the time it is written, it records nothing and says `Nothing was recorded for
-<action>. The session being played changed. Press it again to record it for this session.` The result line
-is drawn before anything else of the view, so these words stay in view when the row pressed went away. Nothing
-waits after a failed save: the DM presses again, and a number typed for `add: ask` stays in its field. When
-`Campaign.md` or `Trackers.md` cannot be read, name the file and show no tracker
-(`PagePlaceholder`, with `Try again` and `Show file` for `Trackers.md`). When one rule
-cannot be read, keep independent rules available. Flag incomplete counts in the rail,
-the Due tile and Trackers. This includes a change outside the number range and a
-schedule with more than 30,000 open days. Keep History available for that schedule.
-Show its next day only after Splat can count all open days.
-At the end of the list, report missing notes, unusable day
-marks, uncounted entries including names missing from a tracker, and values below
-their minimum. Link back to the rule when known. With no house rule note in play the view is the empty state
-(`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and one bordered button
-(`Action::secondary`) that `trackers::view::house_rule_step` chooses, the one function for both places: with house
-rule notes, `Campaign → Rules and runs`, which shows that tab; with none, `Make a house rule note`, which writes
-`House rules.md` (or the first free `House rules N.md`) at the campaign's top with an invented example tracker and puts it
-in play: one write of the new note and of `splat_in_play` in `Campaign.md`, and nothing else. Keep the page in place. Show `Made House rules and put it in play.`
-with the note's file, `Edit rule` to open the source in Library and
-`Undo add house rule note` in the panel or in Rules and runs. The
-Undo puts back both files' bytes, or refuses when one changed. The result ends at its Undo, at the next made note and
-at another campaign. It waits while Rules and runs has unsaved changes, and for the same reasons as Save (an open
-encounter draft, an open run): one function (`settings_wait`) answers both. The rail then says nothing about trackers. In Campaign → Rules and runs, **House
-rules in play** has a switch for each house rule note, and its help line says `Trackers (Ctrl+T) shows the trackers of
-each note in play.` A campaign with no house rule note shows `Make a house rule note` there in its place.
-A tracker value button and its field share the same width and height. The accessible
-name of a grouped value includes the tracker and the group, such as `Set value: Seals · Old Guard`.
-Enter, Space or a press opens the field with the current number selected. Enter sets
-the number. Undo remains available for that line until the next change on the line,
-including under older results. A refused value keeps the field and the typed number.
+Escape or `Keep draft` keeps the fields on this computer, and the drafts menu lists each kept copy by its
+source and destination. `Discard draft` offers `Undo discard`. To open one again checks it again and never
+submits it.
 
-**A tracker's history.** Put one clock icon at the right edge, named `History of <tracker>`.
-Place it after the pencil, or on the group heading above a column of empty slots.
-Open its house rule note in Lookup, expand the matching history and focus its heading. Back
-returns to the same History button. Keep Trackers out of Recent. Histories follow the words
-of each house rule note in play.
-Show the note's problems first as `row_fault` warnings. Include unusable definitions, values
-below `min` and notes that moved or disappeared. Give each tracker and day mark a collapsed
-`<name> history N` heading with its entry count. Folding belongs to the reader.
-Show `Start: <value>` or each instance's start value in muted `Small`. Group consecutive
-entries by session in a fixed column. Leave the column empty on subsequent lines. Mark
-the current session, entries with no session and a `Missing session`. Give the full session
-identifier on hover. Show entries
-in ledger order, one control high. Each row
-shows the entry's words (shortened with `…` and whole on hover),
-the value it left as a right-aligned `Numeral` (`number`), and the row's `Delete tracker change` menu action.
-Show the action and the affected values before deletion. For a group, name the total number
-of changes, including any dependent entries. For later actions, show the session and
-result of each before `Cancel` and `Delete together`. Check that the same changes still apply on press.
-Each row has the menu to keep the values in one column. During play, the current session's entries
-disable deletion and say `Use Undo in Trackers for a change of this session.`
-Rows marked `No session` allow the usual deletion preview.
-Only the rows inside the reader's clip are laid out and drawn. A row's words that do not fit end at a whole word with `…` (`words_that_fit`), whole on hover and to assistive technology, fitted once for each change of the trackers and of the row's room. Deletion takes the entry, the others of its press, and the entries of the notices
-it raised, and the reader's footer names the line and the change that went, so two rows with one label differ:
-`Deleted “Take seal: Keyring +1”.` (a tracker without lines gives its name, a notice's press its label, `Deleted “End
-of month, Day 32 done: Crowd Favor +1”.`), with `With it: …` for what went with it, then each notice it took off the
-Due list, as an act's fall says it (`First seal for Keyring is no longer due.`), and offers
-`Undo delete` for each deleted group while the note is in play. A refusal (the entry
-changed or is gone on disk, or a notice or a roll on a notice depends on it) and a failed save are the footer's reason line. When `Trackers.md` cannot be read the
-reader names it and shows no history and no value; when `Campaign.md` or a note in play cannot be read it says
-so. A note in play whose file is gone or moved keeps its problem and a click's refusal in its reader. A note not in
-play, and a campaign with none, show nothing here. The rows are worked out when the ledger or a
-definition changes, and a collapsed section draws nothing.
+The result names the copies and the folder. It offers `Edit the copy`, `Copy again to…` and, for a creature
+while an encounter or group is open, `Add to <name>` as the primary button. A copy in another campaign names
+the campaign to open. When the campaign's choice could not be saved, the copy stays and the result says
+where to choose it. Undo waits while a roster uses the creature.
 
-The `Copy “<entry>” to…` dialog starts with the original name selected. `Copy to…` needs a
-campaign or package destination. It shares the destination rules with New entry and gives its reason on the
-[toolbar action](#entry-reader-rules). Keep Copy visible with its reason while blocked. Once the plan is ready,
-Copy and Enter in Copy name save the reviewed files. Changing advice stays below the fields. A name link
-prefers a campaign copy over its original. Other matches can ask the DM to choose. An ID link keeps its
-target. A renamed copy changes its first H1 only when it matches the source name.
-
-Escape or Keep draft saves the fields locally for the source file. Discard draft resets the
-fields and offers Undo discard. The saved drafts menu lists each paused copy by its source
-and destination, even if the source moved. Reopening checks dependencies again and never submits a copy.
-Inspect a destination once while editing. Check its registered identity again before writing.
-A missing or changed manifest blocks Copy. A broken note unrelated to the copy does not.
-For a failed dependency check, keep the failure through edits and offer Try again. Identify the
-campaign and its folder if Campaign.md belongs to another campaign. The preview names each file.
-It explains one dependency with “Also copies <entry>, because <source> links to it.” For several copies,
-say “because a copied entry links to it.” Show the Markdown below its properties.
-Expand Review files and fields to read each output, including its properties and changed links. `Copy <count> entries`
-includes all the files, reconnects their references, and stays beside Cancel below the scrolling review.
-
-Completion and the Library’s Undo identify the destination and folder. Edit the copy opens it in the editor.
-For a different campaign, show the file and name the campaign to open instead. If choosing the package entry
-fails, keep the saved copy, refresh Library and offer Retry campaign choice. Its Undo covers all the files
-written, including a successful retry. `Copy again to…` selects the name and asks for a destination.
-When the copied creature can join the open draft, Add to that draft is the primary completion action.
-Library names the source of the addition and offers Undo add and Open draft. Undo copy waits while the
-open roster uses a creature it would remove. The saved creature’s toolbar also offers Add to the open
-draft, including after Edit the copy. Both paths use the roster’s own Undo.
-
-The warning action (`Copy Captain Varra to Ashen Marches`) copies and reconnects one entry; its result
-names both in the button's words (`Captain Varra copied to Ashen Marches and linked.`), and `Undo copy Captain Varra`
-(the whole label where its line has room, else `Undo copy`: ruling M9) restores the reference and removes the
-unchanged copy. If the copy is missing, name the file Splat cannot find. If the copy has other
-bytes, keep it and explain how to change the link in Markdown.
+A package entry with a link that only this campaign can follow says so, and offers `Copy <name> to
+<package>`: one press copies that entry and links it. The Undo removes the copy and puts the link back.
 
 ## Files and recovery
 
