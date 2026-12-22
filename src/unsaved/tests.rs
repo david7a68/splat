@@ -198,8 +198,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         }
         Packages => {
             shell.click("Campaign");
-            let first =
-                shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
+            let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
             shell.click(&format!("id:content-use-{first}"));
             Case {
                 key: key::PACKAGE_CHOICES,

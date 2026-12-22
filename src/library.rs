@@ -326,7 +326,11 @@ impl Library {
                 Err(mpsc::TryRecvError::Empty) => {}
                 answer => {
                     self.pending = None;
+                    let looking = matches!(self.disk, Some(DiskChange::Looking { .. }));
                     match answer {
+                        answer if looking && !changed && !self.stale => {
+                            self.follow_file(&answer.ok().and_then(Result::ok).unwrap_or_default());
+                        }
                         _ if changed || self.stale || self.dirty() => self.stale = true,
                         Ok(Ok(loaded)) => self.accept(loaded, campaigns),
                         Ok(Err(error)) => self.load_error = Some(error),
@@ -339,7 +343,9 @@ impl Library {
             }
         }
         let first = self.loaded.is_none() && self.load_error.is_none();
-        if self.pending.is_none() && (first || (changed || self.stale) && !self.dirty()) {
+        let looking = matches!(self.disk, Some(DiskChange::Looking { .. }));
+        let may_load = looking || !self.dirty();
+        if self.pending.is_none() && (first || (changed || self.stale) && may_load) {
             self.reload(ctx, campaigns);
         }
         if self.pending.is_none() && !self.stale && !changed {

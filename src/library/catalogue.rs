@@ -223,6 +223,19 @@ pub struct Note {
 }
 
 impl Note {
+    /// The same entry over this version of a file.
+    pub fn over(&self, owner: Owner, path: &str, text: impl Into<SharedText>) -> Self {
+        let mut note = Self {
+            entry: self.entry.clone(),
+            ..Self::read(owner, path, text)
+        };
+        if let Some(entry) = &mut note.entry {
+            path.clone_into(&mut entry.path);
+            note.error = None;
+        }
+        note
+    }
+
     pub fn from_entry(entry: Entry, text: impl Into<SharedText>, owner: Owner) -> Self {
         Self {
             path: entry.path.clone(),
@@ -547,6 +560,19 @@ impl Loaded {
         self.at(What::Is, &id.to_string())
     }
 
+    /// The files that hold this id, also those that cannot be read as an entry.
+    pub fn files_with_id(&self, id: Uuid) -> Vec<usize> {
+        let unread = self.at(What::Unread, "").iter().filter(|&&at| {
+            let note = &self.notes[at];
+            note.entry.is_none() && crate::content_workspace::note_id(&note.text) == Some(id)
+        });
+        self.entries_with_id(id)
+            .iter()
+            .chain(unread)
+            .copied()
+            .collect()
+    }
+
     pub fn only_entry(&self, id: Uuid) -> Option<usize> {
         match self.entries_with_id(id) {
             [at] => Some(*at),
@@ -691,6 +717,16 @@ impl Loaded {
             _ => None,
         };
         let folder = folder.map(|folder| format!("{folder}/"));
+        // Two rules of one chapter can have one name: their first words tell them apart.
+        let twin = |peer: &&usize| **peer != at && self.notes[**peer].owner == note.owner;
+        let twins = self.at(What::Name, &note.name().to_lowercase()).iter();
+        let twins = twins.filter(twin);
+        let twins = twins.filter_map(|&twin| self.notes[twin].entry.as_ref());
+        if let Some(entry) = &note.entry
+            && twins.map(presentation::subtitle).any(|other| other == line)
+        {
+            line.push_str(&format!(" · {}", presentation::first_words(entry)));
+        }
         for part in source.into_iter().chain(folder.as_deref()) {
             line.push_str(&format!(" · {part}"));
         }

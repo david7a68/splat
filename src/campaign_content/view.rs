@@ -365,7 +365,7 @@ impl CampaignContent {
             .collect()
     }
 
-    pub fn package_rows(&self, campaigns: &Campaigns) -> Vec<PackageRow> {
+    pub fn package_rows(&self) -> Vec<PackageRow> {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };

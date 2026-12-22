@@ -125,7 +125,7 @@ fn packages_choose_and_discard() {
     shell.block_campaign_drafts();
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.expect_campaign_content();
-    let first = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
+    let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
     shell.click(&format!("id:content-use-{first}"));
     shell.expect_unclipped("Package selections draft");
     shell.click("Add package…");
@@ -161,7 +161,7 @@ fn packages_choose_and_discard() {
     expect_mixed_package(&mut shell);
     shell.capture("campaign-content__03-packages-partial-selection__1200x800");
     let live = shell.read_app(|app| app.campaign_content.context());
-    let rows = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
+    let rows = shell.read_app(|app| app.campaign_content.package_rows());
     let builtin_row = rows.iter().position(|r| r.id == first).unwrap();
     let marches = rows.iter().position(|r| r.name == "Ashen Marches").unwrap();
     let checked = rows[builtin_row].checked;
@@ -183,14 +183,13 @@ fn packages_choose_and_discard() {
     shell.click_through(&["1 older result", "Undo use Ashen Marches"]);
     expect_mixed_package(&mut shell);
     assert_ne!(
-        shell
-            .read_app(|app| app.campaign_content.package_rows(&app.campaigns)[builtin_row].checked),
+        shell.read_app(|app| app.campaign_content.package_rows()[builtin_row].checked),
         checked
     );
     shell.click_through(&["id:content-discard", "Clear whole package"]);
     shell.expect_words("Required entries only");
     assert!(!shell.shows_text("Not used"));
-    let required = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
+    let required = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(required[marches].detail, "0 of 6 chosen · 3 required");
     shell.click("Undo clear Ashen Marches");
     expect_mixed_package(&mut shell);
@@ -209,7 +208,7 @@ fn packages_choose_and_discard() {
     shell.press("escape");
     shell.click("Find an entry in this package");
     shell.press("ctrl-a backspace");
-    let now = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
+    let now = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(now[builtin_row].checked, checked);
     assert!(now[marches].indeterminate && !now[marches].checked);
     assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
@@ -220,21 +219,21 @@ fn packages_choose_and_discard() {
     let (id, checked) = (rows[0].id, rows[0].checked);
     shell.click("id:content-discard");
     assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
-    let after = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
+    let after = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(after[0].checked, checked);
     assert_eq!(shell.read_app(|app| app.campaign_content.context()), live);
     shell.click(&format!("id:content-use-{id}"));
     assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
     shell.press("ctrl-s");
     assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
-    let saved = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
+    let saved = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(saved[0].checked, !checked);
     shell.click_starting("Ashen Marches · ");
     shell.press("end enter");
     assert!(shell.read(|root| root.app.campaign_content.module.is_none()));
     shell.click_starting("Ashen Marches · ");
     let used = |shell: &mut Shell| {
-        shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[marches].checked)
+        shell.read_app(|app| app.campaign_content.package_rows()[marches].checked)
     };
     let before = used(&mut shell);
     shell.press("shift-f10");
@@ -701,7 +700,7 @@ fn packages_review_and_apply() {
     shell.click("Old Rod (item): remove; no current entry uses it");
     let package = shell.read_app(|app| {
         app.campaign_content
-            .package_rows(&app.campaigns)
+            .package_rows()
             .first()
             .map(|row| (row.id, row.checked))
             .expect("a package")

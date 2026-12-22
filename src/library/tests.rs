@@ -158,6 +158,7 @@ impl Bench {
     fn disk(&self) -> &'static str {
         match self.library.disk {
             None => "none",
+            Some(DiskChange::Looking { .. }) => "looking",
             Some(DiskChange::Missing) => "missing",
             Some(DiskChange::Unreadable(_)) => "unreadable",
             Some(DiskChange::Changed(_)) => "changed",
@@ -205,6 +206,7 @@ fn a_file_that_changed_under_a_draft_keeps_both_versions_until_the_dm_chooses() 
                 true => bench.library.save(),
                 false => bench.watch(),
             }
+            bench.frame();
             assert_eq!(bench.disk(), disk, "{case}");
             assert_eq!(bench.library.draft_text(), draft, "{case}");
             bench.library.save();
@@ -252,33 +254,36 @@ fn a_draft_follows_its_file_to_one_place_only() {
     let mut draft = bench.draft("Wolf.md", "One.");
     fs::rename(bench.file("Wolf.md"), bench.file("Grey.md")).unwrap();
     bench.library.save();
+    assert_eq!(bench.disk(), "looking", "not on this thread");
+    bench.watch();
     assert_eq!(bench.read("Grey.md"), draft, "a new place in the folder");
-    bench.frame();
     draft = bench.draft("Grey.md", "Two.");
     fs::rename(bench.file("Grey.md"), other.path.join("Wolf.md")).unwrap();
     bench.library.save();
+    bench.frame();
     let moved = other.path.join("Wolf.md");
     assert_eq!(fs::read_to_string(&moved).unwrap(), draft, "another folder");
     assert!(!bench.file("Wolf.md").exists() && !bench.file("Grey.md").exists());
 
-    // Two files with the id, and a file that cannot be read: the search has no one answer.
+    // Two files with the id: the search has no one answer. A file that cannot be read stops
+    // only itself.
     bench.frame();
     let draft = bench.draft("Wolf.md", "Three.");
     let text = fs::read_to_string(&moved).unwrap();
     fs::remove_file(&moved).unwrap();
-    for (path, bytes, words) in [
-        ("Bad.md", NOT_TEXT, "Bad.md"),
-        ("Copy.md", text.as_bytes(), "Several files"),
-    ] {
-        bench.write(path, bytes);
-        bench.write("Twin.md", &text);
-        let files = bench.files();
-        bench.library.save();
-        assert!(bench.refusal().unwrap().contains(words), "{path}");
-        assert_eq!(bench.files(), files, "{path}");
-        assert_eq!(bench.library.draft_text(), draft, "{path}");
-        fs::remove_file(bench.file(path)).unwrap();
-    }
+    bench.write("Bad.md", NOT_TEXT);
+    bench.write("Twin.md", &text);
+    bench.write("Copy.md", &text);
+    let files = bench.files();
+    bench.library.save();
+    bench.frame();
+    assert!(bench.refusal().unwrap().contains("Several files"));
+    assert_eq!(bench.files(), files);
+    assert_eq!(bench.library.draft_text(), draft);
+    fs::remove_file(bench.file("Copy.md")).unwrap();
+    bench.library.save();
+    bench.frame();
+    assert_eq!(bench.read("Twin.md"), draft);
 }
 
 #[test]
@@ -308,6 +313,14 @@ fn a_choice_for_an_older_change_does_not_touch_the_newer_one() {
     assert_eq!(bench.read("Wolf.md"), newer);
     assert_eq!(bench.disk(), "changed");
     assert_eq!(bench.library.draft_text(), draft);
+
+    // The place has another entry now: the choice says so, and saves.
+    bench.write("Wolf.md", rule("Bear"));
+    bench.watch();
+    assert!(bench.library.disk_words().unwrap().contains("“Bear”"));
+    bench.library.keep_draft();
+    assert_eq!((bench.disk(), bench.read("Wolf.md")), ("none", draft));
+    let draft = bench.draft("Wolf.md", "More of my words.");
 
     fs::remove_file(bench.file("Wolf.md")).unwrap();
     bench.watch();
@@ -831,11 +844,13 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     bench.library.edit_draft(&valid);
     bench.write("Package.md", "");
     bench.library.save();
+    bench.frame();
     assert_eq!(bench.read("Package.md"), "");
     assert_eq!(bench.library.draft_text(), valid);
     fs::remove_file(bench.file("Package.md")).unwrap();
     bench.library.keep_draft();
     bench.library.save();
+    bench.frame();
     assert_eq!(bench.disk(), "missing");
     bench.library.keep_draft();
     assert_eq!(bench.read("Package.md"), valid);
@@ -1039,4 +1054,11 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     assert_eq!(find(&mut bench, "bridge"), ["Lantern"]);
     assert_eq!(find(&mut bench, "quarry"), ["Quarry"]);
     assert_eq!(find(&mut bench, "under mill"), ["Quarry"]);
+    // Rules of one chapter with one name start with other words in the list.
+    let loaded = bench.library.loaded.as_ref().unwrap();
+    let mut lines = std::collections::BTreeSet::new();
+    for (at, note) in loaded.notes.iter().enumerate() {
+        let line = format!("{} · {}", note.name(), loaded.subtitle(at, None));
+        assert!(lines.insert(line.clone()), "{line}");
+    }
 }

@@ -405,7 +405,11 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
     let note = library.open_note()?;
     let (icon, words, color) = library.status(&root.app.campaigns);
     let link = |text| kit::text::width(window, Type::Body, text) + S;
-    let gone = matches!(library.disk, Some(DiskChange::Missing)) || note.manifest_gone;
+    let gone = note.manifest_gone
+        || matches!(
+            library.disk,
+            Some(DiskChange::Missing | DiskChange::Looking { .. })
+        );
     let obsidian = library.obsidian
         && note.fault.is_none()
         && !gone
@@ -422,12 +426,12 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
         .min_w_0()
         .min_h(Density::Read.control())
         .child(kit::status(&status).flex_none().max_w_full());
-    let Some(folder) = note.owner.root() else {
-        return Some(row.into_any_element());
+    let (owner, moved) = match &library.disk {
+        Some(DiskChange::Moved { owner, path, .. }) => (owner, Some(path)),
+        _ => (&note.owner, None),
     };
-    let moved = match &library.disk {
-        Some(DiskChange::Moved { path, .. }) => Some(path),
-        _ => None,
+    let Some(folder) = owner.root() else {
+        return Some(row.into_any_element());
     };
     let relative = moved.unwrap_or(&note.path).clone();
     let path = folder.join(&relative);
@@ -872,15 +876,12 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
         DiskChange::Missing => (kit::Tone::Warning, kit::outcome::DraftRisk::Missing),
         _ => (kit::Tone::Warning, kit::outcome::DraftRisk::Write),
     };
-    let (keep, lose) = disk.choices();
-    let message = kit::Message::new(tone, words)
-        .copy_draft("library-copy-draft", draft.clone())
-        .draft_choices(
-            ("library-disk-keep", keep),
-            ("library-disk-lose", lose),
-            risk,
-            choose,
-        );
+    let mut message =
+        kit::Message::new(tone, words).copy_draft("library-copy-draft", draft.clone());
+    if let Some((keep, lose)) = disk.choices() {
+        let (keep, lose) = (("library-disk-keep", keep), ("library-disk-lose", lose));
+        message = message.draft_choices(keep, lose, risk, choose);
+    }
     let body = kit::v_flex().w_full().gap(S).child(message);
     let c = theme::colors();
     match (disk, disk.text()) {

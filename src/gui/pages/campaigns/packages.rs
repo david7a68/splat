@@ -768,7 +768,7 @@ fn lists(
 ) -> AnyElement {
     let c = colors();
     let campaign = active.id;
-    let rows = std::rc::Rc::new(root.app.campaign_content.package_rows(&root.app.campaigns));
+    let rows = std::rc::Rc::new(root.app.campaign_content.package_rows());
     let needed = root.app.campaign_content.needed_count();
     let needed_shown = root.app.campaign_content.module.is_none();
     let index = std::rc::Rc::new(kit::RowIndex::new(
@@ -937,7 +937,7 @@ fn package_commands(
     let Some(row) = root
         .app
         .campaign_content
-        .package_rows(&root.app.campaigns)
+        .package_rows()
         .into_iter()
         .find(|row| row.id == module)
     else {
