@@ -799,7 +799,7 @@ mod tests {
         // The write fails: the lines and their marks wait together, also through a move, a
         // reload with its Undo, and a crash.
         splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
-        let _ = draft.apply_with_properties(tonight.id, |text| Ok(carry(text, &source)?.0));
+        drop(draft.apply_with_properties(tonight.id, |text| Ok(carry(text, &source)?.0)));
         assert!(draft.problem().is_some());
         splat_content_ui::note_draft::FAILING_WRITES.set(None);
         let mut moved = draft.clone();
