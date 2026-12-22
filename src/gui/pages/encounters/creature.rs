@@ -48,9 +48,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
         _ => None,
     };
     let new_row = (target == Some(CopyTo::Choose)).then(|| {
-        let press = kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.encounters.copy_to_new_row();
-        });
+        let press = page_act(cx, |page| page.copy_to_new_row());
         let button = kit::Button::secondary("creature-new-row", "Use a new row");
         kit::h_flex().child(button.density(Density::Read).on_click(press))
     });
@@ -109,6 +107,7 @@ fn fields(
     warning: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
+    use CreatureField::{ArmorClass, Body, Cr, Hp, Initiative, Name};
     let key = &form.path;
     type Write = Box<dyn Fn(&str, &mut Window, &mut gpui::App)>;
     let write = |cx: &mut Context<SplatRoot>, field: CreatureField| -> Write {
@@ -120,12 +119,12 @@ fn fields(
                 };
                 let fields = &mut form.fields;
                 let value = match field {
-                    CreatureField::Name => &mut fields.name,
-                    CreatureField::Hp => &mut fields.hp,
-                    CreatureField::ArmorClass => &mut fields.armor_class,
-                    CreatureField::Initiative => &mut fields.initiative,
-                    CreatureField::Cr => &mut fields.cr,
-                    CreatureField::Body => &mut fields.body,
+                    Name => &mut fields.name,
+                    Hp => &mut fields.hp,
+                    ArmorClass => &mut fields.armor_class,
+                    Initiative => &mut fields.initiative,
+                    Cr => &mut fields.cr,
+                    Body => &mut fields.body,
                 };
                 words.clone_into(value);
                 form.error = None;
@@ -136,45 +135,29 @@ fn fields(
     let name = kit::TextField::new(name_id(format!("creature-name:{key}")), now.name.clone())
         .name("Name")
         .placeholder("Name")
-        .focus_selected(focus == Some(CreatureField::Name))
-        .on_change(write(cx, CreatureField::Name));
+        .focus_selected(focus == Some(Name))
+        .on_change(write(cx, Name));
     let warning = warning.map(|words| kit::Message::new(kit::Tone::Warning, words));
     let mut numbers = kit::flex_row().gap(S);
-    for (id, label, name, hint, value, field) in [
+    for (field, label, name, hint, value) in [
+        (Hp, "Hit points", "Hit points", "HP", &now.hp),
         (
-            "hp",
-            "Hit points",
-            "Hit points",
-            "HP",
-            &now.hp,
-            CreatureField::Hp,
-        ),
-        (
-            "ac",
+            ArmorClass,
             "Armor class",
             "Armor class",
             "AC",
             &now.armor_class,
-            CreatureField::ArmorClass,
         ),
         (
-            "initiative",
+            Initiative,
             "Initiative",
             "Initiative bonus",
             "+0",
             &now.initiative,
-            CreatureField::Initiative,
         ),
-        (
-            "cr",
-            "CR",
-            "Challenge rating",
-            "CR",
-            &now.cr,
-            CreatureField::Cr,
-        ),
+        (Cr, "CR", "Challenge rating", "CR", &now.cr),
     ] {
-        let id = name_id(format!("creature-{id}:{key}"));
+        let id = name_id(format!("creature-{field:?}:{key}"));
         let input = kit::TextField::new(id, value.clone())
             .name(name)
             .placeholder(hint)
@@ -188,7 +171,7 @@ fn fields(
         .mono()
         .rows(12)
         .follow_links(None)
-        .on_change(write(cx, CreatureField::Body));
+        .on_change(write(cx, Body));
     let section = name_id(format!("creature-text-section:{key}"));
     kit::v_flex()
         .gap(XS)

@@ -368,7 +368,7 @@ impl Snapshot {
             creature: entry.map(|entry| entry.id),
             level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
             count: row.number(),
-            can_repeat: creature.is_some_and(Creature::can_repeat),
+            can_repeat: creature.is_some_and(|c| c.can_repeat()),
             party: row_count::is_party(side),
             needs_cr: own.is_some()
                 && entry.is_some_and(|entry| crate::difficulty::creature_xp(entry).is_none()),
@@ -384,7 +384,7 @@ impl Snapshot {
 impl Encounters {
     /// The roster as the page shows it. `live`: the sheets of a connected party.
     pub fn roster_lines(&self, ctx: &StateContext, live: Option<&Party>) -> Vec<RowLine> {
-        let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.draft) else {
+        let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.open.draft) else {
             return Vec::new();
         };
         let tables = crate::loot_editor::sources(ctx);
