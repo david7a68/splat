@@ -20,7 +20,7 @@ use std::time::Duration;
 use uuid::Uuid;
 #[path = "linked.rs"]
 mod linked;
-pub use linked::{PendingSheet, SheetOwner, SheetStep};
+pub use linked::{PendingSheet, SheetOwner};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tonight {
@@ -80,7 +80,6 @@ pub struct Party {
     pub acts: design::Acts<Party>,
     parked: BTreeMap<Option<Uuid>, design::Acts<Party>>,
     pub sync_stopped: bool,
-    pub wants_combat_sync: bool,
     pub by_hand: crate::members::ByHand,
     rested: BTreeMap<Uuid, Uuid>,
 }
@@ -121,7 +120,6 @@ impl Party {
             self.linked.clear();
             self.stopping = None;
             self.sync_stopped = false;
-            self.wants_combat_sync = false;
             let member = opened.as_ref().and_then(|id| id.parse().ok());
             if let Some(id) = member.filter(|id| self.by_hand.member(*id).is_some())
                 && self.by_hand.form.is_none()
@@ -296,7 +294,7 @@ impl Party {
         let hand = |g: &Glance| g.by_hand && g.hp_from == HpFrom::Sheet;
         let kinds: BTreeSet<_> = glances.iter().map(|g| (&g.hp_from, hand(g))).collect();
         let kinds: Vec<_> = kinds.into_iter().collect();
-        let (icon, word, short) = match kinds.as_slice() {
+        let (icon, mut word, mut short) = match kinds.as_slice() {
             [] | [(HpFrom::Sheet, false)] => {
                 let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
                 let oldest = sheets.min_by_key(|record| record.source.fetched_at);
@@ -312,30 +310,21 @@ impl Party {
                 }
                 (icons::WARN, "No sheets yet".to_owned(), "No sheets")
             }
-            [(HpFrom::Sheet, true)] => (icons::PARTY, "From the Party page".into(), "Party page"),
-            [(HpFrom::Fight, _)] => (icons::RUN, "From the open fight".into(), "This fight"),
-            [(HpFrom::Fight, _), (HpFrom::Sheet, false)] => (
-                icons::RUN,
-                "From the open fight, else as each sheet says".into(),
-                "Fight and sheets",
-            ),
-            [(HpFrom::LongRest, _)] => {
-                (icons::LONG_REST, "After the long rest".into(), "Long rest")
+            [(from, _)] | [(from, _), (HpFrom::Sheet, false)] => match from {
+                HpFrom::Fight => (icons::RUN, "From the open fight".into(), "This fight"),
+                HpFrom::LongRest => (icons::LONG_REST, "After the long rest".into(), "Long rest"),
+                HpFrom::Tonight(name) => (icons::ENCOUNTERS, format!("After {name}"), "Last fight"),
+                HpFrom::Sheet => (icons::PARTY, "From the Party page".into(), "Party page"),
+            },
+            _ => {
+                let words = "HP sources vary by character";
+                (icons::PARTY, words.into(), "Mixed HP")
             }
-            [(HpFrom::Tonight(name), _)] => {
-                (icons::ENCOUNTERS, format!("After {name}"), "Last fight")
-            }
-            [(HpFrom::Tonight(name), _), (HpFrom::Sheet, false)] => (
-                icons::ENCOUNTERS,
-                format!("After {name}, else as each sheet says"),
-                "Fights and sheets",
-            ),
-            _ => (
-                icons::PARTY,
-                "HP sources vary by character".into(),
-                "Mixed HP",
-            ),
         };
+        if let [_, (HpFrom::Sheet, false)] = kinds.as_slice() {
+            word += ", else as each sheet says";
+            short = "Fights and sheets";
+        }
         Source {
             icon,
             word,
@@ -390,8 +379,6 @@ pub struct LiveValues {
 pub struct SyncStopped;
 
 impl SyncStopped {
-    pub const NOTICE: &str = "Combat sync stopped when the connection to D&D Beyond ended. Changes not yet sent did not reach D&D Beyond. Connect in Settings, and sync starts again.";
-
     pub fn hover() -> &'static str {
         "Party sync stopped when D&D Beyond disconnected. Connect, and it starts again."
     }
@@ -562,9 +549,7 @@ pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) 
         None => &record.initial.death_saves,
     };
     let (good, bad) = (saves.successes, saves.failures);
-    let successes = if good == 1 { "success" } else { "successes" };
-    let failures = if bad == 1 { "failure" } else { "failures" };
-    Some(format!("{good} {successes} · {bad} {failures}"))
+    Some(format!("Successes {good} · Failures {bad}"))
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -573,69 +558,40 @@ pub struct SheetEntry {
     pub meta: String,
     pub body: SheetBody,
     pub level: Option<u64>,
-    pub preparation: Option<SpellFilter>,
-    ritual: bool,
+    prepared: bool,
     pub attack: Option<usize>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpellFilter {
     Prepared,
-    Always,
-    Unprepared,
-    Unknown,
     Ritual,
     Concentration,
 }
 
 impl SpellFilter {
-    pub const ALL: [Self; 6] = [
-        Self::Prepared,
-        Self::Always,
-        Self::Unprepared,
-        Self::Unknown,
-        Self::Ritual,
-        Self::Concentration,
-    ];
+    pub const ALL: [Self; 3] = [Self::Prepared, Self::Ritual, Self::Concentration];
 
     pub fn words(self) -> &'static str {
         match self {
             Self::Prepared => "Prepared",
-            Self::Always => "Always prepared",
-            Self::Unprepared => "Not prepared",
-            Self::Unknown => "Preparation unknown",
             Self::Ritual => "Ritual",
             Self::Concentration => "Concentration",
         }
     }
 
-    pub fn parse(search: &str) -> Option<Self> {
-        let words = match search.trim() {
-            "unprepared" => "Not prepared",
-            "unknown" => "Preparation unknown",
-            words => words,
-        };
-        let mut all = Self::ALL.into_iter();
-        all.find(|filter| filter.words().eq_ignore_ascii_case(words))
-    }
-
     pub fn matches(self, entry: &SheetEntry) -> bool {
+        let SheetBody::Spell(spell) = &entry.body else {
+            return false;
+        };
+        let has = |name: &str, word: &str| {
+            let mut facts = spell.facts.iter();
+            facts.any(|(label, value)| label == name && value.contains(word))
+        };
         match self {
-            Self::Ritual => entry.ritual,
-            Self::Concentration => entry.matching_fact("concentration").is_some(),
-            _ => {
-                let always = self == Self::Prepared && entry.preparation == Some(Self::Always);
-                always || entry.preparation == Some(self)
-            }
-        }
-    }
-
-    fn preparation(spell: &Value) -> Self {
-        match spell["prepared"].as_bool() {
-            _ if spell["alwaysPrepared"] == true => Self::Always,
-            Some(true) => Self::Prepared,
-            Some(false) => Self::Unprepared,
-            None => Self::Unknown,
+            Self::Prepared => entry.prepared,
+            Self::Ritual => has("Casting time", "Ritual"),
+            Self::Concentration => has("Concentration", "Yes"),
         }
     }
 }
@@ -647,37 +603,18 @@ impl SheetEntry {
             meta,
             body: SheetBody::Prose(words),
             level: None,
-            preparation: None,
-            ritual: false,
+            prepared: false,
             attack: None,
         }
-    }
-
-    pub fn preparation_words(&self) -> Option<&'static str> {
-        let state = self
-            .preparation
-            .filter(|state| *state != SpellFilter::Prepared);
-        state.map(SpellFilter::words)
     }
 
     pub fn matching_fact(&self, search: &str) -> Option<String> {
         let SheetBody::Spell(spell) = &self.body else {
             return None;
         };
-        if search.is_empty() {
-            return None;
-        }
-        let filter = SpellFilter::parse(search);
-        spell.facts.iter().find_map(|(label, value)| match filter {
-            Some(SpellFilter::Concentration) => {
-                (label == "Concentration" && value == "Yes").then(|| label.clone())
-            }
-            Some(SpellFilter::Ritual) if !self.ritual || label != "Casting time" => None,
-            _ => {
-                let words = design::fact::words(label, [value]);
-                words.to_lowercase().contains(search).then_some(words)
-            }
-        })
+        let facts = spell.facts.iter().filter(|_| !search.is_empty());
+        let mut facts = facts.map(|(label, value)| design::fact::words(label, [value]));
+        facts.find(|words| words.to_lowercase().contains(search))
     }
 }
 
@@ -775,23 +712,17 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
     entry.level = def["level"].as_u64();
     let mut meta = Vec::new();
     if page == 2 {
-        entry.preparation = (def["level"] != 0).then(|| SpellFilter::preparation(v));
-        entry.ritual = def["ritual"] == true || v["castOnlyAsRitual"] == true;
-        meta.extend(entry.preparation_words().map(str::to_owned));
-        let spell = sheet_spell(v, def);
-        meta.extend(
-            spell
-                .facts
-                .iter()
-                .filter_map(|(label, value)| match label.as_str() {
-                    "Range" | "Casting time" | "Cast at level" | "Save DC" | "Printed damage" => {
-                        Some(format!("{label}: {value}"))
-                    }
-                    "Concentration" if value == "Yes" => Some(label.clone()),
-                    _ => None,
-                }),
-        );
-        entry.body = SheetBody::Spell(Arc::new(spell));
+        // A spell that is simply prepared needs no words.
+        let (prepared, words) = match v["prepared"].as_bool() {
+            _ if def["level"] == 0 => (false, None),
+            _ if v["alwaysPrepared"] == true => (true, Some("Always prepared")),
+            Some(true) => (true, None),
+            Some(false) => (false, Some("Not prepared")),
+            None => (false, Some("Preparation unknown")),
+        };
+        entry.prepared = prepared;
+        meta.extend(words.map(str::to_owned));
+        entry.body = SheetBody::Spell(Arc::new(sheet_spell(v, def)));
     } else {
         if page == 3 {
             let worn = v["equipped"] == true;
@@ -1000,46 +931,29 @@ mod sheet_now_tests {
     use serde_json::json;
 
     #[test]
-    fn overview_death_saves_covers_live_stored_hidden_and_all_counts() {
-        for successes in 0..=2 {
-            for failures in 0..=2 {
-                let expected = format!(
-                    "{successes} {} · {failures} {}",
-                    if successes == 1 {
-                        "success"
-                    } else {
-                        "successes"
-                    },
-                    if failures == 1 { "failure" } else { "failures" }
-                );
-                let mut stored = wizard(0);
-                stored.initial.death_saves = splat::character::DeathSaves {
-                    successes,
-                    failures,
-                };
-                assert_eq!(
-                    super::overview_death_saves(&stored, None),
-                    Some(expected.clone())
-                );
-                let mut live = super::LiveValues {
-                    hp: Some(1),
-                    max_hp: Some(25),
-                    temporary_hp: 0,
-                    conditions: vec![],
-                    death_saves: stored.initial.death_saves.clone(),
-                    death_saves_shown: false,
-                };
-                stored.initial.death_saves.successes = 3;
-                stored.initial.death_saves.failures = 3;
-                assert_eq!(
-                    super::overview_death_saves(&stored, Some(&live)),
-                    Some(expected)
-                );
-                live.hp = Some(0);
-                live.death_saves_shown = true;
-                assert_eq!(super::overview_death_saves(&stored, Some(&live)), None);
-            }
-        }
+    fn overview_death_saves_come_from_the_live_sheet_until_it_shows_them() {
+        let mut stored = wizard(0);
+        let saves = |successes, failures| splat::character::DeathSaves {
+            successes,
+            failures,
+        };
+        stored.initial.death_saves = saves(1, 2);
+        let words = |live: Option<&super::LiveValues>| super::overview_death_saves(&stored, live);
+        assert_eq!(words(None).as_deref(), Some("Successes 1 · Failures 2"));
+        let mut live = super::LiveValues {
+            hp: Some(1),
+            max_hp: Some(25),
+            temporary_hp: 0,
+            conditions: vec![],
+            death_saves: saves(0, 1),
+            death_saves_shown: false,
+        };
+        assert_eq!(
+            words(Some(&live)).as_deref(),
+            Some("Successes 0 · Failures 1")
+        );
+        live.death_saves_shown = true;
+        assert_eq!(words(Some(&live)), None);
     }
 
     #[test]
@@ -1119,10 +1033,10 @@ mod sheet_now_tests {
             entries[1].matching_fact("range").as_deref(),
             Some("Range: 90 ft")
         );
-        assert_eq!(entries[0].preparation_words(), Some("Not prepared"));
-        assert_eq!(entries[1].preparation_words(), None);
+        assert_eq!(entries[0].meta, "Not prepared");
+        assert_eq!(entries[1].meta, "");
         for entry in &entries {
-            assert!(entry.meta.contains("Ritual"));
+            assert!(super::SpellFilter::Ritual.matches(entry));
             let super::SheetBody::Spell(spell) = &entry.body else {
                 panic!("expected spell")
             };
@@ -1231,7 +1145,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// iter-20-R-FD8: a Party tile says where its attack lands, as Library and run tiles do,
+    /// A Party tile says where its attack lands, as Library and run tiles do,
     /// when the sheet gives it; a sheet without a distance keeps one line.
     #[test]
     fn a_sheets_attack_tile_says_where_it_lands() {

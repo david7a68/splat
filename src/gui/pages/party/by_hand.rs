@@ -90,7 +90,6 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
 }
 
 fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Div {
-    use splat_party::party_bar::HpFrom;
     let c = colors();
     let party = &root.app.party;
     let size = px(splat_party::party::SHEET_PORTRAIT);
@@ -106,23 +105,12 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
         let icon = kit::icon(icons::PARTY, Type::Title, c.muted);
         kit::h_flex().size(size).justify_center().child(icon)
     };
-    let mut kind = "Made by hand".to_owned();
-    if let Some(member) = member {
-        let max = member.facts.max_hp;
-        let now = party.current_hp(&root.pages.party.fight, member.id, max, max, 0);
-        if let (Some(source), Some(hp)) = (now.from.words(), now.hp) {
-            kind += &format!(" · Current HP {hp}");
-            if now.from == HpFrom::Fight {
-                kind += &format!(" from {source}");
-            }
-        }
-    }
     let conditions = draft.id().map(|id| super::conditions(root, id, None));
     let words = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(kit::text::one_line(Type::Title, c.text, title.to_owned()))
-        .child(kit::secondary_text(kind))
+        .child(kit::secondary_text("Made by hand"))
         .children(conditions.into_iter().flatten().map(kit::secondary_text));
     let delete = draft.id().map(|id| {
         kit::Button::quiet("party-hand-delete", "Delete character")

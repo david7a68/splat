@@ -26,7 +26,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
+const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
 const INTERVAL: Duration = Duration::from_secs(15);
 const SAFETY_READ: Duration = Duration::from_secs(60);
 const PORTRAIT_HOSTS: &[&str] = &["www.dndbeyond.com", "media.dndbeyond.com"];
@@ -72,22 +72,18 @@ fn response(response: Response) -> Result<Vec<u8>, Failure> {
         200..=299 => {}
         401 | 403 => {
             return Err(
-                "Access denied. Reconnect in Settings and check character sharing on D&D Beyond."
+                "D&D Beyond denied access. Reconnect in Settings and check your permissions there."
                     .into(),
             );
         }
-        404 => return Err("The character or campaign is no longer available.".into()),
+        404 => return Err("D&D Beyond no longer has this character or campaign.".into()),
         429 => {
             return Err(Failure {
                 message: LIMITED.into(),
                 retry_after: Duration::from_secs(retry.unwrap_or(60).max(15)),
             });
         }
-        _ => {
-            return Err(
-                "D&D Beyond could not complete the request. The local copy was kept.".into(),
-            );
-        }
+        _ => return Err("D&D Beyond could not complete the request.".into()),
     }
     let mut bytes = Vec::new();
     let read = response.take(MAX_RESPONSE + 1).read_to_end(&mut bytes);
@@ -107,9 +103,8 @@ pub fn client() -> Result<Client, Failure> {
         .map_err(|_| "Could not start the D&D Beyond client.".into())
 }
 
-fn send(request: reqwest::blocking::RequestBuilder) -> Result<Vec<u8>, Failure> {
-    let reply = request.send();
-    response(reply.map_err(|_| "Could not reach D&D Beyond. The local copy was kept.")?)
+pub fn send(request: reqwest::blocking::RequestBuilder) -> Result<Vec<u8>, Failure> {
+    response(request.send().map_err(|_| "No reply from D&D Beyond.")?)
 }
 
 /// Sheet data names the address of its portrait, so only D&D Beyond's own hosts count.
@@ -381,7 +376,8 @@ pub struct Reader {
     pub rolls: live_rolls::History,
     reconnect_at: Option<Instant>,
     stream_failures: u32,
-    refresh_requested: bool,
+    /// A read that something asked for.
+    due: Option<Instant>,
     by_hand: bool,
     pub on_page: bool,
     /// The members that changed on D&D Beyond. Its computed sheet can come later than the news,
@@ -390,10 +386,8 @@ pub struct Reader {
     followup: Option<Instant>,
     last_check: Option<Instant>,
     cooldown: Option<Instant>,
-    next: Option<Instant>,
     last_roster: Option<Instant>,
     backoff: u32,
-    cache_loaded: bool,
     pub writer_elsewhere: Option<String>,
     cache_saves_at: Option<Instant>,
 }
@@ -522,9 +516,6 @@ impl Reader {
                 self.save_cached();
             }
         }
-        if !self.cache_loaded && self.pending.is_none() {
-            return self.load_cache(ctx);
-        }
         if let Some(session) = &session {
             if self.stream.is_none()
                 && !session.needs_refresh()
@@ -542,9 +533,7 @@ impl Reader {
             self.tick_inventory(session, ctx);
         }
         if self.followup.is_some_and(|t| t <= Instant::now()) {
-            self.followup = None;
-            self.refresh_requested = true;
-            self.next = None;
+            self.due = self.followup.take();
         }
         if let Some(session) = session
             && self.wants_refresh(Instant::now())
@@ -560,12 +549,11 @@ impl Reader {
         }
         let changed = self.members.iter().filter(|m| id == "*" || m.id == id);
         let owed: Vec<_> = changed.map(|m| m.id.clone()).collect();
-        self.refresh_requested = true;
-        self.next = None;
         if owed.is_empty() && id != "*" {
             self.last_roster = None;
+            self.due = Some(Instant::now());
         } else {
-            self.next = Some(Instant::now() + Duration::from_millis(750));
+            self.due = Some(Instant::now() + Duration::from_millis(750));
             self.followup = Some(Instant::now() + Duration::from_secs(5));
         }
         self.changed.extend(owed);
@@ -579,13 +567,14 @@ impl Reader {
     }
 
     fn wants_refresh(&self, now: Instant) -> bool {
-        let safety = |t: Instant| now.duration_since(t) >= SAFETY_READ;
+        let watched = !self.stream_open() && self.on_page;
+        let every = if watched { INTERVAL } else { SAFETY_READ };
         self.pending.is_none()
             && self.cooldown.is_none_or(|t| t <= now)
-            && self.next.is_none_or(|t| t <= now)
-            && (self.refresh_requested
-                || (!self.stream_open() && self.on_page)
-                || self.last_check.is_none_or(safety))
+            && (self.due.is_some_and(|t| t <= now)
+                || self
+                    .last_check
+                    .is_none_or(|t| now.duration_since(t) >= every))
     }
 
     pub fn refresh(&mut self, session: Session, ctx: &StateContext, full: bool) {
@@ -607,9 +596,8 @@ impl Reader {
         if self.refresh_wait().is_some() {
             return;
         }
-        self.refresh_requested = false;
+        self.due = None;
         self.last_check = Some(Instant::now());
-        self.next = Some(Instant::now() + INTERVAL);
         if cfg!(any(test, feature = "test-support")) {
             for id in self.replacing().cloned().collect::<Vec<_>>() {
                 if let Some(record) = self.sheets.get(&id).cloned() {
@@ -679,8 +667,7 @@ impl Reader {
 
     fn retry_after(&mut self, delay: Duration) {
         let backoff = INTERVAL * 2u32.pow(self.backoff.min(5));
-        self.next = Some(Instant::now() + delay.max(backoff));
-        self.cooldown = self.next;
+        self.cooldown = Some(Instant::now() + delay.max(backoff));
         self.backoff = self.backoff.saturating_add(1);
     }
 
@@ -693,12 +680,7 @@ impl Reader {
             match rx.try_recv() {
                 Ok(event) => self.take(event),
                 Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    if !self.refresh_requested && self.next.is_none_or(|t| t < Instant::now()) {
-                        self.next = Some(Instant::now() + INTERVAL);
-                    }
-                }
+                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
             }
         }
     }
@@ -707,9 +689,7 @@ impl Reader {
         match event {
             Event::Cache(result) => {
                 self.glances_changed();
-                self.cache_loaded = true;
-                self.refresh_requested = true;
-                self.next = None;
+                self.due = Some(Instant::now());
                 match result {
                     Ok(records) => {
                         for sheet in &records {
@@ -875,8 +855,7 @@ impl Reader {
         let conflict = self.conflicts.get_mut(id);
         if let Some(conflict) = conflict.filter(|conflict| conflict.path == shown) {
             conflict.replacing = true;
-            self.refresh_requested = true;
-            self.next = None;
+            self.due = Some(Instant::now());
         }
     }
 
@@ -894,8 +873,7 @@ impl Reader {
         self.preferred = None;
         if self.selected.as_ref() != Some(&id) {
             self.selected = Some(id);
-            self.next = None;
-            self.refresh_requested = true;
+            self.due = Some(Instant::now());
         }
     }
 }

@@ -5,19 +5,11 @@ use splat_character::character::check::{self, FindingKind};
 use splat_content::content::character::{CampaignOptionState, Sheet};
 use splat_content::content::{Entry, adapters};
 use splat_party::combat_sync::SyncState;
-use splat_party::party::{Party, calendar_time, record_age, spell_dc, text};
-use splat_party::party_bar::known;
-
-#[derive(Default)]
-pub struct PartyPage {
-    pub wants_link_page: bool,
-    pub wants_settings: bool,
-}
+use splat_party::party::{Party, calendar_time, record_age, text};
 
 pub struct PartyHeader {
     pub context: String,
     pub icon: &'static str,
-    pub refresh_reason: Option<String>,
     pub connect: bool,
     pub refresh: bool,
 }
@@ -65,8 +57,7 @@ impl PartyHeader {
         Self {
             context: [word, read.unwrap_or_default(), writer.unwrap_or_default()].concat(),
             icon,
-            refresh_reason: reader.refresh_wait(),
-            connect: !connected && reader.conflicts.is_empty(),
+            connect: !connected,
             refresh: linked && connected,
         }
     }
@@ -103,15 +94,6 @@ pub fn class_line(record: &EntitySnapshot) -> String {
     format!("{} · {level}", record.character.species)
 }
 
-pub fn compare_values(record: Option<&EntitySnapshot>) -> [String; 3] {
-    let stat = |key| known(record.and_then(|record| record.stat(key)));
-    [
-        stat("passive_perception"),
-        stat("passive_insight"),
-        known(record.and_then(spell_dc)),
-    ]
-}
-
 pub fn technical(record: &EntitySnapshot) -> Vec<String> {
     let source = &record.source;
     let mut lines = vec!["D&D Beyond supplies these totals.".to_owned()];
@@ -129,8 +111,6 @@ pub fn technical(record: &EntitySnapshot) -> Vec<String> {
         lines.extend(check(record, &entry));
         lines.extend(import(&entry));
     }
-    let fields = [&source.raw, &source.computed];
-    let [raw, computed] = fields.map(|value| value.as_object().map_or(0, |fields| fields.len()));
     let modified = source.raw["dateModified"].as_str();
     lines.extend([
         format!(
@@ -138,10 +118,9 @@ pub fn technical(record: &EntitySnapshot) -> Vec<String> {
             calendar_time(source.fetched_at),
             calendar_time(source.raw_fetched_at),
         ),
-        modified.map_or_else(String::new, |at| format!("Beyond source modification: {at}")),
-        "D&D Beyond can take time to show a change in every service. Splat checks again for delayed changes."
-            .into(),
-        format!("Preserved {raw} source fields and {computed} computed fields."),
+        modified.map_or_else(String::new, |at| {
+            format!("Beyond source modification: {at}")
+        }),
         format!("Local creature UUID: {}", record.definition.splat_id),
         format!(
             "Source character: {} · Campaign: {}",
@@ -224,15 +203,13 @@ fn options(entry: &Entry) -> Vec<String> {
     ] {
         let mut say = |words: &str| lines.push(format!("{name}: {words}."));
         match sheet.campaign_options.get(key) {
-            Some(CampaignOptionState::Inactive) => say("inactive (not granted on the sheet)"),
-            Some(CampaignOptionState::Unselected) => {
-                say("no effect selected. No effect imported");
-            }
-            Some(CampaignOptionState::Unknown) => say("source selection data is unavailable"),
+            Some(CampaignOptionState::Inactive) => say("not granted on the sheet"),
+            Some(CampaignOptionState::Unselected) => say("no effect selected"),
+            Some(CampaignOptionState::Unknown) => say("D&D Beyond gives no selection"),
             Some(CampaignOptionState::Active { selections }) => {
                 for selected in selections {
-                    let converted = selected.rule.is_some();
-                    let status = ["needs rule conversion", "converted"][usize::from(converted)];
+                    let status = ["needs rule conversion", "converted"];
+                    let status = status[usize::from(selected.rule.is_some())];
                     say(&format!("{} ({status})", selected.name));
                 }
             }

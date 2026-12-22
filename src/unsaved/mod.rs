@@ -299,8 +299,7 @@ fn sync_conflict(owner: crate::party::SheetOwner) -> CloseWork {
         root.app.page = Page::Party;
         if root.app.party.can_open(owner) {
             root.app.party.choose(owner.character.to_string());
-            pages::party::show_selected(root);
-            root.app.party.wants_combat_sync = root.app.party.by_hand.form.is_none();
+            pages::party::show_sync(root);
         }
     })
 }
@@ -564,8 +563,8 @@ impl Splat {
                 if root.app.party.unconfirmed() {
                     return pages::party::review_changes(root);
                 }
-                root.app.party.wants_combat_sync = true;
                 root.app.page = Page::Party;
+                pages::party::show_sync(root);
             });
             lines.push(RailLine::fault(crate::party::SyncStopped::rail(), work));
         }

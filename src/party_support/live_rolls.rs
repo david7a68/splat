@@ -136,8 +136,7 @@ impl Reader {
                 self.inventory.invalidate();
                 self.stream_failures = 0;
                 self.reconnect_at = None;
-                self.refresh_requested = true;
-                self.next = None;
+                self.due = Some(Instant::now());
             }
             Event::Refresh => {
                 self.stream = None;
@@ -191,9 +190,9 @@ mod tests {
             reader.simulate_message(&format!(r#"{{"id":"{id}","gameId":12,"eventType":"dice/roll/fulfilled","messageScope":"gameId","messageTarget":"12","data":{{"context":{{"name":"Iselle"}},"action":"Stealth","rolls":[{{"rollType":"check","result":{{"total":19}}}}]}}}}"#),"12","2");
         };
         reader.receive(Event::Open);
-        reader.refresh_requested = false;
+        reader.due = None;
         roll(&mut reader, 1);
-        assert!(!reader.refresh_requested && reader.changed.is_empty());
+        assert!(reader.due.is_none() && reader.changed.is_empty());
         reader.receive(Event::Refresh);
         reader.receive(Event::Open);
         assert_eq!(reader.rolls.entries().len(), 1);

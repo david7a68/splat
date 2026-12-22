@@ -437,30 +437,10 @@ impl Transport for Live {
         }
         let url = format!("{BASE}{}", mutation.route);
         let request = self.client.request(mutation.method.clone(), url);
-        let response = self
-            .session
-            .authorize(request)?
-            .json(&mutation.body)
-            .send()
-            .map_err(
-                |_| "D&D Beyond did not answer the write. Read the sheet before you try again.",
-            )?;
-        match response.status().as_u16() {
-            200..300 => {}
-            401 | 403 => {
-                return Err("D&D Beyond denied this write. Reconnect and check that this sign-in can edit the character.".into());
-            }
-            400 => {
-                return Err(
-                    "D&D Beyond rejected the change. The sheet may have changed elsewhere.".into(),
-                );
-            }
-            429 => {
-                return Err("D&D Beyond is limiting writes. Try again later.".into());
-            }
-            _ => return Err("D&D Beyond could not confirm the write.".into()),
-        }
-        let answer: Value = response.json().map_err(|_| "Unexpected write response.")?;
+        let request = self.session.authorize(request)?.json(&mutation.body);
+        let answer = crate::party_sync::send(request).map_err(|error| error.message)?;
+        let answer: Value =
+            serde_json::from_slice(&answer).map_err(|_| "Unexpected write response.")?;
         if answer["success"] != true {
             return Err("D&D Beyond did not accept the change.".into());
         }

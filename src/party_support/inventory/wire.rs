@@ -8,10 +8,7 @@ use reqwest::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    io::Read,
-};
+use std::collections::{HashMap, HashSet};
 
 const BASE: &str = "https://character-service.dndbeyond.com/character";
 const CAMPAIGN: u64 = 618115330;
@@ -19,7 +16,6 @@ const CONTAINER: u64 = 1439493548;
 const CUSTOM: u64 = 988229960;
 const INVALID: &str = "D&D Beyond returned an incomplete inventory. Refresh to try again.";
 const PAGE_SIZE: usize = 1000;
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Envelope<T> {
@@ -49,23 +45,9 @@ impl Live {
     }
 
     fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<Envelope<T>, String> {
-        let reply = self.session.authorize(request)?.send();
-        let reply = reply
-            .map_err(|_| "No reply from D&D Beyond. Check the inventory before trying again.")?;
-        let refused = match reply.status().as_u16() {
-            200..=299 => None,
-            401 | 403 => {
-                Some("D&D Beyond denied access. Check your sign-in and campaign permissions.")
-            }
-            429 => Some("D&D Beyond is limiting requests. Wait before trying again."),
-            _ => Some("D&D Beyond could not complete the inventory request."),
-        };
-        if let Some(refused) = refused {
-            return Err(refused.into());
-        }
-        let envelope: Envelope<T> =
-            serde_json::from_reader(std::io::BufReader::new(reply.take(MAX_BYTES)))
-                .map_err(|_| INVALID)?;
+        let request = self.session.authorize(request)?;
+        let reply = crate::party_sync::send(request).map_err(|error| error.message)?;
+        let envelope: Envelope<T> = serde_json::from_slice(&reply).map_err(|_| INVALID)?;
         if !envelope.success {
             return Err("D&D Beyond rejected the inventory request.".into());
         }

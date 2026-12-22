@@ -236,7 +236,7 @@ fn the_form_names_its_first_wrong_value() {
     ] {
         let mut form = form("A", "2");
         assert!(form.check().is_ok());
-        *FIELDS[field as usize].4(&mut form) = words.into();
+        *form.words(field) = words.into();
         assert_eq!(
             form.check().err().map(|(_, words)| words).as_deref(),
             Some(why)

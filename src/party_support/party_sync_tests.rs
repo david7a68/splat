@@ -382,7 +382,7 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     reader.members = vec![member("12"), member("13"), member("14")];
     reader.selected = Some("12".into());
     reader.note_change("13");
-    assert!(reader.refresh_requested);
+    assert!(reader.due.is_some());
     let taken = |reader: &mut Reader| reader.take_changed().into_iter().collect::<Vec<_>>();
     assert_eq!(taken(&mut reader), ["13"]);
     reader.followup = None;
@@ -430,7 +430,6 @@ fn a_warning_stays_until_the_same_thing_saves_and_a_replacement_reads_at_once() 
     assert_eq!(reader.conflicts.keys().collect::<Vec<_>>(), ["12"]);
     assert_eq!(reader.warnings.len(), 2);
 
-    reader.next = Some(Instant::now() + Duration::from_secs(600));
     assert!(!reader.wants_refresh(Instant::now()));
     reader.replace_conflict("12", &path);
     assert!(reader.wants_refresh(Instant::now()));
@@ -477,9 +476,10 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
     assert!(!reader.wants_refresh(now + Duration::from_secs(15)));
     assert!(reader.wants_refresh(now + SAFETY_READ));
     reader.select("12".into());
+    let now = Instant::now();
     assert!(reader.wants_refresh(now));
+    reader.last_check = Some(now);
     reader.cooldown = Some(now + Duration::from_secs(120));
-    reader.next = None;
     assert!(!reader.wants_refresh(now + Duration::from_secs(60)));
     assert!(reader.wants_refresh(now + Duration::from_secs(120)));
     assert!(reader.refresh_wait().unwrap().starts_with("Retry in "));
@@ -495,15 +495,11 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
         Session::for_test_epoch(2, INTERVAL, SAFETY_READ),
         &StateContext::new(),
     );
-    assert!(
-        reader.refresh_requested,
-        "another sign-in cannot take the read"
-    );
+    assert!(reader.due.is_some(), "another sign-in cannot take the read");
     reader.refresh_by_hand(session, &StateContext::new());
-    assert!(!reader.refresh_requested, "a new press starts the read");
+    assert!(reader.due.is_none(), "a new press starts the read");
     reader.connection = live_rolls::Connection::Interrupted;
     // The stream is down. Away from the page, a sheet waits for the safety read.
-    reader.next = Some(now);
     reader.last_check = Some(now);
     assert!(!reader.wants_refresh(now + INTERVAL));
     assert!(reader.wants_refresh(now + SAFETY_READ));

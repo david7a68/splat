@@ -52,10 +52,9 @@ fn answer(root: &mut SplatRoot, choose_dice: bool, cx: &mut Context<SplatRoot>) 
     let ctx = root.ctx.clone();
     if let Some(id) = root.app.answer_rest(choose_dice, &ctx) {
         super::open_member(root, id.clone(), cx);
-        let party = &mut root.app.party;
-        if party.selected_sheet() == Some(id.as_str()) {
-            root.pages.party.choose_dice = party.selected_owner().map(|owner| (owner, false));
-            party.wants_combat_sync = true;
+        if root.app.party.selected_sheet() == Some(id.as_str()) {
+            root.pages.party.choose_dice = root.app.party.selected_owner();
+            super::show_sync(root);
         }
     }
     cx.notify();

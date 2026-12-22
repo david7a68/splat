@@ -181,7 +181,6 @@ pub struct CombatSync {
     pub updated: bool,
     /// The DM chose the sheet's value in a conflict. The run makes it a named Undo step.
     pub chose_remote: bool,
-    session_lost: bool,
     first_read: bool,
     matched: Option<Groups>,
     action: ActionState,
@@ -244,7 +243,7 @@ impl CombatSync {
             }
         }
         self.enabled = false;
-        if std::mem::take(&mut self.session_lost) {
+        if self.session_lost() {
             self.error = None;
         }
     }
@@ -257,12 +256,11 @@ impl CombatSync {
         if self.enabled {
             self.stop();
             self.error = Some(SESSION_LOST.into());
-            self.session_lost = true;
         }
     }
 
     pub fn session_lost(&self) -> bool {
-        self.session_lost
+        self.error.as_deref() == Some(SESSION_LOST)
     }
 
     pub fn unconfirmed(&self) -> bool {
@@ -312,10 +310,6 @@ impl CombatSync {
 
     pub fn hp_conflicts_only(&self) -> bool {
         self.blocked.keys().all(|key| key == "hp")
-    }
-
-    pub fn hp_conflict(&self) -> bool {
-        self.enabled && self.blocked.contains_key("hp")
     }
 
     fn sheet(&self) -> Option<&Remote> {
@@ -407,7 +401,7 @@ impl CombatSync {
             SyncState::Conflict
         } else if self.stranded() || (!self.enabled && self.unsent_only_here()) {
             SyncState::NotSent
-        } else if self.session_lost {
+        } else if self.session_lost() {
             SyncState::Stopped
         } else if self.error.is_some() {
             SyncState::Error
@@ -488,7 +482,7 @@ impl CombatSync {
         if self.simulated || !self.keeps_all_unsent {
             return Confirmation::default();
         }
-        if self.session_lost {
+        if self.session_lost() {
             return Confirmation::default();
         }
         let epoch = session.as_ref().map_or(0, Session::epoch);

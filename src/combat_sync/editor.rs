@@ -297,14 +297,9 @@ impl CombatSync {
         })
     }
 
-    pub fn open_rest(&mut self, long: bool) -> bool {
+    pub fn open_rest(&mut self, long: bool) {
         if self.form.is_none() && self.action_blocker().is_none() {
             self.form = Some(SheetAction::rest(long));
-        }
-        match self.form {
-            Some(SheetAction::ShortRest { .. }) => !long,
-            Some(SheetAction::LongRest { .. }) => long,
-            _ => false,
         }
     }
 
@@ -316,10 +311,6 @@ impl CombatSync {
 
     pub fn preparing_rest(&self) -> bool {
         self.form.as_ref().is_some_and(SheetAction::is_rest)
-    }
-
-    pub fn recovery_open(&self) -> bool {
-        self.form.is_some()
     }
 
     pub fn set_rest_dice(&mut self, class: u64, amount: &Result<i64, String>) {

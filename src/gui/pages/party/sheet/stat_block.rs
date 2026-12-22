@@ -203,9 +203,7 @@ impl<'a> Sheet<'a> {
         let mut header = title("Actions")
             .child(count_label("Attacks", count))
             .children((spells > 0).then(|| kit::secondary_text(under)));
-        if filtered {
-            header = header.child(count_label("Action descriptions", entries.len()));
-        } else if !entries.is_empty() {
+        if !filtered && !entries.is_empty() {
             let words = format!("Action descriptions {}", entries.len());
             let shown =
                 crate::design::count(entries.len(), "character action", "character actions");
@@ -424,67 +422,33 @@ impl<'a> Sheet<'a> {
         link.on_click(move |_, window, cx| show(&!open, window, cx))
     }
 
-    fn traits(&self, room: Pixels, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
+    fn traits(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         let entries = self.entries(4);
         if entries.is_empty() {
             return None;
         }
-        let summary = room >= READER_MEASURE && entries.len() <= 8;
-        let mut column = kit::v_flex().child(title("Traits"));
         let mut links = kit::wrapping_row().gap_x(M);
         let mut texts = Vec::new();
         for (key, entry) in entries {
             let words = entry.body.words();
-            let open = self.open(&key);
-            let link = self.fold_link(key, &entry.name, cx).hint(words.to_owned());
-            if summary {
-                let start = Type::ProseCompact;
-                let start = kit::text::one_line(start, colors().text, words.to_owned());
-                let line = kit::h_flex()
-                    .gap(S)
-                    .child(link)
-                    .child(start.flex_1().min_w_0());
-                let text = open.then(|| prose(Some(&entry.meta), words));
-                column = column.child(line).children(text);
-            } else {
-                let label = format!("{} · {}", entry.name, entry.meta);
-                links = links.child(link);
-                texts.extend(open.then(|| prose(Some(&label), words)));
-            }
+            let label = format!("{} · {}", entry.name, entry.meta);
+            texts.extend(self.open(&key).then(|| prose(Some(&label), words)));
+            links = links.child(self.fold_link(key, &entry.name, cx).hint(words.to_owned()));
         }
-        Some(column.children((!summary).then_some(links)).children(texts))
+        let column = kit::v_flex().child(title("Traits"));
+        Some(column.child(links).children(texts))
     }
 
-    fn equipped(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
-        if self.filtered() {
-            return None;
-        }
+    fn equipped(&self) -> Option<gpui::Div> {
         let attacks = self.record.character.attacks.iter();
         let weapons: HashSet<_> = attacks
             .filter_map(|attack| attack["name"].as_str())
             .collect();
-        let items = self.record.inventory.iter();
-        let items = items.filter(|item| item.equipped && !weapons.contains(item.name.as_str()));
-        let mut links = Vec::new();
-        let mut texts = Vec::new();
-        for item in items {
-            let key = self.key(&format!("equipped-{}", item.id));
-            if self.open(&key) {
-                let printed = item.definition["description"].as_str();
-                let printed = printed.or_else(|| item.definition["snippet"].as_str());
-                let words = printed.map(splat::character::description_text);
-                let words = words.unwrap_or_else(|| "No description supplied.".to_owned());
-                texts.push(prose(Some(&item.name), &words));
-            }
-            let link = self.fold_link(key, &item.name, cx);
-            links.push(link.name(format!("Equipped {}", item.name)));
-        }
-        (!links.is_empty()).then(|| {
-            let line = kit::wrapping_row()
-                .gap_x(M)
-                .child(kit::secondary_text("Equipped"));
-            kit::v_flex().child(line.children(links)).children(texts)
-        })
+        let items = self.record.inventory.iter().filter(|item| item.equipped);
+        let items = items.map(|item| item.name.as_str());
+        let items: Vec<_> = items.filter(|name| !weapons.contains(name)).collect();
+        let shown = !self.filtered() && !items.is_empty();
+        shown.then(|| kit::fact::fact_line("Equipped", items))
     }
 }
 
@@ -501,8 +465,8 @@ fn compact_facts(
         "Save DC",
         "Concentration",
     ];
-    let preparation = entry.preparation_words();
-    let mut facts: Vec<String> = preparation.into_iter().map(str::to_owned).collect();
+    let mut facts = vec![entry.meta.clone()];
+    facts.retain(|words| !words.is_empty());
     for key in shown {
         let Some((_, value)) = display.facts.iter().find(|(label, _)| label == key) else {
             continue;
@@ -572,8 +536,8 @@ pub(super) fn body(
     let rolls = rolls.filter(|spell| spell.attack.as_ref().is_some_and(|a| a.chip.can_preview()));
     let actions = sheet.actions(attacks, rolls.count(), cx);
     let (casting, reader) = sheet.casting(levels, cx).unzip();
-    let traits = sheet.traits(room, cx);
-    let equipped = sheet.equipped(cx);
+    let traits = sheet.traits(cx);
+    let equipped = sheet.equipped();
     let content = kit::v_flex().gap(S);
     let content = if room >= LIST_MEASURE && casting.is_some() && actions.is_some() {
         let left = kit::v_flex().flex_1().min_w_0().gap(S);

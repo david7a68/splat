@@ -60,14 +60,6 @@ pub struct PendingSheet {
     pub name: String,
     pub values: Vec<String>,
     pub advice: &'static str,
-    pub step: SheetStep,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SheetStep {
-    Link,
-    Start,
-    Other,
 }
 
 impl Party {
@@ -278,48 +270,26 @@ impl Party {
         let campaign = self.reader.remote_campaign().and_then(|id| id.parse().ok());
         self.linked.iter().filter_map(move |(&owner, sheet)| {
             let sync = &sheet.sync;
-            let (step, advice) = if campaign != Some(owner.campaign) {
-                (
-                    SheetStep::Link,
-                    "Link the original D&D Beyond campaign to compare these values.",
-                )
+            let advice = if campaign != Some(owner.campaign) {
+                "Link the original D&D Beyond campaign to compare these values."
             } else if !self.connected {
-                (
-                    SheetStep::Other,
-                    "Connect in Settings to compare these values with the sheet.",
-                )
+                "Connect in Settings to compare these values with the sheet."
             } else if !owner.available(&self.reader) {
-                (
-                    SheetStep::Other,
-                    "This sheet is unavailable. Refresh the party to read it again.",
-                )
+                "This sheet is unavailable. Refresh the party to read it again."
             } else if !sync.enabled {
-                (
-                    SheetStep::Start,
-                    "Turn on Combat sync for the party to compare the values.",
-                )
+                "Turn on Combat sync for the party to compare the values."
             } else if sync.read_only() {
-                (
-                    SheetStep::Other,
-                    "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond.",
-                )
+                "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
             } else if sync.state() == SyncState::Conflict {
-                (
-                    SheetStep::Other,
-                    "Choose which values to keep on the Sync tab.",
-                )
+                "Choose which values to keep on the Sync tab."
             } else {
-                (
-                    SheetStep::Other,
-                    "Wait for D&D Beyond to confirm these changes.",
-                )
+                "Wait for D&D Beyond to confirm these changes."
             };
             Some(PendingSheet {
                 owner,
                 values: sync.sheet_edits()?.descriptions(),
                 name: self.label(&owner, sheet),
                 advice,
-                step,
             })
         })
     }

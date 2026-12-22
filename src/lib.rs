@@ -128,7 +128,6 @@ struct Splat {
     dndbeyond: dndbeyond::DndBeyond,
     party: party::Party,
     roll_session: sessions::page::Played,
-    party_page: splat_party_page::PartyPage,
     rests: rests::Rests,
     encounters: encounters::Encounters,
     lookup: lookup::Lookup,
@@ -200,7 +199,6 @@ impl Default for Splat {
             dndbeyond: Default::default(),
             party: Default::default(),
             roll_session: sessions::page::Played::No,
-            party_page: Default::default(),
             rests: Default::default(),
             encounters: encounters::Encounters::with_world_notes(&world_notes),
             lookup: lookup::Lookup::with_world_notes(&world_notes),
@@ -1155,12 +1153,6 @@ impl Splat {
             self.open_sign_in();
         }
         self.route_run(active.as_ref(), ctx);
-        if take(&mut self.party_page.wants_settings) {
-            self.open_sign_in();
-        }
-        if take(&mut self.party_page.wants_link_page) {
-            self.open_campaign(CampaignTab::Link);
-        }
         if take(&mut self.sessions.wants_sessions_page) {
             self.page = Page::Sessions;
         }

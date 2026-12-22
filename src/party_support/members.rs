@@ -9,6 +9,7 @@ use serde_yaml_ng::{Mapping, Value};
 use splat_campaign::file_batch::{Print, remove_seen, write};
 use splat_content::recovery;
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 #[path = "yaml_edit.rs"]
@@ -98,51 +99,35 @@ pub enum Field {
     Investigation,
 }
 
-/// Each field's label, its key in `splat_stats`, its limits and its words in the form. A number
-/// outside its limits is a slip, in the form and in a note.
-type Row = (
-    Field,
-    &'static str,
-    &'static str,
-    std::ops::RangeInclusive<i64>,
-    fn(&mut Form) -> &mut String,
-);
-const FIELDS: [Row; 9] = {
-    use Field::*;
-    [
-        (Name, "Name", "", 0..=0, |f| &mut f.name),
-        (Level, "Level", "", 1..=20, |f| &mut f.level),
-        (Class, "Class", "", 0..=0, |f| &mut f.class),
-        (ArmorClass, "Armor class", "armor_class", 1..=50, |f| {
-            &mut f.armor_class
-        }),
-        (MaxHp, "Maximum HP", "max_hp", 1..=9_999, |f| &mut f.max_hp),
-        (
-            Initiative,
-            "Initiative modifier",
-            "initiative",
-            -20..=20,
-            |f| &mut f.initiative,
-        ),
-        (
-            Perception,
-            "Passive perception",
-            "passive_perception",
-            1..=50,
-            |f| &mut f.perception,
-        ),
-        (Insight, "Passive insight", "passive_insight", 1..=50, |f| {
-            &mut f.insight
-        }),
-        (
-            Investigation,
-            "Passive investigation",
-            "passive_investigation",
-            1..=50,
-            |f| &mut f.investigation,
-        ),
-    ]
-};
+/// Each field's label, its key in `splat_stats` and its limits. A number outside its limits is a
+/// slip, in the form and in a note.
+type Row = (Field, &'static str, &'static str, RangeInclusive<i64>);
+const FIELDS: [Row; 9] = [
+    (Field::Name, "Name", "", 0..=0),
+    (Field::Level, "Level", "", 1..=20),
+    (Field::Class, "Class", "", 0..=0),
+    (Field::ArmorClass, "Armor class", "armor_class", 1..=50),
+    (Field::MaxHp, "Maximum HP", "max_hp", 1..=9_999),
+    (
+        Field::Initiative,
+        "Initiative modifier",
+        "initiative",
+        -20..=20,
+    ),
+    (
+        Field::Perception,
+        "Passive perception",
+        "passive_perception",
+        1..=50,
+    ),
+    (Field::Insight, "Passive insight", "passive_insight", 1..=50),
+    (
+        Field::Investigation,
+        "Passive investigation",
+        "passive_investigation",
+        1..=50,
+    ),
+];
 
 impl Field {
     pub fn label(self) -> &'static str {
@@ -169,9 +154,9 @@ impl Form {
             guest: party.is_some_and(|party| party["guest"] == true),
             ..Self::default()
         };
-        for (.., key, _, slot) in FIELDS.iter().filter(|row| !row.2.is_empty()) {
+        for (field, _, key, _) in FIELDS.iter().filter(|row| !row.2.is_empty()) {
             use splat_content::content::stat_blocks::stat_value;
-            *slot(&mut form) = raw(stat_value(&entry.fields, key));
+            *form.words(*field) = raw(stat_value(&entry.fields, key));
         }
         if let Some(n) = crate::design::parse_signed(&form.initiative) {
             form.initiative = format!("{n:+}");
@@ -179,13 +164,27 @@ impl Form {
         form
     }
 
+    fn words(&mut self, field: Field) -> &mut String {
+        match field {
+            Field::Name => &mut self.name,
+            Field::Level => &mut self.level,
+            Field::Class => &mut self.class,
+            Field::ArmorClass => &mut self.armor_class,
+            Field::MaxHp => &mut self.max_hp,
+            Field::Initiative => &mut self.initiative,
+            Field::Perception => &mut self.perception,
+            Field::Insight => &mut self.insight,
+            Field::Investigation => &mut self.investigation,
+        }
+    }
+
     pub fn value(&self, field: Field) -> String {
-        FIELDS[field as usize].4(&mut self.clone()).clone()
+        self.clone().words(field).clone()
     }
 
     fn number(&self, field: Field) -> Result<Option<i64>, (Field, String)> {
         let typed = self.value(field);
-        let (_, label, _, limits, _) = &FIELDS[field as usize];
+        let (_, label, _, limits) = &FIELDS[field as usize];
         if typed.trim().is_empty() {
             return match field {
                 Field::ArmorClass | Field::MaxHp | Field::Level => {
@@ -676,7 +675,7 @@ impl ByHand {
     }
 
     pub fn edit(&mut self, field: Field, words: &str) {
-        self.change(|form| words.clone_into(FIELDS[field as usize].4(form)));
+        self.change(|form| words.clone_into(form.words(field)));
     }
 
     pub fn set_guest(&mut self, guest: bool) {
@@ -729,9 +728,10 @@ impl ByHand {
             return;
         }
         if let Some(draft) = &mut self.form {
-            for (.., slot) in &FIELDS {
-                if slot(&mut old.form) != slot(&mut old.saved) {
-                    slot(&mut draft.form).clone_from(slot(&mut old.form));
+            for (field, ..) in &FIELDS {
+                let mine = old.form.value(*field);
+                if mine != old.saved.value(*field) {
+                    *draft.form.words(*field) = mine;
                 }
             }
             if old.form.guest != old.saved.guest {

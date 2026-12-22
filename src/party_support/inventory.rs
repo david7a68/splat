@@ -219,7 +219,9 @@ fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result
         format!("Could not check the change to {name}. Refresh the party before trying again.")
     })?;
     let result = match sent {
-        Err(why) => Err(format!("{name}. {why}")),
+        Err(why) => Err(format!(
+            "{name}. {why} Check the quantity before trying again."
+        )),
         Ok(added) if change.confirmed(&before, &after, &added) => Ok(()),
         Ok(_) => Err(format!(
             "D&D Beyond has not confirmed the change to {name}. Check the quantity before trying again."

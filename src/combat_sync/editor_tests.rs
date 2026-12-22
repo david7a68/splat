@@ -144,7 +144,8 @@ fn a_read_only_sheet_changes_nothing() {
     sync.set_inspiration(false);
     sync.set_condition(1, true);
     assert!(!sync.dirty());
-    assert!(!sync.open_rest(true) && sync.form.is_none());
+    sync.open_rest(true);
+    assert!(sync.form.is_none());
 }
 
 #[test]
@@ -175,7 +176,7 @@ fn an_unsent_rest_form_survives_a_close_with_its_sheet_and_campaign() {
         _ => None,
     };
     let mut sync = read(true);
-    assert!(sync.open_rest(false));
+    sync.open_rest(false);
     sync.set_rest_dice(6, &Ok(9));
     let mut drafts = recovery::Drafts::new(Some(uuid::Uuid::new_v4()));
     sync.stop();
@@ -207,7 +208,7 @@ fn an_unsent_rest_form_survives_a_close_with_its_sheet_and_campaign() {
     let mut second = read(true);
     second.recover_party_rest(&mut drafts, 22, 7);
     assert!(!second.preparing_rest());
-    assert!(second.open_rest(true));
+    second.open_rest(true);
     second.recover_party_rest(&mut drafts, 22, 7);
     drafts.restart();
     sync = read(true);
@@ -222,7 +223,7 @@ fn an_unsent_rest_form_survives_a_close_with_its_sheet_and_campaign() {
     second.recover_party_rest(&mut drafts, 22, 7);
     assert!(matches!(second.form, Some(SheetAction::LongRest { .. })));
     // A typed amount that is no number survives too, and nothing goes while it stands.
-    assert!(sync.open_rest(false));
+    sync.open_rest(false);
     sync.set_rest_dice(6, &Ok(1));
     sync.set_rest_dice(6, &Err("12".into()));
     sync.recover_party_rest(&mut drafts, 11, 7);
@@ -235,7 +236,7 @@ fn an_unsent_rest_form_survives_a_close_with_its_sheet_and_campaign() {
         Err("Correct the Hit Dice amounts or cancel this rest.")
     );
     sync.cancel_rest();
-    assert!(sync.open_rest(true));
+    sync.open_rest(true);
     assert_eq!(sync.take_rest(), Ok(()));
     assert_eq!(
         sync.form_blocker(),

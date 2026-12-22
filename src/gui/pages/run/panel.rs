@@ -249,7 +249,6 @@ pub(super) fn render(
             sync_editor::Host::Run(index),
             sync,
             &p.shown_name(),
-            true,
             cx,
         ));
     }
@@ -264,7 +263,6 @@ pub(super) fn render(
         crate::gui::pages::party::sync_editor::result(
             crate::gui::pages::party::sync_editor::Host::Run(index),
             run.syncs().get(&index),
-            &super::page_scope(),
             cx,
         )
     } else {
@@ -571,7 +569,6 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
                 sync_editor::Host::Run(index),
                 sync,
                 &name,
-                false,
                 cx,
             ));
         } else {
@@ -597,7 +594,6 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
             .children(crate::gui::pages::party::sync_editor::result(
                 crate::gui::pages::party::sync_editor::Host::Run(index),
                 Some(sync),
-                &super::page_scope(),
                 cx,
             ));
     }

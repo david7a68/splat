@@ -11,15 +11,10 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use splat_party::combat_sync::{SyncState, fraction};
-use splat_party::party_bar::{Glance, HpFrom, known};
+use splat_party::party_bar::{Glance, known};
 use uuid::Uuid;
 
 const CARD_MIN: Pixels = px(154.);
-const COMPARE: [(&str, &str); 3] = [
-    ("PP", "Passive Perception"),
-    ("Ins", "Passive Insight"),
-    ("DC", "Spell save DC"),
-];
 
 #[derive(Default)]
 pub(crate) struct Ribbon {
@@ -28,7 +23,6 @@ pub(crate) struct Ribbon {
     choices: ChoiceList<String>,
     choices_of: Option<Stamp>,
     selected: Option<String>,
-    pub(super) selected_in_view: bool,
 }
 
 impl Ribbon {
@@ -108,7 +102,7 @@ pub(super) fn list(
     if changed && let Some(at) = selected_row {
         keys.set_active(root, at);
     }
-    let (line, whole) = keys.strip(
+    let (line, _) = keys.strip(
         ("party_members_list", "Party members"),
         root,
         (room, step),
@@ -123,7 +117,6 @@ pub(super) fn list(
         window,
         cx,
     );
-    root.pages.party.members.selected_in_view = selected_row.is_some_and(|at| whole.contains(&at));
     let inventory = shared.then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()
         .w_full()
@@ -228,28 +221,12 @@ impl<'a> Member<'a> {
         let conditions = id
             .map(|id| super::conditions(root, id, record))
             .unwrap_or_default();
-        let (mut attention, mut home) = (None, "the character note");
-        if by_hand.is_none() {
-            attention = self::attention(root, &glance.id);
-            home = "D&D Beyond";
-        }
-        let sources = party.tonight().is_some_and(|session| session.has_fights());
-        let sync = party.combat_for(&glance.id);
-        if by_hand.is_none() && record.is_some() && sync.is_some_and(|sync| sync.hp_conflict()) {
-            home = "the last full sheet";
-            if let Some(status) = &mut attention
-                && !sources
-                && glance.hp_from == HpFrom::Sheet
-            {
-                status.word = format!("{} · HP from {home}", status.word).into();
-            }
-        }
-        let source = glance.hp_from.words();
-        let known = by_hand.is_some() || record.is_some();
-        let source = match source.or(sources.then_some(home)) {
-            Some(_) if !known => Some("HP unavailable".to_owned()),
-            source => source.map(|source| format!("HP from {source}")),
+        let attention = match by_hand {
+            Some(_) => None,
+            None => self::attention(root, &glance.id),
         };
+        let source = glance.hp_from.words();
+        let source = source.map(|source| format!("HP from {source}"));
         let class = splat_party_page::classes_and_level;
         let summary = match (by_hand, record) {
             (Some(member), _) => class(&member.facts.class, member.facts.level),
@@ -274,41 +251,25 @@ impl<'a> Member<'a> {
 
     fn picker_details(&self) -> Vec<String> {
         let mut facts = vec![self.summary.clone()];
-        facts.extend(self.guest.then(|| "Guest".to_owned()));
-        facts.extend(self.manual.then(|| "Made by hand".to_owned()));
+        facts.extend(self.kind());
         facts.extend(self.conditions.iter().cloned());
         facts
     }
 
-    fn compare(&self) -> impl Iterator<Item = (String, &'static str, &'static str)> {
-        let glance = self.glance;
-        let values = [glance.perception, glance.insight, glance.spell_dc];
-        let values = values.into_iter().zip(COMPARE);
-        values.map(|(value, (short, whole))| (known(value), short, whole))
+    fn kind(&self) -> impl Iterator<Item = String> {
+        let kinds = [(self.guest, "Guest"), (self.manual, "Made by hand")];
+        let kinds = kinds.into_iter().filter(|(is, _)| *is);
+        kinds.map(|(_, words)| words.to_owned())
     }
 
     fn words(&self) -> String {
-        let g = self.glance;
-        let mut words = vec![g.name.clone()];
-        words.extend(self.guest.then(|| "Guest".to_owned()));
-        words.extend(self.manual.then(|| "Made by hand".to_owned()));
-        words.extend(
-            self.attention
-                .as_ref()
-                .map(|status| status.word.to_string()),
-        );
+        let mut words = vec![self.glance.name.clone()];
+        words.extend(self.kind());
+        words.extend(self.attention.iter().map(|status| status.word.to_string()));
         words.push(self.summary.clone());
-        words.push(format!("HP {}", fraction(known(g.hp), known(g.max_hp))));
-        words.extend((g.temp > 0).then(|| format!("Temp HP {}", g.temp)));
-        words.push(format!("AC {}", known(g.ac)));
-        let compare = self.compare();
-        let compare =
-            compare.filter(|(_, short, _)| *short != "DC" || g.spell_dc.is_some() || !g.by_hand);
-        words.extend(compare.map(|(value, _, whole)| format!("{whole} {value}")));
-        words.extend(kit::hp::word(g.hp, g.max_hp).map(|(_, state, _)| state.to_owned()));
+        words.extend(self.glance.facts().into_iter().take(3));
         words.extend(self.unsaved.then(|| "Unsaved".to_owned()));
         words.extend(self.conditions.iter().cloned());
-        words.extend(self.source.clone());
         words.join(" · ")
     }
 
@@ -397,8 +358,10 @@ impl<'a> Member<'a> {
             .child(kit::portrait(g.portrait.as_deref(), &g.name, ICON_SLOT))
             .child(kit::target(title, self.part("name")))
             .children(self.unsaved.then(|| kit::unsaved_mark("party-row-unsaved")));
-        let stats = self.compare().map(|(value, word, _)| {
-            let words = kit::text::one_line(Type::Small, c.text, format!("{word} {value}"));
+        let stats = [("PP", g.perception), ("Ins", g.insight), ("DC", g.spell_dc)];
+        let stats = stats.map(|(word, value)| {
+            let words = format!("{word} {}", known(value));
+            let words = kit::text::one_line(Type::Small, c.text, words);
             kit::target(words.min_w_0(), self.part(word))
         });
         let (condition, rest) = match self.conditions.split_first() {

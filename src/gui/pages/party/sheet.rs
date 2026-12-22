@@ -16,10 +16,10 @@ use gpui::{
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot, profile};
 use splat_content::combat::Pool;
-use splat_party::combat_sync::{SyncState, fraction};
+use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    overview_death_saves, record_age, sheet_chips, sheet_entries, signed, skill_order, text, val,
+    overview_death_saves, sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::sync::Arc;
@@ -68,7 +68,8 @@ fn searched<'a>(root: &'a SplatRoot, place: &str) -> Option<&'a str> {
 /// A filter's exact words choose it, alone or before other words: `Ritual: fire`.
 fn query(search: &str) -> (&str, Option<SpellFilter>) {
     let (first, rest) = search.split_once(':').unwrap_or((search, ""));
-    match SpellFilter::parse(&first.trim().to_lowercase()) {
+    let named = |filter: &SpellFilter| filter.words().eq_ignore_ascii_case(first.trim());
+    match SpellFilter::ALL.into_iter().find(named) {
         Some(filter) => (rest.trim(), Some(filter)),
         None => (search.trim(), None),
     }
@@ -121,16 +122,17 @@ fn search_field(
     row.child(field)
 }
 
+/// The short rest that the DM asked for elsewhere opens when the sheet can take one.
 fn follow_rest_request(root: &mut SplatRoot) {
     let editing = root.pages.party.page == SYNC_PAGE;
     let asked = root.pages.party.choose_dice.filter(|_| editing);
-    let asked = asked.and_then(|(owner, held)| {
-        let sync = root.app.party.editor_mut(owner)?;
-        let open = sync.recovery_open();
-        let ended = (held && !open) || sync.open_rest(false);
-        (!ended).then_some((owner, open))
+    root.pages.party.choose_dice = asked.filter(|owner| {
+        let sync = root.app.party.editor_mut(*owner);
+        sync.is_some_and(|sync| {
+            sync.open_rest(false);
+            sync.form.is_none()
+        })
     });
-    root.pages.party.choose_dice = asked;
 }
 
 pub(super) fn view(
@@ -146,9 +148,6 @@ pub(super) fn view(
         let words = "Select a character to read their sheet.";
         return kit::text(Type::Body, c.muted, words).into_any_element();
     };
-    if std::mem::take(&mut root.app.party.wants_combat_sync) {
-        choose_page(root, SYNC_PAGE);
-    }
     follow_rest_request(root);
     let page = root.pages.party.page;
     let editing = page == SYNC_PAGE;
@@ -187,8 +186,7 @@ pub(super) fn view(
             };
             stats.panel(root, cx)
         };
-        let away = separate && !state.members.selected_in_view;
-        let summary = identity(root, record, &selected, away);
+        let summary = identity(root, record, &selected, separate);
         if !separate {
             let name = record.definition.splat_name.clone();
             column = column
@@ -237,13 +235,6 @@ pub(super) fn view(
         .children(stat_search);
     column = column.child(tabs).child(kit::rule());
     if editing {
-        let fights = |r: &EntitySnapshot| state.fight.contains_key(&r.definition.splat_id);
-        let fight = "Sync edits the D&D Beyond sheet. The ribbon shows fight HP.";
-        column = column.child(sync_heading(root, record, window)).children(
-            record
-                .is_some_and(fights)
-                .then(|| kit::secondary_text(fight)),
-        );
         body = body.child(sync_body(root, connected, window, cx));
     } else if let Some(record) = record {
         if page == 0 {
@@ -274,7 +265,7 @@ pub(super) fn view(
     let owner = root.app.party.selected_owner().filter(|_| connected);
     let results = owner.map_or_else(Vec::new, |owner| {
         let host = super::sync_editor::Host::Party(owner);
-        super::sync_editor::result(host, root.app.party.combat(), &scope, cx)
+        super::sync_editor::result(host, root.app.party.combat(), cx)
     });
     let mut pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope)
         .child(body)
@@ -302,7 +293,8 @@ pub(super) fn view(
 }
 
 fn comparisons(record: &EntitySnapshot, hp: Option<i64>, max: Option<i64>, temp: i64) -> gpui::Div {
-    let [pp, insight, dc] = splat_party_page::compare_values(Some(record));
+    let [pp, insight] = ["passive_perception", "passive_insight"].map(|key| val(record, key));
+    let dc = known(spell_dc(record));
     let ac = format!("AC {}", val(record, "armor_class"));
     let row = kit::wrapping_row()
         .gap_x(S)
@@ -315,7 +307,7 @@ fn comparisons(record: &EntitySnapshot, hp: Option<i64>, max: Option<i64>, temp:
     kit::target(row, "Sheet comparisons")
 }
 
-fn identity(root: &SplatRoot, record: &EntitySnapshot, selected: &str, away: bool) -> gpui::Div {
+fn identity(root: &SplatRoot, record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
     use kit::WithTooltip as _;
     let c = colors();
     let url = format!("https://www.dndbeyond.com/characters/{selected}");
@@ -330,10 +322,10 @@ fn identity(root: &SplatRoot, record: &EntitySnapshot, selected: &str, away: boo
             .with_tooltip(line)
             .into_any_element()
     };
-    let name = away.then(|| {
+    let name = named.then(|| {
         let name = record.definition.splat_name.clone();
         let line = kit::text::one_line(Type::Strong, c.text, name.clone());
-        let line = line.id("party-away-name").min_w_0().with_tooltip(name);
+        let line = line.id("party-sheet-name").min_w_0().with_tooltip(name);
         kit::target(line, "Selected sheet name")
     });
     let site = Link::new("party-sheet-ddb", "D&D Beyond ↗")
@@ -357,32 +349,6 @@ pub(super) fn missing_sheet(connected: bool) -> &'static str {
     }
 }
 
-fn sync_heading(root: &SplatRoot, record: Option<&EntitySnapshot>, window: &Window) -> gpui::Div {
-    use crate::encounter_run::view::sync_status;
-    let sync = root.app.party.combat();
-    let mut shown = sync_status(sync.map_or(SyncState::Off, |sync| sync.state()));
-    if sync.is_some_and(|sync| sync.read_failed()) {
-        shown.word = "Read failed";
-    }
-    let saved = kit::text::width(window, Type::Small, sync_status(SyncState::Matching).word);
-    let age = record.map_or_else(
-        || "No successful read yet".to_owned(),
-        |record| format!("Last read {}", record_age(record)),
-    );
-    let ready = sync.filter(|sync| sync.ready());
-    let writes = ready.map(|sync| !sync.read_only());
-    let access = match writes.or_else(|| record?.source.raw["canEdit"].as_bool()) {
-        Some(true) => "Can edit",
-        Some(false) => "Read only",
-        None => "Permissions unknown",
-    };
-    kit::wrapping_row()
-        .gap_x(M)
-        .pt(XS)
-        .child(kit::status(&kit::Status::of(&shown)).min_w(ICON_SLOT + XS + saved))
-        .child(kit::secondary_text(format!("{age} · {access}")))
-}
-
 fn sync_body(
     root: &SplatRoot,
     connected: bool,
@@ -390,42 +356,20 @@ fn sync_body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let party = &root.app.party;
-    let help = |words: &'static str| kit::help(words).into_any_element();
-    let Some(owner) = party.selected_owner() else {
-        return help("Link this campaign to D&D Beyond to read the sheet.");
+    let read = connected
+        && party
+            .selected_sheet()
+            .is_some_and(|id| party.sheet(id).is_some());
+    let Some(owner) = party.selected_owner().filter(|_| read) else {
+        return kit::help(missing_sheet(connected)).into_any_element();
     };
-    if !connected {
-        return help("Connect D&D Beyond to read this sheet.");
-    }
-    if party.combat().is_some_and(|sync| sync.enabled) {
-        let name = party
-            .reader
-            .member_name(&owner.character.to_string())
-            .to_owned();
-        let host = super::sync_editor::Host::Party(owner);
-        let state = Some(&root.pages.party);
-        return super::sync_editor::panel(host, party.combat(), &name, state, window, cx);
-    }
-    let read = move |root: &mut SplatRoot| {
-        if root.app.party.selected_owner() == Some(owner)
-            && let Some(session) = root.app.settings.campaign_session().1
-        {
-            root.app.party.reader.refresh(session, &root.ctx, false);
-        }
-    };
-    let read = kit::Button::secondary("party-check-sheet", "Read now")
-        .blocked(party.reader.refresh_wait())
-        .on_click(kit::clicked(cx, read));
-    let words = if party.combat_sync() {
-        "Select Read now to read this sheet."
-    } else {
-        "Read now leaves sync off. Turn on Combat sync to edit linked sheets. Each fight has its own sync setting."
-    };
-    kit::v_flex()
-        .gap(S)
-        .child(read)
-        .child(help(words))
-        .into_any_element()
+    let name = party
+        .reader
+        .member_name(&owner.character.to_string())
+        .to_owned();
+    let host = super::sync_editor::Host::Party(owner);
+    let state = Some(&root.pages.party);
+    super::sync_editor::panel(host, party.combat(), &name, state, window, cx)
 }
 
 /// The run's row that shows a sheet's page: its numbers roll there.

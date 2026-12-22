@@ -19,7 +19,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_campaign::encounter_run::FightRow;
-use splat_party::party::{SheetOwner, SyncStopped};
+use splat_party::party::SheetOwner;
 use splat_party::party_bar::Glance;
 use splat_party_page::PartyHeader;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -42,7 +42,7 @@ pub struct State {
     overview_scroll: gpui::ScrollHandle,
     reveal: std::cell::Cell<Option<String>>,
     reading: Option<SheetOwner>,
-    choose_dice: Option<(SheetOwner, bool)>,
+    choose_dice: Option<SheetOwner>,
     run_room: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(crate) open: HashSet<String>,
     spell: HashMap<Uuid, String>,
@@ -66,13 +66,9 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     inventory::poll(root);
     let here = root.app.page == crate::Page::Party;
     let state = &mut root.pages.party;
-    if root.app.party.wants_combat_sync {
-        root.app.party_sheet_open = true;
-        state.inventory.focus = false;
-    }
     let party = &root.app.party;
     let selected = party.selected_sheet().and_then(|_| party.selected_owner());
-    if !here || state.choose_dice.map(|(owner, _)| owner) != selected {
+    if !here || state.choose_dice != selected {
         state.choose_dice = None;
     }
     state.reviewing &= here && party.unconfirmed();
@@ -99,6 +95,13 @@ pub(crate) fn show_selected(root: &mut SplatRoot) {
     root.pages.party.reviewing = false;
     root.pages.party.inventory.focus = false;
     root.app.party_sheet_open = root.app.party.by_hand.form.is_none();
+}
+
+pub(crate) fn show_sync(root: &mut SplatRoot) {
+    show_selected(root);
+    if root.app.party_sheet_open {
+        sheet::choose_page(root, sheet::SYNC_PAGE);
+    }
 }
 
 pub(super) const NEW_CHARACTER: &str = "New character";
@@ -129,7 +132,7 @@ fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
     Link::new(id, "Connect D&D Beyond")
         .hint("Open Settings to connect. Press Alt+Left to return to Party.")
         .on_click(kit::clicked(cx, |root| {
-            root.app.party_page.wants_settings = true
+            root.app.open_sign_in();
         }))
 }
 
@@ -137,14 +140,14 @@ fn link_campaign(cx: &Context<SplatRoot>) -> Link {
     Link::new("party-link", "Open Link and folder")
         .hint("Open Campaign to link this party. Press Alt+Left to return.")
         .on_click(kit::clicked(cx, |root| {
-            root.app.party_page.wants_link_page = true
+            root.app.open_campaign(crate::CampaignTab::Link);
         }))
 }
 
-fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> Button {
+fn refresh_party(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
     Button::quiet("party-refresh", "Refresh party")
         .icon(icons::REFRESH)
-        .blocked(header.refresh_reason.clone())
+        .blocked(root.app.party.reader.refresh_wait())
         .on_click(kit::clicked(cx, |root| {
             if let Some(session) = root.app.settings.campaign_session().1 {
                 root.app.party.reader.refresh_by_hand(session, &root.ctx);
@@ -212,12 +215,7 @@ fn footer(
         kit::OpenFile::Show(path.to_owned()).link(id)
     };
     let mut lines = Vec::new();
-    let says_error = !connected
-        || party.has_members()
-        || reader.inventory.open
-        || party.by_hand.form.is_some()
-        || party.unconfirmed();
-    let error = reader.error.as_ref().filter(|_| linked && says_error);
+    let error = reader.error.as_ref().filter(|_| linked);
     lines.extend(error.map(|error| Message::new(Tone::Error, error.clone())));
     for (id, error) in &reader.errors {
         if party.selected_sheet() == Some(id.as_str()) || reader.conflicts.contains_key(id) {
@@ -227,29 +225,24 @@ fn footer(
     }
     for (id, conflict) in &reader.conflicts {
         let name = reader.member_name(id);
-        let next = if connected {
-            "Replacing"
-        } else {
-            "Connect, then replace it. Replacing"
-        };
         let words = format!(
-            "{name}’s sheet file has your own edits, so Splat stopped updating it. {next} keeps your version as a copy."
+            "{name}’s sheet file has your own edits, so Splat stopped updating it. Replacing keeps your version as a copy."
         );
-        let mut message = Message::new(Tone::Warning, words);
-        if !connected {
-            message = message.action(connect("party-connect-to-replace", cx));
-        }
-        message = message.action(show("conflict-show", id, &conflict.path));
-        if connected {
-            let (key, shown) = (id.clone(), conflict.path.clone());
-            let button = ElementId::Name(format!("party-replace-{id}").into());
-            let button = Button::destructive(button, "Replace with D&D Beyond sheet")
-                .blocked(conflict.replacing.then_some("Waiting for D&D Beyond."));
-            message = message.action(button.on_click(kit::clicked(cx, move |root| {
+        let waits = if connected {
+            conflict.replacing.then_some("Waiting for D&D Beyond.")
+        } else {
+            Some("Connect to D&D Beyond in Settings first.")
+        };
+        let (key, shown) = (id.clone(), conflict.path.clone());
+        let replace = ElementId::Name(format!("party-replace-{id}").into());
+        let replace = Button::destructive(replace, "Replace with D&D Beyond sheet")
+            .blocked(waits)
+            .on_click(kit::clicked(cx, move |root| {
                 root.app.party.reader.replace_conflict(&key, &shown);
-            })));
-        }
-        lines.push(message);
+            }));
+        let message = Message::new(Tone::Warning, words);
+        let message = message.action(show("conflict-show", id, &conflict.path));
+        lines.push(message.action(replace));
     }
     for (id, path) in &reader.archived {
         let words = format!(
@@ -271,12 +264,6 @@ fn footer(
         .into_iter()
         .map(|words| format!("Local storage: {words}"));
     lines.extend(warnings.map(|words| Message::new(Tone::Warning, words)));
-    if party.sync_stopped {
-        let dismiss =
-            kit::IconButton::new("party-sync-stopped", icons::CLOSE, "Dismiss this message")
-                .on_click(kit::clicked(cx, |root| root.app.party.sync_stopped = false));
-        lines.push(Message::new(Tone::Warning, SyncStopped::NOTICE).dismiss(dismiss));
-    }
     let mut lines: Vec<_> = lines
         .into_iter()
         .map(IntoElement::into_any_element)
@@ -346,15 +333,11 @@ pub(crate) fn render(
         context
     };
     let empty = !root.app.party.has_members()
-        && !root.app.party.reader.inventory.open
+        && root.pages.party.inventory.shown.is_none()
         && root.app.party.by_hand.form.is_none();
     let mut actions = Vec::new();
-    if linked
-        && !root.app.party.reader.members.is_empty()
-        && (!reviewing || root.app.party.combat_sync())
-    {
+    if linked && !root.app.party.reader.members.is_empty() {
         let live = root.app.party.combat_sync();
-        let local = root.app.party.reader.local_scope();
         actions.push(
             kit::Switch::new(
                 "party-combat-sync",
@@ -363,10 +346,7 @@ pub(crate) fn render(
             )
             .blocked((!live && !connected).then_some("Connect to D&D Beyond in Settings to sync."))
             .on_click(kit::clicked(cx, move |root| {
-                let party = &mut root.app.party;
-                if party.reader.local_scope() == local && party.combat_sync() == live {
-                    party.request_combat_sync(!live);
-                }
+                root.app.party.request_combat_sync(!live);
             }))
             .into(),
         );
@@ -377,7 +357,7 @@ pub(crate) fn render(
         } else if connected && !linked {
             actions.push(link_campaign(cx).into());
         } else if header.refresh {
-            actions.push(refresh_party(&header, cx).into());
+            actions.push(refresh_party(root, cx).into());
         }
         if root.app.party.has_members() {
             actions.push(new_character("party-add", false, cx).into());
@@ -389,35 +369,10 @@ pub(crate) fn render(
         .size_full()
         .child(kit::page_header_with("Party", jump, actions));
     let scope = kit::UndoScope::new("party-page");
-    let reader = &root.app.party.reader;
     let body = if reviewing {
         pending::pane(root, &header, cx)
-    } else if empty && linked && reader.loading() {
-        kit::status(&kit::Status::new(
-            icons::BUSY,
-            "Reading the party…",
-            c.connection.busy,
-        ))
-        .into_any_element()
-    } else if empty
-        && linked
-        && connected
-        && let Some(error) = &reader.error
-    {
-        let retry = header
-            .refresh_reason
-            .as_deref()
-            .unwrap_or("Select Refresh party to try again.");
-        kit::empty_state(
-            icons::ERROR,
-            "Could not read the party",
-            format!("{error} {retry}"),
-            Some(kit::empty::steps([
-                refresh_party(&header, cx),
-                new_character("party-retry-add", false, cx),
-            ])),
-        )
-        .into_any_element()
+    } else if empty {
+        empty_page(root, connected, linked, cx)
     } else {
         body(root, connected, linked, widths, window, cx)
     };
@@ -481,6 +436,43 @@ impl Widths {
     }
 }
 
+fn empty_page(
+    root: &SplatRoot,
+    connected: bool,
+    linked: bool,
+    cx: &Context<SplatRoot>,
+) -> AnyElement {
+    let reader = &root.app.party.reader;
+    let title = if linked && reader.loading() {
+        "Reading the party…"
+    } else if linked && reader.error.is_some() {
+        "Could not read the party"
+    } else {
+        "No characters yet"
+    };
+    let steps = kit::empty::steps([new_character("party-empty-add", true, cx)]);
+    let (help, steps) = if !connected {
+        (
+            "Add a character by hand, or connect to D&D Beyond to read the party’s sheets.",
+            steps.child(connect("party-connect", cx)),
+        )
+    } else if !linked {
+        (
+            "Add a character by hand, or link this campaign to D&D Beyond to read the party’s sheets.",
+            steps.child(link_campaign(cx)),
+        )
+    } else {
+        let inventory = Button::secondary("party-empty-inventory", "Party inventory")
+            .on_click(kit::clicked(cx, inventory::open));
+        (
+            "Add a character by hand, or add one on D&D Beyond and choose Refresh party.",
+            steps.child(refresh_party(root, cx)).child(inventory),
+        )
+    };
+    let page = crate::Page::Party;
+    super::page_empty(page, icons::PARTY, title, Some(help), steps).into_any_element()
+}
+
 fn body(
     root: &mut SplatRoot,
     connected: bool,
@@ -505,38 +497,8 @@ fn body(
         by_hand.select(first);
     }
     let empty = !root.app.party.has_members();
-    if empty && !inventory_open {
-        if let Some(form) = by_hand::pane(root, cx) {
-            return form;
-        }
-        let add = new_character("party-empty-add", true, cx);
-        let (help, actions) = if !connected {
-            (
-                "Add a character by hand, or connect to D&D Beyond to read the party’s sheets.",
-                kit::empty::steps([add]).child(connect("party-connect", cx)),
-            )
-        } else if !linked {
-            (
-                "Add a character by hand, or link this campaign to D&D Beyond to read the party’s sheets.",
-                kit::empty::steps([add]).child(link_campaign(cx)),
-            )
-        } else {
-            let header = PartyHeader::of(&root.app.party, connected, linked, false);
-            let inventory = Button::secondary("party-empty-inventory", "Party inventory")
-                .on_click(kit::clicked(cx, inventory::open));
-            (
-                "Add a character by hand, or add one on D&D Beyond and choose Refresh party.",
-                kit::empty::steps([add, refresh_party(&header, cx), inventory]),
-            )
-        };
-        return super::page_empty(
-            crate::Page::Party,
-            icons::PARTY,
-            "No characters yet",
-            Some(help),
-            actions,
-        )
-        .into_any_element();
+    if empty && let Some(form) = by_hand::pane(root, cx) {
+        return form;
     }
     let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
     let alone = if inventory_open && (narrow || empty) {
