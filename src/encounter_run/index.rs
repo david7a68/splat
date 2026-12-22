@@ -194,8 +194,7 @@ impl Files {
             row.marked = twin || copied;
             self.listing.runs.relabel(path, |label| {
                 if copied {
-                    let changed = crate::design::save_row::SaveWord::ChangedOnDisk.words();
-                    label.insert_str(0, &format!("{changed} · "));
+                    label.insert_str(0, "Changed on disk · ");
                 }
                 if twin {
                     let files = twins.join(", ");

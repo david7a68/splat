@@ -160,7 +160,7 @@ fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
                 return root.app.library.report_error(why);
             }
             if let Some(run) = root.app.encounters.run_mut() {
-                run.say_added("library", &name);
+                run.say_added("library");
             }
         }
     }

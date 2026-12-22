@@ -1,7 +1,5 @@
 //! The app's state and its frame logic. `gui` draws it.
 use crate::state_context::StateContext;
-#[doc(hidden)]
-pub use design::outcome;
 pub use splat_character::{character, memo};
 pub use splat_content::content;
 pub use splat_execution::execution;
@@ -1011,7 +1009,6 @@ impl Splat {
         if self.page != Page::Encounters {
             self.encounters.end_session_route();
         }
-        self.follow_run_refusal();
         if let Some(entry) = self.encounters.go_to_run.take() {
             match entry {
                 encounters::RunEntry::FromSession => self.run_origin = Page::Sessions,
@@ -1162,14 +1159,9 @@ impl Splat {
     }
 
     fn edit_run_encounter(&mut self, id: Uuid) {
-        use encounter_run::PrepRefusal;
-        let refusal = self.edit_encounter(id, None).err().map(|why| {
-            self.encounters
-                .first_unsaved()
-                .map_or(PrepRefusal::Other(why), PrepRefusal::Draft)
-        });
+        let refusal = self.edit_encounter(id, None).err();
         if let Some(run) = self.encounters.run_mut() {
-            run.prep_refusal = refusal;
+            run.error = refusal;
         }
     }
 
@@ -1276,17 +1268,6 @@ impl Splat {
         for root in changed.into_iter().chain(chosen.map(|open| open.path)) {
             self.library.refresh_destination(&root);
             self.lookup.refresh();
-        }
-    }
-
-    /// The words name the draft that is unsaved now.
-    fn follow_run_refusal(&mut self) {
-        use encounter_run::PrepRefusal;
-        let draft = self.encounters.first_unsaved().map(PrepRefusal::Draft);
-        if let Some(run) = self.encounters.run_mut()
-            && matches!(run.prep_refusal, Some(PrepRefusal::Draft(_)))
-        {
-            run.prep_refusal = draft;
         }
     }
 

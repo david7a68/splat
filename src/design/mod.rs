@@ -7,14 +7,11 @@ pub mod icons;
 pub mod layout;
 pub mod list_place;
 pub mod memo;
-pub mod outcome;
 pub mod reader;
 pub mod resolved;
 pub mod save;
-pub mod save_row;
 pub mod text_draft;
 pub mod tokens;
-pub mod turn_heading;
 
 #[cfg(test)]
 mod lint;
@@ -24,6 +21,5 @@ pub use comparison::{Aligned, aligned};
 pub use components::*;
 pub use layout::{ACTION_GAP, TitlePlacement, Unsaved, title_lead_in, title_placement};
 pub use save::{CHANGED_ON_DISK, NO_CHANGES, Save, SaveWord, discarded_draft};
-pub use save_row::DraftState;
 pub use splat_campaign::and_list;
 pub use tokens::*;

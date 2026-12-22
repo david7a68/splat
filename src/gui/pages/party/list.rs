@@ -1,5 +1,6 @@
 //! The ribbon of party members, with the inventory at its right edge.
 use super::Stamp;
+use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
 use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
@@ -308,7 +309,7 @@ impl<'a> Member<'a> {
             compare.filter(|(_, short, _)| *short != "DC" || g.spell_dc.is_some() || !g.by_hand);
         words.extend(compare.map(|(value, _, whole)| format!("{whole} {value}")));
         words.extend(kit::hp::word(g.hp, g.max_hp).map(|(_, state, _)| state.to_owned()));
-        words.extend(self.unsaved.then(|| "Unsaved".to_owned()));
+        words.extend(self.unsaved.then(|| SaveWord::Unsaved.words().to_owned()));
         words.extend(self.conditions.iter().cloned());
         words.extend(self.source.clone());
         words.join(" · ")

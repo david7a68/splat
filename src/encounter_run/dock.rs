@@ -30,9 +30,8 @@ impl Amount {
             Some('=') => Some(Act::SetHp),
             _ => None,
         };
-        let rest = sign.map_or(words, |_| {
-            words.trim_start_matches(['+', '-', '\u{2212}', '='])
-        });
+        let first = words.chars().next().filter(|_| sign.is_some());
+        let rest = &words[first.map_or(0, char::len_utf8)..];
         let mut total: i64 = 0;
         for part in rest.split('+').map(str::trim) {
             let digits = part.chars().all(|c| c.is_ascii_digit());
@@ -185,6 +184,7 @@ mod tests {
             "+",
             "=",
             "3++4",
+            "+-5",
             "99999999999999999999",
         ] {
             let reason = Amount::read(unread).unwrap_err();

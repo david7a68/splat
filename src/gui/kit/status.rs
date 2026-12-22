@@ -44,12 +44,6 @@ impl Status {
         )
     }
 
-    pub fn link_width(&self, window: &Window) -> gpui::Pixels {
-        super::measure::icon_width(window, Type::Small, &self.icon)
-            + super::measure::width(window, Type::Small, &self.word)
-            + XS * 3.
-    }
-
     properties! { icon_color(Hsla), }
 }
 

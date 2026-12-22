@@ -67,7 +67,7 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 }
 pub const TAG_LIMIT: usize = 16;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +149,14 @@ impl SheetShadow {
 }
 
 impl Participant {
+    /// Whether these differ in what the DM can change, and not only in what a sheet confirmed.
+    pub fn edited(&self, now: &Self) -> bool {
+        let mut was = self.clone();
+        was.combat_values.clone_from(&now.combat_values);
+        was.started = now.started.clone();
+        was != *now
+    }
+
     pub fn concentrates(&self) -> bool {
         self.concentration
     }
@@ -660,6 +668,16 @@ impl State {
     pub fn moves_after_turn(&self) -> Option<usize> {
         (self.phase == Phase::Running && !self.in_place(self.cursor, false, None))
             .then(|| self.order[self.cursor])
+    }
+
+    /// The rows that still act in this round, after the turn of the current one.
+    pub fn acts_later(&self, roster_ties: bool) -> BTreeSet<usize> {
+        let later = self.order.iter().skip(self.cursor + 1);
+        let again = self.moves_after_turn().filter(|moved| {
+            let mut next = self.clone();
+            next.place(*moved, roster_ties, None) > self.cursor
+        });
+        later.copied().chain(again).collect()
     }
 
     fn place(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) -> usize {

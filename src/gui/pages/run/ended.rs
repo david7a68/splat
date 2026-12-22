@@ -1,5 +1,5 @@
 //! A fight that ended: its final state and the loot, with sync, Prep and the Log beside them.
-use super::{header, on_run, panel, roster};
+use super::{header, named, on_run, panel, roster};
 use crate::encounter_run::loot::{Holder, LootLine, found_values, plain_roll};
 use crate::encounter_run::{Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -63,18 +63,22 @@ pub(super) fn render(
     if show_panel {
         let id = format!("run-ended-{}-{:?}", run.id(), run.page.panel);
         let scroll = root.pages.run.panel_scroll(&id);
-        let mut column = kit::v_flex().gap(theme::XS).children(sync);
-        if opened {
+        let heading = opened.then(|| {
             let title = panel::fight_title(run.page.panel).to_owned();
-            column = column.child(panel::heading(run.page.panel, title, cx));
-        }
-        column = match run.page.panel {
-            Panel::Log => column.child(panel::log(&root.pages.run, run, cx)),
-            Panel::Encounter => column.child(panel::prep(run, &scroll, cx)),
-            _ => column,
+            panel::heading(run.page.panel, title, cx)
+        });
+        let column = if run.page.panel == Panel::Log {
+            panel::log(&root.pages.run, run, cx)
+        } else {
+            let prep = opened.then(|| panel::prep(run, &scroll, cx));
+            let column = kit::v_flex().gap(theme::XS).children(sync).children(prep);
+            kit::scroll_column("run-ended-panel", column)
+                .tracked(&scroll)
+                .into_any_element()
         };
-        let column = kit::scroll_column("run-ended-panel", column).tracked(&scroll);
-        let panel = panel::frame("run-panel-fight-tabs", panel_width).child(column);
+        let panel = panel::frame("run-panel-fight-tabs", panel_width)
+            .children(heading)
+            .child(div().flex_1().min_h_0().child(column));
         let panel = kit::target(panel, "run-ended-panel-body").into_any_element();
         body = body.child(div().w(theme::M).flex_none()).child(
             side.column(room, size.width)
@@ -161,7 +165,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS);
     for (at, line) in run.loot_lines(holder).enumerate() {
-        let id = |n: usize| ElementId::Name(format!("run-loot-{}-{at}-{n}", holder.key).into());
+        let id = |n: usize| named(format!("run-loot-{}-{at}-{n}", holder.key));
         match line {
             LootLine::Text(words) => {
                 column = column.child(loot_line(id(0), "•", words, None, cx));
@@ -189,7 +193,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
                 let plain = pick.words();
                 let table = pick.dice().filter(|_| problem.is_none()).map(str::to_owned);
                 let cannot = kit::Status::new(icons::WARN, "Cannot roll", c.result.warning);
-                let id = ElementId::Name(format!("run-loot-roll-{}-{at}", holder.key).into());
+                let id = named(format!("run-loot-roll-{}-{at}", holder.key));
                 let roll = kit::Button::secondary(id, "Roll")
                     .icon(icons::DICE)
                     .name(format!("Roll {plain} for {}", holder.name))
@@ -215,7 +219,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
 }
 
 pub(super) fn card_loot(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let holder = Holder {
         key: p.key.clone(),
         name: p.shown_name(),

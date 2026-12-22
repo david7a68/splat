@@ -7,7 +7,7 @@ pub mod frame_clock;
 #[path = "../../state_context.rs"]
 pub mod state_context;
 
-pub use design::{fact, layout, outcome, text_draft};
+pub use design::{fact, layout, text_draft};
 
 #[cfg(test)]
 fn workspace() -> &'static std::path::Path {

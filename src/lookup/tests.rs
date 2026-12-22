@@ -763,8 +763,8 @@ fn a_link_leads_to_the_one_note_that_it_names() {
             );
         }
     }
-    // A stat block leads to one creature, the same for World and for the encounters. The
-    // campaign's plain note hides the book's file of that name.
+    // A stat block leads to one creature, the same for World and for the encounters. The names
+    // and aliases of plain notes and second copies count.
     let stem = |name: &str| {
         let [stem, _] = plain.items[plain.search(name)[0]].file_keys();
         stem
@@ -772,7 +772,23 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     let (hidden, book) = (stem("aboleth"), stem("owlbear"));
     put(dir.path(), "Beasts/Real.md", &creature("Signal", ""));
     put(dir.path(), &format!("Notes/{hidden}.md"), "No stats.\n");
+    let twin = new_world("Lamp", "  aliases: [Wick]", "");
+    put(dir.path(), "Lamp.md", &twin);
+    put(dir.path(), "Lamp 2.md", &twin);
+    let session = "session_id: 00000000-0000-4000-8000-000000000001\n";
+    for (path, front, name) in [("Lit.md", "", "Torch"), ("Played.md", session, "Ember")] {
+        let text = format!("---\n{front}aliases: [{name}]\n---\n");
+        put(dir.path(), path, &text);
+    }
+    for name in ["Torch", "Wick", "Ember"] {
+        let path = format!("Beasts/{name}.md");
+        put(dir.path(), &path, &creature(name, ""));
+    }
     let cast = [
+        ("[[Torch]]".into(), None),
+        ("Torch".into(), Some("Torch")),
+        ("[[Wick]]".into(), None),
+        ("[[Ember]]".into(), Some("Ember")),
         ("[[Signal]]".into(), None),
         ("[[Verori]]".into(), None),
         (format!("[[{hidden}]]"), None),
@@ -786,14 +802,15 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     }
     let index = load(&campaign);
     let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
-    let blocks = world_stat_blocks(&catalogue).map(|(npc, _, id)| {
+    let blocks = world_stat_blocks(&catalogue, &campaign);
+    assert_eq!(blocks.len(), cast.len());
+    for (npc, _, id) in blocks {
         let (link, expected) = &cast[npc.entry.name.parse::<usize>().unwrap()];
         let world = index.world_target(&npc.entry, "creature");
         let found = [id.and_then(|id| index.position(id)), world];
         let found = found.map(|at| Some(index.items[at?].entry.name.as_str()));
         assert_eq!(found, [*expected; 2], "{link}");
-    });
-    assert_eq!(blocks.count(), cast.len());
+    }
 }
 
 /// An act keeps its file and heading, and finds that file again or says why not.

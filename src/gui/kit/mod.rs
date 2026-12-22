@@ -99,7 +99,6 @@ pub mod portrait;
 pub mod reveal;
 pub(crate) mod rich_paste;
 pub mod roll_link;
-pub mod save_row;
 pub mod scroll;
 pub mod section;
 pub mod spell;
@@ -147,7 +146,6 @@ pub use panes::{FormLayout, ListDetail, ListSize, Pane};
 pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use roll_link::RollNumber;
-pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
 pub use section::{QuietSection, Section};
 pub use status::{Status, searching, status, status_link};
@@ -244,7 +242,6 @@ pub fn on_window_act<V: 'static>(
 pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 
 pub type OnSelect<K> = std::rc::Rc<dyn Fn(&K, &mut gpui::Window, &mut gpui::App)>;
-pub type OnIndex = OnSelect<usize>;
 
 pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(
     element: E,

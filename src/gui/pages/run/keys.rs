@@ -139,7 +139,11 @@ fn take_key(
         return;
     }
     let free = matches!(place, Place::Roster | Place::Amount);
-    let find = action == RunKey::AddToFight && !run.ad_hoc.has_input();
+    if action == RunKey::AddToFight && run.takes_arrivals() {
+        super::arrivals::open(root, window, cx);
+        cx.stop_propagation();
+        return;
+    }
     let menu = action == RunKey::RowMenu && place != Place::FieldOrSide && !run.ended();
     if menu && let Some(p) = run.rows().get(run.key_row()) {
         let id = if run.state().phase == Phase::Setup {
@@ -152,8 +156,6 @@ fn take_key(
         kit::menu::open_popup(id, window, cx);
     } else if !take(run, action, key, place, free) {
         return;
-    } else if find {
-        kit::picker::open(super::arrivals::CREATURE, window, cx);
     }
     cx.stop_propagation();
     cx.notify();
@@ -162,16 +164,9 @@ fn take_key(
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> bool {
     let ended = matches!(run.state().phase, Phase::Ended { .. });
     let setup = run.state().phase == Phase::Setup;
-    match action {
-        RunKey::AddToFight if !ended => {
-            run.show_arrivals();
-            return true;
-        }
-        RunKey::RollNpcs if setup => {
-            run.roll_npcs(run.initiative().grouping);
-            return true;
-        }
-        _ => {}
+    if setup && action == RunKey::RollNpcs {
+        run.roll_npcs(run.initiative().grouping);
+        return true;
     }
     if place == Place::FieldOrSide {
         return false;
@@ -256,21 +251,9 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::Conditions => run.conditions_for(run.key_row()),
         RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
-        RunKey::Concentration => {
-            let row = run.key_row();
-            let on = run.state().participants[row].concentrates();
-            run.run_command(crate::encounter_run::Command::Concentration(row, !on));
-        }
-        RunKey::Cast => {
-            if !run.cast_next() {
-                return false;
-            }
-        }
-        RunKey::Absent => {
-            let row = run.key_row();
-            let present = run.state().participants[row].present;
-            run.run_command(crate::encounter_run::Command::Presence(row, !present));
-        }
+        RunKey::Concentration => run.toggle_concentration(run.key_row()),
+        RunKey::Cast => return run.cast_next(),
+        RunKey::Absent => run.toggle_presence(run.key_row()),
         RunKey::HitOffer if run.hit_offer().is_some() => run.take_hit_offer(),
         _ => return false,
     }
