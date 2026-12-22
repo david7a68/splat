@@ -30,7 +30,7 @@ impl Browser {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let lost = cx.on_focus_lost(window, |root, window, cx| {
-            window.focus(&root.focus, cx);
+            kit::menu::take_lost_focus(&root.focus, window, cx);
         });
         let escape = cx.intercept_keystrokes(|event, window, cx| {
             if event.keystroke.key == "escape"

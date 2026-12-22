@@ -354,7 +354,7 @@ pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) 
                 _ => Command::DeathSaves(index, p.successes, to),
             });
         });
-        let stepper = kit::Stepper::new(id, label, count.into(), 0..=3).on_change(set);
+        let stepper = kit::Stepper::new(id, label, count.into(), 0..=3).on_enter_or_leave(set);
         labelled(label).child(run_field(stepper))
     });
     let help = "Roll records the die only. Mark the result yourself.";

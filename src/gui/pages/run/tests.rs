@@ -467,6 +467,11 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(counts(&mut shell), (steps + 2, lines + 2));
     shell.click("id:run-undo");
     assert_eq!(hp(&mut shell, CASTER), 9);
+    shell.replace_in("Current HP", "14");
+    shell.click("Increase Current HP");
+    assert_eq!(hp(&mut shell, CASTER), 15);
+    shell.press("ctrl-z");
+    assert_eq!(hp(&mut shell, CASTER), 9, "the words and the press are one");
     enter(&mut shell, "Tag for Ember Cultist", "Blue");
     whole(
         &mut shell,
@@ -499,8 +504,11 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(saves(&mut shell), (1, 0));
     shell.click("id:run-undo");
     shell.scroll_into_view("Successes");
-    enter(&mut shell, "Successes", "3");
+    shell.replace_in("Successes", "2");
+    shell.click("Increase Successes");
     assert_eq!(saves(&mut shell), (3, 1));
+    shell.click("id:run-undo");
+    assert_eq!(saves(&mut shell), (1, 1));
 }
 
 #[test]

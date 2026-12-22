@@ -10,7 +10,7 @@ use gpui::{
     Keystroke, ParentElement, Pixels, Point, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
+use std::{cell::Cell, fmt::Debug, rc::Rc};
 
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
@@ -18,8 +18,14 @@ const DROPDOWN_PADDING: Pixels = px(2.5);
 enum PopupMode {
     #[default]
     Popover,
-    Menu(Rc<[(FocusHandle, Option<char>)]>),
+    Menu(Rc<[MenuRow]>),
     Reading,
+}
+
+struct MenuRow {
+    focus: FocusHandle,
+    first: Option<char>,
+    bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
 }
 
 #[derive(Default)]
@@ -179,6 +185,13 @@ fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(to, cx);
 }
 
+/// The focused element left the window: an open layer keeps the keyboard, else the page has it.
+pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let layer = open(window, cx).filter(|popup| popup.drawn);
+    let to = layer.and_then(|popup| popup.frame_focus.clone());
+    window.focus(&to.unwrap_or_else(|| page.clone()), cx);
+}
+
 #[cfg(test)]
 pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
     let frame = open(window, cx).and_then(|popup| popup.frame_focus.as_ref());
@@ -219,13 +232,16 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
 }
 
 fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(PopupMode::Menu(rows)) = open(window, cx).map(|popup| &popup.mode) else {
+    let Some((PopupMode::Menu(rows), frame)) =
+        open(window, cx).map(|popup| (&popup.mode, &popup.frame_focus))
+    else {
         return popover_key(keystroke, window, cx);
     };
     let rows = rows.clone();
-    let Some(at) = rows.iter().position(|(row, _)| row.is_focused(window)) else {
+    let at = rows.iter().position(|row| row.focus.is_focused(window));
+    if at.is_none() && !frame.as_ref().is_some_and(|frame| frame.is_focused(window)) {
         return false;
-    };
+    }
     let mods = keystroke.modifiers;
     if mods.control || mods.alt || mods.platform || mods.function {
         return false;
@@ -234,22 +250,34 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     use super::ListCommand;
     let to = match ListCommand::from_key(keystroke, false) {
         // GPUI sends Enter and Space to the focused row's click handler on release.
-        Some(ListCommand::Open) => return false,
+        Some(ListCommand::Open) => return at.is_none(),
         Some(command) => {
             let view = state(window, cx).scroll.bounds().size.height;
-            let page = ((view / Density::Read.control()) as usize).saturating_sub(1);
-            match command.step(Some(at), count, page, command.is_arrow()) {
+            let page = at.map_or(0, |at| {
+                let here = rows[at].bounds.get();
+                let way = match command {
+                    ListCommand::PageUp => &rows[..at],
+                    _ => &rows[at + 1..],
+                };
+                let fits = |row: &&MenuRow| row.bounds.get().union(&here).size.height <= view;
+                way.iter().filter(fits).count()
+            });
+            match command.step(at, count, page, command.is_arrow()) {
                 Some(to) => to,
                 None => return false,
             }
         }
-        None => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].1) {
-            Some(next) if next != at => next,
-            Some(_) => return true,
-            None => return false,
-        },
+        None => {
+            // With no active row the walk starts at the first one.
+            let from = at.unwrap_or((count * 2).saturating_sub(1));
+            match super::focus::type_ahead(keystroke, from, count, |i| rows[i].first) {
+                Some(next) if next != from => next,
+                Some(_) => return true,
+                None => return false,
+            }
+        }
     };
-    window.focus(&rows[to].0, cx);
+    window.focus(&rows[to].focus, cx);
     state(window, cx).reveal = true;
     window.refresh();
     true
@@ -540,7 +568,7 @@ impl MenuItem {
         (take, reveal): (bool, bool),
         window: &mut Window,
         cx: &mut App,
-    ) -> (AnyElement, Option<(FocusHandle, Option<char>)>) {
+    ) -> (AnyElement, Option<MenuRow>) {
         let c = colors();
         let enabled = self.enabled();
         let key = ElementId::from((menu.clone(), self.id.clone()));
@@ -566,6 +594,8 @@ impl MenuItem {
         let words = v_flex().flex_1().min_w_0().child(words);
         let shortcut = self.key.map(|key| super::text(Type::Small, c.faint, key));
         let shortcut = shortcut.map(|key| key.flex_none().pl(S));
+        let bounds = Rc::new(Cell::default());
+        let drawn = bounds.clone();
         let mut row = super::h_flex()
             .id(key.clone())
             .min_h(Density::Read.control())
@@ -587,8 +617,15 @@ impl MenuItem {
             .child(words.children(note.map(super::secondary_text)))
             .children(shortcut)
             .relative()
-            .when(reveal, |row| row.child(super::on_prepaint(reveal_row)));
-        row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
+            .child(super::on_prepaint(move |at, window, cx| {
+                drawn.set(at);
+                if reveal {
+                    reveal_row(at, window, cx);
+                }
+            }));
+        if enabled {
+            row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
+        }
         if let Some(click) = self.on_click.filter(|_| enabled) {
             let menu = menu.clone();
             row = row.cursor_pointer().on_click(move |event, window, cx| {
@@ -603,7 +640,11 @@ impl MenuItem {
                 }
             });
         }
-        let keys = enabled.then(|| (focus, super::focus::initial(&self.label)));
+        let keys = enabled.then(|| MenuRow {
+            focus,
+            first: super::focus::initial(&self.label),
+            bounds,
+        });
         #[cfg(test)]
         let row = match self.accessible_name.filter(|name| *name != self.label) {
             Some(name) => super::target_as(row, name, Some(gpui::Role::MenuItem)),
@@ -645,7 +686,7 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
         let (element, row) = item.render(menu, icon_slot, (take, reveal), window, cx);
         if let Some(row) = row {
             if take {
-                give_keyboard(&row.0, window, cx);
+                give_keyboard(&row.focus, window, cx);
             }
             rows.push(row);
         }
@@ -844,7 +885,7 @@ pub fn side_options(sides: Vec<String>) -> impl Iterator<Item = (String, String)
 }
 
 #[derive(IntoElement)]
-pub struct Dropdown<K: PartialEq + 'static> {
+pub struct Dropdown<K: PartialEq + Debug + 'static> {
     frame: ChoiceFrame,
     options: Vec<(K, SharedString)>,
     chosen: Option<K>,
@@ -866,7 +907,7 @@ impl Dropdown<&'static str> {
     }
 }
 
-impl<K: PartialEq + 'static> Dropdown<K> {
+impl<K: PartialEq + Debug + 'static> Dropdown<K> {
     pub fn keyed(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
@@ -1059,7 +1100,7 @@ impl ChoiceFrame {
     }
 }
 
-impl<K: PartialEq + 'static> RenderOnce for Dropdown<K> {
+impl<K: PartialEq + Debug + 'static> RenderOnce for Dropdown<K> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (id, blocked) = (self.frame.id.clone(), self.frame.blocked.clone());
         let small = self.frame.ty == Type::Small;
@@ -1068,17 +1109,13 @@ impl<K: PartialEq + 'static> RenderOnce for Dropdown<K> {
         if !open {
             return column;
         }
-        let mut twins = std::collections::HashMap::new();
         let mut choices: Vec<MenuItem> = self
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                // The keyboard follows a choice by its words; two choices can have the same.
-                let twin = twins.entry(words.clone()).or_insert(0);
-                *twin += 1;
-                let mut item = MenuItem::keyed(format!("{words}-{twin}"), words)
+                let mut item = MenuItem::keyed(format!("choice {key:?}"), words)
                     .checked(self.chosen.as_ref() == Some(&key));
                 item.rule_before = index > 0 && self.group_at == Some(index);
                 let lock = self.locks.iter().find(|(locked, _)| *locked == key);
