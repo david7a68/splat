@@ -1,7 +1,7 @@
 //! What the DM and Splat do in a fight. Each command makes a new state, its Undo label and its
 //! Log line.
 use super::*;
-use splat_campaign::encounter_run::{ConcMove, roll_initiative};
+use splat_campaign::encounter_run::roll_initiative;
 use std::collections::HashSet;
 
 #[derive(Clone)]
@@ -165,8 +165,7 @@ impl Run {
         self.error = None;
         self.notice = typed.filter(|_| !setup).map(|(index, total)| {
             let name = self.rows()[index].shown_name();
-            let waits =
-                self.current() == Some(index) && State::moves_after_turn(&self.state).is_some();
+            let waits = self.current() == Some(index) && self.state.moves_after_turn().is_some();
             let when = if waits {
                 " It moves when this turn ends."
             } else {
@@ -206,12 +205,12 @@ impl Run {
         Ok(match command {
             C::RollNpcs(grouping) => {
                 let line = roll_npcs(next, grouping)?;
-                State::sort_initiative(next, ties);
+                next.sort_initiative(ties);
                 ("NPC initiative roll".into(), line)
             }
             C::InitiativeBy(index, by) => {
                 let line = start::initiative_by(next, index, by)?;
-                State::sort_initiative(next, ties);
+                next.sort_initiative(ties);
                 let by = start::initiative_word(by);
                 said(
                     format!("initiative by {by} for {}", name(index)),
@@ -280,15 +279,12 @@ impl Run {
                 use effect::Move;
                 let what = effect(index, at).unwrap_or("an effect");
                 let who = name(index);
-                let done = effect::press(next, index, at, press)?;
+                let (line, rolled) = effect::press(next, index, at, press)?;
                 match press {
-                    Move::Spend => {
-                        let line = format!("{who}: {}", done.line);
-                        (format!("spend {what} on {who}"), line)
-                    }
-                    Move::Refill => (format!("refill {what} on {who}"), done.line),
-                    Move::Recharge if done.roll.is_none() => (format!("{what} spent"), done.line),
-                    _ => (format!("{RECHARGE_STEP}{who}"), done.line),
+                    Move::Spend => (format!("spend {what} on {who}"), format!("{who}: {line}")),
+                    Move::Refill => (format!("refill {what} on {who}"), line),
+                    _ if rolled => (format!("{RECHARGE_STEP}{who}"), line),
+                    _ => (format!("{what} spent"), line),
                 }
             }
             C::Loot(rolls) => {
@@ -332,7 +328,7 @@ pub(super) fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> R
 fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, String> {
     use Command as C;
     let setup = state.phase == Phase::Setup;
-    let waiting = State::moves_after_turn(state);
+    let waiting = state.moves_after_turn();
     let (C::Npc(index, ..)
     | C::RollMode(index, ..)
     | C::Health(index, ..)
@@ -431,8 +427,8 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             p.shared_roll = None;
             let at = state.order.iter().position(|i| *i == index);
             let elsewhere = at.filter(|at| !setup && *at != state.cursor);
-            if elsewhere.is_some_and(|at| !State::in_place(state, at, ties, waiting)) {
-                State::take_place_in_order(state, index, ties, waiting);
+            if elsewhere.is_some_and(|at| !state.in_place(at, ties, waiting)) {
+                state.take_place_in_order(index, ties, waiting);
             }
             (initiative_label(&name), format!(": {}", display(total)))
         }
@@ -501,12 +497,12 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             (label, String::new())
         }
         C::Concentration(_, on) => {
-            p.concentrate(if on { ConcMove::Mark } else { ConcMove::End });
+            p.mark_concentration(on);
             let act = if on { "start" } else { "stop" };
             (format!("{act} concentration for {name}"), String::new())
         }
         C::Concentrate(_, spell) => {
-            let old = p.concentrate(ConcMove::Cast(&spell));
+            let old = p.cast(&spell);
             let ends = old.map(|old| format!("; concentration on {old} ends"));
             let label = format!("concentration on {spell} for {name}");
             (label, ends.unwrap_or_default())
@@ -529,7 +525,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
         _ => return Err("Invalid participant command.".into()),
     };
     if setup {
-        State::sort_initiative(state, ties);
+        state.sort_initiative(ties);
     }
     Ok(said(label, &detail))
 }
@@ -754,7 +750,7 @@ fn join_group(
     rule: &Initiative,
     how: &Joins,
 ) -> Result<String, String> {
-    let waiting = State::moves_after_turn(state);
+    let waiting = state.moves_after_turn();
     if let Some(problem) = &group.problem {
         return Err(format!("{}: {problem}", group.name));
     }
@@ -797,11 +793,11 @@ fn join_group(
     for index in first..state.participants.len() {
         state.order.push(index);
         if state.phase == Phase::Running {
-            State::take_place_in_order(state, index, rule.roster_ties, waiting);
+            state.take_place_in_order(index, rule.roster_ties, waiting);
         }
     }
     if state.phase == Phase::Setup {
-        State::sort_initiative(state, rule.roster_ties);
+        state.sort_initiative(rule.roster_ties);
     }
     Ok(initiative)
 }

@@ -6,8 +6,8 @@ use crate::encounter_run::{Field, FocusTarget, Run, RunGroup};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
+    Window, div, prelude::*, px,
 };
 use theme::{Density, Type, TypeFace, colors};
 use uuid::Uuid;
