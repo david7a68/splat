@@ -268,12 +268,7 @@ impl PackageCopy {
         Ok(copy)
     }
 
-    pub(crate) fn write_campaign(
-        campaigns: &Campaigns,
-        root: &Path,
-        name: &str,
-    ) -> Result<Self, String> {
-        campaigns.check_copy_folder(root)?;
+    pub(crate) fn write_campaign(root: &Path, name: &str) -> Result<Self, String> {
         Self::write_owner(root, name, "campaign")
     }
 
@@ -368,14 +363,6 @@ impl PackageCopy {
         }
     }
 
-    pub fn on_disk(&self) -> bool {
-        self.edits.on_disk()
-    }
-
-    pub fn superseded(&self) -> bool {
-        self.edits.act().superseded()
-    }
-
     pub fn undo_with(&self, mut extra: Vec<FileEdit>) -> Result<ContentEdits, String> {
         extra.extend(self.edits.inverse_files()?);
         ContentEdits::write(extra)
@@ -467,14 +454,6 @@ pub struct ManifestWrite {
 }
 
 impl ManifestWrite {
-    pub fn act(&self) -> &FileAct<Option<String>, String> {
-        self.write.act()
-    }
-
-    pub fn on_disk(&self) -> bool {
-        self.act().changed_file().is_none()
-    }
-
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {
         Self::save(&campaign.path, path, None, text)
     }

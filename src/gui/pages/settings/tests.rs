@@ -34,7 +34,7 @@ fn add_from_switcher(shell: &mut Shell) {
     shell.click(&switcher);
     shell.click(crate::gui::harness::Query::menu("Add campaign"));
     assert_eq!(shell.page(), Page::Settings);
-    assert!(shell.read_app(|app| app.campaigns.form_open()));
+    assert!(shell.read_app(|app| app.campaigns.form_open));
 }
 #[test]
 fn switcher_and_folder_locks_name_the_available_exit() {
@@ -646,9 +646,7 @@ fn open_import_list(shell: &mut Shell) {
     if !shell.has_target("Refresh from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    shell.wait_until("the account's campaigns", |root| {
-        root.app.dndbeyond.loaded()
-    });
+    shell.wait_until("the account's campaigns", |root| root.app.dndbeyond.loaded);
     shell.settle();
 }
 #[test]
@@ -668,9 +666,9 @@ fn signed_in_remote_list_and_link() {
     assert_eq!(shell.campaign().id, current.id);
     shell.click_through(&["Settings", "Add Salt Road from D&D Beyond"]);
     assert!(shell.read_app(|app| {
-        app.dndbeyond
-            .remotes()
-            .any(|remote| remote.name == "Salt Road" && app.campaigns.importing(remote.id))
+        app.dndbeyond.remotes.iter().any(|remote| {
+            remote.name == "Salt Road" && app.campaigns.import_id() == Some(&remote.id)
+        })
     }));
     shell.capture("signed-in__03-import-remote-campaign__1200x800");
     shell.replace_in("Campaign name", "Partial import");
@@ -703,16 +701,17 @@ fn signed_in_remote_list_and_link() {
     assert_eq!(shell.campaign().dndbeyond_campaign_id, current);
     let open = shell.campaign();
     shell.update_app(|app| {
-        app.campaigns.cancel_import();
+        app.campaigns.cancel_form();
         app.campaigns.link(None).unwrap();
     });
     shell.press("escape");
     shell.click("Settings");
     let salt = shell.read_app(|app| {
         app.dndbeyond
-            .remotes()
+            .remotes
+            .iter()
             .find(|remote| remote.name == "Salt Road")
-            .map(|remote| remote.id.to_owned())
+            .map(|remote| remote.id.clone())
             .expect("Salt Road")
     });
     shell.click(&format!("Link Salt Road to {}", open.name));

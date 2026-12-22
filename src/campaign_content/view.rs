@@ -167,8 +167,13 @@ impl CampaignContent {
                 return None;
             }
             if error.contains(MISSING_CAMPAIGN) {
-                let (preview, action) = campaigns.campaign_write_preview(active);
-                Some((preview, Some(action)))
+                Some(if campaigns.holds_manifest(active.id) {
+                    let words = "Campaign.md is missing. Splat still has the copy it last read.";
+                    (words.into(), Some("Write Campaign.md again"))
+                } else {
+                    let words = "Campaign.md is missing, and Splat has no copy. You can write a new one with the default packages.";
+                    (words.into(), Some("Write a new Campaign.md"))
+                })
             } else {
                 Some((error.clone(), None))
             }

@@ -402,9 +402,13 @@ impl Splat {
     /// carry through a move.
     pub(crate) fn campaign_lock(&self, switching: bool) -> Option<&'static str> {
         if let Some(run) = self.encounters.run() {
-            return Some(match run.state().phase {
-                Phase::Running => crate::campaigns::PAUSE_TO_SWITCH,
-                _ => crate::campaigns::CLOSE_TO_SWITCH,
+            return Some(match (&run.state().phase, switching) {
+                (Phase::Running, true) => "Pause the fight to change campaigns.",
+                (_, true) => "Close the fight to change campaigns.",
+                (Phase::Running, false) => {
+                    "Pause the fight to change the folder, the session folder or the link."
+                }
+                _ => "Close the fight to change the folder, the session folder or the link.",
             });
         }
         let (sessions, party) = (&self.sessions, &self.party);

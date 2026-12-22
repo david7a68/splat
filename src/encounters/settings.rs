@@ -2,7 +2,7 @@
 //! value the file held, so a change of the file under it shows.
 
 use super::*;
-use crate::design::save_row::{Changed as Edited, Diagnosis, DraftOrigin, Primary};
+use crate::design::Save;
 use crate::encounter_run::{Phase, RunFolderFault, Standing, UnreadCause};
 use crate::encounter_settings::{
     CombatFolder, Grouping, ReviewedRuns, Rules, move_runs, run_directory, runs_left, same_folder,
@@ -48,11 +48,6 @@ impl RunForm {
     pub fn rejected(&self, field: PartyNumber) -> Option<&str> {
         self.rejected.get(field.label()).map(String::as_str)
     }
-}
-
-pub struct RunRow<'a> {
-    pub state: design::DraftState<'a>,
-    pub changed: bool,
 }
 
 /// A line over a settings form: what is wrong, and the choices it leaves.
@@ -481,48 +476,42 @@ impl Encounters {
         })
     }
 
-    fn form_state<'a>(&self, form: &'static str, changed: bool) -> design::DraftState<'a> {
-        let edited = if changed { Edited::Yes } else { Edited::No };
-        let state = design::DraftState::new(DraftOrigin::Saved, edited, Primary::Draft);
-        let state = state.locks_campaign();
-        if self.settings.saved == Some(form) {
-            state.just_saved()
-        } else if self.settings.failed.contains_key(form) {
-            state.not_saved()
-        } else {
-            state
+    /// What the save row of `form` shows. An unchanged form does not say why Save waits.
+    fn form_save(
+        &self,
+        form: &'static str,
+        changed: bool,
+        waits: Option<&'static str>,
+    ) -> Save<'static> {
+        Save {
+            changed,
+            waits: waits.filter(|_| changed).map(Into::into),
+            failed: self.settings.failed.contains_key(form),
+            saved: self.settings.saved == Some(form),
+            ..Default::default()
         }
     }
 
-    pub fn run_row<'a>(&mut self, active: &Campaign) -> Option<RunRow<'a>> {
+    /// Save also replaces choices that Splat could not read, with no other change.
+    pub fn run_save(&self, active: &Campaign) -> Option<Save<'static>> {
         let snapshot = self.snapshot.as_ref()?;
         let draft = &self.settings.rules;
-        let changed = self.settings_unsaved();
-        let mut state = self.form_state(RULES, changed);
-        let lines = unread_choices(snapshot, active.id);
-        let lines: Vec<_> = lines.iter().map(|(line, _)| line.to_string()).collect();
-        if !lines.is_empty() {
-            let s = if lines.len() == 1 { "" } else { "s" };
-            let lines = splat_campaign::and_list(&lines);
-            state = state.repairs(format!(
-                "Save replaces the unread choice on line{s} {lines} with these settings"
-            ));
-        }
-        if let Some(wait) = self.settings_wait(self.draft_dirty(), true) {
-            state = state.waits(wait);
+        let changed = self.settings_unsaved() || !unread_choices(snapshot, active.id).is_empty();
+        let waits = if let Some(wait) = self.settings_wait(self.draft_dirty(), true) {
+            Some(wait)
         } else if draft
             .edits
             .clash(|field| rule(&snapshot.options.rules, field))
         {
-            state = state.waits(CHOOSE_CONFLICT);
-        } else if !draft.typed.is_empty() {
-            state = state.waits("Correct the fallback party numbers first.");
-        }
-        Some(RunRow { state, changed })
+            Some(CHOOSE_CONFLICT)
+        } else {
+            (!draft.typed.is_empty()).then_some("Correct the fallback party numbers first.")
+        };
+        Some(self.form_save(RULES, changed, waits))
     }
 
     pub fn save_run_settings(&mut self, active: &Campaign) {
-        if !self.run_row(active).is_some_and(|row| row.state.can_save()) {
+        if !self.run_save(active).is_some_and(|save| save.can_save()) {
             return;
         }
         let Some(snapshot) = &self.snapshot else {
@@ -572,6 +561,7 @@ impl Encounters {
             })
             .collect();
         if let Some(last) = notes.last_mut() {
+            last.words += " Save replaces it with the settings here.";
             last.file = Some(active.path.join("Campaign.md"));
         }
         notes
@@ -706,34 +696,25 @@ impl Encounters {
         Ok(left.has_files().then(|| Arc::clone(left)))
     }
 
-    pub fn folder_row<'a>(&mut self, kind: CombatFolder, active: &Campaign) -> Option<RunRow<'a>> {
-        let runs = kind == CombatFolder::Runs;
-        let left = if runs {
-            self.runs_left_now(active)
-        } else {
-            Ok(None)
+    pub fn folder_save(&mut self, kind: CombatFolder, active: &Campaign) -> Option<Save<'static>> {
+        self.snapshot.as_ref()?;
+        let left = match kind {
+            CombatFolder::Runs => self.runs_left_now(active),
+            _ => Ok(None),
         };
-        let file = kind.value(&self.snapshot.as_ref()?.options);
-        let changed = self.folder_unsaved(kind);
-        let mut state = self.form_state(kind.label(), changed);
-        if !changed && file.problem().is_some() {
-            state = state.check(Diagnosis::unreadable());
-        }
-        if let Some(wait) = self.settings_wait(self.folder_locked(kind), true) {
-            state = state.waits(wait);
+        let waits = if let Some(wait) = self.settings_wait(self.folder_locked(kind), true) {
+            Some(wait)
         } else if self.folder_clash(kind) {
-            state = state.waits(CHOOSE_CONFLICT);
+            Some(CHOOSE_CONFLICT)
         } else {
-            state = match left {
-                Err(_) => state.waits("Check the run folder below."),
-                Ok(Some(left)) if left.movable() => state.commits_elsewhere(CHOOSE_MOVE),
-                Ok(Some(_)) => {
-                    state.commits_elsewhere("Choose below to leave these files in place.")
-                }
-                Ok(None) => state,
-            };
-        }
-        Some(RunRow { state, changed })
+            match left {
+                Err(_) => Some("Check the run folder below."),
+                Ok(Some(left)) if left.movable() => Some(CHOOSE_MOVE),
+                Ok(Some(_)) => Some("Choose below to leave these files in place."),
+                Ok(None) => None,
+            }
+        };
+        Some(self.form_save(kind.label(), self.folder_unsaved(kind), waits))
     }
 
     pub fn save_folder(&mut self, kind: CombatFolder, active: &Campaign) {

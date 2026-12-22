@@ -10,6 +10,19 @@ use gpui::{
     Styled, Window, div, prelude::*, px,
 };
 
+#[derive(Default)]
+pub struct State {
+    pub(crate) focus_session_folder: bool,
+    pub(crate) issues_open: [Option<bool>; 2],
+    pub(crate) review_start: usize,
+    pub(crate) focus_repair: Option<String>,
+    pub(crate) repair_editors: std::collections::HashMap<(uuid::Uuid, String), kit::EditorHandle>,
+    pub(crate) repairs_open: std::collections::BTreeSet<String>,
+    pub(crate) packages: kit::KeyList,
+    pub(crate) entries: kit::KeyList,
+    pub(crate) entries_index: kit::KeptIndex,
+}
+
 fn id(prefix: &str, uuid: uuid::Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
 }

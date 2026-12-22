@@ -988,7 +988,7 @@ impl CampaignContent {
         active: Option<Campaign>,
     ) {
         let write = match result {
-            Ok(w) => std::rc::Rc::new(w),
+            Ok(write) => write,
             Err(e) => {
                 self.answer = Some(e);
                 return;
@@ -998,7 +998,7 @@ impl CampaignContent {
             None => "Campaign.md was written again.".into(),
             Some(label) => format!("{label}: {}", write.message()),
         };
-        campaigns.manifests.insert(id, write.clone());
+
         campaigns
             .packages
             .done(id, words, format!("Undo write {}", write.path), move |c| {

@@ -1445,9 +1445,11 @@ fn the_switcher_changes_the_campaign() {
     assert_eq!(std::fs::read(&settings).unwrap(), outside);
     shell.expect_unclipped("Switch failed");
     assert!(
-        shell.read_app(|app| app.campaigns.switch_error().is_some_and(|why| why
-            .contains("The Emberfall Marches")
-            && why.contains("Quiet Harbor"))),
+        shell.read_app(
+            |app| app.campaigns.switch_error.as_deref().is_some_and(|why| why
+                .contains("The Emberfall Marches")
+                && why.contains("Quiet Harbor"))
+        ),
         "name the destination and the campaign still open"
     );
     assert_eq!(

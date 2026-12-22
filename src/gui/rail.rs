@@ -110,7 +110,7 @@ pub fn render(
 fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
-    let lock = campaigns.switcher_lock(blocked).map(str::to_owned);
+    let lock = campaigns.lock(blocked).map(str::to_owned);
     let active = campaigns.active_id();
     let mut options: Vec<_> = campaigns
         .labeled_campaigns()
@@ -124,7 +124,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
     );
     options.extend(active.map(|_| (None, "Close campaign".to_owned())));
     let name = format!("Active campaign: {label}");
-    let failed = campaigns.switch_error().and(active);
+    let failed = campaigns.switch_error.as_deref().and(active);
     let mut menu = Dropdown::keyed("active-campaign", name, options, active.map(Some))
         .group_at(group)
         .when_some(failed, |menu, id| {
@@ -140,7 +140,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
             let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
             if *id != campaigns.active_id()
                 && id.is_none_or(known)
-                && campaigns.switcher_lock(root.app.blocked_switch()).is_none()
+                && campaigns.lock(root.app.blocked_switch()).is_none()
                 && root.can_leave_campaign()
             {
                 root.app.campaigns.choose(*id);
@@ -173,7 +173,7 @@ fn statuses(
     let app = &root.app;
     let mut faults = v_flex().gap(RAIL_ITEM_GAP);
     let mut facts = v_flex().gap(RAIL_ITEM_GAP);
-    if let Some(reason) = app.campaigns.switch_error() {
+    if let Some(reason) = app.campaigns.switch_error.as_deref() {
         let status = Status::new(icons::ERROR, "Switch failed", c.result.error);
         let line = status_link("rail-switch-error", status)
             .hint(format!("{reason} Open Settings to review the campaigns."))
