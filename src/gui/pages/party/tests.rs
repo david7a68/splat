@@ -123,6 +123,10 @@ fn list_and_sheet() {
     shell.capture("party__03-member-focused__1200x800");
     shell.press("enter");
     shell.expect_member(&members[0], "Up and Enter open the first member");
+    shell.click("Equipped Plate Armor");
+    shell.expect_words("Heavy armor. AC 18.");
+    shell.capture("party__03b-equipped-item__1200x800");
+    shell.click("Equipped Plate Armor");
     shell.click(&format!("id:party-member-{}", members[1]));
     for (tab, page, step) in [
         ("Stat block", 0, "04-page-stat-block"),

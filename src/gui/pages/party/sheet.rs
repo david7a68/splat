@@ -19,7 +19,8 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    overview_death_saves, sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
+    definition_words, overview_death_saves, sheet_chips, sheet_entries, signed, skill_order,
+    spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::sync::Arc;

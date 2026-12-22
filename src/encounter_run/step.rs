@@ -16,20 +16,6 @@ pub(super) struct Step {
     pub log: (usize, Vec<String>),
     /// The rest, with no rows and no Log. Only what differs is the act's.
     pub rest: [State; 2],
-    /// The row that waits for the end of its turn to move.
-    pub waits: [Option<usize>; 2],
-    /// Whether the DM settled a tie.
-    pub settled: [bool; 2],
-}
-
-/// Whether a tie stands against the roster, as the DM can settle it.
-fn settled(state: &State) -> bool {
-    let total = |row: usize| state.participants[row].initiative;
-    let mut rows = state.order.iter().enumerate();
-    rows.any(|(at, row)| {
-        let mut above = state.order[..at].iter();
-        above.any(|other| other > row && total(*other) == total(*row))
-    })
 }
 
 fn turn(state: &State) -> (Phase, u64, Option<usize>) {
@@ -39,8 +25,6 @@ fn turn(state: &State) -> (Phase, u64, Option<usize>) {
 
 impl Step {
     pub fn between(mut before: State, mut after: State) -> Self {
-        let waits = [before.moves_after_turn(), after.moves_after_turn()];
-        let settled = [settled(&before), settled(&after)];
         let mut was = std::mem::take(&mut before.participants).into_iter();
         let rows = std::mem::take(&mut after.participants).into_iter();
         let rows = rows.map(|now| [was.next(), Some(now)]).enumerate();
@@ -49,8 +33,6 @@ impl Step {
             rows: rows.filter(|(_, [was, now])| was != now).collect(),
             log: (log, std::mem::take(&mut after.log).split_off(log)),
             rest: [before, after],
-            waits,
-            settled,
             ..Self::default()
         }
     }
@@ -67,17 +49,22 @@ impl Step {
         (was != now).then(|| (was.0 != now.0, now.2))
     }
 
-    /// Take the act back in this state, or do it again (`forward`).
-    pub fn travel(&self, state: &mut State, roster_ties: bool, forward: bool) {
+    /// Whether the act changed the order of the turns or a total, which the order comes from.
+    pub fn orders(&self) -> bool {
+        let mut rows = self.rows.values();
+        self.rest[0].order != self.rest[1].order
+            || rows.any(|[was, now]| {
+                was.as_ref().map(|p| p.initiative) != now.as_ref().map(|p| p.initiative)
+            })
+    }
+
+    /// Take the act back in this state, or do it again (`forward`). Of the steps that order the
+    /// turns only the newest one goes (`Run::end_steps`), so the order is as the act left it.
+    pub fn travel(&self, state: &mut State, forward: bool) {
         let side = usize::from(forward);
         let (from, to) = (&self.rest[1 - side], &self.rest[side]);
-        let waits = self.waits[side].or(state.moves_after_turn());
-        let current = turn(state).2;
-        let roster_ties = roster_ties && !settled(state) && !self.settled[side];
-        let mut placed = BTreeSet::new();
+        let mut row = turn(state).2;
         for (&at, both) in &self.rows {
-            let [was, now] = [0, 1].map(|side| both[side].as_ref().map(|p| p.initiative));
-            placed.extend((was != now).then_some(at));
             match (both[side].clone(), state.participants.get_mut(at)) {
                 (Some(mut p), Some(now)) => {
                     // What the sheet confirmed is no part of the act.
@@ -88,22 +75,11 @@ impl Step {
                 (None, _) => state.participants.truncate(at),
             }
         }
-        let mut row = current;
         if self.turned().is_some() {
             (state.phase, state.round, row) = turn(to);
         }
-        let moved = from.order != to.order;
-        if moved || !placed.is_empty() || row != current {
-            // The act's own rows go back beside the rows that they stood after.
-            let own = |row: &usize| placed.contains(row) || (moved && placed.is_empty());
-            let mut ties = std::mem::take(&mut state.order);
-            ties.retain(|row| !own(row));
-            for (at, &row) in to.order.iter().enumerate().filter(|(_, row)| own(row)) {
-                let mut above = to.order[..at].iter().rev();
-                let above = above.find_map(|row| ties.iter().position(|other| other == row));
-                ties.insert(above.map_or(0, |at| at + 1), row);
-            }
-            state.stand(ties, roster_ties, waits.filter(|_| waits == row));
+        if from.order != to.order {
+            state.order.clone_from(&to.order);
         }
         let at = state.order.iter().position(|at| Some(*at) == row);
         state.cursor = at.unwrap_or(0);

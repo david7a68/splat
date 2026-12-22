@@ -777,6 +777,16 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let before = before.replace("\r\n", "\n");
         assert_eq!(read(&file), format!("{before}{outside}"));
     }
+    // The row is at the end of the file, with no line end, and the DM adds a line under it.
+    let last = entry.split("## Rule choices").next().unwrap().trim_end();
+    assert!(last.lines().last().unwrap().starts_with("  - Only:"));
+    fs::write(&file, last).unwrap();
+    bench.frame();
+    bench.open("Package.md");
+    bench.library.choose_open(&bench.campaigns);
+    fs::write(&file, read(&file) + "- [ ] More games\n").unwrap();
+    assert_eq!(bench.undo("Undo package choice"), None);
+    assert_eq!(read(&file), format!("{last}\n- [ ] More games\n"));
     // The save writes a link of the row above in full, so this row moves in the file.
     let mut builtin = content::builtin::entries().iter();
     let short = builtin.find(|entry| entry.kind != "package").unwrap().id;

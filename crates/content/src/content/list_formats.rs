@@ -1913,8 +1913,14 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
 /// `now` with the package's row as it was `before` an act, or without a row that the act
 /// added. None: the row is not as the act left it.
 pub fn undo_package_row(now: &str, [before, after]: &[String; 2], package: Uuid) -> Option<String> {
-    let texts = [before, after, now].map(crate::normalise_line_endings);
-    let [before, after, now] = &texts;
+    let whole = |text| {
+        let mut text = crate::normalise_line_endings(text).into_owned();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text
+    };
+    let [before, after, now] = &[before, after, now].map(whole);
     let place = |text: &str| {
         let mut tasks = package_tasks(text).into_iter();
         tasks.position(|task| Uuid::parse_str(&task.id) == Ok(package))

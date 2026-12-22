@@ -100,7 +100,7 @@ impl Run {
         let edited = edited.filter(|_| typed.is_some()).cloned();
         let mut before = self.state.clone();
         if let Some(step) = &edited {
-            step.travel(&mut before, self.initiative.roster_ties, false);
+            step.travel(&mut before, false);
         }
         let results = self.save_results(&command);
         let cast = self.cast_for_step(&command, &results);

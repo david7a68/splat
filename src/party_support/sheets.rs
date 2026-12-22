@@ -665,6 +665,11 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
 
 const NO_DESCRIPTION: &str = "No description supplied.";
 
+pub fn definition_words(def: &Value) -> String {
+    let words = def["description"].as_str().or(def["snippet"].as_str());
+    character::description_text(words.unwrap_or(NO_DESCRIPTION))
+}
+
 fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
     let def = Some(&v["definition"])
         .filter(|def| def.is_object())
@@ -705,9 +710,7 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
         let dice = def["damage"]["diceString"].as_str();
         meta.extend(dice.map(|dice| format!("Printed damage: {dice}")));
         meta.extend((def["armorClass"].as_u64()).map(|ac| format!("Armor value: {ac}")));
-        let words = def["description"].as_str().or(def["snippet"].as_str());
-        let words = character::description_text(words.unwrap_or(NO_DESCRIPTION));
-        entry.body = SheetBody::Prose(words);
+        entry.body = SheetBody::Prose(definition_words(def));
     }
     entry.meta = meta.join(" · ");
     Some(entry)

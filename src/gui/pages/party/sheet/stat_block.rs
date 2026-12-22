@@ -404,16 +404,27 @@ impl<'a> Sheet<'a> {
         Some(column.child(links).children(texts))
     }
 
-    fn equipped(&self) -> Option<gpui::Div> {
+    fn equipped(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         let attacks = self.record.character.attacks.iter();
         let weapons: HashSet<_> = attacks
             .filter_map(|attack| attack["name"].as_str())
             .collect();
+        let mut row = kit::wrapping_row().gap_x(M);
+        row = row.child(kit::secondary_text("Equipped"));
+        let mut texts = Vec::new();
         let items = self.record.inventory.iter().filter(|item| item.equipped);
-        let items = items.map(|item| item.name.as_str());
-        let items: Vec<_> = items.filter(|name| !weapons.contains(name)).collect();
-        let shown = !self.filtered() && !items.is_empty();
-        shown.then(|| kit::fact::fact_line("Equipped", items))
+        let mut items = items
+            .filter(|item| !self.filtered() && !weapons.contains(item.name.as_str()))
+            .peekable();
+        items.peek()?;
+        for item in items {
+            let key = self.key(&format!("equipped-{}", item.id));
+            let words = || prose(Some(&item.name), &definition_words(&item.definition));
+            texts.extend(self.open(&key).then(words));
+            let link = self.fold_link(key, &item.name, cx);
+            row = row.child(link.name(format!("Equipped {}", item.name)));
+        }
+        Some(kit::v_flex().child(row).children(texts))
     }
 }
 
@@ -492,7 +503,7 @@ pub(super) fn body(
     let actions = sheet.actions(attacks, cx);
     let (casting, reader) = sheet.casting(levels, cx).unzip();
     let traits = sheet.traits(cx);
-    let equipped = sheet.equipped();
+    let equipped = sheet.equipped(cx);
     let content = kit::v_flex().gap(S);
     let content = if room >= LIST_MEASURE && casting.is_some() && actions.is_some() {
         let left = kit::v_flex().flex_1().min_w_0().gap(S);
