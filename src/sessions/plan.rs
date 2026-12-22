@@ -1222,7 +1222,7 @@ impl Sessions {
         };
         self.asks.push(Ask::ReadRuns);
         self.acts.done(
-            format!("form:{}", target.path.display()),
+            target.path.display(),
             deleted.message(),
             format!("Undo delete run “{}”", deleted.encounter),
             move |sessions| {
@@ -1231,6 +1231,9 @@ impl Sessions {
                 Ok(())
             },
         );
+        if let Some(session) = self.selected {
+            self.acts.owned_by(session);
+        }
     }
 
     /// Why a run that the plan asked for did not open.

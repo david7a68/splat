@@ -421,12 +421,13 @@ fn detail_footer(
         let message = kit::Message::new(kit::Tone::Info, offer.words);
         message.action(update).into_any_element()
     }));
-    let key = crate::sessions::page::event_key(id);
-    let road = format!(":{id}");
+    let keys = [
+        crate::sessions::page::event_key(id),
+        crate::sessions::page::road_key(id),
+    ];
     let sessions = &root.app.sessions;
     let of_links = |act: &&crate::design::acts::Act<_>| {
-        let planned = act.object.starts_with("road:") && act.object.ends_with(&road);
-        planned || act.object == key || crate::design::acts::Acts::is_refusal(act)
+        keys.contains(&act.object) || crate::design::acts::Acts::is_refusal(act)
     };
     footer.extend(kit::acts(
         "timeline-link-acts",

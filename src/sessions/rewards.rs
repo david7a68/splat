@@ -475,6 +475,7 @@ impl Sessions {
                 undone.map(drop).map_err(failed)
             },
         );
+        self.acts.owned_by(note);
         Ok(Some(at + end))
     }
 
