@@ -76,8 +76,9 @@ items. With enough space you can read the selected character sheet beside the in
 - **Remove a container.** Empty it first. Move items you want to keep and any coins on
   D&D Beyond.
 
-An item that Splat cannot change shows the reason with a warning icon. In either search field,
-use the arrow keys to choose a row and Enter to open its question. Escape goes one step back.
+An item that Splat cannot change shows the reason with a warning icon. Click it to see its
+details. For any item, press Enter or choose **Details…** in its row menu. In either search
+field, use the arrow keys to choose a row first. Escape goes one step back.
 
 Splat asks before it adds or removes items, because it cannot undo those changes.
 If the reply is lost, check the quantity before trying again. Splat never resends a change
