@@ -1,6 +1,6 @@
 //! Schema 2 campaign lists and encounter tables. Unknown text stays in the source.
 use super::{
-    Entry, Mapping, Value, formats,
+    DataFence, Entry, Mapping, Value, formats,
     layout::{Cell, Document, Fault, Flag, FlagKind, apply},
     patch_fields,
 };
@@ -1683,16 +1683,15 @@ fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
             .unwrap_or(start);
         ranges.push(start..end);
     }
-    if let Some(at) = body.find("<!-- splat:yaml path=splat_list_data -->") {
+    if let Ok(Some(fence)) = DataFence::find(body, "splat_list_data") {
+        let at = body[..fence.block.start]
+            .rfind("<!-- splat:yaml")
+            .unwrap_or(0);
         let start = body[..at]
             .rfind("## Splat data")
             .filter(|n| body[*n + "## Splat data".len()..at].trim().is_empty())
             .unwrap_or(at);
-        if let Some(open) = body[at..].find("```yaml").map(|n| at + n + 7)
-            && let Some(end) = body[open..].find("```").map(|n| open + n + 3)
-        {
-            ranges.push(start..end);
-        }
+        ranges.push(start..fence.block.end);
     }
     ranges.sort_by_key(|r| r.start);
     ranges
