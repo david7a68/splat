@@ -2195,7 +2195,7 @@ mod tests {
         );
         let hit = "Natural 20 · 24 vs AC 16 · 20 damage";
         assert_eq!((run.amount(), run.badge_of(1).as_str()), ("20", hit));
-        assert!(run.row_badge_detail(1).is_some() && run.has_inspiration(1) == false);
+        assert!(run.row_badge_detail(1).is_some() && !run.has_inspiration(1));
         // Defences: a plain one gives one number, a limited one both, and the DM decides.
         for (words, badge, choices) in [
             (
@@ -2544,7 +2544,8 @@ mod tests {
             .unwrap()
             + 1;
         let old = run.row(1).hp();
-        let acts: [(&str, fn(&mut Run), bool); 5] = [
+        type Case = (&'static str, fn(&mut Run), bool);
+        let acts: [Case; 5] = [
             ("Stop", |run| run.disarm(), false),
             (
                 "a refused hit",

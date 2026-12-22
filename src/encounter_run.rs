@@ -1279,12 +1279,6 @@ impl Run {
         sync.stop_simulating();
         sync.simulate_read(character, max_hp, damage + more_damage);
     }
-    #[cfg(test)]
-    fn stop_simulating_sync(&mut self) {
-        self.syncs
-            .values_mut()
-            .for_each(crate::combat_sync::CombatSync::stop_simulating);
-    }
     #[cfg(any(test, feature = "test-support"))]
     pub fn log_len(&self) -> usize {
         self.state.log.len()

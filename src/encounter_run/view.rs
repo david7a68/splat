@@ -689,10 +689,10 @@ pub fn concentration_mark() -> (String, crate::design::Color) {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{linked, run};
-    use super::super::{AddedFrom, arrivals, notes, start::TAG_LIMIT};
+    use super::super::{arrivals, notes};
     use super::*;
     use splat::content::Entry;
-    use splat::content::overrides::{Overrides, Row};
+    use splat::content::overrides::Row;
     use std::sync::Arc;
 
     #[test]

@@ -1037,7 +1037,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
         shell.press("down enter");
         shell.type_text("7");
     }
-    let picked = shell.read_run(|run| run.arrival_offer.picks.iter().copied().collect::<Vec<_>>());
+    let picked = shell.read_run(|run| run.arrival_offer.picks.clone());
     assert_eq!(picked.len(), 1);
     let words = shell.read_run(|run| {
         run.typed(&picked[0].to_string(), Field::Total)
