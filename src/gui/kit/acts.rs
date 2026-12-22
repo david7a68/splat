@@ -19,10 +19,26 @@ pub fn acts<'a, W: 'static>(
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
 ) -> Vec<AnyElement> {
-    guarded(id, scope, acts, cx, world, store, |_| true)
+    guarded(
+        id,
+        scope,
+        acts,
+        cx,
+        world,
+        store,
+        Guard {
+            blocked: None,
+            allow: |_| true,
+        },
+    )
 }
 
-/// `acts` whose Undo runs only while `allow` says so, for an Undo that can leave the campaign.
+pub struct Guard {
+    pub blocked: Option<&'static str>,
+    pub allow: fn(&mut SplatRoot) -> bool,
+}
+
+/// Show the current lock and check again at the press.
 pub fn guarded<'a, W: 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -30,7 +46,7 @@ pub fn guarded<'a, W: 'static>(
     cx: &Context<SplatRoot>,
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
-    allow: fn(&mut SplatRoot) -> bool,
+    Guard { blocked, allow }: Guard,
 ) -> Vec<AnyElement> {
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
@@ -53,7 +69,7 @@ pub fn guarded<'a, W: 'static>(
                     undo(world(root), store, order);
                 }
             });
-            message = message.action(Undo::new(scope, Some(order), button, press));
+            message = message.action(Undo::new(scope, Some(order), button, press).blocked(blocked));
         }
         for (label, run) in act.offers.clone() {
             message = message.action(

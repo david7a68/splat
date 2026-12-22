@@ -107,6 +107,11 @@ fn link_and_folder() {
         )),
         (Some(other), "Leave this draft".to_owned())
     );
+    std::fs::write(moved.join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
+    shell.update_and_notify(|root| root.app.campaigns.reload_from_disk());
+    shell.click("Campaign");
+    let fault = shell.read_app(|app| app.campaigns.manifest_error(first).unwrap().to_owned());
+    assert!(shell.shows_text(&fault));
 }
 
 fn expect_mixed_package(shell: &mut Shell) {
@@ -672,6 +677,17 @@ fn packages_review_and_apply() {
     shell.expect_bounds("Apply 1 change", "the list shows with its Apply");
     shell.capture("campaign-content__19-package-changes-to-review__1200x800");
     shell.click("Old Rod (item): remove; no current entry uses it");
+    let old = active.path.join(OLD);
+    let words = std::fs::read_to_string(&old).unwrap();
+    std::fs::write(&old, format!("{words}Keep it.\n")).unwrap();
+    recheck(&mut shell);
+    shell.expect_target(
+        "Old Rod · On hold · It has personal notes.",
+        "the change is on hold",
+    );
+    std::fs::write(&old, words).unwrap();
+    recheck(&mut shell);
+    shell.expect_target("Apply changes", "Old Rod is still unticked");
     shell.expect_unclipped(&format!("Open {KEPT} in Library"));
     shell.click(&format!("Open {KEPT} in Library"));
     crate::gui::pages::library::tests::loaded(&mut shell);
