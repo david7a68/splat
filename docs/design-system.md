@@ -1616,92 +1616,36 @@ A package entry with a link that only this campaign can follow says so, and offe
 
 ## Files and recovery
 
-When a single save finds its input missing, keep the draft and ask the DM how to proceed.
-A batch or Undo has no new words to save. Refuse it and name the missing file.
-When another file occupies a new path, say that the file already exists.
+A write replaces a file only while the file holds the bytes that Splat read. `file_batch` refuses any other
+write and names the file (`<file> changed on disk. No outside edit was replaced.`). When the file of a draft
+is gone, keep the draft and ask the DM what to do. A change of several files, or an Undo, has no new words
+to save: refuse it and name the file. A change of several files writes all of them or none.
 
-Move a single session note to Trash at once and offer Undo. Ask first if deletion is
-permanent or covers several files. Show which files will go and what will stay.
-For a session deletion or package unregistration, bind the answer to the object and the open
-question. Ignore an answer from an earlier question, even for the same object.
+Deleting a single session note moves it to the Trash at once, with an Undo. Ask first when the disk has no
+Trash, or when several files share the session's id. Name the files that go and what stays.
 
-Splat reads schema 2 and Timeline version 3 only. A file with another version is an unreadable file: name its
-path and the reason, as for any unreadable file. Reading and polling write nothing. `splat check` reports
-schema-2 flags and unreadable files by path and line, and opens no window. Malformed
-flat properties stay on disk; a line warning keeps the note available. Campaign packages use tasks; a toggle
-changes one character. Rule choices, group members and saved rosters use tables. Bad cells name their line and
-stay on disk. Encounter and group notes forms show DM prose with managed tables outside the form. New files
-use the entry name. End fences use folded Splat data callouts; empty defaults need no fence.
+Splat reads schema 2 and Timeline version 3 only. A file with another version is a file that cannot be read.
+Reading writes nothing. `splat check <folder>` lists every file that Splat cannot read, or reads in part,
+and opens no window. A wrong field stays on disk, with a warning that names its line, and the rest of the
+note works.
 
-On window focus, check campaign notes and registered package folders. Reload changed catalogues; compare the
-disk text when a draft's file changed. Duplicate identities keep both files visible with a warning. A roster row and its message give that fault the
-same warning tone; only a file that cannot be read is an error, and both block a fight. Saves
-write only the open file. A renamed copy comes first, otherwise the newest file does. Encounters block
-ambiguous creatures; Open in Library opens the first repair action's file. Encounter search names hidden
-duplicate notes and offers file-specific identity repair with Undo.
+When the window gets the focus, look at the files of the campaign and of the registered packages again. A
+draft whose file changed keeps both versions, and the DM chooses.
 
-Library and creature repairs say “These two files claim to be the same entry,” with the file names.
-World note repairs use “note”, including in Encounter search, their actions and Undo.
-The duplicate repair has one form on Library, World and Encounters (`world::DuplicateIdentity`, `separate_choice`,
-`duplicate_consequence`): the warning, then one repair per file, each with what it leaves its users (the encounters
-that use the entry, or the note's existing links) as its help line under it (M8). Library says it in its footer (a
-`Notice` with its choices); World's reader and the encounter search say it in their body (`BodyFault`).
-Sessions use “session” for their repair and Undo actions. World rows say `Same note in two files`, including in Lookup. Other rows say `Same entry in two files`. World repairs say `Make <file> a separate note` and offer `Undo separate note`. Other bordered secondary repairs say `Make <file> a separate entry`. Library, Sessions and the encounter
-and group editors keep one result and Undo per separated file. Show the newest first. The footer button
-says `Undo`. Its hint and accessible name give the full action. For one repair, the message gives the file
-name. The full action is `Undo separate entry` in Library, `Undo separate session` in Sessions and
-`Undo separate <file>` in the encounter and group editors. For several repairs, the message and the
-full action give the path from the folder. Use full paths when two folders have the same relative path.
-Each repair choice keeps the campaign or package, its folder, the relative path and the ID the file claimed.
-Check these before saving a draft and again in the bytes to change. Check every file of a folder repair before
-writing the first one. If a copy no longer matches, name the file and leave it alone. In Sessions, also refuse
-a copy outside the current session folder.
-A successful Undo, a new action on that file, a save of that file or a reload that confirms a change
-ends its result. A failed Undo keeps the result and says why. In the encounter and group editors, the creature search shows the
-campaign’s repairs and any failure in the editor’s footer. Folder repairs use `separate
-entries` and `Undo separate entries`, with one guarded Undo per owner and folder. Only the original campaign folder shows
-its repair and accepts its Undo. A shared package keeps its repair wherever that package is registered.
-In Library, each single-file
-or folder choice states which file or folder an encounter will keep or use, in its help line (`Choice::help`, ruling
-M8), which the typed message draws: muted `Small` words `XS` under its own choice, at the message's words, then `L`
-from that help line to the next choice (`M` before a red one). Library, World and the encounter search draw them in the
-duplicate repair's one form (M0178), the choices starting at the message text edge, not at the warning bar. In Library the duplicate warning and its choices form a section below the reader or
-the editor. Open it at first. Let the DM fold it while comparing the files. Keep other warnings,
-heading fixes and results in the footer. These include package use, a manifest write, a file or
-folder repair, the offer to change links after a rename and its result, a copied package's
-registration with `Use the copy in encounters`, a package entry's `<entry> links to <name>, which is in this campaign only. Another campaign that uses <package>
-will not find it.` with its copy
-action and result, and any page error. When opening an entry widens the scope, the footer says
-`Scope is now All sources, to show <name>.` This notice stays until the DM changes scope, searches,
-goes Back or Forward, or changes mode. The footer keeps results and recovery actions
-clear of the editor. A result with a live Undo comes first (Discard's, the heading and stat
-fixes', a write's), because a broken file's reason never clears after Discard or Reload; then Save's reason (a repair
-draft's parse error with a broken manifest's recovery, a refusal before the write, the disk's failure); then the
-notices: results with no Undo, the link Campaign sent the DM to fix, each broken link, the first heading, a stat line.
-With none of these, the footer says why other actions wait for the draft, as an info message
-with its bar and icon. Keep the footer below the empty reader or a form in its place, with
-Remove's `Undo remove <name>`.
-A file that changed on disk keeps its results, its duplicate warning and the page's error in the
-pane's footer under the comparison, which owns the pane's body; its own warning and choices stay above it. Every
-Library footer is a typed `Messages` footer: each kept result is a line of its store with its ticket, and a press acts
-by that ticket (M-L0.4b). Each repair choice of the duplicate warning (`Make <file> a separate entry`, `Make all N
-files in <folder>/ separate entries`) says in a help line under it which encounters keep or will then use which files
-(ruling M8). The link offer after a
-rename and its result belong to the renamed entry: they show only in its reader, stay hidden while another entry is
-open, and end on its next link update or saved edit (a saved edit ends the earlier offer whatever it offers), on
-Undo, or when a file the update wrote changes on disk. An offer is checked again on every load and before its write:
-its entry still has the new name, and neither name names another entry, or it goes and writes nothing.
-The Library uses its index to count links and select the files to check. While a worker checks
-the folders and prepares the changes, Update waits and says why. Leaving the entry, changing
-the catalogue or starting a draft cancels the check. The offer stays while it still applies. Just before
-the write, Splat reads the entry's own file from disk; if it no longer has the new name, the update writes nothing
-and says `No links were changed. This entry changed on disk since it was renamed. Reload from disk, then rename it
-again.` Each linking file must still hold what was read. Splat skips a changed file and names it.
-Undo restores only the files that update wrote, so another entry's link update stays. After Undo the links say the
-old name again, so the offer comes back in the result's place; pressing it again is a new update with its own Undo.
-An `L` gap separates choices. Name the folder when filenames match. Making an entry separate also sets
-its name and matching first heading to its file stem. Other actions name encounters whose source will
-change; results explaining which entry an encounter will use are Small muted text below the action.
+**Two files with one id.** Both files stay and work as files, and what needs one of them waits: a fight, a
+link, a new World name. Rows say `Same note in two files` for World notes and `Same entry in two files` for
+the others, with the warning icon. Only a file that cannot be read is an error.
+
+The repair is `Make <file> a separate note`, `entry` or `session`, one button for each file, under `These
+two files claim to be the same note.` The file with the longest path comes first, because a copy has the
+longer name. Under each button, help says what follows for the encounters or the links that use the id
+(`Existing links keep Rook.md.`, `Ash Watch will then use Rook copy.md.`). Library shows the repair in a
+section under the reader, open at first, so the DM can fold it while they compare the files. For a copied
+folder it also offers `Make all <N> files in <folder>/ separate entries`.
+
+A repair writes only a file that still holds what Splat read, and only while its campaign or package is the
+one that the DM saw. It gives the file a new id and the name of the file. Each result names its file and has
+its own Undo. An Undo that is refused keeps the result and says why.
 
 ## Campaign
 
