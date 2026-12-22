@@ -13,7 +13,7 @@ pub struct State {
     archives: Option<archives::Cleanup>,
     scan: Option<archives::Scan>,
     account_question: Option<account::Question>,
-    account_open: bool,
+
     pub(crate) cookie_help_open: bool,
     touchpad_open: bool,
 
@@ -30,11 +30,6 @@ pub(crate) enum Reveal {
     Touchpad,
     Instructions,
     SavedKeys,
-}
-
-pub(crate) fn open_connect(root: &mut SplatRoot) {
-    root.pages.settings.account_open = true;
-    root.pages.settings.reveal = Some(Reveal::Connect);
 }
 
 pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement) -> AnyElement {
@@ -186,15 +181,7 @@ pub(crate) fn render_account(
             .into_any_element(),
     );
     let campaigns = kit::v_flex().child(list).child(results);
-    let account = kit::v_flex()
-        .child(account)
-        .children(
-            root.app
-                .settings
-                .error()
-                .map(|e| kit::Message::new(kit::Tone::Error, e.to_owned())),
-        )
-        .child(about(root, cx));
+    let account = kit::v_flex().child(account).child(about(root, cx));
     let body = layout.draw(campaigns, account);
     root.pages.settings.reveal = None;
     div()

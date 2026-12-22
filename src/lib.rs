@@ -968,7 +968,7 @@ impl Splat {
         let copy = self.encounters.run_copy_label();
         if let Some(run) = self.encounters.run_mut() {
             run.copy_label = copy;
-            run.account_status = Some(self.settings.connection_status());
+            run.account_status = Some(self.settings.status());
             run.recording_notice = self.sessions.run_notice();
             let notes = self.sessions.notes_open;
             let panel = self.lookup.place() == lookup::Place::Panel || notes;

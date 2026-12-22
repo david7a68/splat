@@ -321,34 +321,26 @@ fn trackers_fault(
 /// The account's line: two rows high, so a longer status never moves the others.
 fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let app = &root.app;
-    let (account, state) = (app.settings.account(), app.settings.rail_status());
-    let out = app.settings.signed_out();
-    if account == Account::RemovalFailed || account == Account::Failed && !out {
+    let (account, state) = (app.settings.account(), app.settings.status());
+    if matches!(account, Account::RemovalFailed | Account::Failed) {
         return status_link("rail-account", Status::of(&state))
             .hint("Open Campaigns and account to see what failed and try again.")
             .on_click(cx.listener(|root, _, window, cx| root.open_account(window, cx)))
             .into_any_element();
     }
     let hint = match account {
-        Account::Failed => "Signed out of D&D Beyond",
+        Account::SignedOut => "Signed out of D&D Beyond",
         Account::NotConnected => {
             "Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party."
         }
         Account::Connected => "Connected to D&D Beyond",
-        _ => state.word,
-    };
+        _ => app.settings.problem().unwrap_or(state.word),
+    }
+    .to_owned();
     let updating = app.party.connected() && app.party.busy();
-    let shown = match account {
-        Account::KeyringWarning => crate::design::Status {
-            word: "Connected",
-            ..state
-        },
-        _ => state,
-    };
-    let second = match (account, updating) {
-        (Account::KeyringWarning, _) => Some("Not remembered"),
-        (_, true) => Some("Updating"),
-        _ => None,
+    let second = match account {
+        Account::KeyringRefused => Some("Check sign-in"),
+        _ => updating.then_some("Updating"),
     };
     let indent = theme::ICON_SLOT - XS;
     v_flex()
@@ -356,10 +348,10 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .pl(XS)
         .role(Role::Label)
         .aria_label(state.word)
-        .aria_description(hint)
+        .aria_description(hint.clone())
         .with_tooltip(hint)
         .min_h(Type::Small.line_px() * 2.0)
-        .child(kit::status(&Status::of(&shown)))
+        .child(kit::status(&Status::of(&state)))
         .children(second.map(|words| div().pl(indent).child(secondary_text(words))))
         .into_any_element()
 }

@@ -797,7 +797,7 @@ impl SplatRoot {
 
     pub(crate) fn open_account(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.app.settings_tab = SettingsTab::Account;
-        pages::settings::open_connect(self);
+        self.app.settings.focus_sign_in();
         self.show_page(Page::Settings, cx);
     }
 
