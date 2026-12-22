@@ -38,7 +38,7 @@ fn add_from_switcher(shell: &mut Shell) {
 }
 #[test]
 fn switcher_and_folder_locks_name_the_available_exit() {
-    use crate::gui::pages::run::test_open::{open_saved, start};
+    use crate::gui::pages::run::tests_open::{open_saved, start};
     let mut shell = Shell::new("settings-fight-lock", Seed::Groups);
     let original = shell.campaign().id;
     let removed = shell.read_app(|app| app.campaigns.all()[2].clone());
@@ -403,11 +403,8 @@ fn recording_tab() {
     shell.update_app(|app| {
         let slot = crate::credentials::KeySlot::Speech;
         app.processing.choose_service(slot, "Groq");
-        app.sessions.open_processing_settings(
-            app.processing
-                .problem(crate::processing::AudioPlan::All)
-                .expect("missing OpenAI key"),
-        );
+        let problem = app.processing.problem(crate::processing::AudioPlan::All);
+        app.open_recording_settings(Some(problem.expect("missing OpenAI key")));
     });
     shell.expect_no_target(
         "Speech API key",
@@ -474,7 +471,7 @@ fn recording_tab() {
     assert_eq!(in_use(&mut shell), mine);
     assert!(!rail(&mut shell));
     shell.click("Campaigns and account");
-    shell.update_app(|app| app.sessions.choose_recording_input());
+    shell.update_app(|app| app.open_recording_settings(None));
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     shell.expect_no_target("Table microphone", "the list is closed");
     shell.press("enter");

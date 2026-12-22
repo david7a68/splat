@@ -668,7 +668,7 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        if self.notes_beside() && !run.is_some_and(|run| run.footer_step_open()) {
+        if self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending()) {
             self.app.sessions.notes_open = false;
             self.return_from_notes(window, cx);
             cx.notify();

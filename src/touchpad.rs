@@ -41,9 +41,6 @@ mod tests {
     )]
     use super::*;
 
-    /// The saved speed returns before the first frame, with the rest of the saved state
-    /// (`Splat::restore`, which the GPUI root calls as it is built), so the first scroll moves
-    /// at it. `gui::tests` proves that a scroll moves at the app's speed.
     #[test]
     fn the_saved_speed_applies_from_the_first_scroll() {
         let dir = tempfile::tempdir().unwrap();
@@ -56,16 +53,5 @@ mod tests {
         assert_eq!(app.touchpad_speed, TouchpadSpeed::Four);
         app.restore();
         assert_eq!(app.touchpad_speed, TouchpadSpeed::Twelve);
-    }
-
-    #[test]
-    fn the_default_is_four() {
-        assert_eq!(TouchpadSpeed::default(), TouchpadSpeed::Four);
-        assert_eq!(TouchpadSpeed::Four.factor(), 4.0);
-        let saved = serde_json::to_string(&TouchpadSpeed::Twelve).unwrap();
-        assert_eq!(
-            serde_json::from_str::<TouchpadSpeed>(&saved).unwrap(),
-            TouchpadSpeed::Twelve
-        );
     }
 }

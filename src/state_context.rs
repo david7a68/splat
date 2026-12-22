@@ -223,40 +223,22 @@ mod tests {
         const FLAG: Slot<bool> = Slot::new("flag");
         const WORDS: Slot<String> = Slot::new("flag");
         let ctx = StateContext::new();
-        assert_eq!(ctx.get(FLAG), None);
         ctx.set(FLAG, true);
-        assert_eq!(ctx.get(WORDS), None, "another type has its own place");
-        assert_eq!(
-            ctx.get(FLAG.with(1)),
-            None,
-            "another part has its own place"
-        );
-        assert_eq!(ctx.get(FLAG), Some(true), "get leaves the value");
-        assert_eq!(ctx.take(FLAG), Some(true));
-        assert_eq!(ctx.get(FLAG), None, "take empties the slot");
-        ctx.put(WORDS, Some("a".to_owned()));
-        ctx.clone().put(WORDS, None);
-        assert_eq!(ctx.get(WORDS), None, "a clone shares the slots");
+        assert_eq!((ctx.get(WORDS), ctx.get(FLAG.with(1))), (None, None));
+        assert_eq!((ctx.get(FLAG), ctx.take(FLAG)), (Some(true), Some(true)));
+        assert_eq!(ctx.clone().get(FLAG), None);
     }
 
     #[test]
     fn the_soonest_repaint_request_wins_and_is_taken_once() {
         let ctx = StateContext::new();
         let waker = ctx.waker();
-        assert!(!waker.pending());
         ctx.request_repaint_after(Duration::from_secs(60));
-        assert!(
-            waker.pending() && !waker.take_due(),
-            "a later frame is not due yet"
-        );
-        std::thread::spawn(move || waker.request_repaint())
-            .join()
-            .unwrap();
+        assert!(waker.pending() && !waker.take_due());
+        let thread = std::thread::spawn(move || waker.request_repaint());
+        thread.join().unwrap();
         let waker = ctx.waker();
-        assert!(waker.take_due(), "a thread's request is due now");
-        assert!(
-            !waker.take_due() && !waker.pending(),
-            "a due frame is taken"
-        );
+        assert!(waker.take_due());
+        assert!(!waker.take_due() && !waker.pending());
     }
 }

@@ -247,6 +247,9 @@ impl Kind {
                 for name in kind.fields().keys() {
                     tab.remove(name);
                 }
+                if matches!(kind, Self::Section(_)) {
+                    tab.remove("note");
+                }
                 (kind, tab)
             }
             Err(why) => (Self::Unknown { raw: tab, why }, Map::new()),

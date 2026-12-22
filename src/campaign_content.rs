@@ -494,7 +494,6 @@ pub struct CampaignContent {
     pub review: Review,
     pub module: Option<Uuid>,
     pub search: String,
-    pub open_lookup: Option<Uuid>,
     pub choices_written: bool,
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Result<Snapshot, String>>>,

@@ -6,6 +6,7 @@
 use super::*;
 use crate::content_workspace::{CampaignDocument, ManifestWrite, note_id};
 use splat_content::recovery::Drafts;
+use splat_content_ui::persistence::Campaign;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 

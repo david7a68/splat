@@ -245,12 +245,11 @@ fn head(
     let Some((key, name)) = doc else {
         return div();
     };
-    let words = page.head();
-    let (word, back_name) = words.back_words();
+    let (word, back_name, held) = page.back_to();
     let back = kit::Button::quiet(name_id(format!("{id}-back")), word)
         .icon(icons::HISTORY_BACK)
         .name(back_name)
-        .blocked(words.held_by().map(|held| held.reason()))
+        .blocked(held.map(|held| held.reason()))
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
             root.app.encounters.back();
         }));
@@ -313,7 +312,8 @@ fn head(
         .items_center()
         .gap_x(S)
         .gap_y(XS)
-        .child(kit::button::inset_toolbar(back));
+        .child(kit::button::inset_toolbar(back))
+        .children(running);
     let name = div().min_w_0().child(name);
     let head = match layout {
         Layout::Beside(_) => {
@@ -326,7 +326,7 @@ fn head(
             .child(toolbar.child(actions))
             .child(name.max_w(width.max(PANEL_MIN_WIDTH))),
     };
-    head.children(running).children(help.map(kit::help))
+    head.children(help.map(kit::help))
 }
 
 fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> Div {
@@ -490,7 +490,7 @@ fn cost(root: &SplatRoot) -> Option<Div> {
 }
 
 /// The others of the roster, by count and cost.
-fn composition(root: &SplatRoot, lines: &[RowLine]) -> Div {
+fn composition(root: &SplatRoot, lines: &[RowLine], cost: Option<Div>) -> Div {
     let others = || lines.iter().filter(|line| !line.party);
     let page = &root.app.encounters;
     let enemies = others().all(|line| {
@@ -509,7 +509,7 @@ fn composition(root: &SplatRoot, lines: &[RowLine]) -> Div {
         Some(kit::secondary_text(rating.budget_line()).pb(XS))
     });
     kit::v_flex()
-        .child(heading(label, count, div().children(cost(root))))
+        .child(heading(label, count, div().children(cost)))
         .children(budgets)
         .child(kit::rule())
 }
@@ -547,7 +547,9 @@ fn roster(
             }));
         column = column.child(kit::button::inset_toolbar(fold));
     }
-    let title = composition(root, &lines);
+    // The tabs have the cost beside them.
+    let cost = cost(root).filter(|_| !matches!(layout, Layout::Tabs(_)));
+    let title = composition(root, &lines, cost);
     let title = kit::target(title, "Pinned difficulty").into_any_element();
     let mut heading = None;
     let mut pinned = None;
@@ -589,7 +591,11 @@ fn roster(
             .child(kit::secondary_text(words).py(S));
     }
     let faults = root.app.encounters.unread_rows(Table::Roster);
-    column = column.children(unread_rows("roster", &faults, None));
+    let active = root.app.campaigns.active_campaign();
+    let draft = root.app.encounters.draft.as_ref();
+    let file = active.zip(draft);
+    let file = file.map(|(active, draft)| (active.path.clone(), draft.path.clone()));
+    column = column.children(unread_rows("roster", &faults, file.as_ref()));
     let Some((key, words)) = root
         .app
         .encounters
@@ -670,7 +676,7 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
             kit::Link::new("encounter-connect", "Open Settings")
                 .small()
                 .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                    root.ctx.set(crate::requests::OPEN_ACCOUNT_SETTINGS, true);
+                    root.app.open_sign_in();
                 }))
         });
         let line = sync.line.map(|line| {
@@ -974,7 +980,16 @@ fn members(
         });
     }
     let lines = row::lines(root, table);
-    let count = lines.iter().map(|line| line.count as usize).sum();
+    let read: u64 = lines.iter().map(|line| line.count).sum();
+    let group = root.app.encounters.group(id);
+    let unread = group.map_or(0, |group| {
+        group
+            .unread()
+            .iter()
+            .map(|row| row.count.unwrap_or(1))
+            .sum()
+    });
+    let count = (read + unread) as usize;
     let cost = root.app.encounters.members_heading(id);
     let title = if alone {
         let cost = kit::text(Type::NumeralLarge, colors().text, cost);

@@ -14,9 +14,8 @@ pub(super) fn view(room: &mut Room) -> View {
     let sides = crate::screen::fight::of_run(run);
     let sides = sides.into_iter().map(|side| line(Type::Small, side));
     let mut column = kit::v_flex().gap(XS).w_full().children(sides);
-    let strip = run.strip();
-    if !strip.running {
-        let words = format!("{} · {}", run.state_words(false), strip.name);
+    if !crate::gui::pages::run::is_running(run) {
+        let words = format!("{} · {}", run.state_words(false), run.name);
         column = column.child(line(Type::Strong, words));
     } else {
         column = column.children(run.turn_reminders().map(|reminders| {

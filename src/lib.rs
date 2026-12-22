@@ -20,8 +20,6 @@ pub mod auth {
 mod commands;
 #[cfg(test)]
 mod content_integration_tests;
-#[path = "design/app.rs"]
-mod design;
 #[cfg(test)]
 mod fixtures;
 mod gui;
@@ -35,33 +33,18 @@ mod touchpad;
 mod trackers;
 mod ui_state;
 mod unsaved;
-// The parts of `design` that only their compile-fail doc tests name.
-#[doc(hidden)]
-pub use design::{fact, layout};
-#[doc(hidden)]
-pub mod ownership {
-    pub use crate::design::components::ResultOrder;
-    pub use crate::design::memo::{Changed, Key, Memo, Revised, Revision};
-    pub use crate::design::results::{
-        AtLimit, Cause, Change, DiskChanged, Ends, FailedAct, Fallback, File, Folder, Gone, Kept,
-        Kind, Limit, Mismatch, Name, Owner, OwnerChanged, Part, Press, Projection, Recovery,
-        Refusal, Results, Retained, Rows, RunRule, Shown, Step, Thing, Way,
-    };
-    pub use crate::design::save_row::{
-        Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight, SaveWord,
-    };
-}
 use splat_campaign_packages::campaign_content;
 use splat_content_ui::rolls;
 use splat_content_ui::{
     art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic,
 };
 use splat_content_ui::{
-    history, lookup, markdown_view, matching, persistence, requests, roll_table,
+    history, lookup, lookup::card::Destination, markdown_view, matching, persistence, requests,
+    requests::Ask, roll_table,
 };
 #[cfg(test)]
 use splat_content_ui::{sheet_writer, test_support};
-pub use splat_design::{choice, create_reasons, lead, sentence, state_context, word};
+pub use splat_design::{choice, design, lead, sentence, state_context};
 #[cfg(test)]
 use splat_encounters_ui::encounter_settings;
 use splat_encounters_ui::encounter_settings::CombatFolder;
@@ -72,7 +55,7 @@ use splat_party::combat_sync;
 use splat_party::party;
 #[cfg(test)]
 use splat_sessions_ui::recording;
-use splat_sessions_ui::{credentials, processing, sessions, timeline};
+use splat_sessions_ui::{credentials, processing, sessions, sessions::page::PlanAct, timeline};
 use unsaved::SettingsForm;
 mod world {
     pub use splat_content_ui::world::*;
@@ -128,7 +111,6 @@ struct Splat {
     dndbeyond: dndbeyond::DndBeyond,
     party: party::Party,
     roll_session: sessions::page::Played,
-    party_page: splat_party_page::PartyPage,
     rests: rests::Rests,
     encounters: encounters::Encounters,
     lookup: lookup::Lookup,
@@ -151,8 +133,6 @@ struct Splat {
     recovery: recovery::Recovery,
     screen: screen::DmScreen,
     screen_kept: screen::Kept,
-    /// The DM screen asked for this frame's fight, so it also shows a refusal.
-    plan_on_screen: bool,
 }
 
 /// The session, the Timeline, an open fight, the saved runs, and whether their folder is known.
@@ -200,7 +180,6 @@ impl Default for Splat {
             dndbeyond: Default::default(),
             party: Default::default(),
             roll_session: sessions::page::Played::No,
-            party_page: Default::default(),
             rests: Default::default(),
             encounters: encounters::Encounters::with_world_notes(&world_notes),
             lookup: lookup::Lookup::with_world_notes(&world_notes),
@@ -220,7 +199,6 @@ impl Default for Splat {
             recovery: Default::default(),
             screen: Default::default(),
             screen_kept: Default::default(),
-            plan_on_screen: false,
         }
     }
 }
@@ -499,7 +477,7 @@ impl Splat {
 
     fn road_fight(&mut self) -> sessions::page::RoadFight {
         sessions::page::RoadFight {
-            source: self.encounters.run().map(encounter_run::Run::source),
+            source: self.encounters.run().map(|run| run.source),
             targets: self.encounters.plan_kept().names,
             runs: self.encounters.saved_runs(),
         }
@@ -620,65 +598,12 @@ impl Splat {
         self.settings.focus_sign_in();
     }
 
+    fn readers(&mut self) -> [&mut world::Reader; 2] {
+        [&mut self.world_page.reader, &mut self.lookup.reader]
+    }
+
+    /// What the readers show of the run, the session in play and the Timeline.
     fn follow_world(&mut self, ctx: &StateContext) {
-        let sides = self.encounters.run().map(|run| run.side_names());
-        let in_run = self
-            .encounters
-            .run()
-            .map(|run| run.arrivals_in_run())
-            .unwrap_or_default();
-        if let Some(words) = self.world_page.ask_lookup.take() {
-            self.notes_give_way();
-            self.lookup.search_for(&words);
-        }
-        if let Some(path) = self.lookup.open_world_repair.take()
-            && let Some(campaign) = self.campaigns.active_campaign()
-        {
-            self.world_page.press_repair(&campaign, &path);
-            self.lookup.close();
-            self.page = Page::World;
-        }
-        if std::mem::take(&mut self.lookup.open_world_names) {
-            if self.world_page.has_generated() {
-                if let Some(name) = self.lookup.generated_name() {
-                    self.world_page.refuse_lookup_npc(name);
-                }
-            } else if let Some(card) = self.lookup.take_generated() {
-                self.world_page.show_generated(card);
-            }
-            self.lookup.close();
-            self.page = Page::World;
-        }
-        if let Some(id) = ctx.take(requests::REVEAL_ENCOUNTER_NPC)
-            && let Some(campaign) = self.campaigns.active_campaign()
-        {
-            self.world_page.reveal(campaign.id, id);
-            self.page = Page::World;
-        }
-        if let Some((campaign, made)) = self.library.open_world_npc.take() {
-            let id = self.world_page.files.record(&campaign, made, None);
-            if self.campaigns.active_id() == Some(campaign.id) {
-                self.world_page.reveal(campaign.id, id);
-                self.lookup.refresh();
-                self.page = Page::World;
-            }
-        }
-        if let Some(open) = self.library.open_elsewhere.take()
-            && let Some(campaign) = self.campaigns.active_campaign()
-        {
-            match open {
-                library::OpenElsewhere::World(id) => {
-                    self.world_page.reveal(campaign.id, id);
-                    self.page = Page::World;
-                }
-                library::OpenElsewhere::Encounter(id) => {
-                    match self.encounters.edit_from_plan(id, None, &campaign) {
-                        Ok(()) => self.page = Page::Encounters,
-                        Err(reason) => self.library.report_error(reason),
-                    }
-                }
-            }
-        }
         self.world_page.follow_files(&mut self.lookup);
         let mut refresh = std::mem::take(&mut self.world_page.reload);
         for changed in [
@@ -693,14 +618,8 @@ impl Splat {
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
-        let played = self.sessions.current_link();
-        let played_id = self.sessions.gv_played();
-        for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
-            reader.played.clone_from(&played);
-            reader.played_id = played_id;
-        }
         #[cfg(not(test))]
-        for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
+        for reader in self.readers() {
             let now = std::time::Instant::now();
             reader.save_fields_due(now);
             if let Some(due) = reader.next_field_save() {
@@ -709,72 +628,24 @@ impl Splat {
         }
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
-        let day = self.timeline.shape().day_now();
-        let start_blocked = self.encounters.plan_blocked();
-        let mut start_fight = None;
-        let mut add_to_fight = None;
-        let run_owner = self
-            .encounters
-            .run()
-            .map(|run| run.id())
-            .and_then(|run| Some((self.campaigns.active_campaign()?.id, run)));
+        self.lookup.files_written(refresh);
         self.lookup.reader.beside_editor =
             self.page == Page::Encounters && self.encounters.editor_open();
-        for (at, reader) in [&mut self.world_page.reader, &mut self.lookup.reader]
-            .into_iter()
-            .enumerate()
-        {
+        let (played, played_id) = (self.sessions.current_link(), self.sessions.gv_played());
+        let day = self.timeline.shape().day_now();
+        let start_blocked = self.encounters.plan_blocked();
+        let run = self.encounters.run();
+        let sides = run.map(|run| run.side_names());
+        let in_run = run.map(|run| run.arrivals_in_run()).unwrap_or_default();
+        let run_owner = self.run_owner();
+        for reader in self.readers() {
+            reader.played.clone_from(&played);
+            reader.played_id = played_id;
             reader.start_blocked = start_blocked;
-            if let Some(fight) = reader.start_fight.take() {
-                start_fight = Some(fight);
-            }
-            if let Some(fight) = reader.add_to_fight.take() {
-                add_to_fight = Some((at, fight));
-            }
             reader.day = day;
-            reader.sides = sides.clone();
+            reader.sides.clone_from(&sides);
             reader.run_owner = run_owner;
-            reader.in_run = in_run.clone();
-            if let Some(index) = reader.select_run.take()
-                && let Some(run) = self.encounters.run_mut()
-            {
-                run.select_arrival(index);
-                self.page = Page::Run;
-            }
-            if let Some(id) = reader.open_timeline.take() {
-                self.timeline_page.reveal(&id, &self.timeline);
-                self.page = Page::Timeline;
-            }
-            if let Some(join) = reader.join.take()
-                && join.run == run_owner
-                && let Some(run) = self.encounters.run_mut()
-            {
-                match run.add_group(join.group, join.total) {
-                    Ok(()) => {
-                        reader.adding = None;
-                        self.page = Page::Run;
-                    }
-                    Err(reason) => reader.acts.refuse(refused_join(run, reason)),
-                }
-            }
-        }
-        self.lookup.files_written(refresh);
-        if let Some(fight) = start_fight {
-            self.start_fight_with(&fight);
-        }
-        if let Some((at, add)) = add_to_fight
-            && let Some(index) = self.lookup.index()
-            && let Some(reason) = self.add_from_reader(&index, &add)
-        {
-            let reader = if at == 0 {
-                &mut self.world_page.reader
-            } else {
-                &mut self.lookup.reader
-            };
-            reader.acts.refuse(match self.encounters.run() {
-                Some(run) => refused_join(run, reason),
-                None => reason,
-            });
+            reader.in_run.clone_from(&in_run);
         }
         if let Some(request) = roll_table::take_roll(ctx) {
             request.settle(ctx, |roll| match self.encounters.run_mut() {
@@ -782,6 +653,12 @@ impl Splat {
                 _ => roll_table::roll_alone(&roll),
             });
         }
+    }
+
+    fn run_owner(&self) -> Option<(Uuid, Uuid)> {
+        self.campaigns
+            .active_id()
+            .zip(self.encounters.run().map(encounter_run::Run::id))
     }
 
     fn run_has_pending_forms(&self) -> bool {
@@ -886,7 +763,7 @@ impl Splat {
         self.tracker_events.done(object, words, undo, undo_add);
         self.trackers.event_added(made.clone(), added);
         self.tracker_events.offer("Show event", move |app| {
-            app.trackers.wants_event = Some(shown.clone());
+            app.show_event(&shown);
         });
     }
 
@@ -998,7 +875,7 @@ impl Splat {
         if run.page.focus == Some(encounter_run::FocusTarget::Side) {
             self.sessions.after_a_step_back_to_note(self.notes_gave_way);
         }
-        if run.page.take_close_lookup() && run.page.hide_panel() {
+        if std::mem::take(&mut run.page.wants_side_closed) && run.page.hide_panel {
             self.sessions.notes_open = false;
             self.notes_gave_way = false;
             self.lookup.make_room_for_run();
@@ -1081,64 +958,52 @@ impl Splat {
         self.world_notes.texts().begin_draw();
     }
 
-    /// Requests that cross pages.
+    /// Does what the parts of the app asked of each other since the last frame.
     fn route(&mut self, ctx: &StateContext) {
         use std::mem::take;
-        let active = self.campaigns.active_campaign();
-        self.route_links(ctx);
-        self.follow_world(ctx);
-        if let Some(place) = self.timeline_page.open_place.take() {
-            self.open_in_lookup(place);
+        if let Some(link) = ctx.take(requests::PRESSED_LINK) {
+            let _ = self.answer(link, ctx);
         }
-        if take(&mut self.campaigns.wants_encounters) {
-            self.page = Page::Encounters;
-            if self.encounters.new_blocked().is_none()
-                && design::first_unsaved(&self.encounters).is_none()
-            {
-                self.encounters.new_encounter();
+        for at in 0..2 {
+            for ask in take(&mut self.readers()[at].asks) {
+                let joins = matches!(ask, Ask::Join(_));
+                let answer = self.answer(ask, ctx);
+                let reader = &mut self.readers()[at];
+                match answer {
+                    Err(why) => reader.acts.refuse(why),
+                    Ok(()) if joins => reader.adding = None,
+                    Ok(()) => {}
+                }
             }
         }
-        if take(&mut self.encounters.saved)
-            && let Some(campaign) = &active
-        {
-            self.folder_changed(&campaign.path);
+        let asks = [
+            &mut self.world_page.asks,
+            &mut self.library.asks,
+            &mut self.encounters.asks,
+            &mut self.sessions.asks,
+            &mut self.timeline.asks,
+        ];
+        // Only a reader's request can be refused.
+        for ask in asks.map(take).into_iter().flatten() {
+            let _ = self.answer(ask, ctx);
         }
-        if let Some(link) = self.encounters.saved_for_plan.take() {
-            self.sessions.add_saved_to_plan(link);
+        self.follow_world(ctx);
+        self.follow_packages();
+        match self.library.take_peek() {
+            Some(library::Peek::Link(id)) => self.open_in_lookup(id),
+            Some(library::Peek::File(file)) => self.open_library_file(&file),
+            None => {}
         }
-        if let Some((old, new)) = self.encounters.renamed_group.take() {
-            self.sessions.rename_links(&old, &new);
+        let written = self.sessions.take_index_change();
+        if written != lookup::Changed::Nothing {
+            self.lookup.files_written(written);
+            ctx.request_repaint();
         }
-        self.route_plan(active.as_ref());
+        self.follow_plan_refusal();
         if self.page != Page::Encounters {
             self.encounters.end_session_route();
         }
-        if let Some(session) = self.encounters.wants_session.take() {
-            self.sessions.select(Some(session));
-            self.page = Page::Sessions;
-        }
-        if take(&mut self.trackers.wants_rules) {
-            self.open_campaign(CampaignTab::RunSettings);
-        }
-        if take(&mut self.trackers.wants_house_rule_note) {
-            self.make_house_rule_note();
-        }
-        if let Some(id) = self.encounters.wants_rule.take()
-            && let Some(campaign) = &active
-        {
-            self.library.refresh_destination(&campaign.path);
-            self.library.edit_copy(id);
-            self.page = Page::Library;
-        }
-        if take(&mut self.encounters.wants_run_folder) {
-            self.open_campaign(CampaignTab::Link);
-            self.encounters.want_run_folder_focus();
-        }
-        let on_screen = take(&mut self.plan_on_screen);
-        if let Some(campaign) = &active {
-            self.route_fight(campaign, on_screen);
-        }
-        self.route_sessions(active.as_ref(), ctx);
+        self.route_run(ctx);
         if let Some(entry) = self.encounters.go_to_run.take() {
             match entry {
                 encounters::RunEntry::FromSession => self.run_origin = Page::Sessions,
@@ -1147,141 +1012,276 @@ impl Splat {
             }
             self.page = Page::Run;
         }
-        if ctx.take(requests::OPEN_ACCOUNT_SETTINGS).unwrap_or(false) {
-            self.open_sign_in();
-        }
-        self.route_run(active.as_ref(), ctx);
-        if take(&mut self.party_page.wants_settings) {
-            self.open_sign_in();
-        }
-        if take(&mut self.party_page.wants_link_page) {
-            self.open_campaign(CampaignTab::Link);
-        }
-        if take(&mut self.sessions.wants_sessions_page) {
-            self.page = Page::Sessions;
-        }
-        if let Some(destination) = self.sessions.wants_recording_settings.take() {
-            self.open_tab(PageTab::Settings(SettingsTab::Recording));
-            self.processing.focus_recording(destination);
-        }
-        let event = self.sessions.wants_event.take();
-        if let Some(id) = event.or_else(|| self.trackers.wants_event.take()) {
-            self.timeline_page.reveal(&id, &self.timeline);
-            self.page = Page::Timeline;
-        }
-        if take(&mut self.timeline_page.play_current) {
-            self.sessions.play_current();
-        }
-        let wanted = self.timeline_page.open_session.take();
-        if let Some(session) = wanted.or_else(|| self.timeline.wants_session.take()) {
-            self.sessions.open(session);
-            self.page = Page::Sessions;
-        }
-        if let Some(root) = self.sessions.manifest_changed.take() {
-            self.campaign_content.refresh_destination(&root);
-            self.timeline.open(None);
-        }
-        if let Some(source) = self.library.copy.take() {
-            let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
-            self.copy_dialog = Some(dialog);
-        }
-        self.route_lookup();
     }
 
-    /// Links that a drawn part pressed.
-    fn route_links(&mut self, ctx: &StateContext) {
-        if let Some(target) = markdown_view::take_note_link(ctx) {
-            let from = ctx.take(requests::CLICKED_READER_DOCUMENT).flatten();
-            self.in_lookup(|lookup| lookup.open_note_link(&target, from.as_ref(), ctx));
-        }
-        if let Some(to) = markdown_view::take_destination(ctx) {
-            self.in_lookup(|lookup| lookup.open_destination(&to));
-            ctx.request_repaint();
-        }
+    fn answer(&mut self, ask: Ask, ctx: &StateContext) -> Result<(), String> {
         let active = self.campaigns.active_campaign();
-        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY) {
-            self.encounters
-                .choose_entry(&self.campaigns, package, entry, "This creature");
+        match ask {
+            Ask::Entry(id) => self.open_in_lookup(id),
+            Ask::Open(Destination::Timeline(id)) | Ask::Event(id) => self.show_event(&id),
+            Ask::Open(to) => {
+                self.in_lookup(|lookup| lookup.open_destination(&to));
+                ctx.request_repaint();
+            }
+            Ask::NoteLink(target, from) => {
+                self.in_lookup(|lookup| lookup.open_note_link(&target, from.as_ref(), ctx));
+            }
+            Ask::Words(words) => self.in_lookup(|lookup| lookup.open_words(&words)),
+            Ask::Find(words) => self.in_lookup(|lookup| lookup.search_for(&words)),
+            Ask::Session(id) => self.open_session(id),
+            Ask::BackToSession(id) => {
+                self.sessions.select(Some(id));
+                self.page = Page::Sessions;
+            }
+            Ask::SessionsPage => self.page = Page::Sessions,
+            Ask::Encounters => self.page = Page::Encounters,
+            Ask::NewEncounter => {
+                self.page = Page::Encounters;
+                if self.encounters.new_blocked().is_none()
+                    && self.encounters.first_unsaved().is_none()
+                {
+                    self.encounters.new_encounter();
+                }
+            }
+            Ask::Rule(id) => {
+                if let Some(campaign) = active {
+                    self.library.refresh_destination(&campaign.path);
+                    self.library.edit_copy(id);
+                    self.page = Page::Library;
+                }
+            }
+            Ask::Arrival(at) => {
+                if let Some(run) = self.encounters.run_mut() {
+                    run.select_arrival(at);
+                    self.page = Page::Run;
+                }
+            }
+            Ask::StartFight(fight) => self.start_fight_with(&fight),
+            Ask::AddToFight(add) => {
+                if let Some(index) = self.lookup.index()
+                    && let Some(why) = self.add_from_reader(&index, &add)
+                {
+                    let run = self.encounters.run();
+                    return Err(run.map_or(why.clone(), |run| refused_join(run, why)));
+                }
+            }
+            Ask::Join(join) => {
+                let same = join.run == self.run_owner();
+                let run = self.encounters.run_mut().filter(|_| same);
+                let run = run.ok_or("This fight is not open any more.")?;
+                if let Err(why) = run.add_group(join.group, join.total) {
+                    return Err(refused_join(run, why));
+                }
+                self.page = Page::Run;
+            }
+            Ask::SceneLog(log) => {
+                self.open_in_lookup(log.entry);
+                if let Some(campaign) = active {
+                    let note = (campaign.id, log.entry);
+                    let reader = &mut self.lookup.reader;
+                    reader.open_scene_log(note, &log.name, &log.words, log.session);
+                }
+            }
+            Ask::PlanLink(link) => self.sessions.add_saved_to_plan(link),
+            Ask::GroupRenamed(old, new) => self.sessions.rename_links(&old, &new),
+            Ask::NpcMade(campaign, made) => {
+                let id = self.world_page.files.record(&campaign, made, None);
+                if self.campaigns.active_id() == Some(campaign.id) {
+                    self.show_in_world(id);
+                    self.lookup.refresh();
+                }
+            }
+            Ask::Copy(source) => {
+                let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
+                self.copy_dialog = Some(dialog);
+            }
+            Ask::Manifest(root) => {
+                self.campaign_content.refresh_destination(&root);
+                self.timeline.open(None);
+            }
+            Ask::CampaignWritten => {
+                if let Some(campaign) = active {
+                    self.folder_changed(&campaign.path);
+                }
+            }
+            Ask::ReadFiles => self.read_files_again(),
+            Ask::ReadRuns => {
+                if let Some(campaign) = active {
+                    self.encounters.read_runs_again(&campaign);
+                }
+            }
         }
+        Ok(())
+    }
+
+    fn show_event(&mut self, id: &str) {
+        self.timeline_page.reveal(id, &self.timeline);
+        self.page = Page::Timeline;
+    }
+
+    fn open_session(&mut self, id: Uuid) {
+        self.sessions.open(id);
+        self.page = Page::Sessions;
+    }
+
+    fn show_in_world(&mut self, id: Uuid) {
+        if let Some(campaign) = self.campaigns.active_id() {
+            self.world_page.reveal(campaign, id);
+            self.page = Page::World;
+        }
+    }
+
+    /// `from` is the session whose plan the editor goes back to.
+    fn edit_encounter(&mut self, id: Uuid, from: Option<Uuid>) -> Result<(), String> {
+        if let Some(campaign) = self.campaigns.active_campaign() {
+            self.encounters.edit_from_plan(id, from, &campaign)?;
+            self.page = Page::Encounters;
+        }
+        Ok(())
+    }
+
+    fn edit_run_encounter(&mut self, id: Uuid) {
+        use encounter_run::PrepRefusal;
+        let refusal = self.edit_encounter(id, None).err().map(|why| {
+            self.encounters
+                .first_unsaved()
+                .map_or(PrepRefusal::Other(why), PrepRefusal::Draft)
+        });
+        if let Some(run) = self.encounters.run_mut() {
+            run.prep_refusal = refusal;
+        }
+    }
+
+    fn edit_run_folder(&mut self) {
+        self.open_campaign(CampaignTab::Link);
+        self.encounters.want_run_folder_focus();
+    }
+
+    /// The service that `link` names, else the recording input.
+    fn open_recording_settings(&mut self, link: Option<processing::settings::SettingsLink>) {
+        use processing::settings::RecordingDestination;
+        self.open_tab(PageTab::Settings(SettingsTab::Recording));
+        let to = link.map_or(
+            RecordingDestination::Input,
+            RecordingDestination::Processing,
+        );
+        self.processing.focus_recording(to);
+    }
+
+    fn peek_creature(&mut self, id: Uuid) {
+        self.in_lookup(|lookup| lookup.open_creature_result(id));
+    }
+
+    /// Opens a file with a fault on the page that repairs it.
+    fn repair(&mut self, repair: requests::LibraryRepair) {
+        let requests::LibraryRepair { path, link } = repair;
+        let active = self.campaigns.active_campaign();
+        let inside = active.filter(|_| world::repair_in_world(&path));
+        let note = inside.and_then(|campaign| {
+            let relative = path.strip_prefix(&campaign.path).ok()?;
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            Some(world::note_id(&relative))
+        });
+        if let Some(note) = note {
+            self.show_in_world(note);
+        } else {
+            self.library.repair_file_link(path, link);
+            self.page = Page::Library;
+        }
+    }
+
+    fn repair_in_world(&mut self, path: &str) {
+        if let Some(campaign) = self.campaigns.active_campaign() {
+            self.world_page.press_repair(&campaign, path);
+            self.lookup.close();
+            self.page = Page::World;
+        }
+    }
+
+    /// Lookup's generated NPC, on the World page.
+    fn show_generated(&mut self) {
+        if self.world_page.has_generated() {
+            if let Some(name) = self.lookup.generated_name() {
+                self.world_page.refuse_lookup_npc(name);
+            }
+        } else if let Some(card) = self.lookup.take_generated() {
+            self.world_page.show_generated(card);
+        }
+        self.lookup.close();
+        self.page = Page::World;
+    }
+
+    /// What Lookup shows of a session or an event, on its page.
+    fn open_written(&mut self, place: lookup::WrittenIn, excerpt: Option<&lookup::Excerpt>) {
+        match place {
+            lookup::WrittenIn::Session(id) => {
+                self.open_session(id);
+                match excerpt {
+                    Some(excerpt) => self.sessions.gv_show_excerpt(id, excerpt),
+                    None => self.sessions.gv_show_match(id, self.lookup.query()),
+                }
+            }
+            lookup::WrittenIn::Event(id) => {
+                let (words, book) = (self.lookup.query(), &self.timeline);
+                self.timeline_page.open_written(&id, book, words, excerpt);
+                self.page = Page::Timeline;
+            }
+        }
+    }
+
+    fn open_from_lookup(&mut self, open: lookup::OpenEntry) {
+        let campaign = self.campaigns.active_id();
+        let note = open.entry.kind == "world" || open.entry.kind == world::NOTE_KIND;
+        if campaign.is_some() && note {
+            self.show_in_world(open.entry.id);
+            if let Some(target) = open.passage {
+                self.world_page.open_passage(open.entry.id, Some(target));
+            }
+            self.lookup.close();
+        } else if !self.library.dirty() {
+            self.page = Page::Library;
+            self.library
+                .read_from_lookup(Some(open.file), &open.entry, campaign, open.find);
+            self.lookup.close();
+        }
+    }
+
+    fn follow_packages(&mut self) {
         let changed = self
             .campaign_content
             .apply_package_change(&mut self.campaigns);
         let choices = std::mem::take(&mut self.campaign_content.choices_written);
-        let chosen = active.as_ref().filter(|_| choices);
-        for root in changed
-            .into_iter()
-            .chain(chosen.map(|campaign| campaign.path.clone()))
-        {
+        let chosen = self.campaigns.active_campaign().filter(|_| choices);
+        for root in changed.into_iter().chain(chosen.map(|open| open.path)) {
             self.library.refresh_destination(&root);
             self.lookup.refresh();
-        }
-        if let Some(words) = markdown_view::take_lookup_link(ctx) {
-            self.in_lookup(|lookup| lookup.open_words(&words));
-        }
-        match self.library.take_peek() {
-            Some(library::Peek::Link(id)) => self.open_in_lookup(id),
-            Some(library::Peek::File(file)) => self.open_library_file(&file),
-            None => {}
-        }
-        if let Some(id) = self.encounters.peek.take() {
-            self.in_lookup(|lookup| lookup.open_creature_result(id));
-        }
-        if let Some(repair) = ctx.take(requests::OPEN_LIBRARY_REPAIR) {
-            let requests::LibraryRepair { path, link } = repair;
-            let inside = active.as_ref().filter(|_| world::repair_in_world(&path));
-            let inside = inside.and_then(|campaign| {
-                let relative = path.strip_prefix(&campaign.path).ok()?;
-                let relative = relative.to_string_lossy().replace('\\', "/");
-                Some((campaign.id, world::note_id(&relative)))
-            });
-            if let Some((campaign, note)) = inside {
-                self.world_page.reveal(campaign, note);
-                self.page = Page::World;
-            } else {
-                self.library.repair_file_link(path, link);
-                self.page = Page::Library;
-            }
-        }
-        if ctx.take(requests::OPEN_CAMPAIGN_PACKAGES).is_some() {
-            self.open_campaign(CampaignTab::Packages);
         }
     }
 
     /// What the open run asked for.
-    fn route_run(&mut self, active: Option<&persistence::Campaign>, ctx: &StateContext) {
-        if let Some(id) = ctx.take(requests::EDIT_RUN_ENCOUNTER)
-            && let Some(campaign) = active
-        {
-            match self.encounters.edit_from_plan(id, None, campaign) {
-                Ok(()) => self.page = Page::Encounters,
-                Err(reason) => {
-                    let refusal = design::first_unsaved(&self.encounters).map_or(
-                        encounter_run::PrepRefusal::Other(reason),
-                        encounter_run::PrepRefusal::Draft,
-                    );
-                    if let Some(run) = self.encounters.run_mut() {
-                        run.prep_refusal = Some(refusal);
-                    }
-                }
-            }
-        }
-        let refused = self.encounters.run().is_some_and(|run| {
-            matches!(run.prep_refusal, Some(encounter_run::PrepRefusal::Draft(_)))
-        });
-        let now = refused.then(|| design::first_unsaved(&self.encounters));
+    fn route_run(&mut self, ctx: &StateContext) {
+        use encounter_run::PrepRefusal;
+        let refused = self
+            .encounters
+            .run()
+            .is_some_and(|run| matches!(run.prep_refusal, Some(PrepRefusal::Draft(_))));
+        let draft = refused.then(|| self.encounters.first_unsaved());
         let Some(run) = self.encounters.run_mut() else {
             return;
         };
-        if let Some(now) = now {
-            run.prep_refusal = now.map(encounter_run::PrepRefusal::Draft);
+        if let Some(draft) = draft {
+            run.prep_refusal = draft.map(PrepRefusal::Draft);
         }
-        if run.page.take_unend() {
+        if std::mem::take(&mut run.page.wants_unend) {
             run.unend(&mut self.timeline);
             ctx.request_repaint();
         }
-        let sign_in = run.page.take_sign_in();
-        let (new_group, packages, group) = run.page.take_group_requests();
-        let file = run.page.take_lookup();
+        let page = &mut run.page;
+        let sign_in = std::mem::take(&mut page.wants_sign_in);
+        let packages = std::mem::take(&mut page.wants_packages);
+        let (group, file) = (page.wants_group_editor.take(), page.wants_lookup.take());
+        let new_group = std::mem::take(&mut page.wants_new_group);
+        let new_group = new_group.then(|| page.group_search.clone());
         if let Some(file) = file
             && let Some(index) = self.lookup.index()
             && let Ok(position) = index.at_entry_file(&file)
@@ -1294,8 +1294,8 @@ impl Splat {
         if packages {
             self.open_campaign(CampaignTab::Packages);
         }
-        if let (Some(path), Some(campaign)) = (group, active) {
-            let _ = self.encounters.open_group_in_plan(&path, campaign);
+        if let Some((path, campaign)) = group.zip(self.campaigns.active_campaign()) {
+            let _ = self.encounters.open_group_in_plan(&path, &campaign);
             self.page = Page::Encounters;
         }
         if let Some(name) = new_group {
@@ -1304,183 +1304,102 @@ impl Splat {
         }
     }
 
-    /// The groups of the session's plan.
-    fn route_plan(&mut self, active: Option<&persistence::Campaign>) {
-        if let Some(group) = self.sessions.wants_arrivals.take()
-            && self.encounters.run_takes_arrivals()
-        {
-            self.encounters.show_arrivals(group);
-            self.page = Page::Run;
-        }
-        if std::mem::take(&mut self.sessions.wants_new_group) {
-            // The same value blocks the button, so a refusal needs no words.
-            let _ = self.encounters.new_group_in_plan();
-        }
-        if let Some(path) = self.sessions.wants_group.take()
-            && let Some(campaign) = active
-        {
-            match self.encounters.open_group_in_plan(&path, campaign) {
-                encounters::PlanOpen::Opened => {}
-                encounters::PlanOpen::Refused(_) => {
-                    let group = self.encounters.plan_group_id(&path);
-                    let session = self.sessions.selected_id();
-                    self.sessions.plan_group_refused = group.map(|id| (session, id));
-                }
-                encounters::PlanOpen::Failed => self.page = Page::Encounters,
+    /// A press in the plan that another page answers.
+    pub(crate) fn plan_act(&mut self, act: PlanAct) {
+        use encounters::ListAction;
+        let session = self.sessions.selected_id();
+        match act {
+            PlanAct::StartFight(path) => {
+                self.open_fight(|page, open| page.list_act(ListAction::Run(path), open));
             }
-        }
-        // Another session, or nothing unsaved any more, ends the refusal.
-        let refused = self.sessions.plan_group_refused;
-        let stands = refused.is_some_and(|(session, group)| {
-            session == self.sessions.selected_id() && self.encounters.plan_refusal_stands(group)
-        });
-        if !stands {
-            self.sessions.plan_group_refused = None;
+            PlanAct::Resume(run) => {
+                self.open_fight(|page, open| page.list_act(ListAction::Resume(run), open));
+            }
+            PlanAct::ContinueFight(run) => {
+                self.open_fight(|page, open| page.list_act(ListAction::ContinueFight(run), open));
+            }
+            PlanAct::WholeRun(path) => {
+                self.open_fight(|page, open| page.open_saved_run(&path, open));
+            }
+            PlanAct::NewFight => {
+                // Encounters shows the draft that refuses it.
+                let _ = self.encounters.new_from_plan(session);
+                self.page = Page::Encounters;
+            }
+            PlanAct::NewGroup => {
+                // The same value blocks the button, so a refusal needs no words.
+                let _ = self.encounters.new_group_in_plan();
+                self.sessions.group_session = session;
+            }
+            PlanAct::EditGroup(path) => self.edit_plan_group(&path),
+            PlanAct::EditEncounter(id) => {
+                if let Err(why) = self.edit_encounter(id, session) {
+                    self.sessions.encounter_not_opened(why);
+                }
+            }
+            PlanAct::AddToFight(group) => {
+                if self.encounters.run_takes_arrivals() {
+                    self.encounters.show_arrivals(group);
+                    self.page = Page::Run;
+                }
+            }
+            PlanAct::BackToRun => self.page = Page::Run,
+            PlanAct::ReadEntry(id) => self.open_in_lookup(id),
+            PlanAct::OpenEventOnTimeline(id) => self.show_event(&id),
         }
     }
 
-    /// A fight that the plan or a DM screen tile opens. Where it was asked for, a refusal shows.
-    fn route_fight(&mut self, campaign: &persistence::Campaign, on_screen: bool) {
-        use encounters::ListAction;
-        if std::mem::take(&mut self.sessions.wants_runs_refresh) {
-            self.encounters.read_runs_again(campaign);
-        }
-        let mut asked = false;
-        if let Some(path) = self.sessions.wants_fight.take() {
-            self.encounters.list_act(ListAction::Run(path), campaign);
-            asked = true;
-        }
-        if let Some(path) = self.sessions.wants_saved_run.take() {
-            self.encounters.open_saved_run(&path, campaign);
-            asked = true;
-        }
-        let resume = self.sessions.wants_resume.take().map(ListAction::Resume);
-        let again = self.sessions.wants_continue.take();
-        for act in resume
-            .into_iter()
-            .chain(again.map(ListAction::ContinueFight))
-        {
-            self.encounters.list_act(act, campaign);
-            asked = true;
-        }
-        if let Some(fight) = self.sessions.wants_start_fight.take() {
-            self.start_fight_with(&fight);
-        }
-        if let Some(log) = self.sessions.wants_log.take() {
-            self.open_in_lookup(log.entry);
-            let note = (campaign.id, log.entry);
-            let reader = &mut self.lookup.reader;
-            reader.open_scene_log(note, &log.name, &log.words, log.session);
-        }
-        let started = self.encounters.go_to_run.is_some();
-        let on_plan = !on_screen && self.page == Page::Sessions;
-        if !asked || started && !on_plan {
+    fn edit_plan_group(&mut self, path: &str) {
+        let Some(campaign) = self.campaigns.active_campaign() else {
             return;
-        }
-        if on_screen {
-            let words = self.encounters.take_refusal();
-            let words = words.unwrap_or_else(|| "The fight did not start.".to_owned());
-            self.screen.acts.refuse(words);
-            return;
-        }
-        let why = match on_plan && !started {
-            true => self.encounters.take_refusal(),
-            false => None,
         };
+        let session = self.sessions.selected_id();
+        self.sessions.group_session = session;
+        match self.encounters.open_group_in_plan(path, &campaign) {
+            encounters::PlanOpen::Opened => {}
+            encounters::PlanOpen::Refused(_) => {
+                let group = self.encounters.plan_group_id(path);
+                self.sessions.plan_group_refused = group.map(|id| (session, id));
+            }
+            encounters::PlanOpen::Failed => self.page = Page::Encounters,
+        }
+    }
+
+    /// Another session, or nothing unsaved any more, ends the refusal.
+    fn follow_plan_refusal(&mut self) {
+        let shown = self.sessions.selected_id();
+        let encounters = &self.encounters;
+        let refused = &mut self.sessions.plan_group_refused;
+        refused.take_if(|(session, group)| {
+            *session != shown || !encounters.plan_refusal_stands(*group)
+        });
+    }
+
+    /// Opens a fight that the plan or a DM screen tile shows. A refusal shows on that page.
+    fn open_fight(
+        &mut self,
+        open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
+    ) {
+        let Some(campaign) = self.campaigns.active_campaign() else {
+            return;
+        };
+        open(&mut self.encounters, &campaign);
+        let started = self.encounters.go_to_run.is_some();
+        let why = match started {
+            true => None,
+            false => self.encounters.take_refusal(),
+        };
+        if self.page == Page::Screen {
+            if !started {
+                let words = why.unwrap_or_else(|| "The fight did not start.".to_owned());
+                self.screen.acts.refuse(words);
+            }
+            return;
+        }
         if !started && why.is_none() {
             self.page = Page::Encounters;
         }
-        if on_plan {
-            self.sessions.plan_fight_answer(why);
-        }
-    }
-
-    fn route_sessions(&mut self, active: Option<&persistence::Campaign>, ctx: &StateContext) {
-        use std::mem::take;
-        let sessions = &mut self.sessions;
-        let selected = sessions.selected_id();
-        if take(&mut sessions.wants_encounters) {
-            self.page = Page::Encounters;
-        }
-        if take(&mut sessions.wants_new_fight) {
-            // Encounters shows the draft that refuses it.
-            let _ = self.encounters.new_from_plan(selected);
-            self.page = Page::Encounters;
-        }
-        if let Some(id) = sessions.wants_edit_encounter.take()
-            && let Some(campaign) = active
-        {
-            match self.encounters.edit_from_plan(id, selected, campaign) {
-                Ok(()) => self.page = Page::Encounters,
-                Err(why) => sessions.encounter_not_opened(why),
-            }
-        }
-        if take(&mut sessions.wants_back_to_run) | take(&mut self.timeline_page.wants_back_to_run) {
-            self.page = Page::Run;
-        }
-        let refresh = take(&mut sessions.wants_content_refresh);
-        let written = sessions.take_index_change();
-        let link = take(&mut sessions.wants_campaign_link);
-        let entry = sessions.wants_lookup_id.take();
-        let to = sessions.wants_destination.take();
-        if link {
-            self.open_campaign(CampaignTab::Link);
-        }
-        if let Some(id) = self.campaign_content.open_lookup.take() {
-            self.lookup.open_id(id);
-        }
-        if refresh {
-            self.read_files_again();
-        }
-        if written != lookup::Changed::Nothing {
-            self.lookup.files_written(written);
-            ctx.request_repaint();
-        }
-        if let Some(id) = entry {
-            self.open_in_lookup(id);
-        }
-        if let Some(to) = to {
-            self.in_lookup(|lookup| lookup.open_destination(&to));
-        }
-    }
-
-    /// What Lookup opens on a page.
-    fn route_lookup(&mut self) {
-        match self.lookup.open_written.take() {
-            Some((lookup::WrittenIn::Session(id), excerpt)) => {
-                self.sessions.open(id);
-                match excerpt {
-                    Some(excerpt) => self.sessions.gv_show_excerpt(id, &excerpt),
-                    None => self.sessions.gv_show_match(id, self.lookup.query()),
-                }
-                self.page = Page::Sessions;
-            }
-            Some((lookup::WrittenIn::Event(id), excerpt)) => {
-                let (words, book) = (self.lookup.query(), &self.timeline);
-                self.timeline_page
-                    .open_written(&id, book, words, excerpt.as_ref());
-                self.page = Page::Timeline;
-            }
-            None => {}
-        }
-        let Some(open) = self.lookup.open_in_library.take() else {
-            return;
-        };
-        let campaign = self.campaigns.active_id();
-        let note = open.entry.kind == "world" || open.entry.kind == world::NOTE_KIND;
-        if let Some(campaign) = campaign.filter(|_| note) {
-            self.world_page.reveal(campaign, open.entry.id);
-            if let Some(target) = open.passage {
-                self.world_page.open_passage(open.entry.id, Some(target));
-            }
-            self.lookup.close();
-            self.page = Page::World;
-        } else if !self.library.dirty() {
-            self.page = Page::Library;
-            self.library
-                .read_from_lookup(Some(open.file), &open.entry, campaign, open.find);
-            self.lookup.close();
-        }
+        self.sessions.plan_fight_answer(why);
     }
 
     /// Look at the campaign's files again at the next frame: another app can have written them.
@@ -1499,9 +1418,6 @@ impl Splat {
         let login = self.settings.login();
         self.dndbeyond.poll(epoch, login, &mut self.campaigns);
         self.art.poll(ctx, self.campaigns.modules());
-        if ctx.take(requests::ENCOUNTER_IDENTITY_CHANGED).is_some() {
-            self.read_files_again();
-        }
         let activated = ctx.take(requests::WINDOW_ACTIVATED).is_some();
         if activated {
             self.check_files();

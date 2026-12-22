@@ -1,8 +1,8 @@
 //! What the open editors show around their rows.
 
 use super::*;
+use crate::design::Unsaved;
 use crate::difficulty::{Difficulty, creature_xp, xp_words};
-use design::{EditorHead, EditorKind};
 
 /// The HP or temporary HP that a row starts with, and what the creature has without it.
 pub struct Starting {
@@ -28,17 +28,36 @@ pub struct SyncState {
 }
 
 impl Encounters {
-    pub fn head(&self) -> EditorHead {
-        let kind = if self.group.is_some() {
-            EditorKind::Group {
-                in_plan: self.group_in_plan,
-            }
-        } else {
-            EditorKind::Encounter {
-                from_session: self.from_session.is_some(),
-            }
+    /// Where the open editor’s Back goes, in a word and in full, and the draft that holds it.
+    pub fn back_to(&self) -> (&'static str, &'static str, Option<Unsaved>) {
+        let (word, name) = match (self.group.is_some(), self.from_session.is_some()) {
+            (true, _) if self.group_in_plan => ("Plan", "Back to the plan"),
+            (false, true) => ("Session", "Back to session"),
+            _ => ("Encounters", "Back to encounters"),
         };
-        EditorHead::new(kind, self)
+        let own = if self.group.is_some() {
+            Unsaved::Group
+        } else {
+            Unsaved::Encounter
+        };
+        let held = [own, Unsaved::Creature]
+            .into_iter()
+            .find(|&draft| self.draft_unsaved(draft));
+        (word, name, held)
+    }
+
+    /// The draft that refuses an act on another one.
+    pub fn first_unsaved(&self) -> Option<Unsaved> {
+        let drafts = [Unsaved::Encounter, Unsaved::Group, Unsaved::Creature];
+        drafts.into_iter().find(|&draft| self.draft_unsaved(draft))
+    }
+
+    pub fn draft_unsaved(&self, draft: Unsaved) -> bool {
+        match draft {
+            Unsaved::Group => self.group.as_ref().is_some_and(Doc::dirty),
+            Unsaved::Encounter => self.draft.as_ref().is_some_and(Encounter::dirty),
+            Unsaved::Creature => self.creature_dirty(),
+        }
     }
 
     pub fn difficulty(&self) -> Option<Difficulty> {
@@ -53,8 +72,9 @@ impl Encounters {
         };
         match table {
             Table::Roster => self.draft.as_ref().map_or_else(Vec::new, |draft| {
-                Entry::parse(&draft.path, &draft.source)
-                    .map(|entry| roster_faults(&entry, &snapshot.known_names))
+                draft
+                    .entry()
+                    .map(|entry| roster_faults(entry, &snapshot.known_names))
                     .unwrap_or_default()
             }),
             Table::Group(id) => {
@@ -74,7 +94,7 @@ impl Encounters {
     pub fn file_notes(&self) -> Vec<(String, Tone)> {
         let faults = self.unread_rows(Table::Roster);
         let notes = self.draft.as_ref().and_then(|draft| {
-            let entry = Entry::parse(&draft.path, &draft.source).ok()?;
+            let entry = draft.entry().ok()?;
             Some(check::file_notes(&draft.path, &entry.flags, &faults))
         });
         let groups = self.draft.iter().flat_map(|draft| &draft.group_faults);

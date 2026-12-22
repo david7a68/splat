@@ -303,7 +303,7 @@ impl Encounters {
 
     /// Why nothing can open here now: a draft with changes is open.
     pub fn plan_group_blocked(&self) -> Option<&'static str> {
-        let held = design::first_unsaved(self).map(design::Unsaved::reason);
+        let held = self.first_unsaved().map(design::Unsaved::reason);
         held.or(self.snapshot.is_none().then_some(STILL_READING))
     }
 
@@ -326,7 +326,7 @@ impl Encounters {
     }
 
     fn held(&mut self) -> Option<&'static str> {
-        let reason = design::first_unsaved(self)?.reason();
+        let reason = self.first_unsaved()?.reason();
         self.fail(reason);
         Some(reason)
     }
@@ -416,6 +416,9 @@ impl Encounters {
     }
 
     pub fn new_encounter(&mut self) {
+        if self.held().is_some() {
+            return;
+        }
         let mut draft = Encounter::new();
         if let Some(snapshot) = &self.snapshot {
             let party = snapshot.creatures.iter().filter(|c| c.party);

@@ -74,7 +74,7 @@ impl List {
             key: key.to_owned(),
             name: name.to_owned(),
             in_cell: draft.is_none_or(|draft| draft.key.to_string() != key),
-            page: (rows as usize).saturating_sub(10).max(4),
+            page: (rows as usize).saturating_sub(8).max(4),
         }
     }
 
@@ -360,7 +360,11 @@ fn row(
                     kit::Button::quiet(id("now"), "Roll now")
                         .density(Density::Read)
                         .name(format!("Roll {key} now for {name}"))
-                        .blocked(table.is_none().then_some("Reading roll tables…"))
+                        .blocked(
+                            table
+                                .is_none()
+                                .then_some("Splat is reading the roll tables."),
+                        )
                         .on_click(open(true, cx)),
                 ),
                 Some(_) => {

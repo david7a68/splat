@@ -135,7 +135,10 @@ pub(crate) fn footer(
             }));
             let build = kit::Button::secondary("campaign-build", "Build an encounter").on_click(
                 kit::clicked(cx, |r| {
-                    r.app.campaigns.wants_encounters = true;
+                    r.app
+                        .encounters
+                        .asks
+                        .push(crate::requests::Ask::NewEncounter);
                 }),
             );
             let open = kit::Message::new(kit::Tone::Info, format!("“{name}” is open."));

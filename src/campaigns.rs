@@ -97,7 +97,6 @@ pub struct Campaigns {
     pub package_refresh: Option<PathBuf>,
     /// The campaign that the form opened, until another one is open.
     pub added: Option<Uuid>,
-    pub wants_encounters: bool,
 }
 
 pub fn folder_labels<'a>(

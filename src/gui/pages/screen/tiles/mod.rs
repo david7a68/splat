@@ -17,7 +17,6 @@ pub(super) mod section;
 
 #[cfg(test)]
 pub(crate) use due::NOTHING_DUE;
-pub(super) use encounters::result as encounter_result;
 #[cfg(test)]
 pub(super) use section::editor_of;
 pub(crate) use section::{Composing, Offered, poll_editor};

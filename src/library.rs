@@ -16,7 +16,7 @@ use crate::{
     content_workspace::{Made, MadeRefusal},
     design::{self, Acts, memo::Revision, text_draft::TextDraft},
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
-    persistence::{Campaign, Module},
+    persistence::Module,
     state_context::StateContext,
     world::file_fault::FileFault,
 };
@@ -98,12 +98,6 @@ pub enum Peek {
     Link(Uuid),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenElsewhere {
-    World(Uuid),
-    Encounter(Uuid),
-}
-
 /// The entry that the reader shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
@@ -169,10 +163,7 @@ pub struct Library {
 
     pub content_changed: ContentChanges,
     pub renamed: Option<(Uuid, String)>,
-    pub wants_settings: bool,
-    pub copy: Option<crate::content_workspace::CopySource>,
-    pub open_world_npc: Option<(Campaign, crate::world::MadeNote)>,
-    pub open_elsewhere: Option<OpenElsewhere>,
+    pub asks: Vec<splat_content_ui::requests::Ask>,
     peek: Option<Peek>,
 }
 
@@ -460,8 +451,10 @@ impl Library {
                 let waits = self.loaded.is_none() && self.pending.is_some();
                 waits.then_some("Wait for the Library to load.")
             }
-            () if campaign => Some(design::DraftBlocks::EntryInCampaign.long()),
-            () => Some(design::DraftBlocks::EntryInPackage.long()),
+            () if campaign => {
+                Some("Save or discard to copy, add an entry, change packages or switch campaign.")
+            }
+            () => Some("Save or discard to copy, add an entry or change packages."),
         }
     }
 
@@ -692,7 +685,7 @@ impl Library {
             file: self.open_note()?.file(),
             view: self.view.clone(),
             preview: self.opened_by == OpenedBy::Preview,
-            list: self.list_place.clone(),
+            list: self.list_place,
         })
     }
 
@@ -749,7 +742,7 @@ impl Library {
         self.show(at, OpenedBy::Link);
         self.view = place.view.clone();
         self.list_place = None;
-        self.reveal = Some(Reveal::Place(place.list.clone()));
+        self.reveal = Some(Reveal::Place(place.list));
         true
     }
 }

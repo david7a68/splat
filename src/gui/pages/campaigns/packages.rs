@@ -325,10 +325,7 @@ fn issues(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         }
         for (index, (label, repair)) in issue.repairs.iter().cloned().enumerate() {
             let id = SharedString::from(format!("content-repair-{at}-{index}"));
-            let open = kit::clicked(cx, move |root| {
-                let slot = crate::requests::OPEN_LIBRARY_REPAIR;
-                root.ctx.set(slot, repair.clone())
-            });
+            let open = kit::clicked(cx, move |root| root.app.repair(repair.clone()));
             message = message.action(Button::secondary(id, label).on_click(open));
         }
         section = section.child(message);
@@ -338,9 +335,8 @@ fn issues(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         row = row.child(kit::secondary_text("Affected encounters"));
         for (entry, name) in issues.affected.iter().cloned() {
             let link = kit::Link::new(id("content-open-affected", entry), format!("Open {name}"));
-            row = row.child(link.on_click(kit::clicked(cx, move |root| {
-                content(root).open_lookup = Some(entry)
-            })));
+            row = row
+                .child(link.on_click(kit::clicked(cx, move |root| root.app.open_in_lookup(entry))));
         }
         section = section.child(row);
     }
@@ -575,7 +571,7 @@ fn entries(
     });
     let open = |id: Uuid| {
         move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-            content(root).open_lookup = Some(id);
+            root.app.open_in_lookup(id);
             cx.notify();
         }
     };

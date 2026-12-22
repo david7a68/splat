@@ -176,14 +176,14 @@ impl Sessions {
             return None;
         }
         let (path, label) = (note.path.clone(), note.label());
-        let seen = self.note_source(session, &path);
+        let seen = self.note_source(session);
         let key = (session, seen, index.generation());
         if let Some((old, view)) = &self.threads.cache
             && *old == key
         {
             return Some(view.clone());
         }
-        let body = self.source_words(session, seen)?;
+        let body = self.source_words(session, seen).ok()?;
         let source = NoteFile::session(&self.campaign_root()?, &path);
         let view = Arc::new(Threads::read(session, label, &source, body, index));
         self.threads.cache = Some((key, view.clone()));
