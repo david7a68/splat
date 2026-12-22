@@ -217,7 +217,8 @@ impl Sessions {
             return false;
         };
         let label = note.label();
-        if !linked(index, &NoteFile::session(&root, &note.path), line).contains(&subject) {
+        let entries = linked(index, &NoteFile::session(&root, &note.path), line);
+        if !entries.contains(&subject) {
             self.thread_acts
                 .refuse("Include a link to this note in the thread.");
             return false;
@@ -242,15 +243,19 @@ impl Sessions {
         };
         let words = format!("{done} the thread in {label}.");
         let act = format!("Undo {verb} thread");
-        self.thread_acts.done(subject, words, act, move |sessions| {
-            match sessions.with_thread_note(session, |draft| undo.undo(draft)) {
+        let entries = entries.iter().map(Uuid::to_string).collect::<Vec<_>>();
+        self.thread_acts.done(
+            entries.join(" "),
+            words,
+            act,
+            move |sessions| match sessions.with_thread_note(session, |draft| undo.undo(draft)) {
                 Ok(()) | Err(ActFault::NotSaved(..)) => {
                     sessions.wants_index_refresh = true;
                     Ok(())
                 }
                 Err(fault) => Err(fault.words().to_owned()),
-            }
-        });
+            },
+        );
         true
     }
 }

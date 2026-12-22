@@ -116,7 +116,8 @@ pub(super) fn render(
     );
     let acts = &root.app.sessions.thread_acts;
     let of_entry = |act: &&crate::design::acts::Act<_>| {
-        act.object == item.entry.id.to_string() || crate::design::acts::Acts::is_refusal(act)
+        act.object.contains(&item.entry.id.to_string())
+            || crate::design::acts::Acts::is_refusal(act)
     };
     footer.extend(kit::acts(
         "world-thread-acts",
