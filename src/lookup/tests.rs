@@ -1248,6 +1248,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
     save(&mut lookup, 0, "Loudly xanthic.");
     let land = hold(&mut lookup);
     save(&mut lookup, 1, "Brightly xanthic.");
+    lookup.poll(&ctx, &campaigns);
     write(3, "Windy xanthic, far away.");
     land();
     settle(&mut lookup);
