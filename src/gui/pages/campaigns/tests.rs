@@ -290,7 +290,7 @@ fn campaign_tab_layouts() {
             let drawn = [500, 5_000].map(|count| many_changes(shell, count));
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");
-            shell.expect_unclipped("Apply 4500 changes");
+            shell.expect_unclipped("Apply 4,500 changes");
             (list.size, shell.expect_unclipped("Changes to review").size)
         },
     );
@@ -923,10 +923,10 @@ fn list_formats_campaign() {
     shell.capture("campaign-content__21-broken-manifest__1200x800");
     shell.click("Repair Campaign.md in Library");
     crate::gui::pages::library::tests::loaded(shell);
-    shell.expect_contains("splat_id: [");
+    shell.expect_contains("Line 3 opens a list with [ that never closes.");
     fs::write(&path, &after).unwrap();
     shell.click("Campaign");
-    shell.click("Reload from disk");
+    shell.click("Try again");
     shell.expect_campaign_content();
     let broken = shell.campaign().path.join("Broken.md");
     fs::write(&broken, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();

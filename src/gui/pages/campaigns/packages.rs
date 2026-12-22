@@ -105,7 +105,10 @@ pub(crate) fn render(
     let lists_show = save.is_some() && !loading;
     let limit = if lists_show { 0.72 } else { 1.0 };
     let faults = kit::scroll::scroll_column("content-checks", faults.w(room)).fit();
-    let faults = div().max_h(relative(limit)).flex_none().child(faults);
+    let faults = kit::v_flex()
+        .max_h(relative(limit))
+        .flex_none()
+        .child(faults);
     let mut pane = Pane::form("campaign-content", &scope).fixed();
     if let Some(save) = &save {
         let bar = kit::SaveBar::new("content", "Save selections", save)
@@ -242,14 +245,20 @@ fn review(
         });
         section = section.child(kit::button::flush_line(actions));
     }
+    // Apply stays in view below the lists.
+    let height = window.viewport_size().height;
+    let (most, least) = match available == 0 || available == total {
+        true => (height * 0.34, height * 0.34),
+        false => (height * 0.22, height * 0.12),
+    };
     if available > 0 {
-        section = section.child(changes(root, 0..available, window, cx));
+        section = section.child(changes(root, 0..available, most, cx));
     }
     if available < total {
         let held = format!("Not available ({})", total - available);
         section = section
             .child(kit::text::group_label(held, 0))
-            .child(held_changes(root, available..total, window, cx));
+            .child(held_changes(root, available..total, least, cx));
     }
     if available == 0 {
         let words = "Resolve the issues above before applying these changes.";
@@ -281,15 +290,10 @@ fn review(
     )
 }
 
-/// The rows that a share of the window's height has room for.
-fn rows_in(share: f32, height: Pixels, window: &Window) -> usize {
-    ((window.viewport_size().height * share / height) as usize).max(3)
-}
-
 fn changes(
     root: &mut SplatRoot,
     rows: Range<usize>,
-    window: &Window,
+    room: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let toggle = |root: &mut SplatRoot, at: usize| {
@@ -302,7 +306,7 @@ fn changes(
     let height = Density::Scan.row();
     let keys = kit::Keys::new(
         rows.len(),
-        rows_in(0.25, height, window),
+        (room / height) as usize,
         |root: &mut SplatRoot| &mut root.pages.campaigns.changes,
         move |root, at, _, cx| {
             toggle(root, at);
@@ -327,9 +331,7 @@ fn changes(
             .id(("content-review-words", at))
             .with_tooltip(name.clone());
         let path = path.map(|path| {
-            kit::text::path_line(Type::Small, c.muted, path.to_owned())
-                .ml_auto()
-                .min_w(relative(0.3))
+            kit::text::path_line(Type::Small, c.muted, path.to_owned()).min_w(relative(0.3))
         });
         let row = Row::new(("content-review-row", at), name);
         Some(row.child(check).child(title).children(path))
@@ -347,13 +349,13 @@ fn changes(
 fn held_changes(
     root: &mut SplatRoot,
     rows: Range<usize>,
-    window: &Window,
+    room: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let (first, height) = (rows.start, Density::Glance.row());
     let keys = kit::Keys::new(
         rows.len(),
-        rows_in(0.15, height, window),
+        (room / height) as usize,
         |root: &mut SplatRoot| &mut root.pages.campaigns.held_changes,
         move |root, at, _, cx| open_change(root, first + at, cx),
     );
@@ -379,7 +381,8 @@ fn held_changes(
                 .with_tooltip(reason),
         );
         let row = Row::new(("content-review-row", at), spoken);
-        Some(row.child(words.flex_1()).children(open))
+        let words = words.max_w(crate::gui::theme::READER_MEASURE);
+        Some(row.child(words).children(open))
     };
     let name = "Changes that are not available";
     keys.list("content-held-changes", name, root, height, draw, cx)
