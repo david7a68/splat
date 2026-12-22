@@ -35,7 +35,7 @@ pub enum Command {
     Note(usize, String),
     Join(Arc<RunGroup>, Option<i64>, Joins),
     Several(Vec<Command>),
-    PartyHp(&'static str, &'static str, Vec<Command>),
+    PartyHp(&'static str, String, Vec<(usize, Participant)>),
     ConcSave(usize, bool),
     TableRoll(TableStep),
     Loot(Vec<loot::LootRoll>),
@@ -58,10 +58,6 @@ pub enum Joins {
 type Did = (String, String);
 
 const RECHARGE_STEP: &str = "recharge roll for ";
-
-fn initiative_label(name: &str) -> String {
-    format!("initiative for {name}")
-}
 
 fn said(label: String, detail: &str) -> Did {
     let mut letters = label.chars();
@@ -89,23 +85,18 @@ impl Run {
         if self.ended() && !matches!(command, C::Loot(_) | C::Continue) {
             return Err("This encounter has ended. Continue the fight to change it.".into());
         }
+        // Each key in a setup total is one more command: together they are one step.
         let typed = match &command {
-            C::Initiative(index, total) => Some((*index, *total)),
+            C::Initiative(index, _) if setup => Some(*index),
             _ => None,
         };
-        let (arrival, joins) = match &command {
-            C::Join(group, _, Joins::Creature) => (Some(Arrival::Creature), Some(&group.name)),
-            C::Join(group, ..) => (Some(Arrival::Joined), Some(&group.name)),
-            C::MoveArrivalBefore(..) => (Some(Arrival::Moved), None),
-            _ => (None, None),
+        let joins = match &command {
+            C::Join(group, ..) => Some(group.name.clone()),
+            _ => None,
         };
-        let joins = joins.cloned();
-        // Each key in a setup total is one more command: together they are one step.
-        let edited = self.steps.last().filter(|step| {
-            let row = typed.and_then(|(index, _)| self.rows().get(index));
-            setup && row.is_some_and(|p| step.label == initiative_label(&p.shown_name()))
-        });
-        let edited = edited.cloned();
+        let arrival = joins.is_some() || matches!(command, C::MoveArrivalBefore(..));
+        let edited = self.steps.last().filter(|step| step.typed == typed);
+        let edited = edited.filter(|_| typed.is_some()).cloned();
         let before = match &edited {
             Some(step) => self.with_confirmations(&step.state),
             None => self.state.clone(),
@@ -114,7 +105,10 @@ impl Run {
         let cast = self.cast_for_step(&command, &results);
         let damage: BTreeMap<_, _> = rolling::damage_shares(&command).into_iter().collect();
         let mut next = before.clone();
-        let (label, line) = self.stage(&mut next, command)?;
+        let (label, mut line) = self.stage(&mut next, command)?;
+        let turns = (!turn).then(|| turn_words(&before, &next, self.initiative.roster_ties));
+        let turns = turns.unwrap_or_default();
+        line.push_str(&turns);
         next.last_change = Some(line.clone());
         let max = |rows: &[Participant], at: usize| rows.get(at).and_then(|p| p.max_hp);
         for (&at, sync) in self.syncs.iter().filter(|(_, sync)| sync.ready()) {
@@ -158,14 +152,14 @@ impl Run {
         self.push_step(Step {
             state: before,
             label,
-            arrival,
+            typed,
             cast,
             file,
             ..Step::default()
         });
         (self.dock.reroll, self.dock.offer) = (None, None);
         self.error = None;
-        self.notice = rolled.then_some(line);
+        self.notice = (rolled || !(turns.is_empty() || arrival)).then_some(line);
         if cast_done {
             self.end_cast();
         }
@@ -251,9 +245,11 @@ impl Run {
                 let line = format!("{who}{} joined: {added}. {initiative}.", group.name);
                 (label, line)
             }
-            C::PartyHp(label, line, commands) => {
-                several(next, commands, ties)?;
-                (label.into(), line.into())
+            C::PartyHp(label, line, rows) => {
+                for (row, p) in rows {
+                    next.participants[row] = p;
+                }
+                (label.into(), line)
             }
             C::Several(commands) => several(next, commands, ties)?,
             C::TableRoll(roll) => {
@@ -289,7 +285,38 @@ impl Run {
     }
 }
 
-pub(super) fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
+/// Who gets one more turn in this round, or waits for the next round, since `before`.
+fn turn_words(before: &State, next: &State, ties: bool) -> String {
+    if before.phase != Phase::Running || next.phase != Phase::Running {
+        return String::new();
+    }
+    let (was, now) = (before.acts_later(ties), next.acts_later(ties));
+    let current = next.order[next.cursor];
+    let here = |state: &State, row: usize| state.participants.get(row).is_some_and(|p| p.present);
+    let words = |later: bool, when: &str| {
+        let moved = |row: &usize| {
+            here(next, *row)
+                && now.contains(row) == later
+                && if here(before, *row) {
+                    was.contains(row) != later
+                } else {
+                    !later && *row != current
+                }
+        };
+        let rows = (0..next.participants.len()).filter(moved);
+        let names: Vec<_> = rows
+            .map(|row| next.participants[row].shown_name())
+            .collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let act = if names.len() == 1 { "acts" } else { "act" };
+        let who = splat_campaign::encounter_run::some_names(&names);
+        (!names.is_empty()).then(|| format!(" {who} {act} {when}."))
+    };
+    let turns = [words(true, "again this round"), words(false, "next round")];
+    turns.into_iter().flatten().collect()
+}
+
+fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
     let same = |two: &[Command]| std::mem::discriminant(&two[0]) == std::mem::discriminant(&two[1]);
     let alike = commands.len() > 1 && commands.windows(2).all(same);
     let mut labels: Vec<String> = Vec::new();
@@ -420,7 +447,8 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             if elsewhere.is_some_and(|at| !state.in_place(at, ties, waiting)) {
                 state.take_place_in_order(index, ties, waiting);
             }
-            (initiative_label(&name), format!(": {}", display(total)))
+            let label = format!("initiative for {name}");
+            (label, format!(": {}", display(total)))
         }
         C::Bonus(_, bonus) => {
             p.initiative_bonus = bonus;
@@ -434,7 +462,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             p.initiative = Some(total);
             p.shared_roll = None;
             let sum = format!(": {die} + {bonus} = {total}");
-            (initiative_label(&name), sum)
+            (format!("initiative for {name}"), sum)
         }
         C::Presence(_, present) => {
             p.present = present;
@@ -451,7 +479,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let condition = condition.ok_or("Enter a condition name.")?;
             let new = condition.name().to_owned();
             let own = condition.is_effect()
-                || (recognized_condition(&new).is_none() && !new.starts_with("Exhaustion"));
+                || (recognized_condition(&new).is_none() && view::exhaustion(&new).is_none());
             let words = format!(": {}", condition.words());
             let Some(at) = p.conditions.iter().position(|c| c.named(&new)) else {
                 p.conditions.push(condition);
@@ -459,14 +487,13 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
                 return Ok(said(format!("add {kind}{new} on {name}"), &words));
             };
             let old = p.conditions[at].clone();
-            let level = old.name() != new && old.name().to_lowercase().starts_with("exhaustion");
+            let levels = view::exhaustion(old.name()).zip(view::exhaustion(&new));
+            let levels = levels.filter(|_| old.name() != new);
             if condition.is_effect() {
-                let kept = if level { &new } else { old.name() };
+                let kept = levels.map_or(old.name(), |_| &new);
                 p.conditions[at] = condition.renamed(kept.to_owned());
                 (format!("change {kept} on {name}"), words)
-            } else if level {
-                let level = view::exhaustion_level;
-                let (from, to) = (level(old.name()), level(&new));
+            } else if let Some((from, to)) = levels {
                 p.conditions[at] = old.renamed(new);
                 (format!("exhaustion {from} → {to} on {name}"), String::new())
             } else {
@@ -478,11 +505,9 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
                 return Err("Condition is missing.".into());
             }
             let old = p.conditions.remove(at);
-            let label = if old.name().starts_with("Exhaustion") {
-                let level = view::exhaustion_level(old.name());
-                format!("exhaustion {level} → 0 on {name}")
-            } else {
-                format!("remove {} from {name}", old.name())
+            let label = match view::exhaustion(old.name()) {
+                Some(level) => format!("exhaustion {level} → 0 on {name}"),
+                None => format!("remove {} from {name}", old.name()),
             };
             (label, String::new())
         }
@@ -612,7 +637,7 @@ pub(super) fn roll_key(p: &Participant, grouping: Grouping) -> String {
     }
 }
 
-fn same_roll(a: &Participant, b: &Participant) -> bool {
+pub(super) fn same_roll(a: &Participant, b: &Participant) -> bool {
     a.shared_roll.is_some() && a.shared_roll == b.shared_roll && a.initiative == b.initiative
 }
 
@@ -641,8 +666,6 @@ fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, St
     let instance = instance.ok_or("This arrival is no longer here.")?;
     let before = roll_block_first(next, before);
     let current = (next.phase == Phase::Running).then(|| next.order[next.cursor]);
-    let place = |next: &State, row| next.order.iter().position(|i| *i == row);
-    let waits = current.is_some() && place(next, before).is_some_and(|at| at <= next.cursor);
     let moves = |i: &usize| {
         let p = &next.participants[*i];
         let from = p.added_from.as_ref();
@@ -653,7 +676,7 @@ fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, St
     let at = at.ok_or("This participant is no longer here.")?;
     order.splice(at..at, members);
     next.order = order;
-    if let Some(at) = current.and_then(|current| place(next, current)) {
+    if let Some(at) = next.order.iter().position(|i| Some(*i) == current) {
         next.cursor = at;
     }
     let rows = &next.participants;
@@ -662,7 +685,7 @@ fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, St
         arrival_name(&rows[first]),
         rows[before].shown_name()
     );
-    Ok(said(label, if waits { ". It acts next round" } else { "" }))
+    Ok(said(label, ""))
 }
 
 fn group_member(

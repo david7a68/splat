@@ -676,6 +676,13 @@ struct Fights {
 
 const LOOT: &str = "## Loot and rewards\n\n## Open threads\n";
 
+/// The saved run that holds this id.
+fn run_file(runs: &Path, id: Uuid) -> PathBuf {
+    let holds = |path: &PathBuf| fs::read_to_string(path).unwrap().contains(&id.to_string());
+    let mut files = fs::read_dir(runs).unwrap().map(|file| file.unwrap().path());
+    files.find(holds).unwrap()
+}
+
 impl Fights {
     fn new(headings: &str) -> Self {
         // The run writer is the app's, reached here through Encounters.
@@ -699,7 +706,7 @@ impl Fights {
             let source = Uuid::new_v4();
             let fact = write_ended_run(campaign, &runs, name, source, "Won", wolves, &details);
             let fact = fact.unwrap();
-            let path = crate::encounter_run::find_run(&runs, campaign, fact.id).unwrap();
+            let path = run_file(&runs, fact.id);
             let text = fs::read_to_string(&path).unwrap();
             let mut run: serde_json::Value = serde_json::from_str(&text).unwrap();
             run["state"]["participants"][0]["hp"] = 0.into();
@@ -871,8 +878,8 @@ fn the_page_of_a_run_adds_rewards_to_a_closed_note() {
     fights.press(&add);
     fs::remove_file(&copy).unwrap();
     fights.page.it.refresh();
-    let run = crate::encounter_run::find_run(&fights.runs, Uuid::from_u128(1), fights.ids[0]);
-    fs::copy(run.unwrap(), fights.runs.join("copy.json")).unwrap();
+    let run = run_file(&fights.runs, fights.ids[0]);
+    fs::copy(run, fights.runs.join("copy.json")).unwrap();
     fights.press(&add);
     assert!(fights.shown().unwrap().notice.is_some());
     fs::remove_file(fights.runs.join("copy.json")).unwrap();

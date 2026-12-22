@@ -1,11 +1,11 @@
 //! The selected participant's fixed controls, and the free dice.
-use super::{on_run, on_run_plain, on_value, run_field};
+use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::dock::{Act, Amount};
-use crate::encounter_run::{Command, Field, FocusTarget, Panel, RowFocus, Run};
+use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Pixels, Styled, Window, div, prelude::*, px,
+    AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
+    Styled, Window, div, prelude::*, px,
 };
 use kit::WithTooltip as _;
 use theme::{Density, Type, colors};
@@ -18,7 +18,7 @@ pub(super) fn render(
 ) -> impl IntoElement {
     let c = colors();
     let index = run.page.selected;
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let title = p.shown_name();
     let compact = run.page.hide_panel;
     let narrow = compact || width < px(404.0);
@@ -93,7 +93,7 @@ pub(super) fn render(
         .min_h(Density::Glance.control())
         .flex_wrap()
         .when(compact, |row| {
-            let hp = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
+            let hp = splat_party::party_bar::known;
             let health = format!("{} HP", crate::design::fraction(hp(p.hp()), hp(p.max_hp)));
             row.child(
                 kit::v_flex()
@@ -108,7 +108,7 @@ pub(super) fn render(
         .child(kit::gap(px(0.0)).w(theme::XS))
         .child(heal)
         .child(temp);
-    let key = &run.state().participants[run.key_row()].key;
+    let key = &run.rows()[run.key_row()].key;
     let second = if run.page.effect_open.as_ref() == Some(key) {
         effect_line(run, cx).into_any_element()
     } else {
@@ -125,7 +125,7 @@ pub(super) fn render(
     let actor = run.panel_row();
     let kind = crate::library::creature::stat_identity(&p.definition);
     let identity = if actor != index && run.armed().is_some() {
-        format!("Action by {}", run.state().participants[actor].shown_name())
+        format!("Action by {}", run.rows()[actor].shown_name())
     } else if kind.is_empty() {
         side
     } else {
@@ -234,36 +234,21 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .density(Density::Read)
         .hint("Roll this expression. The result goes in the log.")
         .on_click(on_run(cx, roll));
+    let answer = kit::h_flex().gap(theme::XS).min_w_0().flex_1();
     let answer = match (&run.dice_error, run.dock_roll()) {
-        (Some(reason), _) => Some(
-            kit::target(
-                kit::text(Type::Small, c.result.warning, reason.clone())
-                    .flex_1()
-                    .min_w_0(),
-                reason.clone(),
-            )
-            .into_any_element(),
-        ),
+        (Some(reason), _) => answer.child(kit::target(
+            kit::text(Type::Small, c.result.warning, reason.clone()),
+            reason.clone(),
+        )),
         (None, Some(roll)) => {
             let (line, total) = (roll.line(), roll.total);
-            let name = format!("Rolled {total}");
             let words = kit::text::one_line(Type::Small, c.muted, line.clone());
-            Some(
-                kit::h_flex()
-                    .gap(theme::XS)
-                    .min_w_0()
-                    .flex_1()
-                    .child(kit::target(
-                        div()
-                            .min_w_0()
-                            .child(super::cut("run-dice-result", words, line)),
-                        name,
-                    ))
-                    .child(kit::text(Type::Strong, c.text, format!("= {total}")))
-                    .into_any_element(),
-            )
+            let words = super::cut("run-dice-result", words, line);
+            answer
+                .child(kit::target(words, format!("Rolled {total}")))
+                .child(kit::text(Type::Strong, c.text, format!("= {total}")))
         }
-        _ => None,
+        _ => answer,
     };
     kit::h_flex()
         .gap(theme::S)
@@ -274,12 +259,12 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .child(kit::secondary_text("Dice"))
         .child(run_field(field).w(px(86.0)).flex_none())
         .child(button)
-        .children(answer)
+        .child(answer)
 }
 
 fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let index = run.page.selected;
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let keys = !narrow && !run.page.lookup_open && run.key_row() == index;
     let open = run.page.panel == Panel::Conditions && run.key_row() == index;
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
@@ -309,7 +294,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     .hint(format!(
         "{action} concentration (Shift+C). It records your ruling only."
     ))
-    .on_click(super::on_command(cx, Command::Concentration(index, !on)));
+    .on_click(on_run(cx, move |run| run.toggle_concentration(index)));
     let effect = kit::Button::quiet("run-dock-effect", "Effect")
         .icon(icons::PIN)
         .density(Density::Read)
@@ -322,7 +307,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
 
 fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let index = run.key_row();
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let hint = format!("Effect on {}, such as Bless 10 rounds", p.shown_name());
     kit::v_flex()
         .when(index != run.page.selected, |column| {
@@ -338,7 +323,7 @@ pub(super) fn effect_field(
     (id, hint, inline): (&'static str, &str, bool),
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let key = run.state().participants[index].key.clone();
+    let key = run.rows()[index].key.clone();
     let words = run
         .typed(&key, Field::Effect)
         .unwrap_or_default()
@@ -351,7 +336,7 @@ pub(super) fn effect_field(
     } else {
         RowFocus::OtherEffect
     };
-    let field = kit::TextField::new(ElementId::Name(format!("{id}-{key}").into()), words)
+    let field = kit::TextField::new(named(format!("{id}-{key}")), words)
         .placeholder(hint.to_owned())
         .name(if inline { "Effect" } else { "Other effect" })
         .focus(run.page.wants_row(&key, focus))

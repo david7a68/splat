@@ -101,6 +101,13 @@ impl From<EntryData> for Entry {
     }
 }
 
+/// The same entry in memory. Equal words from another read are another entry.
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl std::ops::Deref for Entry {
     type Target = EntryData;
 
