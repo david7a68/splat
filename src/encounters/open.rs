@@ -4,6 +4,10 @@ use super::*;
 use splat_content::recovery::{Drafts, Kind};
 use std::cell::Cell;
 
+/// The rolls of closed notes: each with the place and the creature of its row, or none for the
+/// note's own list.
+pub(super) type Rolls = BTreeMap<Uuid, Vec<(Option<(usize, Option<Uuid>)>, String)>>;
+
 /// One encounter with its groups, or one group.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Open {
@@ -74,6 +78,14 @@ impl Open {
         draft.or(group).unwrap_or_default()
     }
 
+    fn lists(&mut self) -> impl Iterator<Item = (Uuid, Uuid, &[Row], &mut edit::Typed)> {
+        let draft = self.draft.iter_mut().flat_map(|draft| {
+            let groups = draft.groups.iter_mut().map(Doc::lists);
+            std::iter::once(draft.doc.lists()).chain(groups)
+        });
+        draft.chain(self.group.iter_mut().map(Doc::lists))
+    }
+
     pub(super) fn dirty(&self) -> bool {
         self.draft.as_ref().is_some_and(Encounter::dirty)
             || self.group.as_ref().is_some_and(Doc::dirty)
@@ -98,6 +110,7 @@ impl Encounters {
     /// Put this editor on screen in place of what was open. A group of a plan sets a clean
     /// editor aside, and gives it back when it closes.
     pub(super) fn show(&mut self, next: Open) {
+        self.keep_rolls();
         let was = std::mem::replace(&mut self.open, next);
         if !self.open.in_plan {
             let aside = std::mem::take(&mut self.aside);
@@ -112,6 +125,43 @@ impl Encounters {
         self.pane = [NarrowPane::Roster, NarrowPane::Add][usize::from(empty)];
         self.search.clear();
         self.take_refusal();
+        self.take_rolls();
+    }
+
+    /// The open editor closes: its rolls wait for their notes.
+    fn keep_rolls(&mut self) {
+        let Some(Snapshot { catalogue, .. }) = &self.snapshot else {
+            return;
+        };
+        for (id, _, rows, typed) in self.open.lists() {
+            for (name, roll) in typed.extract_if(.., |name, _| is_roll(name)) {
+                let row = name
+                    .rsplit_once(':')
+                    .and_then(|(key, _)| edit::index(rows, key));
+                let place = row.map(|at| (at, rows[at].id_in(catalogue)));
+                self.rolls.entry(id).or_default().push((place, roll));
+            }
+        }
+    }
+
+    /// Give the open notes the rolls that wait for them. A row can have another key now: its
+    /// roll goes to the nearest row of its creature.
+    pub(super) fn take_rolls(&mut self) {
+        let Some(Snapshot { catalogue, .. }) = &self.snapshot else {
+            return;
+        };
+        for (id, own, rows, typed) in self.open.lists() {
+            for (place, roll) in self.rolls.remove(&id).into_iter().flatten() {
+                let row = place.and_then(|(was, creature)| {
+                    let rows = rows.iter().enumerate();
+                    let mine = rows.filter(|(_, row)| row.id_in(catalogue) == creature);
+                    mine.min_by_key(|(at, _)| at.abs_diff(was))
+                });
+                let own = place.is_none().then(|| own.to_string());
+                let key = row.map(|(_, row)| row.key.clone()).or(own);
+                typed.extend(key.map(|key| (format!("{key}:{ROLL}"), roll)));
+            }
+        }
     }
 
     /// The Encounters page is on screen: a clean group of a plan gives way to its own editor.
@@ -154,16 +204,23 @@ impl Encounters {
         });
     }
 
-    /// The editor as its file has it now. `None` without a file.
+    /// The editor as its file has it now, also after a move of the file. `None` without a file.
     fn fresh(&self, open: &Open) -> Result<Option<Open>, String> {
         let ((false, Some(path)), Some(active)) = (open.file(), &self.active) else {
             return Ok(None);
         };
-        let again = if open.group.is_some() {
-            Doc::open_group(&active.path, path, self.snapshot.as_ref()).map(Open::from)
-        } else {
-            Encounter::open(&active.path, path).map(Open::from)
+        let read = |path: &str| {
+            let again: Open = if open.group.is_some() {
+                Doc::open_group(&active.path, path, self.snapshot.as_ref())?.into()
+            } else {
+                Encounter::open(&active.path, path)?.into()
+            };
+            let mine = again.id() == open.id();
+            mine.then_some(again)
+                .ok_or_else(|| format!("{path} holds another note now."))
         };
+        let moved = || self.snapshot.as_ref()?.own_file(open.id()?);
+        let again = read(path).or_else(|why| moved().map_or(Err(why), |(path, _)| read(path)));
         again.map(|again| {
             Some(Open {
                 from_session: open.from_session,
@@ -191,6 +248,8 @@ impl Encounters {
         if Some(active.id) != drafts.campaign() {
             return;
         }
+        let (waiting, rolls) = drafts.claim(&self.draft_editor, Kind::ENCOUNTER_ROLLS);
+        self.rolls.extend(rolls.unwrap_or_else(Rolls::new));
         let (handle, kept) = drafts.claim::<Open>(&self.draft_editor, Kind::ENCOUNTERS);
         if let Some(mut kept) = kept {
             if self.draft_dirty() {
@@ -211,10 +270,18 @@ impl Encounters {
             kept.creature = creature.and_then(|form| form.resume(snapshot));
             let creature = kept.creature.is_some();
             self.show(kept);
+            if !self.draft_dirty() {
+                // Only a roll was kept: the note opens as it is now.
+                let again = self.fresh(&self.open).ok().flatten();
+                self.show(again.unwrap_or_default());
+            }
             if creature {
                 self.pane = NarrowPane::Add;
             }
         }
-        handle.changes(drafts, self.draft_dirty(), || &self.open);
+        let mut typed = self.all_typed();
+        let rolled = typed.any(|typed| typed.keys().any(|name| is_roll(name)));
+        waiting.changes(drafts, !self.rolls.is_empty(), || &self.rolls);
+        handle.changes(drafts, self.draft_dirty() || rolled, || &self.open);
     }
 }

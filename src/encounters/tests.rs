@@ -1073,6 +1073,49 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     desk.page.recover(&mut drafts);
     assert!(drafts.is_empty(), "a saved draft is not kept");
 
+    // A roll holds nothing. It stays with its list through a save, a close and a restart.
+    let member = desk.group().rows[0].key.clone();
+    let own = desk.draft().key.to_string();
+    for (key, roll) in [(&own, "gems"), (&guard, "coins"), (&member, "rings")] {
+        desk.page.type_in(key, ROLL, Some(roll.into()));
+    }
+    let rolls = |desk: &mut Desk| {
+        let rows = (
+            desk.draft().rows[1].key.clone(),
+            desk.group().rows[0].key.clone(),
+        );
+        [desk.draft().key.to_string(), rows.0, rows.1]
+            .map(|key| desk.page.typed(&key, ROLL).unwrap_or_default().to_owned())
+    };
+    assert!(!desk.page.unsaved() && desk.page.back_to().2.is_none());
+    desk.page.rename("Pit");
+    desk.saves();
+    assert_eq!(rolls(&mut desk), ["gems", "coins", "rings"]);
+    desk.restart(&mut drafts);
+    desk.page.read_owned_groups();
+    assert_eq!(rolls(&mut desk), ["gems", "coins", "rings"], "still open");
+    desk.page.back();
+    desk.page.new_encounter();
+    assert_eq!(desk.page.all_typed().map(BTreeMap::len).sum::<usize>(), 0);
+    desk.page.discard();
+    let text = desk.text(ARENA);
+    desk.restart(&mut drafts);
+    desk.write(ARENA, &text.replace("the owl", "the elk"));
+    desk.read();
+    desk.open(ARENA);
+    assert_eq!(rolls(&mut desk), ["gems", "coins", "rings"], "closed");
+    assert!(desk.draft().notes.as_str().contains("the elk") && !desk.page.unsaved());
+    for key in [
+        desk.draft().key.to_string(),
+        desk.draft().rows[1].key.clone(),
+    ] {
+        desk.page.type_in(&key, ROLL, None);
+    }
+    let member = desk.group().rows[0].key.clone();
+    desk.page.type_in(&member, ROLL, None);
+    desk.page.recover(&mut drafts);
+    assert!(drafts.is_empty(), "no roll waits");
+
     // A group of a session plan goes back to its plan.
     assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);
     let id = desk.scout;
@@ -1112,6 +1155,26 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     assert!(desk.page.group_open_in_plan());
     assert_eq!(desk.page.draft_name().unwrap(), "Ash Pack");
     desk.page.discard();
+    // The editor that was set aside comes back by its identity, also after a move.
+    desk.page.on_page();
+    let (own, text) = (desk.alone().id, desk.text(path));
+    desk.page.new_group_in_plan();
+    desk.rename(path, "Moved.md");
+    desk.write(
+        path,
+        &text.replace(&own.to_string(), &Uuid::new_v4().to_string()),
+    );
+    desk.read();
+    desk.page.discard();
+    desk.page.on_page();
+    let (alone, moved) = (desk.alone().id, desk.alone().path.clone());
+    assert_eq!(
+        (alone, &*moved),
+        (own, "Moved.md"),
+        "not the group at its old path"
+    );
+    desk.rename("Moved.md", path);
+    desk.read();
 
     let opened = desk.page.open_group_in_plan(path, &active);
     assert_eq!(opened, PlanOpen::Opened);

@@ -7,7 +7,7 @@ use gpui::{
     SharedString, Styled, Window, div,
 };
 use kit::reveal::Align;
-use splat_encounters_ui::encounters::{Encounters, NarrowPane, Roster, RosterFault};
+use splat_encounters_ui::encounters::{Encounters, NarrowPane, ROLL, Roster, RosterFault};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;

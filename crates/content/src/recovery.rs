@@ -22,6 +22,7 @@ pub mod key {
 
     keys! {
         ENCOUNTERS = "encounters";
+        ENCOUNTER_ROLLS = "encounter-rolls";
         ENTRY_NAMES = "entry-names";
         LIBRARY_COPY = "library-copy";
         LIBRARY_FORMS = "library-forms";
