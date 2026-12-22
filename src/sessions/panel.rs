@@ -58,7 +58,7 @@ impl Sessions {
         }
     }
 
-    fn set_panel(&mut self, panel: PanelState) {
+    pub(super) fn set_panel(&mut self, panel: PanelState) {
         match &self.campaign {
             Some(campaign) => self.notebooks.entry(campaign.id).or_default().panel = panel,
             None => self.initial_panel = panel,

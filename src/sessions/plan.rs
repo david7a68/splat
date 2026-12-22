@@ -3017,7 +3017,7 @@ impl Sessions {
 
     /// The tone of a plan line's answer, for tests.
     #[cfg(test)]
-    fn plan_line_tone(&mut self, note: Option<Uuid>) -> Option<Tone> {
+    fn plan_line_tone(&mut self, note: Option<Uuid>) -> Option<design::Tone> {
         self.plan_entry(note, |shown| {
             shown.refusal().map(design::results::Refusal::tone)
         })
@@ -4340,7 +4340,7 @@ mod tests {
     /// was made is refused with its reason, and the note keeps its words.
     #[test]
     fn remove_takes_the_rows_own_link_and_refuses_a_changed_line() {
-        use crate::sessions::page::gpui_facade::{PlanAct, PlanRow, SceneEdit};
+        use crate::sessions::page::{PlanAct, PlanRow, SceneEdit};
         let dir = tempfile::tempdir().unwrap();
         let note = plan_note(
             dir.path(),
@@ -4420,12 +4420,9 @@ mod tests {
             !page.open_planned.contains_key(&note.id),
             "a stale press cannot open the other occurrence"
         );
-        let undo = page
-            .gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
-            .into_iter()
-            .find(|line| line.words == "Removed “Bridge Ambush” from the plan.")
-            .and_then(|line| line.press_undo())
-            .expect("the removed fight has a named result and Undo");
+        let undo = page.acts.of(note.id).expect("its result");
+        assert_eq!(undo.words, "Removed “Bridge Ambush” from the plan.");
+        let undo = undo.id;
         // The rows of the words now; then the second row's line changes before its Remove.
         let projection = page.plan_projection(&book, Some(note.id), &plan, None);
         let changed =
@@ -4436,11 +4433,14 @@ mod tests {
         page.remove_planned_fight((0, "Bridge Ambush".into()), &projection.planned);
         assert_eq!(words(&page), changed, "a changed line keeps its words");
         assert_eq!(
-            page.notice().map(|notice| notice.words.as_str()),
+            page.acts
+                .newest_first()
+                .next()
+                .map(|act| act.words.as_str()),
             Some("Bridge Ambush was not removed: its plan line changed. Try again."),
         );
-        page.follow_note_change();
-        assert!(page.note_changes.is_empty(), "an edit ends the removal");
+        page.follow_left();
+        assert!(page.acts.of(note.id).is_none(), "an edit ends the removal");
         page.add_link_to_plan("[[Group|the wolves]]").unwrap();
         let arrivals = page.tonight_groups(still, || plan.targets.clone());
         assert_eq!(
@@ -4466,21 +4466,14 @@ mod tests {
             &plan.targets,
         );
         assert_eq!(words(&page), changed, "Remove takes only the group path");
-        page.gv_plan_press(undo, &mut book, &plan);
+        design::acts::undo(&mut page, |page| &mut page.acts, undo);
         assert_eq!(
             words(&page),
             changed,
             "a stale press cannot take back a group's removal"
         );
-        assert!(
-            page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
-                .iter()
-                .any(|line| {
-                    line.undo
-                        .as_ref()
-                        .is_some_and(|undo| undo.label == "Undo remove Ash Pack")
-                })
-        );
+        let label = page.acts.of(note.id).and_then(|act| act.undo.clone());
+        assert_eq!(label.as_deref(), Some("Undo remove Ash Pack"));
         assert!(
             page.tonight_groups(still, || plan.targets.clone())
                 .is_empty(),
@@ -4523,10 +4516,7 @@ mod tests {
             |page: &mut Sessions, act| page.gv_plan_act(act, &mut book, &plan, None, &ctx);
         press(
             &mut page,
-            PlanAct::OnScene(
-                scene,
-                crate::sessions::page::gpui_facade::SceneCommand::Tick,
-            ),
+            PlanAct::OnScene(scene, crate::sessions::page::SceneCommand::Tick),
         );
         assert_eq!(
             words(&page),
@@ -4958,19 +4948,17 @@ mod tests {
             }
             sessions.scan_folder();
             let draft = sessions.draft.as_ref().unwrap();
-            let owner = sessions.of_session(Some(note.id));
-            let shown = sessions.note_changes[&owner].get(&owner).unwrap();
-            let undo = &shown.value().undo;
             assert_eq!(&draft.path, if copy { &plainer } else { &renamed });
-            assert_eq!(
-                (shown.value().session.session, draft.body.as_str()),
-                (sessions.selected, undo.after())
-            );
-            assert_eq!(undo.live(draft), !copy, "a copy: {copy}");
-            let ticket = shown.ticket_for_caller_test();
-            sessions.follow_note_change();
+            sessions.follow_left();
+            let undo = |sessions: &mut Sessions, note: Uuid| {
+                let id = sessions.acts.of(note).expect("its Undo").id;
+                design::acts::undo(sessions, |sessions| &mut sessions.acts, id);
+            };
             if copy {
-                assert!(sessions.note_changes.is_empty(), "a copy cannot offer Undo");
+                assert!(
+                    sessions.acts.of(note.id).is_none(),
+                    "a copy cannot offer Undo"
+                );
                 continue;
             }
             let other = plan_note(
@@ -4985,13 +4973,8 @@ mod tests {
             sessions.remove_plan_link("Bridge".into(), &link);
             let other_file = fs::read(&other.path).unwrap();
             assert!(!String::from_utf8_lossy(&other_file).contains("[[Bridge]]"));
-            let other_owner = sessions.of_session(Some(other.id));
-            let second = sessions.note_changes[&other_owner]
-                .get(&other_owner)
-                .unwrap()
-                .ticket_for_caller_test();
             sessions.select(Some(note.id));
-            sessions.undo_note_change(ticket);
+            undo(&mut sessions, note.id);
             assert_eq!(
                 fs::read(&renamed).unwrap(),
                 original,
@@ -5004,18 +4987,19 @@ mod tests {
                 "the other removal stays"
             );
             sessions.select(Some(other.id));
-            sessions.follow_note_change();
-            assert!(sessions.note_changes.contains_key(&other_owner));
+            sessions.follow_left();
+            assert!(sessions.acts.of(other.id).is_some());
             let outside = format!(
                 "{}Edited outside.\n",
                 String::from_utf8(other_file).unwrap()
             );
             fs::write(&other.path, &outside).unwrap();
-            sessions.undo_note_change(second);
+            undo(&mut sessions, other.id);
             assert_eq!(fs::read_to_string(&other.path).unwrap(), outside);
+            let act = sessions.acts.of(other.id).expect("the refused Undo stays");
             assert!(
-                sessions.scenes.fault.is_some(),
-                "Undo explains why the outside edit stayed"
+                act.refused.is_some(),
+                "Undo says why the outside edit stayed"
             );
         }
     }
@@ -5358,7 +5342,7 @@ mod tests {
                 .get("Shrine of Cinders")
         };
         let check_disk = |sessions: &mut Sessions| {
-            sessions.last_check = Some(DiskLook::after(sessions.last_check, 0.0));
+            sessions.last_check = None;
         };
         let campaign =
             |name: &str| crate::persistence::Campaign::local(Uuid::new_v4(), name, dir.path());
@@ -5368,7 +5352,6 @@ mod tests {
             notes: crate::design::memo::Revised::new(vec![a_note.clone(), b_note.clone()]),
             draft: Some(Draft::open(&a_note.path, a_note.id).unwrap()),
             open_event: Some("an event of A".into()),
-            last_check: Some(DiskLook::after(None, 0.0)),
             ..Sessions::default()
         };
         // A's scene Undo, and unsent Scene words.
@@ -5380,8 +5363,7 @@ mod tests {
                 Some(format!("{words}- [ ] Watch the ford\n"))
             })
             .unwrap();
-        sessions.keep_note_edit(NoteEdit::Scene, "Watch the ford".into(), scene.clone());
-        let owner = sessions.of_session(Some(a));
+        sessions.note_done("Added.".into(), "Undo add Watch the ford".into(), scene);
         sessions.scene_drafts.open(a);
         sessions.scene_drafts.set_words("Unsent scene".into());
         let a_words = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
@@ -5401,15 +5383,8 @@ mod tests {
         assert_eq!(sessions.selected, Some(a));
         assert_eq!(sessions.draft.as_ref().unwrap().path, a_note.path);
         assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), a_words);
-        assert!(
-            sessions.note_changes[&owner]
-                .get(&owner)
-                .unwrap()
-                .value()
-                .undo
-                == scene,
-            "A's scene Undo stays"
-        );
+        sessions.follow_left();
+        assert!(sessions.acts.of(a).is_some(), "A's scene Undo stays");
         assert_eq!(sessions.scene_drafts.line(), Some((a, "Unsent scene")));
         assert_eq!(sessions.open_event.as_deref(), Some("an event of A"));
         assert_eq!(shrine_planned(&mut sessions, &book), Some(true));
@@ -5425,10 +5400,9 @@ mod tests {
         assert_eq!(sessions.try_plan_undo(), None);
         b_file(0);
         assert!(sessions.draft.as_ref().unwrap().body.ends_with("More.\n"));
-        assert!(sessions.note_changes.contains_key(&owner));
-        sessions.follow_note_change();
+        sessions.follow_left();
         assert!(
-            !sessions.note_changes.contains_key(&owner),
+            sessions.acts.of(a).is_none(),
             "A’s own edit ends its old scene Undo"
         );
         // Plan while B is selected and still holds a typed line. Undo on Timeline with A selected.
@@ -5561,7 +5535,11 @@ mod tests {
                  line there."
             )
         );
-        assert_eq!(sessions.plan_line_tone(Some(b)), Some(Tone::Error), "R41");
+        assert_eq!(
+            sessions.plan_line_tone(Some(b)),
+            Some(design::Tone::Error),
+            "R41"
+        );
         assert_eq!(sessions.selected, Some(a), "R26: B is not selected");
         b_file(1);
         assert_eq!(
@@ -5942,7 +5920,7 @@ mod tests {
                     .is_some_and(|words| words.contains("Splat cannot read the session note.")),
                 "{unreadable:?}"
             );
-            assert_eq!(sessions.plan_line_tone(Some(b)), Some(Tone::Error));
+            assert_eq!(sessions.plan_line_tone(Some(b)), Some(design::Tone::Error));
         }
         fresh_line(&mut sessions);
         let away = dir.path().join("Away.md");
@@ -5954,7 +5932,10 @@ mod tests {
                 .is_some_and(|words| words.contains("The session note is gone from its folder.")),
             "{gone:?}"
         );
-        assert_eq!(sessions.plan_line_tone(Some(b)), Some(Tone::Warning));
+        assert_eq!(
+            sessions.plan_line_tone(Some(b)),
+            Some(design::Tone::Warning)
+        );
         // R45 (b): B selected. Its plan line's Undo takes the line out of B's draft and is done,
         // also when the save then fails: that is B's own fault, which B's note warning says
         // (`Try to save again`), not a plan refusal. A's unrelated answer stays.
@@ -6092,7 +6073,7 @@ mod tests {
     #[test]
     fn iter5_c_timeline_fight_resumes_by_run_id_without_a_planned_source() {
         use crate::encounter_run::{SavedRunInfo, Standing};
-        use crate::sessions::page::gpui_facade::{PlanAct, PlanRow};
+        use crate::sessions::page::{PlanAct, PlanRow};
         let session = Uuid::new_v4();
         let run = Uuid::new_v4();
         let mut book = Book::default();
@@ -6512,7 +6493,7 @@ mod tests {
         // A sync leaves a paused copy with this ended run's ID. Both list
         // orders must refuse the row's command and keep both files intact.
         {
-            use crate::sessions::page::gpui_facade::PlanAct;
+            use crate::sessions::page::PlanAct;
             use splat_encounters_ui::encounter_run::Run;
             let twin = runs.join("paused.json");
             let original = fs::read(&path).unwrap();
@@ -6578,8 +6559,6 @@ mod tests {
         assert!(undo.can_undo());
         page.select(Some(other.id));
         let next = fs::read_to_string(&other.path).unwrap();
-        page.gv_last_time(&book, &plan);
-        assert!(page.gv_previous_body().unwrap().1.contains(&block_a));
         page.gv_note_set("A question for the mayor.");
         let original_draft = page.draft.as_ref().unwrap().revision();
         assert_eq!(show(&mut page, &mut book).status, RewardStatus::InNotes);
@@ -6597,8 +6576,6 @@ mod tests {
         fs::rename(&moved, &note.path).unwrap();
         page.refresh();
         assert_eq!(read(), before_probe, "restore the first file exactly");
-        page.gv_last_time(&book, &plan);
-        assert!(!page.gv_previous_body().unwrap().1.contains(&block_a));
         assert_eq!(show(&mut page, &mut book).status, RewardStatus::Available);
         press(&mut page, &mut book, &add);
         assert_eq!(read(), saved);
@@ -6833,14 +6810,9 @@ mod tests {
         );
         fs::write(&note.path, &link_before).unwrap();
         add_rewards(&mut page, &mut book, &a, bridge.id);
-        let draft = page.draft.as_ref().unwrap().clone();
-        let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
-        page.update_event_link_notes(&b, vec![(draft, linked)], "Drift ridge".into());
-        assert!(
-            page.shown_link_update(&b)
-                .and_then(|shown| shown.value().writes())
-                .is_some()
-        );
+        let linked = |text: &str| Some(text.replace("Slate ridge", "Drift ridge"));
+        let draft = page.draft.as_mut().unwrap();
+        draft.apply(note.id, Apply::Now, linked).unwrap();
         let updated = read();
         assert!(updated.contains("Drift ridge") && updated.contains(&block_a));
         undo_rewards(&mut page, &mut book, "Bridge");
@@ -7017,12 +6989,12 @@ mod tests {
         // An explicit request for the keyboard (Ctrl+J, Write) owns the caret: it ends a jump.
         // Neither request changes the note. The request itself ends the jump.
         let revision = page.draft.as_ref().map(Draft::revision);
-        page.focus_notes = Some(super::super::NoteLine::Play);
+        page.focus_notes = Some(super::super::note::NoteLine::Play);
         let _ = page.gv_take_focus();
         assert_eq!(page.draft.as_ref().map(Draft::revision), revision);
         add_rewards(&mut page, &mut book, &a, bridge.id);
         let revision = page.draft.as_ref().map(Draft::revision);
-        page.focus_notes = Some(super::super::NoteLine::Play);
+        page.focus_notes = Some(super::super::note::NoteLine::Play);
         let _ = page.gv_take_focus();
         assert_eq!(
             page.draft.as_ref().map(Draft::revision),

@@ -216,7 +216,7 @@ fn recorder_said(said: &str) -> String {
     format!("The recorder said: {said}.")
 }
 
-fn recording_context(label: &str, body: &str, events: &[String]) -> String {
+pub(super) fn recording_context(label: &str, body: &str, events: &[String]) -> String {
     format!(
         "{label}\n\n{}\n\nEvents the DM already recorded:\n{}",
         crate::sessions::shareable_words(body),
@@ -834,7 +834,7 @@ impl Sessions {
         }
     }
 
-    fn start_recording(
+    pub(super) fn start_recording(
         &mut self,
         settings: &ProcessingSettings,
         session: Uuid,
@@ -855,7 +855,7 @@ impl Sessions {
         Ok(())
     }
 
-    fn begin_recording(
+    pub(super) fn begin_recording(
         &mut self,
         session: Uuid,
         tool: crate::recording::Tool,

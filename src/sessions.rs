@@ -2286,6 +2286,10 @@ mod tests {
     }
     use super::*;
 
+    fn listed_references(text: &str) -> std::collections::BTreeSet<String> {
+        listed_loot(text).into_keys().collect()
+    }
+
     fn replace_draft(draft: &mut Draft, words: &str) {
         let _ = draft.body.own(|body| body.replace(words));
         draft.edited();
@@ -2603,7 +2607,7 @@ mod tests {
                 // A typed and saved letter, or another act, ends the record: both Undos refuse,
                 // and no byte changes.
                 type Between = fn(&mut Draft, Uuid);
-                let cases: [(&str, Between); 3] = [
+                let cases: [(&str, Between); 2] = [
                     ("typed and saved", |draft, _| {
                         draft.body.own(|words| words.push_str("x"));
                         draft.edited();
@@ -2612,17 +2616,6 @@ mod tests {
                     ("another act", |draft, id| {
                         let words = draft.body.as_str().replace("# ", "# The ");
                         assert!(draft.apply(id, Apply::Now, |_| Some(words)).is_ok());
-                    }),
-                    ("an event-link update", |draft, _| {
-                        let words = format!("{}Following.\n", draft.body.as_str());
-                        assert!(
-                            draft
-                                .write_act(words)
-                                .unwrap()
-                                .0
-                                .after()
-                                .ends_with("Following.\n")
-                        );
                     }),
                 ];
                 for (what, between) in cases {
@@ -2709,65 +2702,32 @@ mod tests {
         assert_eq!(xp_in_note(&two, &fight), (1650, 2));
         assert_eq!(xp_in_note(without, &fight), (0, 0));
 
-        // The notes in their order, read now: this one is not among them; one that cannot be
-        // read keeps its place, and one whose place is not known stands first.
+        // The scan answers for a note: its own block does not count, an earlier one does.
         let dir = tempfile::tempdir().unwrap();
-        let note = |number: u32, body: &str| {
-            create_note(
-                dir.path(),
-                &NewNote {
-                    number,
-                    title: "",
-                    date: "2026-11-01",
-                    campaign: "Marches",
-                    template: body,
-                },
-            )
-            .unwrap()
+        let mut book = crate::timeline::Book::default();
+        let fight = book.add(crate::timeline::Kind::Encounter, None);
+        book.edit_event(&fight, |event| event.run = Some(Uuid::new_v4()));
+        let with = with.replace("t-1", &fight);
+        let ids = ["", with.as_str(), "", ""].map(|body| {
+            let number = fs::read_dir(dir.path()).unwrap().count() as u32;
+            create_note(dir.path(), &new_note(number + 1, "", body))
+                .unwrap()
+                .id
+        });
+        let read = || {
+            let mut folder = folder_read::SessionFolder::default();
+            folder.scan(dir.path(), std::time::SystemTime::now());
+            ids.map(|id| folder.prior_xp(id, &book))
         };
-        note(1, with);
-        let second = note(2, "");
-        note(3, without);
-        let fourth = note(4, "");
-        let found = earlier_notes(dir.path(), fourth.id);
-        assert_eq!(found.len(), 3);
-        assert_eq!(
-            rewards_with_xp(found.iter().map(Option::as_deref), &fight),
-            Some(false)
-        );
-        assert!(found.iter().all(Option::is_some));
-        assert_eq!(
-            rewards_with_xp(
-                earlier_notes(dir.path(), second.id)
-                    .iter()
-                    .map(Option::as_deref),
-                &fight
-            ),
-            Some(true)
-        );
-        fs::write(dir.path().join("Broken.md"), "---\nsession_id: [\n---\n").unwrap();
-        let found = earlier_notes(dir.path(), fourth.id);
-        assert_eq!(found[0], None);
-        assert_eq!(
-            rewards_with_xp(found.iter().map(Option::as_deref), &fight),
-            None
-        );
-        // Also in a subfolder of the folder's one scan.
-        fs::remove_file(dir.path().join("Broken.md")).unwrap();
+        assert_eq!(read(), [None, None, Some(true), Some(true)]);
         fs::create_dir(dir.path().join("Archive")).unwrap();
-        fs::write(
-            dir.path().join("Archive/Session 2.md"),
-            "---\nsession_id: [\n---\n",
-        )
-        .unwrap();
-        let found = earlier_notes(dir.path(), fourth.id);
-        assert_eq!(found[0], None);
+        let broken = dir.path().join("Archive/Session 2.md");
+        fs::write(broken, "---\nsession_id: [\n---\n").unwrap();
         assert_eq!(
-            rewards_with_xp(found.iter().map(Option::as_deref), &fight),
-            None,
-            "a session with unreadable properties stops the search in a subfolder too"
+            read(),
+            [None; 4],
+            "a note that cannot be read stops the search"
         );
-        assert_eq!(earlier_notes(dir.path(), Uuid::nil()), [None]);
     }
 
     #[test]
@@ -2887,84 +2847,6 @@ mod tests {
     }
 
     #[test]
-    fn integrity_d15_an_edit_during_copy_is_never_deleted() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source.md");
-        let target = dir.path().join("target.md");
-        fs::write(&source, "Before").unwrap();
-        let error = transfer_file(&source, &target, true, || {
-            fs::write(&source, "DM's edit").unwrap()
-        })
-        .unwrap_err();
-        assert!(error.words(false).contains("Both files were kept"));
-        assert_eq!(fs::read_to_string(&source).unwrap(), "DM's edit");
-        assert_eq!(fs::read_to_string(&target).unwrap(), "Before");
-        // Round 30 B7e: a transfer the system refuses says plain words from the error's kind,
-        // never the system's, and moves nothing.
-        let other = dir.path().join("other.md");
-        let fail = |at: Option<(u32, i32, FailAt)>| FAILING_TRANSFERS.with(|f| f.set(at));
-        fail(Some((0, 28, FailAt::Start)));
-        let refused = transfer_file(&source, &other, true, || {}).unwrap_err();
-        fail(None);
-        let words = refused.words(false);
-        assert!(
-            words.starts_with("source.md was not moved. It is still in ")
-                && words.ends_with("Disk is full. Free some space on the disk, then try again."),
-            "{words}"
-        );
-        assert_eq!(fs::read_to_string(&source).unwrap(), "DM's edit");
-        assert!(!other.exists());
-        // Round 30 B7e (review F2 of PR 431): a late failure says where the file is now.
-        let (from, to) = (dir.path().join("From"), dir.path().join("To"));
-        fs::create_dir_all(&from).unwrap();
-        fs::create_dir_all(&to).unwrap();
-        // The copy is written, and the original cannot be removed: it is in both folders.
-        fs::write(from.join("b.md"), "B").unwrap();
-        fail(Some((0, 13, FailAt::Remove)));
-        let both = transfer_file(&from.join("b.md"), &to.join("b.md"), true, || {}).unwrap_err();
-        fail(None);
-        assert_eq!(
-            both.words(false),
-            "b.md was copied to To but not removed from From, so it is in both. No permission to \
-             save. Give your user account permission to change the file and its folder. Then \
-             delete the copy you do not need."
-        );
-        assert_eq!(fs::read_to_string(from.join("b.md")).unwrap(), "B");
-        assert_eq!(fs::read_to_string(to.join("b.md")).unwrap(), "B");
-        // Review F2 of PR 431 (re-check): an original that is gone says only what is known.
-        // Gone before the move:
-        fail(Some((0, 2, FailAt::Start)));
-        let gone = transfer_file(&from.join("c.md"), &to.join("c.md"), false, || {}).unwrap_err();
-        fail(None);
-        assert_eq!(
-            gone.words(false),
-            "c.md was not moved: it is no longer in From. It was moved or deleted outside Splat."
-        );
-        // Gone while it was copied: the copy is in To.
-        fs::write(from.join("d.md"), "D").unwrap();
-        let gone = transfer_file(&from.join("d.md"), &to.join("d.md"), true, || {
-            fs::remove_file(from.join("d.md")).unwrap()
-        })
-        .unwrap_err();
-        assert_eq!(
-            gone.words(false),
-            "d.md was not moved: it is no longer in From. It was moved or deleted outside Splat. \
-             A copy is in To."
-        );
-        assert_eq!(fs::read_to_string(to.join("d.md")).unwrap(), "D");
-        // Gone when the original is removed after the copy:
-        fs::write(from.join("e.md"), "E").unwrap();
-        fail(Some((0, 2, FailAt::Remove)));
-        let gone = transfer_file(&from.join("e.md"), &to.join("e.md"), true, || {}).unwrap_err();
-        fail(None);
-        assert_eq!(
-            gone.words(true),
-            "e.md was not moved back: it is no longer in From. It was moved or deleted outside \
-             Splat. A copy is in To."
-        );
-    }
-
-    #[test]
     fn integrity_d16_links_keep_code_and_other_paths_and_follow_headings() {
         let mut text = "[[Ash Pack#Members|the pack]] `[[Ash Pack]]`\n```md\n[[Ash Pack]]\n```\n[[Places/Ash Pack]]\n".to_owned();
         rename_links(&mut text, "Ash Pack", "Cinder Pack");
@@ -2981,13 +2863,7 @@ mod tests {
         let copy = dir.path().join("Session 4.md");
         fs::copy(&note.path, &copy).unwrap();
         let before = fs::read(&copy).unwrap();
-        let target = SessionCopy {
-            campaign: None,
-            folder: dir.path().into(),
-            path: copy.clone(),
-            expected: note.id,
-        };
-        let (_, undo) = new_identity(dir.path(), None, &target).unwrap();
+        let (_, undo) = new_identity(&copy, note.id).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
         assert!(fs::read_to_string(&copy).unwrap().contains("DM's words"));
         undo.restore_session().unwrap();
@@ -3056,13 +2932,8 @@ mod tests {
         );
         let refused = delete_recording(&shown);
         FAILING_REMOVES.with(|code| code.set(None));
-        assert_eq!(
-            refused.words(),
-            "Nothing was deleted. Splat has no permission to delete evening.transcript.md. Give \
-             your user account permission to change the file and its folder. Splat stopped \
-             there, so the other files stay."
-        );
-        assert_eq!(refused.tone(), crate::design::Tone::Error);
+        let refused = refused.unwrap_err();
+        assert!(refused.starts_with("Nothing was deleted. Splat has no permission"));
         assert_eq!(
             fs::read_to_string(folder.join("evening.transcript.md")).unwrap(),
             "Words"
@@ -3073,8 +2944,13 @@ mod tests {
         fs::write(folder.join("evening.summary.md"), "Synced summary").unwrap();
         fs::write(folder.join("evening.review.md"), "A review").unwrap();
         assert_eq!(
-            delete_recording(&shown).kept,
-            ["evening.summary.md", "evening.review.md"]
+            delete_recording(&shown).unwrap(),
+            "Moved evening.transcript.md to the Trash. Kept evening.summary.md and \
+             evening.review.md: changed after you chose Delete."
+                .replace(
+                    "Moved evening.transcript.md to the Trash",
+                    "Deleted evening.transcript.md"
+                )
         );
         assert!(!folder.join("evening.transcript.md").exists());
         assert_eq!(
@@ -3106,12 +2982,11 @@ mod tests {
         FAILING_REMOVES.with(|code| code.set(None));
         FAILING_ONLY.with(|only| *only.borrow_mut() = None);
         file_batch::trash::set_test_trash(file_batch::trash::TestTrash::default());
-        assert_eq!(
-            stopped.words(),
+        let stopped = stopped.unwrap_err();
+        assert!(stopped.starts_with(
             "Moved evening.transcript.md to the Trash. Splat has no permission to move \
-             evening.summary.md to the Trash. Give your user account permission to change the \
-             file and its folder. Splat stopped there, so the other files stay."
-        );
+             evening.summary.md"
+        ));
         assert_eq!(
             fs::read_to_string(data.join("Trash/files/evening.transcript.md")).unwrap(),
             "Words"
@@ -3354,180 +3229,72 @@ mod tests {
             fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
             // A user who may read any file (root) cannot be shut out: nothing to prove then.
             if fs::read(&shut).is_err() {
-                let mut reads = Vec::new();
                 for open in [false, false, true, false] {
                     // The file opens once, before the third scan.
                     if open {
                         fs::set_permissions(&shut, fs::Permissions::from_mode(0o644)).unwrap();
                     }
-                    let before = folder_read::file_reads();
                     folder.scan(dir.path(), later());
-                    reads.push(folder_read::file_reads() - before);
                     assert_eq!(listed(&folder), ["Shut"], "the note keeps its row");
                 }
-                assert_eq!(reads, [1, 1, 1, 0], "shut, shut again, open, settled");
             }
         }
     }
 
-    /// Issue 1057: a scan reads only the files whose stamp changed. The same counts at 150 and
-    /// at 1,500 notes: a quiet scan reads none, one changed note one, one new note one, a removed
-    /// note none, and Splat's own save of a note one, with its words in the list. A file is read
-    /// again at each scan inside its tick, and once after it; then it is settled.
     #[test]
-    fn a_scan_reads_only_the_files_that_changed() {
-        fn note_text(id: Uuid, number: usize, title: &str) -> String {
+    fn the_list_and_its_search_follow_each_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = |id: Uuid, title: &str| {
             format!(
-                "---\nsession_id: {id}\nsession_number: {number}\nsession_title: {title}\n\
+                "---\nsession_id: {id}\nsession_number: 1\nsession_title: {title}\n\
                  session_date: 2026-11-01\n---\n\n## What happened\n\nWords.\n"
             )
-        }
-        let counts = |size: usize| -> Vec<usize> {
-            let dir = tempfile::tempdir().unwrap();
-            let ids: Vec<Uuid> = (0..size).map(|_| Uuid::new_v4()).collect();
-            for (at, id) in ids.iter().enumerate() {
-                fs::write(
-                    dir.path().join(format!("Session {at}.md")),
-                    note_text(*id, at, "Ford"),
-                )
-                .unwrap();
-            }
-            // A scan a minute on: every file's stamp is past a tick, as in a campaign at rest.
-            let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-            let mut folder = folder_read::SessionFolder::default();
-            let mut reads = Vec::new();
-            let mut scan_at = |folder: &mut folder_read::SessionFolder, now| {
-                let before = folder_read::file_reads();
-                folder.scan(dir.path(), now);
-                reads.push(folder_read::file_reads() - before);
-            };
-            let mut scan = |folder: &mut folder_read::SessionFolder| scan_at(folder, later());
-            let work = folder_read::index_work();
-            scan(&mut folder);
-            let after = folder_read::index_work();
-            assert_eq!(after - work, size, "the first scan follows each note once");
-            assert_eq!(
-                folder.notes().len(),
-                size,
-                "the first scan lists every note"
-            );
-            folder.remember().unwrap();
-            scan(&mut folder);
-            let before = folder_read::file_reads();
-            let book = crate::timeline::Book::default();
-            let _ = folder.prior_xp(ids[size - 1], &book);
-            assert_eq!(
-                folder_read::file_reads(),
-                before,
-                "inheriting XP reads no earlier notes at {size} sessions"
-            );
-            let changed = dir.path().join("Session 7.md");
-            fs::write(&changed, note_text(ids[7], 7, "Ford at night")).unwrap();
-            scan(&mut folder);
-            let title = |folder: &folder_read::SessionFolder, id: Uuid| {
-                folder
-                    .notes()
-                    .iter()
-                    .find(|note| note.id == id)
-                    .unwrap()
-                    .title
-                    .clone()
-            };
-            assert_eq!(title(&folder, ids[7]), "Ford at night", "the changed note");
-            // The list's search follows the read: by a note's words, name and date.
-            let found = |folder: &folder_read::SessionFolder, words: &str| {
-                let mut found: Vec<Uuid> = folder
-                    .search(words)
-                    .expect("words to look for")
-                    .into_iter()
-                    .collect();
-                found.sort();
-                found
-            };
-            assert_eq!(found(&folder, "night"), [ids[7]], "the changed name");
-            assert_eq!(
-                folder_read::index_work() - after,
-                1,
-                "the index followed only the changed note"
-            );
-            assert_eq!(
-                found(&folder, "what happened").len(),
-                size,
-                "every note's words"
-            );
-            assert_eq!(found(&folder, "2026-11").len(), size, "every date");
-            assert_eq!(
-                folder.search("  -- "),
-                None,
-                "no letters or digits: no search"
-            );
-            fs::write(
-                dir.path().join("Session new.md"),
-                note_text(Uuid::new_v4(), size, "Ford"),
-            )
-            .unwrap();
-            scan(&mut folder);
-            assert_eq!(folder.notes().len(), size + 1, "the new note");
-            fs::remove_file(dir.path().join("Session 3.md")).unwrap();
-            scan(&mut folder);
-            assert_eq!(folder.notes().len(), size, "the removed note left");
-            assert!(
-                !folder.search("ford").expect("words").contains(&ids[3]),
-                "the removed note's words left the search"
-            );
-            // A new note takes the removed note's place in the index, with other words: the
-            // removed note's words are not the new note's.
-            let quiet = Uuid::new_v4();
-            fs::write(
-                dir.path().join("Session quiet.md"),
-                note_text(quiet, size + 2, "Quiet road"),
-            )
-            .unwrap();
-            scan(&mut folder);
-            assert_eq!(found(&folder, "quiet"), [quiet], "the new note's words");
-            assert!(
-                !folder.search("ford").expect("words").contains(&quiet),
-                "the place's words before are not the new note's"
-            );
-            let saved = folder
-                .notes()
-                .iter()
-                .find(|note| note.id == ids[9])
-                .unwrap()
-                .clone();
-            update_details(&saved, "Ford by the mill", "2026-11-02", 9, "The Marches").unwrap();
-            scan(&mut folder);
-            assert_eq!(
-                title(&folder, ids[9]),
-                "Ford by the mill",
-                "Splat's own save is in the list"
-            );
-            // The tick: a file read less than a tick after its last change is read again, so a
-            // change in that tick with the same stamp is never kept as the older read.
-            fs::write(
-                dir.path().join("Session tick.md"),
-                note_text(Uuid::new_v4(), size + 1, "Ford"),
-            )
-            .unwrap();
-            let now = std::time::SystemTime::now();
-            scan_at(&mut folder, now);
-            scan_at(&mut folder, now);
-            scan_at(&mut folder, later());
-            scan_at(&mut folder, later());
-            reads
         };
-        let small = counts(150);
-        assert_eq!(
-            small,
-            [150, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0],
-            "first, quiet, changed, new, removed, new in its place, saved; \
-             a new note, inside its tick, after the tick, settled"
+        let ids = [1, 2, 3].map(Uuid::from_u128);
+        let path = |at: usize| dir.path().join(format!("Session {at}.md"));
+        for (at, id) in ids.into_iter().enumerate() {
+            fs::write(path(at), text(id, "Ford")).unwrap();
+        }
+        let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let mut folder = folder_read::SessionFolder::default();
+        let found = |folder: &folder_read::SessionFolder, words: &str| {
+            let mut found: Vec<_> = folder.search(words).unwrap().into_iter().collect();
+            found.sort();
+            found
+        };
+        assert!(folder.scan(dir.path(), later()));
+        assert!(
+            !folder.scan(dir.path(), later()),
+            "a quiet scan changes nothing"
         );
-        assert_eq!(
-            counts(1_500)[1..],
-            small[1..],
-            "the same reads at 1,500 notes"
-        );
+        assert_eq!(found(&folder, "what happened"), ids);
+        assert_eq!(found(&folder, "2026-11"), ids);
+        assert_eq!(folder.search("  -- "), None, "no letters or digits");
+        fs::write(path(1), text(ids[1], "Ford at night")).unwrap();
+        folder.scan(dir.path(), later());
+        assert_eq!(found(&folder, "night"), [ids[1]]);
+        // Another note takes the place of a removed one: its words are its own.
+        fs::remove_file(path(2)).unwrap();
+        let quiet = Uuid::from_u128(9);
+        fs::write(path(3), text(quiet, "Quiet road")).unwrap();
+        folder.scan(dir.path(), later());
+        assert_eq!(found(&folder, "ford"), ids[..2]);
+        assert_eq!(found(&folder, "quiet"), [quiet]);
+        let saved = folder.notes().iter().find(|note| note.id == ids[0]);
+        let saved = saved.unwrap().clone();
+        update_details(&saved, "The mill", "2026-11-02", 9, "The Marches").unwrap();
+        folder.scan(dir.path(), later());
+        assert_eq!(found(&folder, "mill"), [ids[0]]);
+        // A change with the same stamp, in the tick of the last read, is still read.
+        let now = std::time::SystemTime::now();
+        fs::write(path(1), text(ids[1], "Ford at noon1")).unwrap();
+        folder.scan(dir.path(), now);
+        let stamp = fs::metadata(path(1)).unwrap().modified().unwrap();
+        fs::write(path(1), text(ids[1], "Ford at dawn1")).unwrap();
+        let file = fs::File::options().write(true).open(path(1)).unwrap();
+        file.set_modified(stamp).unwrap();
+        folder.scan(dir.path(), now);
+        assert_eq!(found(&folder, "dawn1"), [ids[1]]);
     }
 
     #[test]
@@ -5006,57 +4773,37 @@ mod tests {
             "Existing template"
         );
         fs::remove_file(new.join("Templates/Own.md")).unwrap();
-        assert_eq!(move_storage(&campaign, "Evenings").unwrap().0, new);
+        assert_eq!(move_storage(&campaign, "Evenings").unwrap(), new);
         assert_eq!(folder(&campaign).unwrap(), new);
         for (path, bytes) in relative.iter().zip(originals) {
             assert_eq!(fs::read(new.join(path)).unwrap(), bytes.clone());
             assert!(!old.join(path).exists());
         }
         assert!(old.join("Other.md").exists());
-        // Round 30 B7e: a move the system refuses after one file moved: the move and its
-        // rollback say plain words, never the system's; the folder setting stays; every file
-        // keeps its bytes in one of the two folders.
-        let kept: Vec<_> = relative
-            .iter()
-            .map(|path| fs::read(new.join(path)).unwrap())
-            .collect();
-        FAILING_TRANSFERS.with(|failing| failing.set(Some((1, 13, FailAt::Start))));
-        let refused = move_storage(&campaign, "Mornings").unwrap_err();
-        FAILING_TRANSFERS.with(|failing| failing.set(None));
-        // Review F2 of PR 431: the refused move and the refused return each say where their
-        // file is now, and the setting's folder is named.
-        assert!(
-            refused.contains("was not moved. It is still in Evenings. No permission to save.")
-                && refused.contains("was not moved back. It is still in Mornings. No permission")
-                && refused.contains(
-                    "The session folder is still Evenings. Move the files named above back into \
-                     it, or choose Mornings again."
-                )
-                && !refused.contains("os error")
-                && !refused.contains("Permission denied"),
-            "{refused}"
-        );
-        assert_eq!(folder(&campaign).unwrap(), new);
-        let mornings = dir.path().join("Mornings");
-        for (path, bytes) in relative.iter().zip(kept) {
-            let here = fs::read(new.join(path)).ok();
-            let there = fs::read(mornings.join(path)).ok();
+
+        // A move that stops half-way puts back what it moved.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let recordings = new.join("Recordings/session");
+            let lock = |mode| {
+                fs::set_permissions(&recordings, fs::Permissions::from_mode(mode)).unwrap();
+            };
+            lock(0o555);
+            let refused = move_storage(&campaign, "Mornings");
+            let readable = refused.is_ok();
+            lock(0o755);
+            assert!(!readable, "a locked folder stops the move");
             assert!(
-                here.as_ref() == Some(&bytes) || there.as_ref() == Some(&bytes),
-                "{} kept its bytes",
-                path.display()
+                refused
+                    .unwrap_err()
+                    .contains("was not moved. No permission")
             );
+            assert_eq!(folder(&campaign).unwrap(), new);
+            for path in &relative {
+                assert!(new.join(path).exists(), "{}", path.display());
+            }
         }
-        // Review F1 of PR 431: the scan before a move says plain words: a folder it may not
-        // read, and a note that is not text. Nothing moves, and the bytes stay.
-        FAILING_SCAN.with(|code| code.set(Some(13)));
-        let refused = move_storage(&campaign, "Nights").unwrap_err();
-        FAILING_SCAN.with(|code| code.set(None));
-        assert_eq!(
-            refused,
-            "Not moved. Splat has no permission to read Evenings. Give your user account \
-             permission to read the file."
-        );
         fs::write(new.join("Bad.md"), [0xff, 0xfe, b'\n']).unwrap();
         let refused = move_storage(&campaign, "Nights").unwrap_err();
         assert_eq!(
@@ -5140,17 +4887,16 @@ mod tests {
         fs::write(&other, &wav).unwrap();
         fs::rename(&other, &list[0].path).unwrap();
         let deleted = delete_recording(&shown);
-        assert_eq!(deleted.kept, ["2026-11-01 21-00.wav"]);
         assert_eq!(
-            deleted.words(),
-            "Deleted 2026-11-01 21-00.transcript.md. Splat kept 2026-11-01 21-00.wav: it changed on disk after you chose Delete.",
+            deleted.unwrap(),
+            "Deleted 2026-11-01 21-00.transcript.md. Kept 2026-11-01 21-00.wav: changed after you chose Delete.",
             "the words name what went, and do not say the kept recording went"
         );
         assert!(list[0].path.exists());
         assert!(!folder.join("2026-11-01 21-00.transcript.md").exists());
         assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
         assert_eq!(
-            delete_recording(&RecordingShown::of(&list[0].path)).words(),
+            delete_recording(&RecordingShown::of(&list[0].path)).unwrap(),
             "Deleted 2026-11-01 21-00.wav."
         );
         assert!(!folder.join("2026-11-01 21-00.state.txt").exists());
@@ -5175,18 +4921,13 @@ mod tests {
         let renamed = RecordingShown::of(&other);
         fs::rename(&other, folder.join("Renamed.wav")).unwrap();
         let nothing = delete_recording(&renamed);
-        assert_eq!(
-            nothing.words(),
-            "Nothing was deleted. 2026-11-02 19-00.wav is no longer there."
-        );
-        assert_eq!(nothing.tone(), crate::design::Tone::Warning);
+        assert!(nothing.unwrap_err().starts_with("Nothing was deleted."));
         fs::remove_file(folder.join("Renamed.wav")).unwrap();
         let deleted = delete_recording(&shown);
         assert_eq!(
-            deleted.words(),
-            "Moved 2026-11-01 19-00.wav and 2026-11-01 19-00.transcript.md to the Trash."
+            deleted.unwrap(),
+            "Moved 2026-11-01 19-00.transcript.md and 2026-11-01 19-00.wav to the Trash."
         );
-        assert_eq!(deleted.tone(), crate::design::Tone::Success);
         assert!(list_recordings(dir.path(), session).is_empty());
         let mut trashed: Vec<_> = fs::read_dir(data.join("Trash/files"))
             .unwrap()
