@@ -589,6 +589,7 @@ impl Run {
     ) -> Result<(), String> {
         let mode = if inspired { Mode::Advantage } else { mode };
         let outcome = self.roll(actor, link, mode, (0, 0), inspired)?;
+        self.dock.targets_changed(false);
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let key = self.rows()[actor].key.clone();
             self.badge(actor, &*first.headline());

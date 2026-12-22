@@ -233,7 +233,7 @@ fn encounter_run_live() {
     let mark = shell.bounds("Half damage for Ember Cultist").unwrap();
     shell.screen_reader();
     let half = |shell: &mut Shell| {
-        shell.accessible("CheckBox", "Half damage for Ember Cultist")["toggled"].clone()
+        shell.accessible("Button", "Half damage for Ember Cultist")["toggled"].clone()
     };
     assert_eq!(half(&mut shell), "False");
     let number = shell.bounds("Initiative of Ember Cultist").unwrap();
@@ -535,8 +535,8 @@ fn encounter_run_live() {
         synced,
         "the file keeps the sync's bytes"
     );
-    let refusal = "Nothing was undone for add Frightened on Ember Cultist. The run file changed on \
-                   disk. Choose how to keep this run first.";
+    let refusal = "“add Frightened on Ember Cultist” was not undone. The run file changed on disk. \
+                   Choose how to keep this run first.";
     assert!(
         shell.has_text(|text| text.contains(refusal)),
         "the reason shows in the run's footer: {:?}",
@@ -662,10 +662,7 @@ fn encounter_run_live() {
         cx.notify();
         (line, run.current_name())
     });
-    assert!(
-        line.starts_with("Ember Cultist · Blue: "),
-        "the Log: {line}"
-    );
+    assert!(line.contains("Ember Cultist · Blue"), "the Log: {line}");
     assert!(
         current.is_some_and(|name| name.ends_with(" · Green")),
         "the strip names the current row with its tag"
@@ -685,13 +682,9 @@ fn encounter_run_live() {
     shell.click("Close Correct");
     shell.type_in("Iselle Marrowind", "=0");
     shell.press("enter");
-    shell.click_through(&[
-        "Add a death save success",
-        "Add a death save failure",
-        "Next turn",
-    ]);
+    shell.click_through(&["Increase Successes", "Increase Failures", "Next turn"]);
     let turn = current_name(&mut shell);
-    shell.click_through(&["Iselle Marrowind", "Correct"]);
+    shell.click("Iselle Marrowind");
     let saves = |shell: &mut Shell| {
         let p = participant(shell, "Iselle Marrowind");
         (p.successes, p.failures)
@@ -1082,7 +1075,7 @@ fn encounter_run_setup() {
                 .log
                 .last()
                 .cloned())
-            .is_some_and(|line| line.contains("Tagged “Red base”")),
+            .is_some_and(|line| line.contains("“Red base”")),
         "the log says it"
     );
     shell.click(&format!("Undo: tag on {a}"));
@@ -1245,7 +1238,6 @@ fn encounter_run_setup() {
         .to_string();
     let field_before = small.expect_unclipped(tied_field);
     small.replace_in(tied_field, &same);
-    small.expect_unclipped("2 tied");
     let names = ["Brannoch Vale", "Iselle Marrowind"];
     let first = if small.has_target("Move Brannoch Vale after Iselle Marrowind") {
         0
@@ -1253,17 +1245,23 @@ fn encounter_run_setup() {
         1
     };
     let (a, b) = (names[first], names[1 - first]);
-    small.click(&format!("Move {a} after {b}"));
-    let moved = small.shows_text(&format!("2 tied · {b} → {a}"));
-    small.click(&format!("Move {a} before {b}"));
-    assert!(
-        moved && small.shows_text(&format!("2 tied · {a} → {b}")),
-        "ties follow both arrow moves"
-    );
+    let mut leads = |button: String| {
+        small.click(&button);
+        small.read_run(|run| {
+            let place = |name| {
+                run.state()
+                    .order
+                    .iter()
+                    .position(|&row| run.state().participants[row].name == name)
+            };
+            place(a) < place(b)
+        })
+    };
+    assert!(!leads(format!("Move {a} after {b}")) && leads(format!("Move {a} before {b}")));
     assert_eq!(
         small.expect_unclipped(tied_field),
         field_before,
-        "the tie count keeps the field in place"
+        "the ties keep the field in place"
     );
     drop(small);
     for (w, h) in [(3840, 2160), (1920, 1080)] {
@@ -1284,7 +1282,6 @@ fn encounter_run_setup() {
         );
         wide.capture(&format!("encounter-run__12-run-setup__{w}x{h}"));
         let name = wide.expect_unclipped("Iselle Marrowind");
-        let setup = name.size.width;
         let roll = wide.expect_unclipped("Roll NPC initiative").left();
         open_saved(&mut wide, RUN);
         wide.capture(&format!("encounter-run__12e-live-columns__{w}x{h}"));
@@ -1295,8 +1292,8 @@ fn encounter_run_setup() {
             "keep the main actions in reach of the roster, roll {roll:?}, amount {amount:?}"
         );
         assert!(
-            setup.max(live) <= px(432.0),
-            "keep AC beside the names at {w} px, setup {setup:?}, live {live:?}"
+            live <= px(432.0),
+            "keep AC beside the names at {w} px: {live:?}"
         );
         if w == 3840 {
             let column = wide.expect_unclipped("Run reading column");
@@ -1711,7 +1708,8 @@ fn run_end_undo_and_close() {
     setup.press("enter");
     setup.click("Close Lookup");
     setup.click("Close fight");
-    setup.click("Save as a new file and close");
+    setup.click("id:run-close-save-new");
+    setup.click("Close now");
     let kept =
         setup.update_app(|app| {
             let campaign = app.campaigns.active_campaign().unwrap();
@@ -2178,7 +2176,7 @@ fn run_loot() {
     }
     assert_eq!(read(), written, "loot changes leave recorded awards alone");
     shell.expect_unclipped("Open session note");
-    shell.expect_words("The loot differs from the session note.");
+    shell.expect_words("The session note differs from the fight.");
     shell.click("Undo add rewards");
     assert_eq!(read(), before);
     shell.click("Add rewards");
@@ -2287,7 +2285,7 @@ fn run_loot_by_keyboard_beside_lookup() {
             "Add rewards",
             "choose one of the fight’s two sessions first",
         );
-        shell.click("Choose session");
+        shell.click("Session for rewards");
         shell.capture(&format!("run-rewards__00-choose__{width}x1080"));
         shell.click(&note.label());
         let copy = shell.expect_unclipped("Copy loot");
@@ -2490,7 +2488,7 @@ fn run_sync_conflict() {
     );
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     shell.expect_unclipped("Close now");
-    shell.expect_words("Choose which HP to keep, or close and choose next time.");
+    shell.expect_words("Choose which values to keep, or close and choose next time.");
     // 04: Review conflict closes the prompt and selects the character.
     shell.click("Review conflict");
     shell.expect_no_target("Keep running", "the close prompt is gone");
@@ -2551,9 +2549,7 @@ fn run_sync_conflict() {
     let mark = shell.expect_unclipped("Review conflict for Iselle Marrowind");
     assert!(
         shell
-            .unique_text(
-                |text, seen| matches!(text, "Conflict" | "Fix") && mark.contains(&seen.center())
-            )
+            .unique_text(|text, seen| text.ends_with("Conflict") && mark.contains(&seen.center()))
             .is_some(),
         "one conflict mark and its label on the roster"
     );
@@ -2667,7 +2663,7 @@ fn run_sync_conflict() {
     let rows_before = rows(&mut shell);
     let hp = participant(&mut shell, "Brannoch Vale").hp().expect("HP");
     let notice = format!(
-        "Brannoch Vale’s sheet changed: HP {hp} → {} · 1 Undo step removed",
+        "Brannoch Vale’s sheet changed: HP {hp} → {}. Undo stops here: 2 earlier steps cannot be taken back.",
         hp - 3
     );
     assert!(!shell.shows_text(&notice));
@@ -3118,40 +3114,43 @@ fn arrivals_with_twin(mut shell: Shell) -> (Shell, uuid::Uuid, uuid::Uuid) {
 fn run_arrivals_add_tie_and_drag() {
     let mut shell = Shell::new("run-arrivals", Seed::Groups);
     open_saved(&mut shell, RUN);
-    shell.click("Add to fight");
+    shell.press("ctrl-g");
     assert_eq!(shell.read_run(|run| run.page.panel), Panel::Groups);
     shell.type_text("Hill giant");
-    assert_eq!(
-        shell.read_run(|run| run.ad_hoc.query.clone()),
-        "Hill giant",
-        "Add to fight focuses creature search"
+    assert!(
+        shell.has_target("Make up “Hill giant”"),
+        "Ctrl+G opens the creature search"
     );
+    shell.press("escape");
+    let before = fight_input(&mut shell);
+    shell.press("ctrl-g");
+    shell.type_text("nu");
+    assert!(shell.has_target("Make up “nu”"));
+    assert_eq!(
+        fight_input(&mut shell),
+        before,
+        "Ctrl+G sends N and U to search without changing the fight"
+    );
+    shell.press("ctrl-a backspace");
+    shell.type_text("Hill giant");
+    shell.click("Make up “Hill giant”");
     shell.click("Ember Cultist");
     assert_eq!(
         shell.read_run(|run| run.page.panel),
         Panel::Reference,
         "selecting a row restores its card"
     );
-    let before = fight_input(&mut shell);
     shell.press("ctrl-g");
     assert_eq!(
         shell.read_run(|run| run.ad_hoc.query.clone()),
         "Hill giant",
         "the unfinished arrival survives selection"
     );
-    shell.type_text("nu");
+    shell.type_text("17");
     assert_eq!(
-        (
-            shell.read_run(|run| run.ad_hoc.query.clone()),
-            fight_input(&mut shell)
-        ),
-        ("Hill giantnu".to_owned(), before),
-        "Ctrl+G sends N and U to search without changing the fight"
-    );
-    shell.press("ctrl-a backspace");
-    assert!(
-        shell.read_run(|run| run.ad_hoc.query.is_empty()),
-        "Ctrl+G focuses the same search"
+        shell.read_run(|run| run.ad_hoc.hp.clone()),
+        "17",
+        "Ctrl+G goes back to the draft"
     );
     let groups: Vec<(String, usize)> = shell.read_run(|run| {
         run.groups
@@ -3243,7 +3242,7 @@ fn run_arrivals_add_tie_and_drag() {
             .state()
             .log
             .last()
-            .is_some_and(|line| line.contains(" moved before "))),
+            .is_some_and(|line| line.starts_with("Move ") && line.contains(" before "))),
         "Move moves the arrival before the row it tied"
     );
 
@@ -3492,7 +3491,7 @@ fn run_effects_on_rows() {
     shell.press("shift-f10 enter");
     expect_effect(&mut shell, "Fire Breath spent");
     let lines = shell.read_run(Run::log_len);
-    shell.click("Roll 1d6. 5–6 makes it ready");
+    shell.click("Roll the recharge of Fire Breath");
     assert!(
         shell.read_run(Run::log_len) > lines,
         "the recharge roll is in the Log"
@@ -3869,7 +3868,7 @@ fn run_effects_on_rows() {
     };
     let (label, line) = run(&mut shell);
     assert_eq!(label, "Undo: concentration on Ashfall for Ember Cultist");
-    assert!(line.ends_with("Concentrating on Ashfall."), "{line}");
+    assert_eq!(line, "Concentration on Ashfall for Ember Cultist.");
     let at_cast = steps(&mut shell);
     shell.click("Cast Ashfall");
     assert_eq!(

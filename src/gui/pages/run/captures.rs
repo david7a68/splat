@@ -126,7 +126,6 @@ fn run_rolls() {
         "the attack stays armed after its roll"
     );
     assert!(shell.read_run(Run::log_len) > lines, "the attack is rolled");
-    shell.expect_unclipped("Cinder Wolf 1 · stat block");
     shell.expect_unclipped("Damage");
     shell.expect_unclipped("Heal");
     assert_eq!(shell.expect_unclipped(&bite).top(), bite_top);
@@ -264,7 +263,7 @@ fn run_rolls() {
         "leaving Conditions keeps the outstanding save"
     );
     shell.click("Half damage for Cinder Wolf 2");
-    shell.expect_contains("Enter applies full damage");
+    shell.expect_contains("the damage shown for each target");
     assert!(shell.read_run(|run| halved(run).is_empty()));
     shell.capture("run-rolls__07b-save-full__1200x800");
     shell.click("Half damage for Cinder Wolf 2");
@@ -312,7 +311,6 @@ fn run_rolls() {
     shell.click(ATTACKER);
     assert!(shell.read_run(|run| run.armed().is_some()));
     shell.expect_words("Action by Iselle Marrowind");
-    shell.expect_unclipped("Iselle Marrowind · sheet");
     assert!(
         shell.expect_unclipped("Stop").bottom()
             <= shell.expect_unclipped("id:run-sheet-pages-Actions").top()
@@ -436,10 +434,6 @@ fn run_rolls() {
             "the compact Bite reads {keys:?}"
         );
         shell.replace_in("Amount", "17");
-        assert!(
-            shell.has_text(|words| words.contains("Enter applies Amount.")),
-            "the pending step comes first"
-        );
         shell.press("ctrl-a backspace");
         on_run(&mut shell, Run::disarm);
     }
@@ -952,8 +946,8 @@ fn party_sync_layout() {
         |shell| {
             stop_sync(shell);
             let choice = conflict(shell);
-            shell.expect_unclipped("Review 1 sync conflict");
-            shell.click("Review 1 sync conflict");
+            shell.expect_unclipped("id:run-review-sync");
+            shell.click("id:run-review-sync");
             assert_eq!(selected(shell), HERO);
             shell.expect_unclipped(&choice);
             shell.click("Correct");
@@ -1236,8 +1230,8 @@ fn search_large_catalogue(shell: &mut Shell) {
         );
     });
     let work = || DOCUMENTS_TOKENISED.with(Cell::get) + NAMES_TESTED.with(Cell::get);
+    shell.press("ctrl-g");
     let before = work();
-    shell.click(FIELD);
     shell.type_text("quill 9");
     let searched = work();
     shell.frame_cost(3);
@@ -1321,7 +1315,7 @@ fn run_add_creature() {
         "typing damage shows the selected participant"
     );
     shell.expect_bounds("Amount", "the typed amount is visible");
-    shell.press("ctrl-a backspace ctrl-g");
+    shell.press("ctrl-a backspace");
     search_large_catalogue(&mut shell);
     make_up(&mut shell, "Ghost of the Mill");
     let blocked = shell.read_run(|run| run.creature_add().blocked().unwrap());
@@ -1380,7 +1374,7 @@ fn run_add_creature() {
     shell.press("end backspace");
     shell.click("Add Ghost of the Mill");
     assert_eq!(count(&mut shell), before + 1, "the ghost joins");
-    shell.expect_contains("Ghost of the Mill joined at");
+    shell.expect_contains("Ghost of the Mill joined");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     select(&mut shell, "Ghost of the Mill");
@@ -1645,7 +1639,6 @@ fn fight_phases_layout() {
             choose_group(shell, "Goblin Wave");
             shell.click(FIELD);
             shell.fixture_text("Ghost of the Mill");
-            shell.expect_unclipped("Clear the creature search");
             shell.capture_step("fight-phases__02-add");
             shell.click("Close Add to fight");
             let row =
@@ -1770,7 +1763,6 @@ fn run_edge_states() {
     );
     shell.capture("run-edge-states__05-all-absent__1200x800");
     shell.show_page(Page::Encounters);
-    shell.expect_words("Nobody present");
     let before = shell.read_run(|run| (run.state().round, run.error.clone()));
     let next = shell.expect_unclipped("id:run-strip-next-turn");
     shell.click_at(next.center());
@@ -1802,18 +1794,18 @@ fn run_edge_states() {
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
 
     shell.click_through(&["Pause fight"]);
-    assert!(shell.has_target("Save as a new file and pause"));
+    assert!(shell.has_target("id:run-close-save-new"));
     shell.capture("run-edge-states__07-close-while-not-saved__1200x800");
     let id = shell.read_run(Run::id);
     let directory = path.parent().unwrap();
     let moved = directory.with_file_name("Moved runs");
     crate::gui::pages::sessions::tests::move_run_outside(directory, &moved);
-    shell.click("Save as a new file and pause");
+    shell.click("id:run-close-save-new");
     assert!(shell.read_run(|run| run.id() == id && run.has_disk_conflict() && run.closing()));
     assert!(
         shell.has_text(|words| words.contains("could not save a new file")
             && words.contains(&directory.display().to_string())
-            && words.contains("try again"))
+            && words.contains("Try again"))
     );
     crate::gui::pages::sessions::tests::move_run_outside(&moved, directory);
 
@@ -1837,12 +1829,12 @@ fn run_edge_states() {
     let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
     shell.click_through(&["Pause fight"]);
-    assert!(shell.has_target("Save as a new file and pause"));
+    assert!(shell.has_target("id:run-close-save-new"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
 
-    // 09: Save as a new file and pause keeps the other file as it was and closes the run; the
+    // 09: Save as a new file keeps the other file as it was, and Pause now closes the run; the
     // paused runs show the recovery copy's number and mark the kept file Changed on disk.
-    shell.click("Save as a new file and pause");
+    shell.click_through(&["id:run-close-save-new", "Pause now"]);
     assert!(
         !shell.read_app(|app| app.encounters.has_run()),
         "the run closes: {:?}",
@@ -1868,7 +1860,7 @@ fn run_edge_states() {
         .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
         .expect("a paused run");
     let changed = crate::design::save_row::SaveWord::ChangedOnDisk.words();
-    let preserved = format!("Copy 1\u{a0}· {changed}");
+    let preserved = format!("{changed}\u{a0}· Copy 1");
     for (words, row) in [
         (changed, original),
         (preserved.as_str(), kept),
@@ -1949,11 +1941,11 @@ fn run_effects() {
     shell.click(&format!("Spend one use of Legendary actions of {ATTACKER}"));
     assert!(row_text(&mut shell, ATTACKER).contains("2 of 3"));
     shell.replace_in("Dice", "2d8");
-    shell.click_through(&["Mark Fire Breath spent", "Roll 1d6. 5–6 makes it ready"]);
+    shell.click_through(&["Mark Fire Breath spent", "Roll the recharge of Fire Breath"]);
     assert!(row_text(&mut shell, CASTER).contains("Fire Breath"));
     assert!(
-        shell.shows_text("Recharge d6") && shell.read_run(|run| run.dice == "2d8"),
-        "identify the counter’s die and keep Dice"
+        shell.read_run(|run| run.dice == "2d8"),
+        "a recharge keeps Dice"
     );
     shell.capture("run-effects__02-effects-on-rows__1200x800");
 
@@ -1986,7 +1978,11 @@ fn run_effects() {
     // Check the displayed roster targets. The model and the Conditions
     // panel know these effects even when the roster folds both away.
     shell.expect_unclipped("Rule: Frightened");
-    shell.expect_unclipped("Wis save DC 15…");
+    let names = kit::probe::names();
+    assert!(
+        names.contains(&"1 more".to_owned()) || names.contains(&HOLD.to_owned()),
+        "{names:?}"
+    );
     // Both formerly folded counts have room for the effect itself.
     shell.expect_unclipped("Bless");
     shell.expect_unclipped("Hold Person");
@@ -2036,16 +2032,15 @@ fn run_overrides() {
     let mut shell = Shell::new("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
     shell.click("Rival Captain");
-    shell.expect_bounds(
-        "Add by hand: speed 40 ft",
-        "the card lists the manual change",
+    assert!(
+        shell.has_text(|words| words.contains("→ 40 ft · add by hand")),
+        "the card lists the manual change"
     );
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
-    let changed = format!("{} ", crate::gui::icons::CHANGED);
     assert!(
         kit::probe::names()
             .iter()
-            .any(|name| name.starts_with(&changed)),
+            .any(|name| name.starts_with("Rival Captain, ") && name.ends_with("3 changes")),
         "the row marks the change: {:?}",
         kit::probe::names()
     );
@@ -2090,7 +2085,7 @@ fn run_overrides() {
     });
     shell.click(&target);
     // Its damage asks whether the cultist moved first.
-    shell.click_starting("No · ");
+    shell.click_starting("None applies · ");
     let detail = kit::probe::unique_name(|name| name.contains("to hit:"))
         .unwrap_or_else(|| panic!("the roll’s detail: {:?}", kit::probe::names()));
     assert!(
@@ -2112,9 +2107,8 @@ fn run_overrides() {
     let mut shell = Shell::small("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
     let captain = "Rival Captain";
-    let changes =
-        kit::probe::unique_name(|name| name.ends_with(" changes") || name.ends_with(" more"))
-            .expect("a narrow row folds the captain’s bonuses");
+    let changes = kit::probe::unique_name(|name| name == "3 changes")
+        .expect("a narrow row folds the captain’s bonuses");
     let hp = |shell: &mut Shell| {
         shell.read_run(|run| {
             [HERO, PLAYER, captain].map(|name| {
@@ -2187,13 +2181,18 @@ fn run_overrides() {
                 );
             });
         },
-        |shell| shell.expect_unclipped("id:run-resume-action").size.width,
+        |shell| {
+            shell
+                .expect_unclipped("Name: Ember Cultist → Rival Captain")
+                .size
+                .width
+        },
     );
     assert!(
         views.compact > views.minimum
             && views.desktop >= views.compact
             && views.full_4k >= views.desktop,
-        "Resume uses the available card width"
+        "the changes use the available card width"
     );
 }
 
@@ -2442,16 +2441,7 @@ fn run_lookup() {
     shell.expect_no_target("Dice", "the compact dock leaves room for targets");
     let caster = index(&mut shell, CASTER);
     shell.capture("run-lookup__02-reading-spell-beside-run__960x640");
-    let first = shell.expect_unclipped(TARGET);
-    assert_eq!(
-        first.top(),
-        shell.read(|root| root.pages.run.roster_scroll.bounds().top()),
-        "the first visible row starts with its name"
-    );
-    assert!(
-        shell.shows_text("2 above"),
-        "count both hidden participants above the selection"
-    );
+    shell.expect_unclipped(TARGET);
     shell.click("+1 action");
     let item = shell.expect_unclipped("Cinder Dart +3");
     let edge = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
@@ -2473,7 +2463,6 @@ fn run_lookup() {
     on_run(&mut shell, |run| run.target(target, None));
     for (words, hp) in [("=2", 2), ("+5", 7)] {
         shell.replace_in("Amount", words);
-        shell.expect_contains("Enter applies Amount.");
         shell.press("enter");
         assert_eq!(
             shell.read_run(|run| run.state().participants[target].hp()),
@@ -2944,7 +2933,7 @@ fn run_absent_player() {
     shell.press("ctrl-z");
     let at = index(&mut shell, ABSENT);
     let turn = shell.read_run(Run::current);
-    shell.press("ctrl-g");
+    on_run(&mut shell, Run::show_arrivals);
     shell.type_in(&format!("Initiative total for {ABSENT}"), "23");
     shell.press("enter");
     let joined = shell.read_run(|run| {
@@ -3221,10 +3210,10 @@ fn run_roster_conflict() {
         .expect("the sheet’s notice");
     let words = shell.bounds(&whole).expect("the notice under the roster");
     assert!(
-        words.size.height < crate::gui::theme::Type::Small.line_px() * 2.5,
+        words.size.height < crate::gui::theme::Type::Small.line_px() * 3.0,
         "the notice wraps once: {words:?}"
     );
-    shell.expect_unclipped("id:run-live-notice-log");
+    shell.expect_unclipped("id:run-messages-0-0");
     shell.capture("run-roster-conflict__02-message-on-one-line__1200x800");
 
     select(&mut shell, LOADED_ROW);

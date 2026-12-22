@@ -4922,6 +4922,7 @@ impl Encounters {
             })
         }));
         snapshot.run_creatures = OnceLock::from(Arc::new(RunCreatures::new(rows)));
+        snapshot.revision = Uuid::new_v4();
     }
 
     /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved

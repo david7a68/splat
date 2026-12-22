@@ -38,7 +38,8 @@ pub(crate) fn render_strip(
     let reminders = run.turn_reminders();
     let stopped = run.sync_stopped();
     let unsaved = run.save_problem();
-    let review = super::header::review_link(run, "run-strip-conflict", room / 6.0, window, cx);
+    let link = room / if reminders.is_some() { 10.0 } else { 6.0 };
+    let review = super::header::review_link(run, "run-strip-conflict", link, window, cx);
     let tight = review.is_some() || unsaved.is_some();
     let share = room / if tight { 10.0 } else { 4.0 };
     let refusal = run

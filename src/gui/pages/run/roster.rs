@@ -781,7 +781,7 @@ fn identity(
     if selected && run.can_toggle_half(index) {
         return slot
             .justify_center()
-            .child(half_mark(run, index, cx))
+            .child(kit::row_control(div().child(half_mark(run, index, cx))))
             .into_any_element();
     }
     let armed = run.armed().filter(|armed| live && armed.actor == index);
