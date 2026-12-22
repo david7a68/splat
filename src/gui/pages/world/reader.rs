@@ -194,6 +194,7 @@ type Reading = (Option<Uuid>, Uuid, u64);
 #[derive(Default)]
 pub(crate) struct Jump {
     pub(crate) resume_text: Option<Uuid>,
+    log_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     form_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     comparing: bool,
     connections: Option<connections::Connections>,
@@ -290,7 +291,10 @@ fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window) -> bool {
     let Some(field) = host.focused_field(window) else {
         return false;
     };
-    host.reader(root).save_field(field);
+    let reader = host.reader(root);
+    if reader.field_unsaved(field) {
+        reader.save_field(field);
+    }
     if let Some((_, index)) = super::world(root) {
         host.settle(root, &index);
     }
@@ -496,9 +500,11 @@ pub(crate) fn render_reader(
     let fields_open = host.reader(root).open_fields().next().is_some();
     let field_focused = fields_open && host.focused_field(window).is_some();
     let page = root.focus.clone();
-    let form = log.is_some() || fields_open;
-    let origin = &mut host.jump(root).form_origin;
-    origin.show((campaign.id, id), form, &page, window, cx);
+    let owner = (campaign.id, id);
+    let jump = host.jump(root);
+    jump.log_origin
+        .show(owner, log.is_some(), &page, window, cx);
+    jump.form_origin.show(owner, fields_open, &page, window, cx);
     host.reader(root).set_fields_focused(
         (log.is_some() && log_focused) || field_focused || (writable && text_focused),
     );
@@ -1009,6 +1015,7 @@ fn text_state(
         .on_click(kit::clicked(cx, move |root| {
             let comparing = &mut host.jump(root).comparing;
             *comparing = !*comparing;
+            host.jump(root).resume_text = Some(id);
         }));
     let part = match host {
         Host::World => "world-text",
@@ -1027,7 +1034,7 @@ fn text_state(
         }
         host.jump(root).resume_text = Some(id);
     };
-    let message = conflict_message(words, part, draft, false, cx, choose).action(toggle);
+    let message = conflict_message(words, part, draft, false, Some(toggle), cx, choose);
     let column = kit::v_flex().gap(theme::S).w_full().child(message);
     Some(column.children(compared).into_any_element())
 }

@@ -1105,6 +1105,7 @@ fn repair(
             "world",
             text.clone(),
             true,
+            None,
             cx,
             |root, campaign, overwrite| {
                 if overwrite {
@@ -1202,6 +1203,7 @@ pub(super) fn conflict_message(
     id: &str,
     draft: impl Into<SharedString>,
     ask: bool,
+    first: Option<kit::Button>,
     cx: &mut Context<SplatRoot>,
     choose: impl Fn(&mut SplatRoot, &Campaign, bool) + Clone + 'static,
 ) -> kit::Message {
@@ -1215,9 +1217,12 @@ pub(super) fn conflict_message(
         })
     };
     let overwrite = button("overwrite", crate::design::OVERWRITE_DRAFT);
-    let message = kit::Message::new(kit::Tone::Warning, words)
-        .copy_draft(part("copy"), draft)
-        .action(button("reload", crate::design::RELOAD_DRAFT).on_click(press(false, cx)));
+    let mut message = kit::Message::new(kit::Tone::Warning, words).copy_draft(part("copy"), draft);
+    if let Some(first) = first {
+        message = message.action(first);
+    }
+    let message =
+        message.action(button("reload", crate::design::RELOAD_DRAFT).on_click(press(false, cx)));
     if ask {
         let replace = kit::MenuItem::new("Replace file")
             .destructive()

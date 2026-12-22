@@ -35,7 +35,7 @@ impl Fields {
         self.acts.done(
             object(key),
             format!("Discarded the draft of “{label}”."),
-            format!("Undo discard {label}"),
+            format!("Undo discard of {label}"),
             move |fields: &mut Self| {
                 if fields.drafts.contains_key(&key) {
                     return Err("Save or discard the new thread first.".into());

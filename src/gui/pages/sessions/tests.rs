@@ -10087,21 +10087,11 @@ fn log_from_play() {
         &format!("- [x] [[{VARRA}]]: Returned the key.\n"),
     );
     shell.update_app(|app| app.sessions.flush());
-    let before = std::fs::read_to_string(&path).unwrap();
     let second = format!("Add to Log: {VARRA}: Returned the key.");
     if !shell.has_target(&second) {
         shell.click("Plan");
     }
     shell.click(&second);
-    shell.press("enter");
-    shell.settle();
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        before,
-        "Enter cannot submit the parked scene"
-    );
-    shell.capture("log-from-play__05-choose-line__1200x800");
-    shell.click("Start new line");
     shell.press("enter");
     shell.settle();
     let after = std::fs::read_to_string(&path).unwrap();

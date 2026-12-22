@@ -456,6 +456,13 @@ impl Files {
         Ok((campaign.clone(), fresh(&self.texts, index)?))
     }
 
+    /// A refused act shows the file as it is now.
+    fn read_again(&mut self, path: &str) {
+        if let Some(campaign) = &self.campaign {
+            self.reload.add(Changed::note(campaign.id, path));
+        }
+    }
+
     fn wrote(&mut self, campaign: &Campaign, path: &str) {
         self.texts.file_written(&campaign.path.join(path));
         self.reload.add(Changed::note(campaign.id, path));
@@ -511,7 +518,7 @@ impl Files {
         };
         if let Some(place) = waits {
             return Err(format!(
-                "Save or discard the NPC on {place} first. The note stays."
+                "{place} still holds another NPC. Save it, or dismiss its result, first. The note stays."
             ));
         }
         let card = match card {
@@ -525,6 +532,7 @@ impl Files {
 
     pub fn delete(&mut self, note: &Note) {
         if let Err(used) = self.try_delete(note) {
+            self.read_again(&note.path);
             self.acts.refuse(used.why);
             let Some(index) = &self.index else { return };
             for path in used.links.iter().take(3) {
@@ -596,7 +604,10 @@ impl Files {
         });
         match moved {
             Ok(()) => (self.rename, self.error) = (None, None),
-            Err(why) => self.error = Some(why),
+            Err(why) => {
+                self.read_again(&rename.note.path);
+                self.error = Some(why);
+            }
         }
     }
 
@@ -607,6 +618,7 @@ impl Files {
             self.move_file(&campaign, &index, note, &to, None)
         });
         if let Err(why) = moved {
+            self.read_again(&note.path);
             self.acts.refuse(why);
         }
     }

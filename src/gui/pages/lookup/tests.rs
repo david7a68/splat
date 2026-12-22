@@ -1269,7 +1269,9 @@ fn nothing_found_offers_new_entries() {
     assert!(title.right() <= edge, "the whole title fits: {title:?}");
     shell.capture("lookup-new__03-undo-refused__960x1080");
     shell.update_app(|app| {
-        app.lookup.reader.discard_log();
+        app.world_page
+            .reader
+            .discard_waiting(id, crate::world::reader::Part::Log);
     });
     shell.click(&undo);
     assert!(!path.exists());
@@ -1728,15 +1730,18 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
 
     // In Lookup the note succeeds first. Its refresh must leave one editable form.
     let path = "NPCs/Bridge Warden.md";
+    let mill = npc;
     let npc = shell.world_entry(path, "npc", "");
     shell.reload_index(Some(npc));
     shell.show_page(crate::Page::World);
     // World has an independent unfinished form for the same NPC.
+    shell.update_and_notify(|root| root.app.world_page.press_note(npc));
     shell.update_app(|app| {
         let reader = &mut app.world_page.reader;
         reader.press_fight();
         reader.adding.as_mut().unwrap().initiative = "14".into();
     });
+    shell.update_and_notify(|root| root.app.world_page.press_note(mill));
     shell.press("ctrl-k");
     shell.type_text("Bridge Warden");
     shell.click("Add Bridge Warden to the fight");
@@ -1774,7 +1779,7 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
                     "refused NPC Enter keeps initiative focus"
                 );
                 shell.settle();
-                shell.expect_unclipped("Initiative");
+                shell.scroll_into_view("Initiative");
                 linked = Some(std::fs::read(&note).unwrap());
                 if choice != "adding Goblin Wave" {
                     shell.capture(&format!("world-add-to-fight__01-refused-in-lookup__{size}"));

@@ -715,7 +715,7 @@ impl Texts {
             campaign: campaign.id,
             undo,
             word: super::edit::saved(&name, &path),
-            label: format!("Undo save of {name}"),
+            label: format!("Undo change to {name}"),
             path,
             created: Vec::new(),
         })

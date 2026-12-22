@@ -893,7 +893,7 @@ impl WorldPage {
         self.acts.done(
             object,
             format!("Discarded the draft of “{label}”."),
-            format!("Undo discard {label}"),
+            format!("Undo discard of {label}"),
             move |page| {
                 page.set_view(View::Reader);
                 page.leave_pane();
@@ -1050,7 +1050,7 @@ impl WorldPage {
         self.acts.done(
             self.object("npc"),
             format!("Discarded the draft of “{name}”."),
-            format!("Undo discard {name}"),
+            format!("Undo discard of {name}"),
             move |page| {
                 if let Some(other) = page.held_npc() {
                     return Err(format!("Save or discard {other} first."));
@@ -1143,7 +1143,7 @@ impl WorldPage {
             let words = "Reloaded from disk. Your draft is kept until you edit.".to_owned();
             (words, "reload")
         } else {
-            (format!("Discarded the draft of “{name}”."), "discard")
+            (format!("Discarded the draft of “{name}”."), "discard of")
         };
         let draft = repair.reload();
         self.acts.done(
@@ -1407,7 +1407,7 @@ impl WorldPage {
         self.acts.done(
             tick.object(),
             format!("Discarded the draft of “{}”.", tick.question),
-            format!("Undo discard {}", tick.question),
+            format!("Undo discard of {}", tick.question),
             move |page| {
                 if page
                     .answers

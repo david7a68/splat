@@ -407,11 +407,18 @@ fn picker_of(
         "creature" => ("Stat block", "Choose a stat block"),
         _ => (label, label),
     };
+    let search = match key {
+        "in" | "connected_locations" | "territory" | "relevant_locations" => "Find a location",
+        "home" => "Find a home base",
+        "part_of" => "Find a group",
+        "creature" => "Find a stat block",
+        _ => "Find a note",
+    };
     let linked = leave_out.get(1).filter(|_| list);
     let chosen = linked.and_then(|id| index.position(*id)).or(now);
     let choices = ValueChoices { key, leave_out };
     let mut part = kit::Picker::new(picker_id, trigger, choices, cx)
-        .search_name(label)
+        .search_name(search)
         .placeholder(placeholder)
         .clear("Clear value");
     if let Some(at) = chosen {
@@ -564,6 +571,7 @@ fn inline_field(
                 &part,
                 words,
                 false,
+                None,
                 cx,
                 move |root, _, overwrite| {
                     let reader = host.reader(root);
