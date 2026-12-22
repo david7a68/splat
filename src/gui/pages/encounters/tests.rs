@@ -1976,7 +1976,6 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         .join("Creatures/Ember Cultist.md");
     let later = std::fs::read_to_string(&source).unwrap() + "\nA later correction.\n";
     std::fs::write(&source, later).unwrap();
-    reload(&mut shell);
     shell.click("Save creature");
     assert!(shell.creature_open());
     let why = "Ember Cultist changed since you copied it.";
@@ -2595,10 +2594,10 @@ fn an_npc_is_found_and_added_by_its_name() {
     );
     // An NPC without its stat block stays in the search and cannot join.
     std::fs::remove_file(&copy).unwrap();
-    let guard = walk_md(&campaign.path)
-        .into_iter()
-        .find(|path| path.ends_with("Guard.md"))
-        .expect("the stat block of Rook");
+    let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&campaign)).unwrap();
+    let mut entries = catalogue.entries.values().map(|entry| &entry.entry);
+    let guard = entries.find(|entry| entry.kind == "creature" && entry.name == "Guard");
+    let guard = campaign.path.join(&guard.expect("the stat block of Rook").path);
     std::fs::remove_file(guard).unwrap();
     reload(&mut shell);
     reads_done(&mut shell);

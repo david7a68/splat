@@ -183,14 +183,20 @@ impl Encounters {
         edit(row);
         if *row != before {
             self.row_changed(table, key);
-            self.keep_sides();
+            self.include_sides(&Sides::default());
         }
     }
 
-    fn keep_sides(&mut self) {
-        if let Some(draft) = &mut self.open.draft {
-            draft.doc.include_sides(&Sides::default());
-        }
+    /// Give each side of the encounter's rows its entry. The answer is what `from` added.
+    fn include_sides(&mut self, from: &Sides) -> Mapping {
+        let Some(draft) = &mut self.open.draft else {
+            return Mapping::new();
+        };
+        let known = draft.more.sides.clone();
+        draft.doc.include_sides(from);
+        let sides = draft.more.sides.iter();
+        let new = sides.filter(|(side, _)| !known.contains_key(side));
+        new.map(|(side, data)| (side.clone(), data.clone())).collect()
     }
 
     /// The unfinished text of a row, or of a whole draft under its `key`.
@@ -287,77 +293,79 @@ impl Encounters {
         row.map_or_else(String::new, |(row, snapshot)| row.name(snapshot))
     }
 
-    /// Put `rows` in the table with one result for all of them.
-    fn insert(
+    /// Edit the rows of a table and leave one result. Undo puts back each row that changed; it
+    /// refuses when one of them is not as this edit left it.
+    fn row_act(
         &mut self,
         table: Table,
-        at: usize,
-        (rows, from): (Vec<Row>, &Sides),
-        words: String,
-        name: &str,
+        object: &str,
+        (words, label): (String, String),
+        from: &Sides,
+        edit: impl FnOnce(&mut Vec<Row>),
     ) {
-        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        let Some((rows, typed)) = self.rows_mut(table) else {
             return;
         };
-        let (object, added) = (first.key.clone(), last.key.clone());
-        let Some((list, _)) = self.rows_mut(table) else {
-            return;
-        };
-        list.splice(at..at, rows.iter().cloned());
-        let mut brought = Mapping::new();
-        if let Some(draft) = &mut self.open.draft {
-            let known = draft.more.sides.clone();
-            draft.doc.include_sides(from);
-            let sides = draft.more.sides.iter();
-            let new = sides.filter(|(side, _)| !known.contains_key(side));
-            brought.extend(new.map(|(side, data)| (side.clone(), data.clone())));
-        }
-        self.row_added = Some(added);
-        let label = format!("Undo add {name}");
-        self.row_done(table, &object, words, label, move |world| {
-            let (list, typed) = world.rows_mut(table)?;
-            let as_made = |row: &Row| list.contains(row) && !half_typed(typed, &row.key);
-            if !rows.iter().all(as_made) {
-                return None;
+        let before = rows.clone();
+        edit(rows);
+        let kept = |row: &Row| row.key != object && before.contains(row) && rows.contains(row);
+        let made: Vec<_> = rows.iter().filter(|row| !kept(row)).cloned().collect();
+        let was = before.iter().enumerate().filter(|(_, row)| !kept(row));
+        let was: Vec<_> = was
+            .map(|(at, row)| (Place::of(&before, at), row.clone()))
+            .collect();
+        // Half-typed words go and come back with their row.
+        let keys = was.iter().map(|(_, row)| &row.key);
+        let gone = keys.filter(|key| index(&made, key).is_none());
+        let gone: Vec<_> = gone.map(|key| format!("{key}:")).collect();
+        let lost = |name: &String| gone.iter().any(|key| name.starts_with(key));
+        let half: Typed = typed.extract_if(.., |name, _| lost(name)).collect();
+        let brought = self.include_sides(from);
+        self.close_lost_row();
+        self.row_done(table, object, words, label, move |world| {
+            let (rows, typed) = world.rows_mut(table)?;
+            let mine = |row: &Row| was.iter().any(|(_, old)| old.key == row.key);
+            let as_made =
+                |row: &Row| rows.contains(row) && (mine(row) || !half_typed(typed, &row.key));
+            made.iter().all(as_made).then_some(())?;
+            rows.retain(|row| index(&made, &row.key).is_none());
+            for (place, row) in &was {
+                place.restore(rows, row.clone());
             }
-            list.retain(|row| !rows.contains(row));
+            typed.extend(half.clone());
             if let Some(draft) = &mut world.open.draft {
                 draft.doc.drop_sides(&brought);
             }
-            world.open.expanded = None;
+            world.include_sides(&Sides::default());
+            world.close_lost_row();
             Some(())
         });
     }
 
+    fn close_lost_row(&mut self) {
+        let open = self.open.expanded.take();
+        self.open.expanded = open.filter(|key| self.row(key).is_some());
+    }
+
+    fn append(&mut self, table: Table, rows: Vec<Row>, from: &Sides, said: (String, String)) {
+        if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+            let first = first.key.clone();
+            self.row_added = Some(last.key.clone());
+            self.row_act(table, &first, said, from, |list| list.extend(rows));
+        }
+    }
+
     pub fn remove_row(&mut self, key: &str) {
-        let name = self.row_title(key);
         let Some(table) = self.table_of(key) else {
             return;
         };
-        let Some((rows, typed)) = self.rows_mut(table) else {
-            return;
-        };
-        let Some(at) = index(rows, key) else { return };
-        let place = Place::of(rows, at);
-        let row = rows.remove(at);
-        let prefix = format!("{key}:");
-        let mut half = Typed::new();
-        typed.retain(|field, words| {
-            let mine = field.starts_with(&prefix);
-            if mine {
-                half.insert(field.clone(), words.clone());
-            }
-            !mine
-        });
-        self.open.expanded.take_if(|open| open.as_str() == key);
-        let words = format!("Removed “{name}”.");
-        let label = format!("Undo remove {name}");
-        self.row_done(table, key, words, label, move |world| {
-            let (rows, typed) = world.rows_mut(table)?;
-            place.restore(rows, row.clone());
-            typed.extend(half.clone());
-            world.keep_sides();
-            Some(())
+        let name = self.row_title(key);
+        let said = (
+            format!("Removed “{name}”."),
+            format!("Undo remove {name}"),
+        );
+        self.row_act(table, key, said, &Sides::default(), |rows| {
+            rows.retain(|row| row.key != key);
         });
     }
 
@@ -380,20 +388,21 @@ impl Encounters {
             return;
         }
         let (copy, name) = (row.copy(), self.row_title(key));
-        let at = index(self.rows(table), key).map_or(0, |at| at + 1);
-        self.row_focus = Some(copy.key.clone());
-        let rows = (vec![copy], &Sides::default());
-        self.insert(table, at, rows, format!("Added “{name}”."), &name);
+        let made = copy.key.clone();
+        self.row_focus = Some(made.clone());
+        self.row_added = Some(made.clone());
+        let said = (format!("Added “{name}”."), format!("Undo add {name}"));
+        self.row_act(table, &made, said, &Sides::default(), |rows| {
+            let at = index(rows, key).map_or(0, |at| at + 1);
+            rows.insert(at, copy);
+        });
     }
 
     pub fn move_row(&mut self, key: &str, to: &RowMove) {
-        let name = self.row_title(key);
         let Some(table) = self.table_of(key) else {
             return;
         };
-        let Some((rows, _)) = self.rows_mut(table) else {
-            return;
-        };
+        let rows = self.rows(table);
         let Some(from) = index(rows, key) else { return };
         let to = match to {
             RowMove::Up => from.checked_sub(1),
@@ -401,18 +410,12 @@ impl Encounters {
             RowMove::Onto(target) => index(rows, target).filter(|to| *to != from),
         };
         let Some(to) = to else { return };
-        let place = Place::of(rows, from);
-        let row = rows.remove(from);
-        rows.insert(to, row);
         self.row_focus = Some(key.to_owned());
-        let moved = key.to_owned();
-        let words = format!("Moved “{name}”.");
-        let label = format!("Undo move {name}");
-        self.row_done(table, key, words, label, move |world| {
-            let (rows, _) = world.rows_mut(table)?;
-            let row = rows.remove(index(rows, &moved)?);
-            place.restore(rows, row);
-            Some(())
+        let name = self.row_title(key);
+        let said = (format!("Moved “{name}”."), format!("Undo move {name}"));
+        self.row_act(table, key, said, &Sides::default(), |rows| {
+            let row = rows.remove(from);
+            rows.insert(to, row);
         });
     }
 
@@ -429,44 +432,23 @@ impl Encounters {
             .creature(creature)
             .map_or_else(String::new, |creature| creature.name.clone());
         let name = self.row_title(key);
-        let mut before = Vec::new();
-        let mut after = Vec::new();
-        for row in self.rows(table) {
-            if row.key == key || all && row.creature == gone {
-                let mut new = row.clone();
-                new.creature = Some(to.clone());
-                new.party_slot = None;
-                if table == Table::Roster {
-                    let old = row.name(snapshot);
-                    new.overrides.insert("name".into(), old.into());
-                }
-                before.push(row.clone());
-                after.push(new);
+        let changes = |row: &Row| row.key == key || all && row.creature == gone;
+        let mut new = self.rows(table).to_vec();
+        for row in new.iter_mut().filter(|row| changes(row)) {
+            if table == Table::Roster {
+                let old = row.name(snapshot);
+                row.overrides.insert("name".into(), old.into());
             }
+            row.creature = Some(to.clone());
+            row.party_slot = None;
         }
-        self.swap_rows(table, &after);
-        self.open.expanded = None;
-        let words = match after.len() {
+        let words = match self.rows(table).iter().filter(|row| changes(row)).count() {
             1 => format!("Replaced “{name}” with {chosen}."),
             count => format!("Replaced {count} “{name}” rows with {chosen}."),
         };
-        let label = format!("Undo replace {name}");
-        self.row_done(table, key, words, label, move |world| {
-            let same = |row| world.rows(table).contains(row);
-            after.iter().all(same).then_some(())?;
-            world.swap_rows(table, &before);
-            Some(())
-        });
-    }
-
-    pub(super) fn swap_rows(&mut self, table: Table, new: &[Row]) {
-        if let Some((rows, _)) = self.rows_mut(table) {
-            for row in new {
-                if let Some(at) = index(rows, &row.key) {
-                    rows[at] = row.clone();
-                }
-            }
-        }
+        self.open.expanded = None;
+        let said = (words, format!("Undo replace {name}"));
+        self.row_act(table, key, said, &Sides::default(), |rows| *rows = new);
     }
 
     // Adding.
@@ -557,25 +539,18 @@ impl Encounters {
                 && !self.half_typed(&last.key)
                 && id.is_some_and(|id| last.takes_one_more(id, &snapshot.catalogue))
         });
+        let label = format!("Undo add {name}");
         let Some(last) = last else {
             let words = format!("Added “{name}”{place}.");
-            let at = rows.len();
-            self.insert(table, at, (vec![new], &Sides::default()), words, name);
+            self.append(table, vec![new], &Sides::default(), (words, label));
             return;
         };
-        let mut row = last.clone();
-        let count = row.count.brings("") + 1;
-        row.count = RowCount::new(count);
-        self.swap_rows(table, std::slice::from_ref(&row));
-        self.row_added = Some(row.key.clone());
+        let (key, count) = (last.key.clone(), last.count.brings("") + 1);
+        self.row_added = Some(key.clone());
         let words = format!("Added “{name}”{place}. Count is now {count}.");
-        let label = format!("Undo add {name}");
-        self.row_done(table, &row.key.clone(), words, label, move |world| {
-            world.rows(table).contains(&row).then_some(())?;
-            let count = RowCount::new(count - 1);
-            let row = row.clone();
-            world.swap_rows(table, &[Row { count, ..row }]);
-            Some(())
+        self.row_act(table, &key, (words, label), &Sides::default(), |rows| {
+            let last = rows.last_mut().expect("the row that takes one more");
+            last.count = RowCount::new(count);
         });
     }
 
@@ -592,9 +567,8 @@ impl Encounters {
             .filter(|id| !here(*id))
             .map(|id| Row::slot(id, "party"))
             .collect();
-        let at = self.rows(Table::Roster).len();
-        let rows = (rows, &Sides::default());
-        self.insert(Table::Roster, at, rows, "Added the party.".into(), "party");
+        let said = ("Added the party.".into(), "Undo add party".into());
+        self.append(Table::Roster, rows, &Sides::default(), said);
         self.focus_search = true;
     }
 
@@ -609,15 +583,9 @@ impl Encounters {
             (true, None) => {
                 let name = snapshot.creature(id).map(|c| c.name.clone());
                 let Some(name) = name else { return };
-                let row = Row::slot(id, "party");
-                let at = self.rows(Table::Roster).len();
-                self.insert(
-                    Table::Roster,
-                    at,
-                    (vec![row], &Sides::default()),
-                    format!("Added “{name}”."),
-                    &name,
-                );
+                let said = (format!("Added “{name}”."), format!("Undo add {name}"));
+                let rows = vec![Row::slot(id, "party")];
+                self.append(Table::Roster, rows, &Sides::default(), said);
             }
             _ => {}
         }
@@ -627,11 +595,12 @@ impl Encounters {
         if group.problem.is_some() || self.open.draft.is_none() {
             return;
         }
-        let rows = (group_rows(group), &group.sides);
-        let words = format!("Added “{}” to the roster.", group.name);
-        let at = self.rows(Table::Roster).len();
-        let name = format!("{} to the roster", group.name);
-        self.insert(Table::Roster, at, rows, words, &name);
+        let name = &group.name;
+        let said = (
+            format!("Added “{name}” to the roster."),
+            format!("Undo add {name} to the roster"),
+        );
+        self.append(Table::Roster, group_rows(group), &group.sides, said);
     }
 
     // The groups of the open encounter.
