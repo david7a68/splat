@@ -386,7 +386,8 @@ fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
     shell.read(|root| {
         let mut tabs = root.pages.screen.loaded.as_ref().unwrap().tabs.iter();
         let tab = tabs.find(|(key, _)| key.tile.grid == grid && key.tile.tile == tile);
-        tab.expect("the tile has state").1.row_focus.ids.clone()
+        let tab = tab.expect("the tile has state").1;
+        tab.row_focus.laid.ids.clone()
     })
 }
 

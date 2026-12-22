@@ -77,7 +77,11 @@ fn each_tile_keeps_its_last_undo() {
     desk.screen.remove_tile(&desk.key("fight")).unwrap();
     desk.move_to("party", 2, 3).unwrap();
     desk.screen.add_grid().unwrap();
-    let all = ["Added “Grid 2”.", "Moved “Party”.", "Removed tile “Fight”."];
+    let all = [
+        "Added “Grid 2”.",
+        "Moved “Party” in Table, column 3, row 4.",
+        "Removed tile “Fight” in Table, column 5, row 1.",
+    ];
     assert_eq!(desk.words(), all);
     assert_eq!(
         &read(desk.disk().unwrap().as_bytes()).unwrap(),
@@ -85,12 +89,13 @@ fn each_tile_keeps_its_last_undo() {
     );
     // A later act on the same tile takes the place of the older one.
     desk.move_to("party", 0, 6).unwrap();
-    assert_eq!(desk.words(), [all[1], all[0], all[2]]);
+    let again = "Moved “Party” in Table, column 1, row 7.";
+    assert_eq!(desk.words(), [again, all[0], all[2]]);
     let held = desk.disk();
     assert!(desk.screen.rename_grid("table", " ").is_err());
     assert!(desk.move_to("party", 0, 6).is_ok(), "the same place");
     assert_eq!((desk.disk(), desk.words().len()), (held, 3));
-    assert_eq!(desk.undo(all[1]), None);
+    assert_eq!(desk.undo(again), None);
     assert_eq!(desk.undo(all[2]), None);
     assert_eq!(desk.undo(all[0]), None);
     let tiles = &desk.screen.screen().unwrap().grids[0].tiles;
@@ -106,15 +111,46 @@ fn each_tile_keeps_its_last_undo() {
     desk.move_to("party", 4, 0).unwrap();
     let why = desk.undo(all[2]).expect("a refused Undo");
     assert!(why.starts_with("Another tile uses this space."), "{why}");
-    assert_eq!(desk.undo(all[1]), None);
+    assert_eq!(desk.undo("Moved “Party” in Table, column 5, row 1."), None);
     assert_eq!(desk.undo(all[2]), None);
     assert_eq!(desk.disk().as_deref(), Some(LAYOUT));
 
     let mut desk = Desk::new(None);
     desk.screen.remove_tile(&desk.key("party")).unwrap();
     assert!(desk.disk().is_some());
-    desk.undo("Removed tile “Party”.");
+    desk.undo("Removed tile “Party” in Table, column 1, row 1.");
     assert_eq!(desk.disk(), None, "no file, as before the first act");
+}
+
+#[test]
+fn removed_grids_go_back_to_their_places() {
+    for (removed, undone) in [("abc", "acb"), ("cba", "bca"), ("bac", "abc")] {
+        let mut file: Value = serde_json::from_str(LAYOUT).unwrap();
+        for id in ["a", "b", "c", "d"] {
+            let grid = json!({ "id": id, "name": id, "tiles": [] });
+            file["grids"].as_array_mut().unwrap().push(grid);
+        }
+        let file = file.to_string();
+        let mut desk = Desk::new(Some(&file));
+        for id in removed.chars() {
+            desk.screen.remove_grid(&id.to_string()).unwrap();
+        }
+        for id in undone.chars() {
+            assert_eq!(desk.undo(&format!("Removed grid “{id}”.")), None);
+        }
+        let grids = desk.screen.screen().unwrap().grids.iter();
+        let order: String = grids.skip(1).map(|grid| &*grid.id).collect();
+        assert_eq!(order, "abcd", "removed {removed}, undone {undone}");
+        assert_eq!(desk.disk(), Some(file));
+    }
+
+    // Two of one name: each result keeps the number that its grid had at the act.
+    let mut desk = Desk::new(Some(&LAYOUT.replace("Table", "Grid 2")));
+    let twin = desk.screen.add_grid().unwrap();
+    desk.screen.rename_grid(&twin, "Grid 2").unwrap();
+    desk.screen.remove_grid("table").unwrap();
+    let words = ["Removed grid “1 · Grid 2”.", "Renamed “2 · Grid 2”."];
+    assert_eq!(desk.words(), words);
 }
 
 #[test]
@@ -133,7 +169,7 @@ fn a_write_keeps_a_change_from_outside() {
         let mut desk = Desk::new(Some(LAYOUT));
         desk.move_to("party", 0, 6).unwrap();
         desk.outside(outside);
-        desk.undo("Moved “Party”.");
+        desk.undo("Moved “Party” in Table, column 1, row 7.");
         assert_eq!(desk.disk().as_deref(), Some(outside));
         assert_eq!(
             desk.words(),
@@ -143,21 +179,23 @@ fn a_write_keeps_a_change_from_outside() {
 
     // The system refuses a write or a read: nothing changes and the Undo works later.
     use std::os::unix::fs::PermissionsExt;
-    let mut desk = Desk::new(None);
+    let mut desk = Desk::new(Some(LAYOUT));
     desk.move_to("party", 0, 8).unwrap();
+    let moved = "Moved “Party” in Table, column 1, row 9.";
     let written = desk.disk();
     let file = desk.folder.path().join(FILE);
     let folder = desk.folder.path().to_owned();
     for (path, shut, open) in [(folder, 0o555, 0o755), (file, 0o000, 0o644)] {
         let mode = |mode| std::fs::set_permissions(&path, PermissionsExt::from_mode(mode));
         mode(shut).unwrap();
-        let why = desk.undo("Moved “Party”.").expect("a refused Undo");
+        assert!(desk.move_to("party", 0, 12).is_err());
+        let why = desk.undo(moved).expect("a refused Undo");
         mode(open).unwrap();
         assert!(why.contains("could not put DM screen.json back"), "{why}");
         assert_eq!(desk.disk(), written);
     }
-    assert_eq!(desk.undo("Moved “Party”."), None);
-    assert_eq!(desk.disk(), None);
+    assert_eq!(desk.undo(moved), None);
+    assert_eq!(desk.disk().as_deref(), Some(LAYOUT), "the DM's own bytes");
 
     // Another campaign with the same bytes: the result does not go along.
     let mut desk = Desk::new(None);
@@ -187,6 +225,7 @@ fn a_write_keeps_what_this_splat_does_not_know() {
         json!({ "kind": "party", "later": 1 }),
         json!({ "kind": "section", "heading": "NPCs", "later": [2] }),
         json!({ "kind": "section", "heading": "Trips", "note": "World/Gate.md" }),
+        json!({ "kind": "section", "heading": "Log", "note": null }),
         json!({ "kind": "entry", "pin": { "entry": "srd:creature/goblin", "name": "Goblin", "later": 3 } }),
         json!({ "kind": "quick-actions", "actions": [
             { "tracker": "seals", "for": "Ash", "label": "Take seal", "does": { "add": 1 } }] }),
@@ -206,15 +245,17 @@ fn a_write_keeps_what_this_splat_does_not_know() {
     assert!(!shown.iter().any(is_unknown) && kept.iter().all(is_unknown));
     let titles: Vec<_> = tile.tabs.iter().map(|tab| tab.kind.title()).collect();
     assert_eq!(titles[3], Title::Words("Trips".into()));
-    assert_eq!(titles[6], Title::Kind("Dice tray".into()));
+    assert_eq!(titles[7], Title::Kind("Dice tray".into()));
     let summary = |at: usize| tile.tabs[at].kind.summary().unwrap();
     assert_eq!(summary(2), "This session · NPCs");
     assert_eq!(summary(3), "Gate · Trips");
-    assert_eq!(summary(10), "This grid has another Lookup tile");
+    assert_eq!(summary(11), "This grid has another Lookup tile");
     desk.move_to("a", 3, 2).unwrap();
     let mut expected = file;
     expected["grids"][0]["tiles"][0]["col"] = 3.into();
     expected["grids"][0]["tiles"][0]["row"] = 2.into();
+    let session = &mut expected["grids"][0]["tiles"][0]["tabs"][4];
+    session.as_object_mut().unwrap().remove("note");
     let written: Value = serde_json::from_str(&desk.disk().unwrap()).unwrap();
     assert_eq!(written, expected);
 }

@@ -82,22 +82,26 @@ pub(super) fn view(room: &mut Room) -> View {
         (false, true) => Some("Some notices may be missing"),
         (true, true) => Some("Check rules and day count"),
     };
-    let notices = trackers.due_rows.clone();
-    if notices.is_empty() && warning.is_none() {
+    if trackers.due_rows.is_empty() && warning.is_none() {
         return View::empty(NOTHING_DUE, None);
     }
-    let layouts: Vec<_> = notices.iter().map(|due| Layout::new(room, due)).collect();
-    let warned = S + Density::Read.control() + Type::Body.line_px();
-    let warned = warning.map(|_| ("clock".to_owned(), warned));
-    let items = notices.iter().zip(&layouts).map(|(due, layout)| {
-        let key = match &due.notice.id {
-            NoticeRef::Value { change, at } => format!("value:{change}:{at}"),
-            NoticeRef::Day { mark, day } => format!("day:{mark}:{day}"),
-        };
-        (key, layout.height())
-    });
-    let items = warned.into_iter().chain(items).collect();
-    View::body(room.rows(items, None, |room, at, controls| {
+    let first = usize::from(warning.is_some());
+    let items = |room: &Room| {
+        let height = S + Density::Read.control() + Type::Body.line_px();
+        let warned = warning.map(|_| ("clock".to_owned(), height));
+        let notices = room.root.app.trackers.due_rows.iter().map(|due| {
+            #[cfg(test)]
+            super::super::tests::rows::PLACED.with(|placed| placed.set(placed.get() + 1));
+            let key = match &due.notice.id {
+                NoticeRef::Value { change, at } => format!("value:{change}:{at}"),
+                NoticeRef::Day { mark, day } => format!("day:{mark}:{day}"),
+            };
+            (key, Layout::new(room, due).height())
+        });
+        warned.into_iter().chain(notices).collect()
+    };
+    let source = Some(trackers.revision());
+    View::body(room.rows(source, items, None, |room, at, controls| {
         if let Some(words) = warning.filter(|_| at == 0) {
             let open: RowAct = Rc::new(|root, _, _| trackers::show(root, None));
             let link = controls.link("Open Trackers", None, open.clone(), room);
@@ -110,8 +114,8 @@ pub(super) fn view(room: &mut Room) -> View {
                 ..RowContent::new(words, content, open)
             };
         }
-        let at = at - usize::from(warning.is_some());
-        notice(room, &notices[at], layouts[at], controls)
+        let due = &room.root.app.trackers.due_rows[at - first];
+        notice(room, due, Layout::new(room, due), controls)
     }))
 }
 

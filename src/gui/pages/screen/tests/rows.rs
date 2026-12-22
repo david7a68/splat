@@ -17,6 +17,8 @@ pub(crate) struct Parts {
 
 thread_local! {
     static ROWS: RefCell<Vec<(String, Parts)>> = const { RefCell::new(Vec::new()) };
+    /// The rows whose id and height were worked out.
+    pub(crate) static PLACED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PRESSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -46,10 +48,9 @@ pub(in crate::gui::pages::screen) fn view(room: &mut Room) -> View {
     if rows.is_empty() {
         return View::empty("No rows", None);
     }
-    let items = rows
-        .iter()
-        .map(|(key, _)| (key.clone(), Density::Read.row()));
-    View::body(room.rows(items.collect(), None, |room, at, controls| {
+    let row = |(key, _): &(String, Parts)| (key.clone(), Density::Read.row());
+    let items = |_: &Room| rows.iter().map(row).collect();
+    View::body(room.rows(None, items, None, |room, at, controls| {
         let (key, parts) = &rows[at];
         let act = |words: &str| press(format!("{words} {key}"));
         let link = parts
