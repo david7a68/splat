@@ -790,22 +790,7 @@ pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
 
 /// The result of a group that joined the fight from its tile.
 fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    let added = root.app.encounters.run().map(|run| &run.added);
-    kit::acts::guarded(
-        "screen-encounter-result",
-        &page_scope(),
-        added.and_then(|added| added.of("plan")),
-        cx,
-        |root| {
-            let run = root.app.encounters.run_mut();
-            run.expect("the fight that shows its result")
-        },
-        |run| &mut run.added,
-        kit::acts::Guard {
-            blocked: None,
-            allow: |root| root.app.encounters.run().is_some(),
-        },
-    )
+    super::run::added(root, "screen-encounter-result", "plan", &page_scope(), cx)
 }
 
 fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {

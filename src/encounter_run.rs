@@ -188,13 +188,6 @@ pub enum Field {
     Effect,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Arrival {
-    Creature,
-    Joined,
-    Moved,
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum FocusTarget {
     FirstMissing,
@@ -548,45 +541,41 @@ impl Run {
             CarriedRow { index, sheet, now }
         };
         self.carried.rows = rows.into_iter().map(row).collect();
-        let commands = self.carry_hp(carry);
-        let Some(carry) = carry else {
-            self.prepared = Some(self.rows().to_vec());
-            return;
-        };
+        let rows = self.carry_hp(carry);
+        let carried = !rows.is_empty();
+        for (row, p) in rows {
+            self.state.participants[row] = p;
+        }
+        self.prepared = Some(self.rows().to_vec());
+        let Some(carry) = carry else { return };
         self.rest_order = carry.rest_order;
-        let lines = self.state.log.len();
-        if command::several(&mut self.state, commands, self.initiative.roster_ties).is_ok() {
-            let rested = carry.full && carry.values.is_empty();
-            let line = if rested {
+        if carried {
+            let line = if carry.full && carry.values.is_empty() {
                 REST_LOG.to_owned()
             } else {
                 format!("Party HP carried over from {}.", carry.from)
             };
-            self.state.log.truncate(lines);
             self.state.log.push(line.clone());
             self.state.last_change = Some(line);
         }
-        self.prepared = Some(self.rows().to_vec());
         self.changed();
     }
 
-    fn carry_hp(&mut self, carry: Option<&Carry>) -> Vec<Command> {
-        let mut commands = Vec::new();
+    fn carry_hp(&mut self, carry: Option<&Carry>) -> Vec<(usize, Participant)> {
+        let mut rows = Vec::new();
         for row in &mut self.carried.rows {
-            let mut next = self.state.participants[row.index].clone();
-            next.set_hp(row.sheet.0);
-            next.temporary_hp = row.sheet.1;
+            let mut p = on_sheet(&self.state.participants[row.index], row.sheet);
             if let Some(carry) = carry {
-                next.carry_over(carry);
+                p.carry_over(carry);
             }
-            if hp_of(&next) != row.now {
-                row.now = hp_of(&next);
-                commands.extend(set_hp(row.index, next.max_hp, row.now));
+            if hp_of(&p) != row.now {
+                row.now = hp_of(&p);
+                rows.push((row.index, p));
             }
         }
         self.carried.from = carry.map_or(String::new(), |carry| carry.from.clone());
         self.carried.missing = carry.map_or(Vec::new(), |carry| carry.missing.clone());
-        commands
+        rows
     }
 
     pub fn switch_setup_session(&mut self, carry: Option<&Carry>) {
@@ -597,17 +586,14 @@ impl Run {
         let mut rows = std::mem::take(&mut self.carried.rows);
         rows.retain(|row| hp_of(&people[row.index]) == row.now && !syncs.contains_key(&row.index));
         self.carried.rows = rows;
-        let commands = self.carry_hp(carry);
-        self.party_hp(
-            "change starting HP",
-            "Starting HP changed with the session.",
-            commands,
-        );
+        let rows = self.carry_hp(carry);
+        let line = format!("Starting HP changed with the session: {}.", hp_words(&rows));
+        self.party_hp("change starting HP", line, rows);
     }
 
-    fn party_hp(&mut self, label: &'static str, line: &'static str, commands: Vec<Command>) {
-        if !commands.is_empty()
-            && let Err(error) = self.apply(Command::PartyHp(label, line, commands))
+    fn party_hp(&mut self, label: &'static str, line: String, rows: Vec<(usize, Participant)>) {
+        if !rows.is_empty()
+            && let Err(error) = self.apply(Command::PartyHp(label, line, rows))
         {
             self.error = Some(error);
         }
@@ -632,9 +618,14 @@ impl Run {
             now: (p.max_hp, 0),
         });
         let rows: Vec<_> = rows.collect();
-        let full = |row: &CarriedRow| set_hp(row.index, row.now.0, row.now);
-        let commands = rows.iter().flat_map(full).collect();
-        self.party_hp("full HP after long rest", REST_LOG, commands);
+        let full = |row: &CarriedRow| {
+            let mut p = self.rows()[row.index].clone();
+            p.set_hp(row.now.0);
+            p.temporary_hp = 0;
+            (row.index, p)
+        };
+        let full = rows.iter().map(full).collect();
+        self.party_hp("full HP after long rest", REST_LOG.into(), full);
         self.carried = CarriedHp {
             saved: true,
             rows,
@@ -644,12 +635,12 @@ impl Run {
         self.changed();
     }
 
-    fn back_to_sheets(&self) -> Vec<Command> {
+    fn back_to_sheets(&self) -> Vec<(usize, Participant)> {
         let rows = self.carried.rows.iter().filter(|row| {
             let reading = self.syncs.get(&row.index).is_some_and(|sync| sync.ready());
             row.now != row.sheet && hp_of(&self.rows()[row.index]) == row.now && !reading
         });
-        rows.flat_map(|row| set_hp(row.index, self.rows()[row.index].max_hp, row.sheet))
+        rows.map(|row| (row.index, on_sheet(&self.rows()[row.index], row.sheet)))
             .collect()
     }
 
@@ -694,25 +685,51 @@ impl Run {
         if let Some(why) = group.blocked_for(Some(self.source)) {
             return Err(why.to_owned());
         }
-        let name = group.name.clone();
         self.add_group(group, None)?;
-        self.say_added("plan", &name);
+        self.say_added("plan");
         Ok(())
     }
 
-    pub fn say_added(&mut self, from: &str, name: &str) {
-        let step = self.steps.last().map(|step| step.id);
-        self.added.done(
-            from,
-            format!("Added “{name}” to the fight."),
-            format!("Undo: add {name}"),
-            move |run: &mut Run| {
-                if run.steps.last().map(|step| step.id) != step {
-                    return Err("The fight changed after this.".into());
-                }
-                run.travel(false)
-            },
-        );
+    /// The result of the last step, for the page `from` that made it.
+    pub fn say_added(&mut self, from: &'static str) {
+        let (Some(step), Some(line)) = (self.steps.last(), self.state.log.last().cloned()) else {
+            return;
+        };
+        let (id, start) = (step.id, step.state.participants.len());
+        let label = self.undo_label();
+        self.added.done(from, line, label, move |run: &mut Run| {
+            if run.steps.last().map(|step| step.id) != Some(id) {
+                return Err("The fight changed after this.".into());
+            }
+            run.travel(false)
+        });
+        let Some((first, before)) = self.arrival_tie(start) else {
+            return;
+        };
+        let name = |row: usize| self.rows()[row].shown_name();
+        let label = format!("Move {} before {}", name(first), name(before));
+        self.added.offer(label, move |run: &mut Run| {
+            run.arrives(from, Command::MoveArrivalBefore(first, before));
+        });
+    }
+
+    fn arrives(&mut self, from: &'static str, command: Command) -> bool {
+        let done = self.try_command(command);
+        if done {
+            self.say_added(from);
+        }
+        done
+    }
+
+    fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
+        let rows = self.rows();
+        let mut arrivals = rows.iter().enumerate().skip(start);
+        arrivals.find_map(|(first, arrival)| {
+            let total = Some(arrival.initiative?);
+            let mut order = self.state.order.iter().copied().rev();
+            let tied = |i: &usize| *i < start && rows[*i].present && rows[*i].initiative == total;
+            Some((first, roll_block_first(&self.state, order.find(tied)?)))
+        })
     }
 
     pub fn unend(&mut self, timeline: &mut crate::timeline::Book) {
@@ -919,8 +936,26 @@ impl Run {
     }
 }
 
-fn set_hp(row: usize, max: Option<i64>, (hp, temp): Hp) -> [Command; 2] {
-    [Command::Health(row, hp, max), Command::TempHp(row, temp)]
+fn on_sheet(p: &Participant, (hp, temp): Hp) -> Participant {
+    let mut p = p.clone();
+    p.set_hp(hp);
+    p.temporary_hp = temp;
+    (p.started.hp, p.started.temp) = (hp, temp);
+    p
+}
+
+fn hp_words(rows: &[(usize, Participant)]) -> String {
+    let words = |(_, p): &(usize, Participant)| {
+        let hp = crate::design::fraction(display(p.hp()), display(p.max_hp));
+        let temp = match p.temporary_hp {
+            0 => String::new(),
+            temp => format!(" with {temp} temporary HP"),
+        };
+        format!("{} at {hp}{temp}", p.shown_name())
+    };
+    let words: Vec<_> = rows.iter().map(words).collect();
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+    splat_campaign::encounter_run::some_names(&words)
 }
 
 const PORTRAIT_REREAD: Duration = Duration::from_secs(30);
@@ -1041,8 +1076,7 @@ impl Run {
     fn from_saved(path: &Path, bytes: Vec<u8>, saved: SavedRun) -> Result<Self, String> {
         let (state, details) = (saved.state, saved.setup_details);
         let mut run = Self::from_state(saved.id, saved.source, saved.name, state, details);
-        let folder = path.parent().ok_or("Invalid run location")?;
-        let mut storage = Storage::new(path.into(), folder.to_owned(), saved.campaign);
+        let mut storage = Storage::new(path.into(), saved.campaign);
         storage.holds(bytes.into());
         run.storage = Some(storage);
         run.unsaved = false;
@@ -1572,8 +1606,18 @@ mod tests {
         stored(&mut run, &campaign.join("Runs"));
         fs::rename(&campaign, dir.path().join("Moved campaign")).unwrap();
         run.play(Command::Damage(0, 1));
-        assert!(run.save().unwrap_err().contains("folder is gone"));
+        run.autosave();
+        let said = run.notes().remove(0);
+        assert!(said.words.starts_with("The run file is gone."));
         assert!(!campaign.exists() && run.needs_save());
+        assert!(!run.request_close() && run.closing(), "the DM may close it");
+        run.fix(said.choices[0].1.clone());
+        let saved = Run::open(run.path().unwrap(), run.storage.as_ref().unwrap().campaign);
+        assert_eq!(json(&saved.unwrap()), json(&run));
+        // The save at the close finds it gone: the same answer.
+        fs::remove_dir_all(&campaign).unwrap();
+        run.dismiss_dialog();
+        assert!(!run.request_close() && run.closing() && run.save_problem().is_some());
     }
 
     #[test]
@@ -2162,6 +2206,7 @@ mod tests {
         );
         assert_eq!(run.undo_refused(), Some(refused.as_str()));
         run.play(Command::Damage(0, 1));
+        assert_eq!(run.undo_refused(), None, "the next act ends the refusal");
         run.autosave();
         assert_eq!(fs::read(&path).unwrap(), external);
         assert!(run.needs_save() && run.save_problem().as_deref() == Some(CHANGED));
@@ -2185,8 +2230,9 @@ mod tests {
         let (_dir, mut run, path, _, campaign) = run_with_changed_file();
         run.keep_this_run().unwrap();
         run.play(Command::Damage(0, 1));
+        assert_eq!(run.save_state().word().1, "Unsaved");
         run.autosave();
-        assert!(!run.needs_save());
+        assert!(!run.needs_save() && run.save_state().word().1 == "Saved");
         assert_eq!(json(&Run::open(&path, campaign).unwrap()), json(&run));
     }
 
@@ -2376,6 +2422,8 @@ mod tests {
         );
         old.close_run().unwrap();
         assert_eq!(rows()[0].id, Some(first));
+        old.save_as_new_run().unwrap();
+        assert!(old.live_info().unwrap().label.starts_with("Copy 2 · "));
 
         // The outcome can look exactly like a round in a saved row.
         run.play(Command::End("Round 5 · Party won".into()));
@@ -2750,13 +2798,13 @@ mod tests {
         connected_tick(&mut run);
         assert_eq!(run.row(0).hp(), Some(max - 9));
         assert_eq!(run.sync_word(0), Some(SyncState::Pending));
-        // An edit in the sync panel is a step too.
+        // An edit in the sync panel is a step too, and no change of the sheet.
         let (mut run, _, max) = matched_with_sheet(5);
         let steps = run.step_count();
         let hp = serde_json::json!({"removedHitPoints": 8, "temporaryHitPoints": 0});
         run.syncs.get_mut(&0).unwrap().set_group("hp", hp);
         connected_tick(&mut run);
-        assert_eq!(run.step_count(), steps + 1);
+        assert_eq!((run.step_count(), &run.notice), (steps + 1, &None));
         run.undo();
         connected_tick(&mut run);
         assert_eq!(run.row(0).hp(), Some(max - 5));
@@ -2804,11 +2852,17 @@ mod tests {
         connected_tick(&mut run);
         read_sheet(&mut run, max, 13);
         read_sheet(&mut run, max, 12);
-        assert_eq!(step_labels(&run), ["note on Guard 3", "1 damage to Guard 2"]);
+        assert_eq!(
+            step_labels(&run),
+            ["note on Guard 3", "1 damage to Guard 2"]
+        );
         let turn = (run.state().round, run.current());
         run.undo();
         run.undo();
-        assert_eq!((health(&run, 0), health(&run, 1)), ((Some(max - 12), 0), (Some(13), 0)));
+        assert_eq!(
+            (health(&run, 0), health(&run, 1)),
+            ((Some(max - 12), 0), (Some(13), 0))
+        );
         assert_eq!((run.state().round, run.current()), turn);
         run.undone.clear();
         // Undo with sync on goes out as an ordinary edit, and after a stop it keeps what the
@@ -3121,6 +3175,12 @@ mod tests {
     }
 
     /// Whose turn each Next gives, as (round, participant).
+    fn arrived(run: &Run) -> (String, String, impl Fn(&mut Run) + use<>) {
+        let act = run.added.of("run").expect("the arrival's result");
+        let (offer, press) = act.offers[0].clone();
+        (act.words.clone(), offer, move |run: &mut Run| press(run))
+    }
+
     fn next_turns(run: &mut Run, count: usize) -> Vec<(u64, usize)> {
         let turn = |_| {
             run.play(Command::Next);
@@ -3134,6 +3194,8 @@ mod tests {
     fn a_live_initiative_total_moves_its_row_and_keeps_the_turn() {
         // The turns played, the row and its new total, the order at once, and the next turns.
         type Case<'a> = (usize, usize, i64, [usize; 3], &'a [(u64, usize)]);
+        let ended = ["", " acts again this round.", " acts next round."];
+        let words = [2, 1, 2, 0, 1, 0, 0, 1, 1];
         let cases: [Case; 9] = [
             // Another row: one that passed acts next round, one still to come acts in its place.
             (1, 2, 18, [0, 2, 1], &[(2, 0), (2, 2), (2, 1)]),
@@ -3147,12 +3209,15 @@ mod tests {
             (1, 1, 1, [0, 1, 2], &[(1, 2), (1, 1), (2, 0)]),
             (0, 0, 1, [0, 1, 2], &[(1, 1), (1, 2), (1, 0)]),
         ];
-        for (turns, row, total, order, next) in cases {
+        for ((turns, row, total, order, next), says) in cases.into_iter().zip(words) {
             let mut run = started();
             next_turns(&mut run, turns);
             let before = json(&run);
             let current = run.current();
             run.play(Command::Initiative(row, Some(total)));
+            let line = format!("{}{}", run.row(row).shown_name(), ended[says]);
+            let said = run.notice.as_ref().map(|said| said.ends_with(&line));
+            assert_eq!(said, (says > 0).then_some(true), "{row} to {total}");
             assert_eq!(run.state().order, order, "{row} to {total}");
             assert_eq!(run.current(), current, "{row} to {total}");
             assert_eq!(next_turns(&mut run, 3), next, "{row} to {total}");
@@ -3258,6 +3323,15 @@ mod tests {
         assert_eq!(run.row(0).initiative, Some(15));
         run.play(Command::Initiative(1, Some(3)));
         assert_eq!(run.step_count(), 2, "another row is another step");
+        run.play(Command::RollInitiative(1));
+        let rolled = run.row(1).initiative;
+        run.play(Command::Initiative(1, Some(4)));
+        run.undo();
+        assert_eq!(
+            run.row(1).initiative,
+            rolled,
+            "digits are no part of a roll"
+        );
     }
 
     #[test]
@@ -3322,8 +3396,16 @@ mod tests {
         let mut run = run();
         let campaign = stored(&mut run, dir.path());
         linked(&mut run, 0, "11");
-        run.starting_hp(vec![0], None);
+        let id = run.row(0).definition.id;
+        run.starting_hp(vec![0], Some(&carry(0, id)));
+        assert_eq!(health(&run, 0), (Some(7), 2));
         first_sync(&mut run, 20, 5);
+        let read = (conflicts(&run), health(&run, 0));
+        assert_eq!(
+            read,
+            (vec![], (Some(15), 0)),
+            "no DM changed the carried HP"
+        );
         assert!(run.untouched_setup(false), "the sheet has its own values");
         run.ad_hoc.hp = "12x".into();
         assert!(
@@ -3363,6 +3445,7 @@ mod tests {
             let mut choices = notes.iter().flat_map(|note| &note.choices);
             choices.any(|(words, _)| words == "Use the saved HP")
         };
+        let note = |run: &Run| run.notes().first().map(|note| note.words.clone());
         let campaign = stored(&mut setup, dir.path());
         let mut run = close_and_reopen(&mut setup, campaign);
         run.rest_saved_setup(1);
@@ -3370,8 +3453,11 @@ mod tests {
         let full = [(Some(20), 0), (Some(20), 0), saved[2]];
         assert_eq!((hp(&run), run.last_log().as_str()), (full, REST_LOG));
         assert!(offered(&run));
+        let kept = "Guard 1 at 3/20 with 2 temporary HP and Guard 2 at 5/20.";
+        assert_eq!(note(&run), Some(format!("{REST_LOG} Saved: {kept}")));
         run.fix(Fix::UseSheets);
         assert_eq!((hp(&run), offered(&run)), (saved, false));
+        assert!(run.last_log().ends_with(kept));
         assert_eq!(run.undo_label(), "Undo: use saved HP");
         run.undo();
         assert_eq!((hp(&run), offered(&run)), (full, true));
@@ -3427,6 +3513,9 @@ mod tests {
         )
         .unwrap();
         let guard = health(&run, 1);
+        run.starting_hp(vec![1], Some(&last_fight));
+        let nothing = run.last_log().clone();
+        assert_eq!(nothing, "Fight prepared from the saved encounter.");
         run.starting_hp(vec![0, 1], Some(&last_fight));
         assert_eq!((health(&run, 0), health(&run, 1)), ((Some(7), 2), guard));
         assert_eq!(run.last_log(), "Party HP carried over from the bridge.");
@@ -3486,9 +3575,12 @@ mod tests {
         assert_eq!(late.typed(&key, Field::Total), None);
         assert_eq!(late.undo_label(), "Undo: add Hero");
         // A tie: the footer offers Move, as for any arrival, and the turn stays.
-        let (words, fix) = late.arrival_note().unwrap().choices[0].clone();
+        // The result keeps its own words when the Log goes on.
+        late.log_everywhere("Guard’s sheet changed.".into());
+        let (said, words, press) = arrived(&late);
+        assert!(said.starts_with("Hero joined: Hero."), "{said}");
         assert!(words.starts_with("Move Hero before Guard 3"), "{words}");
-        late.fix(fix);
+        press(&mut late);
         assert_eq!(
             (late.state().order.as_slice(), late.current()),
             (&[0, 1, 3, 2][..], Some(0))
@@ -3573,6 +3665,7 @@ mod tests {
         run.unend(&mut book);
         tell(&mut book, &mut said, &mut run);
         assert_eq!(result(&book, &run), "Round 1");
+        assert_eq!(run.outcome, "Won", "the next End offers the last outcome");
         assert_eq!(
             run.info(PathBuf::new(), None, true).standing,
             Standing::Unfinished
@@ -3861,7 +3954,6 @@ mod tests {
         }
         let log = run.last_log();
         assert!(log.contains("Wave") && log.contains("10 +2 = 12"), "{log}");
-        assert_eq!(run.steps.last().unwrap().arrival, Some(Arrival::Joined));
         assert!(run.group_summary(&wave).starts_with("Added in round 1 · "));
         let campaign = stored(&mut run, dir.path());
         let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
@@ -3910,24 +4002,22 @@ mod tests {
         next_turns(&mut run, 1);
         run.add_group(guard_group("Second", 2), Some(15)).unwrap();
         let before = json(&run);
-        let (words, fix) = run.arrival_note().map_or_else(
-            || panic!("the last arrival says so"),
-            |note| note.choices[0].clone(),
+        run.say_added("run");
+        let (said, words, press) = arrived(&run);
+        assert!(
+            said.ends_with("entered by the DM."),
+            "they act after this turn: {said}"
         );
         assert_eq!(words, "Move Guard 6 before Guard 4");
-        // A stale press does nothing.
-        run.fix(Fix::Move(5, 0));
-        assert_eq!(json(&run), before);
-        run.fix(fix);
+        press(&mut run);
         assert_eq!(
             (run.state().order.as_slice(), run.current()),
             (&[0, 1, 5, 6, 3, 4, 2][..], Some(3))
         );
-        assert!(
-            run.last_log().ends_with("It acts next round."),
-            "{}",
-            run.last_log()
-        );
+        let result = run.added.of("run").unwrap();
+        let late = "Guard 6 and Guard 7 act next round.";
+        assert!(result.words.ends_with(late), "{}", result.words);
+        assert!(result.offers.is_empty() && run.notice.is_none());
         run.undo();
         assert_eq!(json(&run), before);
         assert!(

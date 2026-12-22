@@ -243,9 +243,10 @@ fn close_dialog(
         }
     }));
     let last = if not_saved {
-        let save = kit::Button::primary("run-close-save-new", "Save as a new file");
-        Some(save.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.with_run_file(|run| run.save_as_new_run().is_ok());
+        let (label, fix) = run.save_fix();
+        let save = kit::Button::primary("run-close-save-new", label);
+        Some(save.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.app.with_run_file(|run| run.fix(fix.clone()));
         })))
     } else {
         let button = kit::Button::secondary("run-close-now", format!("{verb} now"));

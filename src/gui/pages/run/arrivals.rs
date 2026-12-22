@@ -12,8 +12,20 @@ use gpui::{
 use theme::{Density, Type, TypeFace, colors};
 use uuid::Uuid;
 
-pub(super) const CREATURE: &str = "run-creature-search";
+const CREATURE: &str = "run-creature-search";
 const TOTAL: Pixels = px(72.0);
+
+/// Open Add to fight, with the keyboard in the search unless a creature is under way.
+pub(super) fn open(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let run = root.app.encounters.run_mut();
+    if let Some(run) = run.filter(|run| run.takes_arrivals()) {
+        run.show_arrivals();
+        if !run.ad_hoc.has_input() {
+            kit::picker::open(CREATURE, window, cx);
+        }
+        cx.notify();
+    }
+}
 
 struct Creatures;
 

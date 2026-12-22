@@ -63,18 +63,20 @@ pub(super) fn render(
     if show_panel {
         let id = format!("run-ended-{}-{:?}", run.id(), run.page.panel);
         let scroll = root.pages.run.panel_scroll(&id);
-        let mut column = kit::v_flex().gap(theme::XS).children(sync);
-        if opened {
+        let heading = opened.then(|| {
             let title = panel::fight_title(run.page.panel).to_owned();
-            column = column.child(panel::heading(run.page.panel, title, cx));
-        }
-        column = match run.page.panel {
-            Panel::Log => column.child(panel::log(&root.pages.run, run, cx)),
-            Panel::Encounter => column.child(panel::prep(run, &scroll, cx)),
-            _ => column,
+            panel::heading(run.page.panel, title, cx)
+        });
+        let column = if run.page.panel == Panel::Log {
+            panel::log(&root.pages.run, run, cx)
+        } else {
+            let prep = opened.then(|| panel::prep(run, &scroll, cx));
+            let column = kit::v_flex().gap(theme::XS).children(sync).children(prep);
+            kit::scroll::scroll_column_with("run-ended-panel", &scroll, column).into_any_element()
         };
-        let column = kit::scroll::scroll_column_with("run-ended-panel", &scroll, column);
-        let panel = panel::frame("run-panel-fight-tabs", panel_width).child(column);
+        let panel = panel::frame("run-panel-fight-tabs", panel_width)
+            .children(heading)
+            .child(div().flex_1().min_h_0().child(column));
         let panel = kit::target(panel, "run-ended-panel-body").into_any_element();
         body = body.child(div().w(theme::M).flex_none()).child(
             side.column(room, size.width)

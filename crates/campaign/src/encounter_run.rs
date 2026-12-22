@@ -670,6 +670,16 @@ impl State {
             .then(|| self.order[self.cursor])
     }
 
+    /// The rows that still act in this round, after the turn of the current one.
+    pub fn acts_later(&self, roster_ties: bool) -> BTreeSet<usize> {
+        let later = self.order.iter().skip(self.cursor + 1);
+        let again = self.moves_after_turn().filter(|moved| {
+            let mut next = self.clone();
+            next.place(*moved, roster_ties, None) > self.cursor
+        });
+        later.copied().chain(again).collect()
+    }
+
     fn place(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) -> usize {
         self.order.retain(|i| *i != index);
         let mut rows = self.order.iter();

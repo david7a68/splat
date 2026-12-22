@@ -417,7 +417,13 @@ impl Run {
                 if let Some(turned) = &turned {
                     let state = &mut step.state;
                     let now = turn(turned);
-                    (state.order, state.cursor, state.round, state.phase, state.loot) = now;
+                    (
+                        state.order,
+                        state.cursor,
+                        state.round,
+                        state.phase,
+                        state.loot,
+                    ) = now;
                     state.sides = turned.sides.clone();
                 }
                 kept.push(step);
@@ -441,7 +447,7 @@ impl Run {
         dropped.len()
     }
 
-    fn log_everywhere(&mut self, line: String) {
+    pub(super) fn log_everywhere(&mut self, line: String) {
         for step in &mut self.steps {
             step.state.log.push(line.clone());
         }

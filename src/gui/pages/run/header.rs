@@ -176,7 +176,9 @@ pub(super) fn actions(
         .hint("Add an encounter group or a creature (Ctrl+G)")
         .density(Density::Read)
         .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
-        .on_click(on_run(cx, Run::show_arrivals));
+        .on_click(cx.listener(|root: &mut SplatRoot, _, window, cx| {
+            super::arrivals::open(root, window, cx);
+        }));
     kit::button::toolbar(super::footer::close_button(run, cx))
         .flex_wrap()
         .gap(theme::XS)

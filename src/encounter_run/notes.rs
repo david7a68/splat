@@ -1,7 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Arrival, Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run,
-    RunGroup, roll_block_first, view::STAT_BLOCK_UNREAD,
+    Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup, hp_words,
+    view::STAT_BLOCK_UNREAD,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
@@ -15,13 +15,13 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fix {
     SaveAsNew,
+    SaveAgain,
     Replace,
     Dismiss,
     Log,
     Packages,
     EditGroup(uuid::Uuid),
     UseSheets,
-    Move(usize, usize),
     Read(crate::lookup::EntryFile),
 }
 
@@ -58,9 +58,12 @@ impl Run {
             let act = refused.iter().position(|words| words.ends_with(problem));
             let words = act.map_or(problem.as_str(), |at| refused.remove(at));
             let note = Note::new(Tone::Error, words);
+            let (label, fix) = self.save_fix();
             notes.push(if disk {
-                note.choice("Save as a new file", Fix::SaveAsNew)
+                note.choice(label, fix)
                     .choice("Replace the file with this fight", Fix::Replace)
+            } else if fix == Fix::SaveAgain {
+                note.choice(label, fix)
             } else {
                 note.dismiss()
             });
@@ -97,47 +100,21 @@ impl Run {
             );
             notes.push(Note::new(Tone::Warning, words));
         }
-        if !self.back_to_sheets().is_empty() {
+        let back = self.back_to_sheets();
+        if !back.is_empty() {
+            let values = hp_words(&back);
             let (words, choice) = if carried.saved {
-                (REST_LOG.to_owned(), "Use the saved HP")
+                (format!("{REST_LOG} Saved: {values}."), "Use the saved HP")
             } else {
                 let from = &carried.from;
                 (
-                    format!("Party HP carries over from {from}."),
+                    format!("Party HP carries over from {from}. On the sheets: {values}."),
                     "Use the sheets’ HP",
                 )
             };
             notes.push(Note::new(Tone::Info, words).choice(choice, Fix::UseSheets));
         }
         notes
-    }
-
-    pub fn arrival_note(&self) -> Option<Note> {
-        let step = self.steps.last()?;
-        let moved = step.arrival? == Arrival::Moved;
-        let note = Note::new(Tone::Success, self.state.log.last()?);
-        let tie = self.arrival_tie(step.state.participants.len());
-        let Some((first, before)) = tie.filter(|_| !moved) else {
-            return Some(note);
-        };
-        let rows = self.rows();
-        let (arrived, name) = (rows[first].shown_name(), rows[before].shown_name());
-        let words = format!("Move {arrived} before {name}");
-        Some(note.choice(words, Fix::Move(first, before)))
-    }
-
-    fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
-        let rows = self.rows();
-        rows.iter()
-            .enumerate()
-            .skip(start)
-            .find_map(|(first, arrival)| {
-                let total = Some(arrival.initiative?);
-                let mut order = self.state.order.iter().copied().rev();
-                let tied =
-                    |i: &usize| *i < start && rows[*i].present && rows[*i].initiative == total;
-                Some((first, roll_block_first(&self.state, order.find(tied)?)))
-            })
     }
 
     pub fn group_faults(&self, group: &RunGroup) -> Vec<Note> {
@@ -190,7 +167,7 @@ impl Run {
             Fix::SaveAsNew => {
                 let _ = self.save_as_new_run();
             }
-            Fix::Replace => {
+            Fix::Replace | Fix::SaveAgain => {
                 let _ = self.keep_this_run();
             }
             Fix::Dismiss => {
@@ -213,17 +190,12 @@ impl Run {
             }
             Fix::UseSheets => {
                 let (label, line) = if self.carried.saved {
-                    ("use saved HP", "Party HP set to the saved values.")
+                    ("use saved HP", "Party HP set to the saved values")
                 } else {
-                    ("HP from the sheets", "Party HP set from the sheets.")
+                    ("HP from the sheets", "Party HP set from the sheets")
                 };
-                self.party_hp(label, line, self.back_to_sheets());
-            }
-            Fix::Move(first, before) => {
-                let note = self.arrival_note();
-                if note.is_some_and(|note| note.choices.iter().any(|(_, now)| *now == fix)) {
-                    self.run_command(Command::MoveArrivalBefore(first, before));
-                }
+                let rows = self.back_to_sheets();
+                self.party_hp(label, format!("{line}: {}.", hp_words(&rows)), rows);
             }
             Fix::Read(file) => self.page.wants_lookup = Some(file),
         }

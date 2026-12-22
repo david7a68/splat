@@ -126,10 +126,11 @@ fn top(
     let words = blocked.unwrap_or_else(|| {
         let people = &run.state().participants;
         let mut order = run.state().order.iter().map(|index| &people[*index]);
-        match order.find(|p| p.present) {
-            Some(p) => format!("Everyone is ready · {} goes first", p.shown_name()),
-            None => "Everyone is ready".to_owned(),
-        }
+        let first = order.find(|p| p.present);
+        let first = first.map(|p| format!(" · {} goes first", p.shown_name()));
+        let ties = run.ties().map(|ties| format!(" · {ties}"));
+        let (first, ties) = (first.unwrap_or_default(), ties.unwrap_or_default());
+        format!("Everyone is ready{first}{ties}")
     });
     let ready = kit::flex_row()
         .justify_end()

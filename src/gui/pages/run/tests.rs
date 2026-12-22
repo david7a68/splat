@@ -601,6 +601,7 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     // The late player arrives with a total, and Undo keeps the turn.
     let now = turn(&mut shell);
     shell.click("Add to fight");
+    shell.press("escape");
     enter(&mut shell, &format!("Initiative total for {late}"), "23");
     let there = |shell: &mut Shell| {
         let p = row(shell, late);
@@ -795,7 +796,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     let left = hp(&mut shell, WOLF);
     shell.show_page(Page::Library);
     shell.click("id:run-strip-conflict");
-    shell.expect_contains("Ember Burst ended. No damage from it was applied.");
+    shell.expect_contains("Ember Burst ended.");
     assert!(shell.read_run(|run| run.armed().is_none() && run.amount().is_empty()));
     assert_eq!(
         (hp(&mut shell, WOLF), selected(&mut shell)),
@@ -972,6 +973,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     let mut shell = Shell::new("run-arrivals", Seed::Groups);
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
+    shell.press("escape");
     let (first, second) = ("Goblin Wave", "Rival Team");
     for name in [first, second] {
         shell.type_in("Find a group", name);
@@ -1032,6 +1034,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     );
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
+    shell.press("escape");
     for _ in 0..2 {
         shell.type_in("Find a group", "goblin wave");
         shell.press("down enter");
@@ -1106,9 +1109,9 @@ fn a_creature_is_found_or_made_up_and_joins() {
         );
         note(&mut shell, &format!("Notes/Twin Hound {at}.md"), &fields);
     }
-    shell.click("Add to fight");
-    let mut found = ["enter", "down enter"].map(|keys| {
-        shell.click(FIELD);
+    // A click opens the search as Ctrl+G does.
+    let mut found = [("Add to fight", "enter"), (FIELD, "down enter")].map(|(opens, keys)| {
+        shell.click(opens);
         shell.type_text("twin hound");
         shell.press(keys);
         shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id)

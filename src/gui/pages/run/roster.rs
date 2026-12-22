@@ -464,11 +464,6 @@ impl States {
         };
         let sum = |parts: &[Part]| parts.iter().fold(px(0.0), |sum, part| sum + width(part));
         let mut parts = self.first;
-        if room < NARROW && !self.conditions.is_empty() {
-            let plain = parts.iter_mut().filter(|part| part.press.is_none());
-            plain.for_each(|part| part.words.clear());
-        }
-        let mut free = room + dot - sum(&parts);
         let (plus, more) = if room < NARROW {
             ("+", "")
         } else {
@@ -476,13 +471,23 @@ impl States {
         };
         let fold = |hidden: usize| format!("{plus}{hidden}{more}");
         let more = measure(&fold(9)).max(theme::MIN_TARGET) + dot;
-        let mut hidden = 0;
         let count = self.conditions.len();
+        let keep = |at: usize| if at + 1 < count { more } else { px(0.0) };
+        // The first condition always shows, cut if needed. The words beside an icon go first.
+        let least = |group: &Vec<Part>| sum(group).min(px(64.0)) + keep(0);
+        let least = self.conditions.first().map_or(px(0.0), least);
+        for pressed in [false, true] {
+            if sum(&parts) + least > room + dot {
+                let icons = parts.iter_mut().filter(|part| !part.icon.is_empty());
+                let icons = icons.filter(|part| part.press.is_some() == pressed);
+                icons.for_each(|part| part.words.clear());
+            }
+        }
+        let mut free = room + dot - sum(&parts);
+        let mut hidden = 0;
         for (at, group) in self.conditions.into_iter().enumerate() {
             let whole = sum(&group);
-            let need = if at == 0 { whole.min(px(64.0)) } else { whole };
-            let keep = if at + 1 < count { more } else { px(0.0) };
-            if hidden == 0 && need + keep <= free {
+            if at == 0 || (hidden == 0 && whole + keep(at) <= free) {
                 free -= whole;
                 parts.extend(group);
             } else {
@@ -707,7 +712,7 @@ fn initiative(
     let p = &run.state().participants[index];
     let current = live && run.current() == Some(index);
     let place = div().relative().w(INITIATIVE_FIELD).h(LINE).flex_none();
-    if live && run.page.live_initiative == Some(index) {
+    if live && run.page.inline_total(index) {
         let field = kit::TextField::new(
             named(format!("run-live-initiative-{}", p.key)),
             run.total_text(index),
@@ -785,7 +790,7 @@ fn identity(
             .into_any_element();
     }
     let armed = run.armed().filter(|armed| live && armed.actor == index);
-    if (selected || armed.is_some()) && run.page.live_initiative != Some(index) {
+    if (selected || armed.is_some()) && !run.page.inline_total(index) {
         let opener = row_menu_id(&p.key);
         let id = named(format!("run-row-more-{}", p.key));
         let shown = p.shown_name();
@@ -831,7 +836,7 @@ fn identity(
 }
 
 fn row_result(run: &Run, index: usize) -> Option<String> {
-    if run.page.live_initiative == Some(index) && Run::invalid_total(&run.total_text(index)) {
+    if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
     if run.row_chance(index).is_some() {

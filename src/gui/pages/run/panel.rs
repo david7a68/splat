@@ -101,7 +101,7 @@ pub(super) fn render(
     }
 
     let mut body = kit::v_flex().w_full().gap(theme::XS);
-    if setup && panel != Panel::Groups {
+    if setup && !matches!(panel, Panel::Groups | Panel::Log) {
         body = body.children(sync_block(run, cx));
     }
     if !fight && panel != Panel::Record && p.shows_death_saves() {
@@ -139,7 +139,7 @@ pub(super) fn render(
             body.children(changes.map(|block| kit::reveal::revealed(block, align)))
                 .child(correct::render(run, index, window, cx))
         }
-        Panel::Log => body.child(log(&root.pages.run, run, cx)),
+        Panel::Log => body,
         Panel::Encounter => body.child(prep(run, &scroll, cx)),
         Panel::Groups => {
             let room = inner - theme::SCROLL_BAR_WIDTH;
@@ -156,7 +156,7 @@ pub(super) fn render(
             &super::page_scope(),
             cx,
         ),
-        Panel::Groups => super::footer::notes("run-arrivals-footer", run.arrival_note(), cx),
+        Panel::Groups => super::added(root, "run-arrivals-footer", "run", &super::page_scope(), cx),
         _ => Vec::new(),
     };
     let row = if fight {
@@ -164,7 +164,12 @@ pub(super) fn render(
     } else {
         "run-panel-tabs"
     };
-    let body = kit::scroll::scroll_column_with(ElementId::Name(id.clone().into()), &scroll, body);
+    let body = if panel == Panel::Log {
+        log(&root.pages.run, run, cx)
+    } else {
+        let id = ElementId::Name(id.clone().into());
+        kit::scroll::scroll_column_with(id, &scroll, body).into_any_element()
+    };
     frame(row, width)
         .child(top)
         .child(div().flex_1().min_h_0().pt(theme::S).child(body))
@@ -671,7 +676,7 @@ pub(super) fn reading_column(
     width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> impl IntoElement {
+) -> AnyElement {
     let panel = run.page.panel;
     let own = matches!(panel, Panel::Log | Panel::Encounter);
     let (id, top) = if own {
@@ -683,13 +688,25 @@ pub(super) fn reading_column(
         (format!("run-recent-log-{}", run.id()), top)
     };
     let scroll = root.pages.run.panel_scroll(&id);
-    let body = match panel {
-        Panel::Log => log(&root.pages.run, run, cx),
-        Panel::Encounter => prep(run, &scroll, cx),
-        _ => {
-            let rows = window.viewport_size().height / Type::Small.line_px() + 1.0;
-            log_lines(run, rows as usize)
-        }
+    if panel == Panel::Log {
+        let column = kit::v_flex().size_full().child(top.pb(theme::S)).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(log(&root.pages.run, run, cx)),
+        );
+        let column = frame("run-panel-fight-tabs", width).child(column);
+        return kit::target(column, "Run reading column").into_any_element();
+    }
+    let body = if panel == Panel::Encounter {
+        prep(run, &scroll, cx)
+    } else {
+        let rows = window.viewport_size().height / Type::Small.line_px() + 1.0;
+        let lines = run.state().log.iter().rev().take(rows as usize);
+        kit::v_flex()
+            .gap(px(2.0))
+            .children(lines.map(|line| log_line(line)))
+            .into_any_element()
     };
     let pane = kit::Pane::new(ElementId::Name(id.into()))
         .flush()
@@ -700,24 +717,12 @@ pub(super) fn reading_column(
         frame("run-panel-fight-tabs", width).child(pane),
         "Run reading column",
     )
+    .into_any_element()
 }
 
+/// The Log, newest first, with only its rows in view built.
 pub(super) fn log(page: &super::State, run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let copy = page
-        .copy_button(run, super::CopyOf::Log, cx)
-        .hint("Copy the whole Log as text, oldest first.");
-    kit::v_flex()
-        .gap(px(2.0))
-        .when(!run.state().log.is_empty(), |column| {
-            column.child(kit::button::inset_toolbar(copy))
-        })
-        .child(log_lines(run, usize::MAX))
-        .into_any_element()
-}
-
-fn log_lines(run: &Run, count: usize) -> AnyElement {
-    let lines = &run.state().log;
-    if lines.is_empty() {
+    if run.state().log.is_empty() {
         return kit::empty_state(
             icons::SESSIONS,
             "No log entries yet",
@@ -726,11 +731,32 @@ fn log_lines(run: &Run, count: usize) -> AnyElement {
         )
         .into_any_element();
     }
-    let lines = lines.iter().rev().take(count);
-    kit::v_flex()
-        .gap(px(2.0))
-        .children(lines.map(|line| kit::text(Type::Small, colors().text, line.clone())))
-        .into_any_element()
+    let rows = kit::virtual_list::visible_rows(cx, |root: &mut SplatRoot, at, _, cx| {
+        let run = root.app.encounters.run()?;
+        if at > 0 {
+            let line = run.state().log.iter().rev().nth(at - 1)?;
+            return Some(log_line(line).pt(px(2.0)).into_any_element());
+        }
+        let copy = root.pages.run.copy_button(run, super::CopyOf::Log, cx);
+        let copy = copy.hint("Copy the whole Log as text, oldest first.");
+        let sync = (!super::is_running(run)).then(|| sync_block(run, cx));
+        let top = kit::v_flex().children(sync.flatten());
+        Some(
+            top.child(kit::button::inset_toolbar(copy))
+                .into_any_element(),
+        )
+    });
+    let id = ElementId::Name(body_id(run, Panel::Log, 0).into());
+    let list = page.log_list(run);
+    kit::measured_column(id, &list, move |at, window, cx| {
+        let row = rows(at..at + 1, window, cx).pop();
+        row.unwrap_or_else(|| div().into_any_element())
+    })
+    .into_any_element()
+}
+
+fn log_line(line: &str) -> gpui::Div {
+    kit::text(Type::Small, colors().text, line.to_owned())
 }
 
 pub(super) fn prep(

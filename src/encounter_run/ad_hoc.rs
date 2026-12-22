@@ -407,7 +407,7 @@ impl Run {
             return;
         };
         let group = self.ad_hoc.group(checked);
-        if self.try_command(Command::Join(group, total, Joins::Creature)) {
+        if self.arrives("run", Command::Join(group, total, Joins::Creature)) {
             self.ad_hoc = AdHoc::default();
         }
     }
@@ -467,7 +467,7 @@ impl Run {
                 Command::Join(group, total, Joins::Member(carry.cloned()))
             }
         };
-        if self.try_command(command) {
+        if self.arrives("run", command) {
             self.take_typed(&key, Field::Total);
         }
     }

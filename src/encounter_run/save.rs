@@ -5,7 +5,6 @@ use splat_campaign::file_batch::{self, Print, Refusal};
 pub(super) struct Storage {
     pub path: PathBuf,
     pub hold: Option<splat_campaign::changes::Live>,
-    pub root: PathBuf,
     pub campaign: Uuid,
     pub baseline: Option<(Arc<[u8]>, Print)>,
 }
@@ -13,6 +12,7 @@ pub(super) struct Storage {
 #[derive(Clone)]
 pub(super) enum Fault {
     Changed,
+    Gone,
     Failed(String),
 }
 
@@ -21,6 +21,9 @@ impl Fault {
         match self {
             Self::Changed => {
                 "The run file changed on disk. Choose how to keep this run first.".into()
+            }
+            Self::Gone => {
+                "The run file is gone. Save it again, or close the fight without it.".into()
             }
             Self::Failed(words) => words.clone(),
         }
@@ -32,17 +35,17 @@ pub(super) struct Step {
     pub state: State,
     pub label: String,
     pub id: u64,
-    pub arrival: Option<Arrival>,
+    /// The row whose setup total this step typed.
+    pub typed: Option<usize>,
     pub cast: Option<rolling::Cast>,
     pub file: Option<Arc<[u8]>>,
 }
 
 impl Storage {
-    pub fn new(path: PathBuf, root: PathBuf, campaign: Uuid) -> Self {
+    pub fn new(path: PathBuf, campaign: Uuid) -> Self {
         Self {
             path,
             hold: None,
-            root,
             campaign,
             baseline: None,
         }
@@ -61,17 +64,16 @@ impl Storage {
         let failed = |words: String| {
             Fault::Failed(format!("{words} Fix the run folder outside Splat first."))
         };
-        if !self.root.is_dir() {
-            return Err(Fault::Failed(format!(
-                "Campaign or run folder is gone: {}. Put the run folder back first.",
-                self.root.display()
-            )));
+        // Only the first write makes the folder: one that went stays the DM's to put back.
+        if let (None, Some(folder)) = (&self.baseline, self.path.parent()) {
+            fs::create_dir_all(folder)
+                .map_err(|e| failed(splat_content::file_fault::on_make_folder(folder)(e)))?;
         }
-        let folder = self.path.parent().unwrap_or(&self.root);
-        fs::create_dir_all(folder)
-            .map_err(|e| failed(splat_content::file_fault::on_make_folder(folder)(e)))?;
         match file_batch::write(&self.path, self.bytes().map(|bytes| &**bytes), bytes) {
             Ok(()) => Ok(()),
+            Err(Refusal::Changed) if matches!(self.path.try_exists(), Ok(false)) => {
+                Err(Fault::Gone)
+            }
             Err(Refusal::Changed | Refusal::Exists) => Err(Fault::Changed),
             Err(refusal) => Err(failed(refusal.words(&self.path))),
         }
@@ -114,7 +116,7 @@ impl Run {
             let blocked = self.has_disk_conflict();
             match &fault {
                 Fault::Changed if blocked => {}
-                Fault::Failed(_) if blocked || !self.unsaved => {}
+                Fault::Gone | Fault::Failed(_) if blocked || !self.unsaved => {}
                 _ => self.fault = Some(fault),
             }
             return Err(words);
@@ -152,6 +154,14 @@ impl Run {
         matches!(self.fault, Some(Fault::Changed))
     }
 
+    /// How the DM keeps a fight that its file does not hold, with the least lost.
+    pub fn save_fix(&self) -> (&'static str, notes::Fix) {
+        match self.fault {
+            Some(Fault::Gone) => ("Save it again", notes::Fix::SaveAgain),
+            _ => ("Save as a new file", notes::Fix::SaveAsNew),
+        }
+    }
+
     pub fn save_problem(&self) -> Option<String> {
         self.fault.as_ref().map(Fault::words)
     }
@@ -170,11 +180,8 @@ impl Run {
         initiative: Initiative,
     ) -> Result<(), String> {
         self.initiative = initiative;
-        let mut folders = directory.ancestors();
-        let root = folders.find(|path| path.is_dir());
-        let root = root.ok_or("Campaign folder not found.")?.to_owned();
         let path = directory.join(format!("{}.json", self.id));
-        self.storage = Some(Storage::new(path, root, campaign));
+        self.storage = Some(Storage::new(path, campaign));
         (self.unsaved, self.fault) = (true, None);
         self.save()
     }
@@ -217,7 +224,7 @@ impl Run {
         let mut recovery = self.recovery.clone();
         recovery.copied_from = Some(self.id);
         recovery.copy_number = copy_number.map_err(|error| error.message())?;
-        let mut copy = Storage::new(path, storage.root.clone(), storage.campaign);
+        let mut copy = Storage::new(path, storage.campaign);
         if storage.hold.is_some() {
             copy.hold = Some(splat_campaign::changes::Live::hold(copy.path.clone(), None));
         }
@@ -360,6 +367,11 @@ impl Run {
             if was.initiative != now.initiative && !self.typed.get(&total).is_some_and(stays) {
                 self.typed.remove(&total);
             }
+        }
+        if let (Phase::Ended { outcome }, Phase::Running) = (&old.phase, &self.state.phase)
+            && self.outcome.is_empty()
+        {
+            self.outcome.clone_from(outcome);
         }
         old
     }

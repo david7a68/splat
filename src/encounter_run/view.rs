@@ -1,4 +1,5 @@
 //! What the run page and its keys do and say.
+use super::command::same_roll;
 use super::rolling::Share;
 use super::{Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
 use crate::combat_sync::{CombatSync, SyncState};
@@ -218,6 +219,10 @@ impl Run {
 
     pub fn open_initiative(&mut self, index: usize) {
         if index < self.rows().len() {
+            // Correct has a field for the same total: one of the two is open.
+            if self.page.corrects(index) {
+                return self.focus_row(index, RowFocus::CorrectTotal);
+            }
             self.page.live_initiative = Some(index);
             self.focus_row(index, RowFocus::InlineTotal);
         }
@@ -268,6 +273,22 @@ impl Run {
         let key = self.rows()[index].key.clone();
         self.take_typed(&key, Field::Total);
         self.page.live_initiative = None;
+    }
+
+    /// The rows with one total that no shared roll explains, in their order.
+    pub fn ties(&self) -> Option<String> {
+        let order = self.state.order.iter().map(|row| &self.rows()[*row]);
+        let order: Vec<_> = order.filter(|p| p.present).collect();
+        let tied = order.chunk_by(|a, b| a.initiative.is_some() && a.initiative == b.initiative);
+        let tied = tied.filter_map(|rows| {
+            let rolls = rows.chunk_by(|a, b| same_roll(a, b));
+            let names: Vec<_> = rolls.map(|rows| rows[0].shown_name()).collect();
+            (names.len() > 1).then(|| names.join(" before "))
+        });
+        let tied: Vec<_> = tied.collect();
+        let tied: Vec<_> = tied.iter().map(String::as_str).collect();
+        let words = splat_campaign::encounter_run::some_names(&tied);
+        (!tied.is_empty()).then(|| format!("Same total: {words}"))
     }
 
     pub fn roll_npcs(&mut self, mode: Grouping) {
@@ -456,24 +477,22 @@ impl Run {
         !self.connected && !self.simulate_connection && !self.linked_participants().is_empty()
     }
 
-    pub fn save_status_value(&self) -> Status<'static> {
-        use crate::design::save_row::SaveWord;
-        if self.fault.is_some() {
-            SaveWord::NotSaved.status()
-        } else if !self.needs_save() {
-            SaveWord::Saved.status()
-        } else {
-            SaveWord::Unsaved.status()
+    pub fn save_state(&self) -> design::Save<'static> {
+        design::Save {
+            changed: self.unsaved,
+            conflict: self.has_disk_conflict(),
+            failed: self.fault.is_some(),
+            saved: true,
+            ..Default::default()
         }
     }
 
     pub fn request_close(&mut self) -> bool {
-        if self.closes_without_asking() {
-            self.close_run().is_ok()
-        } else {
+        let closed = self.closes_without_asking() && self.close_run().is_ok();
+        if !closed {
             self.ask_close();
-            false
         }
+        closed
     }
 
     pub fn closes_without_asking(&self) -> bool {
@@ -763,6 +782,8 @@ mod tests {
         }
         assert_eq!(run.step_count(), before + 5);
         run.step_exhaustion(0, false);
+        let label = run.undo_label();
+        assert!(label.starts_with("Undo: exhaustion 6 → 5 on "), "{label}");
         run.undo();
         assert_eq!(level(&run), Some(6));
         (0..6).for_each(|_| run.step_exhaustion(0, false));
@@ -779,6 +800,14 @@ mod tests {
             run.setup_tie_directions_at(1, 1),
             Some((1, Some(0), Some(2)))
         );
+        let tied = "Same total: Guard 1 before Guard 2 before Guard 3";
+        assert_eq!(run.ties().as_deref(), Some(tied));
+        for (shared, tied) in [(2, Some("Same total: Guard 1 before Guard 3")), (3, None)] {
+            for row in 0..shared {
+                run.fixture_row(row).shared_roll = Some("one roll".into());
+            }
+            assert_eq!(run.ties().as_deref(), tied, "one roll is no tie");
+        }
         run.fixture_row(1).present = false;
         assert_eq!(run.setup_tie_directions_at(0, 0), Some((0, None, Some(2))));
         assert_eq!(run.setup_tie_directions_at(1, 1), None);

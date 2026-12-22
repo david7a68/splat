@@ -65,6 +65,7 @@ pub struct State {
     card: std::cell::RefCell<crate::gui::pages::reader::entry::combat::Reading>,
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
+    log: std::cell::RefCell<Option<(uuid::Uuid, gpui::ListState)>>,
     roster_room: f32,
     side_open: bool,
     begin_focus: Option<gpui::FocusHandle>,
@@ -75,6 +76,20 @@ impl State {
     fn panel_scroll(&self, id: &str) -> gpui::ScrollHandle {
         let mut scrolls = self.panel_scrolls.borrow_mut();
         scrolls.entry(id.to_owned()).or_default().clone()
+    }
+
+    /// The Log's list: one row above the lines, and the newest line first.
+    fn log_list(&self, run: &Run) -> gpui::ListState {
+        let mut kept = self.log.borrow_mut();
+        kept.take_if(|(id, _)| *id != run.id());
+        let new = || gpui::ListState::new(1, gpui::ListAlignment::Top, px(400.0));
+        let (_, list) = kept.get_or_insert_with(|| (run.id(), new()));
+        let (had, count) = (list.item_count(), run.state().log.len() + 1);
+        if had != count {
+            let gone = had.saturating_sub(count);
+            list.splice(1..1 + gone, count.saturating_sub(had));
+        }
+        list.clone()
     }
 
     fn copy_button(&self, run: &Run, what: CopyOf, cx: &mut Context<SplatRoot>) -> kit::Button {
@@ -371,12 +386,13 @@ fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
 }
 
 fn save_status(run: &Run) -> impl IntoElement {
-    let value = run.save_status_value();
-    let mut words = value.word.to_string();
+    let (tone, word) = run.save_state().word();
+    let (icon, color) = tone.parts_in(theme::colors().result);
+    let mut words = word.to_owned();
     if let Some(copy) = &run.copy_label {
         words = format!("{words} · {copy}");
     }
-    let shown = kit::Status::new(value.icon, words, theme::color(value.color));
+    let shown = kit::Status::new(icon, words, color);
     let hover = run
         .save_problem()
         .or_else(|| run.path().map(|path| path.display().to_string()));
@@ -388,6 +404,32 @@ fn save_status(run: &Run) -> impl IntoElement {
         Some(hover) => kit::WithTooltip::with_tooltip(status, hover),
         None => status,
     }
+}
+
+/// The result of an arrival that the page `from` made.
+pub(crate) fn added(
+    root: &SplatRoot,
+    id: &'static str,
+    from: &'static str,
+    scope: &kit::UndoScope,
+    cx: &Context<SplatRoot>,
+) -> Vec<gpui::AnyElement> {
+    let run = root.app.encounters.run();
+    kit::acts::guarded(
+        id,
+        scope,
+        run.and_then(|run| run.added.of(from)),
+        cx,
+        |root| {
+            let run = root.app.encounters.run_mut();
+            run.expect("the fight that shows its result")
+        },
+        |run| &mut run.added,
+        kit::acts::Guard {
+            blocked: None,
+            allow: |root| root.app.encounters.run().is_some(),
+        },
+    )
 }
 
 fn page_scope() -> kit::UndoScope {

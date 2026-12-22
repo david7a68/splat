@@ -337,9 +337,7 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
 pub(super) fn damage_shares(command: &Command) -> Vec<(usize, i64)> {
     match command {
         Command::Damage(row, amount) => vec![(*row, *amount)],
-        Command::Several(commands) | Command::PartyHp(_, _, commands) => {
-            commands.iter().flat_map(damage_shares).collect()
-        }
+        Command::Several(commands) => commands.iter().flat_map(damage_shares).collect(),
         _ => Vec::new(),
     }
 }
@@ -1667,7 +1665,7 @@ impl Run {
     pub(super) fn end_action(&mut self) {
         if let Some(armed) = std::mem::take(&mut self.dock).armed {
             let action = rolls::link_label(&armed.link);
-            self.tell(format!("{action} ended. No damage from it was applied."));
+            self.tell(format!("{action} ended."));
         }
         self.clear_targets();
     }
@@ -2423,7 +2421,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conflict_review_ends_the_action_and_says_that_no_damage_was_applied() {
+    fn a_conflict_review_ends_the_action_and_says_so() {
         let mut run = started();
         run.saves(breath(), &[(1, 15), (2, 9)], &[1, 2, 3, 4]);
         linked(&mut run, ACTOR, "11");
@@ -2433,7 +2431,7 @@ mod tests {
         assert_eq!(run.review_conflict(None), Some(ACTOR));
         assert!(run.armed().is_none() && run.amount().is_empty());
         let notes: Vec<_> = run.notes().into_iter().map(|note| note.words).collect();
-        let ended = "Fire Breath ended. No damage from it was applied.";
+        let ended = "Fire Breath ended.";
         assert!(notes.iter().any(|words| words == ended), "{notes:?}");
         run.enter();
         assert_eq!(run.hps(), before);
