@@ -55,7 +55,16 @@ pub struct Reading {
     /// Words to show in `body`, after a jump.
     pub passage: Option<std::ops::Range<usize>>,
     pub fresh: bool,
+    markers: Vec<(std::ops::Range<usize>, timeline::Marker)>,
+    marked: Option<Marked>,
     places: [Option<usize>; 5],
+}
+
+/// The marker that the DM jumped to, and the words of `body` on each side of its own.
+pub struct Marked {
+    nth: usize,
+    pub before: Arc<str>,
+    pub after: Arc<str>,
 }
 
 impl Reading {
@@ -69,10 +78,13 @@ impl Reading {
             body = rest.trim_start().to_owned();
         }
         (self.part, self.body) = (part, body.into());
-        (self.passage, self.fresh) = (None, true);
+        (self.passage, self.marked, self.fresh) = (None, None, true);
     }
 
     fn show_byte(&mut self, byte: usize) {
+        let nth = (self.markers.iter()).position(|(words, _)| words.contains(&byte));
+        let words = nth.map_or(byte..byte, |nth| self.markers[nth].0.clone());
+        let byte = words.start;
         let Some((part, offset)) = self.part_at(byte) else {
             return;
         };
@@ -82,6 +94,23 @@ impl Reading {
         let at = self.body.len().saturating_sub(rest.len() - hidden);
         let first = self.body.get(at..).and_then(|rest| rest.chars().next());
         self.passage = first.map(|first| at..at + first.len_utf8());
+        self.marked = nth.and_then(|nth| {
+            Some(Marked {
+                nth,
+                before: self.body.get(..at)?.into(),
+                after: self.body.get(at + words.len()..)?.into(),
+            })
+        });
+    }
+
+    /// The event of the marker that the DM jumped to, while `row` still lists it as it is read here.
+    pub fn marked<'a>(&'a self, row: &'a Recording) -> Option<(&'a Marked, &'a Arc<Suggestion>)> {
+        let marked = self.marked.as_ref()?;
+        let (_, marker) = &self.markers[marked.nth];
+        let found = row.markers.iter().find(|found| {
+            (found.made, found.nth) == (self.made, marked.nth) && found.source.marker == *marker
+        })?;
+        Some((marked, found))
     }
 
     fn part_at(&self, mut byte: usize) -> Option<(usize, usize)> {
@@ -782,9 +811,9 @@ impl Sessions {
         let Some(text) = suggestion.text(path) else {
             return self.recording_changed();
         };
-        let (mut reading, markers) = Self::reading_of(path, suggestion.made, Ok(text));
-        if let Some(marker) = markers.get(suggestion.nth) {
-            reading.show_byte(marker.start);
+        let mut reading = Self::reading_of(path, suggestion.made, Ok(text));
+        if let Some((words, _)) = reading.markers.get(suggestion.nth) {
+            reading.show_byte(words.start);
         }
         self.reading = Some(reading);
     }
@@ -793,7 +822,7 @@ impl Sessions {
         let left = self.reading.take().filter(|left| left.recording == path);
         let file = made.path(path);
         let text = fs::read_to_string(&file).map_err(splat_content::file_fault::on_read(&file));
-        let (mut reading, _) = Self::reading_of(path, made, text);
+        let mut reading = Self::reading_of(path, made, text);
         if let Some(left) = left {
             reading.places = left.places;
             reading.places[left.made as usize] = Some(left.part);
@@ -812,16 +841,12 @@ impl Sessions {
         self.reading = Some(reading);
     }
 
-    fn reading_of(
-        path: &Path,
-        made: Made,
-        text: Result<String, String>,
-    ) -> (Reading, Vec<std::ops::Range<usize>>) {
+    fn reading_of(path: &Path, made: Made, text: Result<String, String>) -> Reading {
         let (text, mut error) = match text {
             Ok(text) => (text, None),
             Err(error) => (String::new(), Some(error)),
         };
-        let (body, markers) = timeline::markers_for_reading_with_ranges(body_of(&text));
+        let (body, markers) = timeline::markers_for_reading(body_of(&text));
         if error.is_none() && body.trim().is_empty() {
             error = Some(format!("{} has no text.", made.path(path).display()));
         }
@@ -841,10 +866,12 @@ impl Sessions {
             body: "".into(),
             passage: None,
             fresh: true,
+            markers,
+            marked: None,
             places: Default::default(),
         };
         reading.show(0);
-        (reading, markers)
+        reading
     }
 
     pub fn read_part(&mut self, part: usize) {

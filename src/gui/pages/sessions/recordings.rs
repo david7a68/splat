@@ -3,12 +3,13 @@ use super::id;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::{Replace, without_retry_advice};
 use crate::sessions::page::{Reading, recording_destination};
-use crate::sessions::{Clip, Made, Recording};
+use crate::sessions::{Clip, Made, Recording, Suggestion};
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, IntoElement, ParentElement, Styled, Window,
     div, prelude::*,
 };
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 use std::sync::Arc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
@@ -97,10 +98,7 @@ pub(super) fn render(
     let primary = recovered
         .or_else(|| rows.iter().position(ready))
         .filter(|_| !quiet);
-    let label_width = kit::measure::width(window, Type::Small, ON_TIMELINE)
-        + kit::measure::icon_width(window, Type::Small, icons::OK)
-        + XS * 3.0;
-    let action_width = label_width.max((width * 0.4).min(theme::PANEL_MIN_WIDTH / 2.));
+    let action_width = action_width(width, window);
     let mut column = kit::v_flex().max_w(LIST_MEASURE).pr(theme::M);
     if let Some(words) = error {
         let retry = kit::Button::secondary("retry-recordings", "Retry")
@@ -115,6 +113,13 @@ pub(super) fn render(
         column = column.child(row(root, recording, primary, reveal, action_width, cx));
     }
     kit::scroll_column("session-recordings", column).into_any_element()
+}
+
+fn action_width(width: gpui::Pixels, window: &Window) -> gpui::Pixels {
+    let label_width = kit::measure::width(window, Type::Small, ON_TIMELINE)
+        + kit::measure::icon_width(window, Type::Small, icons::OK)
+        + XS * 3.0;
+    label_width.max((width * 0.4).min(theme::PANEL_MIN_WIDTH / 2.))
 }
 
 fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
@@ -328,7 +333,7 @@ fn row(
     }
     let marked = !recording.markers.is_empty();
     if marked {
-        column = markers(column, root, recording, &key, action_width, cx);
+        column = markers(column, root, recording, action_width, cx);
     }
     column
         .pb(S)
@@ -399,13 +404,9 @@ fn markers(
     mut column: gpui::Div,
     root: &SplatRoot,
     recording: &Recording,
-    key: &str,
     action_width: gpui::Pixels,
-    cx: &mut Context<SplatRoot>,
+    cx: &Context<SplatRoot>,
 ) -> gpui::Div {
-    let c = colors();
-    let book = &root.app.timeline;
-    let blocked = book.unreadable().is_some();
     let count = recording.markers.len();
     column = column
         .child(kit::gap(S))
@@ -413,98 +414,119 @@ fn markers(
         .child(kit::secondary_text(
             "These events were suggested from the transcript. Only events you add go on the Timeline.",
         ));
-    let waits =
-        |found: &Arc<crate::sessions::Suggestion>| book.suggested_event(&found.source).is_none();
-    if blocked && recording.markers.iter().any(waits) {
-        let link = id(format!("recording-timeline-{key}"));
-        let link = kit::Link::new(link, "Check the Timeline file before adding events");
-        column = column.child(
-            link.small()
-                .wrap()
-                .on_click(cx.listener(|root, _, _, cx| root.show_page(crate::Page::Timeline, cx))),
-        );
+    let path = &recording.path;
+    column = column.children(repair_timeline(root, path, &recording.markers, cx));
+    let rows = recording.markers.iter();
+    column.children(rows.map(|found| marked_event(root, path, found, true, action_width, cx)))
+}
+
+fn repair_timeline(
+    root: &SplatRoot,
+    path: &Path,
+    shown: &[Arc<Suggestion>],
+    cx: &Context<SplatRoot>,
+) -> Option<kit::Link> {
+    let book = &root.app.timeline;
+    let waits = |found: &Arc<Suggestion>| book.suggested_event(&found.source).is_none();
+    (book.unreadable().is_some() && shown.iter().any(waits)).then(|| {
+        let link = id(format!("recording-timeline-{}", path.display()));
+        kit::Link::new(link, "Check the Timeline file before adding events")
+            .small()
+            .wrap()
+            .on_click(cx.listener(|root, _, _, cx| root.show_page(crate::Page::Timeline, cx)))
+    })
+}
+
+/// A marked event with its Add or its link: in the list of its recording, and at its place in
+/// the text.
+fn marked_event(
+    root: &SplatRoot,
+    path: &Path,
+    suggestion: &Arc<Suggestion>,
+    listed: bool,
+    action_width: gpui::Pixels,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
+    let c = colors();
+    let book = &root.app.timeline;
+    let blocked = book.unreadable().is_some();
+    let (key, index) = (path.display(), suggestion.index);
+    let marker = &suggestion.source.marker;
+    let title = suggestion.title().to_owned();
+    let mut facts = kit::wrapping_row().gap(S);
+    if listed && !marker.at.is_empty() {
+        let found = suggestion.clone();
+        let at = kit::Link::new(id(format!("marker-at-{key}-{index}")), marker.at.clone())
+            .hint("Read the transcript here")
+            .on_click(on(cx, path, move |root, path| {
+                root.app.sessions.read_marked(path, &found)
+            }));
+        facts = facts.child(at);
     }
-    for suggestion in &recording.markers {
-        let index = suggestion.index;
-        let marker = &suggestion.source.marker;
-        let title = suggestion.title().to_owned();
-        let mut facts = kit::wrapping_row().gap(S);
-        if !marker.at.is_empty() {
-            let found = suggestion.clone();
-            let at = kit::Link::new(id(format!("marker-at-{key}-{index}")), marker.at.clone())
-                .hint("Read the transcript here")
-                .on_click(on(cx, &recording.path, move |root, path| {
-                    root.app.sessions.read_marked(path, &found)
-                }));
-            facts = facts.child(at);
+    let at = if listed { "" } else { &marker.at };
+    let about = [at, marker.kind.word(), &marker.duration, &marker.place];
+    let about: Vec<_> = about.into_iter().filter(|fact| !fact.is_empty()).collect();
+    let added = book.suggested_event(&suggestion.source);
+    let place = added.and_then(|event| {
+        let at = book.position(&event.id)?;
+        Some(match at.checked_sub(1) {
+            Some(before) => {
+                let day = book.shape().days[before];
+                format!("After {}", book.events()[before].label(day))
+            }
+            None => "First on the Timeline".to_owned(),
+        })
+    });
+    let action = match added {
+        Some(event) => {
+            let event = event.id.clone();
+            let status = kit::Status::new(icons::OK, ON_TIMELINE, c.result.success);
+            kit::status_link(id(format!("marker-on-timeline-{key}-{index}")), status)
+                .on_click(kit::clicked(cx, move |root| root.app.show_event(&event)))
+                .into_any_element()
         }
-        let about = [marker.kind.word(), &marker.duration, &marker.place];
-        let about: Vec<_> = about.into_iter().filter(|fact| !fact.is_empty()).collect();
-        let added = book.suggested_event(&suggestion.source);
-        let place = added.and_then(|event| {
-            let at = book.position(&event.id)?;
-            Some(match at.checked_sub(1) {
-                Some(before) => {
-                    let day = book.shape().days[before];
-                    format!("After {}", book.events()[before].label(day))
-                }
-                None => "First on the Timeline".to_owned(),
-            })
-        });
-        let action = match added {
-            Some(event) => {
-                let event = event.id.clone();
-                let status = kit::Status::new(icons::OK, ON_TIMELINE, c.result.success);
-                kit::status_link(id(format!("marker-on-timeline-{key}-{index}")), status)
-                    .on_click(kit::clicked(cx, move |root| root.app.show_event(&event)))
-                    .into_any_element()
-            }
-            None => {
-                let found = suggestion.clone();
-                kit::Button::row_add(id(format!("marker-add-{key}-{index}")))
-                    .name(format!("Add to Timeline: {title} ({index})"))
-                    .blocked(blocked.then_some("The Timeline file must be repaired first."))
-                    .on_click(on(cx, &recording.path, move |root, path| {
-                        let app = &mut root.app;
-                        app.sessions.add_marked(path, &found, &mut app.timeline)
-                    }))
-                    .into_any_element()
-            }
-        };
-        let icon = kit::icon(crate::timeline::kind_icon(marker.kind), Type::Body, c.muted);
-        let words = kit::v_flex()
-            .min_w_0()
-            .child(kit::body_text(title))
-            .child(facts.child(kit::secondary_text(about.join(" · "))));
-        column = column.child(
+        None => {
+            let found = suggestion.clone();
+            kit::Button::row_add(id(format!("marker-add-{key}-{index}")))
+                .name(format!("Add to Timeline: {title} ({index})"))
+                .blocked(blocked.then_some("The Timeline file must be repaired first."))
+                .on_click(on(cx, path, move |root, path| {
+                    let app = &mut root.app;
+                    app.sessions.add_marked(path, &found, &mut app.timeline)
+                }))
+                .into_any_element()
+        }
+    };
+    let icon = kit::icon(crate::timeline::kind_icon(marker.kind), Type::Body, c.muted);
+    let words = kit::v_flex()
+        .min_w_0()
+        .child(kit::body_text(title))
+        .child(facts.child(kit::secondary_text(about.join(" · "))));
+    kit::flex_row()
+        .flex_wrap()
+        .items_start()
+        .gap_x(L)
+        .gap_y(XS)
+        .max_w(READER_MEASURE + L + action_width)
+        .py(S)
+        .border_b(theme::HAIRLINE_WIDTH)
+        .border_color(c.hairline)
+        .child(
             kit::flex_row()
-                .flex_wrap()
                 .items_start()
-                .gap_x(L)
-                .gap_y(XS)
-                .max_w(READER_MEASURE + L + action_width)
-                .py(S)
-                .border_b(theme::HAIRLINE_WIDTH)
-                .border_color(c.hairline)
-                .child(
-                    kit::flex_row()
-                        .items_start()
-                        .gap(S)
-                        .flex_1()
-                        .min_w(action_width)
-                        .child(icon)
-                        .child(words),
-                )
-                .child(
-                    kit::v_flex()
-                        .w(action_width)
-                        .flex_none()
-                        .child(kit::flex_row().child(action))
-                        .children(place.map(kit::secondary_text)),
-                ),
-        );
-    }
-    column
+                .gap(S)
+                .flex_1()
+                .min_w(action_width)
+                .child(icon)
+                .child(words),
+        )
+        .child(
+            kit::v_flex()
+                .w(action_width)
+                .flex_none()
+                .child(kit::flex_row().child(action))
+                .children(place.map(kit::secondary_text)),
+        )
 }
 
 fn show_in_folder(_root: &mut SplatRoot, audio: &Path, _cx: &mut Context<SplatRoot>) {
@@ -638,15 +660,35 @@ fn reading(
         let words = &reading.full_text;
         (
             scroll,
-            text("recording-search-text".into(), words, scroll).find(&find),
+            text("recording-search-text".into(), words, scroll)
+                .find(&find)
+                .into_any_element(),
         )
     } else {
         let name = id(format!("reading-text-{}-{part}", made as usize));
-        let text = text(name, &reading.body, scroll);
-        match &root.pages.sessions.recording_excerpt[made as usize] {
-            Some((file, excerpt)) => (scroll, text.document(file.clone()).excerpt(Some(excerpt))),
-            None => (scroll, text),
-        }
+        let whole = || text(name, &reading.body, scroll);
+        let shown = match (
+            row.and_then(|row| reading.marked(row)),
+            &root.pages.sessions.recording_excerpt[made as usize],
+        ) {
+            (Some((marked, found)), _) => {
+                let (width, top) = (action_width(width, window), kit::reveal::Align::Top);
+                let line = marked_event(root, &path, found, false, width, cx);
+                let line = kit::reveal::revealed(line, opened.then_some(top));
+                kit::v_flex()
+                    .gap(S)
+                    .child(text("reading-before-marker".into(), &marked.before, scroll))
+                    .child(kit::target(div().child(line), "Marker line"))
+                    .children(repair_timeline(root, &path, from_ref(found), cx))
+                    .child(text("reading-after-marker".into(), &marked.after, scroll))
+                    .into_any_element()
+            }
+            (None, Some((file, excerpt))) => (whole().document(file.clone()))
+                .excerpt(Some(excerpt))
+                .into_any_element(),
+            (None, None) => whole().into_any_element(),
+        };
+        (scroll, shown)
     };
     let text = kit::v_flex()
         .relative()
