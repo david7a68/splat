@@ -52,25 +52,17 @@ mod tests {
 
     #[test]
     fn a_byte_names_its_block() {
-        let words = "# Camp\n\n- [x] Fed the horses\n- [ ] Watch\n  more\n\n> Quiet\n";
-        let at = |needle: &str| words.find(needle).expect("in the words");
-        let kind = |needle: &str| block_at(words, at(needle)).map(|block| block.kind);
-        assert_eq!(
-            kind("Camp"),
-            Some(Kind::Tag(TagEnd::Heading(pulldown_cmark::HeadingLevel::H1)))
-        );
-        assert_eq!(kind("Fed"), Some(Kind::Tag(TagEnd::Item)));
-        assert_eq!(
-            kind("Quiet"),
-            Some(Kind::Tag(TagEnd::Paragraph)),
-            "a paragraph in a quote"
-        );
-        // A rule holds no words, and is a block all the same.
-        assert_eq!(
-            block_at("---", 1).map(|block| block.kind),
-            Some(Kind::Rule),
-            "a rule is a block"
-        );
-        assert_eq!(block_at(words, at("\n\n- [x]") + 1), None, "a blank line");
+        let words = "# Camp\n\n- [ ] Watch\n  more\n\n> Quiet\n\n---\n";
+        for (at, tag) in [
+            ("Camp", TagEnd::Heading(pulldown_cmark::HeadingLevel::H1)),
+            ("more", TagEnd::Item),
+            ("Quiet", TagEnd::Paragraph),
+        ] {
+            let block = block_at(words, words.find(at).unwrap()).unwrap();
+            assert_eq!(block.kind, Kind::Tag(tag));
+        }
+        let rule = block_at(words, words.len() - 3).unwrap();
+        assert_eq!(rule.kind, Kind::Rule);
+        assert_eq!(block_at(words, 7), None, "a blank line");
     }
 }

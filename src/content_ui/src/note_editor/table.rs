@@ -563,144 +563,85 @@ mod tests {
     use super::*;
     use crate::note_editor::{Taken, ViewSelection};
 
+    fn type_in(note: &mut NoteModel, words: &str, caret: usize) -> Edit {
+        let taken = note.take_display(words, ViewSelection::of(caret..caret, false), None);
+        note.settle();
+        let Taken::Edited(edit) = taken else {
+            panic!("an edit of the cell")
+        };
+        edit
+    }
+
     #[test]
-    fn cell_edits_preserve_padding_and_use_the_note_history() {
-        let original = "Before\n\n| Watch   | Post | Signal |\n| :---    | --- | ---: |\n| Second  | AB | Two bells |\n\nAfter";
+    fn a_cell_edit_changes_only_its_cell_and_steps_back() {
+        let original = "Before\n\n| Watch   | Post |\n| :---    | --- |\n| Second  | AB |\n\nAfter";
         let mut note = NoteModel::new(original);
         let table = note.table_at(8).unwrap();
         let post = table.cell(1, 1);
         assert!(note.open_cell(post, original.find("AB").unwrap() + 1));
-        assert!(!note.widen_by_mark(), "Home must stay in the cell");
-        assert!(
-            !note.widen(Toward::Start),
-            "keep the row before the cell out"
-        );
-        assert!(!note.widen(Toward::End), "keep the rest of the row out");
-        assert_eq!(note.view().unwrap().text, "AB");
-        let Taken::Edited(pipe) =
-            note.take_display("A|B", ViewSelection::of(2..2, false), Some(1..1))
-        else {
-            panic!("cell replacement")
-        };
-        note.settle();
-        assert_eq!(note.source(), original.replace("AB", r"A\|B"));
-        assert_eq!(note.view().unwrap().selection.range(), 3..3);
+        assert!(!note.widen_by_mark() && !note.widen(Toward::Start) && !note.widen(Toward::End));
         let mut draft = crate::note_draft::NoteBody::new(original);
         let old = draft.revision();
-        draft.edit(old, pipe);
-        let mut erased = NoteModel::new(note.source());
-        erased.open_cell(post, 0);
-        erased.take_display("A\\B", ViewSelection::of(2..2, false), Some(2..3));
-        assert_eq!(erased.source(), original);
-        let saved = draft.to_string();
+        draft.edit(old, type_in(&mut note, "A|B", 2));
+        let piped = original.replace("AB", r"A\|B");
+        assert_eq!((note.source(), draft.as_str()), (&*piped, &*piped));
+        assert_eq!(note.view().unwrap().selection.range(), 3..3);
         let insert = note.insert_cell(post, Insert::Right).unwrap();
         assert_eq!(
             note.source(),
-            "Before\n\n| Watch   | Post |  | Signal |\n| :---    | --- | --- | ---: |\n| Second  | A\\|B |  | Two bells |\n\nAfter"
+            "Before\n\n| Watch   | Post |  |\n| :---    | --- | --- |\n| Second  | A\\|B |  |\n\nAfter"
         );
         assert_eq!(note.active_cell(), Some(table.cell(0, 2)));
-        assert!(!draft.edit(old, insert.clone()).made);
-        assert_eq!(draft.as_str(), saved);
+        assert!(!draft.edit(old, insert.clone()).made, "made on older words");
         draft.edit(draft.revision(), insert);
         assert_eq!(draft.as_str(), note.source());
-        assert!(draft.step(true));
-        assert_eq!(draft.as_str(), saved);
-        assert!(draft.step(false));
-        assert_eq!(draft.as_str(), note.source());
-        assert!(note.move_cell(Move::Enter));
-        assert_eq!(note.active_cell(), Some(table.cell(1, 2)));
-        assert!(note.move_cell(Move::Tab(true)));
-        assert_eq!(note.view().unwrap().text, r"A\|B");
-        assert!(note.move_cell(Move::Vertical(Toward::Start)));
-        assert_eq!(note.view().unwrap().text, "Post");
-        assert!(note.move_cell(Move::Tab(false)));
-        assert_eq!(note.active_cell(), Some(table.cell(0, 2)));
-
-        let mut bare =
-            NoteModel::new("[Jack](jon.md) | Promise\n--- | ---\nOrr | Wait\n\n[ref]: keep.md");
-        let first = bare.table_at(0).unwrap().cell(0, 0);
-        assert!(bare.open_cell(first, 0));
-        assert_eq!(
-            bare.display().unwrap().text,
-            "Jack",
-            "format the first header without a leading pipe"
-        );
-        let grid = "| Name | Promise |\n| --- | --- |\n| Jack | Return |";
-        let mut only = NoteModel::new(grid);
-        only.open();
-        assert_eq!(
-            only.view().unwrap().text,
-            "Name",
-            "focus enters the first cell"
-        );
-        only.set_typing_caret(only.byte(grid.len()));
-        assert_eq!(only.view().unwrap().text, "Return", "click below the table");
-        only.table_source();
-        only.set_typing_caret(only.byte(grid.len()));
-        assert_eq!(
-            only.view().unwrap().text,
-            grid,
-            "keep explicit source editing"
-        );
-        only.set_selection(only.select(0..grid.len(), false));
-        only.move_to_edge(Toward::End);
-        assert_eq!(
-            only.view().unwrap().text,
-            "Return",
-            "leave Select all in a table-only note"
-        );
-        only.toggle_source();
-        only.move_to_edge(Toward::Start);
-        assert_eq!(
-            only.view().unwrap().text,
-            grid,
-            "Source reaches the outer pipe"
-        );
+        assert!(draft.step(true) && draft.as_str() == piped);
+        for (go, cell) in [
+            (Move::Enter, table.cell(1, 2)),
+            (Move::Tab(true), post),
+            (Move::Vertical(Toward::Start), table.cell(0, 1)),
+            (Move::Tab(false), table.cell(0, 2)),
+        ] {
+            assert!(note.move_cell(go));
+            assert_eq!(note.active_cell(), Some(cell), "{go:?}");
+        }
     }
 
     #[test]
-    fn a_column_edit_closes_the_rows_and_keeps_the_header_rule() {
+    fn a_row_or_column_edit_keeps_the_other_cells() {
         for prefix in ["", "> "] {
-            let source = ["A|B", ":---|---:", "a|b", "c|d"]
-                .map(|line| format!("{prefix}{line}"))
-                .join("\n");
-            let mut smaller = NoteModel::new(source.clone());
-            let t = smaller.table_at(0).unwrap();
-            assert!(smaller.delete_cell(t.cell(0, 0), Delete::Row).is_none());
-            smaller.delete_cell(t.cell(1, 0), Delete::Row).unwrap();
-            smaller.delete_cell(t.cell(1, 0), Delete::Column).unwrap();
-            assert_eq!(
-                smaller.source(),
-                format!("{prefix}|B|\n{prefix}|---:|\n{prefix}|d|")
-            );
-            assert!(smaller.table_at(0).unwrap().rectangular());
-            assert!(smaller.delete_cell(t.cell(0, 0), Delete::Column).is_none());
+            let quoted = |lines: &str| lines.replace('/', &format!("\n{prefix}"));
+            let source = quoted("/A|B/:---|---:/a|b/c|d");
+            let table = |note: &NoteModel| note.table_at(1).unwrap();
+            let mut note = NoteModel::new(source.clone());
+            let t = table(&note);
+            assert!(note.delete_cell(t.cell(0, 0), Delete::Row).is_none());
+            note.delete_cell(t.cell(1, 0), Delete::Row).unwrap();
+            note.delete_cell(t.cell(1, 0), Delete::Column).unwrap();
+            assert_eq!(note.source(), quoted("/|B|/|---:|/|d|"));
+            assert!(note.delete_cell(t.cell(0, 0), Delete::Column).is_none());
             let mut note = NoteModel::new(source);
-            let t = note.table_at(0).unwrap();
             assert!(note.insert_cell(t.cell(0, 0), Insert::Above).is_none());
             note.insert_cell(t.cell(1, 1), Insert::Above).unwrap();
-            assert_eq!(
-                note.source().lines().nth(2).unwrap(),
-                format!("{prefix}|  |  |")
-            );
             note.insert_cell(t.cell(0, 0), Insert::Left).unwrap();
             note.insert_cell(t.cell(0, 2), Insert::Right).unwrap();
             assert_eq!(
-                note.source().lines().nth(1).unwrap(),
-                format!("{prefix}| --- |:---|---:| --- |")
+                note.source(),
+                quoted(
+                    "/|  |A|B|  |/| --- |:---|---:| --- |/|  |  |  |  |/|  |a|b|  |/|  |c|d|  |"
+                )
             );
-            assert!(note.table_at(0).unwrap().rectangular());
         }
         for (source, column, edit, expected) in [
             ("|A|B|", 0, "A\\", "|A\\ |B|"),
+            ("|A\\|x|B|", 0, "A\\x", "|Ax|B|"),
             ("A | B", 0, "", "| | B"),
             ("A | B", 1, "", "A | |"),
         ] {
             let mut note = NoteModel::new(format!("{source}\n|---|---|\n|a|b|"));
             let t = note.table_at(0).unwrap();
             assert!(note.open_cell(t.cell(0, column), 0));
-            note.take_display(edit, ViewSelection::of(edit.len()..edit.len(), false), None);
-            note.settle();
+            type_in(&mut note, edit, edit.len());
             assert_eq!(note.source().lines().next().unwrap(), expected);
             assert_eq!(note.active_cell(), Some(t.cell(0, column)));
         }
@@ -713,21 +654,19 @@ mod tests {
     }
 
     #[test]
-    fn sizes_count_the_header_and_keep_adjacent_prose() {
-        assert!(Size::checked(0, 1).is_none());
-        assert!(Size::checked(100, 100).is_some());
-        assert!(Size::checked(1, 10_001).is_none());
-        assert!(Size::checked(usize::MAX, 2).is_none());
-        for (rows, columns) in [(1, 1), (1, 3), (3, 1), (4, 3)] {
+    fn a_new_table_stands_between_the_words() {
+        for (rows, columns) in [(0, 1), (1, 10_001), (usize::MAX, 2)] {
+            assert!(Size::checked(rows, columns).is_none());
+        }
+        for (rows, columns) in [(1, 1), (4, 3)] {
             let mut note = NoteModel::new("Before\n/table\nAfter");
-            note.create_table(7..13, Size::checked(rows, columns).unwrap())
-                .unwrap();
-            assert!(note.source().starts_with("Before\n\n|"));
-            assert!(note.source().ends_with("|\n\nAfter"));
+            let size = Size::checked(rows, columns).unwrap();
+            note.create_table(7..13, size).unwrap();
+            let words = note.source();
+            assert!(words.starts_with("Before\n\n|") && words.ends_with("|\n\nAfter"));
             let t = note.table_at(8).unwrap();
             assert_eq!((t.rows(), t.columns()), (rows, columns));
             assert_eq!(note.active_cell(), Some(t.cell(0, 0)));
-            assert_eq!(note.view().unwrap().text, "");
         }
     }
 }

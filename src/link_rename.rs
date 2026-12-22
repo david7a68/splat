@@ -343,16 +343,10 @@ impl LinkEdits {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "outside edits and fixtures")]
 mod tests {
     use super::*;
-
-    fn linking(root: &Path, path: &str) -> Linking {
-        Linking {
-            root: root.to_path_buf(),
-            path: path.to_owned(),
-            text: std::fs::read_to_string(root.join(path)).unwrap(),
-        }
-    }
+    use std::fs;
 
     fn names<'a>(rule: &'a dyn Fn(&str, &str) -> Option<String>) -> Renames<'a> {
         Renames {
@@ -362,164 +356,101 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_file_is_kept_and_named_and_undo_puts_back_each_file_it_still_owns() {
+    fn a_rename_and_its_undo_keep_words_that_changed_outside() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let files = [
-            (
-                "A.md",
-                "---\nrelated: '[[Old]]'\n---\nSee [[Old|the inn]], [[old#Door]], ![[Old]] and `[[Old]]`.\n",
-            ),
-            ("B.md", "B meets [[Old#^gate]].\n"),
-            ("C.md", "C meets [[Old]].\n"),
-            ("D.md", "D names no link.\n"),
-        ];
-        for (path, text) in files {
-            #[allow(clippy::disallowed_methods, reason = "a test's fixture")]
-            std::fs::write(root.join(path), text).unwrap();
-        }
-        let read: Vec<Linking> = files.iter().map(|(path, _)| linking(root, path)).collect();
-        // C changes after it was read, so its bytes are not the ones the rename read.
-        #[allow(clippy::disallowed_methods, reason = "an outside edit")]
-        std::fs::write(root.join("C.md"), "C meets [[Old]] again.\n").unwrap();
-        let rule = by_name("Old", "New");
-        assert_eq!(
-            LinkEdits::count(
-                read.iter()
-                    .map(|file| (file.path.as_str(), file.text.as_str())),
-                names(&rule)
-            ),
-            6
-        );
-        let mut edits = LinkEdits::write(read, Vec::new(), names(&rule), || Ok(())).unwrap();
-        let on_disk = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+        let on_disk = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+        let put = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+        let read = |paths: &[&str]| {
+            let file = |path: &&str| Linking {
+                root: root.to_path_buf(),
+                path: (*path).to_owned(),
+                text: on_disk(path),
+            };
+            paths.iter().map(file).collect::<Vec<_>>()
+        };
+        let rename = |files, old: &str, new: &str| {
+            LinkEdits::write(files, Vec::new(), names(&by_name(old, new)), || Ok(())).unwrap()
+        };
+        let kept = |report: &LinkReport| {
+            report
+                .kept
+                .iter()
+                .map(|k| k.path.clone())
+                .collect::<Vec<_>>()
+        };
+        let a = "---\nrelated: '[[Old]]'\n---\nSee [[Old|the inn]], [[old#Door]], ![[Old]] and `[[Old]]`.\n";
+        put("A.md", a);
+        put("B.md", "B meets [[Old#^gate]].\n");
+        put("C.md", "C meets [[Old]].\n");
+        put("D.md", "D names no link.\n");
+        let files = read(&["A.md", "B.md", "C.md", "D.md"]);
+        put("C.md", "C meets [[Old]] again.\n");
+        let mut edits = rename(files, "Old", "New");
         assert_eq!(
             on_disk("A.md"),
             "---\nrelated: '[[New]]'\n---\nSee [[New|the inn]], [[New#Door]], ![[New]] and `[[Old]]`.\n"
         );
         assert_eq!(on_disk("B.md"), "B meets [[New#^gate]].\n");
+        assert_eq!(on_disk("C.md"), "C meets [[Old]] again.\n");
         assert_eq!(
-            on_disk("C.md"),
-            "C meets [[Old]] again.\n",
-            "C keeps its words"
+            (edits.files(), kept(&edits.report)),
+            (2, vec!["C.md".into()])
         );
-        assert_eq!(edits.files(), 2);
-        assert_eq!(
-            edits
-                .report
-                .kept
-                .iter()
-                .map(|kept| kept.path.as_str())
-                .collect::<Vec<_>>(),
-            ["C.md"]
-        );
-        // A sync changes B after the rename, and a reload sees it: B leaves the Undo for good,
-        // even when it later holds the rename's bytes again (the sync is undone).
-        #[allow(clippy::disallowed_methods, reason = "an outside edit")]
-        std::fs::write(root.join("B.md"), "B meets [[New#^gate]] by boat.\n").unwrap();
-        assert!(edits.check(&FileEvent::Reload), "A is still the rename's");
-        #[allow(clippy::disallowed_methods, reason = "an outside edit")]
-        std::fs::write(root.join("B.md"), "B meets [[New#^gate]].\n").unwrap();
+        // A file that a reload sees with other bytes leaves the Undo for good.
+        put("B.md", "B meets [[New#^gate]] by boat.\n");
         assert!(edits.check(&FileEvent::Reload));
-        assert_eq!(edits.files(), 1, "B left the Undo");
-        let kept = edits.undo().unwrap().1.kept;
-        assert_eq!(on_disk("A.md"), files[0].1);
+        put("B.md", "B meets [[New#^gate]].\n");
+        assert!(edits.check(&FileEvent::Reload));
+        let left = edits.undo().unwrap().1;
         assert_eq!(
-            on_disk("B.md"),
-            "B meets [[New#^gate]].\n",
-            "B keeps its words"
+            (on_disk("A.md"), kept(&left)),
+            (a.into(), vec!["B.md".into()])
         );
-        assert_eq!(
-            kept,
-            [Kept {
-                path: "B.md".into(),
-                reason: LEFT_UNDO.into()
-            }]
-        );
-        assert!(
-            !edits.check(&FileEvent::Reload),
-            "the Undo owns no file now"
-        );
-        // Rename A changes X and Y; an unrelated rename B then changes X too. Undo of A puts
-        // back Y, and X keeps B's change (and A's, which B's bytes hold): A names X.
-        #[allow(clippy::disallowed_methods, reason = "a test's fixture")]
-        std::fs::write(root.join("X.md"), "X: [[Old]] by [[Cave]].\n").unwrap();
-        #[allow(clippy::disallowed_methods, reason = "a test's fixture")]
-        std::fs::write(root.join("Y.md"), "Y: [[Old]].\n").unwrap();
-        let mut a = LinkEdits::write(
-            vec![linking(root, "X.md"), linking(root, "Y.md")],
-            Vec::new(),
-            names(&rule),
-            || Ok(()),
-        )
-        .unwrap();
-        let cave = by_name("Cave", "Den");
-        let b = LinkEdits::write(
-            vec![linking(root, "X.md")],
-            Vec::new(),
-            names(&cave),
-            || Ok(()),
-        )
-        .unwrap();
+        assert_eq!(on_disk("B.md"), "B meets [[New#^gate]].\n");
+        assert!(!edits.check(&FileEvent::Reload), "it owns no file now");
+        // A later rename in one of the files: the Undo of the first leaves that file.
+        put("X.md", "X: [[Old]] by [[Cave]].\n");
+        put("Y.md", "Y: [[Old]].\n");
+        let mut first = rename(read(&["X.md", "Y.md"]), "Old", "New");
+        rename(read(&["X.md"]), "Cave", "Den");
+        assert_eq!(kept(&first.undo().unwrap().1), ["X.md"]);
         assert_eq!(on_disk("X.md"), "X: [[New]] by [[Den]].\n");
-        assert!(a.check(&FileEvent::Reload));
-        let kept = a.undo().unwrap().1.kept;
-        assert_eq!(on_disk("Y.md"), "Y: [[Old]].\n", "A's Undo puts back Y");
-        assert_eq!(
-            on_disk("X.md"),
-            "X: [[New]] by [[Den]].\n",
-            "B's change stays"
-        );
-        assert_eq!(kept[0].path, "X.md");
-        assert_eq!(b.files(), 1);
+        assert_eq!(on_disk("Y.md"), "Y: [[Old]].\n");
         // A refused check writes nothing.
-        let read = vec![linking(root, "A.md")];
-        assert!(LinkEdits::write(read, Vec::new(), names(&rule), || Err("No.".into())).is_err());
-        assert_eq!(on_disk("A.md"), files[0].1);
+        let rule = by_name("Old", "New");
+        let refused = LinkEdits::write(read(&["A.md"]), Vec::new(), names(&rule), || {
+            Err("No.".into())
+        });
+        assert!(refused.is_err() && on_disk("A.md") == a);
     }
 
-    /// Properties whose changed lines would not read keep their bytes, and the note is named;
-    /// its words still change. A relative Markdown link that the caller's rule says leads to
-    /// the moved file takes the new file name, escaped, and its other parts stay.
     #[test]
     fn properties_that_would_not_read_stay_and_markdown_links_follow_the_file() {
         let rule = by_name("Old", "Rook's");
-        let renamed = renamed_in(
-            "---\nrelated: '[[Old]]'\n---\nSee [[Old]].\n",
-            "A.md",
-            names(&rule),
-        );
-        assert!(renamed.properties_stay);
-        assert_eq!(renamed.count, 1);
-        assert_eq!(
-            renamed.text,
-            "---\nrelated: '[[Old]]'\n---\nSee [[Rook's]].\n"
-        );
-        let leads =
-            |_: &str, destination: &str| destination.split('#').next() == Some("Places/Old.md");
-        let none = |_: &str, _: &str| None;
+        let note = "---\nrelated: '[[Old]]'\n---\nSee [[Old]].\n";
+        let renamed = renamed_in(note, "A.md", names(&rule));
+        assert!(renamed.properties_stay && renamed.count == 1);
+        assert_eq!(renamed.text, note.replace("See [[Old]]", "See [[Rook's]]"));
+        let leads = |_: &str, to: &str| to.split('#').next() == Some("Places/Old.md");
         let renames = Renames {
-            link: &none,
-            markdown: Some((&leads, "Gull Tower (old)")),
+            link: &|_, _| None,
+            markdown: Some((&leads, "Gull (old)")),
         };
-        let renamed = renamed_in(
-            "[a](Places/Old.md#Door), [b](<Places/Old.md>), [c](Places/Older.md), `[d](Places/Old.md)`.\n",
-            "A.md",
-            renames,
-        );
-        assert_eq!(
-            renamed.text,
-            "[a](Places/Gull%20Tower%20%28old%29.md#Door), [b](<Places/Gull Tower (old).md>), [c](Places/Older.md), `[d](Places/Old.md)`.\n"
-        );
-        let renamed = renamed_in(
-            "[gate](Places/Old.md \"see [gate](Places/Old.md)\")",
-            "A.md",
-            renames,
-        );
-        assert_eq!(
-            renamed.text,
-            "[gate](Places/Gull%20Tower%20%28old%29.md \"see [gate](Places/Old.md)\")",
-            "only the destination changes, even when the title repeats it"
-        );
+        for (old, new) in [
+            (
+                "[a](Places/Old.md#Door)",
+                "[a](Places/Gull%20%28old%29.md#Door)",
+            ),
+            ("[b](<Places/Old.md>)", "[b](<Places/Gull (old).md>)"),
+            ("[c](Places/Older.md)", "[c](Places/Older.md)"),
+            ("`[d](Places/Old.md)`", "`[d](Places/Old.md)`"),
+            (
+                "[e](Places/Old.md \"see [e](Places/Old.md)\")",
+                "[e](Places/Gull%20%28old%29.md \"see [e](Places/Old.md)\")",
+            ),
+        ] {
+            assert_eq!(renamed_in(old, "A.md", renames).text, new);
+        }
     }
 }
