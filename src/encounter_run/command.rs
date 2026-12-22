@@ -97,10 +97,10 @@ impl Run {
         let arrival = joins.is_some() || matches!(command, C::MoveArrivalBefore(..));
         let edited = self.steps.last().filter(|step| step.typed == typed);
         let edited = edited.filter(|_| typed.is_some()).cloned();
-        let before = match &edited {
-            Some(step) => self.with_confirmations(&step.state),
-            None => self.state.clone(),
-        };
+        let mut before = self.state.clone();
+        if let Some(step) = &edited {
+            step.travel(&mut before, false);
+        }
         let results = self.save_results(&command);
         let cast = self.cast_for_step(&command, &results);
         let damage: BTreeMap<_, _> = rolling::damage_shares(&command).into_iter().collect();
@@ -147,15 +147,15 @@ impl Run {
         let rolled = label.starts_with(RECHARGE_STEP);
         let started = before.phase == Phase::Running;
         let cast_done = cast.is_some();
+        let step = Step::between(before, next.clone());
         self.install(next);
         self.undone.clear();
         self.push_step(Step {
-            state: before,
             label,
             typed,
             cast,
             file,
-            ..Step::default()
+            ..step
         });
         (self.dock.reroll, self.dock.offer) = (None, None);
         self.error = None;
@@ -659,7 +659,8 @@ pub(super) fn arrival_name(p: &Participant) -> String {
 fn move_arrival(next: &mut State, first: usize, before: usize) -> Result<Did, String> {
     let rows = &next.participants;
     let total = rows.get(first).map(|p| p.initiative);
-    if before >= first || !rows[before].present || total != Some(rows[before].initiative) {
+    let tied = before < first && total == Some(rows[before].initiative);
+    if !tied || !rows[before].present || next.moves_after_turn() == Some(before) {
         return Err("Choose a present participant with the same initiative.".into());
     }
     let instance = rows[first].added_from.clone().map(|from| from.instance);

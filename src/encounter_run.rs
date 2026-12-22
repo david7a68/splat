@@ -19,6 +19,8 @@ pub mod rolling;
 mod save;
 #[path = "encounter_run/start.rs"]
 pub mod start;
+#[path = "encounter_run/step.rs"]
+mod step;
 #[path = "encounter_run/sync.rs"]
 mod sync;
 #[path = "encounter_run/view.rs"]
@@ -28,7 +30,7 @@ use crate::encounter_settings::{Grouping, GroupingWords, Initiative};
 pub(crate) use command::keyed;
 pub use command::{Command, TableStep, mode_label};
 use command::{Joins, roll_block_first};
-use save::{Fault, Step, Storage};
+use save::{Fault, Storage};
 #[cfg(test)]
 use splat_campaign::encounter_run::Changes;
 pub use splat_campaign::encounter_run::{
@@ -37,6 +39,7 @@ pub use splat_campaign::encounter_run::{
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
 use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
 pub use splat_campaign::encounter_run::{is_player, party_member};
+use step::Step;
 pub use sync::PartySync;
 use sync::{apply_sheet_values, recognized_condition, remote_identity};
 
@@ -415,10 +418,11 @@ impl Run {
     fn untouched_setup(&self, pending_forms: bool) -> bool {
         let as_prepared = |rows: &Vec<Participant>| {
             let on = |row| self.syncs.get(&row).filter(|sync| sync.ready());
+            // A value that waits for its sheet is something that was done.
             let same = |(row, (was, now)): (usize, (&Participant, &Participant))| {
                 let mut was = was.clone();
-                if let Some(sync) = on(row) {
-                    apply_sheet_values(&mut was, sync.values(), sync.max_hp());
+                if let Some((sheet, sync)) = on(row).and_then(|it| Some((it.confirmed()?, it))) {
+                    apply_sheet_values(&mut was, sheet, sync.max_hp());
                 }
                 !was.edited(now)
             };
@@ -429,6 +433,7 @@ impl Run {
         !pending_forms
             && self.state.phase == Phase::Setup
             && self.prepared.as_ref().is_some_and(as_prepared)
+            && self.spent_inspiration.is_empty()
             && !self.has_inputs()
     }
 
@@ -691,7 +696,7 @@ impl Run {
         let (Some(step), Some(line)) = (self.steps.last(), self.state.log.last().cloned()) else {
             return;
         };
-        let (id, start) = (step.id, step.state.participants.len());
+        let (id, start) = (step.id, step.added().unwrap_or(self.rows().len()));
         let label = self.undo_label();
         self.added.done(from, line, label, move |run: &mut Run| {
             if run.steps.last().map(|step| step.id) != Some(id) {
@@ -724,7 +729,9 @@ impl Run {
             let total = Some(arrival.initiative?);
             let mut order = self.state.order.iter().copied().rev();
             let tied = |i: &usize| *i < start && rows[*i].present && rows[*i].initiative == total;
-            Some((first, roll_block_first(&self.state, order.find(tied)?)))
+            let before = roll_block_first(&self.state, order.find(tied)?);
+            // A row that waits to move has no place yet.
+            (self.state.moves_after_turn() != Some(before)).then_some((first, before))
         })
     }
 
@@ -1211,16 +1218,15 @@ impl Run {
         (p.hp(), p.conditions.iter().map(Condition::words).collect())
     }
     pub fn note_sheet_update(&mut self, lines: &[String]) {
-        let before = self.state.clone();
-        let (mut rows, mut sheets) = (Vec::new(), Vec::new());
+        let (mut rows, mut sheets) = (BTreeSet::new(), Vec::new());
         for (at, p) in self.rows().iter().enumerate() {
             for words in lines.iter().filter_map(|line| line.strip_prefix(&p.name)) {
-                rows.push(at);
+                rows.insert(at);
                 let words = words.trim_start_matches([':', ' ']);
                 sheets.push((p.shown_name(), words.to_owned()));
             }
         }
-        let removed = self.reconcile_sync_history(&before, &rows, &[]);
+        let removed = self.end_steps(rows);
         self.note_sheets(&sheets, removed);
     }
     pub fn participant_stats(&self, index: usize) -> (String, Option<i64>, bool) {
@@ -1414,11 +1420,12 @@ mod tests {
 
     /// Give row `row` a field of its stat block in every state of the run, its Undo steps too.
     pub(super) fn with_field(run: &mut Run, row: usize, group: &str, key: &str, value: Value) {
-        let steps = run.steps.iter_mut().map(|step| &mut step.state);
-        for state in steps.chain([&mut run.state]) {
-            let Some(p) = state.participants.get_mut(row) else {
-                continue;
-            };
+        let steps = run
+            .steps
+            .iter_mut()
+            .filter_map(|step| step.rows.get_mut(&row));
+        let steps = steps.flatten().flatten();
+        for p in steps.chain(run.state.participants.get_mut(row)) {
             let fields = &mut Arc::make_mut(&mut p.definition).fields;
             if !fields.contains_key(group) {
                 fields.insert(group.into(), Value::Mapping(Mapping::new()));
@@ -1572,6 +1579,18 @@ mod tests {
             .iter()
             .filter(|row| row.label.contains("Duplicate identity"));
         assert_eq!(twice.count(), 2);
+        fs::remove_file(dir.path().join("conflict.json")).unwrap();
+        // The renamed file keeps its identity, and the fight that is saved again gets its own.
+        let id = run.id;
+        run.play(Command::Damage(0, 1));
+        run.autosave();
+        let again = run.notes().remove(0).choices.remove(0);
+        assert_eq!(again.0, "Save it again");
+        run.fix(again.1);
+        assert!(run.id != id && !run.needs_save());
+        let rows = Run::list(dir.path(), campaign).unwrap().runs;
+        let ids: BTreeSet<_> = rows.iter().filter_map(|row| row.id).collect();
+        assert_eq!(ids, [id, run.id].into());
     }
 
     #[test]
@@ -2084,12 +2103,12 @@ mod tests {
             run.play(Command::Next);
         }
         let second = run.steps[1].id;
-        let before = run.state().clone();
+        let before = run.row(0).clone();
         run.fixture_row(0).set_hp(Some(1));
-        run.reconcile_sync_history(&before, &[], &[0]);
+        run.choose_sheets(vec![(0, before.clone(), false)]);
         assert_eq!((run.step_count(), run.steps[0].id), (UNDO_LIMIT, second));
         run.undo();
-        assert_eq!(run.row(0).hp(), before.participants[0].hp());
+        assert_eq!(run.row(0).hp(), before.hp());
     }
 
     pub(super) fn stored(run: &mut Run, directory: &Path) -> Uuid {
@@ -2750,7 +2769,7 @@ mod tests {
         connected_tick(&mut run);
         assert_eq!(run.row(0).hp(), Some(max - 5));
         // One tick can bring the choices, or the sheets, of two characters.
-        run.reconcile_sync_history(&run.state().clone(), &[], &[0, 1]);
+        run.choose_sheets([0, 1].map(|row| (row, run.row(row).clone(), false)).into());
         let label = "Undo: D&D Beyond values for 2 characters";
         assert_eq!(run.undo_label(), label);
         run.note_sheets(&[("A".into(), "x".into()), ("B".into(), "y".into())], 0);
@@ -2813,6 +2832,19 @@ mod tests {
         );
         assert_eq!((run.state().round, run.current()), turn);
         run.undone.clear();
+        // The Log keeps the order of what stays: the ended note, then the roll.
+        run.play(Command::Note(2, "Erase me".into()));
+        run.play(Command::Note(0, "Keep me".into()));
+        run.roll_dice("1d6").unwrap();
+        let mut log = run.state().log.clone();
+        log.retain(|line| !line.contains("Erase me"));
+        read_sheet(&mut run, max, 13);
+        read_sheet(&mut run, max, 12);
+        run.undo();
+        assert_eq!(run.state().log[..log.len()], log);
+        run.redo();
+        run.undo();
+        assert_eq!(run.state().log[..log.len()], log);
         // Undo with sync on goes out as an ordinary edit, and after a stop it keeps what the
         // sheet confirmed.
         let campaign = stored(&mut run, dir.path());
@@ -2834,6 +2866,58 @@ mod tests {
             (run.row(0).hp(), conflicts(&run)),
             (Some(max - 12), vec!["hp".into()])
         );
+    }
+
+    /// The order comes from the totals that stand, also those of a step that a sheet ended.
+    #[test]
+    fn undo_after_a_sheet_update_keeps_the_turn_order_by_the_totals() {
+        let (mut run, _, max) = matched_with_sheet(4);
+        next_turns(&mut run, 2);
+        run.play(Command::Initiative(1, Some(19)));
+        run.play(Command::Initiative(0, Some(17)));
+        read_sheet(&mut run, max, 5);
+        assert_eq!(run.state().order, [1, 0, 2]);
+        run.undo();
+        assert_eq!(run.row(1).initiative, Some(15));
+        assert_eq!(
+            (run.state().order.as_slice(), run.current()),
+            (&[0, 1, 2][..], Some(2))
+        );
+        run.redo();
+        assert_eq!(run.state().order, [1, 0, 2]);
+        // A row that waits for the end of its turn stays after the rows that have acted.
+        run.play(Command::Initiative(2, Some(30)));
+        run.play(Command::Initiative(1, Some(12)));
+        run.play(Command::Initiative(0, Some(18)));
+        read_sheet(&mut run, max, 6);
+        run.undo();
+        assert_eq!(run.state().order, [1, 0, 2]);
+        assert_eq!(next_turns(&mut run, 3), [(2, 2), (2, 1), (2, 0)]);
+        // The fight goes back to Setup before a total does: nobody acts without one.
+        let mut setup = super::tests::run();
+        linked(&mut setup, 0, "11");
+        first_sync(&mut setup, max, 5);
+        begin(&mut setup);
+        next_turns(&mut setup, 2);
+        setup.play(Command::Initiative(0, Some(12)));
+        read_sheet(&mut setup, max, 6);
+        while setup.step_count() > 0 {
+            setup.undo();
+            let current = setup.current().map(|row| setup.row(row).initiative);
+            assert_ne!(current, Some(None), "{:?}", step_labels(&setup));
+        }
+        assert_eq!(setup.state().phase, Phase::Setup);
+        assert_eq!(setup.state().order, [0, 1, 2]);
+        // Rows that joined with a turn that a sheet ended stay, and so does their turn.
+        let (mut run, _, max) = matched_with_sheet(4);
+        run.play(Command::Condition(0, "Bless 3 rounds".into()));
+        run.play(Command::Damage(2, 1));
+        run.add_group(guard_group("Wave", 1), Some(18)).unwrap();
+        run.play(Command::Next);
+        read_sheet(&mut run, max, 5);
+        assert_eq!(step_labels(&run), ["1 damage to Guard 3"]);
+        run.undo();
+        assert_eq!((run.current(), run.participant_count()), (Some(3), 4));
     }
 
     /// A sheet given in full. Poisoned is id 11, Prone is id 12, in D&D Beyond's own fields.
@@ -3372,6 +3456,18 @@ mod tests {
         run.play(Command::Tag(0, String::new()));
         assert!(!close_and_reopen(&mut run, campaign).untouched_setup(false));
         assert!(run.untouched_setup(false));
+        // Healing that a read-only sheet cannot take is only in this file.
+        let mut read_only = sheet(5, &[]);
+        read_only["canEdit"] = false.into();
+        read_full_sheet(&mut run, &read_only);
+        assert!(run.untouched_setup(false));
+        run.play(Command::Heal(0, 2));
+        connected_tick(&mut run);
+        assert!(run.request_close() && !run.untouched_setup(false));
+        run.undo();
+        run.spent_inspiration.insert(run.row(0).key.clone());
+        assert!(!run.untouched_setup(false), "it waits for the sheet too");
+        run.spent_inspiration.clear();
         assert_eq!(run.remove_untouched_setup(false), None);
         assert!(!run.path().unwrap().exists());
     }
@@ -3527,7 +3623,7 @@ mod tests {
         assert_eq!(late.undo_label(), "Undo: add Hero");
         // A tie: the footer offers Move, as for any arrival, and the turn stays.
         // The result keeps its own words when the Log goes on.
-        late.log_everywhere("Guard’s sheet changed.".into());
+        late.state.log.push("Guard’s sheet changed.".into());
         let (said, words, press) = arrived(&late);
         assert!(said.starts_with("Hero joined: Hero."), "{said}");
         assert!(words.starts_with("Move Hero before Guard 3"), "{words}");

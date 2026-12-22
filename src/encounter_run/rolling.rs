@@ -760,12 +760,8 @@ impl Run {
         }
         let mut random = self.state.random.clone();
         let made = roll(&mut random)?;
-        let lines = lines(&made);
-        let steps = self.steps.iter_mut().map(|step| &mut step.state);
-        for state in steps.chain([&mut self.state]) {
-            state.log.extend(lines.iter().cloned());
-            state.random = random.clone();
-        }
+        self.state.log.extend(lines(&made));
+        self.state.random = random;
         self.undone.clear();
         self.dm_steps += 1;
         self.dock.offer = None;
@@ -2412,8 +2408,7 @@ mod tests {
         );
         // A sheet update that dropped the step also drops its cast.
         run.redo();
-        let state = run.state().clone();
-        run.reconcile_sync_history(&state, &[2], &[]);
+        run.end_steps([2].into());
         assert!(run.steps.iter().all(|step| step.cast.is_none()));
     }
 

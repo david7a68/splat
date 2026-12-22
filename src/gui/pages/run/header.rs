@@ -216,11 +216,11 @@ pub(super) fn live(
         Some(p) => {
             let name = p.shown_name();
             let whole = format!("{name}\u{2019}s turn");
-            let words = if measure::width_at(window, Type::Title, size, &whole) <= room {
-                whole.clone()
-            } else {
-                measure::fit_name_at(window, Type::Title, size, &name, room)
-            };
+            let fits = |at: &Pixels| measure::width_at(window, Type::Title, *at, &whole) <= room;
+            let whole_at = [px(scale.hp), size].into_iter().find(fits);
+            let size = whole_at.unwrap_or(size);
+            let cut = || measure::fit_name_at(window, Type::Title, size, &name, room);
+            let words = whole_at.map_or_else(cut, |_| whole.clone());
             let heading = div()
                 .id("run-turn-name")
                 .flex_1()

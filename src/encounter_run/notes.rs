@@ -16,7 +16,6 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fix {
     SaveAsNew,
-    SaveAgain,
     Replace,
     Dismiss,
     Log,
@@ -48,7 +47,6 @@ impl Note {
 impl Run {
     pub fn notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
-        let disk = self.has_disk_conflict();
         if let Some(words) = &self.copy_failure {
             notes.push(Note::new(Tone::Error, words));
         }
@@ -59,14 +57,11 @@ impl Run {
         if let Some(problem) = &problem {
             let words = refused.unwrap_or(problem);
             let note = Note::new(Tone::Error, words);
-            let (label, fix) = self.save_fix();
-            notes.push(if disk {
-                note.choice(label, fix)
-                    .choice("Replace the file with this fight", Fix::Replace)
-            } else if fix == Fix::SaveAgain {
-                note.choice(label, fix)
-            } else {
-                note.dismiss()
+            let keep = |note: Note| note.choice(self.save_fix(), Fix::SaveAsNew);
+            notes.push(match self.fault {
+                Some(Fault::Failed(_)) => note.dismiss(),
+                Some(Fault::Gone) => keep(note),
+                _ => keep(note).choice("Replace the file with this fight", Fix::Replace),
             });
         }
         if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
@@ -165,7 +160,7 @@ impl Run {
             Fix::SaveAsNew => {
                 let _ = self.save_as_new_run();
             }
-            Fix::Replace | Fix::SaveAgain => {
+            Fix::Replace => {
                 let _ = self.keep_this_run();
             }
             Fix::Dismiss => {

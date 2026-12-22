@@ -329,129 +329,65 @@ impl Run {
     }
 
     fn sheets_changed(&mut self, rows: Vec<(usize, Participant, bool)>) {
-        let mut before = self.state.clone();
-        let (mut sheets, mut choices) = (Vec::new(), Vec::new());
-        let mut lines = Vec::new();
-        for (index, old, by_sheet) in rows {
-            let now = &self.rows()[index];
-            let line = (now.shown_name(), change_words(&old, now));
-            if by_sheet {
-                sheets.push(index);
-                lines.push(line);
-            } else {
-                choices.push(index);
-                let (name, words) = line;
-                self.log_everywhere(format!("{name} takes the sheet’s values: {words}."));
-            }
-            before.participants[index] = old;
-        }
-        before.log.clone_from(&self.state.log);
-        let removed = self.reconcile_sync_history(&before, &sheets, &choices);
+        let (sheets, choices): (Vec<_>, Vec<_>) =
+            rows.into_iter().partition(|(.., by_sheet)| *by_sheet);
+        let line = |(row, old, _): &(usize, Participant, bool)| {
+            let now = &self.rows()[*row];
+            (now.shown_name(), change_words(old, now))
+        };
+        let lines: Vec<_> = sheets.iter().map(line).collect();
+        let removed = self.end_steps(sheets.iter().map(|row| row.0).collect());
         self.note_sheets(&lines, removed);
+        if !choices.is_empty() {
+            self.choose_sheets(choices);
+        }
     }
 
-    /// A step that touched one of these rows ends as a whole. So does an older step on
-    /// anything else that it touched: its Undo would take back half of the ended step.
-    pub(super) fn reconcile_sync_history(
-        &mut self,
-        before: &State,
-        rows: &[usize],
-        choices: &[usize],
-    ) -> usize {
+    /// The sheet's values that the DM chose for these rows are one step.
+    pub(super) fn choose_sheets(&mut self, rows: Vec<(usize, Participant, bool)>) {
+        let who = match &rows[..] {
+            [(row, ..)] => self.rows()[*row].name.clone(),
+            _ => crate::design::count(rows.len(), "character", "characters"),
+        };
+        let mut before = self.state.clone();
+        for (row, old, _) in rows {
+            let now = &self.state.participants[row];
+            let (name, words) = (now.shown_name(), change_words(&old, now));
+            let line = format!("{name} takes the sheet’s values: {words}.");
+            self.state.log.push(line);
+            before.participants[row] = old;
+        }
+        let label = format!("D&D Beyond values for {who}");
+        self.state.last_change = Some(label.clone());
+        let step = Step::between(before, self.state.clone());
         self.undone.clear();
-        let now = &self.state.participants;
-        let turn = |s: &State| {
-            let (order, phase, loot) = (s.order.clone(), s.phase.clone(), s.loot.clone());
-            (order, s.cursor, s.round, phase, loot)
-        };
-        // What each older Undo leaves as it is: rows, the turn, and lines of the Log.
-        let mut stays: BTreeMap<_, _> = rows.iter().map(|&row| (row, now[row].clone())).collect();
-        let (mut turned, mut lines) = (None::<State>, Vec::new());
-        let keep = |state: &mut State, stays: &BTreeMap<usize, Participant>| {
-            for (&row, p) in stays {
-                match state.participants.get_mut(row) {
-                    Some(old) => *old = p.clone(),
-                    None => state.participants.push(p.clone()),
-                }
-            }
-        };
-        let choice = (!choices.is_empty()).then(|| {
-            let mut state = before.clone();
-            keep(&mut state, &stays);
-            let who = match choices {
-                &[index] => now[index].name.clone(),
-                _ => crate::design::count(choices.len(), "character", "characters"),
-            };
-            Step {
-                state,
-                label: format!("D&D Beyond values for {who}"),
-                ..Step::default()
-            }
-        });
-        let (mut kept, mut dropped) = (Vec::new(), Vec::new());
-        let mut later = before.clone();
-        for mut step in std::mem::take(&mut self.steps).into_iter().rev() {
-            let old = step.state.clone();
-            let differs = |row: &usize| {
-                let was = old.participants.get(*row);
-                was.is_none_or(|was| was.edited(&later.participants[*row]))
-            };
-            let touched: Vec<_> = (0..later.participants.len()).filter(differs).collect();
-            let turns = turn(&old) != turn(&later);
-            if touched.iter().any(|row| stays.contains_key(row)) || (turns && turned.is_some()) {
-                for row in touched {
-                    let p = || later.participants[row].clone();
-                    stays.entry(row).or_insert_with(p);
-                }
-                let same = old.log.iter().zip(&later.log).take_while(|(a, b)| a == b);
-                let at = same.count();
-                let new = later.log.len().saturating_sub(old.log.len());
-                lines.splice(0..0, later.log[at..].iter().take(new).cloned());
-                if turns && turned.is_none() {
-                    turned = Some(later);
-                }
-                dropped.push(step.label);
-            } else {
-                keep(&mut step.state, &stays);
-                step.state.log.extend(lines.iter().cloned());
-                if let Some(turned) = &turned {
-                    let state = &mut step.state;
-                    let now = turn(turned);
-                    (
-                        state.order,
-                        state.cursor,
-                        state.round,
-                        state.phase,
-                        state.loot,
-                    ) = now;
-                    state.sides = turned.sides.clone();
-                }
-                kept.push(step);
-            }
-            later = old;
-        }
-        kept.reverse();
-        dropped.reverse();
-        self.steps = kept;
-        if !dropped.is_empty() {
-            self.log_everywhere(format!(
-                "Sheet update removed Undo steps: {}.",
-                dropped.join("; ")
-            ));
-        }
-        if let Some(step) = choice {
-            self.state.last_change = Some(step.label.clone());
-            self.push_step(step);
-            self.dock.offer = None;
-        }
-        dropped.len()
+        self.push_step(Step { label, ..step });
+        self.dock.offer = None;
     }
 
-    pub(super) fn log_everywhere(&mut self, line: String) {
-        for step in &mut self.steps {
-            step.state.log.push(line.clone());
+    /// End the steps that touched these rows. A step ends as a whole, and so does an older one
+    /// on another part of it.
+    pub(super) fn end_steps(&mut self, mut rows: BTreeSet<usize>) -> usize {
+        self.undone.clear();
+        let (mut ended, mut turn, mut phase) = (Vec::new(), None, false);
+        self.steps.reverse();
+        self.steps.retain(|step| {
+            let ends = phase || step.is_under(&rows, turn);
+            if ends {
+                rows.extend(step.rows.keys());
+                if let Some((changed, row)) = step.turned() {
+                    (turn, phase) = (turn.or(row), phase || changed);
+                }
+                ended.insert(0, step.label.clone());
+            }
+            !ends
+        });
+        self.steps.reverse();
+        if !ended.is_empty() {
+            let line = format!("Sheet update removed Undo steps: {}.", ended.join("; "));
+            self.state.log.push(line);
         }
-        self.state.log.push(line);
+        ended.len()
     }
 
     pub(super) fn note_sheets(&mut self, sheets: &[(String, String)], removed: usize) {
@@ -460,10 +396,7 @@ impl Run {
             return;
         }
         let mut lines: Vec<_> = sheets.iter().map(|sheet| line(sheet) + ".").collect();
-        lines
-            .iter()
-            .cloned()
-            .for_each(|line| self.log_everywhere(line));
+        self.state.log.extend(lines.iter().cloned());
         if removed > 0 {
             let steps = crate::design::count(removed, "earlier step", "earlier steps");
             lines.push(format!("Undo no longer takes back {steps}."));
