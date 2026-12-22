@@ -191,15 +191,12 @@ impl ContentIndex {
         } else {
             self.filtered_hits(&query)
         };
-        rows.retain(|&at| self.items[at].in_world() && self.items[at].private);
+        rows.retain(|&at| self.items[at].in_world() && self.items[at].is_private());
         rows
     }
 
     pub fn compare_items(&self, left: usize, right: usize) -> std::cmp::Ordering {
-        match &self.tables.order {
-            Some(ranks) => ranks[left].cmp(&ranks[right]),
-            None => left.cmp(&right),
-        }
+        self.tables.order[left].cmp(&self.tables.order[right])
     }
 
     pub fn sort_positions(&self, positions: &mut [usize]) {

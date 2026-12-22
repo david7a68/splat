@@ -177,22 +177,15 @@ impl ContentIndex {
         match to {
             Destination::Object { id, path, .. } => {
                 let at = self.at_file(*id, path)?;
-                Some(Card::Object(self.facts_of(&self.items[at])))
+                let item = &self.items[at];
+                let mut facts = Facts::of(item);
+                facts.name = self.name_of(item).to_owned();
+                Some(Card::Object(facts))
             }
             Destination::Several { .. } => Some(Card::Many),
             Destination::Nothing { .. } => Some(Card::Missing),
             Destination::Timeline(_) | Destination::Pending(_) => None,
         }
-    }
-
-    fn facts_of(&self, item: &Item) -> Facts {
-        let mut facts = item
-            .card
-            .get_or_init(|| Box::new(Facts::of(item)))
-            .as_ref()
-            .clone();
-        facts.name = self.name_of(item).to_owned();
-        facts
     }
 }
 

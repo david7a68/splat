@@ -82,7 +82,7 @@ impl splat::content::links::LinkIndex for ContentIndex {
         self.position_of(&origin)
     }
     fn campaign_own(&self, at: usize) -> bool {
-        self.items[at].private
+        self.items[at].is_private()
     }
 }
 
@@ -125,9 +125,10 @@ pub struct Item {
     lower: String,
     pub subtitle: String,
     pub owner: String,
-    private: bool,
+    pub folder: Folder,
     pub section: presentation::Section,
-    builtin: Option<BuiltinName>,
+    /// Another entry has the name of this built-in one.
+    name_shared: bool,
     from_sheet: bool,
     /// A plain note's role, and its session's front matter.
     note: Option<(Role, Option<u64>)>,
@@ -141,7 +142,6 @@ pub struct Item {
     pub reminders: Vec<world::stories::Reminder>,
     revision: design::memo::Revision,
     reading: std::sync::OnceLock<Option<splat::content::Reading>>,
-    card: std::sync::OnceLock<Box<card::Facts>>,
     properties: Option<Arc<world::properties::Cached>>,
 }
 
@@ -288,7 +288,6 @@ pub struct ContentIndex {
     link_generation: u64,
     changed_links: Option<(u64, Arc<HashSet<String>>)>,
     usable: Option<imbl::HashSet<Uuid>>,
-    package_owners: imbl::HashMap<Uuid, Uuid>,
     generation: u64,
     /// The notes that changed since a generation, when nothing moved.
     change: Option<(u64, Vec<usize>)>,
@@ -304,17 +303,16 @@ pub struct ContentIndex {
     inside: imbl::HashMap<Uuid, Vec<usize>>,
     residents: imbl::HashMap<Uuid, Vec<usize>>,
     pub(crate) relationships: world::related::Relationships,
-    place_loop: HashMap<Uuid, (Arc<Vec<usize>>, usize)>,
+    /// The place that each note is in.
+    parents: Arc<HashMap<usize, usize>>,
     /// Each file and its stamp before it was read.
     files_seen: imbl::HashMap<PathBuf, world::Stamp>,
     pub errors: Vec<String>,
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
-    link_problems: std::sync::OnceLock<imbl::HashMap<usize, String>>,
     note_faults: std::sync::OnceLock<world::NoteFaults>,
     world_lists: Arc<WorldLists>,
     pub broken_world: Vec<(String, String)>,
     pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
-    shared_world_names: Arc<HashMap<usize, String>>,
     session_names: Arc<HashMap<String, String>>,
     words: matching::SearchIndex,
     link_words: std::sync::OnceLock<matching::LiteralIndex>,
@@ -446,7 +444,7 @@ impl Item {
         }
     }
     fn origin(&self) -> Origin {
-        origin(self.private, self.from_sheet)
+        origin(self.is_private(), self.from_sheet)
     }
 
     fn in_world(&self) -> bool {
@@ -463,7 +461,7 @@ impl Item {
 
     /// The headings of a campaign note, without its title.
     fn headings(&self) -> &[(String, bool)] {
-        if !self.private || (self.entry.kind != "world" && !self.is_note()) {
+        if !self.is_private() || (self.entry.kind != "world" && !self.is_note()) {
             return &[];
         }
         self.outline.get_or_init(|| {
@@ -499,7 +497,7 @@ impl Item {
     }
 
     pub fn is_campaign_file(&self) -> bool {
-        self.private
+        self.is_private()
     }
     pub(crate) fn source_text(&self) -> Option<u64> {
         self.source_text
@@ -510,11 +508,11 @@ impl Item {
     }
 
     pub fn is_private(&self) -> bool {
-        self.private
+        self.folder == Folder::Campaign
     }
 
     pub fn is_builtin(&self) -> bool {
-        self.builtin.is_some()
+        self.folder == Folder::Builtin
     }
 
     pub fn note_role(&self) -> Option<Role> {
@@ -530,10 +528,10 @@ impl Item {
     }
 
     pub fn source_label(&self) -> Option<&str> {
-        match self.builtin {
-            _ if self.private => Some("Campaign"),
-            Some(name) => name.source(),
-            None => Some(self.owner.as_str()),
+        match self.folder {
+            Folder::Campaign => Some("Campaign"),
+            Folder::Builtin => BuiltinName::of(self.name_shared).source(),
+            Folder::Package(_) => Some(self.owner.as_str()),
         }
     }
     pub fn result_detail_marked(&self, fault: Option<&str>) -> String {
@@ -720,7 +718,7 @@ fn world_details(entry: &Entry) -> impl Iterator<Item = (&'static str, &str)> {
 fn entry_item(
     entry: Entry,
     owner: String,
-    private: bool,
+    folder: Folder,
     duplicate: bool,
     session_names: &HashMap<String, String>,
 ) -> Item {
@@ -749,7 +747,7 @@ fn entry_item(
         } else {
             owner
         },
-        private,
+        folder,
         section: presentation::Section::for_entry(&entry),
         from_sheet: sheet,
         duplicate_identity: duplicate,
@@ -816,9 +814,9 @@ impl Item {
             lower: entry.name.to_lowercase(),
             subtitle,
             owner: CAMPAIGN_OWNER.to_owned(),
-            private: true,
+            folder: Folder::Campaign,
             section: presentation::Section::World,
-            builtin: None,
+            name_shared: false,
             from_sheet: false,
             note: None,
             duplicate_identity: false,
@@ -829,7 +827,6 @@ impl Item {
             reminders: Vec::new(),
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
-            card: std::sync::OnceLock::new(),
             properties: None,
             outline: Default::default(),
             entry,
@@ -837,7 +834,7 @@ impl Item {
     }
 
     pub fn is_campaign_note(&self) -> bool {
-        self.private
+        self.is_private()
     }
 }
 
@@ -969,7 +966,7 @@ impl ContentIndex {
         let mut notes: Vec<(&str, &str)> = self
             .items
             .iter()
-            .filter(|item| item.is_world_note() || (item.private && item.entry.kind == "world"))
+            .filter(|item| item.is_private() && item.in_world())
             .map(|item| (item.entry.path.as_str(), item.entry.body.as_ref()))
             .collect();
         notes.sort_unstable();
@@ -980,29 +977,17 @@ impl ContentIndex {
         self.loot_sources().roll(key)
     }
 
-    pub(crate) fn link_problem_words(&self, at: usize) -> Option<&str> {
-        self.link_problems
-            .get_or_init(|| {
-                (0..self.items.len())
-                    .filter_map(|at| self.link_problem(at))
-                    .collect()
-            })
-            .get(&at)
-            .map(String::as_str)
-    }
-
-    fn link_problem(&self, at: usize) -> Option<(usize, String)> {
-        let item = &self.items[at];
-        let problems = (item.entry.kind == "world").then(|| world::broken_links(item, self))?;
-        (!problems.is_empty()).then(|| (at, world::link_problem_words(&problems)))
-    }
-
     pub fn note_faults(&self) -> &world::NoteFaults {
         self.note_faults.get_or_init(|| world::NoteFaults::of(self))
     }
 
     pub fn result_detail(&self, at: usize) -> String {
-        self.items[at].result_detail_marked(self.link_problem_words(at))
+        let item = &self.items[at];
+        let world = item.entry.kind == "world";
+        let problems = world.then(|| world::broken_links(item, self));
+        let problems = problems.filter(|problems| !problems.is_empty());
+        let words = problems.map(|problems| world::link_problem_words(&problems));
+        item.result_detail_marked(words.as_deref())
     }
 
     pub fn loot_sources(&self) -> Arc<splat_campaign::loot::Sources> {
@@ -1011,7 +996,7 @@ impl ContentIndex {
                 let mut notes: Vec<(&str, &str)> = self
                     .items
                     .iter()
-                    .filter(|item| item.is_world_note() || item.private)
+                    .filter(|item| item.is_private())
                     .map(|item| (item.entry.path.as_str(), item.entry.body.as_ref()))
                     .collect();
                 notes.sort_unstable();
@@ -1032,7 +1017,7 @@ impl ContentIndex {
                             lower: item.lower.clone(),
                             link,
                             detail: item.result_detail(),
-                            source: if item.private { "Campaign".into() } else { item.owner.clone() },
+                            source: if item.is_private() { "Campaign".into() } else { item.owner.clone() },
                             facts: creature_filter::Facets::of(&item.entry).unwrap_or_default(),
                         })
                     })
@@ -1110,7 +1095,7 @@ impl ContentIndex {
         };
         let Some(raw) = value.as_str().or_else(|| words("link")) else {
             return match words("key") {
-                Some(key) => self.tables.by_key.get(key).copied(),
+                Some(key) => self.files_with_key(key).last().copied(),
                 None => id(words("id")?),
             };
         };
@@ -1126,7 +1111,7 @@ impl ContentIndex {
             let files = self.tables.link_names.get(&name)?.iter().copied();
             return only(&mut files.filter(|&at| self.items[at].file_keys().contains(&name)));
         }
-        if let Some(at) = self.tables.by_key.get(raw) {
+        if let Some(at) = self.files_with_key(raw).last() {
             return Some(*at);
         }
         if Uuid::parse_str(raw).is_ok() {
@@ -1136,7 +1121,7 @@ impl ContentIndex {
         only(&mut named.iter().copied())
     }
     pub fn place_of(&self, id: Uuid) -> Option<usize> {
-        self.world_target(&self.items[self.position(id)?].entry, "in")
+        self.parents.get(&self.position(id)?).copied()
     }
 
     pub(crate) fn place_choices(&self, id: Uuid) -> Vec<usize> {
@@ -1152,34 +1137,27 @@ impl ContentIndex {
         choices().unwrap_or_default()
     }
 
-    /// For notes that share a name, the end of the folder that tells each one apart.
-    fn find_shared_world_names(&self) -> HashMap<usize, String> {
-        let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-        for &at in &self.tables.world {
-            if self.items[at].private {
-                let name = self.items[at].entry.name.as_str();
-                by_name.entry(name).or_default().push(at);
-            }
-        }
+    /// For a note that shares its name, the end of the folder that tells it apart.
+    pub(crate) fn shared_folder(&self, at: usize) -> Option<&str> {
+        let own = |at: &usize| self.items[*at].is_private() && self.items[*at].in_world();
         let path = |at: usize| self.items[at].entry.path.as_str();
         let folder = |at: usize| path(at).rsplit_once('/').map_or("", |(folder, _)| folder);
-        let mut labels = HashMap::new();
-        for found in by_name.values().filter(|found| found.len() > 1) {
-            let only = |end: &&str| {
-                let ends = |other: &&usize| {
-                    let rest = folder(**other).strip_suffix(end);
-                    rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
-                };
-                !end.is_empty() && found.iter().filter(ends).count() == 1
-            };
-            for &at in found {
-                let here = folder(at);
-                let starts = here.rmatch_indices('/').map(|(slash, _)| slash + 1);
-                let mut ends = starts.chain([0]).map(|start| &here[start..]);
-                labels.insert(at, ends.find(only).unwrap_or(path(at)).to_owned());
-            }
+        let named = self.tables.by_lower.get(&self.items[at].lower)?;
+        let folders: Vec<&str> = named.iter().filter(|at| own(at)).map(|&at| folder(at)).collect();
+        if !own(&at) || folders.len() < 2 {
+            return None;
         }
-        labels
+        let only = |end: &&str| {
+            let ends = |other: &&&str| {
+                let rest = other.strip_suffix(end);
+                rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+            };
+            !end.is_empty() && folders.iter().filter(ends).count() == 1
+        };
+        let here = folder(at);
+        let starts = here.rmatch_indices('/').map(|(slash, _)| slash + 1);
+        let mut ends = starts.chain([0]).map(|start| &here[start..]);
+        Some(ends.find(only).unwrap_or(path(at)))
     }
     pub fn world_lists(&self) -> &WorldLists {
         &self.world_lists
@@ -1192,14 +1170,14 @@ impl ContentIndex {
 
     pub fn shown_name(&self, at: usize) -> String {
         let entry = &self.items[at].entry;
-        match self.shared_world_names.get(&at) {
+        match self.shared_folder(at) {
             Some(folder) => format!("{} ({folder})", entry.name),
             None => self.name_of(&self.items[at]).to_owned(),
         }
     }
 
     pub fn shares_name(&self, at: usize) -> bool {
-        self.shared_world_names.contains_key(&at)
+        self.shared_folder(at).is_some()
     }
 
     pub fn shared_link_name(&self, words: &str) -> bool {
@@ -1209,18 +1187,31 @@ impl ContentIndex {
             .is_some_and(|files| files.len() > 1)
     }
 
+    /// The places from a note back to itself, when each is in the next.
+    fn place_loop(&self, id: Uuid) -> Option<Vec<usize>> {
+        let mut path = vec![self.position(id)?];
+        loop {
+            let next = *self.parents.get(path.last()?)?;
+            if path.contains(&next) {
+                return (next == path[0]).then_some(path);
+            }
+            path.push(next);
+        }
+    }
+
     pub fn in_place_loop(&self, id: Uuid) -> bool {
-        self.place_loop.contains_key(&id)
+        self.place_loop(id).is_some()
     }
 
     pub(crate) fn place_loop_words(&self, id: Uuid) -> Option<String> {
-        let (notes, start) = self.place_loop.get(&id)?;
-        let name = |turn: usize| &self.items[notes[(start + turn) % notes.len()]].entry.name;
+        let notes = self.place_loop(id)?;
+        let name = |turn: usize| &self.items[notes[turn % notes.len()]].entry.name;
         let parts: Vec<String> = (0..notes.len())
             .map(|turn| format!("{} is in {}", name(turn), name(turn + 1)))
             .collect();
         Some(format!("{}. Change one of them.", parts.join(", and ")))
     }
+
     pub fn files_with_key(&self, key: &str) -> &[usize] {
         self.tables.key_files.get(key).map_or(&[], Vec::as_slice)
     }
@@ -1231,10 +1222,9 @@ impl ContentIndex {
 
     pub fn position_of(&self, reference: &Reference) -> Option<usize> {
         match reference {
-            Reference::Id(id) => self.tables.by_id.get(id),
-            Reference::Key(key) => self.tables.by_key.get(key),
+            Reference::Id(id) => self.position(*id),
+            Reference::Key(key) => self.files_with_key(key).last().copied(),
         }
-        .copied()
     }
 
     pub fn follow(&self, target: &str, from: &Item) -> Go {
@@ -1289,7 +1279,7 @@ impl ContentIndex {
         }
         let key = item.entry.key.as_deref().filter(|key| finds(key));
         let path = Some(path).filter(|path| !path.is_empty() && finds(path));
-        let target = if item.private || item.is_note() {
+        let target = if item.is_private() {
             path.or(key)
         } else {
             key.or(path)
@@ -1339,7 +1329,7 @@ impl ContentIndex {
     }
 
     pub(crate) fn usable_in_play(&self, item: &Item) -> bool {
-        item.private
+        item.is_private()
             || self
                 .usable
                 .as_ref()
@@ -1497,12 +1487,14 @@ impl ContentIndex {
             return Vec::new();
         };
         let mut found = self.rank(&Typed::new(query), query, |item| {
-            item.entry.kind == "creature" && !item.private && !usable.contains(&item.entry.id)
+            item.entry.kind == "creature" && !item.is_private() && !usable.contains(&item.entry.id)
         });
         found.retain(|(rank, ..)| !rank.typo);
         let found = self.first(found, 5).into_iter().map(|at| &self.items[at]);
         let found = found.filter_map(|item| {
-            let owner = *self.package_owners.get(&item.entry.id)?;
+            let Folder::Package(owner) = item.folder else {
+                return None;
+            };
             Some((
                 owner,
                 item.entry.id,
@@ -1534,7 +1526,7 @@ impl ContentIndex {
                 _ => {}
             }
         }
-        let own = |item: &Item| item.private && !item.is_note() && item.entry.id != entry.id;
+        let own = |item: &Item| item.is_private() && !item.is_note() && item.entry.id != entry.id;
         found
             .into_iter()
             .filter(|&at| own(&self.items[at]))
@@ -1743,7 +1735,9 @@ impl ContentIndex {
         let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
         for &at in locations {
             let parent = self
-                .world_target(&self.items[at].entry, "in")
+                .parents
+                .get(&at)
+                .copied()
                 .filter(|parent| {
                     present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
                 });
@@ -1788,29 +1782,16 @@ impl ContentIndex {
     }
 
     pub fn position(&self, id: Uuid) -> Option<usize> {
-        self.tables.by_id.get(&id).copied()
+        self.files_with_id(id).last().copied()
     }
 
     pub fn at_file(&self, id: Uuid, path: &str) -> Option<usize> {
         let exact = |at: &usize| self.items[*at].entry.path == path;
-        self.tables
-            .id_files
-            .get(&id)
-            .and_then(|files| files.iter().copied().find(exact))
-            .or_else(|| self.position(id).filter(exact))
+        self.files_with_id(id).iter().copied().find(exact)
     }
 
     pub fn folder_of(&self, at: usize) -> Folder {
-        let item = &self.items[at];
-        if item.private || item.is_note() {
-            Folder::Campaign
-        } else if item.is_builtin() {
-            Folder::Builtin
-        } else {
-            self.package_owners
-                .get(&item.entry.id)
-                .map_or(Folder::Campaign, |&owner| Folder::Package(owner))
-        }
+        self.items[at].folder
     }
 
     pub fn entry_file(&self, position: usize) -> Option<EntryFile> {
@@ -1834,8 +1815,7 @@ impl ContentIndex {
             self.items[*at].duplicate_identity
                 && id.and_then(|id| Uuid::parse_str(id).ok()) == Some(file.id)
         };
-        let files = self.files_with_id(file.id).iter().copied();
-        let mut files = files.chain(self.position(file.id));
+        let mut files = self.files_with_id(file.id).iter().copied();
         let found = files.find(place).or_else(|| {
             let at = self.at_path(&file.path).filter(place).filter(copy);
             at.filter(|_| file.folder == Folder::Campaign)
@@ -1971,7 +1951,7 @@ impl WorldLists {
         use world::WorldType;
         let kind = |at: usize| world::world_type(&index.items[at].entry);
         let mut notes: Vec<usize> = index.world_pages().iter().copied().collect();
-        notes.retain(|&at| index.items[at].private && index.items[at].entry.kind == "world");
+        notes.retain(|&at| index.items[at].is_private() && index.items[at].entry.kind == "world");
         index.sort_positions(&mut notes);
         let mut places = notes.clone();
         places.sort_by_key(|&at| kind(at) != WorldType::LOCATION);

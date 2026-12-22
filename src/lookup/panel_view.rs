@@ -76,7 +76,7 @@ pub enum Host {
 enum WaitingFor {
     Id(Uuid),
     Search { accept: bool },
-    Link(card::PendingLink, LinkVisit),
+    Link(card::PendingLink),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,17 +86,6 @@ enum View {
     Interrupted,
     TrackersOverLookup,
     TrackersFromClosed,
-}
-
-/// The visit that a link led to, once the link has opened.
-#[derive(Clone, Default)]
-pub struct LinkVisit(Arc<std::sync::OnceLock<(Uuid, u64)>>);
-
-impl LinkVisit {
-    pub fn is_current(&self, lookup: &Lookup) -> bool {
-        let here = lookup.current_id().zip(Some(lookup.here.passage));
-        here.is_some() && self.0.get().copied() == here
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -844,15 +833,9 @@ impl Lookup {
         self.reading_file().filter(|file| file.heading.is_some())
     }
 
-    pub fn link_visit(&self) -> LinkVisit {
-        if let Some(WaitingFor::Link(_, visit)) = &self.here.waiting_for {
-            return visit.clone();
-        }
-        let visit = LinkVisit::default();
-        if let Some(id) = self.current_id() {
-            let _ = visit.0.set((id, self.here.passage));
-        }
-        visit
+    /// The open entry and its visit. Lookup opens the same entry again as another visit.
+    pub fn entry_visit(&self) -> Option<(Uuid, u64)> {
+        Some((self.current_id()?, self.here.passage))
     }
 
     pub fn open_words(&mut self, words: &str) {
@@ -873,7 +856,7 @@ impl Lookup {
 
     pub fn open_destination(&mut self, to: &card::Destination) -> bool {
         match to {
-            card::Destination::Pending(link) => self.follow_pending(link, LinkVisit::default()),
+            card::Destination::Pending(link) => self.follow_pending(link),
             card::Destination::Object { id, path, heading } => {
                 let index = self.index.as_ref();
                 let Some(at) = index.and_then(|index| index.at_file(*id, path)) else {
@@ -901,18 +884,16 @@ impl Lookup {
         true
     }
 
-    fn follow_pending(&mut self, link: &card::PendingLink, visit: LinkVisit) {
+    fn follow_pending(&mut self, link: &card::PendingLink) {
         let Some(index) = &self.index else {
-            return self.wait_for(WaitingFor::Link(link.clone(), visit));
+            return self.wait_for(WaitingFor::Link(link.clone()));
         };
         let to = link.resolve(index);
         if let card::Destination::Nothing { words } = &to {
             self.replace_query(words);
             self.here.results_open = true;
-        } else if self.open_destination(&to)
-            && let Some(id) = to.object()
-        {
-            let _ = visit.0.set((id, self.here.passage));
+        } else {
+            self.open_destination(&to);
         }
     }
 
@@ -936,9 +917,7 @@ impl Lookup {
                 self.here.waiting_for = Some(search);
                 self.refresh_matches();
             }
-            Some(WaitingFor::Link(link, visit)) if self.drawn() => {
-                self.follow_pending(&link, visit);
-            }
+            Some(WaitingFor::Link(link)) if self.drawn() => self.follow_pending(&link),
             _ => {}
         }
     }
@@ -1332,8 +1311,8 @@ impl Lookup {
                 shown.title = index.name_of(item).to_owned();
                 shown.detail = index.result_detail(at);
                 shown.file = index.entry_file(at);
-                if let Some(folder) = index.shared_world_names.get(&at) {
-                    shown.line = Some(folder.clone());
+                if let Some(folder) = index.shared_folder(at) {
+                    shown.line = Some(folder.to_owned());
                 }
                 if found.ambiguous && item.in_world() && !item.duplicate_identity {
                     shown.detail = format!("{} · {}", item.entry.path, shown.detail);

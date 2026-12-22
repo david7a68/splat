@@ -72,7 +72,6 @@ fn measure_follow() {
         start.elapsed()
     );
     index.link_words();
-    index.link_problem_words(0);
     index.note_faults();
     let path = "Places/Place 77.md";
     let file = root.join(path);
@@ -105,7 +104,7 @@ fn measure_follow() {
     let made = edited.followed(&paths).unwrap();
     eprintln!(
         "create in place {} {:?}",
-        made.tables.order.is_some(),
+        made.change.is_none(),
         start.elapsed()
     );
     std::fs::rename(&file, root.join("Places/Renamed.md")).unwrap();
@@ -114,7 +113,7 @@ fn measure_follow() {
     let made = made.followed(&paths).unwrap();
     eprintln!(
         "rename in place {} {:?}",
-        made.tables.order.is_some(),
+        made.change.is_none(),
         start.elapsed()
     );
 }

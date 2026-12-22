@@ -391,7 +391,7 @@ fn host(cx: &App) -> Option<StateContext> {
         .map(|host| host.0.clone())
 }
 
-type Keys = Rc<std::cell::RefCell<HashMap<String, (FocusHandle, bool)>>>;
+type Keys = Rc<std::cell::RefCell<HashMap<String, FocusHandle>>>;
 
 struct Out<'w> {
     view: EntryView,
@@ -440,19 +440,15 @@ impl Keyboard {
 impl Out<'_> {
     fn control_focus(&self, name: &str) -> FocusHandle {
         let mut keys = self.keys.borrow_mut();
-        let made = || (self.app.focus_handle().tab_stop(true), false);
-        keys.entry(name.to_owned()).or_insert_with(made).0.clone()
+        let made = || self.app.focus_handle().tab_stop(true);
+        keys.entry(name.to_owned()).or_insert_with(made).clone()
     }
 
     fn keyboard(&self, name: &str) -> Keyboard {
         let focus = self.control_focus(name);
         let ring = focus.is_focused(self.window) && self.window.last_input_was_keyboard();
-        let was = self
-            .keys
-            .borrow_mut()
-            .get_mut(name)
-            .is_some_and(|(_, shown)| std::mem::replace(shown, ring));
-        let reveal = (ring && !was && self.view.jump.is_some())
+        let due = kit::focus::due(&focus, self.window, self.app);
+        let reveal = (due && self.view.jump.is_some())
             .then(|| kit::reveal::reveal(kit::reveal::Align::Least).into_any_element());
         Keyboard {
             focus,

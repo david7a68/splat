@@ -8,11 +8,9 @@ type NameOrder = (Vec<(String, u64)>, String, Uuid);
 /// What follows from the items alone.
 #[derive(Default)]
 pub(super) struct Tables {
-    /// The name-order rank of each position, when a followed file broke that order.
-    pub order: Option<Vec<u32>>,
+    /// The name-order rank of each position. A followed file can break the order of the list.
+    pub order: Vec<u32>,
     pub locations: HashMap<FileId, usize>,
-    pub by_id: HashMap<Uuid, usize>,
-    pub by_key: HashMap<String, usize>,
     pub key_files: HashMap<String, Vec<usize>>,
     pub id_files: HashMap<Uuid, Vec<usize>>,
     pub spells: Vec<usize>,
@@ -37,14 +35,10 @@ impl Tables {
         };
         for (at, item) in items.iter().enumerate() {
             let entry = &item.entry;
-            t.by_id.insert(entry.id, at);
             t.by_lower.entry(item.lower.clone()).or_default().push(at);
             if item.searched() {
                 let section = item.section.label().to_lowercase();
                 t.sections.entry(section).or_default().push(at);
-            }
-            if let Some(key) = &entry.key {
-                t.by_key.insert(key.clone(), at);
             }
             match entry.kind.as_str() {
                 "spell" => t.spells.push(at),
@@ -70,7 +64,7 @@ impl Tables {
                 once(t.link_names.entry(name).or_default(), at);
             }
             let aliases = || world::aliases(entry).into_iter().map(str::to_lowercase);
-            if item.private {
+            if item.is_private() {
                 let [stem, path] = item.file_keys();
                 t.files.entry(stem).or_default().push(at);
                 if entry.path.contains('/') {
@@ -86,21 +80,22 @@ impl Tables {
                     t.starts.extend(aliases().map(|alias| (alias, at)));
                 }
             }
-            let owner = if item.private {
-                index.campaign.as_ref().map(|c| OwnerKey::Campaign(c.id))
-            } else if item.is_builtin() {
-                None
-            } else {
-                index
-                    .package_owners
-                    .get(&entry.id)
-                    .map(|&id| OwnerKey::Package(id))
+            let owner = match item.folder {
+                Folder::Campaign => index.campaign.as_ref().map(|c| OwnerKey::Campaign(c.id)),
+                Folder::Package(id) => Some(OwnerKey::Package(id)),
+                Folder::Builtin => None,
             };
             if let Some(owner) = owner {
                 t.locations.insert((owner, entry.path.clone()), at);
             }
         }
         t.starts.sort_unstable();
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        order.sort_by_cached_key(|&at| items[at].name_order());
+        t.order = vec![0; order.len()];
+        for (rank, at) in order.into_iter().enumerate() {
+            t.order[at] = rank as u32;
+        }
         t
     }
 }
@@ -116,11 +111,11 @@ impl Item {
 
     fn spelling(&self, words: &mut crate::spelling::Vocabulary, add: bool) {
         if !self.is_builtin()
-            && (!self.private
+            && (!self.is_private()
                 || self.in_world()
                 || matches!(self.entry.kind.as_str(), "creature" | "character"))
         {
-            words.change(&self.entry, !self.private, add);
+            words.change(&self.entry, !self.is_private(), add);
         }
     }
 
@@ -267,14 +262,17 @@ impl ContentIndex {
                 if e.private && entry.kind == "world" && duplicate_world.contains_key(&entry.path) {
                     entry.id = world::note_id(&entry.path);
                 }
-                let owner = if e.private {
-                    CAMPAIGN_OWNER.to_owned()
+                let (owner, folder) = if e.private {
+                    (CAMPAIGN_OWNER.to_owned(), Folder::Campaign)
+                } else if Some(e.owner) == builtin {
+                    (catalogue.package_label(e.owner), Folder::Builtin)
                 } else {
-                    catalogue.package_label(e.owner)
+                    (
+                        catalogue.package_label(e.owner),
+                        Folder::Package(e.owner),
+                    )
                 };
-                let mut item = entry_item(entry, owner, e.private, duplicate, &session_names);
-                item.builtin = (Some(e.owner) == builtin).then_some(BuiltinName::Alone);
-                item
+                entry_item(entry, owner, folder, duplicate, &session_names)
             })
             .collect();
         let mut errors = catalogue.errors.clone();
@@ -297,7 +295,7 @@ impl ContentIndex {
                 .collect();
             for item in items.iter_mut().filter(|item| item.entry.kind == "world") {
                 let same = read.get(item.entry.path.as_str()).is_some_and(|read| {
-                    item.private
+                    item.is_private()
                         && read.name == item.entry.name
                         && *read.fields == *item.entry.fields
                         && read.body == item.entry.body
@@ -316,9 +314,7 @@ impl ContentIndex {
             let shared = group
                 .iter()
                 .any(|item| !item.is_builtin() && item.searched());
-            for builtin in group.iter_mut().filter_map(|item| item.builtin.as_mut()) {
-                *builtin = BuiltinName::of(shared);
-            }
+            group.iter_mut().for_each(|item| item.name_shared = shared);
         }
         let is_builtin = |e: &&IndexedEntry| Some(e.owner) == builtin && !e.private;
         let mut spelling = crate::spelling::Vocabulary::builtin(
@@ -337,14 +333,12 @@ impl ContentIndex {
             item.spelling(&mut spelling, true);
         }
         let generation = next_made();
-        let owners = catalogue.entries.iter().map(|(id, e)| (*id, e.owner));
         let mut index = Self {
             campaign: campaign.cloned(),
             timeline_folder,
             modules: modules.to_vec(),
             items: items.into_iter().map(Arc::new).collect(),
             usable,
-            package_owners: owners.collect(),
             duplicate_world,
             errors,
             generation,
@@ -406,7 +400,6 @@ impl ContentIndex {
     /// Everything one note says about another. After a move, only the words of `pages` can
     /// lead to another note than in the index `before`.
     fn connect(&mut self, before: Option<&Self>, pages: Option<&BTreeSet<usize>>) {
-        self.shared_world_names = Arc::new(self.find_shared_world_names());
         self.mention_matcher = Arc::new(MentionMatcher::new(self));
         let kept = before.zip(pages);
         if let Some((before, pages)) = kept {
@@ -455,8 +448,8 @@ impl ContentIndex {
                 self.groups.insert(entry.id, groups);
             }
         }
+        self.parents = Arc::new(parents);
         self.relationships = world::related::Relationships::load(self);
-        self.find_place_loops(&parents);
         let checks = kept.map(|(before, pages)| (&*before.world_checks, pages));
         self.world_checks = Arc::new(world::checks::run(self, checks));
         let mut stories = world::stories::Stories::default();
@@ -465,38 +458,12 @@ impl ContentIndex {
         }
         self.stories = stories;
         self.world_lists = Arc::new(WorldLists::follow(before.map(Self::world_lists), self));
-        self.link_problems.take();
         self.note_faults.take();
         if let Some(before) = before {
             before.compare_link_targets(self);
-            if before.link_problems.get().is_some() {
-                self.link_problem_words(0);
-            }
             if before.note_faults.get().is_some() {
                 self.note_faults();
             }
-        }
-    }
-
-    fn find_place_loops(&mut self, parents: &HashMap<usize, usize>) {
-        self.place_loop.clear();
-        let mut done = HashSet::new();
-        for &start in &self.tables.world {
-            let (mut path, mut on_path) = (Vec::new(), HashMap::new());
-            let mut here = Some(start);
-            while let Some(at) = here.filter(|at| !done.contains(at)) {
-                if let Some(from) = on_path.insert(at, path.len()) {
-                    let notes: Arc<Vec<usize>> = Arc::new(path[from..].to_vec());
-                    for (turn, &at) in notes.iter().enumerate() {
-                        let id = self.items[at].entry.id;
-                        self.place_loop.insert(id, (notes.clone(), turn));
-                    }
-                    break;
-                }
-                path.push(at);
-                here = parents.get(&at).copied();
-            }
-            done.extend(path);
         }
     }
 
@@ -614,7 +581,6 @@ impl ContentIndex {
                 || builtin(&item)
                 || !errors.is_empty()
                 || known.is_some_and(|known| Some(known) != at.or(gone))
-                || (known.is_none() && self.package_owners.contains_key(&item.entry.id))
                 || old.is_some_and(|old| {
                     old.note != item.note
                         || old.entry.key != item.entry.key
@@ -625,12 +591,7 @@ impl ContentIndex {
                 return None;
             }
             let at = at.or(gone).unwrap_or(next.items.len());
-            if let Some(old) = old {
-                next.package_owners.remove(&old.entry.id);
-            }
             if !item.is_note() {
-                let campaign = self.campaign.as_ref()?.id;
-                next.package_owners.insert(item.entry.id, campaign);
                 next.usable.as_mut()?.insert(item.entry.id);
             }
             next.put(at, item, errors);
@@ -642,16 +603,7 @@ impl ContentIndex {
         }
         next.change = None;
         next.link_generation = next.generation;
-        let mut order: Vec<usize> = (0..next.items.len()).collect();
-        order.sort_by_cached_key(|&at| next.items[at].name_order());
-        let mut ranks = vec![0; order.len()];
-        for (rank, at) in order.into_iter().enumerate() {
-            ranks[at] = rank as u32;
-        }
-        next.tables = Arc::new(Tables {
-            order: Some(ranks),
-            ..Tables::of(&next)
-        });
+        next.tables = Arc::new(Tables::of(&next));
         let pages = next.pages_that_name(self, &moved)?;
         next.connect(Some(self), Some(&pages));
         Some(next)
@@ -786,8 +738,10 @@ impl ContentIndex {
                 &splat::content::formats::Readable::new(std::iter::empty()),
                 &text,
             );
-            let owner = old.map_or(CAMPAIGN_OWNER, |old| &old.owner).to_owned();
-            let mut item = entry_item(entry, owner, own, false, &self.session_names);
+            let name = old.map_or(CAMPAIGN_OWNER, |old| &old.owner).to_owned();
+            let folder = Folder::from(&owner);
+            let mut item = entry_item(entry, name, folder, false, &self.session_names);
+            item.name_shared = old.is_some_and(|old| old.name_shared);
             if item.entry.kind == "world" && self.campaign.is_some() {
                 let text = own.then_some(text.as_str());
                 finish_world_entry(&mut item, text, &self.images, &self.session_names);
@@ -886,11 +840,6 @@ impl ContentIndex {
         let mut stories = std::mem::take(&mut self.stories);
         stories.changed(self, at);
         self.stories = stories;
-        if let Some(mut found) = self.link_problems.take() {
-            found.remove(&at);
-            found.extend(self.link_problem(at));
-            let _ = self.link_problems.set(found);
-        }
         if let Some(mut faults) = self.note_faults.take() {
             faults.changed(at, self);
             let _ = self.note_faults.set(faults);
@@ -946,10 +895,10 @@ impl ContentIndex {
             let none =
                 |name: &&String| before.named(name).is_empty() != after.named(name).is_empty();
             changed.extend(before.tables.link_names.keys().filter(none).cloned());
-            let keys = before.tables.by_key.keys();
-            let gone = |key: &&String| !after.tables.by_key.contains_key(*key);
+            let keys = before.tables.key_files.keys();
+            let gone = |key: &&String| !after.tables.key_files.contains_key(*key);
             changed.extend(keys.filter(gone).cloned());
-            let ids = before.tables.by_id.keys();
+            let ids = before.tables.id_files.keys();
             let gone = |id: &&Uuid| after.position(**id).is_none();
             changed.extend(ids.filter(gone).map(Uuid::to_string));
         }
