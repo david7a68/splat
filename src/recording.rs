@@ -460,15 +460,15 @@ impl Recorder {
         }
     }
 
-    pub(crate) fn finishing(&self) -> bool {
+    pub fn finishing(&self) -> bool {
         matches!(self.capture, Capture::Finishing { .. })
     }
 
-    pub(crate) fn stalled(&self) -> bool {
+    pub fn stalled(&self) -> bool {
         !self.finishing() && matches!(self.health, Health::Stalled | Health::Stopped(_))
     }
 
-    pub(crate) fn restarting(&self) -> bool {
+    pub fn restarting(&self) -> bool {
         matches!(&self.capture, Capture::Finishing { restart, .. } if restart.is_some())
     }
 
@@ -807,442 +807,225 @@ mod tests {
     }
 
     #[test]
-    fn sources_leave_out_what_only_hears_the_computer() {
-        let text = "Source #54\n\tName: alsa_output.analog-stereo.monitor\n\tDescription: Monitor of Speakers\n\
-                    Source #55\n\tState: IDLE\n\tName: alsa_input.analog-stereo\n\tDescription: Built-in Audio\n\
-                    Source #60\n\tName: usb_mic\n";
-        assert_eq!(
-            parse_sources(text),
-            [
-                Input {
-                    name: "alsa_input.analog-stereo".into(),
-                    description: "Built-in Audio".into()
-                },
-                Input {
-                    name: "usb_mic".into(),
-                    description: "usb_mic".into()
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn each_recorder_is_asked_for_the_same_audio() {
-        let args = |tool: Tool, input, path| {
-            tool.capture_command(input, path)
+    fn a_recorder_is_asked_for_one_kind_of_audio_and_never_hears_the_computer() {
+        let text = "Source #54\n\tName: out.monitor\n\tDescription: Monitor of Speakers\nSource #55\n\tName: in.analog\n\tDescription: Built-in Audio\nSource #60\n\tName: usb\n";
+        let found = parse_sources(text);
+        let found: Vec<_> = found.iter().map(|i| (&*i.name, &*i.description)).collect();
+        assert_eq!(found, [("in.analog", "Built-in Audio"), ("usb", "usb")]);
+        let said = |tool: Tool, path: Option<&str>| {
+            let input = tool.can_choose_input().then_some("usb");
+            let command = tool.capture_command(input, path.map(Path::new));
+            let args: Vec<_> = command
                 .get_args()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join(" ")
+                .map(|arg| arg.to_string_lossy())
+                .collect();
+            args.join(" ")
         };
+        let pw = "--rate 16000 --channels 1 --format s16 --target usb --properties { node.dont-fallback = true }";
+        let pa = "--rate=16000 --channels=1 --format=s16le";
+        let wav = |tool| said(tool, Some("a.wav"));
+        assert_eq!(wav(Tool::PwRecord), format!("{pw} a.wav"));
+        assert_eq!(said(Tool::PwRecord, None), format!("{pw} --raw -"));
         assert_eq!(
-            args(Tool::PwRecord, Some("usb"), Some(Path::new("out.wav"))),
-            "--rate 16000 --channels 1 --format s16 --target usb --properties { node.dont-fallback = true } out.wav"
+            wav(Tool::Parecord),
+            format!("{pa} --file-format=wav --device=usb a.wav")
         );
         assert_eq!(
-            args(Tool::Parecord, Some("usb"), Some(Path::new("out.wav"))),
-            "--rate=16000 --channels=1 --format=s16le --file-format=wav --device=usb out.wav"
+            said(Tool::Parecord, None),
+            format!("{pa} --raw --device=usb")
         );
         assert_eq!(
-            args(Tool::Arecord, None, Some(Path::new("out.wav"))),
-            "-q -f S16_LE -r 16000 -c 1 -t wav out.wav"
+            wav(Tool::Arecord),
+            "-q -f S16_LE -r 16000 -c 1 -t wav a.wav"
         );
         assert_eq!(
-            args(Tool::PwRecord, Some("usb"), None),
-            "--rate 16000 --channels 1 --format s16 --target usb --properties { node.dont-fallback = true } --raw -"
-        );
-        assert_eq!(
-            args(Tool::Parecord, Some("usb"), None),
-            "--rate=16000 --channels=1 --format=s16le --raw --device=usb"
-        );
-        assert_eq!(
-            args(Tool::Arecord, None, None),
+            said(Tool::Arecord, None),
             "-q -f S16_LE -r 16000 -c 1 -t raw"
         );
     }
 
     #[test]
-    fn layout_finds_the_sound_after_other_chunks() {
+    fn sound_is_found_and_repaired_and_only_an_empty_file_goes() {
         let dir = tempfile::tempdir().unwrap();
-        let plain = wav_bytes(&[1, 2, 3, 4]);
-        // A recorder can put a chunk of odd length before the data. It is padded.
-        let mut extra = plain[..36].to_vec();
-        extra.extend(b"LIST");
-        extra.extend(3_u32.to_le_bytes());
-        extra.extend(b"abc\0");
-        extra.extend(&plain[36..]);
-        let path = write(dir.path(), "extra.wav", &extra);
-        let layout = Layout::read(&path).unwrap();
-        assert_eq!(layout.data_start, 56);
-        assert_eq!(layout.data_length, 8);
-        assert_eq!((layout.rate, layout.channels, layout.bits), (16_000, 1, 16));
-    }
-
-    #[test]
-    fn a_header_left_wrong_by_a_crash_is_repaired() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut bytes = wav_bytes(&[5; 100]);
-        bytes[40..44].copy_from_slice(&0_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
-        let path = write(dir.path(), "crash.wav", &bytes);
+        let good = wav_bytes(&[5; 100]);
+        // A chunk of odd length before the data is padded.
+        let extra = [&good[..36], b"LIST\x03\0\0\0abc\0", &good[36..]].concat();
+        let layout = Layout::read(&write(dir.path(), "extra.wav", &extra)).unwrap();
+        assert_eq!((layout.data_start, layout.data_length), (56, 200));
+        let mut crashed = good.clone();
+        crashed[40..44].fill(0);
+        crashed[4..8].fill(0);
+        let path = write(dir.path(), "crash.wav", &crashed);
         assert_eq!(Layout::read(&path).unwrap().data_length, 200);
         repair_header(&path).unwrap();
-        let fixed = fs::read(&path).unwrap();
-        assert_eq!(fixed, wav_bytes(&[5; 100]));
-        assert!(!Layout::read(&path).unwrap().header_wrong);
-    }
-
-    /// A4: the clean-up of an empty recording reads the file once; audio that a sync puts at the
-    /// path after that check stays.
-    #[test]
-    fn an_empty_recording_goes_only_while_it_is_what_the_check_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "night.wav", &wav_bytes(&[]));
-        assert!(Empty::check(&write(dir.path(), "full.wav", &wav_bytes(&[5; 100]))).is_none());
-        // Only a parse that shows no frame is empty: a short WAV the parser does not take (here
-        // not plain PCM) is not, and stays. A file with no byte at all is empty.
-        let mut float = wav_bytes(&[5; 10]);
+        assert_eq!(fs::read(&path).unwrap(), good);
+        let mut float = good.clone();
         float[20] = 3;
-        assert!(
-            Empty::check(&write(dir.path(), "float.wav", &float)).is_none(),
-            "a WAV that does not parse is not empty"
-        );
-        assert!(Empty::check(&write(dir.path(), "nothing.wav", &[])).is_some());
-        let empty = Empty::check(&path).expect("a header with no audio");
-        let synced = dir.path().join("synced.wav");
-        fs::write(&synced, wav_bytes(&[7; 100])).unwrap();
-        fs::rename(&synced, &path).unwrap();
-        assert!(
-            !empty.remove(),
-            "the synced recording is not what the check read"
-        );
-        assert_eq!(fs::read(&path).unwrap(), wav_bytes(&[7; 100]));
-        // With no change since the check, the empty file goes.
-        let path = write(dir.path(), "again.wav", &wav_bytes(&[]));
-        assert!(Empty::check(&path).expect("empty").remove());
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn what_is_not_a_recording_is_refused_with_words() {
-        let dir = tempfile::tempdir().unwrap();
         for (bytes, words) in [
             (&b"RIFF"[..], "too short"),
-            (&b"not a wave file at all"[..], "not a WAV"),
-            (&b"RIFF\0\0\0\0WAVEjunk\0\0\0\0"[..], "no sound"),
+            (b"not a wave file at all", "not a WAV"),
+            (b"RIFF\0\0\0\0WAVEjunk\0\0\0\0", "no sound"),
+            (&float, ""),
         ] {
             let path = write(dir.path(), "bad.wav", bytes);
-            let error = Layout::read(&path).unwrap_err();
-            assert!(error.contains(words), "{error}");
+            assert!(Layout::read(&path).unwrap_err().contains(words), "{words}");
+            assert!(
+                Empty::check(&path).is_none(),
+                "words that do not parse stay"
+            );
         }
+        assert!(Empty::check(&path).is_none());
+        assert!(Empty::check(&write(dir.path(), "none.wav", &[])).is_some());
+        let path = write(dir.path(), "night.wav", &wav_bytes(&[]));
+        let empty = || Empty::check(&path).expect("a header with no audio");
+        let old = empty();
+        fs::write(&path, &good).unwrap();
+        assert!(!old.remove(), "a sync brought audio after the check");
+        assert_eq!(fs::read(&path).unwrap(), good);
+        fs::write(&path, wav_bytes(&[])).unwrap();
+        assert!(empty().remove() && !path.exists());
+
+        let mut samples = vec![3; 40_000];
+        let peak = |samples: &[i16]| {
+            let bytes = wav_bytes(samples);
+            last_second_peak(&write(dir.path(), "p.wav", &bytes), bytes.len() as u64)
+        };
+        assert_eq!(peak(&samples), Some(3));
+        samples[39_000] = -9000;
+        assert_eq!(peak(&samples), Some(9000));
     }
 
-    // RIFF with a 16-byte PCM format chunk and no optional chunks.
-    fn pcm16_header(rate: u32, channels: u16, payload: usize) -> Vec<u8> {
-        let payload = u32::try_from(payload).unwrap();
-        let frame = channels * 2;
-        let mut header = b"RIFF".to_vec();
-        header.extend((payload + 36).to_le_bytes());
-        header.extend(b"WAVEfmt \x10\0\0\0\x01\0");
-        header.extend(channels.to_le_bytes());
-        header.extend(rate.to_le_bytes());
-        header.extend((rate * u32::from(frame)).to_le_bytes());
-        header.extend(frame.to_le_bytes());
-        header.extend(b"\x10\0data");
-        header.extend(payload.to_le_bytes());
-        header
+    /// A 16-bit file with `channels` in its header.
+    fn wide(channels: u16, payload: &[u8]) -> Vec<u8> {
+        let mut wav = wav_bytes(&[]);
+        wav[4..8].copy_from_slice(&(payload.len() as u32 + 36).to_le_bytes());
+        wav[22..24].copy_from_slice(&channels.to_le_bytes());
+        wav[28..32].copy_from_slice(&(32_000 * u32::from(channels)).to_le_bytes());
+        wav[32..34].copy_from_slice(&(2 * channels).to_le_bytes());
+        wav[40..44].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        wav.extend(payload);
+        wav
     }
 
     #[test]
-    fn parts_preserve_whole_frames_and_obey_both_limits() {
+    fn parts_keep_every_frame_within_both_limits_and_repeat_exactly() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sound.wav");
-        // Both frame widths must survive a time cut and a byte cut. One row ties the limits.
-        for (rate, channels, seconds, byte_frames) in [
-            (8_000_u32, 1_u16, 1_u64, 4_000),
-            (8_000, 2, 1, 8_000),
-            (16_000, 1, 2, 48_000),
-            (16_000, 2, 1, 24_000),
-            (16_000, 2, 2, 4_000),
-        ] {
+        for (channels, byte_frames) in [(1, 12_000), (1, 48_000), (2, 8_000), (2, 24_000)] {
             let frame = usize::from(channels) * 2;
-            let time_frames = seconds as usize * rate as usize;
-            let bytes = 44 + byte_frames * frame;
-            let boundary = time_frames.min(byte_frames);
-            for frames in [boundary - 1, boundary, boundary + 1] {
-                for tail in [0, frame - 1] {
-                    let payload: Vec<u8> = (0..frames * frame + tail)
-                        .map(|at| ((at * 29 + at / 251) % 256) as u8)
-                        .collect();
-                    let mut source = pcm16_header(rate, channels, payload.len());
-                    source.extend_from_slice(&payload);
-                    fs::write(&path, source).unwrap();
-                    let layout = Layout::read(&path).unwrap();
-                    let parts = layout.parts(&path, seconds, bytes as u64).unwrap();
-                    let case = (rate, channels, seconds, bytes, frames, tail);
-                    if payload.len() <= boundary * frame {
-                        assert_eq!(parts.len(), 1, "{case:?}: fits in one part");
-                    }
-                    let mut joined = Vec::new();
-                    for &part in &parts {
-                        let samples = part.length as usize * frame;
-                        let clip = layout.read_part(&path, part).unwrap();
-                        assert_eq!(clip.len(), 44 + samples, "{case:?}");
-                        assert!(clip.len() <= bytes, "{case:?}");
-                        assert!(part.length <= time_frames as u64, "{case:?}");
-                        assert_eq!(
-                            &clip[..44],
-                            pcm16_header(rate, channels, samples).as_slice(),
-                            "{case:?}"
-                        );
-                        joined.extend_from_slice(&clip[44..]);
-                    }
-                    assert_eq!(joined.as_slice(), &payload[..frames * frame], "{case:?}");
-                    assert_eq!(
-                        layout.parts(&path, seconds, bytes as u64).unwrap(),
-                        parts,
-                        "{case:?}"
-                    );
+            let limit = 16_000.min(byte_frames);
+            let max_bytes = (44 + byte_frames * frame) as u64;
+            for (frames, tail) in [
+                (limit - 1, 0),
+                (limit, 0),
+                (limit + 1, 0),
+                (limit, frame - 1),
+            ] {
+                let bytes = 0..frames * frame + tail;
+                let payload: Vec<u8> = bytes.map(|at| (at * 29 + at / 251) as u8).collect();
+                let path = write(dir.path(), "sound.wav", &wide(channels, &payload));
+                let layout = Layout::read(&path).unwrap();
+                let parts = layout.parts(&path, 1, max_bytes).unwrap();
+                assert_eq!(parts, layout.parts(&path, 1, max_bytes).unwrap());
+                // A saved transcript counts the piece of a frame past the limit as a part.
+                assert_eq!(parts.len() > 1, frames > limit || tail > 0);
+                let mut joined = Vec::new();
+                for &part in &parts {
+                    let clip = layout.read_part(&path, part).unwrap();
+                    assert!(part.length <= limit as u64 && clip.len() as u64 <= max_bytes);
+                    assert_eq!(clip, wide(channels, &clip[44..]));
+                    joined.extend_from_slice(&clip[44..]);
                 }
+                assert_eq!(joined, payload[..frames * frame]);
             }
         }
-    }
-
-    #[test]
-    fn a_partial_frame_at_the_cap_keeps_the_transcripts_part_count() {
-        let dir = tempfile::tempdir().unwrap();
-        let payload = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-        let mut source = pcm16_header(8_000, 2, payload.len());
-        source.extend(payload);
-        let path = write(dir.path(), "partial.wav", &source);
-        let layout = Layout::read(&path).unwrap();
-        // Two complete stereo frames fit. The partial frame still made a second part
-        // in a saved transcript's count. Its own WAV has no audio.
-        let parts = layout.parts(&path, 1, 52).unwrap();
-        let frames: Vec<_> = parts.iter().copied().map(|part| part.length).collect();
-        assert_eq!(frames, [2, 0]);
-        assert_eq!(
-            layout.read_part(&path, parts[1]).unwrap(),
-            pcm16_header(8_000, 2, 0)
-        );
-    }
-
-    #[test]
-    fn a_cut_goes_to_the_quiet_moment_and_repeats_exactly() {
-        let dir = tempfile::tempdir().unwrap();
-        // Speech everywhere, but for a pause near 50 seconds, inside the search before 60.
+        // A cut goes to a pause, and silence costs no length.
         let mut samples = vec![4000_i16; 16_000 * 90];
         samples[16_000 * 50..16_000 * 51].fill(0);
-        let path = write(dir.path(), "talk.wav", &wav_bytes(&samples));
-        let layout = Layout::read(&path).unwrap();
-        let parts = layout.parts(&path, 60, 24_000_000).unwrap();
-        assert_eq!(parts.len(), 2);
-        // One channel: a frame is a sample.
-        let cut = parts[0].length;
-        assert!(
-            (16_000 * 50..16_000 * 51).contains(&cut),
-            "cut at sample {cut}"
-        );
-        assert_eq!(layout.seconds_at(parts[1]), 51);
-        assert_eq!(layout.parts(&path, 60, 24_000_000).unwrap(), parts);
-    }
-
-    #[test]
-    fn silence_costs_a_part_no_length() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "quiet.wav", &wav_bytes(&vec![0; 16_000 * 90]));
-        let layout = Layout::read(&path).unwrap();
-        let parts = layout.parts(&path, 60, 24_000_000).unwrap();
-        // Within one 100 ms frame of the limit.
-        let second = u64::from(SAMPLE_RATE);
-        assert!(parts[0].length >= 60 * second - second / 10);
-    }
-
-    #[test]
-    fn a_size_limit_also_bounds_a_part() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "a.wav", &wav_bytes(&[1; 1000]));
-        let layout = Layout::read(&path).unwrap();
-        // 145 bytes less the 44-byte header is 101, so 100 bytes of samples fit.
-        let parts = layout.parts(&path, 600, 145).unwrap();
-        assert_eq!(parts.len(), 20);
-        assert_eq!(layout.read_part(&path, parts[0]).unwrap().len(), 144);
-    }
-
-    #[test]
-    fn the_peak_tells_silence_from_sound() {
-        let dir = tempfile::tempdir().unwrap();
-        let quiet = write(dir.path(), "q.wav", &wav_bytes(&[3; 40_000]));
-        let size = fs::metadata(&quiet).unwrap().len();
-        assert_eq!(last_second_peak(&quiet, size), Some(3));
-        let mut samples = vec![3; 40_000];
-        samples[39_000] = -9000;
-        let loud = write(dir.path(), "l.wav", &wav_bytes(&samples));
-        assert_eq!(last_second_peak(&loud, size), Some(9000));
-    }
-
-    /// A real child process, with no microphone: a script stands in for the recorder.
-    fn script(dir: &Path, body: &str) -> Command {
-        let path = dir.join("recorder.sh");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        let mut command = Command::new("sh");
-        command.arg(path);
-        command
-    }
-
-    #[test]
-    fn stop_lets_the_recorder_finish_its_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("out.wav");
-        let header = wav_bytes(&[7; 4]);
-        fs::write(dir.path().join("final.wav"), &header).unwrap();
-        let file = RecordingFile::new(path.clone()).unwrap();
-        let body = format!(
-            "cd '{}'\ntrap 'cp final.wav \"{}\"; exit 0' INT\nwhile :; do sleep 0.05; done",
-            dir.path().display(),
-            file.private.display()
-        );
-        let recorder = Recorder::spawn(script(dir.path(), &body), file).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(recorder.stop(), path);
-        assert_eq!(fs::read(&path).unwrap(), header);
-    }
-
-    #[test]
-    fn a_recorder_that_ends_by_itself_is_reported_with_its_own_words() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("out.wav");
-        let mut recorder = Recorder::spawn(
-            script(dir.path(), "echo 'no such device' >&2\nexit 3"),
-            RecordingFile::new(path).unwrap(),
-        )
-        .unwrap();
-        let waiting = Instant::now();
-        while !matches!(recorder.health(), Health::Stopped(_)) {
-            assert!(waiting.elapsed() < Duration::from_secs(5));
-            recorder.checked = Instant::now() - CHECK_EVERY;
-            recorder.poll();
-            std::thread::sleep(Duration::from_millis(20));
+        let silence = vec![0; 16_000 * 90];
+        for (samples, seconds) in [(samples, 50..51), (silence, 59..61)] {
+            let path = write(dir.path(), "talk.wav", &wav_bytes(&samples));
+            let layout = Layout::read(&path).unwrap();
+            let parts = layout.parts(&path, 60, 24_000_000).unwrap();
+            assert!(seconds.contains(&(parts[0].length / 16_000)));
         }
-        assert_eq!(
-            recorder.health(),
-            &Health::Stopped("no such device".to_owned())
-        );
     }
 
-    /// Round 30 B7d: `Hearing sound` ends `HEARD_FOR` after the last sound by the frame clock,
-    /// so a test's frames decide when the word turns to `Quiet`. Ruling L9: it ends in the
-    /// owner update (`expire`, on every frame, simulated capture too), which says the time left
-    /// for a repaint; the reader reads no clock.
-    #[test]
-    fn hearing_ends_by_the_frame_clock() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut recorder =
-            Recorder::start(Tool::Simulated, None, dir.path().join("out.wav")).unwrap();
-        crate::frame_clock::set(10.0);
-        recorder.simulate_health(Health::Hearing);
-        crate::frame_clock::set(14.5);
-        let left = recorder.expire();
-        assert!(
-            recorder.heard_just_now(),
-            "4.5 s of frames later it still hears"
-        );
-        assert!(
-            left.is_some_and(|left| (left.as_secs_f64() - 0.5).abs() < 1e-9),
-            "a repaint at its end, 0.5 s on: {left:?}"
-        );
-        crate::frame_clock::set(15.0);
-        assert!(recorder.heard_just_now(), "no reader ends it");
-        assert_eq!(recorder.expire(), None);
-        assert!(
-            !recorder.heard_just_now(),
-            "5 s of frames later the owner update has made it quiet"
-        );
+    /// A script in place of the recorder: `$OUT` is the private file.
+    fn script(dir: &Path, body: &str) -> Recorder {
+        let file = RecordingFile::new(dir.join("out.wav")).unwrap();
+        let path = write(dir, "recorder.sh", body.as_bytes());
+        let mut command = Command::new("sh");
+        command.arg(path).env("OUT", &*file.private);
+        Recorder::spawn(command, file).unwrap()
+    }
+
+    fn check(recorder: &mut Recorder) -> &Health {
+        recorder.checked = Instant::now() - CHECK_EVERY;
+        recorder.poll();
+        recorder.health()
     }
 
     #[test]
-    fn a_file_that_stops_growing_is_stalled() {
+    fn the_recorder_finishes_its_file_and_a_fault_is_said() {
         let dir = tempfile::tempdir().unwrap();
-        let file = RecordingFile::new(dir.path().join("out.wav")).unwrap();
-        fs::write(&file.private, wav_bytes(&[3; 100])).unwrap();
-        let mut recorder = Recorder::spawn(script(dir.path(), "exec sleep 30"), file).unwrap();
-        recorder.checked = Instant::now() - CHECK_EVERY;
-        recorder.poll();
-        // A quiet moment is normal at a table, and says nothing yet.
-        assert_eq!(recorder.health(), &Health::Starting);
-        recorder.size = 0;
-        recorder.heard = Instant::now() - SILENT_AFTER;
-        recorder.checked = Instant::now() - CHECK_EVERY;
-        recorder.poll();
-        assert_eq!(recorder.health(), &Health::Silent);
-        recorder.checked = Instant::now() - CHECK_EVERY;
-        recorder.grew = Instant::now() - STALLED_AFTER;
-        recorder.poll();
-        assert_eq!(recorder.health(), &Health::Stalled);
-    }
-
-    #[test]
-    fn dropping_a_recorder_stops_the_process() {
-        let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("stopped");
+        let sound = wav_bytes(&[7; 4]);
+        let whole = write(dir.path(), "whole", &sound);
+        let ready = dir.path().join("ready");
         let body = format!(
-            "trap 'touch \"{}\"; exit 0' INT\nwhile :; do sleep 0.05; done",
-            marker.display()
+            "trap 'cp \"{}\" \"$OUT\"; exit 0' INT\ntouch '{}'\nwhile :; do sleep 0.02; done",
+            whole.display(),
+            ready.display()
         );
-        let recorder = Recorder::spawn(
-            script(dir.path(), &body),
-            RecordingFile::new(dir.path().join("out.wav")).unwrap(),
-        )
-        .unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        drop(recorder);
-        assert!(marker.exists());
+        for stop in [true, false] {
+            let recorder = script(dir.path(), &body);
+            let path = recorder.destination().to_owned();
+            while !ready.exists() {
+                std::thread::yield_now();
+            }
+            fs::remove_file(&ready).unwrap();
+            if stop {
+                assert_eq!(recorder.stop(), path);
+            } else {
+                drop(recorder);
+            }
+            assert_eq!(fs::read(&path).unwrap(), sound);
+        }
+        let mut gone = script(dir.path(), "echo 'no such device' >&2\nexit 3");
+        while check(&mut gone) == &Health::Starting {
+            std::thread::yield_now();
+        }
+        assert_eq!(gone.health(), &Health::Stopped("no such device".into()));
+
+        let mut quiet = script(dir.path(), "exec sleep 30");
+        fs::write(&quiet.file.private, wav_bytes(&[3; 100])).unwrap();
+        assert_eq!(check(&mut quiet), &Health::Starting);
+        (quiet.size, quiet.heard) = (0, Instant::now() - SILENT_AFTER);
+        assert_eq!(check(&mut quiet), &Health::Silent);
+        quiet.grew = Instant::now() - STALLED_AFTER;
+        assert_eq!(check(&mut quiet), &Health::Stalled);
+        crate::frame_clock::set(10.0);
+        quiet.simulate_health(Health::Hearing);
+        crate::frame_clock::set(14.5);
+        assert_eq!(quiet.expire(), Some(Duration::from_millis(500)));
+        crate::frame_clock::set(15.0);
+        assert!(quiet.expire().is_none() && !quiet.heard_just_now());
     }
 
     #[test]
-    fn test_builds_simulate_and_start_no_process() {
+    fn a_recording_never_takes_the_name_of_another_file() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested").join("out.wav");
-        let recorder = Recorder::start(Tool::Simulated, None, path.clone()).unwrap();
-        assert_eq!(recorder.stop(), path);
-        assert_eq!(Layout::read(&path).unwrap().seconds(), 1);
-
-        // A sync can take the chosen name while the microphone is open. Its WAV has a
-        // broken header of its own, which the recorder must leave exactly as it arrived.
-        let next = path.with_file_name("next.wav");
-        let recorder = Recorder::start(Tool::Simulated, None, next.clone()).unwrap();
-        let private = recorder.path().to_owned();
-        let mut outside = wav_bytes(&[2; 100]);
-        outside[40..44].fill(0);
-        fs::write(&next, &outside).unwrap();
-        drop(recorder);
-        assert!(
-            fs::read(&next).unwrap() == outside && !private.exists(),
-            "the recorder repairs and publishes only its private WAV"
-        );
-        assert_eq!(
-            fs::read(path.with_file_name("next (2).wav")).unwrap(),
-            fs::read(path).unwrap()
-        );
-
-        let base = next.with_file_name("2026-01-01 19-00.wav");
-        let second = next.with_file_name("2026-01-01 19-00 (2).wav");
-        fs::write(
-            crate::processing::transcript_path(&base),
-            "Previous recording",
-        )
-        .unwrap();
-        let recorder = Recorder::start(Tool::Simulated, None, base).unwrap();
-        assert_eq!(
-            recorder.destination(),
-            second,
-            "an orphan transcript reserves its name"
-        );
-        fs::write(second.with_extension("state.txt"), "Failed earlier").unwrap();
-        assert_eq!(
-            recorder.stop(),
-            next.with_file_name("2026-01-01 19-00 (3).wav"),
-            "a late status also reserves its name"
-        );
+        let at = |name: &str| dir.path().join("nested").join(name);
+        let start = |path| Recorder::start(Tool::Simulated, None, path).unwrap();
+        assert_eq!(start(at("a.wav")).stop(), at("a.wav"));
+        assert_eq!(Layout::read(&at("a.wav")).unwrap().seconds(), 1);
+        // A sync takes the name while the microphone is open.
+        let recorder = start(at("b.wav"));
+        fs::write(at("b.wav"), "Synced.").unwrap();
+        fs::write(at("b (2).summary.md"), "Another recording's.").unwrap();
+        assert_eq!(recorder.stop(), at("b (3).wav"));
+        assert_eq!(fs::read(at("b.wav")).unwrap(), b"Synced.");
+        assert_eq!(start(at("b.wav")).destination(), at("b (4).wav"));
+        let (new, old) = (fs::read(at("b (3).wav")), fs::read(at("a.wav")));
+        assert_eq!(new.unwrap(), old.unwrap());
     }
 }

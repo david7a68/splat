@@ -13,7 +13,6 @@ use uuid::Uuid;
 pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
-/// Where a run's own text ends. Saved runs hold both parts in one string.
 pub const SETUP_HEADING: &str = "## Setup (DM reference)";
 
 pub fn find_run(directory: &Path, campaign: Uuid, id: Uuid) -> Result<PathBuf, String> {
@@ -21,7 +20,6 @@ pub fn find_run(directory: &Path, campaign: Uuid, id: Uuid) -> Result<PathBuf, S
     check_run(directory, campaign, id, &known).map_err(FindRunFault::message)
 }
 
-/// Why a run's file was not found: its folder, or no single file holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FindRunFault {
     Folder(RunFolderFault),
@@ -37,8 +35,6 @@ impl FindRunFault {
     }
 }
 
-/// The one file of run `id` in the folder now. A file that did not change since `known` is not
-/// read again.
 pub(crate) fn check_run(
     directory: &Path,
     campaign: Uuid,
@@ -104,7 +100,6 @@ pub enum RunFolderFault {
         folder: PathBuf,
         cause: &'static str,
     },
-    /// The setting names no folder that Splat can use: a complete sentence.
     Setting(String),
 }
 
@@ -178,7 +173,6 @@ pub struct SavedRunInfo {
     pub outcome: String,
     pub saved_at: Option<u64>,
     pub unsent: Vec<String>,
-    /// The bytes the row was drawn from, when the list could read them.
     pub seen: Option<Print>,
 }
 
@@ -213,8 +207,6 @@ pub struct RunTarget {
 }
 
 impl SavedRunInfo {
-    /// Whether this open run stands over `row`. Another fight that a sync put at its file, and a
-    /// second file with its id, stay in the list.
     pub fn covers(&self, row: &Self) -> bool {
         row.path == self.path && row.id.is_some() && row.id == self.id
     }
@@ -265,7 +257,6 @@ impl RunTarget {
     }
 }
 
-/// A run file the DM deleted, kept in memory for one step of undo.
 pub struct DeletedRun {
     path: PathBuf,
     bytes: Vec<u8>,
@@ -307,7 +298,6 @@ impl DeletedRun {
         design::outcome::Fault::cause(self).as_str().to_owned()
     }
 
-    /// Remove the file that the row was drawn from, and no other bytes.
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
         let changed = || Refusal::Changed.words(&info.path);
         let seen = info.seen.as_ref().ok_or_else(changed)?;
@@ -324,7 +314,6 @@ impl DeletedRun {
         })
     }
 
-    /// Put the file back with its time, which sorts the lists. A file that is there now stays.
     pub fn restore(&self) -> Result<(), String> {
         let made = file_batch::create_dated(&self.path, &self.bytes, self.saved_at);
         made.map_err(|error| match error.kind() {
@@ -346,7 +335,6 @@ impl Kept for DeletedRun {
     }
 }
 
-/// The campaign's deleted runs, which Encounters and the Session plan share.
 #[derive(Clone, Default)]
 pub struct RunDeletions(std::rc::Rc<std::cell::RefCell<Deletions>>);
 
@@ -401,7 +389,6 @@ impl RunDeletions {
     }
 }
 
-/// A run's read-aloud text and notes, and its setup's technical details, if it has them.
 pub fn prep_parts(setup_details: &str) -> (&str, Option<&str>) {
     match setup_details.split_once(SETUP_HEADING) {
         Some((prep, technical)) => (prep.trim(), Some(technical.trim())),
@@ -409,7 +396,6 @@ pub fn prep_parts(setup_details: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// One vocabulary for every place a run's state is shown. Round zero means setup.
 pub fn state_words(round: u64, paused: bool, ended: bool) -> String {
     let state = match round {
         _ if ended => return format!("Ended · Round {}", round.max(1)),

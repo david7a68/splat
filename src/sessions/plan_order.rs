@@ -14,9 +14,8 @@
 //! while the order is still the one the move left (`Book::undo_placed`). Else it keeps the file,
 //! says why and stays. A later move that writes the same file ends the older moves' Undo for
 //! that file, because it could no longer work.
-use super::{Sessions, kept};
+use super::Sessions;
 use crate::{
-    design::{self, Tone},
     sessions::{ActFault, Apply},
     timeline::Book,
 };
@@ -293,11 +292,8 @@ impl Sessions {
                 let id = &ids[plan_move.from];
                 let target = &ids[plan_move.to];
                 if let Err(why) = place_event(book, session, ids, id, target, plan_move.up()) {
-                    return self.say(
-                        Tone::Warning,
-                        format!("“{}” was not moved. {why}", plan_move.name),
-                        Some(session),
-                    );
+                    let name = &plan_move.name;
+                    return self.acts.refuse(format!("“{name}” was not moved. {why}"));
                 }
                 self.plan_row_focus = Some(moved);
             }
@@ -311,109 +307,21 @@ impl Sessions {
                         // A move that waits in the draft follows the save that writes it.
                         Ok(undo) | Err(ActFault::NotSaved(_, undo)) => undo,
                         Err(fault) => {
-                            return self.say_note_not_moved(&moved, &plan_move.name, &fault, false);
+                            let (name, why) = (&plan_move.name, fault.words());
+                            return self.acts.refuse(format!("“{name}” was not moved. {why}"));
                         }
                     };
                 self.plan_row_focus = Some(plan_move.part.id(&order, plan_move.to));
-                let session = self.of_session(Some(session));
-                self.moved_rows
-                    .entry(session.clone())
-                    .or_default()
-                    .record(kept::MovedRow {
-                        session,
-                        up: plan_move.up(),
-                        name: plan_move.name,
-                        before: moved,
-                        wrote,
-                    });
+                let way = if plan_move.up() { "up" } else { "down" };
+                let words = format!("Moved “{}” {way}.", plan_move.name);
+                let undo = format!("Undo move {}", plan_move.name);
+                self.keep_left(&session.to_string(), super::files::Left::Act(wrote));
+                self.acts.done(session, words, undo, move |sessions| {
+                    sessions.undo_left(&session.to_string())?;
+                    sessions.plan_row_focus = Some(moved.clone());
+                    Ok(())
+                });
             }
-        }
-    }
-
-    pub(super) fn undo_plan_move(&mut self, ticket: design::results::Ticket) {
-        let Some(session) = self.selected else {
-            return;
-        };
-        let key = self.of_session(Some(session));
-        let (Some(moves), Some(draft)) = (self.moved_rows.get_mut(&key), &mut self.draft) else {
-            return;
-        };
-        // Written, the Undo puts back that write's bytes. Still waiting in the draft that made
-        // it, the move leaves that draft. The note's own state reports a failed save.
-        match moves
-            .undo(&ticket, &key.root)
-            .apply(|moved| match moved.wrote.undo(draft) {
-                Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-                Err(fault) => Err(Box::new((moved.before.clone(), moved.name.clone(), fault))),
-            }) {
-            Ok((moved, ())) => self.plan_row_focus = Some(moved.before),
-            Err(design::results::ByTicket::Failed(why)) => {
-                let (row, name, fault) = *why;
-                self.say_note_not_moved(&row, &name, &fault, true);
-            }
-            Err(design::results::ByTicket::Gone) => {}
-        }
-    }
-
-    /// A refused move or Undo move, in the plan's notice: what was not moved, and why.
-    fn say_note_not_moved(&mut self, row: &RowId, name: &str, fault: &ActFault, undo: bool) {
-        let session = self.selected;
-        let within = self
-            .notes
-            .iter()
-            .find(|note| Some(note.id) == session)
-            .map(crate::sessions::Note::label)
-            .and_then(design::results::Name::new)
-            .unwrap_or(design::results::Name::fallback(
-                design::results::Fallback::ThatSession,
-            ));
-        let kind = match row {
-            RowId::Event(_) => design::results::Kind::Event,
-            RowId::Item { line, .. } if line.contains("[[") && !is_task(line) => {
-                design::results::Kind::PlanLine
-            }
-            RowId::Item { .. } => design::results::Kind::Scene,
-        };
-        let what = design::results::Thing::new(
-            kind,
-            design::results::Name::new(name).unwrap_or(design::results::Name::fallback(
-                design::results::Fallback::ThisScene,
-            )),
-        );
-        let act = if undo {
-            design::results::FailedAct::NotMovedBack { what, within }
-        } else {
-            design::results::FailedAct::NotMoved { what, within }
-        };
-        let (cause, step) = kept::note_cause(fault, undo);
-        let words =
-            design::results::Refusal::new(act, cause, design::results::Recovery::First(step))
-                .words()
-                .as_str()
-                .to_owned();
-        self.say(Tone::Warning, words, session);
-    }
-
-    /// The open session's last move of a line in its note.
-    pub(super) fn moved_lines<'f>(
-        &self,
-        frame: &'f design::outcome::PaneFrame,
-        messages: &mut design::outcome::Messages<'f, super::SessionAct>,
-        pressed: super::SessionAct,
-    ) {
-        use design::outcome::{Said, UndoStep, Verb};
-        let Some(session) = self.selected else {
-            return;
-        };
-        let line = |name: &str, up: bool| {
-            let way = if up { "up" } else { "down" };
-            Said::new(crate::sentence!("Moved “{}” {}.", name, way))
-                .undo(UndoStep::of(Verb::Move, name.to_owned()).pressed_as(pressed.clone()))
-                .into()
-        };
-        let key = self.of_session(Some(session));
-        if let Some(shown) = self.moved_rows.get(&key).and_then(|moves| moves.get(&key)) {
-            messages.kept(shown.outcome(frame, |moved| line(&moved.name, moved.up)));
         }
     }
 
@@ -457,12 +365,6 @@ fn place_event(
         Some(target.to_owned())
     };
     book.place(id, after.as_deref())
-}
-
-/// Whether a plan line is a task line (a scene's box).
-fn is_task(line: &str) -> bool {
-    let rest = line.trim_start();
-    rest.starts_with("- [") || rest.starts_with("* [")
 }
 
 #[cfg(test)]

@@ -155,7 +155,7 @@ pub(super) fn page_acts(
         lines.extend(kit::acts(
             "world-thread-result",
             scope,
-            acts.filter(|act| Acts::is_refusal(act) || act.object == note.to_string()),
+            acts.filter(|act| Acts::is_refusal(act) || act.object.contains(&note.to_string())),
             cx,
             |root| &mut root.app.sessions,
             |sessions| &mut sessions.thread_acts,

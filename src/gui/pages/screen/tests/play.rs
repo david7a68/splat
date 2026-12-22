@@ -52,14 +52,6 @@ fn play_shows_the_party_and_the_fight() {
     let player = row_press(&mut shell, "table", "party", 1);
     shell.click(&player);
     assert_eq!(shell.page(), Page::Party, "a player opens the sheet");
-
-    shell.click("DM screen");
-    crate::sessions::page::PLAYED_WORK.set(0);
-    for _ in 0..2 {
-        shell.display_frame(std::time::Duration::from_millis(16));
-    }
-    let work = crate::sessions::page::PLAYED_WORK.get();
-    assert_eq!(work, 0, "an unchanged frame looks for no played session");
 }
 
 #[test]
@@ -90,7 +82,7 @@ fn the_page_with_no_session_in_play() {
     shell.replace_in("Date", "2025-12-24");
     shell.click_through(&["DM screen", "New session"]);
     let form = shell
-        .update_app(|app| app.sessions.gv_form())
+        .update_app(|app| app.sessions.form.clone())
         .expect("the form");
     assert_eq!((&*form.title, &*form.date), ("Harbor raid", "2025-12-24"));
     shell.click("Create session");

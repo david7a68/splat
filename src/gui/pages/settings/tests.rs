@@ -400,7 +400,7 @@ fn recording_tab() {
     shell.update_app(|app| {
         let slot = crate::credentials::KeySlot::Speech;
         app.processing.choose_service(slot, "Groq");
-        app.sessions.gv_open_processing_settings(
+        app.sessions.open_processing_settings(
             app.processing
                 .problem(crate::processing::AudioPlan::All)
                 .expect("missing OpenAI key"),
@@ -471,7 +471,7 @@ fn recording_tab() {
     assert_eq!(in_use(&mut shell), mine);
     assert!(!rail(&mut shell));
     shell.click("Campaigns and account");
-    shell.update_app(|app| app.sessions.gv_choose_recording_input());
+    shell.update_app(|app| app.sessions.choose_recording_input());
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     shell.expect_no_target("Table microphone", "the list is closed");
     shell.press("enter");

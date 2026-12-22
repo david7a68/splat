@@ -1138,7 +1138,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(!shell.lookup_open(), "Escape closed Lookup");
     shell.click("id:session-empty-new");
     assert_eq!(
-        shell.update_app(|app| app.sessions.gv_form().unwrap().title),
+        shell.update_app(|app| app.sessions.form.clone().unwrap().title),
         "Bridge night"
     );
     // The typed title is work a close would lose: the close button asks first, and so does
@@ -1489,7 +1489,7 @@ fn the_switcher_changes_the_campaign() {
     let session = locked(&mut shell);
     shell.click_through(&["Library", "Session draft"]);
     assert_eq!(
-        shell.update_app(|app| app.sessions.gv_form().unwrap().title),
+        shell.update_app(|app| app.sessions.form.clone().unwrap().title),
         "The winter court"
     );
     shell.click("Create session");
@@ -3690,7 +3690,7 @@ fn discard_and_close_leaves_the_file() {
     // A pending edit arrives while the same warning is open. Only its contents change.
     let library_only = shell.read_app(crate::gui::CloseReview::read).unwrap();
     shell.update_and_notify(|root| {
-        use crate::sessions::page::gpui_facade::FormField;
+        use crate::sessions::page::FormField;
         root.app
             .sessions
             .gv_form_set(FormField::Title, "A winter night");
@@ -4087,7 +4087,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     let chosen = |shell: &mut Shell| {
         shell.read_app(|app| {
             (
-                app.sessions.selected(),
+                app.sessions.gv_selected(),
                 app.world_page.selected(),
                 app.library.selected(),
                 app.party.by_hand.selected,

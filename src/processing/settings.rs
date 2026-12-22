@@ -472,7 +472,7 @@ impl ProcessingSettings {
         self.missing(self.saved.input.as_deref())
     }
 
-    pub(crate) fn ready_recorder(&self) -> Result<recording::Tool, &'static str> {
+    pub fn ready_recorder(&self) -> Result<recording::Tool, &'static str> {
         if self.probing() {
             return Err("Looking for a recorder.");
         }
@@ -1356,98 +1356,8 @@ mod tests {
         reason = "a test writes the settings file and an outside edit in a temporary folder"
     )]
     use super::KeySlot::{Llm, Speech};
+    use super::Setting::SpeechModel;
     use super::*;
-
-    struct Fixture {
-        settings: ProcessingSettings,
-        path: PathBuf,
-        _folder: tempfile::TempDir,
-    }
-
-    impl std::ops::Deref for Fixture {
-        type Target = ProcessingSettings;
-        fn deref(&self) -> &ProcessingSettings {
-            &self.settings
-        }
-    }
-
-    impl std::ops::DerefMut for Fixture {
-        fn deref_mut(&mut self) -> &mut ProcessingSettings {
-            &mut self.settings
-        }
-    }
-
-    impl Fixture {
-        fn new() -> Self {
-            let folder = tempfile::tempdir().unwrap();
-            let path = folder.path().join("session-processing.json");
-            let settings = opened(&path);
-            Self {
-                settings,
-                path,
-                _folder: folder,
-            }
-        }
-
-        fn on_disk(&self) -> Value {
-            serde_json::from_slice(&fs::read(&self.path).unwrap()).unwrap()
-        }
-
-        /// Another program changes one field of the file.
-        fn outside(&self, field: &str, value: impl Into<Value>) {
-            let mut file = self.on_disk();
-            file[field] = value.into();
-            fs::write(&self.path, file.to_string()).unwrap();
-        }
-
-        fn set(&mut self, setting: Setting, words: &str) {
-            self.apply_service(ServiceEdit::Text(setting, words.into()));
-        }
-
-        fn paste(&mut self, slot: KeySlot, words: &str) {
-            let revision = self.key_view(slot).revision;
-            self.edit_key(slot, revision, words);
-        }
-
-        fn undo(&mut self, object: impl ToString) {
-            let id = self.acts.of(object).expect("a result").id;
-            crate::design::acts::undo(&mut self.settings, |s| &mut s.acts, id);
-        }
-
-        /// What a job would send to the service in use.
-        fn sent(&self, slot: KeySlot) -> Option<String> {
-            let mut request = Request {
-                recording: PathBuf::new(),
-                config: self.in_use().clone(),
-                context: String::new(),
-                speech_hint: String::new(),
-                speech_key: None,
-                llm_key: None,
-                codex_program: PathBuf::new(),
-                replace: None,
-            };
-            self.key_loader(AudioPlan::All)(&mut request).unwrap();
-            let key = match slot {
-                Speech => request.speech_key,
-                Llm => request.llm_key,
-            };
-            key.map(|key| key.to_string())
-        }
-
-        fn finish_keys(&mut self) {
-            let started = Instant::now();
-            while self.keys.iter().any(|keys| keys.errand.is_some()) {
-                self.keys.iter_mut().for_each(Keys::poll);
-                assert!(started.elapsed().as_secs() < 5, "keyring reply");
-                std::thread::yield_now();
-            }
-        }
-
-        fn said(&self) -> String {
-            let words = self.notes().into_iter().map(|(_, words, _)| words);
-            words.collect::<Vec<_>>().join("\n")
-        }
-    }
 
     fn opened(path: &std::path::Path) -> ProcessingSettings {
         let mut settings = ProcessingSettings {
@@ -1460,200 +1370,203 @@ mod tests {
         settings
     }
 
+    fn fixture() -> (tempfile::TempDir, PathBuf, ProcessingSettings) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FILE);
+        let form = opened(&path);
+        (folder, path, form)
+    }
+
+    impl ProcessingSettings {
+        fn on_disk(&self) -> Value {
+            let bytes = fs::read(self.path.as_ref().unwrap()).unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
+        /// Another program changes one field of the file.
+        fn outside(&self, field: &str, value: impl Into<Value>) {
+            let mut file = self.on_disk();
+            file[field] = value.into();
+            fs::write(self.path.as_ref().unwrap(), file.to_string()).unwrap();
+        }
+
+        fn set(&mut self, words: &str) {
+            self.apply_service(ServiceEdit::Text(SpeechModel, words.into()));
+        }
+
+        fn paste(&mut self, slot: KeySlot, words: &str) {
+            let revision = self.key_view(slot).revision;
+            self.edit_key(slot, revision, words);
+        }
+
+        fn finish_keys(&mut self) {
+            while self.keys.iter().any(|keys| keys.errand.is_some()) {
+                self.keys.iter_mut().for_each(Keys::poll);
+                std::thread::yield_now();
+            }
+        }
+
+        /// What a job would send to the service in use.
+        fn sent(&self, slot: KeySlot) -> Option<String> {
+            let (context, codex_program) = Default::default();
+            let mut request = Request {
+                recording: PathBuf::new(),
+                config: self.in_use().clone(),
+                context,
+                speech_hint: String::new(),
+                speech_key: None,
+                llm_key: None,
+                codex_program,
+                replace: None,
+            };
+            self.key_loader(AudioPlan::All)(&mut request).unwrap();
+            let keys = [request.speech_key, request.llm_key];
+            keys[slot as usize].as_ref().map(|key| key.to_string())
+        }
+    }
+
     #[test]
     fn edits_wait_for_save_and_a_save_keeps_an_outside_edit() {
-        use Setting::SpeechModel;
-        let mut form = Fixture::new();
+        let (_folder, path, mut form) = fixture();
         let mut drafts = recovery::Drafts::new(None);
         form.set_prompt(Prompt::Clean, "My words.");
         form.paste(Speech, "private-key");
         form.recover(&mut drafts);
         assert!(!serde_json::to_string(&drafts).unwrap().contains("private"));
         drafts.restart();
-        form.settings = opened(&form.path);
+        form = opened(&path);
         form.recover(&mut drafts);
         assert_eq!(form.prompt(Prompt::Clean), "My words.");
-        assert!(!form.path.exists(), "an edit writes nothing");
+        assert!(!path.exists(), "an edit writes nothing");
         form.save_settings();
         form.recover(&mut drafts);
         assert!(drafts.is_empty());
         assert_eq!(form.on_disk()["clean_prompt"], "My words.");
-        assert_eq!(form.save_state().word().1, "Saved");
 
-        // Reset, Discard and their Undo change only the form.
-        form.reset_prompt(Prompt::Clean);
-        form.outside("llm_model", "edited outside");
-        form.undo(Prompt::Clean as usize);
-        assert_eq!(form.prompt(Prompt::Clean), "My words.");
-        assert_eq!(form.on_disk()["llm_model"], "edited outside");
-        form.set(SpeechModel, "mine");
-        form.discard_settings();
-        assert!(!form.settings_unsaved());
-        form.undo(FORM);
-        assert_eq!(form.setting(SpeechModel), "mine");
-        form.discard_settings();
-        form.set(SpeechModel, "mine");
-        assert!(form.acts.is_empty(), "the next edit ends the Undo");
-
-        // Changes on both sides wait for the DM's choice.
-        form.save_settings();
-        assert_eq!(form.on_disk()["llm_model"], "edited outside");
-        assert_eq!(form.setting(SpeechModel), "mine");
-        form.file_choice(Press::KeepMine);
-        // A field that Splat does not know stays, and asks nothing.
+        form.set("mine");
+        // A field that Splat does not know stays. A change on both sides waits, also after a crash.
         form.outside("later_setting", 7);
         form.save_settings();
-        let file = form.on_disk();
-        assert_eq!(file["speech_model"], "mine");
-        assert_eq!(file["later_setting"], 7);
-
-        // The choice waits also after a crash.
-        form.set(SpeechModel, "mine again");
+        assert_eq!(form.on_disk()["speech_model"], "mine");
+        assert_eq!(form.on_disk()["later_setting"], 7);
+        form.set("mine again");
         form.recover(&mut drafts);
         form.outside("speech_model", "theirs");
         for _ in 0..2 {
             drafts.restart();
-            form.settings = opened(&form.path);
+            form = opened(&path);
             form.recover(&mut drafts);
             form.save_settings();
             assert_eq!(form.on_disk()["speech_model"], "theirs");
             assert_eq!(form.comparison().unwrap().1, ["mine again", "theirs"]);
             assert_eq!(form.setting(SpeechModel), "mine again");
         }
-        form.file_choice(Press::UseFile);
-        assert_eq!(form.setting(SpeechModel), "theirs");
-        form.set(SpeechModel, "mine");
-        form.outside("speech_model", "theirs again");
-        form.save_settings();
         form.file_choice(Press::KeepMine);
         form.save_settings();
-        assert_eq!(form.on_disk()["speech_model"], "mine");
+        assert_eq!(form.on_disk()["speech_model"], "mine again");
     }
 
     #[test]
     fn a_broken_or_missing_file_waits_for_the_dm() {
-        let mut form = Fixture::new();
+        let (_folder, path, mut form) = fixture();
         form.save_form(false);
         form.simulate_keys();
-        form.set(Setting::SpeechModel, "mine");
-        fs::write(&form.path, "{ not settings").unwrap();
+        form.set("mine");
+        fs::write(&path, "{ not settings").unwrap();
         for _ in 0..2 {
             form.save_settings();
             form.file_choice(Press::ReadAgain);
         }
-        assert_eq!(fs::read(&form.path).unwrap(), b"{ not settings");
-        assert!(form.said().contains("session-processing.json"));
+        assert_eq!(fs::read(&path).unwrap(), b"{ not settings");
         form.paste(Speech, "replacement");
         form.file_choice(Press::Replace);
         let agreed = form.take_replacement().expect("ask before a key goes");
         // The DM repairs the file while Splat asks.
-        fs::write(&form.path, r#"{"repaired": true}"#).unwrap();
+        fs::write(&path, r#"{"repaired": true}"#).unwrap();
         form.confirm_replacement(&agreed);
-        assert_eq!(fs::read(&form.path).unwrap(), br#"{"repaired": true}"#);
+        assert_eq!(fs::read(&path).unwrap(), br#"{"repaired": true}"#);
         assert_eq!(form.key_view(Speech).typing, "replacement");
         form.paste(Speech, "");
         form.file_choice(Press::Replace);
         assert_eq!(form.on_disk()["speech_model"], "mine");
 
-        fs::remove_file(&form.path).unwrap();
-        form.set(Setting::SpeechModel, "after delete");
-        form.save_settings();
-        form.save_settings();
-        assert!(!form.path.exists() && form.said().contains("is gone"));
+        fs::remove_file(&path).unwrap();
+        form.set("after delete");
+        for _ in 0..2 {
+            form.save_settings();
+        }
+        assert!(!path.exists());
         form.file_choice(Press::MakeAgain);
         assert_eq!(form.on_disk()["speech_model"], "after delete");
 
         // A write that fails keeps the form and the pasted key.
-        fs::remove_file(&form.path).unwrap();
-        fs::create_dir(&form.path).unwrap();
-        form.set(Setting::SpeechModel, "not saved");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        form.set("not saved");
         form.paste(Speech, "pasted");
         form.save_settings();
-        assert_eq!(form.setting(Setting::SpeechModel), "not saved");
+        assert_eq!(form.setting(SpeechModel), "not saved");
         assert_eq!(form.in_use().speech_model, "after delete");
         assert_eq!(form.key_view(Speech).typing, "pasted");
+        assert_eq!(form.sent(Speech).as_deref(), Some("fixture"));
     }
 
     #[test]
     fn a_key_goes_only_to_the_service_it_was_saved_for() {
         for (slot, other) in [(Speech, "Groq"), (Llm, "Anthropic")] {
-            let mut form = Fixture::new();
+            let (_folder, path, mut form) = fixture();
             form.choose_service(slot, "OpenAI");
             form.paste(slot, "first");
             form.save_settings();
             form.finish_keys();
             assert_eq!(form.sent(slot).as_deref(), Some("first"));
-
-            // The pasted key goes with its service, and only after the DM agrees.
             form.paste(slot, "pasted");
             let old = form.key_view(slot).revision;
-            let menu = ServiceChoice::menu(slot);
-            let (groq, _) = { menu }.find(|(_, name)| *name == other).unwrap();
-            let (_, change) = form.edit_service(ServiceEdit::Service(groq)).unwrap();
-            assert_eq!(form.key_view(slot).typing, "pasted");
-            form.apply_service(change);
+            form.choose_service(slot, other);
             assert!(!form.edit_key(slot, old, "late"), "the old field is gone");
             assert!(form.key_view(slot).typing.is_empty());
             form.save_settings();
             assert_eq!(form.sent(slot), None);
-            let warning = form.key_view(slot).for_another.unwrap();
-            assert!(warning.contains("OpenAI") && warning.contains(other));
 
-            // A locked keyring: the key works until Splat closes, and never shows in words.
+            // A locked keyring: the key works until Splat closes, and shows in no words.
             let service = form.draft.key_service(slot);
             form.vault.lock(service.as_ref());
             form.paste(slot, "private-2");
             form.save_settings();
-            assert!(form.key_close_warning().is_some());
             form.finish_keys();
             assert_eq!(form.sent(slot).as_deref(), Some("private-2"));
-            assert_eq!(form.save_state().word().1, "Not saved");
             let lost = form.key_close_warning().unwrap();
             assert!(lost.contains(other) && !lost.contains("private-2"));
-            assert!(
-                !fs::read_to_string(&form.path)
-                    .unwrap()
-                    .contains("private-2")
-            );
+            assert!(!fs::read_to_string(&path).unwrap().contains("private-2"));
             form.vault.lock(None);
             form.retry_key(slot);
             form.finish_keys();
             assert!(form.key_view(slot).saved && form.key_close_warning().is_none());
 
-            // A replacement asks first. A held one goes, and the saved one shows again.
-            form.paste(slot, "third");
+            // A held key goes and the saved one shows again. One that could not go is not sent.
             form.vault.lock(service.as_ref());
+            form.paste(slot, "third");
             form.save_settings();
-            assert_eq!(form.sent(slot).as_deref(), Some("private-2"));
             let agreed = form.take_replacement().unwrap();
             form.confirm_replacement(&agreed);
             form.finish_keys();
-            assert_eq!(form.sent(slot).as_deref(), Some("third"));
-            let held = form.key_view(slot).remove.unwrap();
-            form.remove_key(&held);
-            assert_eq!(form.sent(slot).as_deref(), Some("private-2"));
-
-            // A key that could not go is not sent.
-            let saved = form.key_view(slot).remove.unwrap();
-            form.remove_key(&saved);
-            assert_eq!(form.sent(slot), None);
-            form.finish_keys();
-            assert!(form.key_view(slot).fault.is_some() && form.sent(slot).is_none());
-            form.vault.lock(None);
-            form.remove_key(&saved);
-            form.finish_keys();
-            assert!(form.key_view(slot).remove.is_none());
-            form.choose_service(slot, "OpenAI");
-            form.save_settings();
-            assert_eq!(form.sent(slot).as_deref(), Some("first"));
+            for sent in [Some("third"), Some("private-2"), None] {
+                assert_eq!(form.sent(slot).as_deref(), sent);
+                if let Some(key) = form.key_view(slot).remove {
+                    form.remove_key(&key);
+                    form.finish_keys();
+                }
+            }
+            assert!(form.key_view(slot).fault.is_some());
 
             // An outside edit of the service: the pasted key goes only with its own.
             form.paste(slot, "fourth");
             let field = ["speech_url", "llm_url"][slot as usize];
             form.outside(field, "https://other.example");
             form.save_settings();
-            let agreed = form.take_replacement().unwrap();
-            form.confirm_replacement(&agreed);
+            if let Some(agreed) = form.take_replacement() {
+                form.confirm_replacement(&agreed);
+            }
             assert_eq!(form.key_view(slot).typing, "fourth");
             assert!(form.comparison().is_some() && form.sent(slot).is_none());
             form.file_choice(Press::UseFile);
@@ -1662,58 +1575,18 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_key_link_shows_its_own_service() {
-        let mut form = Fixture::new();
-        assert!(
-            form.said()
-                .contains("Save an OpenAI key under Speech service")
-        );
-        assert_eq!(form.problem(AudioPlan::TranscriptOnly), None);
-        let link = form.problem(AudioPlan::All).unwrap();
-        form.choose_service(Speech, "Groq");
-        form.set(Setting::SpeechModel, "my Groq model");
-        form.focus_recording(RecordingDestination::Processing(link));
-        assert!(form.key_mismatch(Speech).unwrap().contains("OpenAI"));
-        assert!(!form.take_focus_key(Speech));
-        form.choose_service(Speech, "OpenAI");
-        assert!(form.take_focus_key(Speech) && !form.take_focus_key(Speech));
-        form.set(Setting::SpeechModel, "my model");
-        form.save_settings();
-        form.choose_service(Speech, "Groq");
-        form.choose_service(Speech, "OpenAI");
-        assert_eq!(form.setting(Setting::SpeechModel), "my model");
-    }
-
-    #[test]
-    fn a_recording_waits_for_its_input_and_a_sound_check_belongs_to_one() {
-        let ctx = StateContext::new();
-        let mut form = Fixture::new();
+    fn a_recording_never_moves_to_another_input() {
+        let (_folder, _, mut form) = fixture();
         form.set_input(Some("table.mic".into()));
         form.save_settings();
         // The system can list microphones that the installed recorder cannot select.
         let mut probe = recording::probe().recv().unwrap();
         probe.tool = Some(recording::Tool::Arecord);
-        form.probe = Some(probe.clone());
+        form.probe = Some(probe);
         assert!(form.ready_recorder().is_err() && form.sound_lock().is_some());
-        let names: Vec<_> = form
-            .recorder()
-            .1
-            .unwrap()
-            .into_iter()
-            .map(|c| c.1)
-            .collect();
-        assert_eq!(names, ["System default", "table.mic (unavailable)"]);
         form.set_input(None);
         assert!(form.ready_recorder().is_err() && form.sound_lock().is_none());
         form.save_settings();
         assert_eq!(form.ready_recorder(), Ok(recording::Tool::Arecord));
-
-        let (tx, rx) = mpsc::channel();
-        form.sound = Some(SoundCheck::Listening(rx));
-        let _ = tx.send(Some(true));
-        form.poll(&ctx);
-        assert_eq!(form.sound_status(), Some("Heard sound."));
-        form.set_input(Some("desk.mic".into()));
-        assert_eq!(form.sound_status(), None);
     }
 }

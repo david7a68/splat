@@ -121,10 +121,8 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Sessions => {
             shell.update_app(|app| {
                 app.sessions.gv_open_form();
-                app.sessions.gv_form_set(
-                    crate::sessions::page::gpui_facade::FormField::Title,
-                    "Winter",
-                );
+                app.sessions
+                    .gv_form_set(crate::sessions::page::FormField::Title, "Winter");
             });
             Case {
                 key: key::SESSION_FORM,

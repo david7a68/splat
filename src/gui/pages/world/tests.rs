@@ -2472,6 +2472,11 @@ fn plain_world_editor_layout() {
                 gap > px(0.) && gap <= theme::L * 2.,
                 "the editor reaches Lookup: {gap:?}"
             );
+            let list = shell.expect_unclipped("column world_list_panel").size.width;
+            assert!(
+                size.width > px(1200.) || list < px(230.),
+                "the list makes room for the note: {list:?}"
+            );
             shell.capture_step("world-plain-editor__lookup");
             if size.width == px(1920.) {
                 let from = divider.center();

@@ -97,11 +97,11 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     }
     shell.expect_unclipped(&format!("Resume fight for {RUN}"));
     shell.capture("screen-encounters__01-rows__1920x1080");
-    crate::sessions::page::gpui_facade::COMING_WORK.set(0);
+    crate::sessions::page::COMING_WORK.set(0);
     for _ in 0..2 {
         shell.display_frame(std::time::Duration::from_millis(16));
     }
-    let work = crate::sessions::page::gpui_facade::COMING_WORK.get();
+    let work = crate::sessions::page::COMING_WORK.get();
     assert_eq!(work, 0, "an unchanged frame reads no plan");
 
     // A name or a row reads here. It starts nothing.
@@ -239,7 +239,7 @@ fn the_encounter_tile_names_files_that_conflict() {
     let rescan = |shell: &mut Shell| {
         shell.update_and_notify(|root| {
             root.app.sessions.scan_folder_now();
-            root.app.sessions.check_disk_now();
+            root.app.sessions.check_files();
         });
     };
     rescan(&mut shell);

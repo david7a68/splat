@@ -1073,7 +1073,6 @@ impl Splat {
         let written = self.file_writes.changed();
         if written {
             self.campaigns.end_superseded();
-            self.sessions.end_superseded();
         }
         let campaign = self.campaigns.active_campaign();
         let (campaign, index) = (campaign.as_ref(), self.lookup.index());

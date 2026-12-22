@@ -5,7 +5,7 @@ use crate::encounter_run::{JoinRefused, RunGroup, RunTarget};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::sessions::page::gpui_facade::{ComingRow, PlanAct, PlayedFault, SecondLine};
+use crate::sessions::page::{ComingRow, PlanAct, PlayedFault, SecondLine};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
