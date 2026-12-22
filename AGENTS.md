@@ -190,4 +190,4 @@ Apply the rules below to the code and checks your trace reaches.
   it gives it new ids and dice.
 - **Headless rendering.** A shell starts its renderer on the first pixel read. Use `capture` or
   `capture_layout` for review pictures. With `gui-test --fast` they still check layout and skip the PNG.
-  For a pixel assertion, use `screenshot`, `capture_pixels` or `layout_pixels`. These render in both modes.
+  For a pixel assertion, use `screenshot` or `capture_pixels`. These render in both modes.
