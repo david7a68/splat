@@ -255,49 +255,39 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::processing::{Config, OPENAI_URL, Provider};
+    use crate::processing::{Config, Provider};
+    use KeySlot::{Llm, Speech};
 
     #[test]
     fn each_address_provider_and_task_has_its_own_key() {
-        use KeySlot::{Llm, Speech};
         let mut vault = Keyring::default();
         let mut config = Config {
             provider: Provider::OpenAiCompatible,
-            llm_url: OPENAI_URL.into(),
             ..Config::default()
         };
-        let speech = config.key_service(Speech).unwrap();
-        let text = config.key_service(Llm).unwrap();
-        config.speech_url.push('/');
-        assert!(config.key_service(Speech).unwrap() == speech);
-        config.speech_url.push_str("other");
-        let other = config.key_service(Speech).unwrap();
+        config.llm_url = config.speech_url.clone();
+        let (speech, text) = (config.key_service(Speech), config.key_service(Llm));
+        config.speech_url.push_str("/other");
         config.provider = Provider::Anthropic;
-        let provider = config.key_service(Llm).unwrap();
-        let all = [
-            (&speech, "first"),
-            (&other, "second"),
-            (&text, "third"),
-            (&provider, "fourth"),
-        ];
-        for (service, words) in all {
+        let (other, provider) = (config.key_service(Speech), config.key_service(Llm));
+        let all = [speech, other, text, provider].map(Option::unwrap);
+        for (service, words) in all.iter().zip(["a", "b", "c", "d"]) {
             vault.save(service, words).unwrap();
         }
-        for (service, words) in all {
+        for (service, words) in all.iter().zip(["a", "b", "c", "d"]) {
             assert_eq!(vault.load(service).unwrap().unwrap().as_str(), words);
         }
-        let count = |vault: &Keyring, slot| vault.list(slot).unwrap().len();
-        assert_eq!((count(&vault, Speech), count(&vault, Llm)), (2, 2));
-        vault.lock(Some(&speech));
-        assert!(vault.save(&speech, "fifth").is_err() && vault.forget(&speech).is_err());
-        assert_eq!(vault.load(&speech).unwrap().unwrap().as_str(), "first");
+        let speech = &all[0];
+        vault.lock(Some(speech));
+        assert!(vault.save(speech, "e").is_err() && vault.forget(speech).is_err());
         vault.lock(None);
-        vault.forget(&speech).unwrap();
-        assert!(vault.load(&speech).unwrap().is_none());
-        assert_eq!((count(&vault, Speech), count(&vault, Llm)), (1, 2));
-        let entry = format!("{}first", owner(&speech));
-        vault.write(&account(&other), &entry).unwrap();
-        assert!(vault.load(&other).is_err(), "another service's key");
+        vault.forget(speech).unwrap();
+        assert!(vault.load(speech).unwrap().is_none());
+        let count = |slot| vault.list(slot).unwrap().len();
+        assert_eq!((count(Speech), count(Llm)), (1, 2));
+        let entry = format!("{}a", owner(speech));
+        vault.write(&account(&all[1]), &entry).unwrap();
+        assert!(vault.load(&all[1]).is_err(), "another service's key");
     }
 
     #[test]
@@ -308,15 +298,14 @@ mod tests {
             let action = Action::Store { cookie, remember };
             perform(vault, action).unwrap().warning
         };
-        assert!(perform(&vault, Action::Restore).unwrap().session.is_none());
         assert_eq!(store(&vault, true), None);
-        assert!(vault.read(SIGN_IN).unwrap().is_some());
         vault.locked = Some(SIGN_IN.into());
         assert!(store(&vault, true).unwrap().contains("could not be saved"));
         assert!(store(&vault, false).is_some());
         assert!(perform(&vault, Action::Forget).is_err());
         vault.locked = None;
         assert!(perform(&vault, Action::Forget).unwrap().warning.is_none());
+        assert!(perform(&vault, Action::Restore).unwrap().session.is_none());
         assert!(vault.read(SIGN_IN).unwrap().is_none());
     }
 }

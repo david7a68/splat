@@ -160,7 +160,9 @@ impl Loaded {
         if self.doubled.contains(&at) {
             marks.push(SAME_ENTRY.to_owned());
         }
-        if marks.is_empty() && !problems.is_empty() && note.entry.is_some() && !note.is_manifest() {
+        // The subtitle says which values were not read.
+        let unsaid = |entry: &Entry| entry.flags.is_empty() && !note.is_manifest();
+        if marks.is_empty() && !problems.is_empty() && note.entry.as_ref().is_some_and(unsaid) {
             marks.push("Needs fixing".to_owned());
         }
         (!marks.is_empty()).then(|| format!("{} {}", icons::WARN, marks.join(" · ")))

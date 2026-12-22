@@ -111,12 +111,8 @@ impl Findings {
             .map_or(&[], |rows| rows.as_slice())
     }
 
-    pub fn groups(&self) -> impl ExactSizeIterator<Item = &[Found]> {
-        self.pages.values().map(|lines| lines.as_slice())
-    }
-
-    pub fn groups_from(&self, start: usize) -> impl Iterator<Item = &[Found]> {
-        self.pages.range(start..).map(|(_, lines)| lines.as_slice())
+    pub fn groups(&self) -> impl Iterator<Item = &Arc<Vec<Found>>> {
+        self.pages.values()
     }
 
     pub fn matching(&self, index: &ContentIndex, words: &str) -> Self {
@@ -140,26 +136,8 @@ impl Findings {
         matches
     }
 
-    pub fn page_starts(&self, start: usize, limit: usize) -> (Option<usize>, usize, Option<usize>) {
-        let previous = |at| {
-            self.pages
-                .range(..at)
-                .rev()
-                .take(limit)
-                .last()
-                .map(|(&at, _)| at)
-        };
-        let current = if self.pages.get_next(&start).is_some() {
-            start
-        } else {
-            previous(start).unwrap_or(0)
-        };
-        let next = self.pages.range(current..).nth(limit).map(|(&at, _)| at);
-        (previous(current), current, next)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &Found> {
-        self.groups().flatten()
+        self.groups().flat_map(|lines| lines.iter())
     }
 
     pub fn len(&self) -> usize {
@@ -185,10 +163,10 @@ pub struct Checks {
     pub questions: Findings,
     pub resolved: Findings,
     pub loose_dates: Findings,
-    pub no_summary: OrdSet<usize>,
-    pub alone: OrdSet<usize>,
-    pub shared_names: OrdMap<String, Vec<usize>>,
-    pub repeated: OrdMap<String, Vec<usize>>,
+    pub no_summary: Notes,
+    pub alone: Notes,
+    pub shared_names: Shared,
+    pub repeated: Shared,
     wanted: OrdMap<(Reverse<usize>, String), Vec<usize>>,
     sources: OrdMap<usize, Arc<Words>>,
     requests: OrdMap<String, OrdMap<usize, (String, usize)>>,
@@ -205,22 +183,10 @@ struct Words {
 }
 
 pub type Requested = (Reverse<usize>, String);
-
-#[derive(Default)]
-pub struct ProblemPages {
-    pub dates: usize,
-    pub requests: Option<(Requested, usize)>,
-    pub notes: [usize; 2],
-    pub phrases: [String; 2],
-}
+pub type Notes = OrdSet<usize>;
+pub type Shared = OrdMap<String, Vec<usize>>;
 
 impl Checks {
-    pub fn wanted(&self) -> impl ExactSizeIterator<Item = (&str, usize, &[usize])> {
-        self.wanted
-            .iter()
-            .map(|((Reverse(count), name), pages)| (name.as_str(), *count, pages.as_slice()))
-    }
-
     pub fn requests(&self) -> &OrdMap<Requested, Vec<usize>> {
         &self.wanted
     }
@@ -265,13 +231,6 @@ fn page(index: &ContentIndex, item: &Item) -> Page {
 
 fn entry(index: &ContentIndex, item: &Item) -> bool {
     page(index, item) != Page::Other
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static PAGES_CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    #[cfg(test)]
-    pub(crate) static REQUESTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
@@ -339,8 +298,6 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
 }
 
 fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, String), Vec<usize>) {
-    #[cfg(test)]
-    REQUESTS_COUNTED.set(REQUESTS_COUNTED.get() + requests.len());
     let name = requests
         .values()
         .next()
@@ -352,8 +309,6 @@ fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, St
 
 impl Checks {
     fn read(&mut self, index: &ContentIndex, page: usize) -> Arc<Words> {
-        #[cfg(any(test, feature = "test-support"))]
-        PAGES_CHECKED.set(PAGES_CHECKED.get() + 1);
         let item = &index.items[page];
         if item.entry.kind == "world" && !entry(index, item) {
             return Arc::default();
@@ -514,10 +469,6 @@ impl Checks {
             }
         }
     }
-}
-
-pub fn tick_file(text: &str, at: usize, question: &str, done: bool) -> Option<String> {
-    decide_file(text, at, question, "", done)
 }
 
 pub fn reopening(line: &str) -> bool {
@@ -687,11 +638,9 @@ mod tests {
         let mut open = checks.questions.clone();
         let first = open.iter().next().unwrap().page;
         let second = open.iter().last().unwrap().page;
-        assert_eq!(open.page_starts(0, 1), (None, 0, Some(second)));
-        assert_eq!(open.page_starts(second, 1), (Some(first), second, None));
-        assert_eq!(open.groups_from(second).next().unwrap()[0].page, second);
         open.replace(second, Vec::new());
-        assert_eq!(open.page_starts(second, 1), (None, first, None));
+        assert_eq!((open.len(), open.groups().count()), (1, 1));
+        assert_eq!(open.iter().next().unwrap().page, first);
         let (at, line) = checks
             .questions
             .iter()
@@ -701,7 +650,7 @@ mod tests {
             .clone()
             .unwrap();
         let file = std::fs::read_to_string(dir.path().join("Places/Kabrigar.md")).unwrap();
-        let ticked = tick_file(&file, at, &line, true).unwrap();
+        let ticked = decide_file(&file, at, &line, "", true).unwrap();
         assert_eq!(
             ticked,
             file.replacen("- [ ] Who rules it now?", "- [x] Who rules it now?", 1)
@@ -716,12 +665,12 @@ mod tests {
         );
         let edited = format!("{ticked}- More words.\n");
         assert_eq!(
-            tick_file(&edited, at, &line, false).unwrap(),
+            decide_file(&edited, at, &line, "", false).unwrap(),
             format!("{file}- More words.\n")
         );
-        assert_eq!(tick_file(&file, at, &line, false), None);
+        assert_eq!(decide_file(&file, at, &line, "", false), None);
         let reworded = file.replace("Who rules it now?", "Who rules it?");
-        assert_eq!(tick_file(&reworded, at, &line, true), None);
+        assert_eq!(decide_file(&reworded, at, &line, "", true), None);
         let body = "- [ ] Who pays Rook\n  to open the gate?\n";
         let (at, question) = super::super::lines::lines(body, "Rook", &Default::default())
             .into_iter()
@@ -729,11 +678,11 @@ mod tests {
             .unwrap();
         assert_eq!(question, "- [ ] Who pays Rook\n  to open the gate?");
         assert_eq!(
-            tick_file(body, at, &question, true).as_deref(),
+            decide_file(body, at, &question, "", true).as_deref(),
             Some("- [x] Who pays Rook\n  to open the gate?\n")
         );
         let changed = body.replace("open the gate", "kill the king");
-        assert_eq!(tick_file(&changed, at, &question, true), None);
+        assert_eq!(decide_file(&changed, at, &question, "", true), None);
         let short = "- [ ] Who pays Rook";
         assert_eq!(decide_file(body, at, short, "The guild.", true), None);
         let extended = "- [x] Who pays Rook The guild.\n  to open the gate?\n";
@@ -774,19 +723,12 @@ mod tests {
             decide_file(&saved, at, &question, "The guild.", false),
             Some(format!("---\nname: Gate\n---\n{body}"))
         );
-        assert_eq!(checks.wanted().len(), 1);
-        assert_eq!(
-            checks
-                .wanted()
-                .next()
-                .map(|(name, n, _)| (name, n))
-                .unwrap(),
-            ("Kaun", 2)
-        );
-        assert_eq!(
-            names(checks.wanted().next().unwrap().2),
-            ["Kabrigar", "The Revolt"]
-        );
+        let wanted: Vec<_> = checks.requests().iter().collect();
+        let [((Reverse(2), words), pages)] = wanted.as_slice() else {
+            panic!("{wanted:?}")
+        };
+        assert_eq!(words, "Kaun");
+        assert_eq!(names(pages), ["Kabrigar", "The Revolt"]);
         assert_eq!(
             checks.no_summary.iter().map(name).collect::<Vec<_>>(),
             ["Painted Hall", "Rook", "Watch Post"],
@@ -822,11 +764,9 @@ mod tests {
         std::fs::write(&path, &session).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let checks = index.world_checks();
-        let (name, count, pages) = checks
-            .wanted()
-            .find(|(name, _, _)| *name == "Places/Old Ford")
-            .unwrap();
-        assert_eq!((count, pages.len()), (1, 1));
+        let name = "Places/Old Ford";
+        let pages = &checks.requests()[&(Reverse(1), name.to_owned())];
+        assert_eq!(pages.len(), 1);
         let page = pages[0];
         assert_eq!(index.items[page].entry.path, file);
         let example = checks.example(page, name).unwrap();
@@ -862,21 +802,23 @@ mod tests {
         assert!(
             !updated
                 .world_checks()
-                .wanted()
-                .any(|(name, _, _)| name == "Places/Old Ford")
+                .requests()
+                .keys()
+                .any(|(_, name)| name == "Places/Old Ford")
         );
         let loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let requests = |index: &ContentIndex| {
             index
                 .world_checks()
-                .wanted()
-                .map(|(name, count, sources)| {
+                .requests()
+                .iter()
+                .map(|((Reverse(count), name), sources)| {
                     let mut paths = sources
                         .iter()
                         .map(|&at| index.items[at].entry.path.clone())
                         .collect::<Vec<_>>();
                     paths.sort();
-                    (name.to_owned(), count, paths)
+                    (name.clone(), *count, paths)
                 })
                 .collect::<Vec<_>>()
         };

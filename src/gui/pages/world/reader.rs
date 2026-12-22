@@ -198,8 +198,6 @@ pub(crate) struct Jump {
     form_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     comparing: bool,
     connections: Option<connections::Connections>,
-    connection_start: [usize; 8],
-    connection_size: usize,
     campaign: Option<Uuid>,
     visits: Vec<(Reading, Visit)>,
     pub(super) passage: u64,
@@ -222,7 +220,8 @@ enum Target {
 struct Visit {
     scroll: gpui::ScrollHandle,
     groups: std::collections::HashMap<(bool, String), bool>,
-    excerpts: std::collections::HashMap<(bool, Uuid), usize>,
+    /// How many rows show in each list that the DM asked more of.
+    more: std::collections::HashMap<String, usize>,
     target: Option<Passage>,
 }
 
@@ -474,7 +473,6 @@ pub(crate) fn render_reader(
         && Note::of(index, id).is_some();
 
     let jump = host.jump(root);
-    jump.connection_size = connections::page_size(window.viewport_size().height);
     let within = |handle: &Option<gpui::FocusHandle>, cx: &gpui::App| {
         let handle = handle.as_ref();
         handle.is_some_and(|handle| handle.contains_focused(window, cx))
@@ -726,33 +724,6 @@ pub(crate) fn text_stepped(
     texts.snapshot(campaign, id)
 }
 
-pub(crate) fn resume_task(
-    id: Uuid,
-    cx: &Context<SplatRoot>,
-) -> impl Fn(&str, usize, &mut gpui::App) -> bool + use<> {
-    let root = cx.weak_entity();
-    move |body, at, cx| {
-        let resumed = root.update(cx, |root, cx| {
-            let Some(index) = root.app.lookup.index() else {
-                return false;
-            };
-            let inline = root.app.page == crate::Page::World
-                && !root.app.lookup.open
-                && !root.pages.world.hide_connections;
-            let page = &mut root.app.world_page;
-            if !page.resume_task(&index, id, body, at, inline) {
-                return false;
-            }
-            root.app.lookup.close();
-            root.app.page = crate::Page::World;
-            root.pages.world.focus_answer = true;
-            cx.notify();
-            true
-        });
-        resumed.unwrap_or(true)
-    }
-}
-
 /// Shows the asked passage in the editor, or gives the words that say it is not there.
 fn show_target(
     jump: &mut Jump,
@@ -892,7 +863,6 @@ fn text_editor(
         .when(host == Host::Lookup, |editor| {
             editor.prose_width(theme::READER_MEASURE)
         })
-        .resume_task(resume_task(id, cx))
         .name("Text")
         .document(file)
         .file(std::path::Path::new(&item.entry.path))
@@ -1218,28 +1188,12 @@ fn log_field(
         .density(read)
         .blocked(empty.then_some("Type a Log line first."))
         .on_click(on_note(cx, host, id, |reader, _| reader.save_log()));
-    let use_current = view.use_current.map(|label| {
-        let now = kit::Button::quiet(host.id("world-log-now"), label);
-        let now = now.on_click(on_note(cx, host, id, |reader, _| {
-            reader.use_current_stamp()
-        }));
-        kit::button::line([now])
-    });
     let next = view.more.then(|| {
         kit::Button::quiet(host.id("world-next-log"), "Next Log draft").on_click(on_note(
             cx,
             host,
             id,
             |reader, _| reader.next_log(),
-        ))
-    });
-    let moved = view.moved.then(|| {
-        let label = "Log and clear moved reminder";
-        kit::Button::secondary(host.id("world-log-moved"), label).on_click(on_note(
-            cx,
-            host,
-            id,
-            |reader, _| reader.reconnect_reminder(),
         ))
     });
     let reminder = view.reminder;
@@ -1250,7 +1204,6 @@ fn log_field(
         .pt(theme::S)
         .max_w(theme::READER_MEASURE)
         .children(reminder)
-        .children(use_current)
         .children(view.stamp.map(kit::secondary_text))
         .child(
             div()
@@ -1261,7 +1214,6 @@ fn log_field(
         )
         .child(kit::button::inline_form_actions(cancel, add))
         .children(next)
-        .children(moved)
         .relative()
         .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
         .into_any_element()
@@ -1429,8 +1381,12 @@ fn make_type(
         kit::MenuButton::new(host.id(gpui::ElementId::Name(key)), button)
             .heading(question)
             .item(kit::MenuItem::new(keep).on_click(|_, _, _| {}))
-            .item(make.on_click(on_note(cx, host, id, move |reader, _| {
-                reader.make_type(&kind);
+            .item(make.on_click(act(cx, move |root, _, index, _, _| {
+                super::footer::protect(root, None);
+                if host.reader(root).showing() == Some(id) {
+                    host.reader(root).make_type(&kind);
+                    host.settle(root, index);
+                }
             })))
     };
     let types = BUILTINS

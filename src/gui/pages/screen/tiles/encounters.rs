@@ -51,9 +51,9 @@ pub(super) fn view(room: &mut Room) -> View {
         px(0.)
     };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let items = coming.iter().map(|row| (row.key.clone(), height));
+    let items = |_: &Room| coming.iter().map(|row| (row.key.clone(), height)).collect();
     View::body(
-        room.rows(items.collect(), None, |room, at, controls| RowContent {
+        room.rows(None, items, None, |room, at, controls| RowContent {
             below,
             ..row(room, &coming[at], blocked.as_deref(), run, controls)
         }),

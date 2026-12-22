@@ -1515,7 +1515,12 @@ mod tests {
             sessions.draft.as_ref().unwrap().body.as_str(),
             "[[Ash Pack#Members]]\n"
         );
-        assert!(sessions.acts.newest_first().any(design::acts::Acts::is_refusal));
+        assert!(
+            sessions
+                .acts
+                .newest_first()
+                .any(design::acts::Acts::is_refusal)
+        );
         fs::remove_file(dir.path().join("Ash Pack.md")).unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
         assert_eq!(

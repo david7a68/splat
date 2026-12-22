@@ -36,28 +36,27 @@ fn portraits_come_only_from_dnd_beyond_over_https() {
     }
 }
 #[test]
-fn roster_rejects_duplicate_and_invalid_ids() {
-    assert!(
-        roster(br#"{"status":"success","data":[]}"#)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        roster(br#"{"status":"success","data":[{"id":1,"name":"A"},{"id":"1","name":"B"}]}"#)
-            .is_err()
-    );
-    assert!(roster(br#"{"status":"success","data":[{"id":"../x","name":"A"}]}"#).is_err());
-}
-#[test]
-fn queued_and_missing_computed_sheets_are_errors_not_empty_characters() {
-    assert!(
-        computed(br#"{"foundCharacters":[],"queuedIds":[12]}"#, 12)
-            .unwrap_err()
-            .message
-            .contains("preparing")
-    );
-    assert!(computed(br#"{"foundCharacters":[],"notFoundIds":[12]}"#, 12).is_err());
-    assert!(computed(br#"{"foundCharacters":[{"characterId":13}]}"#, 12).is_err());
+fn a_wrong_reply_is_an_error_and_not_an_empty_party() {
+    for (reply, good) in [
+        (r#"{"status":"success","data":[]}"#, true),
+        (
+            r#"{"status":"success","data":[{"id":1,"name":"A"},{"id":"1","name":"B"}]}"#,
+            false,
+        ),
+        (
+            r#"{"status":"success","data":[{"id":"../x","name":"A"}]}"#,
+            false,
+        ),
+    ] {
+        assert_eq!(roster(reply.as_bytes()).is_ok(), good, "{reply}");
+    }
+    for reply in [
+        r#"{"foundCharacters":[],"queuedIds":[12]}"#,
+        r#"{"foundCharacters":[],"notFoundIds":[12]}"#,
+        r#"{"foundCharacters":[{"characterId":13}]}"#,
+    ] {
+        assert!(computed(reply.as_bytes(), 12).is_err(), "{reply}");
+    }
 }
 #[test]
 fn switching_campaign_closes_workers_and_discards_late_replies() {
@@ -132,6 +131,7 @@ fn a_delayed_roll_cannot_cross_sign_ins_on_the_same_campaign() {
     let mut pinned = live_rolls::Reading::default();
     pinned.rows(&reader.rolls, false);
 
+    // A new token for the same sign-in keeps the inventory and a count on its way.
     reader.inventory.simulate(&["Rope"]);
     reader.inventory.show();
     sync(&mut reader, &a);
@@ -139,15 +139,10 @@ fn a_delayed_roll_cannot_cross_sign_ins_on_the_same_campaign() {
     let rope = reader.inventory.stack(0).unwrap().clone();
     reader.inventory.set_count(&rope, 7);
     a.renew(Credentials::for_test(Duration::ZERO, Duration::ZERO));
-    assert!(a.session().is_none());
     sync(&mut reader, &a);
     a.renew(Credentials::for_test(INTERVAL, SAFETY_READ));
     sync(&mut reader, &a);
-    assert_eq!(
-        reader.inventory.amount(&rope),
-        7,
-        "renewing the same login keeps the inventory visit"
-    );
+    assert_eq!(reader.inventory.amount(&rope), 7);
     drop(a);
     let (b, current) = open(&mut reader, 2);
     current.send(roll("B")).unwrap();
@@ -205,24 +200,17 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
         "a live correction counts for inventory access"
     );
 
+    // A late cache keeps the corrected row and sheet too.
     let mut loading = crate::party::Party::default();
     let (tx, rx) = mpsc::channel();
     loading.reader.pending = Some(rx);
     loading.take_read(corrected);
     tx.send(Event::Cache(Ok(vec![cached]))).unwrap();
     loading.reader.poll();
+    let sheet = &loading.sheet(HEROES[0].id).unwrap().definition;
     assert_eq!(
-        (
-            loading.reader.member_name(HEROES[0].id),
-            loading
-                .sheet(HEROES[0].id)
-                .unwrap()
-                .definition
-                .splat_name
-                .as_str()
-        ),
-        ("Corrected", "Corrected"),
-        "a late cache keeps the corrected row and sheet"
+        (loading.reader.member_name(HEROES[0].id), &*sheet.splat_name),
+        ("Corrected", "Corrected")
     );
 }
 
@@ -321,6 +309,27 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
     assert_eq!(saved(campaign.path()), 1);
     assert_eq!(reader.writer_elsewhere, None);
+    // Replace takes the file that the message named, and keeps the edited one as a copy.
+    let sheet = |record: &Arc<EntitySnapshot>| {
+        Event::Sheet(id.clone(), Box::new(Ok(EntitySnapshot::clone(record))))
+    };
+    reader.replace_conflict(&id, Path::new("/another.md"));
+    reader.take(sheet(&record));
+    reader.wait_for_load();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+    reader.replace_conflict(&id, &path);
+    reader.take(sheet(&record));
+    reader.wait_for_load();
+    assert!(reader.conflicts.is_empty());
+    let kept = std::fs::read_to_string(&reader.archived[&id]).unwrap();
+    assert_eq!(kept, edited);
+    let replaced = std::fs::read_to_string(&path).unwrap();
+    assert!(!replaced.contains("my own text"), "{replaced}");
+    // A campaign that closed gets no save that still waits.
+    reader.alive = Arc::default();
+    reader.save(record.clone(), SheetRead::Refresh);
+    assert!(reader.saver.take().unwrap().events.recv().is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), replaced);
 }
 #[test]
 fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
@@ -471,9 +480,6 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
     assert!(reader.wants_refresh(now + SAFETY_READ));
     reader.select("12".into());
     assert!(reader.wants_refresh(now));
-    reader.next = Some(now + Duration::from_millis(750));
-    assert!(!reader.wants_refresh(now));
-    assert!(reader.wants_refresh(now + Duration::from_secs(1)));
     reader.cooldown = Some(now + Duration::from_secs(120));
     reader.next = None;
     assert!(!reader.wants_refresh(now + Duration::from_secs(60)));

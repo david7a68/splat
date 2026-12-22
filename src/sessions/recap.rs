@@ -632,7 +632,8 @@ mod tests {
             source,
             "the reader resolves links in the source note"
         );
-        let rendered = crate::world::with_links(&raw, &Default::default());
+        let rendered =
+            crate::world::with_named_links(&raw, &Default::default(), &Default::default());
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
 
