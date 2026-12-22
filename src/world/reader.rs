@@ -338,7 +338,6 @@ pub struct NoteFacts {
     pub has_prose: bool,
 }
 
-
 #[cfg(any(test, feature = "test-support"))]
 impl Default for Reader {
     fn default() -> Self {
@@ -2186,7 +2185,10 @@ impl Reader {
             return facts.clone();
         }
         let prefix = format!("{}:", entry.path);
-        let errors = index.errors.iter().filter(|error| error.starts_with(&prefix));
+        let errors = index
+            .errors
+            .iter()
+            .filter(|error| error.starts_with(&prefix));
         let warnings = errors
             .cloned()
             .chain(index.place_loop_words(entry.id))

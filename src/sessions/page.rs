@@ -1323,6 +1323,7 @@ pub struct Sessions {
     /// The results of carry-over acts, by the session each changed.
     carries: carry::Carries,
     threads: threads::State,
+    pub thread_acts: crate::design::Acts<Sessions>,
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,

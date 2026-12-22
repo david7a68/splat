@@ -2648,7 +2648,7 @@ struct SeparatedNote {
 
 impl splat_content_ui::file_act::Separated for SeparatedNote {
     fn write(&self) -> &crate::file_batch::FileAct<String, String> {
-        self.change.0.act()
+        self.change.act()
     }
 }
 
@@ -2670,6 +2670,12 @@ fn note_identity_changed(ctx: &StateContext) {
 
 /// A separation's change, with the note's text before and after it.
 struct IdentityChange(crate::world::Change);
+
+impl IdentityChange {
+    fn act(&self) -> &crate::file_batch::FileAct<String, String> {
+        self.0.undo.act()
+    }
+}
 
 impl Clone for IdentityChange {
     fn clone(&self) -> Self {
@@ -7771,13 +7777,11 @@ impl Encounters {
             None,
         )
         .into_iter()
-        .map(|(shown, file, step)| {
+        .map(|(shown, _, step)| {
             shown.outcome(frame, |result| {
-                design::outcome::Said::new(outcome_words(
-                    &result.data.change.0.identity_message(&file),
-                ))
-                .undo(step.pressed_as(FooterPress::UndoSeparation))
-                .into()
+                design::outcome::Said::new(outcome_words(&result.data.change.0.word))
+                    .undo(step.pressed_as(FooterPress::UndoSeparation))
+                    .into()
             })
         })
         .collect()
@@ -10741,15 +10745,13 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::rename(dir.path().join("Other Guard.md"), folder.join("Guard.md")).unwrap();
         let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let index = std::sync::Arc::new(index);
         let item = &index.items[index.position(npc).unwrap()];
         let mut reader = crate::world::Reader::default();
-        reader.press_change("creature", item);
-        reader.pick_and_change(
-            crate::world::model::PickAct::Match(index.position(other).unwrap()),
-            item,
-            &index,
-            &campaign,
-        );
+        reader.follow_index(Some(&campaign), Some(&index), false);
+        reader.open_item(item);
+        reader.press_change("creature");
+        reader.pick(crate::world::PickAct::Match(index.position(other).unwrap()));
         let file = dir.path().join("Rook.md");
         assert!(
             fs::read_to_string(&file)

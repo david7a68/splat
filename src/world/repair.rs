@@ -162,7 +162,9 @@ mod tests {
 
     fn note(kind: &str, body: &str) -> String {
         let id = Uuid::new_v4();
-        format!("---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Kept\n---\n{body}")
+        format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: Kept\n---\n{body}"
+        )
     }
 
     /// Tries to save words that Splat must refuse: the file and the draft stay as they were.
@@ -184,9 +186,15 @@ mod tests {
         let campaign = campaign(temp.path());
         let path = temp.path().join("Broken.md");
         let mut cases = vec![
-            (BROKEN.to_owned(), "Line 3 opens a list with [ that never closes."),
+            (
+                BROKEN.to_owned(),
+                "Line 3 opens a list with [ that never closes.",
+            ),
             ("---\nsplat_schema: 2\nsplat_id: \n---\n".into(), ""),
-            ("---\nsplat_schema: 2\nsplat_id: not-an-id\n---\n".into(), ""),
+            (
+                "---\nsplat_schema: 2\nsplat_id: not-an-id\n---\n".into(),
+                "",
+            ),
             (note("campaign", "splat_namespace: other"), ""),
         ];
         for row in [
@@ -205,7 +213,10 @@ mod tests {
             let mut repair = Repair::open(&campaign, "Broken.md").unwrap();
             assert!(!repair.dirty());
             let words = format!("{text}\nMy unsent text.\n");
-            if refusal(&campaign, "Broken.md", &TextDraft::new(words.clone())).0.is_some() {
+            if refusal(&campaign, "Broken.md", &TextDraft::new(words.clone()))
+                .0
+                .is_some()
+            {
                 refused(&mut repair, &campaign, &words, why);
             }
         }
@@ -220,7 +231,8 @@ mod tests {
         .unwrap();
         let mut repair = Repair::open(&campaign, "Broken.md").unwrap();
         refused(&mut repair, &campaign, &other, OWNERSHIP);
-        let mut outside = Repair::from_draft("../Outside.md".into(), (BROKEN.into(), BROKEN.into()));
+        let mut outside =
+            Repair::from_draft("../Outside.md".into(), (BROKEN.into(), BROKEN.into()));
         let rule = "Use a relative note path within the package.";
         refused(&mut outside, &campaign, &note("world", ""), rule);
 
@@ -253,7 +265,10 @@ mod tests {
 
         let outside = format!("{BROKEN}An outside edit.\n");
         std::fs::write(&path, &outside).unwrap();
-        assert!(!repair.save(&texts, &campaign), "the DM did not see these words");
+        assert!(
+            !repair.save(&texts, &campaign),
+            "the DM did not see these words"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
         assert_eq!(repair.disk.as_deref(), Some(outside.as_str()));
         assert_eq!(repair.reload(), words);
@@ -265,7 +280,10 @@ mod tests {
         repair.follow_disk(&campaign);
         assert_eq!(repair.draft.as_str(), words);
         assert!(repair.disk.is_some());
-        assert!(repair.save(&texts, &campaign), "the DM chose their own words");
+        assert!(
+            repair.save(&texts, &campaign),
+            "the DM chose their own words"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), words);
         assert!(!repair.dirty() && repair.snapshot().is_none());
     }
