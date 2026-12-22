@@ -45,15 +45,13 @@ src/content_ui/src/roster.rs xp-words 2
 src/session_records/src/rewards.rs xp-words 2
 
 # The mark of an unsaved row, and an event's line, which saves by itself and has no Save.
-src/gui/kit/list.rs save-words 1
-src/gui/pages/party/list.rs save-words 1
 src/timeline/page.rs save-words 2
 
 # A sentence that names the participant.
 src/encounter_run/view.rs fact-by-hand 1
 
 # The accessible names of a row's controls and a key; the DM reads the name with its tag.
-src/gui/pages/run/correct.rs plain-name 6
+src/gui/pages/run/correct.rs plain-name 3
 src/gui/pages/run/panel.rs plain-name 1
 src/gui/pages/run/roster.rs plain-name 8
 src/gui/pages/run/setup.rs plain-name 5
@@ -102,6 +100,7 @@ src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 1
 src/gui/pages/screen/tiles/entries.rs list-row-by-hand 1
 src/gui/pages/world/checks.rs list-row-by-hand 1
+src/gui/pages/run/panel.rs list-row-by-hand 1
 
 # Sizes that no token has.
 src/gui/theme.rs theme-size 8
