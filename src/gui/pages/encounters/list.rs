@@ -269,9 +269,19 @@ pub(super) fn render(
         Body::Ledger(ledger) => ledger_body(root, ledger, window, cx),
     };
     let scope = kit::UndoScope::new("encounters-list");
+    let folder = root.app.encounters.run_folder_fault().map(|words| {
+        let edit = kit::Button::quiet("edit-run-folder", "Edit run folder");
+        let edit = edit.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            root.app.encounters.wants_run_folder = true
+        }));
+        let message = kit::Message::new(kit::Tone::Warning, words);
+        message.action(edit).into_any_element()
+    });
+    let mut lines = results("encounters-list-footer", &scope, root, cx);
+    lines.extend(folder);
     let pane = kit::Pane::form("encounters-list", &scope)
         .child(content)
-        .messages(results("encounters-list-footer", &scope, root, cx));
+        .messages(lines);
     let pane = if fixed { pane.fixed() } else { pane };
     let context = reading.then(|| "Reading encounters…".into());
     kit::v_flex()

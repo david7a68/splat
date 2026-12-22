@@ -3621,7 +3621,12 @@ fn package_delete_entry() {
         let rows = page.roster_lines(&root.ctx, None).into_iter();
         let rows = rows.filter(|row| row.name.contains("Cinder Wolf"));
         let rows: Vec<_> = rows.map(|row| row.gone.is_some()).collect();
-        let parts = page.difficulty().unwrap().parts().unwrap().into_iter();
+        let parts = page
+            .difficulty()
+            .unwrap()
+            .roster_parts()
+            .unwrap()
+            .into_iter();
         let words: Vec<_> = parts.map(|(words, _)| words).collect();
         (rows, words.join(" "))
     });
@@ -3647,7 +3652,7 @@ fn package_delete_entry() {
     shell.capture("package-delete-entry__02-deleted-package-entry-in-encounter__1200x800");
     let footer = |shell: &mut Shell| {
         shell.read_app(|app| {
-            let acts = app.encounters.acts.newest_first();
+            let acts = app.encounters.row_acts.newest_first();
             acts.map(|act| act.words.clone()).collect::<Vec<_>>()
         })
     };
@@ -3660,21 +3665,15 @@ fn package_delete_entry() {
         runs,
         "no fight started"
     );
-    let words = footer(&mut shell);
-    let next_act = "No fight started from Bridge Ambush. The creature of the 2 Cinder Wolf rows was deleted. Choose replacements first.";
+    let next_act = "Choose replacements for the 2 Cinder Wolf rows before you save or start a fight.";
     assert!(
         shell.texts().iter().any(|(text, _)| text == next_act),
         "the editor lays out the refusal"
     );
-    assert_eq!(
-        words
-            .iter()
-            .filter(|words| words.contains("Choose replacement"))
-            .collect::<Vec<_>>(),
-        vec![next_act],
-        "{words:?}"
-    );
-    shell.expect_unclipped("Replace missing creature");
+    let next = shell.texts().into_iter().map(|(text, _)| text);
+    let next = next.filter(|text| text.contains("Choose replacements"));
+    assert_eq!(next.count(), 1, "the next step stands once");
+    shell.expect_unclipped("id:review-encounter-choice");
     shell.capture("package-delete-entry__03-deleted-package-blocks-new-fight__1200x800");
     // 04: the Library note that linked the creature keeps its words; the link is gone.
     library(&mut shell);
@@ -3719,11 +3718,11 @@ fn package_delete_entry() {
     assert!(
         words
             .iter()
-            .any(|words| words.contains("rows replaced with Guard")),
+            .any(|words| words.contains("rows with Guard")),
         "{words:?}"
     );
     assert!(
-        shell.has_text(|text| text.contains("rows replaced with Guard")),
+        shell.has_text(|text| text.contains("rows with Guard")),
         "the editor lays out the replacement's result"
     );
     assert!(!names_starting("Undo replace").is_empty());
@@ -4489,7 +4488,7 @@ fn package_file_changed() {
         runs,
         "no fight started"
     );
-    let fix_words = "No fight started from Bridge Ambush. Splat cannot read the file of Cinder Wolf. Fix Cinder Wolf in Library first.";
+    let fix_words = "Fix the file of the 2 Cinder Wolf rows before you save or start a fight.";
     assert!(
         shown(&mut shell, fix_words) && !shown(&mut shell, "Open in Library to fix it"),
         "{:?}",

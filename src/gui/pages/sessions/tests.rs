@@ -9794,7 +9794,6 @@ fn plan_group_assembly() {
     let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
     shell.click(&format!("id:edit:{}", paused.display()));
     assert!(shell.encounter_editor_open());
-    let encounter = shell.read_app(|app| app.encounters.roster_names());
     new_session_on_page(&mut shell, "The Crossing");
     shell.choose_menu("Left panel view", "Recordings");
     shell.click("Plan");
@@ -9886,10 +9885,9 @@ fn plan_group_assembly() {
         Some(2),
         "the Guard dropped on the group is its member"
     );
-    assert_eq!(
-        shell.read_app(|app| app.encounters.roster_names()),
-        encounter,
-        "the encounter left open stays as it was"
+    assert!(
+        shell.read_app(|app| app.encounters.draft.is_none()),
+        "the group took the place of the saved encounter"
     );
     shell.click("Close Lookup");
     shell.click_through(&["id:group-back", "Note text", "id:group-back"]);

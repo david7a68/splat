@@ -364,11 +364,12 @@ impl Encounters {
         });
         self.show(None, Some(Doc::new_group(&name, None)));
         self.focus_name = true;
-        self.pane = NarrowPane::Add;
     }
 
     /// Put these editors on screen in place of what was open.
     pub(super) fn show(&mut self, draft: Option<Encounter>, group: Option<Doc<Team>>) {
+        let empty = group.as_ref().is_some_and(|group| group.rows.is_empty());
+        self.pane = [NarrowPane::Roster, NarrowPane::Add][usize::from(empty)];
         self.draft = draft;
         self.group = group;
         self.creature = None;
@@ -380,7 +381,6 @@ impl Encounters {
         self.row_acts.clear();
         self.acts.changed(SAVED);
         self.take_refusal();
-        self.pane = NarrowPane::Roster;
     }
 
     pub fn open_group_in_plan(&mut self, path: &str, active: &Campaign) -> PlanOpen {

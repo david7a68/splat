@@ -194,8 +194,8 @@ pub(super) fn resume(row: &ListRow, detail: bool, cx: &mut Context<SplatRoot>) -
         }
     };
     if let Some(state) = open {
-        return button(format!("{part}-open:{path}"), BACK_TO_FIGHT)
-            .name(format!("{BACK_TO_FIGHT}, {}, {state}", row.name))
+        let status = kit::Status::new(icons::RUN, state.clone(), colors().muted);
+        return kit::status_link(name_id(format!("{part}-open:{path}")), status)
             .on_click(act(cx, ListAction::BackToRun))
             .into_any_element();
     }

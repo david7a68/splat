@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::encounter_run::{
-    Participant as Fighter, Phase, PlannedGroups, Run, SETUP_HEADING, SavedRunInfo,
+    Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, SETUP_HEADING, SavedRunInfo,
 };
 use snapshot::Again;
 use splat::content::list_formats;
@@ -279,6 +279,11 @@ impl Encounters {
     }
 
     // The run folder.
+
+    pub fn run_folder_fault(&self) -> Option<String> {
+        let unread = self.snapshot.as_ref()?.runs.unread.as_ref();
+        unread.map(RunFolderFault::message)
+    }
 
     pub fn read_runs_again(&mut self, active: &Campaign) {
         self.read_run_list(active, None);
