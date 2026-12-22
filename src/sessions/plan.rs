@@ -1281,3 +1281,7 @@ pub(super) fn targets(
         .map(|g| (g.name.as_str(), g.path.as_str(), g.id));
     Arc::new(Targets::new(fights, groups))
 }
+
+#[cfg(test)]
+#[path = "plan_tests.rs"]
+mod tests;
