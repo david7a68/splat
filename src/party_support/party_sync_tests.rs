@@ -434,10 +434,12 @@ fn a_warning_stays_until_the_same_thing_saves_and_a_replacement_reads_at_once() 
     reader.replace_conflict("12", &path);
     assert!(reader.wants_refresh(Instant::now()));
     reader.take(Event::Sheet("13".into(), Box::new(Err("Not read.".into()))));
+    // A save that was already on its way finds the same edits.
+    let conflict = || Err(CampaignCopyError::Conflict(path.clone()));
+    reader.take(Event::Copy("12".into(), conflict()));
     assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
 
     // Another conflict asks for itself, and its question ends with its character.
-    let conflict = || Err(CampaignCopyError::Conflict(path.clone()));
     reader.take(Event::Copy("14".into(), conflict()));
     assert!(!reader.conflicts["14"].replacing);
     reader.replace_conflict("14", &path);

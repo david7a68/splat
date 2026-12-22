@@ -785,7 +785,8 @@ impl Reader {
                         Ok(())
                     }
                     Err(CampaignCopyError::Conflict(path)) => {
-                        let replacing = false;
+                        let asked = self.conflicts.get(&id);
+                        let replacing = asked.is_some_and(|conflict| conflict.replacing);
                         self.conflicts.insert(id, Conflict { path, replacing });
                         Ok(())
                     }
