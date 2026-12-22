@@ -118,10 +118,11 @@ impl Draw {
         })
     }
 
-    /// The handle of the control that `same` tells from others at its byte, such as a link with
-    /// another target. The next frame builds the rows beside it.
+    /// The handle of the control at this byte, until its own words (`same`) change. The next frame
+    /// builds the rows beside it.
     pub fn focus(
         &self,
+        kind: &'static str,
         control: Control,
         same: impl Hash,
         window: &Window,
@@ -129,9 +130,12 @@ impl Draw {
     ) -> FocusHandle {
         let same = hash(same);
         self.kept.update(cx, |kept, cx| {
-            let focus = kept.focus.entry((control, same));
-            let focus = focus.or_insert_with(|| cx.focus_handle().tab_stop(true));
-            let focus = focus.clone();
+            let new = || (same, cx.focus_handle().tab_stop(true));
+            let slot = kept.focus.entry((control, kind)).or_insert_with(new);
+            if slot.0 != same {
+                *slot = new();
+            }
+            let focus = slot.1.clone();
             if focus.is_focused(window) {
                 kept.focused = Some(control);
             }
@@ -349,7 +353,7 @@ impl Draw {
         self.doc.on_task_press.as_ref()?;
         let (kept, words) = (self.kept.clone(), self.doc.source.clone());
         let (byte, done) = (paragraph.task_source?, paragraph.task?);
-        let focus = self.focus(byte, "task", window, cx);
+        let focus = self.focus("task", byte, &paragraph.words.text, window, cx);
         let name = SharedString::from(task_name(done, &paragraph.words.text));
         let control = div()
             .id(self.part(format!("task-{byte}-{}", self.version)))
@@ -446,7 +450,6 @@ impl Draw {
         cx: &mut App,
     ) -> AnyElement {
         let c = colors();
-        let focus = self.focus(mark.control, "fold", window, cx);
         let folds = self.doc.heading_folds.as_ref();
         let (heading, name, open) = match mark.key {
             FoldOf::Heading(line) => {
@@ -458,11 +461,13 @@ impl Draw {
             }
             FoldOf::Callout(_) => (false, fold_name(title), mark.open),
         };
+        let focus = self.focus("fold", mark.control, &name, window, cx);
         let (kept, key) = (self.kept.clone(), mark.key);
         let above = ((line - MIN_TARGET) / 2.0).max(px(0.0));
         let on_heading = folds.map(|folds| folds.on_press.clone());
+        let finding = self.doc.find_words().is_some();
         let control = div()
-            .id(self.part(format!("fold-{}", mark.control)))
+            .id(self.part(format!("fold-{}-{}", mark.control, self.version)))
             .relative()
             .flex()
             .flex_none()
@@ -479,11 +484,9 @@ impl Draw {
             .child(div().icon_font(Type::Small).child(fold::caret(open)))
             .on_click(pressed(move |window, cx| {
                 match key {
-                    FoldOf::Callout(key) => kept.update(cx, |kept, _| {
-                        if !kept.flipped.remove(&key) {
-                            kept.flipped.insert(key);
-                        }
-                    }),
+                    FoldOf::Callout(key) => {
+                        kept.update(cx, |kept, _| kept.pressed.insert(key, (!open, finding)));
+                    }
                     FoldOf::Heading(line) => {
                         if let Some(on_heading) = &on_heading {
                             on_heading(line, open, window, cx);
@@ -663,7 +666,13 @@ impl Draw {
     ) -> select::PlaceLink {
         let doc = &self.doc;
         let (target, control) = (link.target.clone(), link.control);
-        let focus = self.focus(control, (&*words, format!("{target:?}")), window, cx);
+        let focus = self.focus(
+            "link",
+            control,
+            (&*words, format!("{target:?}")),
+            window,
+            cx,
+        );
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         let due = doc.column.is_some() && focus::due(&focus, window, cx);
         let name = follow::accessible_name(doc, &words, &target);
@@ -786,12 +795,12 @@ impl Draw {
                 let row = rows::row_of(&self.rows, at);
                 self.kept.read(cx).heights.borrow_mut().loading(row);
             }
-            let focus = self.focus(*control, "figure", window, cx);
+            let focus = self.focus("figure", *control, path, window, cx);
             let (kept, opener) = (self.kept.clone(), focus.clone());
             let shown = (path.clone(), name.clone());
             let image = img(path.clone()).max_w_full().max_h(px(520.0));
             let figure = div()
-                .id(self.part(format!("figure-{control}")))
+                .id(self.part(format!("figure-{control}-{}", self.version)))
                 .max_w_full()
                 .rounded(RADIUS_CONTROL)
                 .relative()

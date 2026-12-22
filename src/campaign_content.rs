@@ -16,7 +16,6 @@ use crate::{
 };
 use splat::character::campaign_package::{self, Applied, Outcome, Proposal, Undone};
 use splat::content::uses::UseTarget;
-use splat_content_ui::file_batch::{Action as FileAction, FileState};
 use std::path::{Path, PathBuf};
 use std::{
     collections::BTreeSet,
@@ -365,6 +364,23 @@ struct Reconcile {
     review: Option<Arc<view::ReviewRows>>,
     failure: Option<String>,
     declined: BTreeSet<String>,
+    declined_on_hold: usize,
+}
+
+impl Reconcile {
+    fn match_choices(&mut self) {
+        let Some(review) = &self.review else { return };
+        self.declined = review
+            .rows
+            .iter()
+            .filter(|p| self.declined.contains(&p.key))
+            .map(|p| p.key.clone())
+            .collect();
+        self.declined_on_hold = review.rows[review.available..]
+            .iter()
+            .filter(|p| self.declined.contains(&p.key))
+            .count();
+    }
 }
 struct PendingCheck {
     receiver: mpsc::Receiver<Checked>,
@@ -680,14 +696,11 @@ impl CampaignContent {
         r.review = None;
         r.failure = proposals
             .map(|rows| {
-                let keys: BTreeSet<_> = rows
-                    .iter()
-                    .filter(|p| p.blocked.is_none())
-                    .map(|p| &p.key)
-                    .collect();
-                r.declined.retain(|key| keys.contains(key));
-                if !rows.is_empty() {
+                if rows.is_empty() {
+                    r.declined.clear();
+                } else {
                     r.review = Some(Arc::new(view::ReviewRows::new(rows)));
+                    r.match_choices();
                 }
             })
             .err();
@@ -728,9 +741,6 @@ impl CampaignContent {
                     Undone::Needed { note, user } => format!(
                         "{user} needs {}, which the Undo would remove.",
                         file_name(&note)
-                    ),
-                    Undone::NeedsRepair(words) => format!(
-                        "Undo did not work: {words} Review the affected notes before making another change."
                     ),
                     Undone::Refused(words) => {
                         self.refresh_pending = false;
@@ -1073,9 +1083,7 @@ impl CampaignContent {
             let before = snapshot.manifest_bytes.get(&file).map(Vec::as_slice);
             if campaigns.registered_module(module.id) != Some(module)
                 || before.is_some() != exists
-                || FileState::read(&file, before)
-                    .verify(FileAction::Manifest(path))
-                    .is_err()
+                || splat_content_ui::file_batch::holds(&file, before).is_err()
             {
                 self.answer = Some(format!(
                     "{} changed or cannot be read. Reload before replacing it.",

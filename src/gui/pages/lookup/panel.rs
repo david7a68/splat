@@ -69,8 +69,7 @@ pub(crate) fn view(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let owns_keys = super::has_keyboard(root, window, cx);
-    let form =
-        root.app.page == crate::Page::Screen && root.pages.screen.mode.last().form().is_some();
+    let form = root.app.page == crate::Page::Screen && root.pages.screen.form.is_some();
     let lookup = &mut root.app.lookup;
     let query = lookup.refresh_matches();
     let focus = if form {
@@ -630,8 +629,11 @@ fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Ke
 fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
     let row = root.app.lookup.result_row(row);
     let (file, event) = row.map_or((None, None), |row| (row.file, row.event));
-    let link = if let Some((owner, kind)) = event.and_then(|event| event_link(root, &event)) {
-        timeline::event_reference(root, &owner).map(|link| (timeline::copy_label(kind), link))
+    let link = if let Some((event, kind)) =
+        event.and_then(|id| event_kind(root, &id).map(|kind| (id, kind)))
+    {
+        let words = timeline::copy_words(false, kind);
+        timeline::event_reference(root, &event).map(|link| (words, link))
     } else {
         file.as_ref().and_then(|file| {
             let index = root.app.lookup.index()?;
@@ -668,13 +670,9 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
     commands
 }
 
-fn event_link(
-    root: &SplatRoot,
-    id: &str,
-) -> Option<(crate::timeline::OfEvent, crate::timeline::Kind)> {
+fn event_kind(root: &SplatRoot, id: &str) -> Option<crate::timeline::Kind> {
     let book = &root.app.timeline;
-    let event = &book.events()[book.position(id)?];
-    Some((book.of_event(id), event.kind))
+    Some(book.events()[book.position(id)?].kind)
 }
 
 fn add_target(root: &SplatRoot, file: &kit::drag::Entry) -> Option<(Roster, (uuid::Uuid, String))> {
@@ -877,10 +875,11 @@ fn written(root: &mut SplatRoot, at: usize, query: &str, cx: &Context<SplatRoot>
         });
     let copy = match &note.place {
         WrittenIn::Session(_) => None,
-        WrittenIn::Event(id) => event_link(root, id).map(|(owner, kind)| {
-            let name = timeline::copy_label(kind);
-            let done = timeline::copied(root, id).then(|| timeline::copy_done(kind));
-            let copy = Button::quiet("lookup-copy-event", done.unwrap_or(name));
+        WrittenIn::Event(id) => event_kind(root, id).map(|kind| {
+            let owner = id.clone();
+            let name = timeline::copy_words(false, kind);
+            let label = timeline::copy_words(timeline::copied(root, id), kind);
+            let copy = Button::quiet("lookup-copy-event", label);
             kit::button::flush_line([copy
                 .density(Density::Read)
                 .name(name)

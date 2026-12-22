@@ -1,6 +1,7 @@
 //! The encounter notes of a campaign, and the names by which a session plan links them.
 use crate::difficulty::{Difficulty, Summary};
 use crate::encounter_run::SavedRunInfo;
+use splat_campaign::and_list;
 use splat_content::content::links::fold;
 use splat_content::matching::KeyedNames;
 use splat_design::design::resolved::Resolved;
@@ -135,6 +136,7 @@ pub struct PlanNames {
     files: Vec<(PlanTarget, String, String, Uuid)>,
     fights: usize,
     by_name: HashMap<String, Vec<usize>>,
+    by_path: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
 }
 
@@ -150,10 +152,11 @@ impl PlanNames {
         let groups = groups.map(|(at, file)| (PlanTarget::Group(at), file));
         for (at, (target, (name, path, id))) in fights.chain(groups).enumerate() {
             let stem = path.strip_suffix(".md").and_then(|p| p.rsplit('/').next());
-            let bare = (!path.contains('#')).then(|| bare_path(path));
-            let keys = [Some(fold(name)), stem.map(fold), bare];
-            for key in keys.into_iter().flatten() {
+            for key in [Some(fold(name)), stem.map(fold)].into_iter().flatten() {
                 all.by_name.entry(key).or_default().push(at);
+            }
+            if !path.contains('#') {
+                all.by_path.entry(bare_path(path)).or_default().push(at);
             }
             all.by_id.entry(id).or_default().push(at);
             all.fights += usize::from(!target.is_group());
@@ -164,14 +167,20 @@ impl PlanNames {
     }
 
     /// The places of the files that the link target `name` names, by name, path or id, with each
-    /// copy that shares an id with one of them.
+    /// copy that shares an id with one of them. A link that is written as a path names the file
+    /// there before any name.
     fn named(&self, name: &str) -> BTreeSet<usize> {
         let name = name.split('#').next().unwrap_or(name).trim();
         if let Ok(id) = Uuid::parse_str(name) {
             return self.by_id.get(&id).into_iter().flatten().copied().collect();
         }
-        let keys = [fold(name), bare_path(name)];
-        let found = keys.iter().filter_map(|key| self.by_name.get(key));
+        let bare = bare_path(name);
+        let there = self.by_path.get(&bare);
+        let written = name.contains('/') || name.ends_with(".md");
+        let names = [fold(name), bare];
+        let names = names.iter().filter_map(|key| self.by_name.get(key));
+        let names = names.filter(|_| there.is_none() || !written);
+        let found = there.into_iter().chain(names);
         let copies = |&at: &usize| {
             let (target, _, _, id) = &self.files[at];
             let same = |other: &usize| self.files[*other].0.is_group() == target.is_group();
@@ -210,13 +219,11 @@ impl PlanNames {
         Resolved::from_matches(named.map(|at| self.files[at].0))
     }
 
-    /// The fight with this id, when one file holds it.
     pub fn run_fight(&self, id: Uuid) -> Option<usize> {
-        let mut fights = self.by_id.get(&id)?.iter().filter_map(|&at| {
-            let PlanTarget::Fight(at) = self.files[at].0 else {
-                return None;
-            };
-            Some(at)
+        let copies = self.by_id.get(&id)?.iter();
+        let mut fights = copies.filter_map(|&at| match self.files[at].0 {
+            PlanTarget::Fight(at) => Some(at),
+            PlanTarget::Group(_) => None,
         });
         fights.next().filter(|_| fights.next().is_none())
     }
@@ -228,15 +235,12 @@ impl PlanNames {
             Resolved::Many(items) => items.as_slice(),
             Resolved::None => return None,
         };
-        let id = |target: &PlanTarget| match target {
+        let mut ids = matches.iter().map(|target| match target {
             PlanTarget::Fight(at) => Some(self.files[*at].3),
             PlanTarget::Group(_) => None,
-        };
-        let first = id(matches.first()?)?;
-        matches
-            .iter()
-            .all(|target| id(target) == Some(first))
-            .then_some(first)
+        });
+        let first = ids.next()??;
+        ids.all(|id| id == Some(first)).then_some(first)
     }
 
     fn one(&self, name: &str, group: bool) -> Option<Uuid> {
@@ -245,7 +249,6 @@ impl PlanNames {
         (named.len() == 1 && file.0.is_group() == group).then_some(file.3)
     }
 
-    /// The group that `target` names, when it names exactly one file.
     pub fn one_group(&self, target: &str) -> Option<Uuid> {
         self.one(target, true)
     }
@@ -275,10 +278,8 @@ impl PlannedIn {
         }
         self.take_out(note);
         for name in forms.iter().flat_map(PlanForm::links) {
-            self.by_name
-                .entry(bare_path(name))
-                .or_default()
-                .insert(note);
+            let notes = self.by_name.entry(bare_path(name)).or_default();
+            notes.insert(note);
         }
         let file = file.to_owned();
         self.notes.insert(
@@ -303,12 +304,10 @@ impl PlannedIn {
     }
 
     fn take_out(&mut self, note: Uuid) {
-        let forms = self.notes.remove(&note).map(|source| source.forms);
-        for name in forms
-            .iter()
-            .flat_map(|forms| forms.iter())
-            .flat_map(PlanForm::links)
-        {
+        let Some(source) = self.notes.remove(&note) else {
+            return;
+        };
+        for name in source.forms.iter().flat_map(PlanForm::links) {
             let name = bare_path(name);
             if let Some(notes) = self.by_name.get_mut(&name) {
                 notes.remove(&note);
@@ -355,21 +354,15 @@ impl PlannedIn {
                 sessions.push((label, *id));
             }
         }
-        let words = match numbers.as_slice() {
-            [] => None,
-            _ if numbers.len() < sessions.len() => {
-                Some(format!("Planned in {} sessions", sessions.len()))
-            }
-            [one] => Some(format!("Planned in Session {one}")),
-            [first @ .., last] if first.len() < 3 => Some(format!(
-                "Planned in Sessions {} and {last}",
-                first.join(", ")
-            )),
-            [a, b, c, more @ ..] => Some(format!(
-                "Planned in Sessions {a}, {b}, {c} and {} more",
-                more.len()
-            )),
-            _ => None,
+        let count = numbers.len();
+        if count > 3 {
+            numbers.splice(3.., [format!("{} more", count - 3)]);
+        }
+        let words = match count {
+            0 => None,
+            _ if count < sessions.len() => Some(format!("Planned in {} sessions", sessions.len())),
+            1 => Some(format!("Planned in Session {}", numbers[0])),
+            _ => Some(format!("Planned in Sessions {}", and_list(&numbers))),
         };
         (words, sessions)
     }
@@ -400,7 +393,6 @@ impl Template {
 pub struct Roster {
     pub parts: Summary,
     pub words: String,
-    /// How many rows the roster has, on any side.
     pub participants: usize,
     /// The words, then the difficulty's form (`… · XP not known`).
     pub hover: String,
@@ -495,7 +487,6 @@ impl Templates {
         self.revision
     }
 
-    /// The rows whose names hold `words` (in lower case).
     pub fn holding(&self, words: &str) -> Held {
         if words.is_empty() {
             return Held((0..self.rows.len()).collect());
@@ -513,23 +504,10 @@ impl Templates {
         self.name_counts.get(name).copied().unwrap_or(0)
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, Template> {
-        self.rows.iter()
-    }
-
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-
     pub fn into_rows(self) -> Vec<Template> {
         self.rows
     }
 
-    /// `template` in place of the row of its file, or added.
     pub fn put(&mut self, template: Template) {
         let Self {
             mut rows,
@@ -551,10 +529,10 @@ impl Templates {
     }
 }
 
-impl std::ops::Index<usize> for Templates {
-    type Output = Template;
-    fn index(&self, at: usize) -> &Template {
-        &self.rows[at]
+impl std::ops::Deref for Templates {
+    type Target = [Template];
+    fn deref(&self) -> &[Template] {
+        &self.rows
     }
 }
 

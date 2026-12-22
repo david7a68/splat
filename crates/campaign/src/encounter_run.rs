@@ -1,4 +1,3 @@
-//! Saved encounter runs and the rules that change their combat state.
 pub mod effect;
 
 use crate::content::{
@@ -25,7 +24,6 @@ pub const MAX_PARTICIPANTS: usize = 2000;
 pub const NOBODY_PRESENT: &str =
     "No participants are present. Mark one present or end the encounter.";
 
-/// The words after a name in the log line of a new turn.
 const TURN: &str = "’s turn.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
@@ -59,8 +57,6 @@ impl Default for Initiative {
     }
 }
 
-/// How a creature's row takes its initiative: by a roll (as Roll NPCs does), or by its stat
-/// block's initiative score (10 + its bonus). A save without the field reads as `Roll`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InitiativeBy {
@@ -68,8 +64,6 @@ pub enum InitiativeBy {
     Roll,
     Score,
 }
-/// How a creature's row takes its HP: the stat block's average, or rolled from its dice. A
-/// save without the field reads as `Average`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HpBy {
@@ -80,15 +74,11 @@ pub enum HpBy {
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
-/// The longest tag, in characters: a word or two that matches a miniature.
 pub const TAG_LIMIT: usize = 16;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
-    /// The roster row a copy came from, when its key is not the row's own (a row's Count past
-    /// one): the run finds the row's fault by it (`row_key`). Saves without it name their row
-    /// by `key`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
     pub npc: bool,
@@ -99,45 +89,28 @@ pub struct Participant {
     pub definition: Arc<Entry>,
     pub initial: Mapping,
     pub max_hp: Option<i64>,
-    /// Current HP: read with `hp()`, changed only by `set_hp`, so a rise from 0 always clears
-    /// the death saves.
     hp: Option<i64>,
     pub temporary_hp: i64,
     pub armor_class: Option<i64>,
     pub initiative_bonus: Option<i64>,
     pub initiative: Option<i64>,
-    /// Participants that received one shared roll keep the same key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_roll: Option<String>,
     pub present: bool,
     pub conditions: Vec<Condition>,
-    /// Concentration, with its spell and its owed saves: they exist only while it is `On`.
-    /// It changes only by `Participant::concentrate` (and a hit adds a save,
-    /// `State::take_damage`). Read it by `concentrates`, `conc_spell` and `conc_saves`. Saved
-    /// as three fields of the row (`ConcentrationFile`).
     #[serde(flatten)]
     concentration: Concentration,
     pub successes: u8,
     pub failures: u8,
     pub notes: String,
-    /// The last values D&D Beyond confirmed for this participant, never unsent ones: the next
-    /// first read compares the run with these.
     pub combat_values: BTreeMap<String, serde_json::Value>,
-    /// What this participant began the run with. Until a first read there is no match, so a
-    /// difference from these is the DM's.
     pub started: SheetShadow,
-    /// What the encounter or group changed, with the values they replaced. It is frozen here,
-    /// so a later edit of the encounter file does not change this run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Changes>,
-    /// The encounter group this participant arrived in, during the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_from: Option<AddedFrom>,
-    /// A short tag the DM gives this row during the run, such as a miniature's colour, shown
-    /// on the row.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tag: String,
-    /// How this row took its initiative and its HP in Setup.
     #[serde(default, skip_serializing_if = "is_default")]
     pub initiative_by: InitiativeBy,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -151,7 +124,6 @@ pub struct Changes {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AddedFrom {
     pub group: String,
-    /// One addition. The same group added twice is two of these, each with its own roll.
     pub instance: String,
     pub round: u64,
     pub group_id: Uuid,
@@ -177,40 +149,17 @@ impl SheetShadow {
     }
 }
 
-/// A participant's concentration. Its spell and the saves it owes belong to `On`, so neither
-/// can stand while the participant does not concentrate: `Off` carries nothing. Its moves are
-/// `Participant::concentrate`, and a hit adds a save (`State::take_damage`).
-///
-/// ```compile_fail
-/// use splat_campaign::encounter_run::Concentration;
-/// // A spell without concentration cannot be written.
-/// let _ = Concentration::Off { spell: Some("Moonbeam".into()), saves: vec![] };
-/// ```
-///
-/// Its twin compiles and differs only in the state: the spell under `On`.
-///
-/// ```
-/// use splat_campaign::encounter_run::Concentration;
-/// let _ = Concentration::On { spell: Some("Moonbeam".into()), saves: vec![] };
-/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "ConcentrationFile", into = "ConcentrationFile")]
 pub enum Concentration {
     #[default]
     Off,
     On {
-        /// The spell, when a spell tile named it (`Run::concentrate_on`): a second spell ends
-        /// the first. None for concentration marked by hand.
         spell: Option<String>,
-        /// The saves still owed, oldest first, each by its DC: one for each hit while it
-        /// concentrates (`State::take_damage`). They are made in order. A failed save or the
-        /// end of concentration clears them.
         saves: Vec<u32>,
     },
 }
 
-/// How a run file holds `Concentration`: three fields of the row. A file without the saves has
-/// none pending, and one without the spell names none.
 #[derive(Clone, Serialize, Deserialize)]
 struct ConcentrationFile {
     concentration: bool,
@@ -255,25 +204,18 @@ impl From<Concentration> for ConcentrationFile {
     }
 }
 
-/// A move of a participant's concentration (`Participant::concentrate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConcMove<'a> {
-    /// Marked by hand (Conc, Shift+C): the spell it names, if any, stays.
     Mark,
-    /// A spell tile cast this spell: a different spell it concentrated on ends, with the saves
-    /// owed for it.
     Cast(&'a str),
-    /// Concentration ends (by hand, or a failed save): its spell and every save owed go.
     End,
 }
 
 impl Participant {
-    /// Whether this participant concentrates.
     pub fn concentrates(&self) -> bool {
         matches!(self.concentration, Concentration::On { .. })
     }
 
-    /// The spell it concentrates on, when a spell tile named it.
     pub fn conc_spell(&self) -> Option<&str> {
         match &self.concentration {
             Concentration::On { spell, .. } => spell.as_deref(),
@@ -281,7 +223,6 @@ impl Participant {
         }
     }
 
-    /// The concentration saves it owes, oldest first, by DC.
     pub fn conc_saves(&self) -> &[u32] {
         match &self.concentration {
             Concentration::On { saves, .. } => saves,
@@ -289,8 +230,6 @@ impl Participant {
         }
     }
 
-    /// The one move of concentration: the mark, its spell and the saves owed change together
-    /// here and nowhere else. It gives the spell that ended, if a cast ended one.
     pub fn concentrate(&mut self, to: ConcMove<'_>) -> Option<String> {
         match (to, &mut self.concentration) {
             (ConcMove::Mark, Concentration::On { .. }) => None,
@@ -322,7 +261,6 @@ impl Participant {
         }
     }
 
-    /// The concentration saves it owes, to change: none while it does not concentrate.
     fn conc_saves_mut(&mut self) -> Option<&mut Vec<u32>> {
         match &mut self.concentration {
             Concentration::On { saves, .. } => Some(saves),
@@ -330,9 +268,6 @@ impl Participant {
         }
     }
 
-    /// The participant's name as the run shows it wherever the DM reads or picks a row: the
-    /// roster, the dock, the Log, the DM screen. With its tag after it, when it has one
-    /// (`Guard 2 · red base`).
     pub fn shown_name(&self) -> String {
         if self.tag.is_empty() {
             self.name.clone()
@@ -363,9 +298,7 @@ impl Participant {
             overrides.changes_creature()
         })
     }
-    /// Keep existing counts visible even when the participant is not on the party side.
     pub fn shows_death_saves(&self) -> bool {
-        // A linked player sheet makes death saves on any side name the DM chose.
         self.hp == Some(0)
             && (self.side == "party" || is_player(self) || self.successes > 0 || self.failures > 0)
     }
@@ -380,8 +313,6 @@ impl Participant {
     ) -> Result<Self, String> {
         Self::with_overrides(key, side, entry, starting, &Overrides::default(), present)
     }
-    /// `starting` is the slot's own starting state. A changed maximum starts the creature at
-    /// that maximum, unless `starting` gives its HP. That value must then fit.
     pub fn with_overrides(
         key: String,
         side: String,
@@ -440,10 +371,7 @@ impl Participant {
                 conditions.push(condition.clone());
             }
         }
-        // Free words from an encounter stay labels: nothing typed in prep starts to count.
         let mut conditions: Vec<Condition> = conditions.into_iter().map(Condition::Label).collect();
-        // A creature's counters come from its stat block: legendary actions, recharges and
-        // uses a day (`effect::from_stat_block`).
         if !party_member(&entry) {
             conditions.extend(effect::from_stat_block(&entry.body));
         }
@@ -496,8 +424,6 @@ impl Participant {
             initial,
         })
     }
-    /// Begin from where the last fight left this player, not from their sheet. Returns what
-    /// the sheet would have given, if that is different.
     pub fn carry_over(&mut self, carry: &Carry) -> Option<(Option<i64>, i64)> {
         if !is_player(self) {
             return None;
@@ -515,16 +441,12 @@ impl Participant {
         }
         self.set_hp(Some(hp));
         self.temporary_hp = temp;
-        // After a fight, what it began with, so that sync reads this as the start and not as the
-        // DM's edit: a first read takes the sheet's value, as it does for any value left alone.
-        // Full HP from a rest is the DM's ruling, so a sheet that differs is a conflict to settle.
         if from_a_fight.is_some() {
             self.started.hp = Some(hp);
             self.started.temp = temp;
         }
         Some(sheet)
     }
-    /// Current HP (`set_hp` changes it).
     pub fn hp(&self) -> Option<i64> {
         self.hp
     }
@@ -533,8 +455,6 @@ impl Participant {
         matches!((self.hp, self.max_hp), (Some(hp), Some(max)) if max > 0 && hp >= 0 && hp <= max)
     }
 
-    /// Set current and maximum HP. Either may stay unknown here; whether the fight permits
-    /// that is the state's rule (`State::unfit_for_combat`), checked once for every step.
     pub fn set_health(&mut self, hp: Option<i64>, max: Option<i64>) -> Result<(), &'static str> {
         if hp.is_some_and(|n| n < 0)
             || max.is_some_and(|n| n <= 0)
@@ -547,9 +467,6 @@ impl Participant {
         Ok(())
     }
 
-    /// The one move that changes current HP. Someone at 0 HP who gains HP, by any path (the
-    /// dock, a typed value, a sheet's sync), is stable again: their death saves start over.
-    /// Undo puts a whole earlier state back and does not come here.
     pub fn set_hp(&mut self, hp: Option<i64>) {
         if self.hp == Some(0) && hp.is_some_and(|hp| hp > 0) {
             self.successes = 0;
@@ -566,7 +483,6 @@ impl Participant {
         Ok(())
     }
 
-    /// Apply damage and return the amount absorbed by temporary HP and the remaining HP.
     pub fn damage(&mut self, amount: i64) -> Result<(i64, i64), &'static str> {
         if amount < 0 {
             return Err("Damage cannot be negative.");
@@ -590,20 +506,15 @@ impl Participant {
         Ok(remaining)
     }
 
-    /// What a fight needs of one row: someone here has valid HP. Someone absent needs
-    /// nothing until they arrive, and arrives only with valid HP.
     pub fn fit_for_combat(&self) -> bool {
         !self.present || self.health_known()
     }
 
-    /// Ready to begin: fit for combat, and someone here has a roll.
     pub fn ready(&self) -> bool {
         self.fit_for_combat() && (!self.present || self.initiative.is_some())
     }
 }
 
-/// Up to three names as one phrase, then a count: `A`, `A and B`, `A, B and C`,
-/// `A, B, C and 2 more`.
 pub fn some_names(names: &[&str]) -> String {
     const SHOWN: usize = 3;
     if names.len() > SHOWN {
@@ -617,7 +528,6 @@ pub fn some_names(names: &[&str]) -> String {
     }
 }
 
-/// `A needs …` or `A and B need …`, or nothing for no names.
 fn names_need(names: &[&str], one: &str, many: &str) -> Option<String> {
     let verb = match names.len() {
         0 => return None,
@@ -627,7 +537,6 @@ fn names_need(names: &[&str], one: &str, many: &str) -> Option<String> {
     Some(format!("{} {verb}.", some_names(names)))
 }
 
-/// What one roll found.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Found {
     pub value: i64,
@@ -643,7 +552,6 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// Results and History describe an optional outcome in the same words.
     pub fn outcome_words(&self) -> String {
         match self {
             Self::Ended { outcome } if outcome.is_empty() => "No outcome recorded".to_owned(),
@@ -666,27 +574,19 @@ pub struct State {
     pub log: Vec<String>,
     pub last_change: Option<String>,
     pub random: Random,
-    /// What each loot line rolled, by its place: `loot::place`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub loot: BTreeMap<String, Vec<Found>>,
-    /// What a save's damage step gave each target row, such as `Failed · 3 damage`. It
-    /// belongs to the step, so Undo takes it back with the HP. Not saved.
     #[serde(skip)]
     pub roll_results: BTreeMap<usize, String>,
 }
 
 impl State {
-    /// A side already in the fight keeps its role even if a group names it differently.
     pub fn keep_sides(&mut self) {
         for p in &self.participants {
             self.sides.admit(&p.side, &Sides::default());
         }
     }
 
-    /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
-    /// concentrating row owes one more save for each hit, at 10 or half the damage if that is
-    /// more, and at most 30, after the saves it owes already (`Participant::conc_saves`). The
-    /// end of concentration clears them (`Participant::concentrate`).
     pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
         for (row, damage) in dealt {
             if let Some(saves) = self
@@ -700,21 +600,18 @@ impl State {
         }
     }
 
-    /// The DC of this row's next concentration save, the oldest it owes, if one is due.
     pub fn conc_check(&self, row: usize) -> Option<u32> {
         self.participants
             .get(row)
             .and_then(|p| p.conc_saves().first().copied())
     }
 
-    /// How many concentration saves this row owes after the next one.
     pub fn conc_saves_after(&self, row: usize) -> usize {
         self.participants
             .get(row)
             .map_or(0, |p| p.conc_saves().len().saturating_sub(1))
     }
 
-    /// Record this row's concentration save: made, or failed so that concentration ends.
     pub fn record_conc_save(&mut self, row: usize, made: bool) -> Result<String, String> {
         let dc = self
             .conc_check(row)
@@ -737,10 +634,6 @@ impl State {
         }
     }
 
-    /// The one rule for a state in a fight: each row is fit for combat
-    /// (`Participant::fit_for_combat`). Begin, every step of a fight and the loader read
-    /// it, so what a fight allows can always be saved and read again.
-    /// Its reason names who is not fit: `Mara and Tobin need valid HP.`
     pub fn unfit_for_combat(&self) -> Option<String> {
         let names: Vec<&str> = self
             .participants
@@ -751,14 +644,10 @@ impl State {
         names_need(&names, "needs valid HP", "need valid HP")
     }
 
-    /// Setup and both Next turn controls use the same presence rule as turn advancement.
     pub fn nobody_present(&self) -> bool {
         !self.participants.iter().any(|p| p.present)
     }
 
-    /// What Begin combat waits for, by name: valid HP first (`unfit_for_combat`), then
-    /// initiative. Absent rows wait for nothing. `Mara, Tobin, Goblin 1 and 2 more need
-    /// initiative.`
     pub fn not_ready(&self) -> Option<String> {
         if self.nobody_present() {
             return Some("Mark at least one participant present.".into());
@@ -806,9 +695,6 @@ impl State {
         let (from, round) = (self.participants[ending].initiative, self.round);
         Self::end_turn(self, roster_ties)?;
         let starting = self.order[self.cursor];
-        // The turn's edges move the effects that follow them (`effect::turn`): the end of the
-        // turn that ends, then the start of the next. Its reminders at a count and its rolls
-        // are said with the turn, for the DM to see now.
         let ended = effect::turn(self, effect::Edge::End, ending)?;
         self.log
             .extend(ended.into_iter().map(|stepped| stepped.line));
@@ -862,8 +748,6 @@ impl State {
     }
 
     pub fn sort_initiative(state: &mut Self, roster_ties: bool) {
-        // Every preview and Begin use the same tie rule. Stable sorting otherwise
-        // preserves the DM’s chosen order.
         if roster_ties {
             state.order = (0..state.participants.len()).collect();
         }
@@ -871,10 +755,6 @@ impl State {
             .order
             .sort_by_key(|i| std::cmp::Reverse(state.participants[*i].initiative));
     }
-    /// A place for someone whose initiative was set during combat. The current turn stays
-    /// current, and no one else moves relative to each other.
-    /// Whether `a` acts before `b`: by total, then by roster when the campaign breaks ties
-    /// that way. Otherwise a tie keeps the order the DM gave it.
     pub fn goes_before(state: &Self, a: usize, b: usize, roster_ties: bool) -> bool {
         let (x, y) = (
             state.participants[a].initiative,
@@ -882,8 +762,6 @@ impl State {
         );
         x > y || (roster_ties && x == y && a < b)
     }
-    /// Whether the row at `at` in the order is where its total puts it, beside the rows
-    /// other than `skip`.
     pub fn in_place(state: &Self, at: usize, roster_ties: bool, skip: Option<usize>) -> bool {
         let index = state.order[at];
         let others = |i: &&usize| Some(**i) != skip;
@@ -897,19 +775,10 @@ impl State {
             .is_none_or(|next| !Self::goes_before(state, *next, index, roster_ties));
         after_previous && before_next
     }
-    /// The current row whose total changed during its turn. It keeps its place until its
-    /// turn ends, so that no one else is skipped or acts twice in this round.
-    ///
-    /// Only a total out of order says so. A tie is never out of order here: the DM can move
-    /// an arrival within a tie, and the campaign's tie rule can change while a run is open.
-    /// A row that only sits in another tie order does not wait for its turn to end.
     pub fn moves_after_turn(state: &Self) -> Option<usize> {
         (state.phase == Phase::Running && !Self::in_place(state, state.cursor, false, None))
             .then(|| state.order[state.cursor])
     }
-    /// Put a participant where its total goes, and keep the current turn on the same row.
-    /// `waiting` is the current row that waits for its turn to end, found before this
-    /// change: it is not where its total goes, so the place is found beside the others.
     pub fn take_place_in_order(
         state: &mut Self,
         index: usize,
@@ -928,14 +797,10 @@ impl State {
             state.cursor = cursor;
         }
     }
-    /// Give the turn to the next present participant. A current row whose total changed in
-    /// its turn goes to its new place first: if that is still to come in this round, it acts
-    /// again there; if it has passed, it acts there next round.
     pub fn end_turn(state: &mut Self, roster_ties: bool) -> Result<(), String> {
         if state.nobody_present() {
             return Err(NOBODY_PRESENT.into());
         }
-        // The rows still to come in this round start after the current one.
         let mut from = state.cursor + 1;
         let next_round = state.round.checked_add(1).ok_or("Round limit reached.")?;
         if let Some(moved) = Self::moves_after_turn(state) {
@@ -946,8 +811,6 @@ impl State {
                 .position(|i| Self::goes_before(state, moved, *i, roster_ties))
                 .unwrap_or(state.order.len());
             state.order.insert(place, moved);
-            // A place above the rows still to come pushes them down by one. A place among
-            // them is one of them, after its turn here.
             if place > state.cursor {
                 from = state.cursor;
             }
@@ -967,7 +830,6 @@ impl State {
     }
 }
 
-/// A d20 for initiative, with the bonus and the roll mode. Returns the die and the total.
 pub fn roll_initiative(random: &mut Random, bonus: i64, mode: i8) -> Result<(i64, i64), String> {
     let first = i64::from(random.die(20)?);
     let die = if mode == 0 {
@@ -1007,15 +869,12 @@ pub struct SavedRun {
     pub state: State,
     pub setup_details: String,
     pub keep_party_synced: bool,
-    /// Participants whose spent inspiration their sheet does not show yet.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub spent_inspiration: BTreeSet<String>,
 }
 const WRONG_RUN: &str = "Unsupported run version or wrong campaign.";
 
 impl SavedRun {
-    /// A run file's text as a run: of this campaign, or of any campaign when a folder is
-    /// checked with no campaign open. Every reader of a run file comes through here.
     fn parse(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
         let saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
         if campaign.is_none() && saved.version != 1 {
@@ -1027,7 +886,6 @@ impl SavedRun {
         Ok(saved)
     }
 
-    /// Read a run that can be reopened, of the given campaign when one is open.
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
         let saved = Self::parse(bytes, campaign)?;
         if saved.id.is_nil() {
@@ -1039,7 +897,6 @@ impl SavedRun {
         Ok(saved)
     }
 }
-/// What `Run::open` requires of a saved state.
 fn valid_state(state: &State) -> bool {
     let count = state.participants.len();
     let order: BTreeSet<_> = state.order.iter().copied().collect();
@@ -1060,24 +917,17 @@ fn valid_state(state: &State) -> bool {
         }
 }
 
-/// Where the party stands between fights in one session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Carry {
     pub rest_order: u64,
-    /// The fight or the rest it comes from, in words.
     pub from: String,
-    /// A long rest the DM said restored everyone. A later fight's values still come first.
     pub full: bool,
-    /// HP and temporary HP, by the character's identity.
     pub values: BTreeMap<Uuid, (i64, i64)>,
-    /// Fights whose runs could not be read.
     pub missing: Vec<String>,
 }
 
-/// One fight after the fact: how each participant ended, and what the log says.
 pub struct FightSummary {
     pub id: Uuid,
-    /// Combat ended, so these are the final values. A run can also be closed mid-fight.
     pub ended: bool,
     pub end_reason: String,
     pub rows: Vec<FightRow>,
@@ -1086,7 +936,6 @@ pub struct FightSummary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FightRow {
-    /// The participant's identity: a player's matches its party sheet.
     pub id: Uuid,
     pub name: String,
     pub player: bool,
@@ -1095,19 +944,13 @@ pub struct FightRow {
     pub temporary_hp: i64,
     pub conditions: Vec<Condition>,
     pub present: bool,
-    /// Concentration was marked when the run was saved.
     pub concentration: bool,
 }
 
-/// A player's character, rather than a creature: the run's one test of "is this participant a
-/// party member", the partner of `members::source` (which admits the member to the fight).
 pub fn is_player(p: &Participant) -> bool {
     party_member(&p.definition)
 }
 
-/// A party member's note: a D&D Beyond copy (`splat_external`) or a member made by hand on the
-/// Party page (`splat_party` with a sheet). Only sync asks for the copy alone
-/// (`remote_identity`).
 pub fn party_member(entry: &Entry) -> bool {
     entry.fields.contains_key("splat_external")
         || (entry.fields.contains_key("splat_party")
@@ -1130,7 +973,6 @@ impl From<&Participant> for FightRow {
     }
 }
 
-/// Check the same saved-run model as normal loading, without opening a campaign.
 pub fn check_saved_text(text: &str) -> Result<(), String> {
     SavedRun::reopen(text.as_bytes(), None).map(drop)
 }
@@ -1145,7 +987,6 @@ pub fn body_reads() -> usize {
     BODY_READS.get()
 }
 
-/// A saved run's file, within the size limit, including a file that grows during the read.
 pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(any(test, feature = "test-support"))]
     BODY_READS.set(BODY_READS.get() + 1);
@@ -1170,19 +1011,14 @@ pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Every reader of a run file by its path comes through here, so a file that does not read is
-/// named in the reason.
 pub fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
     reopen_file(path, &read_saved_bytes(path)?, campaign)
 }
 
-/// The run in this file's bytes, of this campaign, with the file named in a reason.
 pub fn reopen_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun, String> {
     SavedRun::reopen(bytes, Some(campaign)).map_err(|reason| run_problem(path, &reason))
 }
 
-/// A shared run folder can hold valid saves from more than one campaign.
-/// Classify them without parsing the bytes a second time.
 pub fn listed_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun, ListedFault> {
     let saved = SavedRun::reopen(bytes, None)
         .map_err(|reason| ListedFault::Invalid(run_problem(path, &reason)))?;
@@ -1205,10 +1041,6 @@ fn run_problem(path: &Path, reason: &str) -> String {
     format!("{file}: {reason}")
 }
 
-/// Why a run file's text is not a run. A row's choice with a value Splat does not know is named
-/// by the participant, the field and the value; any other fault keeps the reader's words. The
-/// file stays as it is: an unknown value is never read as the default, which a later save would
-/// write over the DM's words.
 fn invalid_run(bytes: &[u8], error: &serde_json::Error) -> String {
     const CHOICES: [(&str, [&str; 2]); 2] = [
         ("initiative_by", ["roll", "score"]),
@@ -1240,12 +1072,10 @@ fn invalid_run(bytes: &[u8], error: &serde_json::Error) -> String {
     }
 }
 
-/// How the players stood when this run was last saved.
 pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, i64)>, String> {
     Ok(party_hp(&read_saved(path, campaign)?.state))
 }
 
-/// The same HP facts for the run index and a direct file read.
 pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
     state
         .participants
@@ -1255,13 +1085,11 @@ pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
         .collect()
 }
 
-/// A finished or interrupted fight, to read in place.
 pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String> {
     let run = read_saved(path, campaign)?;
     Ok(saved_summary(&run))
 }
 
-/// A reader that also needs loot must use the same version of the run.
 pub fn saved_summary(run: &SavedRun) -> FightSummary {
     let state = &run.state;
     FightSummary {
@@ -1279,11 +1107,9 @@ pub fn saved_summary(run: &SavedRun) -> FightSummary {
 }
 
 impl Participant {
-    /// The key of the roster row this participant came from: its `slot`, else its own key.
     pub fn row_key(&self) -> &str {
         self.slot.as_deref().unwrap_or(&self.key)
     }
-    /// What this creature carries, one line each.
     pub fn loot_lines(&self) -> Vec<String> {
         self.changes
             .as_ref()
@@ -1292,7 +1118,6 @@ impl Participant {
             .unwrap_or_default()
     }
 
-    /// The creature is down and has loot to take.
     pub fn loot_ready(&self) -> bool {
         self.hp == Some(0)
             && self

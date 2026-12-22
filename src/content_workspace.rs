@@ -2,7 +2,7 @@
 use crate::{
     campaigns::Campaigns,
     file_act::{Wrote, save_entry, writable},
-    file_batch::{Action as FileAction, Change, FileAct},
+    file_batch::{Change, FileAct},
     library::{OwnerKey, note_path, note_text},
     persistence::{Campaign, Module},
 };
@@ -530,9 +530,7 @@ impl ContentEdits {
     }
 
     pub fn on_disk(&self) -> bool {
-        !self.act.superseded()
-            && !self.paths_changed()
-            && self.act.file_state().changed_file().is_none()
+        !self.act.superseded() && !self.paths_changed() && self.act.changed_file().is_none()
     }
 
     fn entries(&self) -> impl Iterator<Item = (&Path, &str, &str, &str)> {
@@ -628,7 +626,7 @@ impl ContentEdits {
             });
             names.push((root, path));
         }
-        let act = FileAct::write_with(changes, |i| FileAction::Edit(&names[i].1))?;
+        let act = FileAct::write(changes)?;
         Ok(Self { files: names, act })
     }
 
@@ -643,8 +641,7 @@ impl ContentEdits {
                 writable(Some(root), &file).map_err(|e| e.note_words(path))?;
             }
         }
-        self.act
-            .undo_with(|i, _| FileAction::Edit(&self.files[i].1))
+        self.act.undo()
     }
 }
 
@@ -751,7 +748,7 @@ impl ManifestWrite {
     }
     /// Keep the result unless a read proves that its file changed.
     pub fn on_disk(&self) -> bool {
-        !self.path_changed() && self.write.act().file_state().changed_file().is_none()
+        !self.path_changed() && self.write.act().changed_file().is_none()
     }
     pub(crate) fn in_folder(&self, folder: &Path) -> bool {
         self.root == folder
@@ -762,9 +759,7 @@ impl ManifestWrite {
     }
     pub fn undo(&self) -> Result<PathBuf, String> {
         note_path(&self.root, &self.path)?;
-        self.write
-            .act()
-            .undo_with(|_, _| FileAction::Manifest(&self.path))?;
+        self.write.act().undo()?;
         Ok(self.root.clone())
     }
 }
@@ -2668,7 +2663,7 @@ impl CampaignDocument {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn save_metadata(campaign: &Campaign, previous: Option<&Campaign>) -> Result<(), String> {
-        crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?]).done()
+        crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?])
     }
 
     pub(crate) fn metadata_change(
@@ -3696,7 +3691,7 @@ impl CopyPlan {
                 after: after.to_owned(),
             });
         }
-        let act = FileAct::write_with(changes, |_| FileAction::CopyInto(&self.root))?;
+        let act = FileAct::write(changes)?;
         Ok((entry, act))
     }
 
@@ -3946,7 +3941,7 @@ mod tests {
         let retry = repair.on_disk()
             && repair
                 .undo()
-                .is_err_and(|why| why.contains("no permission to read Rules/Broken.md"));
+                .is_err_and(|why| why.contains("no permission to read Broken.md"));
         crate::file_batch::fail_read(None);
         assert!(
             retry,
@@ -3957,7 +3952,7 @@ mod tests {
         fs::write(&path, &other).unwrap();
         assert!(
             PackageCopy::copy_folder(temp.path().into(), &read, "Copy", "package")
-                .is_err_and(|why| why.contains("Rules/Broken.md"))
+                .is_err_and(|why| why.contains("Broken.md"))
                 && fs::read_to_string(&path).unwrap() == other
                 && fs::read_to_string(temp.path().join("Package.md")).unwrap() == manifest,
             "copy-source-changed: do not assign a new ID to an unseen replacement"
@@ -3975,8 +3970,7 @@ mod tests {
         fs::set_permissions(&folder, permissions).unwrap();
         fs::set_permissions(&path, writable).unwrap();
         assert!(
-            copy.err()
-                .is_some_and(|why| why.contains("Rules/Broken.md")),
+            copy.err().is_some_and(|why| why.contains("Broken.md")),
             "Name the package member whose folder refused the write"
         );
         repair.undo().unwrap();
@@ -5807,8 +5801,7 @@ impl Made {
     pub fn undo_linked(&self, root: &Path, path: &str) -> Result<(), String> {
         let link = note_path(root, path)?;
         writable(Some(root), &link).map_err(|e| e.note_words(path))?;
-        self.act
-            .undo_with(|_, _| FileAction::UndoLink { root, link: &link })
+        self.act.undo()
     }
 
     pub fn choice(choice: ChoiceWrite) -> Self {
@@ -5892,20 +5885,14 @@ impl Made {
         if matches!(self.scope, EntryScope::Choice(..)) {
             campaigns.check_choice().map_err(Retry)?;
         }
-        // The guarded Undo distinguishes a changed file from a write we can retry.
-        let mut changed = false;
-        self.act
-            .undo_with(|_, reason| {
-                changed = reason.changed();
-                FileAction::UndoCreation
-            })
-            .map_err(|words| {
-                if changed {
-                    Changed(words)
-                } else {
-                    Retry(words)
-                }
-            })
+        let changed = self.act.changed_file().is_some();
+        self.act.undo().map_err(|words| {
+            if changed {
+                Changed(words)
+            } else {
+                Retry(words)
+            }
+        })
     }
 }
 

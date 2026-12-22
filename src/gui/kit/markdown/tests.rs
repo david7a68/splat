@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 thread_local! {
+    pub(crate) static PREPARES: Cell<usize> = const { Cell::new(0) };
     /// The boxes painted for the selection.
     pub(crate) static TINTED: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
     /// The matches painted, and whether each is the current one.

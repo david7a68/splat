@@ -810,7 +810,7 @@ mod tests {
         assert_eq!(found[7].open_box, None);
         assert_eq!(found[5].link_targets(), ["Tournament", "Undercroft"]);
         let (_, editor) = crate::world::edit::split_text(ZAREL, "Zarel Second").unwrap();
-        let snapshot = crate::note_editor::history::Versions::new().snapshot(editor);
+        let snapshot = crate::note_draft::NoteBody::new(editor).snapshot();
         let (_, marked) = look.search_excerpt(&["horn rings".into()]).unwrap();
         assert_eq!(
             &editor[marked.range(&snapshot).unwrap()],

@@ -1,18 +1,8 @@
-//! A condition on one participant of a run: an official condition, or words the DM pinned to
-//! it, with the time, uses or recharge the DM gave. One entry holds a condition and its count,
-//! so a count cannot outlive its condition. Every reader of a run's conditions takes this type
-//! and reads it through these functions.
-//!
-//! An effect's life is one state machine: `Time` holds its state, and `Effect::step` is the one
-//! function that moves it, for a turn's start or end (`Move::Turn`) and for the DM's presses
-//! (`Move::Spend`, `Move::Recharge`, `Move::Refill`). Which turn moves it is its `Clock`.
 use crate::content::overrides::same_condition;
 use crate::content::spell_list;
 use serde::{Deserialize, Serialize};
 use splat_content::dice::Random;
 
-/// A plain condition or label is a string in the run file, as before effects. An effect with a
-/// time, uses or a recharge is one object in the same list.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Condition {
@@ -23,42 +13,27 @@ pub enum Condition {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Effect {
     pub name: String,
-    /// The turn that moves it (`Clock`). None is the rule for its time: a count of rounds goes
-    /// down at the end of its bearer's turn, and nothing else moves by itself. A run file
-    /// without it reads as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<Clock>,
     #[serde(flatten)]
     pub time: Time,
-    /// Where the stat block made this counter (`from_stat_block`), or None for an effect the
-    /// DM typed. See `Identity`. A run file without it reads as the DM's effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
 }
 
-/// What makes an entry the one it is. A counter the stat block made is its place there
-/// (`spells 7.0.1`: paragraph, line, item), so two counters with one name (two list lines
-/// with Fly) are two, and words the DM types never find it: `Fly 10 rounds` is a timer of
-/// its own beside the counter, and each keeps its own Undo. Anything else is its name, so
-/// words the DM types again change it (`Condition::named`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity<'a> {
     Counter { from: &'a str },
     Named(&'a str),
 }
 
-/// Whose turn moves an effect, and at which edge of that turn: a count of rounds goes down, all
-/// uses come back, a spent recharge rolls.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Clock {
-    /// The key of the participant whose turn it follows, such as the caster. None: the
-    /// bearer's own turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     pub at: Edge,
 }
 
-/// The start or the end of a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Edge {
@@ -69,24 +44,14 @@ pub enum Edge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Time {
-    /// `left` is the number of turns that it still covers, with the current one. It goes down
-    /// when its clock's turn starts or ends, and stops at 0.
     Rounds { rounds: u32, left: u32 },
-    /// The words show on each of the participant's turns.
     OnTurn { on_turn: bool },
-    /// With a clock, every use comes back at its turn (legendary actions); without one the
-    /// count only goes down by itself (uses a day).
     Uses { uses: u32, left: u32 },
-    /// The lowest and highest roll on a d6 that makes it ready again. With a clock, a spent
-    /// one rolls at its turn.
     Recharge { recharge: [u8; 2], spent: bool },
-    /// A reminder when the turn passes this initiative count, after the rows on it (a lair
-    /// action at 20).
     AtCount { at_count: i64 },
 }
 
 impl Time {
-    /// Whether a clock can move this time.
     fn clocked(self) -> bool {
         matches!(
             self,
@@ -95,28 +60,19 @@ impl Time {
     }
 }
 
-/// What moves an effect: an edge of someone's turn, or the DM's press.
 #[derive(Clone, Copy, Debug)]
 pub enum Move<'a> {
-    /// This edge of the turn of the participant with this key.
     Turn { edge: Edge, whose: &'a str },
-    /// One use spent. At none left it is refused: a counter at 0 stays at 0 until its turn
-    /// or a `Refill` gives the uses back.
     Spend,
-    /// A ready recharge is spent; a spent one rolls a d6 on the run's dice.
     Recharge,
-    /// The DM's hand edit: every use back, or a spent recharge ready without a roll.
     Refill,
 }
 
-/// What a move changed: the Log's line and, for a press that rolled, its result (X4).
 pub struct Stepped {
     pub line: String,
     pub roll: Option<RechargeRoll>,
 }
 
-/// A recharge roll's die, the accessible name of the dock's total, `Rolled 3 for Cinder
-/// Drake: Fire Breath`, and the footer's words, which end with the result.
 pub struct RechargeRoll {
     pub die: u32,
     pub name: String,
@@ -124,9 +80,6 @@ pub struct RechargeRoll {
 }
 
 impl Effect {
-    /// The one function that moves an effect, for its bearer (`bearer` is its key, `who` its
-    /// name). A turn moves it only when it is its clock's turn and edge; a press that does
-    /// not fit its time is refused. `None`: nothing changed.
     pub fn step(
         &mut self,
         bearer: &str,
@@ -214,7 +167,6 @@ impl Effect {
     }
 }
 
-/// A spent recharge's d6: ready again on a roll in its range.
 fn roll(
     who: &str,
     name: &str,
@@ -237,11 +189,9 @@ fn roll(
     })
 }
 
-/// The most rounds or uses that typed words can give: a day of rounds.
 const MOST: u32 = 14_400;
 
 impl Condition {
-    /// The condition's name: the official name, or the DM's words without their time.
     pub fn name(&self) -> &str {
         match self {
             Self::Label(name) => name,
@@ -263,19 +213,11 @@ impl Condition {
         }
     }
 
-    /// Words the DM typed, as one entry, with no participant to name: `read_for`, where a
-    /// turn named by a participant's name keeps all the words as a label.
     pub fn read(text: &str) -> Self {
         Self::read_for(text, |_| None)
             .unwrap_or_else(|_| Self::Label(text.split_whitespace().collect::<Vec<_>>().join(" ")))
     }
 
-    /// Words the DM typed, as one entry. A time, a count of uses or a recharge at their end is
-    /// read, and after it the turn that moves it: `Bless 10 rounds, start of turn`,
-    /// `Hold Person 10 rounds, end of Mara’s turn`, `Legendary actions 3 uses, start of turn`.
-    /// `Dodge until the start of its next turn` covers one turn. `Lair action at 20` reminds at
-    /// that initiative count. Anything else stays words: `Mage Armor 8 hours` is a label.
-    /// `find` gives the key of the participant with a name; a name it does not know is refused.
     pub fn read_for(text: &str, find: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let (head, clock) = match split_clock(&text) {
@@ -296,7 +238,6 @@ impl Condition {
                 ));
             }
             (Some(read), _) => Some(read),
-            // A turn with no time covers that one turn: `until the end of its next turn`.
             (None, Some(_)) if !head.is_empty() => {
                 Some((head, Time::Rounds { rounds: 1, left: 1 }))
             }
@@ -312,7 +253,6 @@ impl Condition {
             None => Self::Label(text),
         })
     }
-    /// What makes this entry the one it is (`Identity`).
     pub fn identity(&self) -> Identity<'_> {
         match self {
             Self::Effect(Effect {
@@ -322,14 +262,10 @@ impl Condition {
         }
     }
 
-    /// Whether words the DM typed (`Condition::read`) name this entry: only an entry that is
-    /// its name (`Identity::Named`), never a counter the stat block made.
     pub fn named(&self, words: &str) -> bool {
         matches!(self.identity(), Identity::Named(_)) && self.same(words)
     }
 
-    /// Two entries for one condition: `poisoned` and `Poisoned` are one, and so are
-    /// `Exhaustion (2)` and `Exhaustion (3)`, which differ only by level.
     pub fn same(&self, other: &str) -> bool {
         let identity = |name: &str| {
             let exhaustion = name.trim().to_lowercase().starts_with("exhaustion");
@@ -338,7 +274,6 @@ impl Condition {
         same_condition(&identity(self.name()), &identity(other))
     }
 
-    /// The same entry under other words, such as Exhaustion at another level: its time stays.
     pub fn renamed(self, name: String) -> Self {
         match self {
             Self::Label(_) => Self::Label(name),
@@ -346,8 +281,6 @@ impl Condition {
         }
     }
 
-    /// The whole words, for the hover, the accessible name, the notice line and every reader
-    /// outside the run: `Bless 9`, `Bless · last round`, `Legendary actions 2 of 3`.
     pub fn words(&self) -> String {
         match self.count() {
             Some(count) if self.rounds() && !count.starts_with(|c: char| c.is_ascii_digit()) => {
@@ -362,8 +295,6 @@ impl Condition {
         matches!(self.time(), Some(Time::Rounds { .. }))
     }
 
-    /// The part after the name that changes: `9`, `last round`, `time is up`, `2 of 3`,
-    /// `ready`, `spent`. None for a label and for words shown on each turn.
     pub fn count(&self) -> Option<String> {
         Some(match self.time()? {
             Time::Rounds { left: 0, .. } => "time is up".to_owned(),
@@ -377,9 +308,6 @@ impl Condition {
         })
     }
 
-    /// When its clock moves it, in words, with `name_of` giving a participant's name by its
-    /// key: `goes down at the start of its turn`, `all back at the start of Mara’s turn`. None
-    /// for an effect that its turn does not move.
     pub fn clock_words(&self, name_of: impl Fn(&str) -> Option<String>) -> Option<String> {
         let Self::Effect(effect) = self else {
             return None;
@@ -405,26 +333,19 @@ impl Condition {
         Some(format!("{verb} at the {edge} of {whose} turn"))
     }
 
-    /// The words of the notice line on the participant's turn. Only an effect with a time
-    /// reminds: a count of rounds, or `on its turn`.
     pub fn reminder(&self) -> Option<String> {
         matches!(self.time()?, Time::Rounds { .. } | Time::OnTurn { .. }).then(|| self.words())
     }
 
-    /// True for words that show on each of the participant's turns, such as a save to make:
-    /// on its turn they lead its row (W1-D1).
     pub fn due(&self) -> bool {
         matches!(self.time(), Some(Time::OnTurn { .. }))
     }
 
-    /// True for an entry with a time, uses or a recharge: it takes the effects' place on its
-    /// row, before plain conditions.
     pub fn is_effect(&self) -> bool {
         matches!(self, Self::Effect(_))
     }
 }
 
-/// Tests compare a row's conditions with the words it shows.
 #[cfg(any(test, feature = "test-support"))]
 impl PartialEq<str> for Condition {
     fn eq(&self, other: &str) -> bool {
@@ -456,8 +377,6 @@ impl From<&str> for Condition {
     }
 }
 
-/// The DM's press on the effect at `at` of the participant at `index`: `Move::Spend`,
-/// `Move::Recharge` or `Move::Refill`, through `Effect::step`.
 pub fn press(
     state: &mut super::State,
     index: usize,
@@ -482,9 +401,6 @@ pub fn press(
         .ok_or_else(|| refused().into())
 }
 
-/// An edge of the turn of the participant at `whose`: every effect, on every participant,
-/// whose clock follows that turn moves (`Effect::step`). Splat removes nothing. An absent
-/// participant's turn moves nothing. Returns what moved, each with its Log line.
 pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<Stepped>, String> {
     let Some(turn) = state.participants.get(whose).filter(|p| p.present) else {
         return Ok(Vec::new());
@@ -512,11 +428,6 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     Ok(lines)
 }
 
-/// The reminders at an initiative count that the turn passed, going from a turn on `from` to
-/// the turn at `to`, through the end of a round when `wrapped`: a count is passed when the
-/// rows on it have had their turn and the next row is below it. `Lair action at 20.` A row
-/// with no initiative stands at the end of the order, below every count, so each count is
-/// passed once a round.
 pub fn passed(state: &super::State, from: Option<i64>, wrapped: bool, to: usize) -> Vec<String> {
     let Some(to) = state.participants.get(to) else {
         return Vec::new();
@@ -540,10 +451,6 @@ pub fn passed(state: &super::State, from: Option<i64>, wrapped: bool, to: usize)
         .collect()
 }
 
-/// The counters a creature's stat block gives it, made when it joins a run: its legendary
-/// actions (`Legendary Action Uses: 3`, or `can take 3 legendary actions`), all back at the
-/// start of its turn; each action with `(Recharge 5–6)`, which rolls at the start of its turn;
-/// and each with `(2/Day)`, which only goes down. The DM can change each as any other effect.
 pub fn from_stat_block(body: &str) -> Vec<Condition> {
     let start = || {
         Some(Clock {
@@ -589,8 +496,6 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
         };
         let note = note.trim_end_matches(')').to_lowercase();
         let name = name.trim();
-        // The printed copy of the stat block (a quote) names the same action again: the first
-        // is the counter.
         if name.is_empty() || name.len() > 60 || found.iter().any(|c: &Condition| c.same(name)) {
             continue;
         }
@@ -624,11 +529,6 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
             from: Some(format!("action {at}")),
         }));
     }
-    // A spell list's day uses, read as the stat block's spell tiles read the list
-    // (`spell_list`): `2/Day Each: Detect Thoughts, Hold Person (level 3 version)` gives each
-    // spell its own counter, as `each` says; `1/Day: Fly, Levitate` gives the list one counter,
-    // which any of its spells spends. Each counter is its place in the list, so a spell on two
-    // lines has two. A long name stays whole; the roster shortens it where it shows.
     for (at, paragraph) in body.split("\n\n").enumerate() {
         let Some(lines) = spell_list::lines(paragraph.trim()) else {
             continue;
@@ -665,8 +565,6 @@ pub fn from_stat_block(body: &str) -> Vec<Condition> {
     found
 }
 
-/// The official name for these words, when they are one: `frightened` is `Frightened`.
-/// The official names with the stable IDs used by sheet sync.
 pub const CONDITIONS: [(u64, &str); 15] = [
     (1, "Blinded"),
     (2, "Charmed"),
@@ -692,11 +590,7 @@ fn official_name(name: &str) -> Option<&'static str> {
         .find(|official| same_condition(official, name))
 }
 
-/// The words before a turn at the end of `text`, the turn's edge, and whose turn it is by name
-/// (None for the bearer's own): `Bless 10 rounds, start of turn`, `Hold Person 10 rounds, end
-/// of Mara’s turn`, `Dodge until the start of its next turn`.
 fn split_clock(text: &str) -> Option<(&str, Edge, Option<&str>)> {
-    // Fold only the English keywords. Each byte offset still belongs to the original name.
     let lower = text.to_ascii_lowercase();
     let body = lower.strip_suffix(" turn")?;
     let (at, edge, len) = [("start of", Edge::Start), ("end of", Edge::End)]
@@ -730,8 +624,6 @@ fn split_clock(text: &str) -> Option<(&str, Edge, Option<&str>)> {
     Some((head, edge, owner.filter(|name| !name.is_empty())))
 }
 
-/// The words before a time at the end of `text`, and that time. `10 rounds`; `1 minute`, as
-/// 10 rounds; `on its turn`; `3 uses`; `recharge 6`, `recharge 5–6` or `recharge 5-6`.
 fn split_time(text: &str) -> Option<(&str, Time)> {
     let lower = text.to_ascii_lowercase();
     let words: Vec<&str> = lower.split(' ').collect();
@@ -948,8 +840,6 @@ mod tests {
             text,
             r#"["Poisoned",{"name":"Frightened","rounds":10,"left":10},{"name":"Wis save DC 15 (Hold Person)","on_turn":true},{"name":"Fire Breath","recharge":[5,6],"spent":false},{"name":"Legendary actions","uses":3,"left":3}]"#
         );
-        // A clock and a count are fields of the same object; a file without them reads as
-        // before.
         let clocked = vec![
             Condition::read_for("Hold Person 10 rounds, start of Mara’s turn", |_| {
                 Some("k1".into())
@@ -968,7 +858,6 @@ mod tests {
         );
         let read: Vec<Condition> = serde_json::from_str(&text).unwrap();
         assert_eq!(read, conditions);
-        // An object this version does not know is not read as another kind.
         assert!(serde_json::from_str::<Condition>(r#"{"name":"Bless","hours":8}"#).is_err());
     }
 
@@ -987,7 +876,6 @@ mod tests {
         let old_words = "The drake can take 2 legendary actions, choosing from the options below.";
         assert_eq!(from_stat_block(old_words), vec!["Legendary actions 2 of 2"]);
         assert!(from_stat_block("Bite. Melee Attack Roll: +5.").is_empty());
-        // A spell list's day uses: one counter per spell for `Each`, one for the list without.
         let spells = "Spellcasting. The naga casts one of the following spells (spell save DC 14):\n\nAt Will: Mage Hand, Minor Illusion\\\n2/Day Each: Detect Thoughts, *Hold Person* (level 3 version)\\\n1/Day: Fly, Levitate";
         assert_eq!(
             from_stat_block(spells),
@@ -1059,7 +947,6 @@ mod tests {
                 assert!(result.roll.is_none());
             }
         }
-        // A count on the caster's clock goes down at the caster's turn, not the bearer's.
         let Condition::Effect(mut hold) =
             Condition::read_for("Hold Person 2 rounds, end of Mara’s turn", |_| {
                 Some("mara".into())

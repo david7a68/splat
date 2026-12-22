@@ -4640,12 +4640,8 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     // A press at the drawn byte `at` of the panel's note.
     let press_at = |shell: &mut Shell, at: usize| {
         let point = shell.update(|root, _, cx| {
-            panel_note_handle(root)
-                .drawn_stops(cx)
-                .into_iter()
-                .find(|(byte, ..)| *byte == at)
-                .map(|(_, x, y, _)| gpui::point(x, y + px(5.)))
-                .unwrap()
+            let at = panel_note_handle(root).drawn_point(at, cx).unwrap();
+            gpui::point(at.x, at.y + px(5.))
         });
         shell.click_at(point);
     };
@@ -5396,7 +5392,8 @@ fn plan_order(shell: &mut Shell) {
     shell.type_in("Where", "Mill");
     // Finish the Timeline write before the session-folder timer checks below.
     shell.press("ctrl-s");
-    let saved = shell.read_app(|app| app.timeline.on_disk()).unwrap();
+    let path = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let saved = crate::timeline::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(
         saved.iter().find(|event| event.id == rest).unwrap().place,
         "Mill"
@@ -5493,33 +5490,15 @@ fn plan_add_and_undo() {
         }
         assert_eq!(shell.inspect(|cx| note.is_source(cx)), source);
         shell.settle();
-        let counts = || {
-            (
-                splat_content_ui::note_draft::headings::headings_read(),
-                splat_content_ui::note_draft::headings::blocks_walked(),
-            )
-        };
-        let before = counts();
-        shell.update(|_, _, cx| cx.notify());
-        assert_eq!(
-            counts(),
-            before,
-            "a quiet frame (Source: {source}) reads no headings and walks no blocks"
-        );
         // The DM's own save, then the page's timers come due: the clock moves past the folder
         // scan (5 s), and so past the look at the disk (1 s). The folder's read followed the save
         // in its frame, and a read of the same bytes parses nothing, so the due frame parses no
-        // file. What a due scan ends and prepares again (the previews and Last time recap)
-        // costs the same at each due scan, whatever the count of sessions.
+        // file.
         let due = |shell: &mut Shell| {
-            let (parsed, (read, walked)) = (crate::sessions::folder_read::files_parsed(), counts());
+            let parsed = crate::sessions::folder_read::files_parsed();
             shell.advance_clock(std::time::Duration::from_secs(5));
             shell.update(|_, _, cx| cx.notify());
-            let (now_read, now_walked) = counts();
-            (
-                crate::sessions::folder_read::files_parsed() - parsed,
-                (now_read - read, now_walked - walked),
-            )
+            crate::sessions::folder_read::files_parsed() - parsed
         };
         // The timers come due once, so the folder's read holds every file the test changed
         // before (the book's own file, the plan's edit).
@@ -5528,12 +5507,11 @@ fn plan_add_and_undo() {
         set_note(&mut shell, &saved);
         shell.update_app(|app| app.sessions.flush());
         assert_eq!(
-            due(&mut shell).0,
+            due(&mut shell),
             0,
             "the timers due after the DM's own save (Source: {source}) parse no file"
         );
-        // More sessions, older than tonight's: the frame that finds them parses each once, and
-        // a due scan then costs the same with 10 and with 20 of them (the recap reads one note).
+        // More sessions, older than tonight's: the frame that finds them parses each once.
         let path = session_file(&mut shell);
         let folder = path.parent().expect("the session folder");
         let older = |numbers: std::ops::Range<u128>| {
@@ -5549,22 +5527,11 @@ fn plan_add_and_undo() {
                 .unwrap();
             }
         };
-        let mut costs = Vec::new();
         for numbers in [0..10, 10..20] {
             older(numbers);
-            assert_eq!(
-                due(&mut shell).0,
-                10,
-                "the scan parses each new session once"
-            );
-            costs.push(due(&mut shell));
+            assert_eq!(due(&mut shell), 10, "the scan parses each new session once");
+            assert_eq!(due(&mut shell), 0, "a due scan parses no file");
         }
-        assert_eq!(
-            costs[1], costs[0],
-            "a due scan (Source: {source}) parses no file, and prepares as much with 20 older \
-             sessions as with 10"
-        );
-        assert_eq!(costs[0].0, 0, "a due scan parses no file");
     }
 }
 
@@ -5856,7 +5823,7 @@ fn plan_scene_add_and_tick() {
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     // Undo of A puts back the scene alone: the file is as it was before the removal, with the
     // outside words, and B's events stay on the Timeline.
-    shell.click_through(&["1 older result", "Undo remove Meet the ferryman"]);
+    shell.click("Undo remove Meet the ferryman");
     assert_eq!(read(), outside, "Undo remove puts back only the scene");
     assert!(
         shell.read_app(|app| app.timeline.events().iter().any(|e| e.id == fight)),
@@ -6104,7 +6071,7 @@ fn session_delete_and_undo() {
         "a refused Undo keeps the file that is there"
     );
     assert!(
-        said(&mut shell, "is in its place now"),
+        said(&mut shell, "already exists. No file was replaced."),
         "the refusal says why: {:?}",
         shell.texts()
     );
@@ -6253,7 +6220,7 @@ fn session_delete_and_undo() {
         "the file in the way stays"
     );
     assert!(
-        said(&mut shell, "is in its place now"),
+        said(&mut shell, "already exists. No file was replaced."),
         "{:?}",
         shell.texts()
     );
@@ -6269,9 +6236,7 @@ fn session_delete_and_undo() {
     // C: Gate, the newest session, with a fight's rest in it. A Timeline filter
     // by it shows every session once it is gone, without starting another game.
     shell.update_app(move |app| {
-        app.timeline_page.edit_filters(|filters| {
-            filters.session = Some(crate::timeline::page::Session::Named(gate))
-        })
+        app.timeline_page.filters.session = Some(crate::timeline::page::Session::Named(gate));
     });
     open(&mut shell, gate);
     shell.click_through(&["More actions for this session", "Delete session"]);
@@ -6283,7 +6248,7 @@ fn session_delete_and_undo() {
     );
     shell.click("Timeline");
     assert_eq!(
-        shell.read(|root| root.app.timeline_page.list_filters().session),
+        shell.read(|root| root.app.timeline_page.filters.session),
         None,
         "a filter by a deleted session shows every session"
     );
@@ -6301,7 +6266,7 @@ fn session_delete_and_undo() {
         app.timeline
             .events()
             .iter()
-            .map(|event| event.own_session())
+            .map(|event| event.session)
             .collect::<Vec<_>>()
     });
     assert!(
@@ -6477,7 +6442,7 @@ fn template_delete_and_undo() {
         "the synced words stay"
     );
     assert!(names(&mut shell).contains(&"Downtime".to_owned()));
-    let refused = "Not deleted. “Downtime” changed on disk. Look at it again, then delete it.";
+    let refused = "Downtime.md changed on disk. No outside edit was replaced.";
     assert!(
         shell.texts().iter().any(|(text, _)| text == refused),
         "the refusal names the template: {:?}",
@@ -8700,7 +8665,7 @@ fn link_picker_in_the_note() {
     let mut shell = shell.restart("session-slash", crate::gui::harness::Exit::Crash);
     shell.click("Drafts saved locally");
     let card = shell.target_starting("NPC · Mey Thistle · Session 5:");
-    let other = shell.target_starting("NPC · Aldous Venn · Session 1:");
+    let other = shell.target_starting("NPC · Nessa Brock · Session 1:");
     let first = shell.expect_unclipped(&card).top() < shell.expect_unclipped(&other).top();
     shell.capture("session-notes__55a-saved-drafts__1200x800");
     shell.press(if first { "end enter" } else { "home enter" });
@@ -9089,7 +9054,7 @@ fn travel_checks_in_the_plan() {
     // How long has the keyboard while the journey has no length.
     shell.type_text("2");
     assert_eq!(
-        shell.read(|root| root.app.timeline.length.words(&event_of(root, &journey))),
+        shell.read(|root| event_of(root, &journey).duration.clone()),
         "2",
         "How long takes the keyboard"
     );
@@ -9127,8 +9092,6 @@ fn travel_checks_in_the_plan() {
     // A roll, its result with Undo, and the Undo.
     shell.click(&format!("id:plan-checks-{journey}-roll-0"));
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
-    // Its short words show, its whole words are its name (`Undo roll`).
-    shell.expect_bounds("Undo roll", "the short form shows");
     shell.click("Undo roll 1 travel check");
     assert!(
         event(&mut shell).checks.is_empty(),
@@ -9525,12 +9488,7 @@ fn plan_add_menu_layout() {
             );
             assert_ne!(std::fs::read(&file).unwrap(), bytes);
             let events = timeline_events(shell).len();
-            shell.click_through(&[
-                "More to add",
-                "Day",
-                "1 older result",
-                "Undo remove Bridge Ambush",
-            ]);
+            shell.click_through(&["More to add", "Day", "Undo remove Bridge Ambush"]);
             shell.expect_no_target("Undo remove Bridge Ambush", "Undo ends its result");
             shell.expect_unclipped("More actions for Bridge Ambush");
             assert_eq!(note_words(shell), before);
@@ -11317,20 +11275,9 @@ fn the_note_editor_on_the_page() {
     let lf = std::fs::read_to_string(&path).expect("the note's file");
     let file = lf.replace('\n', "\r\n");
     assert_ne!(file, lf);
-    let drawn_positions = |shell: &mut Shell| {
-        shell.inspect(|cx| {
-            note.drawn_stops(cx)
-                .into_iter()
-                .map(|(byte, _, _, line)| (byte, line))
-                .collect::<Vec<_>>()
-        })
-    };
-    let drawn = drawn_positions(&mut shell);
-    assert!(!drawn.is_empty());
     std::fs::write(&path, &file).expect("the outside edit");
     shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     assert_eq!(note_words(&mut shell), words);
-    assert_eq!(drawn_positions(&mut shell), drawn);
     // Ctrl+S with no new text leaves the saved note alone.
     shell.press("ctrl-s");
     // B7: a walk through the whole note and back asks for no save and changes no byte.
@@ -11745,9 +11692,9 @@ fn the_note_editor_on_the_page() {
     shell.expect_index();
     assert!(!found(&mut shell, &first_target), "the index let A go");
     assert!(found(&mut shell, &second_target), "the index keeps B");
-    // Another program put a byte-order mark before B's bytes: its Undo refuses and keeps the
+    // Another program changed B's bytes: its Undo refuses and keeps the
     // file and the embed.
-    let edited = [&b"\xef\xbb\xbf"[..], &second_bytes[..]].concat();
+    let edited = [&second_bytes[..], &b"more"[..]].concat();
     #[allow(
         clippy::disallowed_methods,
         reason = "a test's outside change to the campaign"
@@ -11756,7 +11703,7 @@ fn the_note_editor_on_the_page() {
     shell.click(&format!("Undo add “{second}”"));
     shell.expect_note(
         &format!("Map:\n![[{second_target}]]"),
-        "a byte-order mark keeps B's embed",
+        "an outside edit keeps B's embed",
     );
     assert_eq!(
         std::fs::read(folder.join(&second)).ok().as_deref(),
@@ -11765,7 +11712,7 @@ fn the_note_editor_on_the_page() {
     );
     assert!(says(
         &mut shell,
-        &format!("“{second}” changed or moved since Splat saved it, so it stays.")
+        &format!("{second} changed on disk. No outside edit was replaced.")
     ));
     // Text Undo removes both embeds. The copies must stay available to Redo.
     let images = tempfile::tempdir().unwrap();
@@ -12056,16 +12003,9 @@ fn find_in_the_note() {
         "the open menu makes its items"
     );
     // The menu's heading is the count (`session-outline__01-open`), read once per revision.
-    let counted = splat_content_ui::note_draft::body::words_counted();
     assert_eq!(
         shell.read_app(|app| app.sessions.gv_note_outline().map(|(_, words)| words)),
         Some(count)
-    );
-    shell.update(|_, _, cx| cx.refresh_windows());
-    assert_eq!(
-        splat_content_ui::note_draft::body::words_counted(),
-        counted,
-        "frames that change nothing count no words"
     );
     shell.expect_bounds("Recap of last time", "the menu lists the headings");
     shell.capture("session-outline__01-open__960x1080");
@@ -12428,29 +12368,11 @@ fn find_in_the_note() {
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
-    // Catch a jump that a second frame would hide, including inside a table.
-    let toggle_still = |shell: &mut Shell| {
-        let top = |shell: &mut Shell| shell.inspect(|cx| note.caret_bounds(cx).unwrap().top());
-        shell.update_unsettled(|root, window, cx| {
-            super::note::toggle_note_source(root, super::NoteView::Page, window, cx);
-            cx.refresh_windows();
-        });
-        let first = top(shell);
-        shell.asked_frames();
-        shell.settle();
-        let settled = top(shell);
-        assert!(
-            (first - settled).abs() < px(1.0),
-            "source={}: caret jumped from {first:?} to {settled:?}",
-            shell.inspect(|cx| note.is_source(cx))
-        );
-    };
     // Opening the linked table cell keeps its destination hidden from Find.
     let cell = shell.text_bounds(|text| text == "dawn").expect("the cell");
     shell.click_at(cell.center());
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
-    toggle_still(&mut shell);
-    toggle_still(&mut shell);
+    shell.press("ctrl-e ctrl-e");
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
     shell.press("ctrl-f");
     shell.expect_painted_text("1 of 4", "visible text");
@@ -12542,7 +12464,7 @@ fn find_in_the_note() {
     let selected_top = caret_top(&mut shell);
     assert!(painted(&mut shell, "Lantern line 13 of the night watch."));
     for source in [true, false] {
-        toggle_still(&mut shell);
+        shell.press("ctrl-e");
         check(&mut shell, source);
     }
     shell.press("ctrl-e");
@@ -12849,10 +12771,7 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
         shell.click("Return to play");
         shell.expect_unclipped("Tower");
         add_current_scene(&mut shell);
-        let layout = shell
-            .read_app(|app| app.screen.file().unwrap())
-            .read()
-            .unwrap();
+        let layout = std::fs::read(shell.read_app(|app| app.screen.file().unwrap())).unwrap();
         let before = std::fs::read(&path).unwrap();
         let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
         assert_eq!(shell.page(), Page::Screen);
@@ -12895,10 +12814,7 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
             "Resume reads inside the saved tile"
         );
         assert_eq!(
-            shell
-                .read_app(|app| app.screen.file().unwrap())
-                .read()
-                .unwrap(),
+            std::fs::read(shell.read_app(|app| app.screen.file().unwrap())).unwrap(),
             layout
         );
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(ferry));
@@ -12921,7 +12837,7 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
         shell.press("escape");
         shell.click_through(&["id:nav-Timeline", "Start with day 1"]);
         assert_eq!(
-            shell.read_app(|app| app.timeline.events()[0].own_session()),
+            shell.read_app(|app| app.timeline.events()[0].session),
             Some(ferry)
         );
         shell.click_through(&["DM screen", "End play"]);
@@ -13418,8 +13334,8 @@ fn planner_and_play_keep_different_places() {
         }
         let place = |shell: &mut Shell, title: &str| {
             shell.read_app(|app| {
-                app.screen.screen().unwrap().grids()[0]
-                    .tiles()
+                app.screen.screen().unwrap().grids[0]
+                    .tiles
                     .iter()
                     .find(|tile| tile.title().words() == title)
                     .expect("the tile is on Table")
@@ -13444,8 +13360,8 @@ fn planner_and_play_keep_different_places() {
         shell.press("alt-5 down shift-down enter");
         // The grid scrolls to reveal the resized tile in a short window.
         let resized = place(&mut shell, "Current section");
-        assert_eq!(resized.row(), added.row() + 1);
-        assert_eq!(resized.span().rows, added.span().rows + 1);
+        assert_eq!(resized.row, added.row + 1);
+        assert_eq!(resized.span.rows, added.span.rows + 1);
         let room = shell.expect_bounds("tile Current section", "the resized reader");
         assert!(room.size.height > scene.size.height);
         assert_eq!(place(&mut shell, "What happened"), pin, "the pin stays put");

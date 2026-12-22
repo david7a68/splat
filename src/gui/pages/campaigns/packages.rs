@@ -183,13 +183,17 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
         cx,
         |r| &mut r.app.campaigns,
         |c| &mut c.packages,
-        |r| {
-            if r.app.campaign_content.dirty() {
-                r.app.campaign_content.answer = Some("Save or discard your changes first.".into());
-                false
-            } else {
-                true
-            }
+        kit::acts::Guard {
+            blocked: None,
+            allow: |r| {
+                if r.app.campaign_content.dirty() {
+                    r.app.campaign_content.answer =
+                        Some("Save or discard your changes first.".into());
+                    false
+                } else {
+                    true
+                }
+            },
         },
     ));
     if let Some(words) = &page.answer {

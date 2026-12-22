@@ -1,12 +1,12 @@
-//! A Markdown key acts only where the note keeps its words, their kinds and its links.
+//! A Markdown key acts only where the note keeps its words, its blocks and its links.
 use gpui::App;
 use pulldown_cmark::{Event, Tag, TagEnd};
-use splat_content_ui::note_editor::history::Replacement;
+use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{Declared, LinkProposal, Proposal};
 use splat_content_ui::note_editor::{Managed, parse};
 use std::ops::Range;
 
-/// One character the Reader shows, or one of a link's destination.
+/// A character of the note's words, of a link's destination or of a rule, or a list item's mark.
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
     at: usize,
@@ -14,14 +14,31 @@ struct Shown {
     kind: Option<TagEnd>,
     strong: bool,
     emphasis: bool,
+    quotes: usize,
+    depth: usize,
+    /// The place in the note of the innermost list item around it.
+    item: Option<usize>,
+    number: Option<u64>,
+}
+
+impl Shown {
+    fn mark(&self) -> bool {
+        self.kind == Some(TagEnd::Item)
+    }
+}
+
+fn nth_mark(shown: &[Shown], nth: usize) -> Option<usize> {
+    let mut marks = (0..shown.len()).filter(|at| shown[*at].mark());
+    marks.nth(nth)
 }
 
 fn shown(words: &str) -> Vec<Shown> {
-    let (mut out, mut kinds) = (Vec::new(), Vec::new());
-    let (mut strong, mut emphasis) = (0, 0);
+    let (mut out, mut kinds) = (Vec::<Shown>::new(), Vec::new());
+    let (mut strong, mut emphasis, mut quotes) = (0, 0, 0);
+    let (mut lists, mut items, mut count) = (Vec::new(), Vec::new(), 0);
     for (event, range) in parse(words) {
         let mut push = |text: &str, kind, strong, emphasis| {
-            let exact = words.get(range.clone()) == Some(text);
+            let exact = words[range.start..].starts_with(text);
             let chars = text.char_indices().filter(|(_, c)| !c.is_whitespace());
             out.extend(chars.map(|(at, char)| Shown {
                 at: range.start + if exact { at } else { 0 },
@@ -29,16 +46,21 @@ fn shown(words: &str) -> Vec<Shown> {
                 kind,
                 strong,
                 emphasis,
+                quotes,
+                depth: items.len(),
+                item: items.last().copied(),
+                number: None,
             }));
         };
         match &event {
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
                 push(dest_url, Some(TagEnd::Link), false, false);
             }
+            Event::Start(Tag::Item) => push("•", Some(TagEnd::Item), false, false),
             Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
                 push(text, kinds.last().copied(), strong > 0, emphasis > 0);
             }
-            Event::Rule => push("***", None, false, false),
+            Event::Rule => push(&words[range.clone()], Some(TagEnd::Table), false, false),
             _ => {}
         }
         match event {
@@ -46,24 +68,170 @@ fn shown(words: &str) -> Vec<Shown> {
             Event::End(TagEnd::Strong) => strong -= 1,
             Event::Start(Tag::Emphasis) => emphasis += 1,
             Event::End(TagEnd::Emphasis) => emphasis -= 1,
+            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
+            Event::Start(Tag::List(first)) => lists.push(first),
+            Event::Start(Tag::Item) => {
+                if let (Some(mark), Some(Some(next))) = (out.last_mut(), lists.last_mut()) {
+                    mark.number = Some(*next);
+                    *next += 1;
+                }
+                items.push(count);
+                count += 1;
+            }
+            Event::TaskListMarker(done) => {
+                if let Some(mark) = out.iter_mut().rfind(|shown| shown.mark()) {
+                    mark.char = if done { '☑' } else { '☐' };
+                }
+            }
             Event::Start(
                 tag @ (Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::TableCell | Tag::HtmlBlock),
             ) => kinds.push(tag.to_end()),
-            Event::End(
-                TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::TableCell | TagEnd::HtmlBlock,
-            ) => {
-                kinds.pop();
-            }
+            Event::End(end) => match end {
+                TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::TableCell | TagEnd::HtmlBlock => {
+                    kinds.pop();
+                }
+                TagEnd::Item => {
+                    items.pop();
+                }
+                TagEnd::List(_) => {
+                    lists.pop();
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
     out
 }
 
-fn applied(words: &str, edit: &Replacement) -> String {
+fn applied(words: &str, edit: &Edit) -> String {
     let mut after = words.to_owned();
     after.replace_range(edit.range.clone(), &edit.text);
     after
+}
+
+fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
+    let edit = &proposal.edit;
+    let selected = edit.before.range();
+    let (mut before, mut after) = (shown(words), shown(&applied(words, edit)));
+    if !matches!(
+        proposal.declared,
+        Declared::Style { .. } | Declared::Pair | Declared::Nest { .. }
+    ) {
+        before.retain(|shown| !selected.contains(&shown.at));
+    }
+    let above = |shown: &&Shown| shown.mark() && shown.at < selected.start;
+    let items = before.iter().filter(above).count();
+    let below = |shown: &&mut Shown| shown.at >= selected.start;
+    // The next items of this item's list may count so many more.
+    let mut counts = None;
+    match &proposal.declared {
+        Declared::Style {
+            before: from,
+            after: to,
+            strong,
+            on,
+        } => {
+            let style = |shown: &mut Shown, within: &Range<usize>| {
+                let words = !matches!(shown.kind, Some(TagEnd::Link | TagEnd::Item));
+                let inside = within.contains(&shown.at) && words;
+                let look = if *strong {
+                    &mut shown.strong
+                } else {
+                    &mut shown.emphasis
+                };
+                let right = !inside || *look == *on;
+                if inside {
+                    *look = *on;
+                }
+                right
+            };
+            for shown in &mut before {
+                style(shown, from);
+            }
+            if !after.iter_mut().all(|shown| style(shown, to)) {
+                return None;
+            }
+        }
+        Declared::Pair => {
+            let own = edit.range.start..edit.range.start + edit.text.len();
+            before.retain(|shown| shown.char != '*' || !edit.range.contains(&shown.at));
+            after.retain(|shown| shown.char != '*' || !own.contains(&shown.at));
+        }
+        Declared::Nest { moved, out, .. } => {
+            for shown in before.iter_mut().filter(|shown| moved.contains(&shown.at)) {
+                let by = if *out { -1 } else { 1 };
+                shown.depth = shown.depth.wrapping_add_signed(by);
+            }
+            let marks = before.iter_mut().chain(&mut after);
+            for mark in marks.filter(|shown| shown.mark()) {
+                (mark.item, mark.number) = (None, mark.number.and(Some(0)));
+            }
+        }
+        Declared::NewItem => {
+            let new = nth_mark(&after, items).map(|at| after.remove(at))?;
+            let marks = before.iter().filter(above).enumerate();
+            let (own, old) = marks.filter(|(_, mark)| mark.item == new.item).last()?;
+            let next = Shown {
+                at: new.at,
+                char: if old.char == '•' { '•' } else { '☐' },
+                number: old.number.map(|number| number + 1),
+                ..old.clone()
+            };
+            if new != next {
+                return None;
+            }
+            counts = Some((new.item, 1));
+            for shown in before.iter_mut().filter(below) {
+                shown.item = shown.item.map(|item| match item {
+                    _ if item >= items => item + 1,
+                    _ if item == own => items,
+                    _ => item,
+                });
+            }
+        }
+        Declared::ItemGone => {
+            let gone = items.checked_sub(1)?;
+            let mark = nth_mark(&before, gone).map(|at| before.remove(at))?;
+            if before.iter().any(|shown| shown.item == Some(gone)) {
+                return None;
+            }
+            counts = Some((mark.item, -1));
+            for item in before.iter_mut().filter_map(|shown| shown.item.as_mut()) {
+                *item -= usize::from(*item > gone);
+            }
+        }
+        Declared::ItemOut => {
+            let own = items.checked_sub(1);
+            let at = own.and_then(|own| nth_mark(&before, own))?;
+            let list = before[at].item;
+            let parent = list.and_then(|list| nth_mark(&before, list))?;
+            before[at] = Shown {
+                char: before[at].char,
+                number: before[parent].number.map(|number| number + 1),
+                ..before[parent].clone()
+            };
+            counts = Some((before[at].item, 1));
+            let marks = before.iter_mut().filter(below).filter(|shown| shown.mark());
+            for mark in marks.filter(|mark| mark.item == list) {
+                mark.item = own;
+            }
+        }
+        _ => {}
+    }
+    let same = |(a, b): (&Shown, &Shown)| {
+        let next = counts.filter(|(list, _)| {
+            a.mark() && a.at >= selected.start && a.item == *list && a.number != b.number
+        });
+        let next = next.and_then(|(_, by)| a.number?.checked_add_signed(by));
+        Shown {
+            at: b.at,
+            number: next.or(a.number),
+            ..a.clone()
+        } == *b
+    };
+    Some(before.len() == after.len() && before.iter().zip(&after).all(same))
 }
 
 pub(crate) struct KeyReader;
@@ -80,53 +248,7 @@ impl KeyReader {
         _: Option<&crate::lookup::NoteFile>,
         _: Option<Managed>,
     ) -> bool {
-        let edit = &proposal.edit;
-        let (mut before, mut after) = (shown(words), shown(&applied(words, edit)));
-        match &proposal.declared {
-            Declared::Style {
-                before: from,
-                after: to,
-                strong,
-                on,
-            } => {
-                let style = |shown: &mut Shown, within: &Range<usize>| {
-                    let inside = within.contains(&shown.at) && shown.kind != Some(TagEnd::Link);
-                    let look = if *strong {
-                        &mut shown.strong
-                    } else {
-                        &mut shown.emphasis
-                    };
-                    let right = !inside || *look == *on;
-                    if inside {
-                        *look = *on;
-                    }
-                    right
-                };
-                for shown in &mut before {
-                    style(shown, from);
-                }
-                if !after.iter_mut().all(|shown| style(shown, to)) {
-                    return false;
-                }
-            }
-            Declared::Pair => {
-                let words = |shown: &Shown| shown.char != '*' || shown.kind == Some(TagEnd::Link);
-                before.retain(words);
-                after.retain(words);
-            }
-            Declared::Nest { .. } => {}
-            _ => {
-                let selected = edit.before.range();
-                before.retain(|shown| !selected.contains(&shown.at));
-            }
-        }
-        let same = |a: &Shown, b: &Shown| {
-            Shown {
-                at: b.at,
-                ..a.clone()
-            } == *b
-        };
-        before.len() == after.len() && before.iter().zip(&after).all(|(a, b)| same(a, b))
+        same_but_declared(words, proposal).unwrap_or(false)
     }
 
     pub fn accepts_link(

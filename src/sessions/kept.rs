@@ -179,21 +179,6 @@ impl Kept for Overwritten {
 pub(super) type Separate =
     splat_content_ui::file_act::Separation<PathBuf, crate::sessions::WriteUndo>;
 
-/// Where to show the book's Move it here result. This page holds only its ticket and
-/// the context that ends the offer. Only the book can put the fight back.
-pub(super) struct Moved {
-    pub ticket: crate::design::results::Ticket,
-    /// The session the run moved to: its footer shows the result.
-    pub session: Uuid,
-    /// The note's words when the run moved, with their revision (layout PR 9b-C).
-    pub body: crate::design::memo::Revised<String>,
-    pub shape: std::sync::Arc<crate::timeline::Shape>,
-    pub revision: crate::design::memo::Revision,
-    /// The fight's name and the session's number, for `<fight> moved to Session <n>.`
-    pub name: String,
-    pub number: u32,
-}
-
 /// One campaign template, by its file: the object of a template's delete and its Undo. A delete
 /// of one template keeps the Undo of another; the scope is the session folder.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,6 +1,8 @@
-use super::samples::{cases, layouts, listy, note, spot, starry};
 use super::*;
 use proptest::prelude::*;
+use samples::{cases, layouts, listy, note, spot, starry};
+
+pub(crate) mod samples;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
@@ -162,7 +164,7 @@ fn a_url_over_words_links_them() {
     let link = |words: &str, selected: &str, pasted: &str| {
         let start = words.find(selected).unwrap();
         link_over(words, start..start + selected.len(), false, pasted).map(|proposal| {
-            let Replacement { range, text, .. } = proposal.edit;
+            let Edit { range, text, .. } = proposal.edit;
             let mut words = words.to_owned();
             words.replace_range(range, &text);
             words

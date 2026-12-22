@@ -334,8 +334,9 @@ impl Reader {
         let unchanged = |path: std::path::PathBuf, expected: &str| {
             #[cfg(any(test, feature = "test-support"))]
             READER_FILE_READS.with(|reads| reads.set(reads.get() + 1));
-            batch::FileState::read(&path, Some(expected.as_bytes()))
-                .changed_file()
+            batch::holds(&path, Some(expected.as_bytes()))
+                .is_err_and(|why| why.changed())
+                .then_some(&path)
                 .is_none()
         };
         // Only the owners of the campaign just read (`kept::Kept::disk_changed_in`): another

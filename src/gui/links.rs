@@ -1,5 +1,5 @@
 //! The campaign's notes and Timeline events as every note editor's link picker reads them
-//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives the same campaign source,
+//! (`CampaignLinks`). Each host of `kit::NoteEditor` gives the same campaign source,
 //! so the session note, World and Lookup's notes and a DM screen tile find, link and make notes
 //! the same way.
 //!
@@ -308,7 +308,7 @@ pub(super) fn saved_name(root: &SplatRoot, window: &mut Window, cx: &mut Context
 /// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
 /// kept for a session that is not on screen holds no old index alive; the next frame that draws
 /// it gives the indexes then. A draw never makes the events' index: it gives the one made for
-/// the events now, if any, and an open picker asks for it (`LinkSource::prepare`).
+/// the events now, if any, and an open picker asks for it (`CampaignLinks::prepare`).
 pub(crate) fn note_links(
     root: &mut SplatRoot,
     cx: &Context<SplatRoot>,
@@ -369,13 +369,15 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
         world_directory: false,
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
-        serial: events.as_ref().map_or(0, |events| events.serial()),
+        serial: events
+            .as_ref()
+            .map_or(0, |events| Arc::as_ptr(events) as u64),
         events: events.as_ref().map_or_else(Weak::new, Arc::downgrade),
         root: cx.weak_entity(),
     }
 }
 
-struct CampaignLinks {
+pub struct CampaignLinks {
     from: Option<crate::lookup::NoteFile>,
     owner: Option<(Host, Drafts)>,
     world_directory: bool,
@@ -636,7 +638,7 @@ enum Attach {
     Embed(String),
 }
 
-/// `image` for the note at `note` in the campaign at `campaign` (`LinkSource::attach`): its kind
+/// `image` for the note at `note` in the campaign at `campaign` (`CampaignLinks::attach`): its kind
 /// read from its first bytes, then saved under a free name where the campaign keeps a new
 /// image (`attach::folder_for`), or, for a file the scan already reads, embedded as it is.
 fn attach(
@@ -940,8 +942,8 @@ impl CampaignLinks {
     }
 }
 
-impl kit::LinkSource for CampaignLinks {
-    fn link_text<'a>(&self, target: &'a str) -> splat::content::links::LinkText<'a> {
+impl CampaignLinks {
+    pub fn link_text<'a>(&self, target: &'a str) -> splat::content::links::LinkText<'a> {
         use splat::content::links::{LinkText, leads_to};
         let parsed = LinkText::of(target);
         if parsed.heading.is_some()
@@ -952,7 +954,7 @@ impl kit::LinkSource for CampaignLinks {
         parsed
     }
 
-    fn sections(&self, name: &str) -> Option<(NoteKey, Vec<String>)> {
+    pub fn sections(&self, name: &str) -> Option<(NoteKey, Vec<String>)> {
         let index = self.index()?;
         let Destination::Object { id, path, .. } = index.note_link(name, self.from.as_ref()) else {
             return None;
@@ -967,7 +969,7 @@ impl kit::LinkSource for CampaignLinks {
         ))
     }
 
-    fn has_section(&self, key: &NoteKey, heading: &str) -> bool {
+    pub fn has_section(&self, key: &NoteKey, heading: &str) -> bool {
         use splat_content_ui::note_draft::headings::LinkHeading;
         let NoteKey::File { id, path } = key else {
             return false;
@@ -984,7 +986,7 @@ impl kit::LinkSource for CampaignLinks {
             .any(|name| LinkHeading::of_link(name) == wanted)
     }
 
-    fn section_link(
+    pub fn section_link(
         &self,
         key: &NoteKey,
         heading: &str,
@@ -1006,7 +1008,7 @@ impl kit::LinkSource for CampaignLinks {
         Ok(for_context(&prose, context))
     }
 
-    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), UnmakeError> {
+    pub fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), UnmakeError> {
         let entity = self
             .root
             .upgrade()
@@ -1032,11 +1034,11 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn prepared(&self) -> bool {
+    pub fn prepared(&self) -> bool {
         self.events.strong_count() > 0
     }
 
-    fn prepare(&self, cx: &mut App) {
+    pub fn prepare(&self, cx: &mut App) {
         let _ = self.root.update(cx, |root, cx| {
             if root.app.timeline.event_names_made().is_none() {
                 root.app.timeline.event_names();
@@ -1045,15 +1047,15 @@ impl kit::LinkSource for CampaignLinks {
         });
     }
 
-    fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.generation.rotate_left(32) ^ self.serial
     }
 
-    fn loading(&self) -> bool {
+    pub fn loading(&self) -> bool {
         self.index.strong_count() == 0
     }
 
-    fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
+    pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
         let Some(index) = self.index() else {
             return Default::default();
         };
@@ -1084,14 +1086,14 @@ impl kit::LinkSource for CampaignLinks {
         )
     }
 
-    fn lower_name(&self, at: usize) -> Option<String> {
+    pub fn lower_name(&self, at: usize) -> Option<String> {
         match Place::decode(at) {
             Place::Note(at) => Some(self.index()?.items.get(at)?.entry.name.to_lowercase()),
             Place::Event(at) => Some(self.events()?.event(at)?.name.to_lowercase()),
         }
     }
 
-    fn name_match(&self, at: usize, words: &str) -> Option<(u8, bool)> {
+    pub fn name_match(&self, at: usize, words: &str) -> Option<(u8, bool)> {
         match Place::decode(at) {
             Place::Note(at) => self.index()?.items.get(at)?.name_match(words),
             Place::Event(_) => splat_content::matching::name_rank(&self.lower_name(at)?, words)
@@ -1099,7 +1101,7 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn matched_alias(&self, at: usize, words: &str) -> Option<String> {
+    pub fn matched_alias(&self, at: usize, words: &str) -> Option<String> {
         let Place::Note(at) = Place::decode(at) else {
             return None;
         };
@@ -1110,7 +1112,7 @@ impl kit::LinkSource for CampaignLinks {
             .map(str::to_owned)
     }
 
-    fn completion_rank(&self, at: usize, words: &str) -> Option<(u8, bool)> {
+    pub fn completion_rank(&self, at: usize, words: &str) -> Option<(u8, bool)> {
         let (tier, _) = self.name_match(at, words)?;
         let library = match Place::decode(at) {
             Place::Note(at) => !self.index()?.items.get(at)?.is_campaign_note(),
@@ -1119,7 +1121,7 @@ impl kit::LinkSource for CampaignLinks {
         Some((tier, tier != 0 && library))
     }
 
-    fn note_type(&self, at: usize) -> Option<String> {
+    pub fn note_type(&self, at: usize) -> Option<String> {
         let Place::Note(at) = Place::decode(at) else {
             return None;
         };
@@ -1134,14 +1136,14 @@ impl kit::LinkSource for CampaignLinks {
         })
     }
 
-    fn row(&self, at: usize) -> Option<kit::PickerRow<NoteKey>> {
+    pub fn row(&self, at: usize) -> Option<kit::PickerRow<NoteKey>> {
         match Place::decode(at) {
             Place::Note(at) => note_row(&*self.index()?, at),
             Place::Event(at) => event_row(&*self.events()?, at),
         }
     }
 
-    fn place(&self, key: &NoteKey) -> Option<usize> {
+    pub fn place(&self, key: &NoteKey) -> Option<usize> {
         let place = match key {
             NoteKey::File { id, path } => Place::Note(self.index()?.at_file(*id, path)?),
             NoteKey::Event { id } => Place::Event(self.events()?.place(id)?),
@@ -1149,7 +1151,7 @@ impl kit::LinkSource for CampaignLinks {
         Some(place.encode())
     }
 
-    fn link(
+    pub fn link(
         &self,
         key: &NoteKey,
         shown: Option<&str>,
@@ -1169,7 +1171,7 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn entry_link(
+    pub fn entry_link(
         &self,
         entry: &crate::lookup::EntryFile,
         shown: Option<&str>,
@@ -1181,11 +1183,11 @@ impl kit::LinkSource for CampaignLinks {
         written_entry_link(&index, entry, shown, context)
     }
 
-    fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
+    pub fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
         self.in_root(cx, |root| plan(root, made, context))
     }
 
-    fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
+    pub fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
         let (made, campaign) = self.in_root(cx, |root| {
             let made = make(root, new, self.owner.as_ref().map(|(host, _)| host))?;
             let campaign = root.app.campaigns.active_campaign();
@@ -1233,7 +1235,7 @@ impl kit::LinkSource for CampaignLinks {
         })
     }
 
-    fn attach(
+    pub fn attach(
         &self,
         note: &std::path::Path,
         image: kit::NewImage,
@@ -1286,7 +1288,7 @@ impl kit::LinkSource for CampaignLinks {
         })
     }
 
-    fn resume_name(&self, snapshot: &Snapshot, open: &mut dyn FnMut(NamePlace) -> bool) {
+    pub fn resume_name(&self, snapshot: &Snapshot, open: &mut dyn FnMut(NamePlace) -> bool) {
         let Some((host, drafts)) = &self.owner else {
             return;
         };
@@ -1311,7 +1313,7 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn entry_name(&self, kind: WorldType, task: &str) -> Option<EntryName> {
+    pub fn entry_name(&self, kind: WorldType, task: &str) -> Option<EntryName> {
         let (host, drafts) = self.owner.as_ref()?;
         drafts
             .names
@@ -1320,7 +1322,7 @@ impl kit::LinkSource for CampaignLinks {
             .cloned()
     }
 
-    fn set_entry_name(&self, kind: WorldType, task: &str, words: &str, place: Option<Uuid>) {
+    pub fn set_entry_name(&self, kind: WorldType, task: &str, words: &str, place: Option<Uuid>) {
         let Some((host, drafts)) = &self.owner else {
             return;
         };
@@ -1339,7 +1341,7 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn held_npc(&self) -> Option<NpcCard> {
+    pub fn held_npc(&self) -> Option<NpcCard> {
         let (host, drafts) = self.owner.as_ref()?;
         match drafts.cards.borrow().get(host)? {
             Card::Held(card) => Some(card.clone()),
@@ -1347,7 +1349,7 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>)> {
+    pub fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>)> {
         let (host, drafts) = self.owner.as_ref()?;
         match drafts.cards.borrow().get(host)? {
             Card::Held(_) => None,
@@ -1355,18 +1357,18 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn npc_action(&self, action: NpcAction) -> Option<NpcCard> {
+    pub fn npc_action(&self, action: NpcAction) -> Option<NpcCard> {
         let (host, drafts) = self.owner.as_ref()?;
         drafts.npc_action(host, action)
     }
 
-    fn custom_types(&self) -> crate::matching::choices::ChoiceList<WorldType> {
+    pub fn custom_types(&self) -> crate::matching::choices::ChoiceList<WorldType> {
         self.index()
             .map(|index| index.world_lists().custom_types.clone())
             .unwrap_or_default()
     }
 
-    fn proposed_place(&self, repair: bool, cx: &App) -> Option<Uuid> {
+    pub fn proposed_place(&self, repair: bool, cx: &App) -> Option<Uuid> {
         let (Host::World(id), _) = self.owner.as_ref()? else {
             return None;
         };
@@ -1384,7 +1386,7 @@ impl kit::LinkSource for CampaignLinks {
         place?.id(&index)
     }
 
-    fn place_picker(
+    pub fn place_picker(
         &self,
         id: gpui::ElementId,
         place: Rc<std::cell::Cell<Option<Uuid>>>,
@@ -1417,7 +1419,7 @@ impl kit::LinkSource for CampaignLinks {
             .ok()
     }
 
-    fn destination(&self, name: &str, kind: &WorldType) -> Result<String, String> {
+    pub fn destination(&self, name: &str, kind: &WorldType) -> Result<String, String> {
         let index = self
             .index()
             .ok_or("The campaign’s notes are still loading.")?;
@@ -1431,11 +1433,11 @@ impl kit::LinkSource for CampaignLinks {
         Ok(path)
     }
 
-    fn npc_destination(&self, name: &str) -> Result<String, String> {
+    pub fn npc_destination(&self, name: &str) -> Result<String, String> {
         crate::world::npc_destination(self.index().as_deref(), name)
     }
 
-    fn npc_tables(&self) -> Result<splat_content_ui::npc_generator::Tables, String> {
+    pub fn npc_tables(&self) -> Result<splat_content_ui::npc_generator::Tables, String> {
         self.index()
             .map(|index| index.npc_tables())
             .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())
@@ -1550,7 +1552,6 @@ mod tests {
     use super::*;
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
-    use kit::LinkSource as _;
 
     #[test]
     fn two_cards_and_one_missing_host() {
@@ -1881,7 +1882,7 @@ mod tests {
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|error| matches!(error, UnmakeError::Ended(reason) if reason.contains("“Still Pool” changed or moved"))),
+                .is_err_and(|error| matches!(error, UnmakeError::Ended(reason) if reason.contains("Still Pool.md changed on disk"))),
             "a file changed since its make refuses its Undo: {refused:?}"
         );
         assert_eq!(

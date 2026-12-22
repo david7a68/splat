@@ -1,5 +1,4 @@
-//! The computer’s dictionary is shared. Names and package prose belong to each
-//! content snapshot. A body patch changes the counts of just that file's words.
+//! Spelling, with the names and prose of the campaign and the words that the DM adds.
 use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::{Entry, formats, source_events};
 use std::{ops::Range, sync::OnceLock};
@@ -28,23 +27,18 @@ pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
     extra(&lower) || lower.strip_suffix("'s").is_some_and(extra) || dictionary().check(word, &lower)
 }
 
-/// For these links the displayed words are also the destination. Replacing a
-/// word there would silently retarget the link. A separate label is prose.
+/// For these links the displayed words are also the destination.
 pub fn destination(event: &Event<'_>) -> bool {
     matches!(event, Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. })
         if matches!(link_type, LinkType::WikiLink { has_pothole: false } | LinkType::Autolink | LinkType::Email))
 }
 
-// Keep offsets in the original UTF-8. Skip identifiers, dice, addresses and URLs.
-// Limit work on pasted data and never ask for suggestions on a whole unbroken line.
 pub fn words(text: &str, mut each: impl FnMut(Range<usize>, &str)) {
     for part in text.split_whitespace() {
         let part = part.split_once("](").map_or(part, |(label, _)| label);
         if part.contains("://") || part.contains('@') || part.starts_with("www.") {
             continue;
         }
-        // Keep combining marks with their word. Skip the whole token below
-        // rather than offering to replace just the letters before an accent.
         for word in part.split(|c: char| {
             !(c.is_alphanumeric()
                 || matches!(c, '’' | '\'' | '_')
@@ -71,13 +65,10 @@ impl Vocabulary {
         self.0.contains_key(word)
     }
 
-    /// Built-in reference text is immutable for the life of this binary. A load
-    /// shares the persistent map and touches only branches with additional words.
     pub(crate) fn builtin<'a>(entries: impl Iterator<Item = &'a Entry>) -> Self {
         static BUILTIN: OnceLock<Vocabulary> = OnceLock::new();
         BUILTIN
             .get_or_init(|| {
-                // Load the dictionary once on the same background load.
                 dictionary();
                 let mut words = Vocabulary::default();
                 for entry in entries {
@@ -128,8 +119,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Only explicit additions are saved. Keep original bytes (including a BOM and CRLF)
-/// so Undo can restore them, or remove a file we created.
 pub struct File {
     path: PathBuf,
     stamp: Option<Stamp>,
@@ -161,14 +150,9 @@ impl File {
     }
 
     fn index(&mut self) {
-        self.words.clear();
-        if let Ok(Some(text)) = &self.read {
-            self.words.extend(
-                text.trim_start_matches('\u{feff}')
-                    .lines()
-                    .map(|line| key(line.trim())),
-            );
-        }
+        let text = self.read.as_ref().ok().and_then(Option::as_deref);
+        let lines = text.unwrap_or_default().trim_start_matches('\u{feff}');
+        self.words = lines.lines().map(|line| key(line.trim())).collect();
     }
 
     pub fn contains(&self, word: &str) -> bool {
@@ -198,58 +182,47 @@ impl File {
         true
     }
 
-    /// None takes back the last addition. Return any refusal for display.
     pub fn change(&mut self, add: Option<&str>) -> Option<String> {
         let before = match &self.read {
-            Ok(text) => text,
+            Ok(text) => text.clone(),
             Err(problem) => return Some(problem.clone()),
         };
-        let problem = if let Some(word) = add {
-            if self.contains(&key(word)) {
-                return None;
+        let changed = match add {
+            Some(word) if self.contains(&key(word)) => return None,
+            Some(word) => {
+                let text = before.as_deref().unwrap_or_default();
+                let ended = text.is_empty() || text.ends_with('\n');
+                let gap = if ended { "" } else { "\n" };
+                let change = file_batch::Change {
+                    path: self.path.clone(),
+                    after: format!("{text}{gap}{word}\n"),
+                    before,
+                };
+                FileAct::write(vec![change]).map(|act| {
+                    let after = act.files()[0].after.clone();
+                    (Some(after), Some((word.to_owned(), act)))
+                })
             }
-            let mut text = before.clone().unwrap_or_default();
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(word);
-            text.push('\n');
-            let change = file_batch::Change {
-                path: self.path.clone(),
-                before: before.clone(),
-                after: text.clone(),
-            };
-            match FileAct::write_with(vec![change], |_| file_batch::Action::Write) {
-                Ok(act) => {
-                    self.undo = Some((word.to_owned(), act));
-                    self.read = Ok(Some(text));
-                    self.index();
-                    None
-                }
-                Err(reason) => Some(reason),
-            }
-        } else {
-            let (_, act) = self.undo.as_ref()?;
-            match act.undo() {
-                Ok(()) => {
-                    self.read = Ok(act.files()[0].before.clone());
-                    self.undo = None;
-                    self.index();
-                    None
-                }
-                Err(reason) => Some(reason),
+            None => {
+                let act = &self.undo.as_ref()?.1;
+                act.undo().map(|()| (act.files()[0].before.clone(), None))
             }
         };
-        // A sync can already have replaced a successful write. Check it on the next poll.
         self.stamp = None;
-        problem
+        match changed {
+            Ok((words, undo)) => {
+                (self.read, self.undo) = (Ok(words), undo);
+                self.index();
+                None
+            }
+            Err(reason) => Some(reason),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use file_batch::Written;
 
     #[test]
     #[allow(
@@ -279,7 +252,7 @@ mod tests {
         let old = "\u{feff}Thraxx\r\nBelvar";
         assert!(matches!(
             file_batch::write(&path, None, old.as_bytes()),
-            Written::Done(())
+            Ok(())
         ));
         assert!(file.follow(root.path()));
         assert!(file.contains("thraxx"));
@@ -293,7 +266,7 @@ mod tests {
                 Some(std::fs::read(&path).unwrap().as_slice()),
                 b"Sync"
             ),
-            Written::Done(())
+            Ok(())
         ));
         assert!(file.change(None).is_some());
         assert!(file.change(Some("Elvar")).is_some());

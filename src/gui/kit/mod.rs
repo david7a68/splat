@@ -138,8 +138,8 @@ pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
 pub use note_editor::{
-    Attached, EditAnswer, LinkSource, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor,
-    NoteHandle, NoteKey, NoteLink, NoteLinks, NoteRead,
+    Attached, EditAnswer, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor, NoteHandle,
+    NoteKey, NoteLink, NoteLinks, NoteRead,
 };
 pub use outcome::{Message, Tone};
 pub use panes::{FormLayout, ListDetail, ListSize, Pane};

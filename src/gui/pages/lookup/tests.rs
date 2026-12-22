@@ -563,7 +563,7 @@ fn search_open_and_back() {
     );
     shell.expect_contains("Timeline.md links");
     shell.update_app(|app| {
-        app.timeline.remove(&event);
+        app.timeline.remove(&event, &[]);
         app.timeline.save();
     });
     shell.click(&undo("Qorvax Wharf"));
@@ -760,6 +760,7 @@ fn escape_in_the_field_closes() {
             event.title = title.to_owned();
             event.place = "Mill".to_owned();
         }
+        timeline.touch();
     });
     let place_shown = |shell: &mut Shell, place: &str| {
         shell.has_text(|text| text.starts_with(" · ") && text.contains(place))
@@ -796,7 +797,7 @@ fn escape_in_the_field_closes() {
                 panic!("expected an event")
             };
             let at = app.timeline.position(id).unwrap();
-            crate::timeline::reference(&app.timeline.events()[at], app.timeline.shape().days()[at])
+            crate::timeline::reference(&app.timeline.events()[at], app.timeline.shape().days[at])
         })
     };
     assert_eq!(
@@ -817,6 +818,7 @@ fn escape_in_the_field_closes() {
             .find(|event| event.title == "Watchfire crossing")
             .expect("the second event");
         event.place = "Ford".to_owned();
+        app.timeline.touch();
     });
     shell.press("ctrl-k");
     assert_eq!(shell.lookup_query(), "Watchfire");

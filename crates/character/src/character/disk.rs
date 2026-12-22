@@ -29,7 +29,6 @@ pub enum Undone {
         user: String,
     },
     Refused(String),
-    NeedsRepair(String),
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
@@ -59,7 +58,7 @@ impl Saving {
     }
     pub fn remove(&mut self, path: &Path, expected: &[u8], archive: &Path) -> Written {
         if !std::fs::read(archive).is_ok_and(|bytes| bytes == expected) {
-            return Written::Refused(Refusal::Changed);
+            return Err(Refusal::Changed);
         }
         self.change(path, Some(expected), None)
     }
@@ -67,19 +66,16 @@ impl Saving {
         #[cfg(test)]
         if self.fail_at.as_deref() == Some(path) {
             let e = io::Error::other("Write failed");
-            return Written::Refused(Refusal::Io(file_batch::Failed::new(file_batch::Act::Save)(
+            return Err(Refusal::Io(file_batch::Failed::new(file_batch::Act::Save)(
                 e,
             )));
         }
         let result = match after {
             Some(bytes) => file_batch::write(path, before, bytes),
-            None => file_batch::remove_read(path, before.unwrap())
-                .forget_own(file_batch::OwnFile::Archived),
+            None => file_batch::remove_read(path, before.unwrap()).map(drop),
         };
-        match result {
-            Written::Done(()) => self.writes.note(path, before, after),
-            Written::NotRestored { .. } => self.writes.mark_not_known(path, NotKnown::Changed),
-            _ => (),
+        if result.is_ok() {
+            self.writes.note(path, before, after);
         }
         result
     }
@@ -154,22 +150,18 @@ impl Writes {
             return refused;
         }
         let mut faults = Vec::new();
-        match file_batch::apply(&changes) {
-            file_batch::Applied::Done => {}
-            file_batch::Applied::Refused(words) => {
-                return self.look().unwrap_or(Undone::Refused(words));
-            }
-            file_batch::Applied::NeedsRepair(words) => return Undone::NeedsRepair(words),
+        if let Err(words) = file_batch::apply(&changes) {
+            return self.look().unwrap_or(Undone::Refused(words));
         }
         let mut kept = Vec::new();
         for (path, made) in &self.archives {
             if !path.exists() {
                 continue;
             }
-            match file_batch::remove_read(path, made).forget_own(file_batch::OwnFile::Undone) {
-                Written::Done(()) => {}
-                Written::Refused(Refusal::Changed | Refusal::Exists) => kept.push(path.clone()),
-                outcome => faults.extend(outcome.words(path)),
+            match file_batch::remove_read(path, made) {
+                Ok(_) => {}
+                Err(Refusal::Changed | Refusal::Exists) => kept.push(path.clone()),
+                Err(why) => faults.push(why.words(path)),
             }
         }
         Undone::Done { kept, faults }
@@ -183,7 +175,6 @@ impl Writes {
             })
         };
         for (path, net) in &self.files {
-            use file_batch::FileState;
             if net.before.is_none()
                 && let Some(parent) = path.parent()
             {
@@ -193,11 +184,8 @@ impl Writes {
                     Err(error) => return changed(path, Refusal::Unreadable(error)),
                 }
             }
-            match FileState::read(path, net.before.as_deref()) {
-                FileState::Holds => {}
-                FileState::Changed(_, reason) | FileState::Unknown(_, reason) => {
-                    return changed(path, reason);
-                }
+            if let Err(reason) = file_batch::holds(path, net.before.as_deref()) {
+                return changed(path, reason);
             }
         }
         None
@@ -212,17 +200,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("note.md");
         let mut s = saving();
-        assert!(matches!(s.write(&p, None, b"a"), Written::Done(())));
-        assert!(matches!(s.write(&p, Some(b"a"), b"b"), Written::Done(())));
+        assert!(matches!(s.write(&p, None, b"a"), Ok(())));
+        assert!(matches!(s.write(&p, Some(b"a"), b"b"), Ok(())));
         assert!(matches!(
             file_batch::write(&p, Some(b"b"), b"outside"),
-            Written::Done(())
+            Ok(())
         ));
         assert!(matches!(s.writes.undo(|_| None), Undone::Changed { .. }));
-        assert!(matches!(
-            s.write(&p, Some(b"outside"), b"c"),
-            Written::Done(())
-        ));
+        assert!(matches!(s.write(&p, Some(b"outside"), b"c"), Ok(())));
         assert!(matches!(s.writes.undo(|_| None), Undone::NotKnown { .. }));
     }
 }

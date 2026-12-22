@@ -81,7 +81,7 @@ impl Creation {
         };
         match self.stamp {
             Some(original) => Ok(original == current),
-            None if self.made.act.file_state().changed_file().is_some() => Ok(false),
+            None if self.made.act.changed_file().is_some() => Ok(false),
             None => Err(format!(
                 "Splat could not check {} when it was created. Nothing was removed.",
                 self.made.relative
@@ -1130,7 +1130,7 @@ mod tests {
             let changed = trial.made.text().replace('\n', "\r\n");
             fs::write(&path, &changed).unwrap();
             trial.start();
-            trial.refused("changed or moved");
+            trial.refused("changed on disk");
             assert_eq!(fs::read_to_string(&path).unwrap(), changed);
             fs::rename(&path, &moved).unwrap();
             trial.start();
@@ -1138,7 +1138,7 @@ mod tests {
             assert!(
                 matches!(
                     super::super::unmake(&trial.campaign, &trial.made, &trial.world.held.texts),
-                    Err(super::super::UnmakeError::Ended(reason)) if reason.starts_with("Splat cannot find Rook.md.")
+                    Err(super::super::UnmakeError::Ended(reason)) if reason.starts_with("Rook.md changed on disk.")
                 ),
                 "Linked note Undo ends and names a missing file"
             );
@@ -1147,7 +1147,7 @@ mod tests {
             fs::write(&path, trial.made.text()).unwrap();
             fs::remove_file(&moved).unwrap();
             trial.start();
-            trial.refused("changed or moved");
+            trial.refused("changed on disk");
             assert_eq!(fs::read_to_string(&path).unwrap(), trial.made.text());
         }
     }

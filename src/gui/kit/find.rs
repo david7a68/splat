@@ -226,6 +226,8 @@ struct State {
     source: Option<(Revision, Found)>,
     shown: Vec<Part>,
     drawing: Vec<Part>,
+    /// The matches in `drawing`.
+    drawn: usize,
     scheduled: bool,
     pressed: bool,
 }
@@ -299,6 +301,7 @@ impl State {
     fn count(&mut self) -> bool {
         self.scheduled = false;
         let drawing = std::mem::take(&mut self.drawing);
+        self.drawn = 0;
         if !self.open {
             return false;
         }
@@ -622,7 +625,8 @@ impl FindHandle {
             Some(_) => true,
             None => false,
         };
-        let before: usize = state.drawing.iter().map(|part| part.found.len()).sum();
+        let before = state.drawn;
+        state.drawn += found.len();
         let current = state.current.filter(|_| state.open && !wait);
         let current = current.and_then(|at| at.checked_sub(before));
         let current = current.filter(|at| *at < found.len());
@@ -760,15 +764,7 @@ impl FindBar {
         self
     }
 
-    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
-        self.placeholder = placeholder.into();
-        self
-    }
-
-    pub fn stacked(mut self, stacked: bool) -> Self {
-        self.stacked = stacked;
-        self
-    }
+    properties!(placeholder(impl Into<SharedString>), stacked(bool),);
 
     pub fn in_header(mut self) -> Self {
         self.gap_below = px(0.0);
