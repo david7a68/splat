@@ -581,7 +581,9 @@ fn open_run(shell: &mut Shell) {
         let encounters = &mut root.app.encounters;
         encounters.refresh_now(&campaign, &modules);
         let runs = encounters.saved_runs();
-        let run = runs.iter().find(|run| run.encounter == crate::fixtures::RUN);
+        let run = runs
+            .iter()
+            .find(|run| run.encounter == crate::fixtures::RUN);
         let path = run.expect("the fixture's saved run").path.clone();
         encounters.open_saved_run(&path, &campaign);
         root.show_page(Page::Run, cx);
