@@ -61,11 +61,10 @@ pub struct State {
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
-    saved_runs: Option<(
-        (crate::design::memo::Revision, Option<SavedRunInfo>),
-        std::rc::Rc<crate::encounters::SavedRuns>,
-    )>,
+    saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
 }
+
+type SavedRunsKey = (crate::design::memo::Revision, Option<SavedRunInfo>);
 
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     note::init(root, cx);

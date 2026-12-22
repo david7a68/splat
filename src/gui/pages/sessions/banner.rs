@@ -32,9 +32,9 @@ pub(crate) fn render(
 ) -> Option<AnyElement> {
     let mut rows = Vec::new();
     recorder(root, &mut rows, cx);
-    for (index, found) in root.app.sessions.notices_elsewhere() {
+    for found in root.app.sessions.notices_elsewhere() {
         let at = rows.len();
-        rows.push(notice(index, found, at, cx));
+        rows.push(notice(found, at, cx));
     }
     files(root, &mut rows, cx);
     let sessions = &root.app.sessions;
@@ -105,7 +105,7 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
 }
 
 /// The recording's row has every way to go on.
-fn notice(index: usize, notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
+fn notice(notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
     let tone = match notice.kind {
         Ended::Cancelled => Tone::Warning,
         _ => Tone::Error,
@@ -116,10 +116,11 @@ fn notice(index: usize, notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> 
     });
     let message = kit::Message::new(tone, notice.words.clone()).action(open);
     let name = "Dismiss this message";
+    let words = notice.words.clone();
     let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name).on_click(kit::clicked(
         cx,
         move |root| {
-            root.app.sessions.notices.remove(index);
+            root.app.sessions.dismiss_notice(&words);
         },
     ));
     let row = kit::flex_row().items_start().gap(S);

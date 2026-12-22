@@ -3960,7 +3960,7 @@ mod tests {
         write("evening.transcript.md", b"Words");
         let shown = RecordingShown::of(&row.path);
         let summary = folder.join("evening.summary.md");
-        let shut = std::os::unix::fs::PermissionsExt::from_mode(0);
+        let shut = std::os::unix::fs::PermissionsExt::from_mode(0o000);
         fs::set_permissions(&summary, shut).unwrap();
         let stopped = delete_recording(&shown).unwrap_err();
         set_test_trash(TestTrash::default());

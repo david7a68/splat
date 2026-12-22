@@ -450,11 +450,15 @@ impl Sessions {
         })
     }
 
-    pub fn notices_elsewhere(&self) -> impl Iterator<Item = (usize, &Notice)> {
-        self.notices.iter().enumerate().filter(|(_, notice)| {
+    pub fn notices_elsewhere(&self) -> impl Iterator<Item = &Notice> {
+        self.notices.iter().filter(|notice| {
             let row = notice.recording.as_ref();
             notice.kind.needs_dm() && !row.is_some_and(|row| self.row_here(notice.session, row))
         })
+    }
+
+    pub fn dismiss_notice(&mut self, words: &str) {
+        self.notices.retain(|notice| notice.words != words);
     }
 
     fn raise(&mut self, kind: Ended, session: Uuid, words: String, path: Option<&Path>) {
