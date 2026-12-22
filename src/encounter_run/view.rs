@@ -1793,31 +1793,6 @@ impl Run {
         }
     }
 
-    /// Point 1 of the fourth review: a group that is no longer offered here
-    /// (`OfferedGroups::of`, as this list shows them) drops its kept Arrivals line. It runs where
-    /// the list is built, also when the list is empty, once for each read of the groups.
-    pub fn keep_offered_lines(&mut self) {
-        let revision = self.groups_revision();
-        if self.arrival_lines_seen == Some(revision) {
-            return;
-        }
-        self.arrival_lines_seen = Some(revision);
-        let offered: std::collections::BTreeSet<Uuid> = self
-            .groups
-            .as_ref()
-            .map(|groups| {
-                let shown = super::OfferedGroups::of(groups, self.source);
-                shown
-                    .own
-                    .iter()
-                    .chain(&shown.any)
-                    .map(|group| group.id)
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.arrival_lines.retain(|id| offered.contains(id));
-    }
-
     /// By side, a creature joins its side's initiative with no roll, when the side has one.
     pub(super) fn joins_side(&self, side: &str) -> bool {
         self.fight.joins_side(side)
@@ -1866,38 +1841,74 @@ impl Run {
             .and_then(|(_, words)| words.get(&group.id))
             .cloned();
         let (rating, adds) = rating.map_or((None, 0), |(rating, adds)| (Some(rating), adds));
-        let no_form = crate::difficulty::Difficulty::default();
         let (side, members, worth) = (
             style::human_label(&group.side),
             group.count_label(),
             group.xp_label(),
         );
-        let line = crate::difficulty::Line::fight_after(
-            rating.as_ref().unwrap_or(&no_form),
-            crate::difficulty::FightAfter {
-                side: &side,
-                members: &members,
-                worth: &worth,
-            },
-        );
+        let lead = |parts: &[&str]| {
+            let parts = parts.iter().filter(|words| !words.is_empty());
+            parts.copied().collect::<Vec<_>>().join(" · ")
+        };
+        let after = |parts: Vec<(String, bool)>| {
+            let label = (FIGHT_AFTER.to_owned(), false);
+            std::iter::once(label).chain(parts).collect::<Vec<_>>()
+        };
+        // From the fullest line to the shortest.
+        let lines = match rating.as_ref() {
+            Some(fight) if fight.rating.is_some() || fight.missing.is_some() => {
+                let (all, brief, word) = match &fight.rating {
+                    Some(rating) => (
+                        rating.parts(true),
+                        rating.parts(false),
+                        vec![(rating.word.text().to_owned(), true)],
+                    ),
+                    None => {
+                        let missing = fight.missing.as_ref().expect("no rating");
+                        let whole = missing.words().unwrap_or_else(|| missing.short().into());
+                        let whole = vec![(whole, false)];
+                        let short = vec![(missing.short().to_owned(), false)];
+                        (whole.clone(), whole, short)
+                    }
+                };
+                vec![
+                    (lead(&[&side, &members]), after(all)),
+                    (lead(&[&side, &members]), after(brief.clone())),
+                    (side.clone(), after(brief.clone())),
+                    (String::new(), after(brief)),
+                    (String::new(), after(word)),
+                ]
+            }
+            _ => vec![
+                (lead(&[&side, &members, &worth]), Vec::new()),
+                (lead(&[&side, &worth]), Vec::new()),
+                (worth, Vec::new()),
+            ],
+        };
+        let wide = |(lead, form): &(String, Vec<(String, bool)>)| {
+            let form: String = form.iter().map(|(words, _)| words.as_str()).collect();
+            small(&match (lead.is_empty(), form.is_empty()) {
+                (true, _) => form,
+                (_, true) => lead.clone(),
+                _ => format!("{lead} · {form}"),
+            })
+        };
         let heading_width = strong(&format!("{} {name}", icons::DRAG));
         let first_word = name.split_whitespace().next().unwrap_or(name);
         let floor = heading_width.min(strong(&format!("{} {first_word}…", icons::DRAG)));
-        let shortest = line
-            .shortest()
-            .map_or(0.0, |shortest| small(&shortest.text()));
+        let shortest = lines.last().map_or(0.0, wide);
         let widest = WIDEST_ANSWERS
             .iter()
             .map(|answer| small(answer))
             .fold(shortest, f32::max);
         let split = heading_split(block, heading_width, floor, widest);
-        let fitted = line
-            .fit_or_wrap(|text| small(text) <= split.room)
-            .map(|fitted| ArrivalLine {
-                lead: fitted.lead,
-                form: fitted.form,
-                wrap: fitted.wrap,
-            });
+        let at = lines.iter().position(|line| wide(line) <= split.room);
+        let line = lines.get(at.unwrap_or(lines.len() - 1)).cloned();
+        let fitted = line.map(|(lead, form)| ArrivalLine {
+            lead,
+            form,
+            wrap: at.is_none(),
+        });
         let totals_text = group.facts(true);
         let shown = rating.as_ref().and_then(|fight| fight.rating.as_ref());
         let described = match (shown, rating.as_ref().and_then(|f| f.missing.as_ref())) {

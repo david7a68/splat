@@ -152,15 +152,15 @@ pub(super) fn plan(
         .map(|body| presentation::reading_sections(body, ""));
     let sections = clean.as_deref().unwrap_or(sections);
     if let Some(entry) = entry {
-        if let Some(summary) = reader::item_summary_parts(entry, None) {
+        if let Some(summary) = reader::item_summary_parts(entry) {
             if !summary.identity.is_empty() {
                 parts.push(Part::Identity(summary.identity.into()));
             }
             parts.push(Part::Facts(summary.facts));
             parts.push(Part::Facts(summary.details));
         }
-        let (groups, completion) = reader::preparation_parts(entry);
-        parts.extend(groups.into_iter().map(Part::Facts));
+        let (facts, completion) = reader::preparation_parts(entry);
+        parts.push(Part::Facts(facts));
         parts.extend(completion.map(|mode| Part::Facts(vec![("Completion".into(), mode)])));
     }
     let mut spell = entry
@@ -192,19 +192,10 @@ pub(super) fn plan(
         {
             continue;
         }
-        let traits = entry
-            .filter(|entry| source && class::supports(entry))
-            .and_then(|entry| class::core_traits(section.body, &entry.name));
-        if let Some(traits) = traits {
+        if source && (builtin || table_stats.is_some()) {
             flush(&mut parts, &mut run);
-            core_traits(&mut parts, traits);
-        } else if source && (builtin || table_stats.is_some()) {
-            flush(&mut parts, &mut run);
-            let (mut facts, prose) = reader::source_facts(section.body);
+            let (facts, prose) = reader::source_facts(section.body);
             if table_stats.is_none() {
-                if let Some(index) = facts.iter().position(|(label, _)| label == "Identity") {
-                    parts.push(Part::Identity(facts.remove(index).1.into()));
-                }
                 parts.push(Part::Facts(facts));
             }
             let prose = presentation::overview_markdown(&prose);
@@ -215,20 +206,6 @@ pub(super) fn plan(
     }
     flush(&mut parts, &mut run);
     parts
-}
-
-fn core_traits(parts: &mut Vec<Part>, traits: class::CoreTraits) {
-    parts.push(Part::Heading("Core traits".into()));
-    parts.push(Part::Facts(traits.facts));
-    if let Some((words, options)) = traits.equipment {
-        parts.push(Part::Heading("Starting equipment".into()));
-        parts.extend(words.into_iter().map(|words| Part::Prose(words.into())));
-        parts.push(Part::Facts(options));
-    }
-    if let Some((title, body)) = traits.rest {
-        parts.push(Part::Heading(title.into()));
-        parts.push(Part::Prose(body.into()));
-    }
 }
 
 pub(super) fn draw(
@@ -289,11 +266,14 @@ pub(super) fn class_features(out: &mut Out<'_>, entry: &Entry) {
     if features.is_empty() {
         return;
     }
-    out.heading(if class::supports(entry) {
-        "Class features"
-    } else {
-        "Subclass features"
-    });
+    let group = entry.fields.get("splat_rule_group");
+    out.heading(
+        if group.is_some_and(|group| group["category"] == "subclass") {
+            "Subclass features"
+        } else {
+            "Class features"
+        },
+    );
     let muted = |words: String| kit::text(Type::Stat, colors().muted, words);
     for (at, feature) in features.into_iter().enumerate() {
         let level = feature.level.map_or("—".into(), |n| format!("Level {n}"));

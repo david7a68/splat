@@ -68,7 +68,7 @@ type Seen = (Revision, usize);
 
 #[derive(Default)]
 pub struct PlanNames {
-    pub revision: Option<Uuid>,
+    pub revision: Option<Revision>,
     pub targets: Arc<splat_session_records::encounters::PlanNames>,
     pub saved_runs: SavedRuns,
     pub saved_runs_revision: Option<Revision>,
@@ -116,6 +116,9 @@ pub struct TimelinePage {
     /// The places of the events that the filters show, and what they were made from. An edit of
     /// words keeps the list, so a row does not go away while the DM types.
     rows: Option<(Revision, Filters, Arc<Vec<usize>>)>,
+    /// The events that the DM added or opened from another page, while these filters stay: the
+    /// list shows them too.
+    also: (Filters, Vec<String>),
     words: Option<(Seen, LiteralIndex)>,
     pub selected: Option<String>,
     pub focus_title: bool,
@@ -172,7 +175,7 @@ impl TimelinePage {
         let (shape, edited) = (book.shape_revision(), book.words_edited());
         match self.event_choices_of {
             Some(((of, seen), old)) if of == shape && old == listing => {
-                for &at in &edited[seen..] {
+                for at in book.edited_since(seen) {
                     let (event, day) = (&book.events()[at], book.shape().days[at]);
                     let label = choices::event_label(event, day, &self.session_choices);
                     self.event_choices.set_words(&event.id, label);
@@ -194,14 +197,14 @@ impl TimelinePage {
         let (events, days) = (book.events(), book.shape());
         let days = &days.days;
         let phrase = self.filters.search.trim().to_lowercase();
-        let rows: Vec<usize> = if phrase.is_empty() {
+        let mut rows: Vec<usize> = if phrase.is_empty() {
             let shown = (0..events.len()).filter(|&at| self.filters.shows(&events[at]));
             shown.collect()
         } else {
             let edited = book.words_edited();
             let words = match self.words.take() {
                 Some(((of, seen), mut words)) if of == shape => {
-                    for &at in &edited[seen..] {
+                    for at in book.edited_since(seen) {
                         words.replace(at, |add| searched(&events[at], days[at], add));
                     }
                     words
@@ -217,6 +220,14 @@ impl TimelinePage {
             };
             found.filter(shown).collect()
         };
+        if self.also.0 != self.filters {
+            self.also = (self.filters.clone(), Vec::new());
+        }
+        for at in self.also.1.iter().filter_map(|id| book.position(id)) {
+            if let Err(row) = rows.binary_search(&at) {
+                rows.insert(row, at);
+            }
+        }
         let rows = Arc::new(rows);
         self.rows = Some((shape, self.filters.clone(), rows.clone()));
         rows
@@ -253,14 +264,14 @@ impl TimelinePage {
         self.select(Some(id));
     }
 
-    /// Open an event from another page. Filters that hide it are cleared.
+    /// Open an event from another page. The list shows it beside what the filters show.
     pub fn reveal(&mut self, id: &str, book: &Book) {
         self.scroll_to = book.position(id);
-        if let Some(at) = self.scroll_to {
-            let (event, day) = (&book.events()[at], book.shape().days[at]);
-            if !self.filters.shows(event) || !self.filters.holds(event, day) {
-                self.filters = Filters::default();
-            }
+        if let Some(at) = self.scroll_to
+            && self.view(book).binary_search(&at).is_err()
+        {
+            self.also.1.push(id.to_owned());
+            self.rows = None;
         }
         self.select(Some(id.to_owned()));
     }
@@ -527,8 +538,26 @@ mod tests {
         assert_eq!(*page.view(&book), [5]);
         search(&mut page, "toll gate");
         assert!(page.view(&book).is_empty());
+        page.follow_choices(0, Vec::new, &book);
+        for title in ["Stone", "Water"] {
+            book.edit_event(&gate, |event| event.title = title.into());
+            search(&mut page, title);
+            assert_eq!(*page.view(&book), [5], "found before the save");
+            page.follow_choices(0, Vec::new, &book);
+            let label = page.event_choices.get(&gate).unwrap().words;
+            assert!(label.starts_with(title), "{label}");
+        }
+        search(&mut page, "wolf");
+        assert_eq!(*page.view(&book), [1]);
         page.reveal(&gate, &book);
-        assert!(page.filters.all(), "an event from another page shows");
+        let added = book.add(Kind::Event, None);
+        page.reveal_new(&added, &book);
+        assert_eq!(page.filters.search, "wolf", "the DM's filters stay");
+        assert_eq!(*page.view(&book), [1, 5, 6]);
+        search(&mut page, "toll");
+        assert_eq!(*page.view(&book), [1]);
+        search(&mut page, "wolf");
+        assert_eq!(*page.view(&book), [1]);
     }
 
     #[test]

@@ -333,7 +333,7 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &SharedString) -> bool {
         if let Some(ability) = ability {
             title.push_str(&format!(" · {ability}"));
         }
-        if let Some(dc) = caster.rolls.dc {
+        if let Some(dc) = caster.dc {
             title.push_str(&format!(" · Save DC {dc}"));
         }
         let id = out.next_id("spellcasting");

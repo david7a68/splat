@@ -1,0 +1,482 @@
+//! The Library's files: the load of all sources, the paths of notes, and new notes and packages.
+use super::*;
+use splat_content::file_fault;
+
+pub fn local_module(path: &Path) -> Result<Module, String> {
+    let path = path.canonicalize().map_err(file_fault::on_read(path))?;
+    let (entries, _) = content::read_directory(&path)?;
+    module_from_entries(path, &entries)
+}
+
+pub fn module_from_entries(path: PathBuf, entries: &[Entry]) -> Result<Module, String> {
+    let mut manifests = entries.iter().filter(|entry| entry.kind == "package");
+    let campaign = entries.iter().any(|entry| entry.kind == "campaign");
+    let (Some(manifest), None, false) = (manifests.next(), manifests.next(), campaign) else {
+        return Err(
+            "Choose a package folder with exactly one package manifest and no campaign manifest."
+                .into(),
+        );
+    };
+    let namespace = manifest.fields.get("splat_namespace");
+    let namespace = namespace
+        .and_then(|v| v.as_str())
+        .ok_or("The package needs a namespace.")?;
+    if !content::resource_key(&format!("{namespace}:library")) || namespace == "dnd2024" {
+        return Err(
+            "Use a valid package namespace other than the built-in dnd2024 namespace.".into(),
+        );
+    }
+    Ok(Module {
+        id: manifest.id,
+        name: manifest.name.clone(),
+        path,
+    })
+}
+
+/// The text of a new note of a kind. `namespace` is for a package.
+pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
+    let mut fields = serde_yaml_ng::Mapping::new();
+    let id = crate::hermetic::new_uuid().to_string();
+    fields.insert("splat_schema".into(), 2.into());
+    fields.insert("splat_id".into(), id.into());
+    fields.insert("splat_kind".into(), kind.into());
+    fields.insert("splat_name".into(), name.into());
+    match (namespace, kind) {
+        (Some(namespace), _) => drop(fields.insert("splat_namespace".into(), namespace.into())),
+        (None, "world") => drop(fields.insert("splat_type".into(), "other".into())),
+        (None, "campaign") => {}
+        (None, _) => {
+            let empty = serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new());
+            fields.insert(format!("splat_{kind}").into(), empty);
+        }
+    }
+    let starter = match kind {
+        "creature" => {
+            "splat_creature: {size: medium, type: humanoid, alignment: Neutral, movement_text: 30 ft., cr_text: '1 (XP 200; PB +2)'}
+splat_stats: {initiative: {value: 0}, speed: {value: 30, unit: ft}, strength: {value: 10}, dexterity: {value: 10}, constitution: {value: 10}, intelligence: {value: 10}, wisdom: {value: 10}, charisma: {value: 10}}"
+        }
+        "spell" => {
+            "splat_spell: {level: 1, school: evocation, casting_time: Action, range_text: 60 feet, components: [verbal, somatic], duration: Instantaneous}"
+        }
+        "item" => "splat_item: {category: wondrous_item, rarity: common, equipment: {attunement: none}}",
+        _ => "{}",
+    };
+    let starter: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(starter).expect("starter fields");
+    let mut table = String::new();
+    if !starter.is_empty() {
+        fields.extend(starter);
+        table = content::stat_blocks::render(&fields, kind).expect("starter stats");
+        for key in content::stat_blocks::data_roots(kind) {
+            fields.remove(*key);
+        }
+    }
+    let body = match kind {
+        "creature" => "## Traits\n\n## Actions\n\n",
+        "spell" => "## Description\n\nDescribe the spell.\n",
+        "item" => "Describe the item and its use.\n",
+        "campaign" => "## Packages\n\n## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n",
+        "effect" => "Describe what changes and when it ends.\n",
+        "rule" => "Describe when and how this rule applies.\n",
+        "rule_group" => "## Rules\n\nDescribe the rules this group enables.\n",
+        _ => "",
+    };
+    let yaml = serde_yaml_ng::to_string(&fields).expect("string fields");
+    format!("---\n{yaml}---\n\n# {name}\n\n{table}{body}")
+}
+
+pub fn kind_folder(kind: &str) -> &'static str {
+    match kind {
+        "creature" => "Creatures",
+        "spell" => "Spells",
+        "item" => "Items",
+        "effect" => "Effects",
+        _ => "Rules",
+    }
+}
+
+/// The folders under `root`, and the folder where new notes of the kind go.
+pub fn folder_choices(root: &Path, kind: Option<&str>) -> Vec<String> {
+    fn visit(root: &Path, path: &Path, folders: &mut BTreeSet<String>) {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if folder && !entry.file_name().to_string_lossy().starts_with('.') {
+                let path = entry.path();
+                let inside = path.strip_prefix(root).unwrap_or(&path);
+                folders.insert(inside.to_string_lossy().into_owned());
+                visit(root, &path, folders);
+            }
+        }
+    }
+    let mut folders: BTreeSet<_> = kind
+        .map(kind_folder)
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
+    visit(root, root, &mut folders);
+    folders.into_iter().collect()
+}
+
+pub fn package_path_problem(path: &Path, name: &str, namespace: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        Some("Type a name first.")
+    } else if namespace == "dnd2024" {
+        Some("Dnd2024 is reserved. Choose another package name.")
+    } else if !content::resource_key(&format!("{namespace}:library")) {
+        Some("Choose a package name with letters and numbers, such as My Homebrew.")
+    } else if !path.is_absolute() {
+        Some("Enter an absolute path for the parent folder.")
+    } else {
+        None
+    }
+}
+
+impl Campaigns {
+    /// Make a package folder and register it. The second answer says why the open campaign did
+    /// not choose it.
+    pub fn create_package(
+        &mut self,
+        path: &Path,
+        name: &str,
+        namespace: &str,
+        choose: bool,
+    ) -> Result<(Module, Option<String>), String> {
+        if let Some(problem) = package_path_problem(path, name, namespace) {
+            return Err(problem.into());
+        }
+        self.check_package(path, Some(namespace))?;
+        let campaign = self.active_id().filter(|_| choose);
+        if campaign.is_some() {
+            self.check_choice()?;
+        }
+        let parent = path.parent().ok_or("Choose a parent folder.")?;
+        fs::create_dir_all(parent).map_err(file_fault::on_make_folder(parent))?;
+        let module = create_module(path, name, namespace)?;
+        self.register_module(module.clone()).map_err(|reason| format!(
+            "Created {} but could not register it. Add this folder after fixing the problem. {reason}",
+            path.display()
+        ))?;
+        let choice = campaign.map(|id| self.choose_in_campaign(id, module.id, None));
+        Ok((module, choice.and_then(Result::err)))
+    }
+}
+
+pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
+    fs::create_dir(path).map_err(file_fault::on_make_folder(path))?;
+    let text = note_text(name.trim(), "package", Some(namespace));
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "create the manifest of a new package"
+    )]
+    crate::file_act::save_entry(path, "Package.md", None, &text).inspect_err(|_| {
+        let _ = fs::remove_dir(path);
+    })?;
+    local_module(path)
+}
+
+pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
+    let mut parts = Path::new(relative).components();
+    let normal = parts.all(|part| matches!(part, std::path::Component::Normal(_)));
+    (relative.is_empty() || !normal).then_some("Use a relative note path within the package.")
+}
+
+/// The text of a note's file now, or nothing when the file is gone.
+pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFault> {
+    let Ok(path) = note_path(root, relative) else {
+        return Ok(None);
+    };
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(FileFault::read(relative, &error)),
+    }
+}
+
+pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    checked_note_path(root, relative, || {
+        "The package folder was replaced with a symbolic link. Register the actual folder.".into()
+    })
+}
+
+pub(crate) fn checked_note_path(
+    root: &Path,
+    relative: &str,
+    linked_root: impl FnOnce() -> String,
+) -> Result<PathBuf, String> {
+    let link = |path: &Path| fs::symlink_metadata(path).map(|meta| meta.file_type().is_symlink());
+    if link(root).map_err(|error| FileFault::read(root, &error).message())? {
+        return Err(linked_root());
+    }
+    if let Some(rule) = note_path_rule(relative) {
+        return Err(rule.into());
+    }
+    let mut path = root.to_path_buf();
+    for part in Path::new(relative).components() {
+        path.push(part);
+        if link(&path).unwrap_or(false) {
+            return Err("Editing through symbolic links is not supported.".into());
+        }
+    }
+    Ok(path)
+}
+
+pub fn note_path_changed(root: &Path, relative: &str) -> bool {
+    note_path(root, relative).is_err() && fs::symlink_metadata(root).is_ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadOnly {
+    File,
+    Folder,
+}
+
+impl ReadOnly {
+    pub fn of(root: &Path, path: &Path) -> Option<Self> {
+        let locked = |path| fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly());
+        locked(path)
+            .then_some(Self::File)
+            .or_else(|| locked(root).then_some(Self::Folder))
+    }
+
+    fn cause(self) -> &'static str {
+        match self {
+            Self::File => "This file is read only. Make it writable, then",
+            Self::Folder => "The campaign folder is read only. Make it writable, then",
+        }
+    }
+
+    pub fn reason(self) -> String {
+        format!("{} Save again.", self.cause())
+    }
+
+    pub fn delete_reason(self) -> String {
+        format!("{} delete it again.", self.cause())
+    }
+}
+
+fn loaded_text(root: &Path, folder: &content::Folder, path: &str) -> Result<SharedText, String> {
+    let full = note_path(root, path)?;
+    match folder.shared_text(path) {
+        Some(text) => Ok(text.into()),
+        None => fs::read_to_string(full)
+            .map(SharedText::from)
+            .map_err(|error| FileFault::read(path, &error).message()),
+    }
+}
+
+fn problem_note(
+    root: &Path,
+    folder: &content::Folder,
+    error: content::Diagnostic,
+    owner: Owner,
+) -> Result<Note, String> {
+    let full = note_path(root, &error.path)?;
+    let read = match folder.shared_text(&error.path) {
+        Some(text) => Ok(text.into()),
+        None if full.is_dir() => fs::read_dir(&full).map(|_| SharedText::default()),
+        None => fs::read_to_string(&full).map(SharedText::from),
+    };
+    let fault = read
+        .as_ref()
+        .err()
+        .map(|cause| FileFault::read(&error.path, cause));
+    let cause = fault.as_ref().map(|fault| fault.cause().to_owned());
+    Ok(Note {
+        error: Some(cause.unwrap_or(error.message)),
+        path: error.path,
+        text: read.unwrap_or_default(),
+        fault,
+        owner,
+        ..Note::default()
+    })
+}
+
+/// The notes of one package, or the built-in ones, without the checks between sources.
+pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
+    let mut notes = match module {
+        Some(module) => package_notes(module, package_folder(module)?.as_ref())?,
+        None => builtin_notes()?,
+    };
+    notes.sort_by_cached_key(|note| natural_key(note.name()));
+    Ok(Loaded::new(notes))
+}
+
+fn package_folder(module: &Module) -> Result<std::sync::Arc<content::Folder>, String> {
+    let path = module.path.canonicalize();
+    content::read_folder(&path.map_err(file_fault::on_read(&module.path))?)
+}
+
+fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>, String> {
+    let owner = Owner::Package(module.clone());
+    let mut notes = Vec::new();
+    let mut errors = folder.errors.clone();
+    let path = crate::content_workspace::manifest_path_in(folder, module);
+    if !folder.entries.iter().any(|entry| entry.kind == "package") {
+        if !crate::content_workspace::manifest_file_exists(module, &path) {
+            notes.push(Note {
+                path,
+                error: Some(crate::content_workspace::DELETED_MANIFEST.into()),
+                manifest_gone: true,
+                owner: owner.clone(),
+                ..Note::default()
+            });
+        } else if errors.iter().all(|error| error.path != path)
+            && let Err(message) =
+                loaded_text(&module.path, folder, &path).and_then(|text| Entry::parse(&path, &text))
+        {
+            errors.push(content::Diagnostic { path, message });
+        }
+    }
+    for entry in &folder.entries {
+        let text = loaded_text(&module.path, folder, &entry.path)?;
+        let mut note = Note::from_entry(entry.clone(), text, owner.clone());
+        if entry.kind == "package" && entry.id != module.id {
+            note.entry = None;
+            note.error = Some("Package details have another identity. Replace with the registered details, or restore the original id.".into());
+        }
+        notes.push(note);
+    }
+    for error in errors {
+        notes.push(problem_note(&module.path, folder, error, owner.clone())?);
+    }
+    Ok(notes)
+}
+
+fn builtin_notes() -> Result<Vec<Note>, String> {
+    let entries = content::definitions::entries()?.iter().cloned();
+    let note = |entry: Entry| {
+        let text = content::definitions::source_file(&entry.path).ok_or("Missing built-in note")?;
+        Ok(Note::from_entry(
+            entry,
+            SharedText::embedded(text),
+            Owner::Builtin,
+        ))
+    };
+    entries.map(note).collect()
+}
+
+/// Read all sources. A package that cannot be read stops only itself.
+pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loaded, String> {
+    let mut notes = builtin_notes()?;
+    let mut load_errors = Vec::new();
+    let mut folders = Vec::with_capacity(modules.len() + 1);
+    let (mut whole, mut chosen, mut uses) = Default::default();
+    for module in modules {
+        let twin = modules
+            .iter()
+            .any(|m| m.name == module.name && m.id != module.id);
+        let name = match twin {
+            true => format!(
+                "{} · {}/",
+                module.name,
+                Owner::Package(module.clone()).folder()
+            ),
+            false => module.name.clone(),
+        };
+        let art = splat::content::art::ArtIndex::default().add_package(&module.path);
+        load_errors.extend(art.err().map(|error| format!("{name}: {error}")));
+        let read = package_folder(module);
+        match read
+            .clone()
+            .and_then(|folder| package_notes(module, &folder))
+        {
+            Ok(found) => notes.extend(found),
+            Err(error) => load_errors.push(format!("{name}: {error}")),
+        }
+        folders.push(read);
+    }
+    if let Some(campaign) = campaign {
+        let owner = Owner::Campaign(campaign.clone());
+        let read = content::read_folder(&campaign.path);
+        if let Ok(folder) = &read {
+            for entry in folder.entries.iter().filter(|entry| {
+                entry.kind != "campaign" && !splat::character::campaign_package::is_manifest(entry)
+            }) {
+                let text = loaded_text(&campaign.path, folder, &entry.path)?;
+                notes.push(Note::from_entry(entry.clone(), text, owner.clone()));
+            }
+            for error in folder.errors.iter().cloned() {
+                notes.push(problem_note(&campaign.path, folder, error, owner.clone())?);
+            }
+        }
+        let choices = read.and_then(|folder| {
+            let document = CampaignDocument::from_folder(campaign, &folder)?;
+            folders.push(Ok(folder));
+            let catalogue = Catalogue::from_folders(modules, Some(campaign), folders)?;
+            let closure = catalogue.closure(&document.selections, campaign.id);
+            whole = document.whole_packages(&catalogue);
+            Ok(closure)
+        });
+        match choices {
+            Ok(closure) => {
+                let direct: HashSet<Uuid> = closure.direct.iter().copied().collect();
+                uses = Some(
+                    closure
+                        .required
+                        .keys()
+                        .copied()
+                        .chain(direct.clone())
+                        .collect(),
+                );
+                chosen = Some(direct);
+            }
+            Err(error) => load_errors.push(format!("{}: {error}", campaign.name)),
+        }
+    }
+    notes.sort_by_cached_key(|note| natural_key(note.name()));
+    let packages = modules.iter().cloned().map(Owner::Package);
+    let mut all = Loaded {
+        owners: packages
+            .chain(campaign.cloned().map(Owner::Campaign))
+            .collect(),
+        whole,
+        chosen,
+        uses,
+        load_errors,
+        ..Loaded::new(notes)
+    };
+    all.problems = std::thread::scope(|scope| {
+        let problems = scope.spawn(|| all.check_all());
+        let _ = all.index();
+        problems.join().unwrap_or_default()
+    });
+    Ok(all)
+}
+
+/// What a load was made of. Another key needs another load.
+pub type LoadKey = (Option<Uuid>, Vec<Uuid>);
+
+pub fn load_key(campaigns: &Campaigns) -> LoadKey {
+    let packages = campaigns.modules().iter().map(|module| module.id);
+    (campaigns.active_id(), packages.collect())
+}
+
+pub fn catalogue_subtitles(catalogue: &Catalogue) -> HashMap<Uuid, String> {
+    let entries = catalogue.entries.values().map(|found| found.entry.clone());
+    let notes = entries.map(|entry| Note::from_entry(entry, String::new(), Owner::Builtin));
+    let loaded = Loaded::new(notes.collect());
+    let ids = loaded.notes.iter().enumerate();
+    ids.filter_map(|(at, note)| Some((note.entry.as_ref()?.id, loaded.subtitle(at, None))))
+        .collect()
+}
+
+/// Sort `Wolf 10` after `Wolf 9`.
+pub fn natural_key(name: &str) -> Vec<(String, u64)> {
+    let lower = name.to_lowercase();
+    let mut parts = Vec::new();
+    let mut text = String::new();
+    let mut chars = lower.chars().peekable();
+    while let Some(c) = chars.next() {
+        let Some(digit) = c.to_digit(10) else {
+            text.push(c);
+            continue;
+        };
+        let mut number = u64::from(digit);
+        while let Some(digit) = chars.peek().and_then(|c| c.to_digit(10)) {
+            number = number.saturating_mul(10).saturating_add(u64::from(digit));
+            chars.next();
+        }
+        parts.push((std::mem::take(&mut text), number));
+    }
+    parts.push((text, 0));
+    parts
+}

@@ -14,7 +14,7 @@ use gpui::{
     Window, div, prelude::*,
 };
 use splat_content_ui::npc_generator::Reroll;
-use splat_encounters_ui::encounters::model::Roster;
+use splat_encounters_ui::encounters::Roster;
 
 const RESULT_ROW: gpui::Pixels = gpui::px(40.0);
 
@@ -681,11 +681,11 @@ fn add_target(root: &SplatRoot, file: &kit::drag::Entry) -> Option<(Roster, (uui
         crate::Page::Encounters if encounters.editor_open() && encounters.builder_open() => {
             Roster::Encounter
         }
-        crate::Page::Encounters if encounters.builder_open() => Roster::Group,
+        crate::Page::Encounters if encounters.editor_open() => Roster::Group,
         crate::Page::Sessions if encounters.group_open_in_plan() => Roster::Group,
         _ => return None,
     };
-    encounters.drop_adds(roster, file)?;
+    encounters.drop_adds(roster, file).ok()?;
     Some((roster, encounters.drop_destination(roster)?))
 }
 

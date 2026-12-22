@@ -6,7 +6,7 @@ use crate::{
     campaigns::Campaigns,
     content_workspace::{Catalogue, DuplicateCopy, IndexedEntry},
     design::{self, icons},
-    library::{BuiltinName, presentation, view},
+    library::{BUILTIN_SHORT, presentation, view},
     persistence::{Campaign, Module},
     world::{self, Go, Role, lines::Line},
 };
@@ -533,7 +533,7 @@ impl Item {
     pub fn source_label(&self) -> Option<&str> {
         match self.folder {
             Folder::Campaign => Some("Campaign"),
-            Folder::Builtin => BuiltinName::of(self.name_shared).source(),
+            Folder::Builtin => self.name_shared.then_some(BUILTIN_SHORT),
             Folder::Package(_) => Some(self.owner.as_str()),
         }
     }

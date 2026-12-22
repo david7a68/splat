@@ -293,7 +293,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         Some(&file)
     );
     shell.press("ctrl-s");
-    assert!(shell.read_app(|app| app.library.disk_changed()));
+    assert!(shell.read_app(|app| app.library.disk.is_some()));
     assert_eq!(shell.library_draft(), draft);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
 }

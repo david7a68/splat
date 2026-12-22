@@ -67,14 +67,18 @@ impl Print {
     }
 }
 
-/// A file too large to read again, by its size and its time.
+/// A file too large to read again, by its size, its time and its place on the disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Identity(u64, Option<SystemTime>);
+pub struct Identity(u64, Option<SystemTime>, u64);
 
 impl Identity {
     pub fn of(path: &Path) -> io::Result<Self> {
         let meta = fs::symlink_metadata(path)?;
-        Ok(Self(meta.len(), meta.modified().ok()))
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Ok(Self(meta.len(), meta.modified().ok(), inode))
     }
 }
 
@@ -749,6 +753,14 @@ mod tests {
             );
             assert!(refused && names(&data.join("Trash/files")).is_empty());
             assert_eq!(names(&data.join("Trash/info")), [""; 0]);
+            let (seen, synced) = (Identity::of(&audio).unwrap(), folder.join("synced"));
+            let time = fs::metadata(&audio).unwrap().modified().unwrap();
+            fs::write(&synced, "ANOTHER RECORDING").unwrap();
+            let file = fs::File::options().append(true).open(&synced).unwrap();
+            file.set_modified(time).unwrap();
+            fs::rename(&synced, &audio).unwrap();
+            let twin = discard(&audio, Seen::Identity(&seen), bin);
+            assert!(changed_on_disk(twin), "the same length and time");
             let seen = Identity::of(&audio).unwrap();
             assert!(discard(&audio, Seen::Identity(&seen), bin).is_ok());
             assert!(names(&folder).is_empty());

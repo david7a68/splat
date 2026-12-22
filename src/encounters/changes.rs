@@ -1,0 +1,438 @@
+//! How a row differs from its creature, and what the table shows for a row.
+
+use super::*;
+use splat::content::overrides::{Base, Change, same_condition};
+use std::ops::RangeInclusive;
+
+pub struct Stat {
+    pub label: &'static str,
+    pub key: &'static str,
+    /// The values `Set to` takes, for a stat that can be set.
+    pub set: Option<RangeInclusive<i64>>,
+    pub add: RangeInclusive<i64>,
+    pub of: fn(&Overrides) -> Option<Change>,
+    put: fn(&mut Overrides, Option<Change>),
+    pub read: fn(&Resolved) -> Option<i64>,
+}
+
+fn amount(change: Option<Change>) -> Option<i64> {
+    match change? {
+        Change::Add(amount) => Some(amount),
+        Change::Set(_) => None,
+    }
+}
+
+pub static STATS: [Stat; 6] = [
+    Stat {
+        label: "Maximum HP",
+        key: "max_hp",
+        set: Some(1..=1_000_000),
+        add: -1_000_000..=1_000_000,
+        of: |o| o.max_hp,
+        put: |o, change| o.max_hp = change,
+        read: |stats| stats.max_hp,
+    },
+    Stat {
+        label: "AC",
+        key: "armor_class",
+        set: Some(0..=1000),
+        add: -1000..=1000,
+        of: |o| o.armor_class,
+        put: |o, change| o.armor_class = change,
+        read: |stats| stats.armor_class,
+    },
+    Stat {
+        label: "Initiative bonus",
+        key: "initiative_bonus",
+        set: Some(-1000..=1000),
+        add: -1000..=1000,
+        of: |o| o.initiative_bonus,
+        put: |o, change| o.initiative_bonus = change,
+        read: |stats| stats.initiative_bonus,
+    },
+    Stat {
+        label: "Attack bonus",
+        key: "attack_bonus",
+        set: None,
+        add: -1000..=1000,
+        of: |o| o.attack_bonus.map(Change::Add),
+        put: |o, change| o.attack_bonus = amount(change),
+        read: |_| None,
+    },
+    Stat {
+        label: "Damage bonus",
+        key: "damage_bonus",
+        set: None,
+        add: -1000..=1000,
+        of: |o| o.damage_bonus.map(Change::Add),
+        put: |o, change| o.damage_bonus = amount(change),
+        read: |_| None,
+    },
+    Stat {
+        label: "Speed",
+        key: "speed",
+        set: Some(0..=1000),
+        add: -1000..=1000,
+        of: |o| o.speed,
+        put: |o, change| o.speed = change,
+        read: |stats| stats.speed,
+    },
+];
+
+impl Stat {
+    /// `values` with this stat changed only, for a preview of one line.
+    pub fn alone(&self, change: Option<Change>) -> Overrides {
+        let mut values = Overrides::default();
+        (self.put)(&mut values, change);
+        values
+    }
+}
+
+impl Encounters {
+    pub fn change(&mut self, key: &str, edit: impl FnOnce(&mut Overrides)) {
+        self.edit_row(key, |row| {
+            if let Ok(mut values) = Overrides::parse(&row.overrides) {
+                let before = values.clone();
+                edit(&mut values);
+                if values != before {
+                    row.overrides = values.to_mapping();
+                }
+            }
+        });
+    }
+
+    /// `None` leaves the stat as the creature has it. An `Err` is what the DM typed so far.
+    pub fn change_stat(
+        &mut self,
+        key: &str,
+        stat: &'static Stat,
+        value: Option<(bool, Result<i64, String>)>,
+    ) {
+        let (change, typed) = match value {
+            None => (None, None),
+            Some((true, Ok(number))) => (Some(Change::Set(number)), None),
+            Some((false, Ok(number))) => (Some(Change::Add(number)), None),
+            Some((set, Err(words))) => {
+                let how = if set { "set" } else { "add" };
+                (None, Some(format!("{how} {words}")))
+            }
+        };
+        self.change(key, |values| (stat.put)(values, change));
+        self.type_in(key, stat.key, typed);
+    }
+
+    pub fn rename_row(&mut self, key: &str, words: &str) {
+        let long = words.chars().count() > overrides::MAX_NAME;
+        if !long {
+            let name = (!words.trim().is_empty()).then(|| words.to_owned());
+            self.change(key, |values| values.name = name);
+        }
+        self.type_in(key, "name", long.then(|| words.to_owned()));
+    }
+
+    pub fn toggle_condition(&mut self, key: &str, name: &str) {
+        self.change(key, |values| {
+            let before = values.conditions.len();
+            values.conditions.retain(|c| !same_condition(c, name));
+            if values.conditions.len() == before && !name.trim().is_empty() {
+                values.conditions.push(name.trim().to_owned());
+            }
+        });
+    }
+}
+
+pub(super) fn change_words(
+    values: &Overrides,
+    entry: &Entry,
+    side: &str,
+    missing_tables: &[String],
+) -> String {
+    let rows = values.rows(&Base::of(entry, side));
+    let by_hand = rows.iter().filter(|row| row.by_hand).count();
+    let mut words = Vec::new();
+    if values.changes_creature() || values.loot.is_none() {
+        words.push("Changed".to_owned());
+    }
+    if by_hand > 0 {
+        words.push(format!("{by_hand} to add by hand"));
+    }
+    if values.loot.is_some() {
+        words.push(match missing_tables {
+            [] => "Loot".to_owned(),
+            [key] => format!("Loot · no table {key}"),
+            keys => format!("Loot · no tables {}", keys.join(", ")),
+        });
+    }
+    words.join(" · ")
+}
+
+pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
+    changed.map_or_else(|| entry.stat("max_hp"), |changed| changed.max_hp)
+}
+
+pub(super) fn starting_hp(max: i64, initial: &Mapping, party: bool) -> String {
+    let value = |field: &str| initial.get(field)?.as_u64();
+    let mut text = match value("hp") {
+        Some(hp) => design::fraction(hp, max),
+        None if party => format!("{max} max"),
+        None => max.to_string(),
+    };
+    if let Some(temp) = value("temporary_hp").filter(|n| *n > 0) {
+        text.push_str(&format!(" {} +{temp}", icons::TEMP_HP));
+    }
+    text
+}
+
+pub const HP_NOT_SET: &str = "HP not set";
+
+/// CR, XP, HP and AC, in that order.
+pub(super) fn stat_facts(
+    entry: &Entry,
+    party: bool,
+    changed: Option<&Resolved>,
+    initial: &Mapping,
+) -> Vec<String> {
+    let challenge = crate::library::presentation::challenge_text(entry);
+    let cr = challenge.and_then(|text| text.split_whitespace().next());
+    let xp = cr
+        .and(challenge)
+        .and_then(content::stat_blocks::challenge_xp);
+    let ac = changed.map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class);
+    let hp = match max_hp(entry, changed) {
+        Some(max) => format!("HP {}", starting_hp(max, initial, party)),
+        None => format!("{} {HP_NOT_SET}", icons::WARN),
+    };
+    cr.map(|cr| format!("CR {cr}"))
+        .into_iter()
+        .chain(xp.map(crate::difficulty::xp_words))
+        .chain([hp])
+        .chain(ac.map(|ac| format!("AC {ac}")))
+        .collect()
+}
+
+/// A stat in a line of facts, with its colour. `Bloodied` stands out.
+pub type Fact = (String, crate::design::Color, bool);
+
+pub fn fact(words: &str) -> Fact {
+    let color = if words.ends_with(HP_NOT_SET) {
+        colors().result.warning
+    } else {
+        colors().muted
+    };
+    (words.replace(' ', "\u{a0}"), color, words == "Bloodied")
+}
+
+pub fn side_fact(side: &str) -> Fact {
+    let icon = match side.trim() {
+        "party" => icons::PARTY,
+        "enemies" => icons::ENCOUNTERS,
+        _ => icons::GROUP,
+    };
+    let side = design::reader::human_label(side.trim());
+    (format!("{icon} {side}"), colors().muted, false)
+}
+
+/// Why a row has no creature.
+pub struct Gone {
+    pub words: String,
+    pub error: bool,
+    /// The file to repair, and the page that opens it.
+    pub repair: Option<(&'static str, PathBuf)>,
+    pub check_packages: bool,
+}
+
+pub struct RowLine {
+    pub key: String,
+    pub name: String,
+    pub base: String,
+    pub creature: Option<Uuid>,
+    pub level: Option<u64>,
+    pub count: u64,
+    pub can_repeat: bool,
+    pub party: bool,
+    /// A roster row of a creature, not of a party member: `Make it yours` fits it.
+    pub own: Option<bool>,
+    pub needs_cr: bool,
+    pub facts: Vec<Fact>,
+    pub gone: Option<Gone>,
+    pub changed: Option<String>,
+    /// What is wrong with its changes.
+    pub fault: Option<String>,
+}
+
+impl RowLine {
+    pub fn title(&self) -> String {
+        if self.count > 1 && self.gone.is_some() {
+            format!("{} × {}", self.count, self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+impl Snapshot {
+    fn row_line(
+        &self,
+        row: &Row,
+        group: &str,
+        live: Option<&Party>,
+        tables: Option<&crate::loot_editor::Sources>,
+    ) -> RowLine {
+        let catalogue = &self.catalogue;
+        let entry = row.entry(catalogue);
+        let creature = entry.and_then(|entry| self.creature(entry.id));
+        let base_side = row.base_side(group);
+        let values = Overrides::parse(&row.overrides);
+        let resolved = entry.zip(values.as_ref().ok()).and_then(|(entry, values)| {
+            (!values.is_empty()).then(|| values.resolve_for(entry, base_side))
+        });
+        let fault = match (&values, &resolved) {
+            (Err(error), _) | (_, Some(Err(error))) => Some(error.clone()),
+            _ => None,
+        };
+        let side = row.side_now(group);
+        let mut facts = vec![side_fact(side)];
+        let sheet = live
+            .zip(creature)
+            .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
+        if let Some(sheet) = sheet {
+            let line = crate::party::sheet_line(sheet);
+            facts.extend(line.split(" · ").map(fact));
+        } else if let Some((entry, creature)) = entry.zip(creature) {
+            let synced = live.is_some() && creature.synced();
+            let none = Mapping::new();
+            let initial = if synced { &none } else { &row.initial };
+            let stats = resolved.as_ref().and_then(|stats| stats.as_ref().ok());
+            let stats = stat_facts(entry, creature.member.is_some(), stats, initial);
+            facts.extend(stats.iter().map(|words| fact(words)));
+        }
+        let name = row.name(self);
+        if let Some(entry) = entry {
+            let source = creature.and_then(|creature| creature.source.as_deref());
+            facts.extend(source.map(fact));
+            if row.overrides.contains_key("name") {
+                facts.push(fact(&format!("as {}", entry.name)));
+            }
+        }
+        let reference = row.creature.as_ref();
+        let note = reference.and_then(|reference| catalogue.unreadable_ref(reference));
+        let gone = entry.is_none().then(|| {
+            let world = note.is_some_and(|note| crate::world::repair_in_world(&note.path));
+            let deleted = note.is_none()
+                && reference.is_some_and(|r| self.known_names.contains_key(&r.label()));
+            Gone {
+                words: match note {
+                    Some(note) if !note.duplicate => note.word.clone(),
+                    Some(_) if world => "Same note in two files".into(),
+                    Some(_) => crate::library::SAME_ENTRY.into(),
+                    None if deleted => check::NOT_FOUND.into(),
+                    None => "Not in this campaign’s packages.".into(),
+                },
+                error: check::unreadable(note),
+                repair: note.map(|note| {
+                    let page = if world {
+                        "Open in World"
+                    } else {
+                        "Open in Library"
+                    };
+                    (page, note.path.clone())
+                }),
+                check_packages: note.is_none() && !deleted,
+            }
+        });
+        let npc =
+            |entry| row.overrides.len() == 1 && self.npc_name_for(entry, &row.overrides).is_some();
+        let changed = entry
+            .filter(|entry| !row.overrides.is_empty() && !npc(entry))
+            .map(|entry| {
+                values.as_ref().map_or_else(
+                    |_| "Changed".into(),
+                    |values| {
+                        let missing = tables.zip(values.loot.as_deref()).map(|(tables, loot)| {
+                            let parts = content::loot::parts(loot);
+                            tables.missing(parts.iter().map(String::as_str))
+                        });
+                        change_words(values, entry, base_side, &missing.unwrap_or_default())
+                    },
+                )
+            });
+        let indexed = entry.and_then(|entry| catalogue.entries.get(&entry.id));
+        let own = creature
+            .filter(|creature| !creature.party)
+            .zip(indexed)
+            .map(|(_, indexed)| indexed.private);
+        RowLine {
+            key: row.key.clone(),
+            base: row.base_name(self),
+            name,
+            creature: entry.map(|entry| entry.id),
+            level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
+            count: row.number(),
+            can_repeat: creature.is_some_and(Creature::can_repeat),
+            party: row_count::is_party(side),
+            needs_cr: own.is_some()
+                && entry.is_some_and(|entry| crate::difficulty::creature_xp(entry).is_none()),
+            own,
+            facts,
+            gone,
+            changed,
+            fault,
+        }
+    }
+}
+
+impl Encounters {
+    /// The roster as the page shows it. `live`: the sheets of a connected party.
+    pub fn roster_lines(&self, ctx: &StateContext, live: Option<&Party>) -> Vec<RowLine> {
+        let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.draft) else {
+            return Vec::new();
+        };
+        let tables = crate::loot_editor::sources(ctx);
+        let live = live.filter(|_| draft.more.combat_sync);
+        let copy_at = self.copy_target();
+        let mut characters = BTreeSet::new();
+        let lines = draft.rows.iter().map(|row| {
+            let mut line = snapshot.row_line(row, "", live, tables.as_deref());
+            let linked = |id| snapshot.creature(id).is_some_and(|c| c.linked);
+            if let Some(id) = line.creature.filter(|id| linked(*id)) {
+                let name = &line.name;
+                if !characters.insert(id) {
+                    line.fault = Some(format!(
+                        "{name} is already in this fight. Remove the extra row."
+                    ));
+                } else if line.count > 1 {
+                    line.fault = Some(format!(
+                        "Set the count for {name} to 1. A character can only join once."
+                    ));
+                }
+            }
+            if matches!(&copy_at, Some(CopyTo::Row(key)) if *key == row.key) {
+                let words = ("Copy goes here".to_owned(), colors().accent, false);
+                line.facts.insert(0, words);
+            }
+            line
+        });
+        lines.collect()
+    }
+
+    pub fn member_lines(&self, ctx: &StateContext, group: Uuid) -> Vec<RowLine> {
+        let (Some(snapshot), Some(group)) = (&self.snapshot, self.group(group)) else {
+            return Vec::new();
+        };
+        let tables = crate::loot_editor::sources(ctx);
+        let numbers = group.lines();
+        let lines = group.rows.iter().enumerate().map(|(at, row)| {
+            let mut line = snapshot.row_line(row, &group.more.side, None, tables.as_deref());
+            let number = numbers.get(at).copied();
+            let words = |cause: &str| member_fault(&line.name, Some(&line.base), number, cause);
+            let gone = line.gone.as_ref().map(|gone| words(&gone.words));
+            let fault = line.fault.as_deref().map(words);
+            if let (Some(gone), Some(words)) = (&mut line.gone, gone) {
+                gone.words = words;
+            }
+            line.fault = fault;
+            line
+        });
+        lines.collect()
+    }
+}

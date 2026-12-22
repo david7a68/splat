@@ -1757,8 +1757,7 @@ fn a_sync_after_resuming_from_plan_stops_both_deletes() {
     // Dispatch the other host's command with the same row that was on screen before sync.
     let why = shell.update_app(|app| {
         let active = app.campaigns.active_campaign().unwrap();
-        app.encounters
-            .list_act(ListAction::Delete(target), &active, &app.campaigns);
+        app.encounters.list_act(ListAction::Delete(target), &active);
         app.encounters.take_refusal().unwrap_or_default()
     });
     assert!(
@@ -1803,7 +1802,9 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.encounters.open_saved_run(&path, &campaign);
     });
-    assert!(shell.read_app(|app| app.encounters.history_open() && !app.encounters.has_run()));
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    shell.show_page(crate::Page::Encounters);
+    shell.expect_words("Final state");
     assert_eq!(shell.played_session(), None);
     assert!(shell.read_app(|app| app.sessions.play_lock().is_none()));
 }
@@ -7592,9 +7593,9 @@ fn notes_panel_beside_another_page() {
     }
     let (row, file) = shell.read(|root| {
         let library = &root.app.library;
-        (0..root.pages.library.list_rows)
+        (0..root.app.library.found().map_or(0, |found| found.len()))
             .filter_map(|row| library.entry_row(row, None))
-            .find_map(|row| Some((row.id, row.entry?)))
+            .find_map(|row| Some((row.at, row.file?)))
             .expect("a Library row with an entry")
     });
     let from = shell
@@ -9782,7 +9783,6 @@ fn plan_group_assembly() {
     let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
     shell.click(&format!("id:edit:{}", paused.display()));
     assert!(shell.encounter_editor_open());
-    let encounter = shell.read_app(|app| app.encounters.roster_names());
     new_session_on_page(&mut shell, "The Crossing");
     shell.choose_menu("Left panel view", "Recordings");
     shell.click("Plan");
@@ -9863,9 +9863,7 @@ fn plan_group_assembly() {
         .center();
     // Beside Lookup the group editor shows one pane at a time: its members.
     shell.update_and_notify(|root| {
-        root.app
-            .encounters
-            .show_narrow_pane(splat_encounters_ui::encounters::model::NarrowPane::Roster)
+        root.app.encounters.pane = splat_encounters_ui::encounters::NarrowPane::Roster;
     });
     let to = shell
         .expect_bounds("id:group-members-drop", "the group's members")
@@ -9876,10 +9874,9 @@ fn plan_group_assembly() {
         Some(2),
         "the Guard dropped on the group is its member"
     );
-    assert_eq!(
-        shell.read_app(|app| app.encounters.roster_names()),
-        encounter,
-        "the encounter left open stays as it was"
+    assert!(
+        shell.read_app(|app| app.encounters.draft.is_none()),
+        "the group took the place of the saved encounter"
     );
     shell.click("Close Lookup");
     shell.click_through(&["id:group-back", "Note text", "id:group-back"]);
@@ -10293,7 +10290,8 @@ fn prep_to_table() {
         root.app.encounters.refresh_now(&campaign, &modules);
         root.app
             .encounters
-            .run_path("Encounters/Shrine of Cinders.md", &campaign, &modules);
+            .run_path("Encounters/Shrine of Cinders.md", &campaign)
+            .unwrap();
         root.show_page(crate::Page::Run, cx);
     });
     let phase = |shell: &mut Shell| {

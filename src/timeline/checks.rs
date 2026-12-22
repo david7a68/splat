@@ -249,17 +249,19 @@ pub struct View<'a> {
 /// The numbers typed for the checks of one journey, and why the last act did nothing.
 #[derive(Default)]
 pub struct State {
-    journey: String,
+    /// The journey and its table.
+    of: (String, Option<String>),
     typed: BTreeMap<u64, String>,
     /// The check that the problem is about, if it is about one.
     pub problem: Option<(Option<u64>, String)>,
 }
 
 impl State {
-    pub fn follow(&mut self, journey: &str) {
-        if self.journey != journey {
+    pub fn follow(&mut self, journey: &Event) {
+        let of = (&journey.id, &journey.checks_table);
+        if (&self.of.0, &self.of.1) != of {
             *self = Self {
-                journey: journey.to_owned(),
+                of: (of.0.clone(), of.1.clone()),
                 ..Default::default()
             };
         }
@@ -537,7 +539,7 @@ mod tests {
         let undo = |book: &mut Book| book.undo(book.acts.of(&id).unwrap().id);
         assert_eq!(act(&mut book, Act::Start), Ok(true));
         let mut state = State::default();
-        state.follow(&id);
+        state.follow(&book.events()[0]);
         state.set_typed(48, "x");
         assert!(state.roll(48).is_none() && state.problem.is_some());
         let two = Act::Roll(state.empty(&[0, 24, 48]));
@@ -578,6 +580,11 @@ mod tests {
         for check in book.events()[0].checks.clone() {
             assert_eq!(act(&mut book, Act::Clear(check)), Ok(true));
         }
+        state.set_typed(0, "16");
+        state.follow(&book.events()[0]);
+        assert_eq!(state.typed(0), "16");
+        state.follow(&journey(&id, Some("sea")));
+        assert_eq!(state.typed(0), "", "a number is for the dice of its table");
         assert_eq!(act(&mut book, Act::Choose(Some("road".into()))), Ok(false));
         assert_eq!(words(&book), "Check cleared.", "no change keeps the Undo");
         assert_eq!(act(&mut book, Act::Choose(None)), Ok(true));

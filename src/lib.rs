@@ -201,6 +201,16 @@ struct Splat {
     plan_on_screen: bool,
 }
 
+impl library::Desk for Splat {
+    fn library(&mut self) -> (&mut library::Library, &mut campaigns::Campaigns) {
+        (&mut self.library, &mut self.campaigns)
+    }
+
+    fn draft_uses(&self, creature: uuid::Uuid) -> bool {
+        self.encounters.draft_uses_creature(creature)
+    }
+}
+
 impl Default for Splat {
     fn default() -> Self {
         let world_notes = world::texts::WorldNotes::default();
@@ -624,7 +634,7 @@ impl Splat {
             .is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
         self.carry_key = Some(key);
-        let state = timeline::party_state(self.timeline.events(), session);
+        let state = self.timeline.party_state(session);
         let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
             .map(|_| {
@@ -735,11 +745,11 @@ impl Splat {
             && let Some(campaign) = self.campaigns.active_campaign()
         {
             match open {
-                library::model::OpenElsewhere::World(id) => {
+                library::OpenElsewhere::World(id) => {
                     self.world_page.reveal(campaign.id, id);
                     self.page = Page::World;
                 }
-                library::model::OpenElsewhere::Encounter(id) => {
+                library::OpenElsewhere::Encounter(id) => {
                     match self.encounters.edit_from_plan(id, None, &campaign) {
                         Ok(()) => self.page = Page::Encounters,
                         Err(reason) => self.library.report_error(reason),
@@ -781,7 +791,7 @@ impl Splat {
         }
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
-        let day = timeline::day_now(self.timeline.events());
+        let day = self.timeline.shape().day_now();
         let start_blocked = self.encounters.plan_blocked();
         // A Log line whose entry is gone waits for no one; the footer says its words.
         if let Some(index) = self.lookup.index() {
@@ -961,8 +971,7 @@ impl Splat {
         let Some(campaign) = self.campaigns.active_campaign() else {
             return;
         };
-        self.encounters
-            .start_fight_with(fight, &campaign, self.campaigns.modules());
+        self.encounters.start_fight_with(fight, &campaign);
         if self.encounters.go_to_run.is_none() {
             self.page = Page::Encounters;
         }
@@ -990,14 +999,11 @@ impl Splat {
             format!("Added “{title}” to the Timeline."),
             format!("Undo add {title}"),
             {
-                let (event, made) = (event.clone(), made.clone());
-                move |app| {
-                    app.remove_tracker_event(&event, ticket)?;
-                    app.trackers.event_removed(&made);
-                    Ok(())
-                }
+                let event = event.clone();
+                move |app| app.remove_tracker_event(&event, ticket)
             },
         );
+        self.trackers.event_added(made.clone(), event);
         self.tracker_events.offer("Show event", move |app| {
             app.trackers.wants_event = Some(shown.clone());
         });
@@ -1205,7 +1211,7 @@ impl Splat {
     /// What the copy dialog asked for as it drew (both UIs): the copy opens in the Library,
     /// joins the open encounter draft, or refreshes the pages that read its folder; a dialog
     /// that closed goes.
-    pub(crate) fn follow_copy_dialog(&mut self, ctx: &StateContext, open: bool) {
+    pub(crate) fn follow_copy_dialog(&mut self, open: bool) {
         let Some(dialog) = &mut self.copy_dialog else {
             return;
         };
@@ -1217,8 +1223,7 @@ impl Splat {
             self.library.copy_made(made, name, destination);
         }
         if let Some(root) = dialog.refresh.take() {
-            self.library
-                .refresh_destination(&root, ctx, &self.campaigns);
+            self.library.refresh_destination(&root);
             self.campaign_content.refresh_destination(&root);
             self.lookup.refresh();
         }
@@ -1233,10 +1238,8 @@ impl Splat {
     pub fn begin_draw(&mut self) {
         // Also cover writes from another page or a worker before showing any Undo.
         if self.file_writes.changed() {
-            self.library.end_superseded();
             self.campaigns.end_superseded();
             self.sessions.end_superseded();
-            self.encounters.end_superseded();
             self.world_page.reader.end_superseded();
             self.lookup.reader.end_superseded();
             self.world_page.creations.end_superseded();
@@ -1259,18 +1262,15 @@ impl Splat {
             self.lookup.open_destination(&to);
             ctx.request_repaint();
         }
-        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
-            && let Some(campaign) = self.campaigns.active_campaign()
-        {
+        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY) {
             self.encounters
-                .choose_entry(ctx, &campaign, &self.campaigns, package, entry);
+                .choose_entry(&self.campaigns, package, entry, "This creature");
         }
         if let Some(root) = self
             .campaign_content
             .apply_package_change(&mut self.campaigns)
         {
-            self.library
-                .refresh_destination(&root, ctx, &self.campaigns);
+            self.library.refresh_destination(&root);
             self.lookup.refresh();
         }
         // Issue #509: the Campaign page wrote the package choices. What Library and Lookup hold
@@ -1279,8 +1279,7 @@ impl Splat {
         if std::mem::take(&mut self.campaign_content.choices_written)
             && let Some(campaign) = self.campaigns.active_campaign()
         {
-            self.library
-                .refresh_destination(&campaign.path, ctx, &self.campaigns);
+            self.library.refresh_destination(&campaign.path);
             self.lookup.refresh();
         }
         if let Some(words) = markdown_view::take_lookup_link(ctx) {
@@ -1364,7 +1363,7 @@ impl Splat {
         }
         if std::mem::take(&mut self.campaigns.wants_encounters) {
             self.page = Page::Encounters;
-            if self.encounters.list_header().new_blocked.is_none()
+            if self.encounters.new_blocked().is_none()
                 && crate::design::first_unsaved(&self.encounters).is_none()
             {
                 self.encounters.new_encounter();
@@ -1375,8 +1374,7 @@ impl Splat {
         if std::mem::take(&mut self.encounters.saved)
             && let Some(campaign) = &active
         {
-            self.library
-                .refresh_destination(&campaign.path, ctx, &self.campaigns);
+            self.library.refresh_destination(&campaign.path);
             self.campaign_content.refresh_destination(&campaign.path);
             self.lookup.refresh();
         }
@@ -1385,9 +1383,6 @@ impl Splat {
         }
         if let Some((old, new)) = self.encounters.renamed_group.take() {
             self.sessions.rename_links(&old, &new);
-        }
-        if let Some(ticket) = self.sessions.wants_group_undo.take() {
-            self.encounters.undo_group_discard_in_plan(ticket);
         }
         if let Some(group) = self.sessions.wants_arrivals.take()
             && self.encounters.run_takes_arrivals()
@@ -1424,10 +1419,8 @@ impl Splat {
                     || !self.encounters.plan_refusal_stands(group) =>
             {
                 self.sessions.plan_group_refused = None;
-                self.encounters.forget_plan_refusal();
             }
-            Some(_) => {}
-            None => self.encounters.forget_plan_refusal(),
+            _ => {}
         }
         // The editor's way back belongs to its route: leaving the editor another way ends it.
         if self.page != Page::Encounters {
@@ -1449,6 +1442,13 @@ impl Splat {
         if std::mem::take(&mut self.trackers.wants_house_rule_note) {
             self.make_house_rule_note();
         }
+        if let Some(id) = self.encounters.wants_rule.take()
+            && let Some(campaign) = &active
+        {
+            self.library.refresh_destination(&campaign.path);
+            self.library.edit_copy(id);
+            self.page = Page::Library;
+        }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::Link);
@@ -1465,24 +1465,18 @@ impl Splat {
                 || self.sessions.wants_continue.is_some();
             if let Some(path) = self.sessions.wants_fight.take() {
                 self.encounters
-                    .run_path(&path, campaign, self.campaigns.modules());
+                    .list_act(encounters::ListAction::Run(path), campaign);
             }
             if let Some(path) = self.sessions.wants_saved_run.take() {
                 self.encounters.open_saved_run(&path, campaign);
             }
             if let Some(target) = self.sessions.wants_resume.take() {
-                self.encounters.list_act(
-                    encounters::ListAction::Resume(target),
-                    campaign,
-                    &self.campaigns,
-                );
+                self.encounters
+                    .list_act(encounters::ListAction::Resume(target), campaign);
             }
             if let Some(target) = self.sessions.wants_continue.take() {
-                self.encounters.list_act(
-                    encounters::ListAction::ContinueFight(target),
-                    campaign,
-                    &self.campaigns,
-                );
+                self.encounters
+                    .list_act(encounters::ListAction::ContinueFight(target), campaign);
             }
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);
@@ -1636,7 +1630,8 @@ impl Splat {
         if std::mem::take(&mut self.timeline_page.play_current) {
             self.sessions.play_current();
         }
-        if let Some(session) = self.timeline_page.open_session.take() {
+        let wanted = self.timeline_page.open_session.take();
+        if let Some(session) = wanted.or_else(|| self.timeline.wants_session.take()) {
             self.sessions.open(session);
             self.page = Page::Sessions;
         }
@@ -1645,12 +1640,7 @@ impl Splat {
             self.timeline.open(None);
         }
         if let Some(source) = self.library.copy.take() {
-            self.copy_dialog = Some(self.copy_drafts.open(
-                source,
-                self.library.copy_to_package.take(),
-                &self.campaigns,
-                ctx,
-            ));
+            self.copy_dialog = Some(self.copy_drafts.open(source, &self.campaigns, ctx));
         }
         match self.lookup.open_written.take() {
             Some((lookup::WrittenIn::Session(id), excerpt)) => {
@@ -1775,8 +1765,7 @@ impl Splat {
                 .chain(self.campaigns.active_campaign().map(|c| c.path))
                 .collect();
             for root in roots {
-                self.library
-                    .refresh_destination(&root, ctx, &self.campaigns);
+                self.library.refresh_destination(&root);
                 self.campaign_content.refresh_destination(&root);
                 self.encounters.refresh_content(ctx, &self.campaigns, &root);
             }
@@ -1794,10 +1783,6 @@ impl Splat {
         let closing_owner = (self.sessions.running.is_some() && running.is_none())
             .then(|| self.sessions.run_destination());
         self.sessions.running = running;
-        // Remove's Undo in the Library belongs to the campaign that was open: a switch ends it at
-        // once, on whichever page.
-        self.library
-            .note_campaign(self.campaigns.active_campaign().map(|campaign| campaign.id));
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         let open = self.campaigns.active_campaign();
@@ -1885,7 +1870,6 @@ impl Splat {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
             self.rail_preview = None;
-            self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
             let left = self.shown_page;

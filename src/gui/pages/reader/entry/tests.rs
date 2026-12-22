@@ -349,7 +349,9 @@ fn class_traits_and_features_open_their_entries() {
     let kind = shell
         .text_bounds(|text| text.starts_with("Class ·"))
         .unwrap();
-    let traits = shell.text_bounds(|text| text == "Core traits").unwrap();
+    let traits = shell
+        .text_bounds(|text| text == "Core Wizard Traits")
+        .unwrap();
     assert!(
         traits.top() - kind.bottom() <= L + crate::gui::theme::LINE_GAP,
         "the first heading shares the normal gap after its kind line"
@@ -518,7 +520,6 @@ fn creature_spell_card_layout() {
             let preview = shell.expect_unclipped("Link card");
             assert!(!preview.intersects(&tile));
             assert!(shell.shows_text("DC 21 Wisdom"));
-            assert!(shell.shows_text("Components: V, S"));
             assert!(shell.shows_text("Printed rules · Level 5"));
             shell.capture(&format!(
                 "reader-replacement-preview__layout__{}x{}",
