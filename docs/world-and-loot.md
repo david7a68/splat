@@ -302,7 +302,8 @@ Day 721. `every: 30, from: 2` means Day 32, Day 62 and so on. If several days
 are due, **Done** names the oldest day and handles that day only.
 **Dismiss 2 days of Market**, for example, clears both Market reminders.
 Single dates move to **Finished** with the day and outcome. Splat pauses day
-notices if it cannot read the Timeline.
+notices if it cannot read the Timeline or if its file changed during an unsaved
+edit.
 
 Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
 result in Trackers or on the DM screen to record it as a Major event. You
