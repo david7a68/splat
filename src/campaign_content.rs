@@ -44,6 +44,8 @@ pub struct Snapshot {
     /// The notes of the campaign that Splat cannot read, and why.
     unreadable: Vec<(String, String)>,
     affected: Vec<(Uuid, String)>,
+    /// Which notes need what is gone, for each choice in the file whose package is gone.
+    needs: HashMap<usize, String>,
     subtitles: HashMap<Uuid, String>,
     names: HashMap<Option<Uuid>, KeyedNames<Uuid>>,
     listed: Option<Listed>,
@@ -183,6 +185,7 @@ impl Snapshot {
             moved: HashMap::new(),
             unreadable: unreadable.collect(),
             affected: affected.collect(),
+            needs: HashMap::new(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             names: names.collect(),
             listed: None,
@@ -224,6 +227,13 @@ impl Snapshot {
             (module.id, counts)
         });
         self.counts = counts.collect();
+        let choices = self.file.selections.iter().enumerate();
+        let gone = choices.filter(|(_, choice)| self.package(&choice.package).is_none());
+        let needs = gone.filter_map(|(index, choice)| {
+            let words = closure.needs_missing(&self.catalogue, &choice.selection)?;
+            Some((index, words))
+        });
+        self.needs = needs.collect();
         self.closure = closure;
         (self.listed, self.issues, self.failed, self.stored) = (None, None, None, false);
     }
@@ -960,7 +970,7 @@ impl CampaignContent {
             let known = registered.or_else(|| campaigns.unregistered_module(id));
             let from = known.map(|known| folder_words(&known.path));
             let gone = known.is_some() && registered.is_none();
-            let (words, suggested) = match (snapshot.moved.get(&id), from) {
+            let (mut words, suggested) = match (snapshot.moved.get(&id), from) {
                 (Some(moved), Some(from)) => (
                     format!(
                         "{name} moved from {from}/ to {}/.",
@@ -978,6 +988,9 @@ impl CampaignContent {
                 ),
                 (_, None) => (format!("Splat cannot find {name}."), None),
             };
+            if let Some(needs) = snapshot.needs.get(&index) {
+                words += &format!(" {needs}");
+            }
             Missing {
                 index,
                 words,
