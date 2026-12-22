@@ -1031,10 +1031,7 @@ impl RenderOnce for Markdown {
 
         // An end at the source's end keeps the empty last line.
         let end_at = self.end.filter(|end| *end < self.source.len());
-        let row_from = |at: usize| match at {
-            0 => 0,
-            at => rows::first_from(&rows, at),
-        };
+        let row_from = |at: usize| rows::first_from(&rows, at);
         let first = row_from(self.start);
         let end = end_at.map_or(rows.len(), row_from).max(first);
         let (start, hole) = (self.start, self.hole.take());
