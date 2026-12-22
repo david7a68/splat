@@ -1,7 +1,7 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
 use super::dock::{Act, Amount};
 use super::effect::Move;
-use super::{Command, Condition, FocusTarget, Participant, Phase, Run};
+use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
 };
@@ -37,6 +37,9 @@ impl Armed {
         matches!(self.link, RollLink::SaveDc { .. })
     }
 }
+
+/// The round, whose turn it is, and how many rows there are.
+pub(super) type TurnAndRows = (u64, Option<usize>, usize);
 
 fn is_attack(link: &RollLink) -> bool {
     matches!(
@@ -1655,6 +1658,35 @@ impl Run {
         }
     }
 
+    /// The action that the review of a sheet put aside, while its turn goes on.
+    pub fn waiting_action(&self) -> Option<String> {
+        let (turn, cast) = self.waiting.as_ref()?;
+        let idle = self.armed().is_none() && self.amount().is_empty();
+        let armed = cast.dock.armed.as_ref()?;
+        let words = || format!("Resume {}", rolls::link_label(&armed.link));
+        (idle && *turn == self.turn_and_rows()).then(words)
+    }
+
+    fn turn_and_rows(&self) -> TurnAndRows {
+        (self.state.round, self.current(), self.rows().len())
+    }
+
+    pub fn resume_action(&mut self) {
+        if let Some((_, cast)) = self.waiting.take() {
+            self.resume_cast(cast);
+            self.page.show(Panel::Reference);
+            self.page.scroll = true;
+        }
+    }
+
+    pub(super) fn put_action_aside(&mut self) {
+        if self.armed().is_some() {
+            self.waiting = Some((self.turn_and_rows(), self.cast_now()));
+        }
+        self.dock = Dock::default();
+        self.clear_targets();
+    }
+
     pub(super) fn end_action(&mut self) {
         if let Some(armed) = std::mem::take(&mut self.dock).armed {
             let action = rolls::link_label(&armed.link);
@@ -2413,20 +2445,26 @@ mod tests {
     }
 
     #[test]
-    fn a_conflict_review_ends_the_action_and_says_so() {
+    fn an_action_waits_for_a_conflict_review_and_goes_on() {
         let mut run = started();
         run.saves(breath(), &[(1, 15), (2, 9)], &[1, 2, 3, 4]);
         linked(&mut run, ACTOR, "11");
         run.syncs
             .insert(ACTOR, CombatSync::simulated_conflict(11, 10, 1));
-        let before = run.hps();
+        let (before, badges) = (run.hps(), [run.badge_of(1), run.badge_of(2)]);
+        let ready = (run.sorted_targets(), run.amount().to_owned());
         assert_eq!(run.review_conflict(None), Some(ACTOR));
         assert!(run.armed().is_none() && run.amount().is_empty());
-        let notes: Vec<_> = run.notes().into_iter().map(|note| note.words).collect();
-        let ended = "Fire Breath ended.";
-        assert!(notes.iter().any(|words| words == ended), "{notes:?}");
         run.enter();
         assert_eq!(run.hps(), before);
+        assert_eq!(run.waiting_action().unwrap(), "Resume Fire Breath");
+        run.play(Command::Next);
+        assert!(run.waiting_action().is_none(), "its turn is over");
+        run.undo();
+        run.resume_action();
+        assert_eq!([run.badge_of(1), run.badge_of(2)], badges);
+        assert_eq!((run.sorted_targets(), run.amount().to_owned()), ready);
+        assert!(run.waiting_action().is_none());
     }
 
     #[test]

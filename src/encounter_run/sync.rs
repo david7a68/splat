@@ -428,8 +428,8 @@ impl Run {
         if self.sync_word(index) != Some(state) {
             return None;
         }
+        self.put_action_aside();
         self.select(index);
-        self.end_action();
         self.page.focus = None;
         self.page.show(if state == SyncState::Error {
             Panel::Record

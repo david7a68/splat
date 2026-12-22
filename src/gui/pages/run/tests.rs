@@ -808,7 +808,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     let mut shell = Shell::new("run-sync-conflict", Seed::Campaign);
     connected(&mut shell);
     open_saved(&mut shell, RUN);
-    // A cast is under way: the review ends it, deals nothing and says so.
+    // A cast is under way: the review puts it aside, deals nothing and offers it again.
     shell.click(CASTER);
     shell.click_starting("Ember Burst");
     shell.click_through(&[WOLF, "Roll damage"]);
@@ -817,13 +817,15 @@ fn a_sync_conflict_waits_for_the_dm() {
     let left = hp(&mut shell, WOLF);
     shell.show_page(Page::Library);
     shell.click("id:run-strip-conflict");
-    shell.expect_contains("Ember Burst ended.");
     assert!(shell.read_run(|run| run.armed().is_none() && run.amount().is_empty()));
     assert_eq!(
         (hp(&mut shell, WOLF), selected(&mut shell)),
         (left, HERO.into())
     );
+    shell.expect_unclipped("Resume Ember Burst");
     shell.capture("run-sync-conflict__05-conflict-panel__1200x800");
+    shell.click("Resume Ember Burst");
+    assert!(shell.read_run(|run| run.armed().is_some() && !run.amount().is_empty()));
     assert!(!shell.close_window());
     shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");

@@ -1,7 +1,8 @@
 //! Library navigation and reading order, independent of note storage.
 use crate::design;
-use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use splat::content::Entry;
+use std::ops::Range;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
 pub enum Section {
@@ -149,17 +150,34 @@ pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
 }
 
 /// The warning for a first heading that is not the entry's name, and the place of its words.
-pub fn heading_differs(entry: &Entry) -> Option<(String, std::ops::Range<usize>)> {
-    let options = pulldown_cmark::Options::empty();
+/// A heading with a link or a style in it has no such place: the correction could lose that.
+pub fn heading_differs(entry: &Entry) -> Option<(String, Option<Range<usize>>)> {
+    let options = Options::ENABLE_WIKILINKS;
     let mut events = splat_content::markdown_events::offset_events(&entry.body, options);
-    let range = events.find_map(|(event, range)| match event {
-        Event::Start(Tag::Heading { level, .. }) => (level == HeadingLevel::H1).then_some(range),
-        _ => None,
+    let mut depth = 0;
+    events.find(|(event, _)| {
+        let top = depth == 0;
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+        let level = HeadingLevel::H1;
+        top && matches!(event, Event::Start(Tag::Heading { level: it, .. }) if *it == level)
     })?;
-    let line = entry.body[range.clone()].lines().next()?;
-    let (words, name) = (line.strip_prefix("# ")?.trim(), &entry.name);
+    let inside = events.take_while(|(event, _)| !matches!(event, Event::End(TagEnd::Heading(_))));
+    let (mut words, mut place) = (String::new(), None);
+    let mut plain = true;
+    for (event, range) in inside {
+        plain &= matches!(event, Event::Text(_));
+        if let Event::Text(text) | Event::Code(text) = event {
+            words.push_str(&text);
+            place = Some(place.map_or(range.start, |place: Range<usize>| place.start)..range.end);
+        }
+    }
+    let name = &entry.name;
     let warning = format!("The first heading says {words}, but the name is {name}.");
-    (words != name).then_some((warning, range.start + 2..range.start + line.len()))
+    (place.is_some() && words != *name).then_some((warning, place.filter(|_| plain)))
 }
 
 /// The note with the entry's name in its first heading.
@@ -167,7 +185,7 @@ pub fn name_heading(text: &str, entry: &Entry) -> Option<String> {
     let text = splat_content::normalise_line_endings(text);
     let mut body = entry.body.to_string();
     let head = text.strip_suffix(&body)?;
-    body.replace_range(heading_differs(entry)?.1, &entry.name);
+    body.replace_range(heading_differs(entry)?.1?, &entry.name);
     Some(format!("{head}{body}"))
 }
 

@@ -530,16 +530,29 @@ pub struct SheetEntry {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpellFilter {
     Prepared,
+    Always,
+    Unprepared,
+    Unknown,
     Ritual,
     Concentration,
 }
 
 impl SpellFilter {
-    pub const ALL: [Self; 3] = [Self::Prepared, Self::Ritual, Self::Concentration];
+    pub const ALL: [Self; 6] = [
+        Self::Prepared,
+        Self::Always,
+        Self::Unprepared,
+        Self::Unknown,
+        Self::Ritual,
+        Self::Concentration,
+    ];
 
     pub fn words(self) -> &'static str {
         match self {
             Self::Prepared => "Prepared",
+            Self::Always => "Always prepared",
+            Self::Unprepared => "Not prepared",
+            Self::Unknown => "Preparation unknown",
             Self::Ritual => "Ritual",
             Self::Concentration => "Concentration",
         }
@@ -555,6 +568,7 @@ impl SpellFilter {
         };
         match self {
             Self::Prepared => entry.prepared,
+            Self::Always | Self::Unprepared | Self::Unknown => entry.meta == self.words(),
             Self::Ritual => has("Casting time", "Ritual"),
             Self::Concentration => has("Concentration", "Yes"),
         }
@@ -682,13 +696,13 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
         // A spell that is simply prepared needs no words.
         let (prepared, words) = match v["prepared"].as_bool() {
             _ if def["level"] == 0 => (false, None),
-            _ if v["alwaysPrepared"] == true => (true, Some("Always prepared")),
+            _ if v["alwaysPrepared"] == true => (true, Some(SpellFilter::Always)),
             Some(true) => (true, None),
-            Some(false) => (false, Some("Not prepared")),
-            None => (false, Some("Preparation unknown")),
+            Some(false) => (false, Some(SpellFilter::Unprepared)),
+            None => (false, Some(SpellFilter::Unknown)),
         };
         entry.prepared = prepared;
-        meta.extend(words.map(str::to_owned));
+        meta.extend(words.map(|state| state.words().to_owned()));
         entry.body = SheetBody::Spell(Arc::new(sheet_spell(v, def)));
     } else {
         if page == 3 {
@@ -1000,6 +1014,11 @@ mod sheet_now_tests {
         );
         assert_eq!(entries[0].meta, "Not prepared");
         assert_eq!(entries[1].meta, "");
+        let states = &super::SpellFilter::ALL[..4];
+        let kept = |entry| states.iter().map(move |state| state.matches(entry));
+        let kept = entries.iter().map(|entry| kept(entry).collect::<Vec<_>>());
+        let wanted = [[false, false, true, false], [true, false, false, false]];
+        assert_eq!(kept.collect::<Vec<_>>(), wanted);
         for entry in &entries {
             assert!(super::SpellFilter::Ritual.matches(entry));
             let super::SheetBody::Spell(spell) = &entry.body else {

@@ -409,6 +409,8 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.expect_unclipped("Light · Ritual");
     shell.replace_in("Filter this page", "ritual: missile");
     shell.expect_no_target("Magic Missile", "the name must also satisfy Ritual");
+    shell.click_through(&["Filter spells", "Preparation unknown"]);
+    shell.expect_no_target("Magic Missile", "the sheet says that it is prepared");
     shell.click_through(&["Filter spells", "Prepared"]);
     shell.expect_unclipped("Magic Missile");
     shell.click_through(&["Filter spells", "All spells"]);

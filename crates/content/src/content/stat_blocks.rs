@@ -1492,6 +1492,14 @@ pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     out
 }
 
+/// The DM's words after an initiative and its passive score.
+fn after_initiative(cell: &str) -> &str {
+    let rest = cell.split_once(' ').map_or("", |(_, rest)| rest).trim();
+    let passive = rest.strip_prefix('(').and_then(|it| it.split_once(')'));
+    let passive = passive.filter(|(score, _)| score.trim().parse::<i64>().is_ok());
+    passive.map_or(rest, |(_, words)| words.trim())
+}
+
 pub(super) fn patch(
     entry: &Entry,
     mut after: String,
@@ -1570,18 +1578,19 @@ pub(super) fn patch(
                             != number(value, true).ok()
                 } else {
                     changed
-                        || kind == "creature"
-                            && matches!(name.as_str(), "Challenge" | "Initiative" | "Speed")
-                            && cell.is_some_and(|c| {
-                                !c.value.is_empty()
-                                    && !entry.flags.iter().any(|flag| flag.line == c.line)
-                            })
                 };
                 if !edit || cell.is_some_and(|c| c.value == value) {
                     continue;
                 }
                 if let Some(cell) = cell {
-                    edits.push((cell.range.clone(), layout::replacement(value)?));
+                    let initiative = name == "Initiative";
+                    let words = if initiative {
+                        after_initiative(&cell.value)
+                    } else {
+                        ""
+                    };
+                    let value = format!("{value} {words}");
+                    edits.push((cell.range.clone(), layout::replacement(value.trim_end())?));
                 } else if current.is_some() {
                     return Err("Cell not found".into());
                 } else {

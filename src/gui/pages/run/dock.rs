@@ -189,6 +189,15 @@ pub(super) fn amount_feedback(
                 .into_any_element(),
         );
     }
+    if let Some(action) = run.waiting_action() {
+        let button = kit::Button::secondary("run-resume-action", action);
+        let button = button.density(Density::Read).fit();
+        return Some(
+            button
+                .on_click(on_run(cx, Run::resume_action))
+                .into_any_element(),
+        );
+    }
     run.target_hint(panel)
         .map(|hint| kit::secondary_text(hint).into_any_element())
 }

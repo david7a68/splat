@@ -444,6 +444,7 @@ fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
     let guard = note_text("Guard", "creature", None)
         .replace("| Hit Points |  |", "| Hit Points | 52 |")
         .replace("| Armor Class |  |", "| Armor Class | 17 |")
+        .replace("| +0 (10) |", "| +0 (10) with advantage in the forest |")
         + "\n**Hit Points** 45 (6d8)\n\nArmor Class: 17\nHP 45\n";
     bench.write("Guard.md", &guard);
     let renamed = rule("Elm").replace("# Elm", "# Ash") + "\n# Ash\n";
@@ -480,6 +481,23 @@ fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
     bench.library.correct(&line);
     assert!(bench.refusal().unwrap().contains("changed on disk"));
     assert_eq!(bench.read("Ash.md"), renamed + "Outside.\n");
+    // A heading with a link or a style keeps it: it has the mark, and no correction.
+    for (heading, differs, corrected) in [
+        ("# [Elm](../maps/oak.md)", false, None),
+        ("# [[Ash]]", true, None),
+        ("# The **old** elm", true, None),
+        ("> # Ash\n\n# Birch", true, Some("> # Ash\n\n# Elm")),
+    ] {
+        let text = rule("Elm").replace("# Elm", heading);
+        bench.write("Ash.md", &text);
+        bench.watch();
+        assert_eq!(marked(&bench), differs, "{heading}");
+        let lines = bench.library.corrections();
+        assert_eq!(lines.len(), usize::from(corrected.is_some()), "{heading}");
+        lines.iter().for_each(|line| bench.library.correct(line));
+        let now = text.replace(heading, corrected.unwrap_or(heading));
+        assert_eq!(bench.read("Ash.md"), now);
+    }
 
     // From the editor, in the draft.
     bench.open("Guard.md");

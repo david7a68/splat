@@ -141,8 +141,11 @@ impl Run {
             self.write_state(&next, None)
                 .map_err(|why| format!("{what} was not added to {name}. {why}"))?;
         }
-        if edited.is_some() {
+        if let Some(step) = &edited {
             self.steps.pop();
+            if let Some(file) = &mut self.storage {
+                file.logged = file.logged.min(step.log.0);
+            }
         }
         self.unsaved = joins.is_none() || self.storage.is_none();
         let rolled = label.starts_with(RECHARGE_STEP);
@@ -643,11 +646,10 @@ pub(super) fn same_roll(a: &Participant, b: &Participant) -> bool {
 }
 
 pub(super) fn roll_block_first(state: &State, index: usize) -> usize {
-    let p = &state.participants[index];
+    let rows = &state.participants;
+    let same = |i: &usize| rows[*i].present && same_roll(&rows[index], &rows[*i]);
     let mut order = state.order.iter().copied();
-    order
-        .find(|i| *i == index || same_roll(p, &state.participants[*i]))
-        .unwrap_or(index)
+    order.find(|i| *i == index || same(i)).unwrap_or(index)
 }
 
 pub(super) fn arrival_name(p: &Participant) -> String {

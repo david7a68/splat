@@ -116,6 +116,15 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
         saved,
         original.replace("| Dex | 15 | +2", "| Dex | 16 | +3")
     );
+    let row = |total| format!("| Initiative | {total} with advantage in the forest |\n| Speed |");
+    let text = original.replace("| Initiative |  |\n| Speed |", &row("+0 (10)"));
+    let saved = edit(&text, "splat_stats", |s| {
+        s["initiative"]["value"] = 3.into()
+    });
+    assert_eq!(
+        saved,
+        original.replace("| Initiative |  |\n| Speed |", &row("+3 (13)"))
+    );
     for unsafe_value in [
         "22 | extra\n| HP | 999",
         "trailing\\",

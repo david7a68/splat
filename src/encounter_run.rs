@@ -261,6 +261,8 @@ pub struct Run {
     pub roster_faults: Vec<crate::encounters::RosterFault>,
     roster_names: BTreeMap<String, String>,
     dock: rolling::Dock,
+    /// The action that waits for the review of a sheet, with its turn and the number of rows.
+    waiting: Option<(rolling::TurnAndRows, rolling::Cast)>,
     pub inspiration: Option<Inspiration>,
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,
@@ -701,15 +703,15 @@ impl Run {
         let tie = self.arrival_tie(start).map(|(first, before)| {
             let (rows, state) = (self.rows(), &self.state);
             let (arrival, other) = (&rows[first], rows[before].shown_name());
-            let from = arrival.added_from.as_ref().map(|from| from.group.clone());
-            let mut tied = rows[first + 1..].iter();
-            let one = !tied.any(|row| row.initiative == arrival.initiative);
-            let one = if one {
-                arrival.shown_name()
-            } else {
-                "them".into()
+            let tied = rows[start..].iter();
+            let tied = tied.filter(|row| row.initiative == arrival.initiative);
+            let group = arrival.added_from.as_ref().map_or("", |from| &from.group);
+            let who = match (tied.count(), group) {
+                (count, group) if count == rows.len() - start && !group.is_empty() => group.into(),
+                (1, _) => arrival.shown_name(),
+                (_, "") => "them".into(),
+                (count, group) => format!("{count} of {group}"),
             };
-            let who = from.filter(|group| !group.is_empty()).unwrap_or(one);
             let total = arrival.initiative.unwrap_or_default();
             line.push_str(&format!(" Tied with {other} at {total}, placed after."));
             let acted = state.order[..=state.cursor].contains(&before);
@@ -741,6 +743,9 @@ impl Run {
     }
 
     fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
+        if self.state.phase == Phase::Setup && self.initiative.roster_ties {
+            return None;
+        }
         let rows = self.rows();
         let mut arrivals = rows.iter().enumerate().skip(start);
         arrivals.find_map(|(first, arrival)| {
@@ -2208,6 +2213,20 @@ mod tests {
         run.autosave();
         assert!(!run.needs_save() && run.save_state().status().word == "Saved");
         assert_eq!(json(&Run::open(&path, campaign).unwrap()), json(&run));
+
+        // The next key in a setup total changes a step that the file holds.
+        let mut run = self::run();
+        let dir = tempfile::tempdir().unwrap();
+        stored(&mut run, dir.path());
+        run.play(Command::Initiative(0, Some(1)));
+        run.save().unwrap();
+        fs::write(run.path().unwrap(), "outside").unwrap();
+        run.play(Command::Initiative(0, Some(18)));
+        run.autosave();
+        assert_eq!(
+            run.unsaved_acts(),
+            "everything since the last save: initiative for Guard 1"
+        );
     }
 
     /// Undo puts back the file's own bytes: words that Splat did not write, another field
@@ -4127,7 +4146,32 @@ mod tests {
             run.apply(Command::MoveArrivalBefore(5, 2)).is_err(),
             "no tie"
         );
-        // Where ties go by the roster, the DM's move outlives Undo and Redo of other acts.
+        // The tie is with a member who is present, and only who is tied moves.
+        run.play(Command::Presence(5, false));
+        run.add_group(guard_group("Third", 1), Some(15)).unwrap();
+        run.say_added("run");
+        let (_, words, press) = arrived(&run);
+        assert_eq!(words, "Move Third before Guard 7");
+        press(&mut run);
+        assert_eq!(
+            (&run.error, run.state().order[4..7].contains(&7)),
+            (&None, true)
+        );
+        run.initiative.grouping = Grouping::Individual;
+        run.fixture_state().random = Random::controlled([18, 6, 15]);
+        run.add_group(mixed_group(), None).unwrap();
+        run.say_added("run");
+        let (said, words, _) = arrived(&run);
+        assert_eq!(words, "Move Guard 9 before Guard 1");
+        assert!(said.ends_with("If you move Guard 9, the turn comes next round."));
+        // Where ties go by the roster, round 1 sorts them so, and Setup has no move.
+        let mut setup = self::run();
+        setup.initiative.roster_ties = true;
+        setup.play(Command::Initiative(1, Some(15)));
+        setup.add_group(guard_group("Late", 1), Some(15)).unwrap();
+        setup.say_added("run");
+        assert!(setup.added.of("run").unwrap().offers.is_empty());
+        // In the fight, the DM's move outlives Undo and Redo of other acts.
         let mut run = started();
         run.initiative.roster_ties = true;
         run.add_group(guard_group("Late", 1), Some(15)).unwrap();

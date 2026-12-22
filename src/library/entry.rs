@@ -78,7 +78,7 @@ pub type Correction = (String, String, Option<creature::PrintedVital>);
 fn corrections(entry: &Entry) -> Vec<Correction> {
     let vitals = creature::vital_checks(entry).into_iter();
     let vitals = vitals.map(|(vital, words)| (words, vital.2.to_string(), Some(vital)));
-    let heading = presentation::heading_differs(entry);
+    let heading = presentation::heading_differs(entry).filter(|(_, place)| place.is_some());
     let heading = heading.map(|(words, _)| (words, entry.name.clone(), None));
     vitals.chain(heading).collect()
 }
