@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 type OnChange = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+type OnKey = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
 struct FieldState<M: InputModeKind> {
     input: Entity<InputBaseState<M>>,
@@ -105,7 +106,7 @@ pub struct TextField {
     clear: Option<(ElementId, &'static str)>,
     on_clear: Option<super::OnAct>,
     trailing: Option<AnyElement>,
-    list_keys: Option<Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>>,
+    list_keys: Option<OnKey>,
 }
 
 #[derive(Clone)]
@@ -680,10 +681,9 @@ fn tab_keys(frame: Div, indent: bool) -> Div {
         cx.stop_propagation();
     };
     use gpui_component::input::{Escape, IndentInline, OutdentInline};
-    let back = moves.clone();
     frame
         .capture_action(move |_: &IndentInline, window, cx| moves(false, window, cx))
-        .capture_action(move |_: &OutdentInline, window, cx| back(true, window, cx))
+        .capture_action(move |_: &OutdentInline, window, cx| moves(true, window, cx))
         .capture_action(|_: &Escape, window, cx| {
             let focus = window.focused(cx);
             super::layer::of(window, cx).tab_out = focus;

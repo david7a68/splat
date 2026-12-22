@@ -586,7 +586,7 @@ fn bag_line(
         colors().text
     };
     let line = row(format!("{name} · {count}")).height(Density::Read.row());
-    TreeRow::Fold(fold)
+    TreeRow::Fold(fold.map(Box::new))
         .compact(line, 0)
         .child(kit::text::one_line(Type::Name, color, name).min_w_0())
         .child(kit::secondary_text(count).flex_none())

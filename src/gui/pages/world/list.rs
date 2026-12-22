@@ -712,18 +712,22 @@ fn draw(
             };
             let words = page.list_row(&index, at_note);
             let tree = if page.in_place_tree(&index, at_note) {
-                TreeRow::Fold(branch(root, &index, *id).map(|open| {
-                    let (id, entity) = (*id, entity.clone());
-                    let action = if open { "Collapse" } else { "Expand" };
-                    let name = format!("{action} {}", words.name);
-                    kit::FoldHeading::new(("world-branch", id.as_u128() as u64), name, open)
-                        .on_toggle(move |open, _, cx| {
-                            let _ = entity.update(cx, |root, cx| {
-                                root.app.world_page.set_place_open(id, *open);
-                                cx.notify();
-                            });
+                TreeRow::Fold(
+                    branch(root, &index, *id)
+                        .map(|open| {
+                            let (id, entity) = (*id, entity.clone());
+                            let action = if open { "Collapse" } else { "Expand" };
+                            let name = format!("{action} {}", words.name);
+                            kit::FoldHeading::new(("world-branch", id.as_u128() as u64), name, open)
+                                .on_toggle(move |open, _, cx| {
+                                    let _ = entity.update(cx, |root, cx| {
+                                        root.app.world_page.set_place_open(id, *open);
+                                        cx.notify();
+                                    });
+                                })
                         })
-                }))
+                        .map(Box::new),
+                )
             } else {
                 TreeRow::Plain
             };

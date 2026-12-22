@@ -726,6 +726,8 @@ impl super::IconButton {
     }
 }
 
+type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+
 #[derive(IntoElement)]
 pub struct MenuButton {
     id: ElementId,
@@ -735,7 +737,7 @@ pub struct MenuButton {
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
     made: Option<Box<dyn FnOnce() -> Vec<MenuItem>>>,
-    popover: Option<Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>>,
+    popover: Option<Content>,
     match_width: bool,
 }
 

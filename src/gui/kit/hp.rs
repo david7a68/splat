@@ -43,7 +43,7 @@ pub fn readout(hp: Option<i64>, max: Option<i64>) -> Div {
 
 pub fn readout_in_slot(hp: Option<i64>, max: Option<i64>, slot: Pixels) -> Div {
     let color = current_color(hp_state(hp, max));
-    let max_words = crate::design::fraction("", &known(max));
+    let max_words = crate::design::fraction("", known(max));
     flex_row()
         .items_baseline()
         .flex_none()

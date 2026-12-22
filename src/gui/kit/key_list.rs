@@ -298,6 +298,7 @@ fn frame(
         .size_full()
 }
 
+type Act<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
 
 pub struct TreeNode {
@@ -412,7 +413,7 @@ pub struct RowCommand<V> {
     words: SharedString,
     blocked: Option<SharedString>,
     destructive: bool,
-    act: Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>,
+    act: Act<V>,
 }
 
 impl<V: 'static> RowCommand<V> {
@@ -554,9 +555,13 @@ impl KeptIndex {
     }
 }
 
+type IndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
+type CommandsOf<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
+type ShowsMenu = Rc<dyn Fn(&str) -> bool>;
+
 struct Rows<V> {
-    index: Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>,
-    commands: Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>,
+    index: IndexOf<V>,
+    commands: CommandsOf<V>,
 }
 
 pub struct Keys<V> {
@@ -567,7 +572,7 @@ pub struct Keys<V> {
     page: usize,
     rows: Option<Rc<Rows<V>>>,
     /// The objects whose rows show a menu button.
-    menus: Option<Rc<dyn Fn(&str) -> bool>>,
+    menus: Option<ShowsMenu>,
     start: Option<SharedString>,
     live: Option<(usize, RowAct<V>)>,
     tree: Option<Rc<Tree<V>>>,

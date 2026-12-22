@@ -216,7 +216,7 @@ pub fn selected_look<E: Styled + ParentElement>(row: E) -> E {
 
 pub enum TreeRow {
     Plain,
-    Fold(Option<FoldHeading>),
+    Fold(Option<Box<FoldHeading>>),
 }
 
 impl TreeRow {
@@ -253,13 +253,13 @@ impl TreeRow {
     fn inside(self, mut row: Row, depth: usize, inset: Pixels) -> Row {
         if let Self::Fold(fold) = self {
             if let Some(tree) = row.listed.as_mut().and_then(|listed| listed.tree.as_mut()) {
-                *tree = (depth + 1, fold.as_ref().map(FoldHeading::open));
+                *tree = (depth + 1, fold.as_ref().map(|fold| fold.open()));
             }
             let slot = div()
                 .w(inset - S)
                 .pl(inset - S - MIN_TARGET)
                 .flex_none()
-                .children(fold.map(FoldHeading::in_row));
+                .children(fold.map(|fold| fold.in_row()));
             row.children.insert(0, slot.into_any_element());
         } else {
             row.indent = inset;
