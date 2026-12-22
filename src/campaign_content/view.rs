@@ -313,10 +313,7 @@ impl CampaignContent {
                             });
                             let name = labels.get(id).unwrap_or(&owner.name);
                             let label = match line {
-                                Some(line) => crate::design::outcome::with_line_number(
-                                    format_args!("Repair {name} in Library"),
-                                    line,
-                                ),
+                                Some(line) => format!("Repair {name} in Library · line {line}"),
                                 None => {
                                     format!("Repair {name} in Library · {}", issue.reference)
                                 }

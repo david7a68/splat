@@ -1079,8 +1079,8 @@ fn title_line(
         };
         let path = item.entry.path.clone();
         [
-            open(crate::design::outcome::EDIT_IN_OBSIDIAN, edit, cx).detail(path),
-            open(crate::design::outcome::SHOW_FILE, show, cx),
+            open(crate::gui::kit::file::EDIT_IN_OBSIDIAN, edit, cx).detail(path),
+            open(crate::gui::kit::file::SHOW_FILE, show, cx),
         ]
     });
     if edit::editable_text(item, index) {
