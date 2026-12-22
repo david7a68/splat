@@ -60,11 +60,12 @@ impl RenderOnce for NavItem {
             self.icon
         };
         let icon = super::icon(icon, Type::Body, words).w(px(22.)).pl(XS);
-        let mark = (open || waiting).then(|| {
+        let edge = if count.is_some() { XS } else { px(0.) };
+        let mut mark = (open || waiting).then(|| {
             div()
                 .absolute()
                 .top_0()
-                .left_0()
+                .left(edge)
                 .h_full()
                 .w(MARK_WIDTH)
                 .rounded(px(1.))
@@ -88,7 +89,7 @@ impl RenderOnce for NavItem {
             .children(count.is_none().then_some(icon))
             .child(label.child(self.label.clone()))
             .children(key)
-            .children(mark)
+            .children(mark.take_if(|_| count.is_none()))
             .when(!panel, |item| item.pr(S).aria_selected(open))
             .when(panel, |item| super::expanded(item, &self.label, open));
         let item = if waiting {
@@ -100,9 +101,11 @@ impl RenderOnce for NavItem {
         let item = self.press.on(item, window, cx);
         match self.count {
             Some(count) => h_flex()
+                .relative()
                 .ml(-XS)
                 .child(count)
                 .child(div().flex_1().min_w_0().child(item))
+                .children(mark)
                 .into_any_element(),
             None => item.into_any_element(),
         }
