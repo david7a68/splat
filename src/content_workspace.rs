@@ -883,13 +883,6 @@ impl PackageSelection {
             unknown,
         }
     }
-
-    pub fn unavailable_message(&self) -> String {
-        match self.name.as_deref().map(str::trim) {
-            None | Some("") => format!("{}.", self.display_name()),
-            Some(name) => format!("Splat cannot find {name}."),
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -4226,8 +4219,8 @@ mod tests {
         let id = Uuid::new_v4();
         let old = format!("package: {{id: {id}}}\nselection: {{mode: all}}\n");
         let mut selection: PackageSelection = serde_yaml_ng::from_str(&old).unwrap();
-        let message = selection.unavailable_message();
-        assert!(message.starts_with("A package that is no longer on this computer."));
+        let message = selection.display_name();
+        assert!(message.starts_with("A package that is no longer on this computer"));
         assert!(!message.contains(&id.to_string()));
         selection.name = Some("Ashen Marches".into());
         let text = serde_yaml_ng::to_string(&selection).unwrap();
@@ -4271,10 +4264,6 @@ mod tests {
         }
         let files = content::read_folder(campaign).unwrap();
         let catalogue = Catalogue::default();
-        assert_eq!(
-            selection.unavailable_message(),
-            "Splat cannot find Ashen Marches."
-        );
         let users = selection.campaign_users(&catalogue, Some(&files), None);
         assert_eq!((users.notes.len(), users.partial), (3, true));
         assert!(
