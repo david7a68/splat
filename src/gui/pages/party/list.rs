@@ -350,7 +350,8 @@ impl<'a> Member<'a> {
             .flex_none()
             .child(kit::hp::readout(g.hp, g.max_hp, Type::Small))
             .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
-        let named = room >= px(190.) || g.hp == Some(0);
+        let short = g.temp == 0 && conditions.is_empty() && room >= px(140.);
+        let named = short || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
             if named {
                 small(color, word.to_owned())
