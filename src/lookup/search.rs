@@ -12,6 +12,12 @@ const KIND_TAGS: [&str; 5] = [
     " [hazard]",
 ];
 
+/// One Latin letter is in almost every text, so it finds names. Another script can have a word
+/// of one character.
+fn one_letter(words: &str) -> bool {
+    words.len() == 1
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Hit {
     Entry(usize),
@@ -131,8 +137,7 @@ impl Snapshot {
         } else if query.is_empty() {
             Vec::new()
         } else {
-            // One letter is in almost every text. It finds names and the World's own words.
-            let entries = index.ranked(&query, query.chars().nth(1).is_some());
+            let entries = index.ranked(&query, !one_letter(&query));
             let notes = self.written.ranks(&Typed::new(&query));
             let title = notes.first().map(|(rank, _)| *rank);
             new_name = title != Some(Rank::typed(0)) && !index.names_exactly(&query);
@@ -149,8 +154,7 @@ impl Snapshot {
                 && matches!(index.items[*at].name_match(text), Some((0, _))))
         };
         Matches {
-            ambiguous: index.shared_link_name(text)
-                && hits.iter().take(2).filter(named).count() == 2,
+            ambiguous: index.shared_link_name(text) && hits.iter().filter(named).nth(1).is_some(),
             made: next_made(),
             terms: matching::search_terms(text, false),
             source: self,
@@ -186,7 +190,7 @@ impl ContentIndex {
     pub fn world_files(&self, words: &str) -> Vec<usize> {
         let query = Query::parse(words);
         let name = query.text.trim().to_lowercase();
-        let mut rows = if !query.filtered() && name.chars().count() == 1 {
+        let mut rows = if !query.filtered() && one_letter(&name) {
             self.first(self.names_starting(&name), usize::MAX)
         } else {
             self.filtered_hits(&query)
@@ -304,9 +308,7 @@ impl ContentIndex {
             let item = &self.items[at];
             for (n, (heading, _)) in item.headings().iter().enumerate() {
                 let rank = typed.name(&heading.to_lowercase());
-                if let Some(rank) = rank.filter(|rank| !rank.typo) {
-                    hits.push((rank, true, Hit::Heading(at, n)));
-                }
+                hits.extend(rank.map(|rank| (rank, true, Hit::Heading(at, n))));
             }
             if item.searched() {
                 hits.push((rank, false, hit));
@@ -334,7 +336,7 @@ impl ContentIndex {
             return self.filtered_hits(&parsed);
         }
         let query = query.trim().to_lowercase();
-        self.searched(self.ranked(&query, query.chars().nth(1).is_some()))
+        self.searched(self.ranked(&query, !one_letter(&query)))
     }
 
     /// The search by names and World words only.

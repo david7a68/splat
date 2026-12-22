@@ -124,14 +124,9 @@ impl Findings {
                 continue;
             }
             let source = index.shown_name(at).to_lowercase().contains(&words);
-            matches.replace(
-                at,
-                lines
-                    .iter()
-                    .filter(|line| source || line.words.to_lowercase().contains(&words))
-                    .cloned()
-                    .collect(),
-            );
+            let lines = lines.iter();
+            let lines = lines.filter(|line| source || line.words.to_lowercase().contains(&words));
+            matches.replace(at, &Arc::new(lines.cloned().collect()));
         }
         matches
     }
@@ -147,13 +142,13 @@ impl Findings {
         self.count == 0
     }
 
-    fn replace(&mut self, at: usize, lines: Vec<Found>) {
+    fn replace(&mut self, at: usize, lines: &Arc<Vec<Found>>) {
         if let Some(old) = self.pages.remove(&at) {
             self.count -= old.len();
         }
         if !lines.is_empty() {
             self.count += lines.len();
-            self.pages.insert(at, Arc::new(lines));
+            self.pages.insert(at, lines.clone());
         }
     }
 }
@@ -175,8 +170,13 @@ pub struct Checks {
     mentions_entry: OrdSet<usize>,
 }
 
+/// All that the lines of one note say. Another note's change reuses it whole.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Words {
+    questions: Arc<Vec<Found>>,
+    resolved: Arc<Vec<Found>>,
+    loose_dates: Arc<Vec<Found>>,
+    no_summary: bool,
     requests: BTreeMap<String, (String, usize)>,
     examples: BTreeMap<String, usize>,
     sentences: BTreeSet<String>,
@@ -235,16 +235,14 @@ fn entry(index: &ContentIndex, item: &Item) -> bool {
 
 pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
     let mut checks = Checks::default();
-    let read = |checks: &mut Checks, at: usize| {
+    let mut names: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    for (at, item) in index.items.iter().enumerate() {
+        if !item.has_mentions() {
+            continue;
+        }
         let same = kept.filter(|(_, pages)| !pages.contains(&at));
         let same = same.and_then(|(before, _)| before.sources.get(&at).cloned());
-        same.unwrap_or_else(|| checks.read(index, at))
-    };
-    let mut names: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    for &at in index.world_pages() {
-        let item = &index.items[at];
-        let words = read(&mut checks, at);
-        checks.add_words(at, words);
+        checks.add_words(at, same.unwrap_or_else(|| Words::read(index, at)));
         if !entry(index, item) {
             continue;
         }
@@ -271,12 +269,6 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
     }
     for &at in index.world_pages() {
         checks.check_alone(index, at);
-    }
-    for (at, item) in index.items.iter().enumerate() {
-        if item.note_role() == Some(super::Role::Session) {
-            let words = read(&mut checks, at);
-            checks.add_words(at, words);
-        }
     }
     checks.shared_names = names
         .into_iter()
@@ -307,8 +299,8 @@ fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, St
     ((Reverse(count), name), requests.keys().copied().collect())
 }
 
-impl Checks {
-    fn read(&mut self, index: &ContentIndex, page: usize) -> Arc<Words> {
+impl Words {
+    fn read(index: &ContentIndex, page: usize) -> Arc<Self> {
         let item = &index.items[page];
         if item.entry.kind == "world" && !entry(index, item) {
             return Arc::default();
@@ -367,18 +359,23 @@ impl Checks {
                 }
             }
         }
-        self.questions.replace(page, questions);
-        self.resolved.replace(page, resolved);
-        self.loose_dates.replace(page, dates);
-        if self::page(index, item) == Page::Written && item.summary().is_empty() {
-            self.no_summary.insert(page);
-        } else {
-            self.no_summary.remove(&page);
-        }
-        Arc::new(words)
+        Arc::new(Self {
+            questions: questions.into(),
+            resolved: resolved.into(),
+            loose_dates: dates.into(),
+            no_summary: self::page(index, item) == Page::Written && item.summary().is_empty(),
+            ..words
+        })
     }
+}
 
+impl Checks {
     fn add_words(&mut self, page: usize, words: Arc<Words>) {
+        self.questions.replace(page, &words.questions);
+        self.resolved.replace(page, &words.resolved);
+        self.loose_dates.replace(page, &words.loose_dates);
+        self.no_summary.remove(&page);
+        self.no_summary.extend(words.no_summary.then_some(page));
         for (key, request) in &words.requests {
             self.requests
                 .entry(key.clone())
@@ -391,9 +388,7 @@ impl Checks {
                 .or_default()
                 .insert(page);
         }
-        if !words.requests.is_empty() || !words.sentences.is_empty() {
-            self.sources.insert(page, words);
-        }
+        self.sources.insert(page, words);
     }
 
     fn check_alone(&mut self, index: &ContentIndex, at: usize) {
@@ -434,7 +429,7 @@ impl Checks {
 
     fn words_changed(&mut self, index: &ContentIndex, at: usize) {
         let old = self.sources.remove(&at).unwrap_or_default();
-        let new = self.read(index, at);
+        let new = Words::read(index, at);
         let keys: BTreeSet<_> = old.requests.keys().chain(new.requests.keys()).collect();
         for &key in &keys {
             if let Some(requests) = self.requests.get_mut(key) {
@@ -638,7 +633,7 @@ mod tests {
         let mut open = checks.questions.clone();
         let first = open.iter().next().unwrap().page;
         let second = open.iter().last().unwrap().page;
-        open.replace(second, Vec::new());
+        open.replace(second, &Default::default());
         assert_eq!((open.len(), open.groups().count()), (1, 1));
         assert_eq!(open.iter().next().unwrap().page, first);
         let (at, line) = checks

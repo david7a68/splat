@@ -616,6 +616,19 @@ impl Readable {
         self.found(&self.by_name, name, &keep)
     }
 
+    /// The entries whose file, name or alias is `lower`.
+    pub fn files_named(&self, lower: &str) -> Vec<&Entry> {
+        let maps = [&self.by_file, &self.by_name].into_iter();
+        let mut found: Vec<usize> = maps
+            .filter_map(|map| map.get(lower))
+            .flatten()
+            .copied()
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found.into_iter().map(|at| &self.entries[at]).collect()
+    }
+
     fn link_target(raw: &str) -> Option<&str> {
         let link = raw.strip_prefix("[[")?.strip_suffix("]]")?;
         Some(

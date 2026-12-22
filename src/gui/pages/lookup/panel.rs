@@ -36,7 +36,7 @@ pub(crate) enum Host {
 impl Host {
     pub(crate) fn tile_rows(lookup: &Lookup, height: gpui::Pixels) -> usize {
         let room = (f32::from(height) / f32::from(RESULT_ROW * 2.0)) as usize;
-        if room < RESULTS_LISTED && lookup.highlighted().is_some() && !lookup.here.show_all {
+        if room < RESULTS_LISTED && lookup.highlighted().is_some() && !lookup.here.seen.show_all {
             1
         } else {
             room.clamp(1, RESULTS_LISTED)
@@ -165,7 +165,7 @@ pub(crate) fn view(
         .on_click(kit::clicked(cx, move |root| {
             root.app.lookup.open_results();
             if page == 1 {
-                root.app.lookup.here.show_all = true;
+                root.app.lookup.here.seen.show_all = true;
             }
         }))]));
     }
@@ -413,7 +413,7 @@ fn results(
         cx,
     );
     let lookup = &root.app.lookup;
-    let one = page == 1 && count > 1 && !lookup.here.show_all;
+    let one = page == 1 && count > 1 && !lookup.here.seen.show_all;
     let more = one || count < lookup.match_count();
     let all = more.then(|| {
         let words = format!("Show all {}", lookup.match_count());
@@ -421,7 +421,7 @@ fn results(
             .hint("List every match, without more typing")
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
-                root.app.lookup.here.show_all = true
+                root.app.lookup.here.seen.show_all = true
             }))])
     });
     kit::v_flex().child(list).children(all).into_any_element()

@@ -10,6 +10,7 @@ use crate::{
     persistence::{Campaign, Module},
     world::{self, Go, Role, lines::Line},
 };
+use serde_yaml_ng::Value;
 use splat::content::{Entry, Reference, creature_filter};
 use splat_content::matching::choices::ChoiceList;
 use std::{
@@ -565,14 +566,70 @@ fn file_keys(path: &str) -> [String; 2] {
     [stem, path]
 }
 
+/// A file that a name can lead to, and whether it is the campaign's own.
+type Named<'a, At> = (At, &'a Entry, bool);
+
+/// Where the value of a World field leads, for World, Lookup and Encounters. A link names a file
+/// of the campaign by its name, path or alias, else one of a package by its name or path.
+fn world_link<'a, At: Copy>(
+    value: &Value,
+    exact: impl Fn(&Reference) -> Option<At>,
+    named: impl Fn(&str) -> Vec<Named<'a, At>>,
+) -> Option<At> {
+    let words = |key: &str| value.get(key).and_then(Value::as_str);
+    let id = |raw: &str| Uuid::parse_str(raw).ok().map(Reference::Id);
+    let key = |raw: &str| Reference::Key(raw.into());
+    let only = |found: Vec<At>| <[At; 1]>::try_from(found).ok().map(|[at]| at);
+    let Some(raw) = value.as_str().or_else(|| words("link")) else {
+        return exact(&words("key").map(key).or_else(|| id(words("id")?))?);
+    };
+    let link = raw
+        .strip_prefix("[[")
+        .and_then(|raw| raw.strip_suffix("]]"));
+    let Some(link) = link else {
+        let name = splat::content::links::fold(raw);
+        let mut found = named(&name);
+        found.retain(|(_, entry, _)| splat::content::links::fold(&entry.name) == name);
+        let found = found.into_iter().map(|(at, ..)| at).collect();
+        return exact(&id(raw).unwrap_or_else(|| key(raw))).or_else(|| only(found));
+    };
+    let name = splat::content::links::LinkText::of(link).lower()?;
+    let aliased = |entry: &Entry| {
+        let mut aliases = world::aliases(entry).into_iter();
+        aliases.any(|alias| splat::content::links::fold(alias) == name)
+    };
+    let mut found = named(&name);
+    found
+        .retain(|(_, entry, own)| file_keys(&entry.path).contains(&name) || *own && aliased(entry));
+    let own = found.iter().any(|(.., own)| *own);
+    found.retain(|(.., private)| *private == own);
+    only(found.into_iter().map(|(at, ..)| at).collect())
+}
+
 /// The World notes with a creature, and the stat block that each names.
 pub fn world_stat_blocks(
     catalogue: &Catalogue,
-) -> impl Iterator<Item = (&IndexedEntry, &serde_yaml_ng::Value, Option<Uuid>)> {
-    let creature = |entry: &Entry| entry.kind == "creature";
-    let own = move |entry: &Entry| {
-        let found = catalogue.entries.get(&entry.id);
-        creature(entry) && found.is_some_and(|found| found.private)
+) -> impl Iterator<Item = (&IndexedEntry, &Value, Option<Uuid>)> {
+    // The catalogue does not hold the plain notes and the second copies. They hide a package's
+    // file of the same name, as they do in World.
+    let hidden = std::cell::LazyCell::new(|| {
+        let plain = catalogue.campaign_files.iter();
+        let plain = plain.flat_map(|folder| folder.other_paths());
+        let copies = catalogue.duplicate_world();
+        let copies = copies.map(|copy| copy.entry.path.as_str());
+        plain
+            .chain(copies)
+            .flat_map(file_keys)
+            .collect::<HashSet<_>>()
+    });
+    let named = move |name: &str| {
+        let found = catalogue.links().files_named(name).into_iter();
+        let found = found.filter(|_| !hidden.contains(name));
+        let found = found.filter_map(|entry| {
+            let found = catalogue.entries.get(&entry.id)?;
+            Some((entry.id, &found.entry, found.private))
+        });
+        found.collect()
     };
     let entries = catalogue
         .entries
@@ -580,20 +637,12 @@ pub fn world_stat_blocks(
         .chain(catalogue.duplicate_world());
     entries.filter_map(move |item| {
         let value = item.entry.fields.get("splat_world")?.get("creature")?;
-        let id = match value.as_str().map(str::trim) {
-            _ if item.entry.kind != "world" => return None,
-            Some("") => return None,
-            Some(raw) => {
-                let links = catalogue.links();
-                let own = links.resolve(raw, own);
-                own.or_else(|_| links.resolve(raw, creature)).ok()
-            }
-            None => {
-                let reference = serde_yaml_ng::from_value(value.clone()).ok()?;
-                catalogue.resolve_ref(&reference).ok()
-            }
-        };
-        Some((item, value, id))
+        if item.entry.kind != "world" || value.as_str().is_some_and(|raw| raw.trim().is_empty()) {
+            return None;
+        }
+        let id = world_link(value, |to| catalogue.resolve(to).ok(), &named);
+        let creature = |id: &Uuid| catalogue.entries[id].entry.kind == "creature";
+        Some((item, value, id.filter(creature)))
     })
 }
 
@@ -670,8 +719,7 @@ fn world_words(item: &Item, add: &mut dyn FnMut(&str)) {
     add(&item.entry.path.to_lowercase());
 }
 fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
-    fn values(value: &serde_yaml_ng::Value, add: &mut dyn FnMut(&str)) {
-        use serde_yaml_ng::Value;
+    fn values(value: &Value, add: &mut dyn FnMut(&str)) {
         match value {
             Value::String(words) => add(&words.to_lowercase()),
             Value::Number(number) => add(&number.to_string()),
@@ -1026,7 +1074,8 @@ impl ContentIndex {
     }
 
     pub(crate) fn world_target(&self, entry: &Entry, key: &str) -> Option<usize> {
-        self.world_value_target(entry.fields.get("splat_world")?.get(key)?)
+        let at = self.world_value_target(entry.fields.get("splat_world")?.get(key)?)?;
+        (key != "creature" || self.items[at].entry.kind == "creature").then_some(at)
     }
 
     pub(crate) fn named_relationship_target(&self, link: &str) -> Option<usize> {
@@ -1081,40 +1130,15 @@ impl ContentIndex {
         self.world_lists.type_folders.preferred(kind)
     }
 
-    pub(crate) fn world_value_target(&self, value: &serde_yaml_ng::Value) -> Option<usize> {
-        let words = |key: &str| value.get(key).and_then(serde_yaml_ng::Value::as_str);
-        let id = |raw: &str| self.position(Uuid::parse_str(raw).ok()?);
-        let only = |found: &mut dyn Iterator<Item = usize>| {
-            let at = found.next()?;
-            found.next().is_none().then_some(at)
+    pub(crate) fn world_value_target(&self, value: &Value) -> Option<usize> {
+        let named = |name: &str| {
+            let found = self.tables.link_names.get(name).into_iter().flatten();
+            let item = |&at: &usize| (at, &self.items[at].entry, self.items[at].is_private());
+            found.map(item).collect()
         };
-        let Some(raw) = value.as_str().or_else(|| words("link")) else {
-            return match words("key") {
-                Some(key) => self.files_with_key(key).last().copied(),
-                None => id(words("id")?),
-            };
-        };
-        if let Some(link) = raw
-            .strip_prefix("[[")
-            .and_then(|raw| raw.strip_suffix("]]"))
-        {
-            let name = link.split(['|', '#']).next()?.trim();
-            let name = name.trim_end_matches(".md").to_lowercase();
-            if let Some(files) = self.tables.files.get(&name) {
-                return only(&mut files.iter().copied());
-            }
-            let files = self.tables.link_names.get(&name)?.iter().copied();
-            return only(&mut files.filter(|&at| self.items[at].file_keys().contains(&name)));
-        }
-        if let Some(at) = self.files_with_key(raw).last() {
-            return Some(*at);
-        }
-        if Uuid::parse_str(raw).is_ok() {
-            return id(raw);
-        }
-        let named = self.tables.by_lower.get(&raw.to_lowercase())?;
-        only(&mut named.iter().copied())
+        world_link(value, |to| self.position_of(to), named)
     }
+
     pub fn place_of(&self, id: Uuid) -> Option<usize> {
         self.parents.get(&self.position(id)?).copied()
     }

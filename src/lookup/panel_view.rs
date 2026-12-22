@@ -39,13 +39,20 @@ pub enum Showing {
     Nothing,
 }
 
-/// `query` is the search that opened the place, empty for a link.
-struct Visit {
-    shown: Shown,
+/// What the panel shows beside its search. Back returns all of it.
+#[derive(Clone, Default)]
+pub struct Seen {
+    /// The search that opened the entry, empty for a link.
     query: String,
     results_open: bool,
+    pub show_all: bool,
     passage: u64,
     target: Option<Passage>,
+}
+
+struct Visit {
+    shown: Shown,
+    seen: Seen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,18 +184,13 @@ pub struct Here {
     pub create_error: Option<String>,
     /// An act of the DM changed the results, so the list shows the open row.
     pub requested: bool,
-    results_open: bool,
-    pub show_all: bool,
+    pub seen: Seen,
     highlight: Option<usize>,
     written: Arc<design::memo::Revised<WrittenNotes>>,
     open: Showing,
     npc_shown: bool,
-    /// The search that opened it.
-    found_by: String,
     /// The reader goes to the first match in the written note.
     pub jump_written: bool,
-    passage: u64,
-    target: Option<Passage>,
     trail: Trail<Visit>,
     /// The search opened this, so its next answer takes the same step in the history.
     typed: bool,
@@ -582,10 +584,7 @@ impl Lookup {
         self.open_position(at);
         self.here.trail.leave(Some(Visit {
             shown: Shown::Tracker(note, key.clone()),
-            query: String::new(),
-            results_open: false,
-            passage: 0,
-            target: None,
+            seen: Seen::default(),
         }));
         self.here.tracker_focus = Some((note, key));
     }
@@ -629,21 +628,19 @@ impl Lookup {
     }
 
     fn visit(&self) -> Option<Visit> {
-        let here = &self.here;
         Some(Visit {
             shown: self.place_of(self.showing())?,
-            query: here.found_by.clone(),
-            results_open: here.results_open && !here.found_by.is_empty(),
-            passage: here.passage,
-            target: here.target.clone(),
+            seen: self.here.seen.clone(),
         })
     }
 
     fn land(&mut self, to: Showing) {
         let here = &mut self.here;
-        here.passage = 0;
-        here.target = None;
-        here.found_by.clear();
+        here.seen = Seen {
+            results_open: here.seen.results_open,
+            show_all: here.seen.show_all,
+            ..Seen::default()
+        };
         here.highlight = None;
         here.jump_written = false;
         here.waiting_for = None;
@@ -654,7 +651,7 @@ impl Lookup {
             here.open = to;
         }
         if let Some(id) = self.current_id() {
-            self.here.passage = self.visits.resume(self.index_campaign(), id);
+            self.here.seen.passage = self.visits.resume(self.index_campaign(), id);
         }
     }
 
@@ -727,14 +724,11 @@ impl Lookup {
         self.land(to);
         if let Some(id) = self.current_id() {
             let campaign = self.index_campaign();
-            self.visits.restore(campaign, id, visit.passage);
+            self.visits.restore(campaign, id, visit.seen.passage);
         }
-        self.here.passage = visit.passage;
-        self.here.target = visit.target;
+        self.replace_query(&visit.seen.query);
+        self.here.seen = visit.seen;
         self.check_target();
-        self.replace_query(&visit.query);
-        self.here.found_by = visit.query;
-        self.here.results_open = visit.results_open;
     }
 
     /// The entries and notes opened last, with a title and a detail.
@@ -770,11 +764,11 @@ impl Lookup {
         if last == Some(recent) && self.showing() == Showing::Nothing {
             self.go(Step::Back);
             self.replace_query("");
-            self.here.found_by.clear();
+            self.here.seen.query.clear();
         } else if let Some(to) = self.find(recent) {
             self.show_now(to, false);
         }
-        self.here.results_open = false;
+        self.here.seen.results_open = false;
     }
 
     fn open_item(&self) -> Option<&Arc<Item>> {
@@ -793,27 +787,47 @@ impl Lookup {
     }
 
     pub fn passage(&self) -> u64 {
-        self.here.passage
+        self.here.seen.passage
     }
 
     fn jump_to(&mut self, target: Option<Passage>) {
-        self.here.target = target;
-        if self.here.target.is_some()
+        self.here.seen.target = target;
+        if self.here.seen.target.is_some()
             && let Some(id) = self.current_id()
         {
             let campaign = self.index_campaign();
-            self.here.passage = self.visits.jump(campaign, id, std::convert::identity);
+            self.here.seen.passage = self.visits.jump(campaign, id, std::convert::identity);
             self.check_target();
         }
     }
 
-    /// A link's words become the one heading that they name.
+    /// A link's words become the one heading that they name. When the heading is gone, so is
+    /// the result that opened it.
     fn check_target(&mut self) {
-        if let Some(Passage::Heading(words)) = &self.here.target
-            && !words.starts_with('^')
-        {
-            let found = self.open_item().and_then(|item| item.heading_named(words));
-            self.here.target = found.map(|words| Passage::Heading(words.to_owned()));
+        let item = self.open_item();
+        let found = match &self.here.seen.target {
+            Some(Passage::Heading(words)) if !words.starts_with('^') => item
+                .and_then(|item| item.heading_named(words))
+                .map(|words| Passage::Heading(words.to_owned())),
+            Some(Passage::Section { .. }) if self.target_heading().is_none() => None,
+            _ => return,
+        };
+        if found.is_none() {
+            self.here.seen.query.clear();
+        }
+        self.here.seen.target = found;
+    }
+
+    /// The heading that the open entry was opened at, as its place in the note.
+    fn target_heading(&self) -> Option<usize> {
+        let headings = self.open_item()?.headings();
+        match self.here.seen.target.as_ref()? {
+            Passage::Heading(words) => headings.iter().position(|(other, _)| other == words),
+            Passage::Section { index, words } => {
+                let found = headings.get(*index).filter(|(other, _)| other == words);
+                found.map(|_| *index)
+            }
+            _ => None,
         }
     }
 
@@ -823,14 +837,8 @@ impl Lookup {
             return None;
         };
         let index = self.index.as_ref()?;
-        let headings = index.items[at].headings();
-        let heading = match self.here.target.as_ref() {
-            Some(Passage::Heading(words)) => headings.iter().find(|(other, _)| other == words),
-            Some(Passage::Section { index, words }) => {
-                headings.get(*index).filter(|(other, _)| other == words)
-            }
-            _ => None,
-        };
+        let heading = self.target_heading();
+        let heading = heading.map(|n| &index.items[at].headings()[n]);
         Some(EntryFile {
             heading: heading
                 .filter(|(_, once)| *once)
@@ -845,7 +853,7 @@ impl Lookup {
 
     /// The open entry and its visit. Lookup opens the same entry again as another visit.
     pub fn entry_visit(&self) -> Option<(Uuid, u64)> {
-        Some((self.current_id()?, self.here.passage))
+        Some((self.current_id()?, self.here.seen.passage))
     }
 
     pub fn open_words(&mut self, words: &str) {
@@ -901,7 +909,7 @@ impl Lookup {
         let to = link.resolve(index);
         if let card::Destination::Nothing { words } = &to {
             self.replace_query(words);
-            self.here.results_open = true;
+            self.here.seen.results_open = true;
         } else {
             self.open_destination(&to);
         }
@@ -910,7 +918,7 @@ impl Lookup {
     fn wait_for(&mut self, what: WaitingFor) {
         self.show();
         self.replace_query("");
-        self.here.results_open = false;
+        self.here.seen.results_open = false;
         self.here.waiting_for = Some(what);
     }
 
@@ -941,7 +949,7 @@ impl Lookup {
         let target = self.reader.requested_passage().cloned();
         self.show_now(Showing::Entry(position), target.is_some());
         self.jump_to(target);
-        self.here.results_open = false;
+        self.here.seen.results_open = false;
         self.replace_query("");
     }
 
@@ -1003,7 +1011,7 @@ impl Lookup {
             self.open_in_library = Some(OpenEntry {
                 entry: item.entry.clone(),
                 file,
-                passage: self.here.target.clone(),
+                passage: self.here.seen.target.clone(),
                 find: self.automatic_match(item),
             });
         }
@@ -1037,7 +1045,7 @@ impl Lookup {
         here.create_error = None;
         here.place = None;
         here.search = Search::Idle;
-        here.show_all = false;
+        here.seen.show_all = false;
         here.requested = !words.trim().is_empty();
         words.clone_into(&mut here.query);
     }
@@ -1058,7 +1066,7 @@ impl Lookup {
         self.here.waiting_for = None;
         if words.trim().is_empty() {
             self.here.typed = false;
-            self.here.found_by.clear();
+            self.here.seen.query.clear();
             self.here.highlight = None;
         } else {
             self.here.waiting_for = Some(WaitingFor::Search { accept: false });
@@ -1125,23 +1133,16 @@ impl Lookup {
     fn keep_matches(&mut self, found: Matches) {
         let row = |hit: Hit| found.hits.iter().position(|other| *other == hit);
         let highlight = match self.here.open {
-            _ if self.here.found_by != self.here.query => None,
+            _ if self.here.seen.query != self.here.query => None,
             Showing::Written(at) => row(Hit::Written(at)),
             Showing::Entry(at) => {
-                let headings = found.source.index.items[at].headings();
-                let heading = match &self.here.target {
-                    Some(Passage::Section { index, .. }) => Some(*index),
-                    Some(Passage::Heading(words)) => {
-                        headings.iter().position(|(other, _)| other == words)
-                    }
-                    _ => None,
-                };
+                let heading = self.target_heading();
                 let heading = heading.and_then(|n| row(Hit::Heading(at, n)));
                 heading.or_else(|| row(Hit::Entry(at)))
             }
             _ => None,
         };
-        self.here.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
+        self.here.seen.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
         self.here.highlight = highlight;
         self.here.search = Search::Ready(found);
         self.open_requested_match();
@@ -1160,7 +1161,7 @@ impl Lookup {
         if !opened {
             self.show_nothing();
         }
-        self.here.results_open = self.match_count() != 1;
+        self.here.seen.results_open = self.match_count() != 1;
         if opened && accept {
             self.close_results();
             self.focus_search = SearchFocus::Reader;
@@ -1192,7 +1193,7 @@ impl Lookup {
         };
         if let Hit::Written(_) = hit {
             self.show_typed(Showing::Written(at), true);
-            self.here.passage = next_made();
+            self.here.seen.passage = next_made();
             self.here.jump_written = true;
         } else {
             self.show_typed(Showing::Entry(at), target.is_some());
@@ -1201,7 +1202,7 @@ impl Lookup {
             self.jump_to(target);
         }
         self.here.highlight = Some(row);
-        self.here.found_by = self.here.query.clone();
+        self.here.seen.query = self.here.query.clone();
         true
     }
 
@@ -1211,7 +1212,7 @@ impl Lookup {
             return false;
         }
         if row >= drawn.count {
-            self.here.show_all = true;
+            self.here.seen.show_all = true;
             self.here.requested = true;
         }
         true
@@ -1234,18 +1235,18 @@ impl Lookup {
     }
 
     pub fn results_shown(&self) -> bool {
-        self.here.results_open && !self.here.query.trim().is_empty() && !self.search_pending()
+        self.here.seen.results_open && !self.here.query.trim().is_empty() && !self.search_pending()
     }
 
     pub fn offers_results(&self) -> bool {
         self.match_count() != 0
             && !self.here.query.trim().is_empty()
-            && !self.here.results_open
+            && !self.here.seen.results_open
             && self.here.open != Showing::Nothing
     }
 
     pub fn open_results(&mut self) {
-        self.here.results_open = true;
+        self.here.seen.results_open = true;
         self.here.requested = true;
     }
 
@@ -1253,7 +1254,7 @@ impl Lookup {
         let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
         if self.match_count() != 0 && (self.here.highlight.is_some() || !ambiguous) {
             self.here.typed = false;
-            self.here.results_open = false;
+            self.here.seen.results_open = false;
         }
     }
 
@@ -1277,7 +1278,7 @@ impl Lookup {
     }
 
     pub fn result_count(&self) -> usize {
-        rows_shown(self.match_count(), self.here.show_all)
+        rows_shown(self.match_count(), self.here.seen.show_all)
     }
 
     pub fn highlighted(&self) -> Option<usize> {
@@ -1391,7 +1392,7 @@ impl Lookup {
                 let card = card.map(world::files::SavedCard::Lookup);
                 let id = files.record(campaign, made, card);
                 self.replace_query("");
-                self.here.results_open = false;
+                self.here.seen.results_open = false;
                 self.files_written(change);
                 self.here.waiting_for = Some(WaitingFor::Id(id));
                 self.reader.focus_new_text(id);

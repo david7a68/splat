@@ -120,7 +120,7 @@ impl Item {
     }
 
     /// Other notes can name it, so its page lists them.
-    pub(super) fn has_mentions(&self) -> bool {
+    pub(crate) fn has_mentions(&self) -> bool {
         self.in_world() || self.note_role() == Some(Role::Session)
     }
 
@@ -552,51 +552,61 @@ impl ContentIndex {
         if gone.is_some() && notes.iter().filter(|(at, ..)| at.is_none()).count() != 1 {
             return None;
         }
-        let (mut changed, mut moved) = (BTreeSet::new(), Vec::new());
+        let kept = |at: Option<usize>, item: &Item| {
+            at.is_some_and(|at| same_identity(&self.items[at], item))
+        };
+        // One note that moves can change what every other read note leads to.
+        let in_place = notes.iter().all(|(at, item, _)| kept(*at, item));
+        let (mut read, mut moved) = (BTreeSet::new(), Vec::new());
         for (at, item, errors) in notes {
+            let kept = kept(at, &item);
             let old = at.or(gone).map(|at| &self.items[at]);
-            if let Some(at) = at
-                && same_identity(&self.items[at], &item)
-            {
-                if item.in_world() {
-                    changed.insert(at);
-                }
-                next.patch(at, item, errors);
-                continue;
-            }
             let builtin = |item: &Item| {
                 let rows = self.tables.by_lower.get(&item.lower);
                 rows.is_some_and(|rows| rows.iter().any(|&at| self.items[at].is_builtin()))
             };
-            let known = self.position(item.entry.id);
-            if !item.in_world()
-                || builtin(&item)
-                || !errors.is_empty()
-                || known.is_some_and(|known| Some(known) != at.or(gone))
-                || old.is_some_and(|old| {
-                    old.note != item.note
-                        || old.entry.key != item.entry.key
-                        || (old.entry.id != item.entry.id && !old.is_note())
-                        || builtin(old)
-                })
+            if !kept
+                && (!item.in_world()
+                    || builtin(&item)
+                    || !errors.is_empty()
+                    || old.is_some_and(|old| {
+                        old.note != item.note
+                            || old.entry.key != item.entry.key
+                            || (old.entry.id != item.entry.id && !old.is_note())
+                            || builtin(old)
+                    }))
             {
                 return None;
             }
             let at = at.or(gone).unwrap_or(next.items.len());
-            if !item.is_note() {
-                next.usable.as_mut()?.insert(item.entry.id);
+            read.insert(at);
+            if in_place {
+                next.patch(at, item, errors);
+                continue;
+            }
+            if !kept {
+                moved.push(at);
+                if !item.is_note() {
+                    next.usable.as_mut()?.insert(item.entry.id);
+                }
             }
             next.put(at, item, errors);
-            moved.push(at);
         }
-        if moved.is_empty() {
-            next.change = Some((self.generation, changed.into_iter().collect()));
+        if in_place {
+            read.retain(|&at| next.items[at].in_world());
+            next.change = Some((self.generation, read.into_iter().collect()));
             return Some(next);
         }
         next.change = None;
         next.link_generation = next.generation;
         next.tables = Arc::new(Tables::of(&next));
-        let pages = next.pages_that_name(self, &moved)?;
+        // A second file with an id is a choice for the DM, which a load prepares.
+        let alone = |&at: &usize| next.files_with_id(next.items[at].entry.id) == [at];
+        if !moved.iter().all(alone) {
+            return None;
+        }
+        let mut pages = next.pages_that_name(self, &moved)?;
+        pages.extend(read);
         next.connect(Some(self), Some(&pages));
         Some(next)
     }
@@ -670,19 +680,18 @@ impl ContentIndex {
             return None;
         }
         let linked = old.is_none_or(|old| old.has_mentions());
-        let twice = |files: &Vec<usize>| files.len() > 1 && self.items[files[0]].has_mentions();
         if old.is_some_and(|old| old.duplicate_identity)
-            || linked
-                && (!self.duplicate_world.is_empty() || self.tables.id_files.values().any(twice))
+            || linked && !self.duplicate_world.is_empty()
         {
             return None;
         }
-        let stamp = world::Stamp::of(&file).filter(|_| !external);
-        match stamp {
+        // A symbolic link has no stamp: a load does not read it, so the file is gone.
+        let stamp = world::Stamp::of(&file);
+        match stamp.clone().filter(|_| !external) {
             Some(stamp) => seen.insert(file.clone(), stamp),
             None => seen.remove(&file),
         };
-        if at.is_some() && !file.exists() {
+        if at.is_some() && stamp.is_none() {
             return (own && old?.in_world()).then_some(Read {
                 at,
                 item: None,
@@ -719,7 +728,6 @@ impl ContentIndex {
                 || entry.fields.contains_key("splat_requires")
                 || old.is_some_and(|old| old.entry.fields.contains_key("splat_requires"))
                 || entry.fields.values().any(has_link_mapping)
-                || at.is_some_and(|at| self.files_with_id(entry.id).iter().any(|&o| o != at))
                 || requirements(&entry)?
                     != old.map_or(Some(Vec::new()), |o| requirements(&o.entry))?
             {
@@ -798,6 +806,9 @@ impl ContentIndex {
                 }
             }
         }
+        if let Some(entry) = item.indexed_body() {
+            Arc::make_mut(&mut self.bodies).change(at, Some(entry));
+        }
         if at == self.items.len() {
             self.items.push_back(item);
         } else {
@@ -812,8 +823,7 @@ impl ContentIndex {
         let ids = targets.iter().map(|&at| self.items[at].entry.id).collect();
         self.put(at, item, errors);
         let item = self.items[at].clone();
-        if let Some(entry) = item.indexed_body() {
-            Arc::make_mut(&mut self.bodies).change(at, Some(entry));
+        if item.indexed_body().is_some() {
             return;
         }
         let outgoing = self.swap_mentions(at, ids);

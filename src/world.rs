@@ -998,7 +998,6 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
             name: entry.name.clone(),
             creature: index
                 .world_target(entry, "creature")
-                .filter(|at| index.items[*at].entry.kind == "creature")
                 .map(|at| index.items[at].entry.id),
             npc: true,
         });
