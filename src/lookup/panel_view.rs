@@ -3,6 +3,7 @@ use super::search::{Hit, Matches, Snapshot, WrittenNotes};
 use super::*;
 use crate::history::{Step, Trail};
 use crate::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
+use crate::requests::Ask;
 use crate::world::{Nav, Passage, Reader, WorldType};
 use splat_content::recovery::Kind;
 use std::sync::mpsc::{self, TryRecvError};
@@ -213,11 +214,7 @@ pub struct Lookup {
     visits: world::passage::Visits,
     // What the app does next.
     pub files_changed: bool,
-    pub open_in_library: Option<OpenEntry>,
-    pub open_written: Option<(WrittenIn, Option<Excerpt>)>,
     pub library_draft: bool,
-    pub open_world_repair: Option<String>,
-    pub open_world_names: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -275,11 +272,7 @@ impl Lookup {
             here: Default::default(),
             visits: Default::default(),
             files_changed: false,
-            open_in_library: None,
-            open_written: None,
             library_draft: false,
-            open_world_repair: None,
-            open_world_names: false,
         }
     }
 
@@ -886,7 +879,7 @@ impl Lookup {
                 self.reader
                     .offer_files(&index, files, words, heading.clone());
             }
-            card::Destination::Timeline(id) => self.reader.open_timeline = Some(id.clone()),
+            card::Destination::Timeline(id) => self.reader.asks.push(Ask::Event(id.clone())),
             card::Destination::Nothing { .. } => return false,
         }
         true
@@ -990,21 +983,25 @@ impl Lookup {
             .then(|| "To open this in Library, save or discard the Library draft first.".to_owned())
     }
 
-    /// `source` is the byte of the match that the reader shows.
-    pub fn press_open(&mut self, source: Option<usize>) {
-        if let Showing::Written(at) = self.showing() {
-            self.open_written = self.written_at(at).map(|note| {
-                let text = note.text.clone();
-                (note.place.clone(), source.map(|at| Excerpt { text, at }))
-            });
-        } else if let Some((file, item)) = self.reading_file().zip(self.open_item()) {
-            self.open_in_library = Some(OpenEntry {
-                entry: item.entry.clone(),
-                file,
-                passage: self.here.target.clone(),
-                find: self.automatic_match(item),
-            });
-        }
+    /// What a session or an event wrote, to open on its page. `source` is the byte of the match
+    /// that the reader shows.
+    pub fn written_to_open(&self, source: Option<usize>) -> Option<(WrittenIn, Option<Excerpt>)> {
+        let Showing::Written(at) = self.showing() else {
+            return None;
+        };
+        let note = self.written_at(at)?;
+        let text = note.text.clone();
+        Some((note.place.clone(), source.map(|at| Excerpt { text, at })))
+    }
+
+    pub fn entry_to_open(&self) -> Option<OpenEntry> {
+        let (file, item) = self.reading_file().zip(self.open_item())?;
+        Some(OpenEntry {
+            entry: item.entry.clone(),
+            file,
+            passage: self.here.target.clone(),
+            find: self.automatic_match(item),
+        })
     }
 
     /// The first searched word in the result's line, for the reader that opens elsewhere.
@@ -1501,7 +1498,9 @@ impl Lookup {
 
     pub fn discard_generated(&mut self) {
         self.here.create_error = None;
-        self.discarded = self.npc.take().map(OpenCard::into_current);
+        if let Some(card) = self.npc.take() {
+            self.discarded = Some(card.into_current());
+        }
     }
 
     pub fn discarded_name(&self) -> Option<&str> {

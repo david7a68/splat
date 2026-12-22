@@ -107,7 +107,7 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
             Err(reason) => {
                 words.push_str(reason);
                 choices.push(button(0, "Choose an input", true, cx, |root| {
-                    root.app.sessions.choose_recording_input();
+                    root.app.open_recording_settings(None);
                 }));
             }
         }
@@ -147,7 +147,7 @@ fn alert(root: &SplatRoot, index: usize, at: usize, cx: &Context<SplatRoot>) -> 
     let mut message = kit::Message::new(tone, alert_words(alert, gone, missing_input));
     if missing_input {
         message = message.action(button(at, "Choose an input", first, cx, |root| {
-            root.app.sessions.choose_recording_input();
+            root.app.open_recording_settings(None);
         }));
     }
     let job = matches!(alert.kind, AlertKind::Failed | AlertKind::Cancelled);
@@ -189,7 +189,7 @@ fn alert(root: &SplatRoot, index: usize, at: usize, cx: &Context<SplatRoot>) -> 
                 let words = link.words().to_owned();
                 let link = kit::Link::new(format!("retry-settings-{at}"), words).on_click(
                     kit::clicked(cx, move |root| {
-                        root.app.sessions.open_processing_settings(link.clone());
+                        root.app.open_recording_settings(Some(link.clone()));
                     }),
                 );
                 message.after(link.small().wrap())

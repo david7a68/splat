@@ -4,7 +4,7 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FORM_WIDTH, L, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::{
-    KeyReplacement, KeyRow, Press, ProcessingSettings, Prompt, ServiceChoice, ServiceEdit, Setting,
+    KeyRow, Press, ProcessingSettings, Prompt, Question, ServiceChoice, ServiceEdit, Setting,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 #[derive(Default)]
@@ -15,7 +15,7 @@ pub struct State {
     focus_setting: Option<Setting>,
     edited_key: Option<KeySlot>,
     pub(super) shown: bool,
-    dialog: Option<Dialog>,
+    comparison: Option<Comparison>,
 }
 
 impl State {
@@ -24,16 +24,10 @@ impl State {
         self.reveal_key = true;
     }
 }
-enum Dialog {
-    Discard,
-    Replace(KeyReplacement),
-    ChangeService(KeySlot, ServiceEdit),
-    Remove(KeyRow),
-    Compare {
-        title: String,
-        sides: [gpui::SharedString; 2],
-        select: bool,
-    },
+struct Comparison {
+    title: String,
+    sides: [gpui::SharedString; 2],
+    select: bool,
 }
 
 pub(crate) fn render(
@@ -52,7 +46,7 @@ pub(crate) fn render(
         .on_save(kit::clicked(cx, save))
         .on_discard(kit::clicked(cx, |root| {
             if root.app.processing.pasted_keys() {
-                root.pages.settings.recording.dialog = Some(Dialog::Discard)
+                root.app.processing.question = Some(Question::Discard)
             } else {
                 root.app.processing.discard_settings();
             }
@@ -154,20 +148,20 @@ pub(crate) fn render(
 fn file_choice(root: &mut SplatRoot, press: Press) {
     let processing = &mut root.app.processing;
     if press == Press::Compare {
-        let compare = |(title, words): (String, [String; 2])| Dialog::Compare {
+        let compare = |(title, words): (String, [String; 2])| Comparison {
             title,
             sides: words.map(Into::into),
             select: false,
         };
-        root.pages.settings.recording.dialog = processing.comparison().map(compare);
+        root.pages.settings.recording.comparison = processing.comparison().map(compare);
     } else {
         processing.file_choice(press);
-        show_replacement(root);
     }
 }
 
 fn close_dialog(root: &mut SplatRoot) {
-    root.pages.settings.recording.dialog = None;
+    root.pages.settings.recording.comparison = None;
+    root.app.processing.question = None;
 }
 
 fn dialog(
@@ -175,13 +169,17 @@ fn dialog(
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let prompt = root.pages.settings.recording.dialog.as_ref()?;
-    let frame = match prompt {
-        Dialog::Compare {
-            title,
-            sides: [mine, file],
-            select,
-        } => {
+    let frame = match (
+        &root.pages.settings.recording.comparison,
+        &root.app.processing.question,
+    ) {
+        (None, None) => return None,
+        (Some(comparison), _) => {
+            let Comparison {
+                title,
+                sides: [mine, file],
+                select,
+            } = comparison;
             use crate::gui::theme::{DIALOG_INSET, READER_MEASURE};
             let height = (window.viewport_size().height - DIALOG_INSET * 2.) * 0.65;
             let body = if *select {
@@ -215,10 +213,8 @@ fn dialog(
             };
             let toggle =
                 Button::quiet("recording-view", label).on_click(kit::clicked(cx, |root| {
-                    if let Some(Dialog::Compare { select, .. }) =
-                        &mut root.pages.settings.recording.dialog
-                    {
-                        *select = !*select;
+                    if let Some(comparison) = &mut root.pages.settings.recording.comparison {
+                        comparison.select = !comparison.select;
                     }
                 }));
             let choice = |press| {
@@ -247,9 +243,9 @@ fn dialog(
                         .on_click(choice(Press::UseFile)),
                 )
         }
-        _ => {
-            let (id, title, detail, keep, action) = match prompt {
-                Dialog::Discard => (
+        (None, Some(question)) => {
+            let (id, title, detail, keep, action) = match question {
+                Question::Discard => (
                     "discard-keys",
                     "Discard these changes?".into(),
                     "You will need to paste the keys again. Saved keys stay on this computer."
@@ -257,7 +253,7 @@ fn dialog(
                     "Keep the changes",
                     "Discard changes",
                 ),
-                Dialog::Remove(key) => {
+                Question::Remove(key) => {
                     let help = if key.temporary {
                         "Splat will forget the temporary key. An older saved key may become available again."
                     } else {
@@ -271,14 +267,14 @@ fn dialog(
                         "Remove key",
                     )
                 }
-                Dialog::Replace(keys) => {
-                    let (title, keep) = if keys.keys.len() == 1 {
+                Question::Replace { keys, .. } => {
+                    let (title, keep) = if keys.len() == 1 {
                         ("Replace this key?", "Keep the key")
                     } else {
                         ("Replace these keys?", "Keep the saved keys")
                     };
                     let mut detail = String::from("You cannot undo a replacement.");
-                    for key in &keys.keys {
+                    for key in keys {
                         detail.push_str(&format!("\n{} · {}", key.name, key.detail));
                     }
                     (
@@ -289,7 +285,7 @@ fn dialog(
                         "Replace and save",
                     )
                 }
-                Dialog::ChangeService(slot, _) => {
+                Question::ChangeService(slot, _) => {
                     let service = if *slot == KeySlot::Speech {
                         "speech"
                     } else {
@@ -305,10 +301,9 @@ fn dialog(
                         "Discard key and change",
                     )
                 }
-                Dialog::Compare { .. } => unreachable!(),
             };
             let accept = Button::destructive(format!("{id}-confirm"), action)
-                .on_click(kit::clicked(cx, confirm));
+                .on_click(kit::clicked(cx, |root| root.app.processing.agree()));
             kit::Dialog::new(id, title)
                 .child(kit::body_text(detail))
                 .action(
@@ -324,27 +319,9 @@ fn dialog(
     )
 }
 
-fn confirm(root: &mut SplatRoot) {
-    let p = &mut root.app.processing;
-    match root.pages.settings.recording.dialog.take() {
-        Some(Dialog::ChangeService(_, change)) => p.apply_service(change),
-        Some(Dialog::Remove(key)) => p.remove_key(&key),
-        Some(Dialog::Replace(keys)) => p.confirm_replacement(&keys),
-        Some(Dialog::Discard) => p.discard_settings(),
-        _ => {}
-    }
-}
-
 pub(super) fn save(root: &mut SplatRoot) {
-    if root.pages.settings.recording.dialog.is_none() {
+    if root.pages.settings.recording.comparison.is_none() {
         root.app.processing.save_settings();
-        show_replacement(root);
-    }
-}
-
-fn show_replacement(root: &mut SplatRoot) {
-    if let Some(keys) = root.app.processing.take_replacement() {
-        root.pages.settings.recording.dialog = Some(Dialog::Replace(keys));
     }
 }
 
@@ -439,7 +416,7 @@ fn remove_button(id: String, label: &str, row: KeyRow, cx: &Context<SplatRoot>) 
         .name(format!("{}: {label}", row.remove))
         .blocked(row.pending)
         .on_click(kit::clicked(cx, move |r| {
-            r.pages.settings.recording.dialog = Some(Dialog::Remove(row.clone()))
+            r.app.processing.question = Some(Question::Remove(row.clone()))
         }))
 }
 
@@ -488,14 +465,6 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     column.into_any_element()
 }
 
-fn edit_service(root: &mut SplatRoot, change: ServiceEdit) {
-    if root.pages.settings.recording.dialog.is_none()
-        && let Some((slot, change)) = root.app.processing.edit_service(change)
-    {
-        root.pages.settings.recording.dialog = Some(Dialog::ChangeService(slot, change));
-    }
-}
-
 fn setting_name(setting: Setting) -> &'static str {
     match setting {
         Setting::SpeechUrl => "Speech address",
@@ -528,7 +497,8 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
         .name(name)
         .focus(root.pages.settings.recording.focus_setting == Some(setting))
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            edit_service(root, ServiceEdit::Text(setting, words.to_owned()));
+            let change = ServiceEdit::Text(setting, words.to_owned());
+            root.app.processing.edit_service(change);
         }));
     field
         .field(label, blocks.then(|| reason.into()), help.map(Into::into))
@@ -562,7 +532,9 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
     let service = Dropdown::keyed(id, name, ServiceChoice::menu(slot), Some(current))
         .focus(mismatch.is_some() && !root.pages.settings.recording.shown)
         .on_select(kit::on_edit(cx, |root, choice: &ServiceChoice| {
-            edit_service(root, ServiceEdit::Service(*choice));
+            root.app
+                .processing
+                .edit_service(ServiceEdit::Service(*choice));
         }));
     let codex = slot == KeySlot::Llm && processing.uses_codex();
     let mut column = kit::v_flex()

@@ -89,7 +89,6 @@ pub struct Campaigns {
     copies: HashMap<Uuid, std::rc::Rc<crate::content_workspace::PackageCopy>>,
     imports: HashMap<String, Fields>,
     folder: Folder,
-    pub wants_encounters: bool,
 }
 
 pub fn folder_labels<'a>(
@@ -188,7 +187,6 @@ impl Campaigns {
             copies: Default::default(),
             imports: Default::default(),
             folder: Folder::New,
-            wants_encounters: false,
         }
     }
 
@@ -556,7 +554,6 @@ impl Campaigns {
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
-            self.wants_encounters = false;
             if let Some(id) = self.data.active_campaign_id {
                 self.packages.changed(id);
                 self.manifests.remove(&id);

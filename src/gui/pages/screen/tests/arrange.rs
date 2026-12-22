@@ -44,7 +44,7 @@ fn the_pointer_moves_swaps_and_resizes_tiles() {
     shell.mouse(Up, free, none);
     let moved = place_of(&mut shell, "fight").unwrap();
     assert_eq!((moved.col, moved.row), (from.col + 1, from.row + 5));
-    assert!(footer_words(&mut shell).contains("Moved “Fight”."));
+    assert!(footer_words(&mut shell).contains("Moved “Fight” in Table, column 6, row 6."));
     shell.click("Undo move “Fight”");
     file.expect_bytes(PLACES.as_bytes(), "Undo gives the exact bytes back");
 

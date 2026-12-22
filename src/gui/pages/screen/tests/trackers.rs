@@ -176,6 +176,14 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
         keystroke("enter"),
     ]);
     assert_eq!((clock(&mut shell), asking(&mut shell)), (0, None));
+    // A sync takes the action out of the tile: its field ends and the other keys work.
+    shell.press("ctrl-1");
+    ask(&mut shell, "3");
+    let gone = r#"{ "tracker": "race_clock", "label": "Fight minute", "does": { "add": "ask" } },"#;
+    write_screen(&mut shell, &tiles_file().replacen(gone, "", 1));
+    assert_eq!(asking(&mut shell), None);
+    shell.press("alt-1 1");
+    assert_eq!(clock(&mut shell), 10);
 }
 
 #[test]
@@ -271,21 +279,34 @@ fn quick_actions_are_chosen_in_order_and_kept_as_a_draft() {
     file.expect_bytes(&before, "Undo gives the exact bytes back");
 
     // The tab changes outside while the form has ticks: the DM chooses, also after a restart.
+    let changed = "This tile changed in DM screen.json since you opened it.";
+    let empty = r#""kind": "quick-actions" }] }"#;
+    let later = tiles_file().replace(empty, r#""kind": "quick-actions", "later": 1 }] }"#);
+    shell.press("alt-4");
+    shell.click_through(&["Change actions…", reach]);
+    write_screen(&mut shell, &later);
+    shell.click("Save actions");
+    shell.expect_painted(changed, "a field that Splat does not know");
+    file.expect_bytes(later.as_bytes(), "nothing is written");
+    shell.capture("screen-quick-settings__02-changed__960x640");
+    shell.click("Overwrite with my draft");
+    assert_eq!(chosen(&mut shell), ["Reach Kitchens seal"]);
+    let words = file.read_to_string().unwrap();
+    assert!(words.contains(r#""later":1"#), "the field stays: {words}");
+    let words: serde_json::Value = serde_json::from_str(&words).unwrap();
+    let tenth = words["grids"][0]["tiles"][3]["tabs"][0]["actions"][0].to_string();
+    write_screen(&mut shell, &tiles_file());
     shell.press("alt-4");
     shell.click_through(&["Change actions…", enter]);
-    let empty = r#""kind": "quick-actions" }] }"#;
     let gone = |n| {
         format!(r#"{{ "tracker": "race_clock", "label": "Gone {n}", "does": {{ "add": {n} }} }}"#)
     };
-    let ten = (1..=10).map(gone).collect::<Vec<_>>().join(", ");
-    let ten = format!(r#""kind": "quick-actions", "actions": [{ten}] }}] }}"#);
+    let nine = (1..=9).map(gone).collect::<Vec<_>>().join(", ");
+    let ten = format!(r#""kind": "quick-actions", "actions": [{nine}, {tenth}] }}] }}"#);
     let outside = tiles_file().replace(empty, &ten);
     write_screen(&mut shell, &outside);
     shell.click("Save actions");
-    shell.expect_painted(
-        "This tile changed in DM screen.json since you opened it.",
-        "why",
-    );
+    shell.expect_painted(changed, "why");
     shell.press("escape");
     let mut shell = shell.reopen("screen-quick-settings");
     shell.expect_index();
@@ -300,12 +321,13 @@ fn quick_actions_are_chosen_in_order_and_kept_as_a_draft() {
     click_in(&mut shell, "none", "Tab actions for Quick actions");
     shell.click(Query::menu("Change actions…"));
     shell.expect_painted("This tile shows nine. 1 more is chosen.", "the rest");
-    shell.click_through(&[reach, "Move key 1 down", "Save actions"]);
+    let first = "Gone 1 (not in play)";
+    shell.click_through(&[reach, "Move key 1 down", first, reach, "Save actions"]);
     let now = chosen(&mut shell);
     assert_eq!(
-        (now.len(), &*now[0], &*now[9]),
-        (10, "Gone 2", "Gone 10"),
-        "no tenth tick"
+        (now.len(), &*now[0], &*now[8]),
+        (9, "Gone 2", "Reach Kitchens seal"),
+        "the tenth stays, once"
     );
 }
 
@@ -342,6 +364,9 @@ fn the_due_tile_is_the_trackers_due_list() {
     shell.click(CISTERN);
     shell.expect_tile_text("due", "Done applies Crowd Favor +1", "the consequence");
     shell.capture("screen-due__01-notice__1920x1080");
+    rows::PLACED.set(0);
+    shell.display_frame(std::time::Duration::from_millis(16));
+    assert_eq!(rows::PLACED.get(), 0, "an unchanged frame reads no notice");
     // Reading opens the notice in Trackers and records nothing. A tick there shows here.
     shell.press("alt-2 down enter");
     expect_focus(&mut shell, "Roll Rival Track");

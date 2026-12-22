@@ -434,12 +434,6 @@ pub(crate) fn read_cantrip(shell: &mut Shell) {
     expect_cantrip(shell);
 }
 
-#[derive(Debug)]
-pub(crate) struct CantripLayout {
-    pub height: gpui::Pixels,
-    pub second_level: bool,
-}
-
 /// The imported cantrip must read the same in Party and in the linked sheet beside a fight.
 fn expect_cantrip(shell: &mut Shell) {
     let words: Vec<_> = shell.visible_words().collect();
@@ -463,16 +457,6 @@ fn expect_cantrip(shell: &mut Shell) {
         !words.iter().any(|s| s.contains("Prepared")),
         "cantrips need no preparation: {words:?}"
     );
-}
-
-pub(crate) fn cantrip_layout(shell: &mut Shell) -> CantripLayout {
-    expect_cantrip(shell);
-    let spell = shell.expect_unclipped("Ash Veil");
-    let next = shell.expect_bounds("Magic Missile", "the level one spell after the cantrips");
-    CantripLayout {
-        height: next.top() - spell.top(),
-        second_level: shell.shows_text("Web"),
-    }
 }
 
 #[test]
@@ -856,21 +840,6 @@ pub(crate) fn receive_sheet(app: &mut crate::Splat) {
 
 fn values(shell: &mut Shell, key: &str, field: &str) -> serde_json::Value {
     shell.read_app(|app| app.party.combat().unwrap().values()[key][field].clone())
-}
-
-pub(crate) fn check_dismiss(shell: &mut Shell, prefix: &str, dismiss: &str) {
-    use crate::gui::{kit::measure, theme};
-    let (words, at) = shell
-        .texts()
-        .into_iter()
-        .find(|(text, _)| text.contains(prefix))
-        .expect("the result");
-    let width = shell.read_window(|window, _| measure::width(window, theme::Type::Body, &words));
-    let close = shell.expect_unclipped(dismiss);
-    assert!(
-        close.left() - at.left() <= width + theme::L,
-        "Dismiss stays near {prefix}"
-    );
 }
 
 /// Keep the selected sheet and the roster fixed while the reader refreshes, fails
@@ -1531,7 +1500,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         let guest = app.party.by_hand.members()[0].id;
         app.encounters.run_reads(Default::default());
         let run = app.encounters.run_mut().unwrap();
-        run.member_totals.insert(guest, "12".into());
+        run.type_in(&guest.to_string(), crate::encounter_run::Field::Total, "12");
         run.member_joins(guest, None);
         let at = |run: &crate::encounter_run::Run, name| {
             let mut all = run.state().participants.iter();

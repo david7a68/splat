@@ -143,7 +143,7 @@ fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
     let action = settings.then(|| {
         kit::Button::quiet("recordings-open-settings", "Open Settings")
             .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.choose_recording_input()
+                root.app.open_recording_settings(None)
             }))
     });
     let state = kit::empty_state(icons::RECORD, "No audio yet", words, action);
@@ -294,7 +294,7 @@ fn row(
         if choose {
             let choose = button("Choose an input", primary);
             line = line.child(choose.on_click(kit::clicked(cx, |root| {
-                root.app.sessions.choose_recording_input()
+                root.app.open_recording_settings(None)
             })));
         }
         if !stalled || blocked.is_none() {
@@ -347,7 +347,7 @@ fn row(
             .small()
             .wrap()
             .on_click(kit::clicked(cx, move |root| {
-                root.app.sessions.open_processing_settings(link.clone())
+                root.app.open_recording_settings(Some(link.clone()))
             }));
         line = line.child(link);
     }
@@ -574,9 +574,7 @@ fn on_timeline(id: ElementId, event: &str, cx: &Context<SplatRoot>) -> AnyElemen
     let event = event.to_owned();
     let status = kit::Status::new(icons::OK, ON_TIMELINE, colors().result.success);
     kit::status_link(id, status)
-        .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.wants_event = Some(event.clone())
-        }))
+        .on_click(kit::clicked(cx, move |root| root.app.show_event(&event)))
         .into_any_element()
 }
 

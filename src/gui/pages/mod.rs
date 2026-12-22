@@ -76,7 +76,7 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 /// Each area's `poll`, once per frame before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     encounters::poll(root, window, cx);
-    library::poll(root, window, cx);
+    library::poll(root);
     lookup::poll(root, window, cx);
     party::poll(root, window, cx);
     run::poll(root, window, cx);

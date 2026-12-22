@@ -214,16 +214,16 @@ mod tests {
     }
 
     #[test]
-    fn state_round_trips_and_a_bad_file_means_defaults() {
+    fn state_round_trips_and_a_bad_value_costs_only_itself() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("ui-state.json");
         let mut store = Store::at(path.clone());
         assert_eq!(store.load(), UiState::default());
+        let (campaign, session, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let state = UiState {
-            session_places: Places::new(),
             page: Some("Run".into()),
             open_run: Some(OpenRun {
-                campaign: Uuid::new_v4(),
+                campaign,
                 path: "/tmp/run.json".into(),
                 owner: (Uuid::new_v4(), Some(Uuid::new_v4())),
             }),
@@ -233,23 +233,10 @@ mod tests {
             party_sync_off: [Uuid::new_v4()].into(),
             party_member: BTreeMap::from([(Uuid::new_v4(), "1234".to_owned())]),
             notebooks: [(Uuid::new_v4(), crate::sessions::page::Notebook::with_list())].into(),
-            dm_screen: {
-                let mut kept = crate::screen::Kept {
-                    row_height: Some(96),
-                    ..Default::default()
-                };
-                kept.shown.insert(Uuid::from_u128(7), "notes".to_owned());
-                // The tab shown in an entry tile, by its ID.
-                kept.tabs = BTreeMap::from([(
-                    Uuid::from_u128(7),
-                    vec![
-                        serde_json::from_value(serde_json::json!({
-                            "grid": "notes", "tile": "pins", "tab": "goblin"
-                        }))
-                        .unwrap(),
-                    ],
-                )]);
-                kept
+            dm_screen: crate::screen::Kept {
+                row_height: Some(96),
+                shown: [(Uuid::from_u128(7), "notes".to_owned())].into(),
+                ..Default::default()
             },
             windows: BTreeMap::from([(
                 MAIN_WINDOW.to_owned(),
@@ -261,62 +248,41 @@ mod tests {
                     state: WindowState::FullScreen,
                 },
             )]),
+            ..Default::default()
         };
         fs::create_dir_all(&path).unwrap();
-        assert!(!store.save(&state));
-        assert!(
-            !store.save(&state),
-            "a failed save does not advance the baseline"
-        );
+        assert!(!store.save(&state) && !store.save(&state));
         fs::remove_dir(&path).unwrap();
-        assert!(store.save(&state), "retry the same window state");
+        assert!(store.save(&state), "a failed save is tried again");
         assert_eq!(Store::at(path.clone()).load(), state);
-        let campaign = Uuid::new_v4();
-        let session = Uuid::new_v4();
+
+        let read = |change: fn(&mut serde_json::Value)| {
+            let mut file = serde_json::to_value(&state).unwrap();
+            change(&mut file);
+            fs::write(&path, file.to_string()).unwrap();
+            Store::at(path.clone()).load()
+        };
+        let mut expected = state.clone();
+        expected.touchpad_speed = crate::touchpad::TouchpadSpeed::Four;
+        assert_eq!(read(|file| file["touchpad_speed"] = 4.into()), expected);
+        let mut expected = state.clone();
+        expected.windows.get_mut(MAIN_WINDOW).unwrap().state = WindowState::Normal;
+        let unknown = |file: &mut serde_json::Value| {
+            file["windows"][MAIN_WINDOW]["state"] = "fullscreen".into();
+        };
+        assert_eq!(read(unknown), expected);
+
         let mut file = serde_json::to_value(&state).unwrap();
-        let other = Uuid::new_v4();
         file["session_places"] = serde_json::json!({
             MAIN_WINDOW: {campaign.to_string(): {"resume": false}, other.to_string(): {"add_to": null}},
             "second": {campaign.to_string(): {"add_to": session}}
         });
         fs::write(&path, file.to_string()).unwrap();
         let mut store = Store::at(path.clone());
-        let read = store.load();
-        assert_eq!(read.open_run, state.open_run);
-        assert_eq!(
-            read.session_places[MAIN_WINDOW],
-            BTreeMap::from([(other, SessionPlace::AddTo(None))])
-        );
-        assert_eq!(
-            store.with_places(&BTreeMap::new())["second"][&campaign],
-            SessionPlace::AddTo(Some(session))
-        );
-        // A speed of the wrong type costs only the speed.
-        fs::write(&path, r#"{"page":"Party","touchpad_speed":4}"#).unwrap();
-        let read = Store::at(path.clone()).load();
-        assert_eq!(read.page.as_deref(), Some("Party"));
-        assert!(read.windows.is_empty(), "no place kept: the default size");
-        assert_eq!(read.touchpad_speed, crate::touchpad::TouchpadSpeed::Four);
-        // A state this build does not know reads as Normal and costs nothing else: the page, the
-        // open run, the widths and the window's place stay.
-        let mut known = serde_json::to_value(&state).unwrap();
-        known["windows"][MAIN_WINDOW]["state"] = "fullscreen".into();
-        fs::write(&path, known.to_string()).unwrap();
-        let read = Store::at(path.clone()).load();
-        assert_eq!(
-            read,
-            UiState {
-                windows: BTreeMap::from([(
-                    MAIN_WINDOW.to_owned(),
-                    WindowPlace {
-                        state: WindowState::Normal,
-                        ..state.windows[MAIN_WINDOW]
-                    },
-                )]),
-                ..state.clone()
-            },
-            "an unknown window state costs only itself"
-        );
+        let main = BTreeMap::from([(other, SessionPlace::AddTo(None))]);
+        assert_eq!(store.load().session_places[MAIN_WINDOW], main);
+        let second = &store.with_places(&BTreeMap::new())["second"];
+        assert_eq!(second[&campaign], SessionPlace::AddTo(Some(session)));
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());
     }
