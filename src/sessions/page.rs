@@ -74,7 +74,7 @@ pub use plan::{
     AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, Scene, What,
     fight_words, in_party_order,
 };
-pub use plan_order::RowId;
+pub use plan_order::{Item, RowId};
 #[cfg(test)]
 pub(super) use recap::compact_plan_for_reading;
 pub use recap::{Comparison, LastTimeView};

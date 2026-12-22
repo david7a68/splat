@@ -6,7 +6,7 @@ use crate::{
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, ListedLoot, NOT_SAVED, Note, RecordedRewards, RewardsBlock, RewardsFault,
-        listed_loot, rewards_with_xp, xp_in_note,
+        listed_loot, rewards_with_xp,
     },
     timeline::{self, Book},
 };
@@ -136,7 +136,7 @@ fn event_of(book: &mut Book, run: Uuid) -> Result<Option<usize>, String> {
     }
 }
 
-fn is_played(book: &Book, id: &str) -> bool {
+pub(super) fn is_played(book: &Book, id: &str) -> bool {
     book.position(id)
         .is_some_and(|at| book.events()[at].run.is_some())
 }
@@ -150,22 +150,13 @@ fn rewards_block(reference: &str, xp: Option<&str>, loot: &[String]) -> String {
     block
 }
 
-fn result_words(
-    fight: &str,
-    found: &Found,
-    include_xp: bool,
-    (xp, fights): (u64, usize),
-) -> String {
+fn result_words(fight: &str, found: &Found, include_xp: bool) -> String {
     let (_, sum, unknown) = found.xp_line();
     let mut words = format!("Rewards for “{fight}” added under Loot and rewards. ");
-    if include_xp {
-        let own = crate::difficulty::xp_words(sum);
-        let xp = crate::encounter_run::grouped_number(xp);
-        let fights = design::count(fights, "fight", "fights");
-        words.push_str(&format!("{own}. XP this session: {xp} for {fights}."));
-    } else {
-        words.push_str("XP left out.");
-    }
+    words.push_str(&match include_xp {
+        true => format!("{}.", crate::difficulty::xp_words(sum)),
+        false => "XP left out.".to_owned(),
+    });
     match found.not_rolled {
         0 => {}
         1 => words.push_str(" 1 loot roll was not made."),
@@ -449,7 +440,7 @@ impl Sessions {
         let end = block.len() - 1;
         let mut listed = false;
         let wrote = self.write_rewards(note, |draft| {
-            let (at, _) = draft.add_rewards(note, |text| {
+            let added = draft.add_rewards(note, |text| {
                 // A sync can have brought them a moment ago.
                 let there = listed_loot(text).get(event).cloned();
                 listed = there.is_some_and(|there| !there.review || offer.review != Some(there));
@@ -457,16 +448,16 @@ impl Sessions {
                     id: event.clone(),
                     block,
                 })
-            })?;
-            Ok((at, xp_in_note(&draft.body, &|id| is_played(book, id))))
+            });
+            Ok(added?.0)
         });
         if listed {
             return Ok(None);
         }
-        let (at, tonight) = wrote.map_err(|why| fail(&why))?;
+        let at = wrote.map_err(|why| fail(&why))?;
         self.acts.done(
             object(&owner),
-            result_words(&fight, &found, offer.include_xp, tonight),
+            result_words(&fight, &found, offer.include_xp),
             "Undo add rewards",
             move |sessions| {
                 let undone =
