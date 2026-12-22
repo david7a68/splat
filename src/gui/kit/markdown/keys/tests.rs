@@ -64,6 +64,12 @@ fn keys_change_only_what_they_say() {
             "- Vault\n- Trap‸\n\n      fire()",
             Some("- Vault\n  - Trap‸\n\n        fire()"),
         ),
+        (
+            Nest,
+            "- one\n- two‸\n  ```\n   x\n  y\n  ```",
+            Some("- one\n  - two‸\n    ```\n     x\n    y\n    ```"),
+        ),
+        (Nest, "- one\n- two‸\n  ```\n \tx\n  ```", None),
         (Strong, "a« word »b", Some("a« **word** »b")),
         (Strong, "«- [ ] task»", Some("«- [ ] **task»**")),
         (Strong, "a «**word**» b", Some("a «word» b")),
@@ -85,6 +91,7 @@ fn keys_change_only_what_they_say() {
         (Strong, "[[Ford|«Bridge»]]", Some("[[Ford|**«Bridge»**]]")),
         (Strong, "D&«amp»;D", None),
         (Strong, "«Gate\n---»", None),
+        (Strong, "«word\n\n#   \n»", Some("**«word**\n\n#   \n»")),
     ];
     let faults: Vec<_> = cases
         .iter()
