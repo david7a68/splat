@@ -356,7 +356,7 @@ impl<'a> Sheet<'a> {
             }
             None
         });
-        let reveal = open && self.root.pages.party.reveals(&key);
+        let reveal = open && !self.run && self.root.pages.party.reveals(&key);
         let show = {
             let key = key.clone();
             move |root: &mut SplatRoot| {
@@ -411,7 +411,13 @@ impl<'a> Sheet<'a> {
             .children(lookup)
             .child(close);
         let reader = action_tile::spell_reader(part("reader"), title, words);
-        let reader = reader.when(!self.run, |reader| reader.max_h(gpui::relative(0.4)));
+        let reader = if self.run {
+            let reveal = self.root.pages.party.reveals(&spell.key);
+            let reveal = reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least));
+            reader.relative().children(reveal)
+        } else {
+            reader.max_h(gpui::relative(0.4))
+        };
         kit::target(reader, "Spell reader").into_any_element()
     }
 
