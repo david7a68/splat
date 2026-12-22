@@ -956,6 +956,8 @@ impl MenuButton {
 
     /// A menu on a line that shows a status.
     pub fn status(id: impl Into<ElementId>, trigger: super::status::StatusLink) -> Self {
+        let id = id.into();
+        let trigger = trigger.named((id.clone(), "trigger").into());
         Self::from_trigger(id, MenuTrigger::Status(trigger))
     }
 
@@ -965,7 +967,7 @@ impl MenuButton {
         trigger: super::status::StatusLink,
         make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
-        let mut button = Self::status(id, trigger);
+        let mut button = Self::from_trigger(id, MenuTrigger::Status(trigger));
         button.popover = Some(Box::new(make));
         button
     }

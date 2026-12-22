@@ -129,6 +129,11 @@ pub fn status_link(id: impl Into<ElementId>, state: Status) -> StatusLink {
 }
 
 impl StatusLink {
+    pub(super) fn named(mut self, id: ElementId) -> Self {
+        self.id = id;
+        self
+    }
+
     /// The link opens a layer, which its glyph shows.
     pub(crate) fn opens(mut self, open: bool, glyph: &'static str) -> Self {
         self.opens = Some((open, glyph));

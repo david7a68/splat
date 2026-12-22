@@ -1159,7 +1159,8 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         self.follow(view);
         let decorate = self.decorate(&id, view, cx);
-        let stop = self.tab_row(view);
+        let active = self.active(view);
+        let stop = self.tab_row(view, active);
         let rows = move |range: Range<usize>, window: &mut Window, cx: &mut App| {
             let stop = stop(range.clone());
             let drawn = rows(range.clone(), window, cx);
@@ -1173,9 +1174,13 @@ impl<V: 'static> Keys<V> {
         self.named(&id, name, |frame| frame.child(rows), cx)
     }
 
-    /// The row of the list's Tab stop, among the rows in a range.
-    fn tab_row(&self, view: &mut V) -> impl Fn(Range<usize>) -> Option<usize> + 'static {
-        let active = self.active(view);
+    /// The row of the list's Tab stop, among the rows in a range: one that is drawn, so that the
+    /// list hears its keys.
+    fn tab_row(
+        &self,
+        view: &mut V,
+        active: Option<usize>,
+    ) -> impl Fn(Range<usize>) -> Option<usize> + 'static {
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
         move |mut range| {
             active.filter(|at| range.contains(at)).or_else(|| {
@@ -1213,7 +1218,8 @@ impl<V: 'static> Keys<V> {
         let id = id.into();
         self.follow(view);
         let decorate = self.decorate(&id, view, cx);
-        let stop = self.tab_row(view)(0..self.count);
+        let active = self.active(view);
+        let stop = self.tab_row(view, active)(0..self.count);
         let rows = (0..)
             .zip(rows)
             .map(|(at, row)| decorate(at, row, stop, window, cx));
@@ -1256,7 +1262,7 @@ impl<V: 'static> Keys<V> {
         let start = (left / width).floor() as usize;
         let end = (((left + room) / width).ceil() as usize).min(self.count);
         let decorate = self.decorate(&id, view, cx);
-        let stop = self.tab_row(view)(start..end);
+        let stop = self.tab_row(view, active)(start..end);
         let space = |count: usize| div().flex_none().w(width * count as f32);
         let rows = (start..end)
             .map(|at| {
@@ -1318,7 +1324,7 @@ impl<V: 'static> Keys<V> {
             list.reveal(row);
         }
         let (top, shown) = (list.top_row(state), list.visible_active());
-        let stop = shown.or_else(|| self.tab_row(view)(top..self.count));
+        let stop = shown.or_else(|| self.tab_row(view, None)(top..self.count));
         let decorate = self.decorate(&id, view, cx);
         let rows =
             super::virtual_list::measured_column(id.clone(), state, move |at, window, cx| {

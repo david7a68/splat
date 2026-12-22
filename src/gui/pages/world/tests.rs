@@ -7415,8 +7415,6 @@ fn window_history_layout() {
                 shell.settle();
                 assert!(target.bottom() + menu.offset().y < menu.bounds().top());
                 shell.press(key);
-                shell.expect_unclipped(&choice);
-                shell.press(key);
                 assert_eq!(shell.selected_world_note(), Some(note_id(shell, &choice)));
             }
             History {
