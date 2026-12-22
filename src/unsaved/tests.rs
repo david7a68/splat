@@ -360,5 +360,8 @@ fn unfinished_work_follows_its_editor() {
     shell.click_through(&["Prep", "Open in Encounters"]);
     assert_eq!(shell.page(), Page::Run);
     shell.press("tab shift-tab");
-    shell.expect_words("Save or discard the open encounter first.");
+    let reason = "Save or discard the open encounter first.";
+    shell.expect_words(reason);
+    shell.update_and_notify(|root| root.app.encounters.discard_draft());
+    assert!(!shell.shows_text(reason));
 }
