@@ -59,6 +59,8 @@ fn restore_only_a_window_the_dm_can_use() {
         (-1840., 80., true),
         (-600., 50., true),
         (300., 80., true),
+        (1300., 0., false),
+        (0., 720., false),
     ] {
         let window = rect(x, y, 1200., 800.);
         assert_eq!(
@@ -127,7 +129,7 @@ fn window_settings_retry_without_a_page_change() {
     let retry = |shell: &mut Shell| {
         shell.update_and_notify(|root| {
             let expired = std::time::Instant::now() - std::time::Duration::from_secs(6);
-            root.state_retry = Some((expired, false));
+            root.state_retry = Some(expired);
         })
     };
     retry(&mut shell);
@@ -321,16 +323,15 @@ fn the_rail_shows_every_fault_and_draft() {
         };
         let [live, lookup, settings] = fixed(&mut shell);
         let fault = shell.expect_bounds("Timeline not readable", "an unsupported file");
-        let first = shell.expect_bounds("Session draft", "an unsent session");
-        let last = shell.expect_bounds("Package draft", "an unsent package");
-        assert!(fault.bottom() <= first.top() && first.bottom() <= last.top());
+        let drafts = shell.expect_bounds("Unsaved changes", "the drafts menu");
+        assert!(fault.bottom() <= drafts.top());
         shell.capture(&format!("shell-statuses__01__{w}x{h}"));
         shell.scroll(
             point(fault.center().x, (live.bottom() + lookup.top()) / 2.),
             ScrollDelta::Lines(point(0., -10.)),
             Modifiers::default(),
         );
-        assert!(shell.expect_unclipped("Package draft").bottom() <= lookup.top());
+        assert!(shell.expect_unclipped("Unsaved changes").bottom() <= lookup.top());
         assert_eq!(fixed(&mut shell), [live, lookup, settings]);
         shell.click("Timeline not readable");
         assert_eq!(shell.page(), Page::Timeline);
@@ -540,7 +541,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     shell.capture("gpui-escape__01-local-write-error__1200x800");
     shell.press("escape");
     shell.expect_contains(&cause);
-    shell.click("Session draft");
+    shell.open_draft("New session");
     let path = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::remove_dir(&path).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
@@ -657,19 +658,17 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(!locked(&mut shell), "an empty form holds nothing");
     shell.type_text("The winter court");
     assert!(locked(&mut shell));
-    shell.click_through(&["Library", "Session draft"]);
+    shell.click("Library");
+    shell.open_draft("New session");
     let title = shell.update_app(|app| app.sessions.form.clone().unwrap().title);
     assert_eq!(title, "The winter court");
     shell.click_through(&["Create session", "Plan", "Add a scene"]);
     assert!(!locked(&mut shell));
     shell.type_text("A warning");
     assert!(locked(&mut shell));
-    shell.click_through(&[
-        "Library",
-        "Scene draft",
-        "id:plan-scene-cancel",
-        "Templates",
-    ]);
+    shell.click("Library");
+    shell.open_draft("Scene draft");
+    shell.click_through(&["id:plan-scene-cancel", "Templates"]);
     assert!(!locked(&mut shell));
     shell.type_in("New template", "Winter");
     assert!(!locked(&mut shell), "a short name holds nothing");
@@ -698,11 +697,12 @@ fn each_campaign_keeps_its_own_drafts() {
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     assert!(!shell.read_app(|app| app.library.package_draft() || app.party.by_hand.dirty()));
     assert_eq!(switch(&mut shell, HARBOR), harbor);
-    shell.click("Character draft");
+    shell.open_draft("Character draft");
     let character =
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone());
     assert_eq!(character, "Taryn");
-    shell.click_through(&["id:party-hand-discard", "Package draft"]);
+    shell.click("id:party-hand-discard");
+    shell.open_draft("Package draft");
     let package = shell.update_app(|app| app.library.package.path.clone());
     assert_eq!(package, "Sources/Weather");
     shell.click("Package folder");
@@ -1050,8 +1050,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     let was = shell.campaign().id;
     shell.click("Active campaign: The Emberfall Marches");
     assert!(shell.shows_text(reason));
-    let encounter = shell.read_app(|app| format!("Resume {}", app.encounters.draft_word()));
-    shell.expect_unclipped(&encounter);
+    shell.expect_unclipped("Encounter draft");
     shell.capture("gpui-switcher-locked__01-reason__1200x800");
     shell.click("Close campaign");
     assert!(shell.campaign().id == was && shell.shows_text(reason));
@@ -1059,9 +1058,9 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(!shell.shows_text(reason));
     shell.press("enter tab shift-tab");
     assert!(shell.shows_text(reason) && shell.read_window(kit::menu::keyboard_inside));
-    shell.click("Resume Library draft");
+    shell.click("Library draft");
     assert_eq!(shell.page(), Page::Library);
-    shell.click_through(&["id:active-campaign", &encounter]);
+    shell.click_through(&["id:active-campaign", "Encounter draft"]);
     assert_eq!(shell.page(), Page::Encounters);
     // A menu or a field in Lookup keeps both page drafts untouched.
     shell.click("id:roster-menu:actor_wolf_1-button");
@@ -1271,22 +1270,18 @@ fn discard_and_close_leaves_the_file() {
     let file = shell.read_app(|app| app.library.open_file().unwrap());
     let before = std::fs::read_to_string(&file).unwrap();
     assert!(!shell.close_window());
-    let earlier = shell.read_app(super::CloseReview::read).unwrap();
-    shell.press("escape");
-    assert!(!shell.close_window());
-    assert!(!shell.update(|root, _, _| earlier.discard(root)));
     shell.press("escape");
     shell.click_through(&["id:nav-Session", "New session"]);
     assert!(!shell.close_window());
     // An edit arrives while the warning is open.
-    let library_only = shell.read_app(super::CloseReview::read).unwrap();
+    let library_only = shell.update(|root, _, _| root.unsaved_items());
     shell.update_and_notify(|root| {
         use crate::sessions::page::FormField;
         let sessions = &mut root.app.sessions;
         sessions.gv_form_set(FormField::Title, "A winter night");
         sessions.gv_form_set(FormField::Date, "2026-");
     });
-    assert!(!shell.update(|root, _, _| library_only.discard(root)));
+    assert!(!shell.update(|root, _, _| root.close_and_lose(&library_only)));
     assert!(shell.bounds("Save and close").is_none());
     assert!(shell.click_to_close("Close and lose changes"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);

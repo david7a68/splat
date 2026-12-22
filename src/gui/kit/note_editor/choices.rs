@@ -163,35 +163,26 @@ impl PickerSource<LinkView> for Rows {
 }
 
 fn notes(view: &LinkView, query: &str) -> Found {
-    let links = &view.links;
-    let rank = |at: usize| links.completion_rank(at, query);
-    let typed = !query.is_empty();
-    let found = typed.then(|| links.find(query, BEST));
-    let (mut hits, total) = found.unwrap_or_default();
-    hits.sort_by_cached_key(|&at| rank(at).unwrap_or((u8::MAX, false)));
+    let found = (!query.is_empty()).then(|| view.links.find(query, BEST));
+    let (hits, total) = found.unwrap_or_default();
     view.found.set((hits.len(), total));
-    let best = hits.first().and_then(|&at| rank(at));
-    let tie = best.is_some() && hits.get(1).is_some_and(|&at| rank(at) == best);
-    let rows = hits.iter().filter_map(|&at| {
-        let row = links.row(at)?;
-        let mut words = row.words;
-        if let Some(alias) = links.matched_alias(at, query) {
-            words = format!("{words} · {alias}").into();
+    let best = hits.first().and_then(|hit| hit.rank);
+    let tie = best.is_some() && hits.get(1).is_some_and(|hit| hit.rank == best);
+    let prose = best.is_none() && !hits.is_empty();
+    let rows = hits.into_iter().map(|hit| {
+        let kind = hit.kind.filter(|_| tie && hit.rank == best);
+        let mut words = hit.row.words;
+        for more in hit.alias.into_iter().chain(kind) {
+            words = format!("{words} · {more}").into();
         }
-        if tie
-            && rank(at) == best
-            && let Some(kind) = links.note_type(at)
-        {
-            words = format!("{words} · {kind}").into();
-        }
-        let detail = row.detail.unwrap_or(Detail::Words("".into()));
-        Some((LinkKey::Note(row.key), words, detail))
+        let detail = hit.row.detail.unwrap_or(Detail::Words("".into()));
+        (LinkKey::Note(hit.row.key), words, detail)
     });
     Found {
         rows: rows.collect(),
         ranked: true,
         first: (!tie).then_some(0),
-        prose: best.is_none() && !hits.is_empty(),
+        prose,
         ..Found::default()
     }
 }

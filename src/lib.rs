@@ -32,29 +32,24 @@ mod trackers;
 mod ui_state;
 mod unsaved;
 use splat_campaign_packages::campaign_content;
-use splat_content_ui::rolls;
 use splat_content_ui::{
-    art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic,
+    art, campaigns, canvas, content_workspace, copy_dialog, dndbeyond, hermetic, history, lookup,
+    lookup::card::Destination, markdown_view, matching, persistence, requests, requests::Ask,
+    roll_table, rolls,
 };
-use splat_content_ui::{
-    history, lookup, lookup::card::Destination, markdown_view, matching, persistence, requests,
-    requests::Ask, roll_table,
-};
-#[cfg(test)]
-use splat_content_ui::{sheet_writer, test_support};
 pub use splat_design::{design, state_context};
-#[cfg(test)]
-use splat_encounters_ui::encounter_settings;
-use splat_encounters_ui::encounter_settings::CombatFolder;
-use splat_encounters_ui::{encounter_run, encounters};
+use splat_encounters_ui::{encounter_run, encounter_settings::CombatFolder, encounters};
 use splat_library_page::library;
-#[cfg(test)]
-use splat_party::combat_sync;
 use splat_party::party;
-#[cfg(test)]
-use splat_sessions_ui::recording;
 use splat_sessions_ui::{credentials, processing, sessions, sessions::page::PlanAct, timeline};
 use unsaved::SettingsForm;
+#[cfg(test)]
+use {
+    splat_content_ui::{sheet_writer, test_support},
+    splat_encounters_ui::encounter_settings,
+    splat_party::combat_sync,
+    splat_sessions_ui::recording,
+};
 mod world {
     pub use splat_content_ui::world::*;
     pub use splat_world_page::page;
@@ -97,7 +92,6 @@ struct Splat {
     rail_preview: Option<(Option<Uuid>, rolls::RailPreview)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
-    started: bool,
     close_state: CloseState,
     file_writes: splat_campaign::changes::FileWrites,
     library: library::Library,
@@ -113,7 +107,6 @@ struct Splat {
     encounters: encounters::Encounters,
     lookup: lookup::Lookup,
     trackers: trackers::Trackers,
-    /// The events that `Add to Timeline` made from a tracker act.
     tracker_events: design::Acts<Splat>,
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
@@ -158,15 +151,14 @@ impl Default for Splat {
         Self {
             page: Default::default(),
             campaign_tabs: Default::default(),
-            settings_tab: SettingsTab::default(),
-            encounter_section: EncounterSection::default(),
+            settings_tab: Default::default(),
+            encounter_section: Default::default(),
             encounter_search_origin: None,
             party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             shown_page: Default::default(),
             rail_preview: None,
             notes_gave_way: false,
-            started: false,
             close_state: CloseState::Open,
             file_writes: Default::default(),
             library: library::Library::default(),
@@ -203,7 +195,6 @@ impl Default for Splat {
 
 pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
 
-/// Run is a page within the Encounters section.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
 enum Page {
     Screen,
@@ -219,12 +210,14 @@ enum Page {
     Settings,
 }
 
-/// A wait for Apply always ends in a fresh check of what closing would lose.
-#[derive(Clone, PartialEq)]
+/// A wait for Apply holds the losses that the DM accepted. It ends in a fresh check of them.
+#[derive(Default, PartialEq)]
 enum CloseState {
+    #[default]
     Open,
-    Prompt(design::memo::Revision),
-    AfterApply(Option<Box<gui::CloseReview>>),
+    /// The files that a partial Save and close saved.
+    Prompt(Vec<String>),
+    AfterApply(Vec<unsaved::Work>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -250,7 +243,6 @@ impl PageTab {
 }
 
 impl Page {
-    /// The name, the icon, and what the page is for.
     fn facts(self) -> (&'static str, &'static str, &'static str) {
         use gui::icons;
         match self {
@@ -395,7 +387,6 @@ impl Splat {
         self.copy_dialog.is_some() || self.close_state != CloseState::Open
     }
 
-    /// Each campaign keeps its own tab for the session.
     fn campaign_tab(&self) -> CampaignTab {
         let tab = self
             .campaigns
@@ -410,15 +401,12 @@ impl Splat {
         }
     }
 
-    /// Restore what this computer remembers, before the first frame.
     fn restore(&mut self) -> ui_state::UiState {
-        self.started = true;
         let saved = self.ui_store.load();
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
-        let places = saved.session_places.get(ui_state::MAIN_WINDOW);
-        self.sessions.places = places.cloned().unwrap_or_default();
+        self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.opened.clone_from(&saved.party_member);
@@ -443,7 +431,7 @@ impl Splat {
     fn ui_state_now(
         &self,
         column_widths: std::collections::BTreeMap<String, f32>,
-        windows: std::collections::BTreeMap<String, ui_state::WindowPlace>,
+        window: Option<ui_state::WindowPlace>,
     ) -> ui_state::UiState {
         let run = self.encounters.run();
         // With a run open, Close fight goes back to the page it began on after a restart.
@@ -454,7 +442,7 @@ impl Splat {
         };
         ui_state::UiState {
             column_widths,
-            windows,
+            window,
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
@@ -462,7 +450,7 @@ impl Splat {
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
             page: Some(page.name().to_owned()),
-            session_places: self.ui_store.with_places(&self.sessions.places),
+            session_places: self.sessions.places.clone(),
             open_run: run.and_then(|run| {
                 Some(ui_state::OpenRun {
                     campaign: self.campaigns.active_id()?,
@@ -791,7 +779,6 @@ impl Splat {
         self.in_lookup(lookup::Lookup::toggle);
     }
 
-    /// One panel beside the page at a time.
     fn in_lookup<T>(&mut self, show: impl FnOnce(&mut lookup::Lookup) -> T) {
         self.notes_give_way();
         show(&mut self.lookup);
@@ -924,7 +911,6 @@ impl Splat {
         };
     }
 
-    /// What the copy dialog asked for as it drew.
     pub(crate) fn follow_copy_dialog(&mut self, open: bool) {
         let Some(dialog) = &mut self.copy_dialog else {
             return;
@@ -1185,7 +1171,6 @@ impl Splat {
         self.in_lookup(|lookup| lookup.open_creature_result(id));
     }
 
-    /// Opens a file with a fault on the page that repairs it.
     fn repair(&mut self, repair: requests::LibraryRepair) {
         let requests::LibraryRepair { path, link } = repair;
         let active = self.campaigns.active_campaign();
@@ -1211,7 +1196,6 @@ impl Splat {
         }
     }
 
-    /// Lookup's generated NPC, on the World page.
     fn show_generated(&mut self) {
         if self.world_page.has_generated() {
             if let Some(name) = self.lookup.generated().map(|npc| npc.name.as_str()) {
@@ -1224,7 +1208,6 @@ impl Splat {
         self.page = Page::World;
     }
 
-    /// What Lookup shows of a session or an event, on its page.
     fn open_written(&mut self, place: lookup::WrittenIn, excerpt: Option<&lookup::Excerpt>) {
         match place {
             lookup::WrittenIn::Session(id) => {
@@ -1285,22 +1268,15 @@ impl Splat {
         self.page = Page::Encounters;
     }
 
-    /// A press in the plan that another page answers.
     pub(crate) fn plan_act(&mut self, act: PlanAct) {
         use encounters::ListAction;
         let session = self.sessions.selected_id();
         match act {
-            PlanAct::StartFight(path) => {
-                self.open_fight(|page, open| page.list_act(ListAction::Run(path), open));
-            }
-            PlanAct::Resume(run) => {
-                self.open_fight(|page, open| page.list_act(ListAction::Resume(run), open));
-            }
-            PlanAct::ContinueFight(run) => {
-                self.open_fight(|page, open| page.list_act(ListAction::ContinueFight(run), open));
-            }
+            PlanAct::StartFight(path) => self.act_on_fight(ListAction::Run(path)),
+            PlanAct::Resume(run) => self.act_on_fight(ListAction::Resume(run)),
+            PlanAct::ContinueFight(run) => self.act_on_fight(ListAction::ContinueFight(run)),
             PlanAct::WholeRun(path) => {
-                self.open_fight(|page, open| page.open_saved_run(&path, open));
+                self.open_fight(|page, open| page.open_saved_run(&path, open))
             }
             PlanAct::NewFight => {
                 // Encounters shows the draft that refuses it.
@@ -1354,6 +1330,10 @@ impl Splat {
         refused.take_if(|(session, group)| {
             *session != shown || !encounters.plan_refusal_stands(*group)
         });
+    }
+
+    fn act_on_fight(&mut self, act: encounters::ListAction) {
+        self.open_fight(|page, open| page.list_act(act, open));
     }
 
     /// Opens a fight that the plan or a DM screen tile shows. A refusal shows on that page.
@@ -1462,7 +1442,6 @@ impl Splat {
         self.update_carry();
     }
 
-    /// The open run's place in the Timeline.
     fn follow_fight(&mut self, closing: Option<Option<Uuid>>) {
         let fact = self.encounters.run().map(encounter_run::Run::timeline_fact);
         if fact == self.timeline.open_fight {
