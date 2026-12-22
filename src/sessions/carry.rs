@@ -1356,9 +1356,7 @@ impl Sessions {
             };
             PreviewContent::Warning(design::outcome::fault_words(&gone).as_str().to_owned())
         };
-        let fault = |fault: EmbedFault| {
-            PreviewContent::Warning(design::outcome::fault_words(&fault).as_str().to_owned())
-        };
+        let fault = |fault: EmbedFault| PreviewContent::Warning(fault.words(name));
         let part = |text: String| crate::lookup::embed::part(body_of(&text), heading);
         let source = open.and_then(|note| {
             Some(crate::lookup::NoteFile::session(
@@ -1371,9 +1369,7 @@ impl Sessions {
             // that matches a session path unless the heading is missing.
             crate::world::Go::Missing(_) => match (paths.named(name), heading) {
                 ([], Some(heading)) => gone(heading),
-                ([], None) => fault(EmbedFault::Missing {
-                    name: name.to_owned(),
-                }),
+                ([], None) => fault(EmbedFault::Missing),
                 (&[note], Some(heading))
                     if fs::read_to_string(&self.notes[note].path)
                         .ok()
@@ -1387,9 +1383,7 @@ impl Sessions {
             crate::world::Go::Item(at, _) => {
                 let item = &index.items[at];
                 if open.is_some_and(|note| note.path.ends_with(&item.entry.path)) {
-                    fault(EmbedFault::Itself {
-                        name: name.to_owned(),
-                    })
+                    fault(EmbedFault::Itself)
                 } else if !item.is_campaign_note() {
                     return None;
                 } else if item.note_role() == Some(crate::world::Role::Session) {
@@ -1409,26 +1403,18 @@ impl Sessions {
                         fs::read_to_string(campaign.path.join(&item.entry.path)).ok()
                     });
                     match text.map(part) {
-                        None => fault(EmbedFault::Unreadable {
-                            name: name.to_owned(),
-                        }),
+                        None => fault(EmbedFault::Unreadable),
                         Some(Some(words)) => PreviewContent::Embed {
                             from: EmbedFrom::Note(item.entry.id),
                             file: crate::lookup::NoteFile::of(&item.entry),
                             label: item.entry.name.clone(),
                             words: super::words_to_read(&words),
                         },
-                        Some(None) => fault(EmbedFault::NoSection {
-                            name: name.to_owned(),
-                            heading: heading?.to_owned(),
-                        }),
+                        Some(None) => fault(EmbedFault::NoSection(heading?)),
                     }
                 }
             }
-            crate::world::Go::Many(found, _) => fault(EmbedFault::Many {
-                name: name.to_owned(),
-                count: found.len(),
-            }),
+            crate::world::Go::Many(found, _) => fault(EmbedFault::Many(found.len())),
             _ => return None,
         })
     }

@@ -2,7 +2,7 @@
 //! Its rows are immutable, and each snapshot maps its rows to its own positions.
 use crate::{
     content::{self, Entry},
-    library::{creature, presentation},
+    library::presentation,
     matching::{Rank, Typed, fts},
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
@@ -21,11 +21,7 @@ pub(crate) fn prose(entry: &Entry) -> String {
         return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
     }
     let visible = crate::note_editor::comments::without_comments(&entry.body);
-    let body = if creature::has_stats(entry) {
-        creature::without_vitals(entry, &visible)
-    } else {
-        content::stat_blocks::reading_body(entry, &visible)
-    };
+    let body = content::stat_blocks::reading_body(entry, &visible);
     let mut out = crate::library::reader::spell_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {
         let source = if content::has_data_marker(section.body) {
@@ -80,9 +76,8 @@ fn digest(entry: &Entry) -> [u8; 32] {
         let vitals = content::stat_blocks::reading_vitals(entry);
         format!("{:?}", vitals.collect::<Vec<_>>())
     };
-    let stats = creature::has_stats(entry);
     let (kind, name, body) = (&entry.kind, &entry.name, &*entry.body);
-    Sha256::digest(format!("{stats}\0{kind}\0{shown}\0{name}\0{body}")).into()
+    Sha256::digest(format!("{kind}\0{shown}\0{name}\0{body}")).into()
 }
 
 type Root = Option<PathBuf>;
@@ -296,17 +291,6 @@ impl Bodies {
                 .collect(),
             ..Self::default()
         }
-    }
-
-    pub fn initial_letters(&self, count: usize) -> Vec<u64> {
-        debug_assert!(!self.has_edits());
-        let mut masks = vec![0; count];
-        for source in self.sources() {
-            for &(_, at, mask) in &source.positions {
-                masks[at] = mask;
-            }
-        }
-        masks
     }
 
     fn sources(&self) -> impl Iterator<Item = &Source> {

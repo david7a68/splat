@@ -26,7 +26,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         .collect();
     assert_eq!(paths.len(), 2, "fixture: two package entries");
     let outside = b"---\nsplat_kind: [\n---\nAn outside edit.\n".to_vec();
-    // Writes `after` over each file and returns the edits, as an action would.
     let edit = |tag: &str| {
         let files = paths
             .iter()
@@ -38,7 +37,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .collect();
         ContentEdits::write(files).unwrap()
     };
-    // A link update that wrote `files` of the two: [1] is the one `change_outside` changes.
     let link_edit_of = |tag: &str, files: &[usize]| {
         let written = files
             .iter()
@@ -51,7 +49,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         crate::link_rename::LinkEdits::fixture(written)
     };
     let link_edit = |tag: &str| link_edit_of(tag, &[1]);
-    // Changes one file outside Splat, reloads, and returns the raw bytes left on disk.
     let change_at = |library: &mut Library, at: usize| {
         let target = root.join(&paths[at]);
         let kept = fs::read(&target).unwrap();
@@ -69,7 +66,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     };
     let change_outside = |library: &mut Library| change_at(library, 1);
 
-    // `Undo separate entries`: the batch.
     let mut library = Library::default();
     let key = crate::content_workspace::RepairKey {
         owner: OwnerKey::Package(original.id),
@@ -104,8 +100,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         );
     }
 
-    // Another writer can replace the file before Library's next reload, even
-    // with the same words. Only its completed action ends the earlier one.
     library.kept.set_identities(kept::FolderRepair {
         key: key.clone(),
         edits: edit("same words"),
@@ -131,7 +125,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "the next draw ends the older action and its mark only after a completed write"
     );
 
-    // `Undo separate entry`: one file.
     let text = fs::read_to_string(root.join(&paths[1])).unwrap();
     let separated =
         crate::content_workspace::new_note_identity(&text, &paths[1], Uuid::new_v4()).unwrap();
@@ -152,7 +145,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
 
     fs::write(root.join(&paths[1]), text).unwrap();
 
-    // The copy is created first. Its referring note is replaced last.
     let referring = fs::read_to_string(root.join(&paths[0])).unwrap();
     for at in [1, 0] {
         use splat_campaign::file_batch::{Change, FileAct};
@@ -191,7 +183,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         fs::write(root.join(&paths[0]), &referring).unwrap();
     }
 
-    // `Undo link update`.
     library.kept.link_edits.record(LinkResult {
         owner: Uuid::nil(),
         source: OfferSource {
@@ -207,9 +198,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert!(!library.kept.link_edits.is_empty());
     change_outside(&mut library);
     assert!(library.kept.link_edits.is_empty());
-    // A link update of both files: the outside edit of [1] (which `change_outside` then takes
-    // back, so [1] holds the update's bytes again) takes [1] out of its Undo for good. The
-    // result stays for [0], and its Undo puts back [0] only and names [1].
     let owner = LinkOwner {
         id: Uuid::nil(),
         root: root.clone(),
@@ -264,7 +252,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     library.forget_changed_undos();
     assert!(library.kept.link_edits.is_empty());
 
-    // `Undo package choice`: only the package choices count.
     let mut document = CampaignDocument::load(&campaign).unwrap();
     library.kept.set_package_use(SelectionUndo {
         campaign: campaign.clone(),
@@ -288,9 +275,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert!(library.kept.package_use().is_none() && library.kept.marks() == 0);
     assert_eq!(fs::read(&campaign_file).unwrap(), cleared);
     fs::write(&campaign_file, saved).unwrap();
-    // M-L0.4b, proof 5 (note §4): a write that fails keeps `Undo package choice`, with the
-    // error, so the DM can try again; with the file writable, the next Undo puts the choices
-    // back. Choices changed since end it, with the words that say so.
     let choices = CampaignDocument::load(&campaign).unwrap().selections;
     assert!(!choices.is_empty(), "fixture: the campaign has choices");
     let with_choices = fs::read(&campaign_file).unwrap();
@@ -300,7 +284,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         after: choices.clone(),
     };
     library.kept.set_package_use(choice_undo());
-    // Reopening an exact copy under the same ID must not transfer either Undo.
     let mut twin = campaign.clone();
     twin.path = temp.path().join("other-campaign-folder");
     fs::create_dir(&twin.path).unwrap();
@@ -308,8 +291,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     fs::write(&twin_file, &with_choices).unwrap();
     let mut reopened = Campaigns::at(temp.path().join("other-campaign-settings.json"));
     reopened.open_for_test(&twin);
-    // Even without a package choice, both the footer and a delayed press
-    // belong to the campaign folder that made or removed the note.
     {
         let mut entries = Library {
             loaded: Some(load_all(campaigns.modules(), Some(&campaign)).unwrap()),
@@ -409,15 +390,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         library.error
     );
     fs::set_permissions(&campaign_file, writable.clone()).unwrap();
-    // Astra on 3a2f6d42: a file that cannot be READ keeps it too, and so does a reload
-    // while it still cannot be read (`forget_changed_undos`): only a read that proves the
-    // choices differ ends it. Once the file reads again, a reload keeps it (its choices are
-    // the same) and its Undo works.
     let mut unreadable = writable.clone();
     std::os::unix::fs::PermissionsExt::set_mode(&mut unreadable, 0o000);
     fs::set_permissions(&campaign_file, unreadable).unwrap();
-    // While it cannot be read, a new entry made in the package cannot be chosen for the
-    // campaign: the app's own words first, checked, then the system's cause.
     let (_, usage) = crate::content_workspace::WholePackages::default()
         .create(OwnerKey::Package(original.id), true, campaigns, || {
             Entry::parse("New.md", &note_text("New", "rule", None)).map(|entry| (entry, ()))
@@ -475,8 +450,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     library.error = None;
     fs::write(&campaign_file, with_choices).unwrap();
 
-    // `Undo package registration`: a copied file changed. Each registration result lives in
-    // its store entry, with all its Undo needs (review of PR 367, points 1 to 4).
     let copy_folder = |name: &str| {
         let copied = temp.path().join(name);
         fs::create_dir(&copied).unwrap();
@@ -496,7 +469,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         library.register_copy(campaigns).unwrap();
         library.shown_registration(campaigns).unwrap()
     };
-    // A reload: every write makes one, and so does `Reload from disk`.
     let reload = |library: &mut Library, campaigns: &Campaigns| {
         library.forget_changed_undos();
         library.reconcile_registrations(campaigns);
@@ -530,7 +502,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert!(refusal.contains("campaign folder changed"), "{refusal}");
     assert_eq!(fs::read(&campaign_file).unwrap(), registered);
     assert_eq!(fs::read(&twin_file).unwrap(), registered);
-    // Round 23 AD1: the result says what the registration chose, not the campaign's use now.
     assert_eq!(
         words(&library, &a).as_deref(),
         Some("Registered “Reaches”, with every entry chosen for this campaign."),
@@ -550,8 +521,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     fs::write(&manifest, &written).unwrap();
     reload(&mut library, campaigns);
     assert!(!blocked(&library, &a));
-    // Another edit of the campaign file keeps Undo: Undo takes out only the copy's choices,
-    // so the edit stays (it used to block Undo, which restored the whole file).
     let campaign_file = campaign
         .path
         .join(&CampaignDocument::load(&campaign).unwrap().path);
@@ -566,9 +535,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "an edit that leaves the choices of the copy keeps the clause"
     );
 
-    // R11 (row 127, G147): result A (this registration) and an unrelated result B (a link
-    // update of another entry). The copy's use changes: A's clause ends at the reload, its
-    // Undo stays, and B stays.
     let b = || LinkResult {
         owner: Uuid::nil(),
         source: OfferSource {
@@ -600,8 +566,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         .inverse_files()
         .unwrap();
 
-    // Point 1: A's source change, then copy C registered and its registration undone: A's
-    // source change stays on disk and with A.
     let c_folder = copy_folder("copied-c");
     let choices_before_c = fs::read(&campaign_file).unwrap();
     let c = register(&mut library, campaigns, &c_folder, true);
@@ -624,7 +588,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     }
     assert_eq!(library.shown_registration(campaigns), Some(a));
 
-    // Undo of the use change does not bring the clause back: it ended.
     library.press_line(LibraryPress::UndoRosters, &a, campaigns);
     reload(&mut library, campaigns);
     assert!(library.rosters.get(&a).is_none());
@@ -632,8 +595,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         words(&library, &a).as_deref(),
         Some("Registered “Reaches”.")
     );
-    // Undo of A: its words go with its data (the copy unregistered, its choices out of the
-    // campaign), B stays, and the campaign file keeps its other edit.
     let modules = campaigns.modules().len();
     library.press_line(LibraryPress::UndoRegistration, &a, campaigns);
     assert!(library.error.is_none(), "{:?}", library.error);
@@ -648,8 +609,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     );
     assert!(!library.kept.link_edits.is_empty(), "R11-undo-a-b-stays");
 
-    // Point 2: an unchosen copy's clause ends at the reload after each use change: through
-    // Lookup's or Library's choice of one entry, the Campaign page's choice, an outside edit.
     let entry_of = |package: &Module| {
         content::read_directory(&package.path)
             .unwrap()
@@ -659,19 +618,13 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .unwrap()
             .id
     };
-    // Point 3 (second pass): the encounter search's event, while an unrelated Library draft
-    // is unsaved, so no reload can run: the clause ends in the same pass as the write. Point 2 (second pass): an outside edit that names the copy by
-    // its key.
     let original_path = &paths[0];
     const SRD: Uuid = uuid::uuid!("71871979-b5d2-59a8-81c8-2081b92bb2fe");
     const SRD_TASK: &str =
         "- [x] System Reference Document 5.2.1 ^71871979-b5d2-59a8-81c8-2081b92bb2fe\n";
     const SRD_ONLY: &str = "  - Only: [[spell/aid]]\n";
-    // Another package's choice and indented prose, written under the copy's task.
     let b_id = Uuid::new_v4();
     let nested = format!("  - [x] Package B ^{b_id}\n  Indented prose stays.\n");
-    // An unclosed fence inside the copy's list item: B's task ends the item, so the reader
-    // reads B. Without the copy's line, the fence would open at the top level and hold B.
     let fenced_item =
         |name: &str, id: Uuid| format!("\n- [x] {name} ^{id}\n  ```\n- [x] Package B ^{b_id}\n");
     let errands = |name: &str| {
@@ -691,8 +644,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "outside other package's hand-written Only",
         "outside indented task",
     ] {
-        // The reader does not read a task line whose id has spaces after it (a fault on
-        // that line), but Undo still takes that line out: it names the copy's identity.
         let read_as_choice = path != "outside id, trailing spaces";
         let d = register(&mut library, campaigns, &copied, false);
         assert_eq!(
@@ -735,10 +686,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                 library.loaded = Some(loaded);
                 library.set_open(Some(unrelated));
                 assert!(library.dirty(), "fixture: an unrelated draft is unsaved");
-                // The encounter search's `Use it` (src/encounters.rs, `use_package_entry`):
-                // the one producer of this event that no Library draft locks (Lookup's
-                // `Open in Library` and Library's `Choose for this campaign` wait for the
-                // draft). Its act is this insert; `route` is the app's own consumer.
                 let ctx = StateContext::new();
                 ctx.set(
                     crate::requests::USE_PACKAGE_ENTRY,
@@ -824,9 +771,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                 .unwrap();
             }
             _ => {
-                // A campaign file's package list names a package by its id or, written by
-                // hand, by its name alone (a link). The key form is not in the file's list;
-                // the one reading of a choice resolves it too.
                 let manifests = package_manifests(campaigns);
                 let key = manifests
                     .iter()
@@ -851,8 +795,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                     &format!("## Packages\n- [x] {}\n", module.name),
                     1,
                 );
-                // An unrelated checklist item with the same name, under another heading, and
-                // a fenced example that holds a `## Packages` list of its own.
                 let text = format!("{text}{}", errands(&module.name));
                 fs::write(&campaign_file, text).unwrap();
                 assert!(
@@ -872,9 +814,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             reload(&mut library, campaigns);
         }
         if path == "outside other package's hand-written Only" {
-            // Undo takes out the copy's choice and touches no other line: the SRD's
-            // hand-written `Only:` line stays byte for byte, its choice stays, and the guard
-            // has nothing to refuse.
             library.press_line(LibraryPress::UndoRegistration, &d, campaigns);
             assert_eq!(library.error, None, "srd-only-undo-succeeds");
             let text = fs::read_to_string(&campaign_file).unwrap();
@@ -902,9 +841,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             continue;
         }
         if path == "outside fence in the copy's item" {
-            // Taking the copy's line out would put B (and every later line) inside a code
-            // block, so B's choice would be lost: the read-back guard refuses the Undo, and
-            // nothing is written. The registration and its result stay; the reason shows.
             let before_undo = fs::read(&campaign_file).unwrap();
             library.press_line(LibraryPress::UndoRegistration, &d, campaigns);
             assert_eq!(
@@ -933,7 +869,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                 campaigns.modules().iter().any(|m| m.id == d.package),
                 "guard-registration-stays"
             );
-            // The DM takes the copy out by hand; then Undo works.
             library.error = None;
             let text = String::from_utf8(before_undo).unwrap();
             fs::write(
@@ -952,9 +887,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
                 Some("Registered “Reaches”."),
                 "point-2-{path}"
             );
-            // Undo of the registration takes the later choice out with it, in whatever
-            // form it names the copy; the other packages' choices stay, and the choice's
-            // own result ends with its data.
             library.kept.set_package_use(SelectionUndo {
                 campaign: campaign.clone(),
                 before: choices_before.clone(),
@@ -970,8 +902,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             .collect();
         assert_eq!(after, choices_before, "point-3-{path}");
         if path == "outside nested four spaces" {
-            // With this reader B stays a choice after the copy's line goes (the guard
-            // checks it): B's line stays byte for byte.
             let text = fs::read_to_string(&campaign_file).unwrap();
             let b_line = format!("    - [x] Package B ^{b_id}\n");
             assert!(
@@ -986,8 +916,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
             fs::write(&campaign_file, text.replacen(&b_line, "", 1)).unwrap();
         }
         if path == "outside nested choice" {
-            // B's choice and the indented prose stay, byte for byte; only the copy's task
-            // line went.
             let text = fs::read_to_string(&campaign_file).unwrap();
             assert!(
                 text.contains(&format!("## Packages\n{nested}"))
@@ -1002,7 +930,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         }
         if path == "outside name link" {
             let text = fs::read_to_string(&campaign_file).unwrap();
-            // The other heading's item and the fenced example stay, byte for byte.
             assert!(
                 text.ends_with(&errands(&module.name)),
                 "point-2-unrelated-item-stays\n{text}"
@@ -1026,9 +953,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         reload(&mut library, campaigns);
     }
 
-    // Point 1 (second pass): another campaign chose the copy, so the registration's Undo
-    // waits with that campaign's name and is refused; when it stops using the copy, Undo
-    // works again.
     let other = Campaign::local(Uuid::new_v4(), "Other", temp.path().join("other"));
     fs::create_dir(&other.path).unwrap();
     CampaignDocument::new(&other).unwrap().save().unwrap();
@@ -1082,8 +1006,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     assert_eq!(fs::read(&campaign_file).unwrap(), choices_before_h);
     reload(&mut library, campaigns);
 
-    // Point 4: the result is the campaign's. In another campaign it does not show; back in
-    // its campaign it does. An unregister ends it at the reload, with its source change.
     let e = register(&mut library, campaigns, &copied, false);
     campaigns.open_for_test(&other);
     assert_eq!(
@@ -1104,9 +1026,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         "point-4-unregister-source"
     );
 
-    // One result per copied folder in a campaign: registered again (an unregister that no
-    // reload has seen), the older result ends by the store's owner event; Undo reverses
-    // only the newest registration's own files.
     let f = register(&mut library, campaigns, &copied, false);
     let after_first = fs::read(&manifest).unwrap();
     let registered = campaigns.registered_module(f.package).unwrap().clone();
@@ -1122,15 +1041,12 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     );
     assert_eq!(count(&library), 0);
 
-    // The check runs at events, never per frame: with a registration and its source change
-    // kept, idle frames of the page after the load leave its count as it was.
     let i = register(&mut library, campaigns, &copied, false);
     library.press_line(LibraryPress::UseCopy, &i, campaigns);
     assert!(
         library.rosters.get(&i).is_some(),
         "fixture: the work's state is there"
     );
-    // Each load the frames start is waited for on its own result, never on a clock.
     for _ in 0..10 {
         frame(&mut library, campaigns);
         if library.loaded.is_some() && library.pending.is_none() && !library.stale {
@@ -1155,7 +1071,6 @@ pub fn iter14_e_changed_files_end_every_undo_result(
 
 #[cfg(feature = "test-support")]
 impl Library {
-    /// The registration's Undo, pressed on its line: by its entry's ticket.
     pub(super) fn undo_registration_of(
         &mut self,
         owner: &RegistrationOwner,
@@ -1168,8 +1083,6 @@ impl Library {
             .ticket_for_caller_test();
         self.undo_registration_by(ticket, campaigns)
     }
-    /// A press on a registration's line, or on its source change's (`UndoRosters`), as the
-    /// typed footer gives it: by its entry's ticket. Nothing when the entry is gone.
     pub(super) fn press_line(
         &mut self,
         id: LibraryPress,

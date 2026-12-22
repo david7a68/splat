@@ -876,7 +876,7 @@ impl Reader {
         let go = match to {
             Destination::Pending(link) => return self.follow_to(index, &link.resolve(index)),
             Destination::Object { id, path, heading } => {
-                Go::Item(index.place(*id, path)?, heading.clone())
+                Go::Item(index.at_file(*id, path)?, heading.clone())
             }
             Destination::Several {
                 files,

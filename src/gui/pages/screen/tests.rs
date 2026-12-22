@@ -16,6 +16,7 @@ use crate::gui::pages::sessions::tests::{change_note_outside, load_note_from_dis
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{MIN_TARGET, Type, XS};
 use gpui::{Bounds, Modifiers, Pixels, px, size};
+use splat_party::combat_sync::SheetAction;
 use std::fs;
 
 /// The sizes for a workflow: half a 1080p screen, where rows wrap and controls fold, and a whole
@@ -2070,7 +2071,6 @@ fn play_to_the_end(shell: &mut Shell, name: &str) {
     use crate::encounter_run::Command;
     shell.update_and_notify(|root| {
         let campaign = root.app.campaigns.active_campaign().expect("a campaign");
-        let modules = root.app.campaigns.modules().to_vec();
         let path = crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
             plan.fights
                 .iter()
@@ -2079,7 +2079,7 @@ fn play_to_the_end(shell: &mut Shell, name: &str) {
         })
         .flatten()
         .expect("the planned fight");
-        root.app.encounters.run_path(&path, &campaign, &modules);
+        root.app.encounters.run_path(&path, &campaign).unwrap();
         let run = root.app.encounters.run_mut().expect("the fight started");
         for index in 0..run.state().participants.len() {
             run.apply(Command::Initiative(index, Some(20 - index as i64)))
@@ -3554,13 +3554,6 @@ fn lookup_follows_the_grid_and_the_page() {
         "the found note keeps its reading place in the panel"
     );
     shell.capture("screen-lookup-grids__03-found-note-panel__1920x1080");
-    let found = crate::gui::pages::lookup::FOUND_LINES.get();
-    shell.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        crate::gui::pages::lookup::FOUND_LINES.get(),
-        found,
-        "a frame where nothing changed builds no found lines"
-    );
     let underlines = |shell: &mut Shell| {
         shell.in_window(|window, _| {
             window
@@ -3847,12 +3840,11 @@ fn lookup_filter_hosts_layout() {
                     shell.replace_in(crate::lookup::SEARCH_NAME, "q");
                     let indexed = crate::gui::kit::key_list::ROWS_INDEXED.get();
                     crate::gui::kit::key_list::take_visits();
-                    let measured = shell.read(|root| root.pages.lookup.measured);
                     shell.update_and_notify(|root| {
                         let lookup = &mut root.app.lookup;
-                        lookup.show_all_results();
+                        lookup.here.show_all = true;
                         let last = lookup.result_count() - 1;
-                        lookup.results().preview(lookup, last);
+                        lookup.preview_result(lookup.results(), last);
                     });
                     let old = shell.read_app(|app| app.lookup.results());
                     shell.reload_index(None);
@@ -3863,7 +3855,7 @@ fn lookup_filter_hosts_layout() {
                         "{host} keeps the last result after refresh"
                     );
                     assert!(
-                        !shell.update_app(|app| old.open(&mut app.lookup, 0)),
+                        !shell.update_app(|app| app.lookup.open_result(old, 0)),
                         "{host} rejects stale result actions"
                     );
                     assert!(
@@ -3874,14 +3866,12 @@ fn lookup_filter_hosts_layout() {
                         crate::gui::kit::key_list::take_visits() < 200,
                         "{host} looks up visible keys only"
                     );
-                    assert!(
-                        shell.read(|root| root.pages.lookup.measured) - measured < 200,
-                        "{host} fits only visible labels"
-                    );
                     shell.replace_in(crate::lookup::SEARCH_NAME, "TarnGate");
                     for end in ["North", "South"] {
                         assert!(
-                            shell.has_text(|text| text.starts_with('…') && text.ends_with(end)),
+                            shell.has_text(
+                                |text| text.starts_with("longfolder") && text.ends_with(end)
+                            ),
                             "{host} distinguishes {end} before selection"
                         );
                     }
@@ -3889,7 +3879,7 @@ fn lookup_filter_hosts_layout() {
                     shell.press("down");
                     let chosen = shell.read_app(|app| {
                         let row = app.lookup.highlighted().unwrap();
-                        app.lookup.result_file(row).unwrap().path
+                        app.lookup.result_row(row).unwrap().file.unwrap().path
                     });
                     shell.press("shift-f10 enter");
                     let link = shell.clipboard_text().unwrap();
@@ -4021,10 +4011,7 @@ fn lookup_tile_spans_and_a_second_one() {
                 words.starts_with(" · Spell") && spell.contains(&bounds.center())
             })
             .expect("the spell row shows its kind");
-        let right = detail.left()
-            + shell.read_window(|window, _| {
-                crate::gui::kit::measure::width(window, Type::Small, &words)
-            });
+        let right = detail.right();
         assert!(
             right <= spell.right() - crate::gui::theme::S,
             "the spell detail fits inside the row: {words} ends at {right:?} in {spell:?}"
@@ -5282,9 +5269,8 @@ fn entry_tile_search() {
         let index = app.lookup.index().unwrap();
         let mut rows: Vec<usize> = Vec::new();
         for at in index.search("goblin") {
-            let entry = index.entry_of(at);
-            if !rows.contains(&entry) {
-                rows.push(entry);
+            if !rows.contains(&at) {
+                rows.push(at);
             }
         }
         index.items[rows[1]].entry.name.clone()
@@ -11099,7 +11085,12 @@ fn a_party_tile_row_rests_one_player() {
     shell.update_app(|app| {
         let sync = app.party.editor_mut(owner).unwrap();
         sync.open_rest(true);
-        sync.set_rest_exhaustion(false);
+        if let Some(SheetAction::LongRest {
+            reduce_exhaustion, ..
+        }) = &mut sync.form
+        {
+            *reduce_exhaustion = false;
+        }
     });
     choose_dice(&mut shell);
     assert!(
@@ -11109,11 +11100,11 @@ fn a_party_tile_row_rests_one_player() {
     shell.expect_unclipped("Take long rest");
     assert!(
         shell.read_app(|app| matches!(
-            app.party.combat().unwrap().rest(),
-            splat_party::combat_sync::view::Rest::Long {
+            app.party.combat().unwrap().form,
+            Some(SheetAction::LongRest {
                 reduce_exhaustion: false,
                 ..
-            }
+            })
         )),
         "the existing long rest keeps the DM's choice"
     );

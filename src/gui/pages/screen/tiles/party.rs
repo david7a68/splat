@@ -270,17 +270,12 @@ fn foot(room: &mut Room, label: &'static str) -> AnyElement {
 }
 
 pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    use crate::design::outcome::{Messages, PaneFrame};
     let playing = !root.pages.screen.arranging && !super::super::rehearsing(root);
     let Some(shown) = super::super::shown(root).filter(|_| playing) else {
         return Vec::new();
     };
-    let campaign = root
-        .app
-        .campaigns
-        .active_campaign()
-        .map(|campaign| campaign.path);
-    let mut lines = Vec::new();
+    // Two tiles that say the same show it once.
+    let mut lines: Vec<(String, AnyElement)> = Vec::new();
     for (key, tile) in shown.tiles() {
         let Some(tab) = super::super::selected(root, &key, tile) else {
             continue;
@@ -289,34 +284,15 @@ pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
             continue;
         }
         let key = key.with(&tab.id);
-        let frame = PaneFrame::new();
-        let mut messages = Messages::new();
-        let (campaign, asked_in) = (campaign.as_deref(), asked_in(&key));
-        let rests = root.app.rests.lines(
-            &frame,
-            campaign,
-            &asked_in,
-            |press| press,
-            &root.app.timeline,
-        );
-        let known = lines.len();
-        for line in rests.kept {
-            messages.kept(line);
-        }
-        if let Some(fault) = rests.fault {
-            messages.outcome(fault);
-        }
-        let drawn = messages.into_plain();
-        if drawn.len() <= known {
-            continue;
-        }
-        let press = kit::messages::handler(cx, |root, press, _, cx| {
-            party::press_rest(root, press.id, press.ticket, cx);
+        let more = party::rest_lines(root, &asked_in(&key), &tile::scope(&key), cx);
+        let new = more.into_iter().filter(|(words, _)| {
+            let known = |(other, _): &(String, AnyElement)| other == words;
+            !lines.iter().any(known)
         });
-        let id = format!("screen-result-{}", key.element_name());
-        lines = kit::messages::lines(id, &tile::scope(&key), drawn, press);
+        let new: Vec<_> = new.collect();
+        lines.extend(new);
     }
-    lines
+    lines.into_iter().map(|(_, line)| line).collect()
 }
 
 fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool) -> RowContent {
