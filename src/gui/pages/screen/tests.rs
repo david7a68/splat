@@ -9276,7 +9276,10 @@ fn the_due_tile_is_the_trackers_due_list() {
             !root.app.trackers.rules.day_marks.is_empty()
         });
         shell.update_and_notify(|root| {
-            root.app.timeline.edited_over_disk();
+            let book = &mut root.app.timeline;
+            book.touch();
+            fs::write(book.path().unwrap(), "Synced.").unwrap();
+            book.save();
             root.app
                 .trackers
                 .follow_clock(crate::trackers::clock(&root.app.timeline));
@@ -9299,6 +9302,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         assert!(words_in(&mut shell, "due").contains("Day notices paused"));
         shell.update_and_notify(|root| {
             let timeline = &mut root.app.timeline;
+            fs::remove_file(timeline.path().unwrap()).unwrap();
             timeline.reload();
             timeline.add(crate::timeline::Kind::Day, None);
             let road = timeline.add(crate::timeline::Kind::Travel, None);
@@ -10899,7 +10903,7 @@ fn rest_events(shell: &mut Shell) -> Vec<crate::timeline::Kind> {
             .timeline
             .events()
             .iter()
-            .filter(|event| event.own_session().is_some() && event.own_session() == played)
+            .filter(|event| event.session.is_some() && event.session == played)
             .map(|event| event.kind)
             .filter(|kind| {
                 matches!(
@@ -11726,7 +11730,7 @@ fn resting_after_recording_keeps_the_session_in_play() {
         app.timeline
             .events()
             .iter()
-            .all(|event| event.own_session() != Some(prepared))
+            .all(|event| event.session != Some(prepared))
     }));
 }
 

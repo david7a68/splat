@@ -2799,7 +2799,11 @@ impl Library {
                 Err(fault) => {
                     self.disk_change = Some(DiskChange::Unreadable(fault));
                 }
-                Ok(text) if e == NOTE_CHANGED.as_str() => {
+                Ok(text)
+                    if refused.is_none()
+                        && text.as_deref().map(splat_content::normalise_line_endings)
+                            != (!file_gone).then(|| note.text.as_str().into()) =>
+                {
                     self.disk_change = Some(DiskChange::at_path(text));
                 }
                 // The disk refused the write: the draft's state slot says so with Save's reason.
@@ -2929,11 +2933,7 @@ impl Library {
         let scope =
             crate::content_workspace::EntryScope::Campaign(campaign.id, campaign_path.clone());
         let file = Loaded::file_key(note);
-        match FileAct::delete_seen(
-            &path,
-            &Print::of(note.text.as_bytes()),
-            splat_campaign::file_batch::Action::Write,
-        ) {
+        match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
             Ok(act) => {
                 self.error = None;
                 self.kept.set_deleted((path, act, words, name, scope, file));
@@ -2954,11 +2954,8 @@ impl Library {
         }
         let (path, act, _, _, _, file) = &self.kept.deleted()[at];
         let (path, file) = (path.clone(), file.clone());
-        let mut taken = false;
-        let result = act.undo_with(|_, refusal| {
-            taken = refusal.changed();
-            splat_campaign::file_batch::Action::RestoreEntry
-        });
+        let taken = path.exists();
+        let result = act.undo();
         self.error = match result {
             Ok(()) => {
                 let _ = self.kept.take_deleted(at);
@@ -7407,11 +7404,11 @@ mod tests {
         let other = m.path.join("Ash.md");
         fs::write(&other, "Later words").unwrap();
         let act = copy.made.act();
-        assert_eq!(act.file_state().changed_file(), None, "Ash is unrelated");
+        assert_eq!(act.changed_file(), None, "Ash is unrelated");
         for (file, saved) in [(&boar, &copied), (&raid, &linked)] {
             fs::write(file, "Outside edit").unwrap();
             assert_eq!(
-                act.file_state().changed_file(),
+                act.changed_file(),
                 Some(file.as_path()),
                 "the linked copy checks each file"
             );

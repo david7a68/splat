@@ -585,8 +585,8 @@ impl Splat {
         let session = self.sessions.current();
         let fight = self.road_fight();
         self.sessions
-            .road_at_begin(&self.timeline, session, &fight)?
-            .inspect_err(|why| self.tell_run(why.words()))
+            .road_at_begin(&mut self.timeline, session, &fight)?
+            .inspect_err(|why| self.tell_run(why))
             .ok()
     }
 
@@ -599,7 +599,7 @@ impl Splat {
             self.sessions
                 .confirm_road(&mut self.timeline, session, fact.id, &fight, mark)
         {
-            self.tell_run(why.words());
+            self.tell_run(why);
         }
     }
 
@@ -618,9 +618,7 @@ impl Splat {
             .as_ref()
             .and_then(|campaign| self.encounters.run_directory(campaign));
         // The folder comes with a background read, so a restart gets here before it does. The
-        // key holds the Timeline's revision, so an unchanged frame walks no event. A word edit
-        // that changed nothing the carry reads (`CarryInput`: not a fight's notes, nor any
-        // event's place) reads nothing again (`Book::word_edits_since`).
+        // key holds the Timeline's revision, so an unchanged frame walks no event.
         let key = (
             session,
             self.timeline.revision(),
@@ -628,17 +626,6 @@ impl Splat {
             self.encounters.saved_runs_revision(),
             directory.is_some(),
         );
-        let only_words = self.carry_key.as_ref().is_some_and(|kept| {
-            (&kept.0, &kept.2, &kept.3, &kept.4) == (&key.0, &key.2, &key.3, &key.4)
-                && self
-                    .timeline
-                    .word_edits_since(kept.1)
-                    .is_some_and(|edits| edits.iter().all(|edit| !edit.carry))
-        });
-        if only_words {
-            self.carry_key = Some(key);
-            return;
-        }
         if self.carry_key.as_ref() == Some(&key) {
             return;
         }
@@ -648,11 +635,6 @@ impl Splat {
             .is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
         self.carry_key = Some(key);
-        if session.is_some() {
-            // One walk of the events (`party_state`), counted: a test sees that a word edit
-            // reads nothing again.
-            timeline::walked(self.timeline.events().len());
-        }
         let state = timeline::party_state(self.timeline.events(), session);
         let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
@@ -1003,11 +985,13 @@ impl Splat {
             return;
         };
         let event = self.timeline.add(timeline::Kind::Event, made.session);
-        if let Some(added) = self.timeline.event_mut(&event) {
+        self.timeline.edit_event(&event, |added| {
             added.title.clone_from(&made.title);
             added.notes.clone_from(&made.words);
-        }
-        let Some(ticket) = self.timeline.record_added(&event) else {
+        });
+        let to = self.sessions.added_to_name(made.session);
+        let runs = self.encounters.saved_runs();
+        let Some(ticket) = self.timeline.record_added(&event, to.as_deref(), &runs) else {
             return;
         };
         let (title, shown) = (&made.title, event.clone());
@@ -1019,7 +1003,7 @@ impl Splat {
             {
                 let (event, made) = (event.clone(), made.clone());
                 move |app| {
-                    app.remove_tracker_event(&event, &ticket)?;
+                    app.remove_tracker_event(&event, ticket)?;
                     app.trackers.event_removed(&made);
                     Ok(())
                 }
@@ -1033,23 +1017,23 @@ impl Splat {
     fn remove_tracker_event(
         &mut self,
         event: &str,
-        ticket: &design::results::Ticket,
+        ticket: design::ResultOrder,
     ) -> Result<(), String> {
         let book = &mut self.timeline;
         book.read_if_changed();
         if let Some(why) = book.unreadable() {
             return Err(why.to_owned());
         }
-        if book.position(event).is_some() && book.undo(ticket).is_none() {
-            let why = book.added_by(ticket).flatten();
-            return Err(why.map_or_else(
-                || "The event stays in the Timeline, because it changed. Delete it there.".into(),
-                |why| why.words().to_string(),
-            ));
+        if book.position(event).is_some() {
+            book.undo(ticket);
+        }
+        if book.position(event).is_some() {
+            let why = "The event stays in the Timeline, because it changed. Delete it there.";
+            return Err(why.into());
         }
         book.save();
         match &book.error {
-            Some(error) if book.not_saved() => Err(error.message.clone()),
+            Some(error) if book.not_saved() => Err(error.clone()),
             _ => Ok(()),
         }
     }
@@ -1909,16 +1893,13 @@ impl Splat {
             .tick_sync(ctx, self.settings.login(), active.as_ref(), &mut self.party);
     }
 
-    /// What follows a change of page: a length typed on the page left is settled, notices end,
-    /// and the keyboard goes back to the open note. The page left, when the page changed: the
+    /// What follows a change of page: notices end, and the keyboard goes back to the open note. The page left, when the page changed: the
     /// window ends what its own state holds for it (the DM screen's tiles,
     /// `gui::pages::screen::tiles_hidden`).
     fn follow_page_change(&mut self) -> Option<Page> {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
             self.rail_preview = None;
-            // A length typed on the page the DM left is the journey's now, as at focus loss.
-            timeline::checks::settle_length(&mut self.timeline, None);
             self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();

@@ -294,7 +294,7 @@ impl Store {
             before: Some(written.to_vec()),
             after: Some(before.to_vec()),
         };
-        crate::file_batch::apply(&[change]).done()?;
+        crate::file_batch::apply(&[change])?;
         self.baseline = Some(before.to_vec());
         Ok(())
     }
@@ -320,7 +320,7 @@ impl Store {
             before: self.baseline.clone(),
             after: Some(bytes.clone()),
         });
-        crate::file_batch::apply(&changes).done()?;
+        crate::file_batch::apply(&changes)?;
         self.baseline = Some(bytes);
         Ok(())
     }

@@ -1865,10 +1865,7 @@ pub(super) fn replace(
     )
 }
 fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result<(), String> {
-    match outcome.words(path) {
-        None => Ok(()),
-        Some(reason) => Err(reason),
-    }
+    outcome.map_err(|why| why.words(path))
 }
 
 #[cfg(test)]

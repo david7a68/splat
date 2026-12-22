@@ -1531,7 +1531,7 @@ mod tests {
         let edited = format!("my own text\n{published}");
         assert!(matches!(
             splat_campaign::file_batch::write(&path, Some(published.as_bytes()), edited.as_bytes()),
-            splat_campaign::file_batch::Written::Done(())
+            Ok(())
         ));
         reader.published(
             id.clone(),

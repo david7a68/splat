@@ -604,7 +604,7 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
+    use splat_campaign::file_batch::{Refusal, remove_read};
     let remove_failed = |error: std::io::Error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             gone_after_copy()
@@ -616,23 +616,18 @@ fn transfer_file(
     if let Some(error) = failing_transfer(FailAt::Remove) {
         return Err(remove_failed(error));
     }
-    match remove_read(source, &bytes).forget_own(OwnFile::Moved) {
-        Written::Done(()) => Ok(()),
-        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
-            if !source.exists() =>
-        {
+    match remove_read(source, &bytes) {
+        Ok(_) => Ok(()),
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) if !source.exists() => {
             Err(gone_after_copy())
         }
-        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
             Err(TransferFault::Changed {
                 source: source.to_owned(),
                 target: target.to_owned(),
             })
         }
-        Written::Refused(Refusal::Io(failed)) => Err(remove_failed(failed.error)),
-        Written::NotRestored { kept, error } => Err(both(std::io::Error::other(
-            splat_campaign::file_batch::not_restored_words(source, &kept, &error),
-        ))),
+        Err(Refusal::Io(failed)) => Err(remove_failed(failed.error)),
     }
 }
 
@@ -761,7 +756,7 @@ use splat_campaign::file_batch::sync_folder as sync_folder_io;
 /// A new session note that could not be written (Create session), in the same plain words.
 fn not_created(error: &std::io::Error) -> String {
     let fault = crate::world::file_fault::FileFault::write("", error);
-    file_batch::not_created_because(&fault)
+    format!("Not created. {}. {}", fault.cause(), fault.recovery())
 }
 
 /// A note that could not be read before a change to it (Save details), in the same plain words.
@@ -886,9 +881,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     }
     let path = templates.join(format!("{name}.md"));
     if path.exists() {
-        return Err(
-            file_batch::Refusal::Exists.explain(&path, file_batch::Action::RestoreTemplate(&name))
-        );
+        return Err(file_batch::Refusal::Exists.words(&path));
     }
     write_new_io(&path, body).map_err(|error| not_created(&error))?;
     Ok(Template {
@@ -900,7 +893,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
 
 /// Puts a deleted template back at its own `path` with the exact words it had (an Undo). It
 /// never replaces a file: one there now keeps its words, and the Undo says why.
-fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String> {
+fn restore_template(act: &file_batch::FileAct) -> Result<(), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(not_created(&std::io::Error::from_raw_os_error(code)));
@@ -909,13 +902,13 @@ fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<(), String>
     for folder in act.files().iter().filter_map(|file| file.path.parent()) {
         fs::metadata(folder).map_err(|error| not_created(&error))?;
     }
-    act.undo_with(|_, _| file_batch::Action::RestoreTemplate(name))
+    act.undo()
 }
 
 /// A deleted session's file that did not come back from the Trash (`file_batch::take_back`), in
 /// words that name it and say what to do.
 pub(crate) fn not_put_back(path: &Path, refusal: &file_batch::Refusal) -> String {
-    refusal.explain(path, file_batch::Action::RestoreTrash)
+    refusal.words(path)
 }
 
 /// A recording's file name as the DM reads it, with the time written as a time.
@@ -1054,7 +1047,7 @@ pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
 /// A removal the checked write refused, in the words of the act that failed (a read of the
 /// file before the removal, or the removal).
 pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
-    refusal.explain(path, file_batch::Action::Delete(&path_name(path)))
+    refusal.words(path)
 }
 
 /// What the system refused, by its file name: the act, the cause and the recovery.
@@ -1169,7 +1162,7 @@ impl RecordingShown {
 /// system refuses stops the delete there: the files after it stay. The result names each file
 /// by what became of it, so its words say what moved.
 pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
-    use file_batch::{Refusal, Written};
+    use file_batch::{Refusal, Seen};
     let summary = crate::processing::summary_path(&shown.path);
     let trashed = shown.bin.is_trash();
     let mut result = RecordingDeleted {
@@ -1214,9 +1207,9 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             return result;
         }
         let removed = match (print, &shown.audio) {
-            (Some(print), _) => file_batch::discard_seen(path, print, &shown.bin),
+            (Some(print), _) => file_batch::discard(path, Seen::Print(print), &shown.bin),
             (None, Some(audio)) if path == &shown.path => {
-                file_batch::discard_identified(path, audio, &shown.bin)
+                file_batch::discard(path, Seen::Identity(audio), &shown.bin)
             }
             // Nothing was there at the ask: a file there now is not what the DM chose.
             (None, _) => {
@@ -1227,25 +1220,18 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             }
         };
         match removed {
-            Written::Done(()) => {
+            Ok(_) => {
                 result.summary_removed |= path == &summary;
                 put(&mut result.gone, path);
             }
             // Changed since the ask: it keeps its words. Gone since the ask: named.
-            Written::Refused(Refusal::Changed | Refusal::Exists) if path.exists() => {
+            Err(Refusal::Changed | Refusal::Exists) if path.exists() => {
                 put(&mut result.kept, path);
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
-            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+            Err(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
+            Err(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
                 let words = refusal.words(path);
                 stop(&mut result, words);
-                return result;
-            }
-            Written::NotRestored { kept, error } => {
-                stop(
-                    &mut result,
-                    file_batch::not_restored_words(path, &kept, &error),
-                );
                 return result;
             }
         }
@@ -2028,7 +2014,7 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                     done,
                     // What a reader shows and copies: the mark of a travel check is no word.
                     words: crate::timeline::checks::marked(words)
-                        .words
+                        .0
                         .trim_end()
                         .to_owned(),
                 }),

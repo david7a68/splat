@@ -2,7 +2,6 @@
 //! a file that changed or cannot be written is kept and named.
 use crate::design::results::FileEvent;
 use crate::file_act::{self, WriteUndo};
-use crate::file_batch;
 use std::path::{Path, PathBuf};
 
 pub struct Linking {
@@ -223,7 +222,7 @@ pub(crate) fn write(
 ) -> Result<WriteUndo, String> {
     let file = crate::library::note_path(root, path)?;
     file_act::replace(Some(root), &file, before, after)
-        .map_err(|refusal| refusal.explain(Path::new(path), file_batch::Action::UpdateLinks))
+        .map_err(|refusal| refusal.words(Path::new(path)))
 }
 
 struct Written {

@@ -640,7 +640,7 @@ fn folded_file_results_only_build_the_newest() {
         outcome::{UndoStep, Verb},
         results::projection_work,
     };
-    use splat_campaign::file_batch::{Action, Change, FileAct};
+    use splat_campaign::file_batch::{Change, FileAct};
     let folder = tempfile::tempdir().unwrap();
     let campaigns = super::Campaigns::default();
     let mut library = super::Library::default();
@@ -659,14 +659,11 @@ fn folded_file_results_only_build_the_newest() {
     for i in 1..=1000 {
         let name = format!("Note {i}");
         let path = folder.path().join(format!("{name}.md"));
-        let act = FileAct::write_with(
-            vec![Change {
-                path,
-                before: None,
-                after: name.clone(),
-            }],
-            |_| Action::Write,
-        )
+        let act = FileAct::write(vec![Change {
+            path,
+            before: None,
+            after: name.clone(),
+        }])
         .unwrap();
         library.kept.set_made(MadeResult {
             made: crate::content_workspace::Made::new(act, folder.path(), &campaigns),

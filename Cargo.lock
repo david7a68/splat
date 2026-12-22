@@ -6823,7 +6823,6 @@ dependencies = [
  "proptest",
  "pulldown-cmark",
  "reqwest",
- "rfd",
  "rusqlite",
  "serde",
  "serde_json",

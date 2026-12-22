@@ -5392,7 +5392,8 @@ fn plan_order(shell: &mut Shell) {
     shell.type_in("Where", "Mill");
     // Finish the Timeline write before the session-folder timer checks below.
     shell.press("ctrl-s");
-    let saved = shell.read_app(|app| app.timeline.on_disk()).unwrap();
+    let path = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let saved = crate::timeline::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(
         saved.iter().find(|event| event.id == rest).unwrap().place,
         "Mill"
@@ -5822,7 +5823,7 @@ fn plan_scene_add_and_tick() {
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     // Undo of A puts back the scene alone: the file is as it was before the removal, with the
     // outside words, and B's events stay on the Timeline.
-    shell.click_through(&["1 older result", "Undo remove Meet the ferryman"]);
+    shell.click("Undo remove Meet the ferryman");
     assert_eq!(read(), outside, "Undo remove puts back only the scene");
     assert!(
         shell.read_app(|app| app.timeline.events().iter().any(|e| e.id == fight)),
@@ -6070,7 +6071,7 @@ fn session_delete_and_undo() {
         "a refused Undo keeps the file that is there"
     );
     assert!(
-        said(&mut shell, "is in its place now"),
+        said(&mut shell, "already exists. No file was replaced."),
         "the refusal says why: {:?}",
         shell.texts()
     );
@@ -6219,7 +6220,7 @@ fn session_delete_and_undo() {
         "the file in the way stays"
     );
     assert!(
-        said(&mut shell, "is in its place now"),
+        said(&mut shell, "already exists. No file was replaced."),
         "{:?}",
         shell.texts()
     );
@@ -6235,9 +6236,7 @@ fn session_delete_and_undo() {
     // C: Gate, the newest session, with a fight's rest in it. A Timeline filter
     // by it shows every session once it is gone, without starting another game.
     shell.update_app(move |app| {
-        app.timeline_page.edit_filters(|filters| {
-            filters.session = Some(crate::timeline::page::Session::Named(gate))
-        })
+        app.timeline_page.filters.session = Some(crate::timeline::page::Session::Named(gate));
     });
     open(&mut shell, gate);
     shell.click_through(&["More actions for this session", "Delete session"]);
@@ -6249,7 +6248,7 @@ fn session_delete_and_undo() {
     );
     shell.click("Timeline");
     assert_eq!(
-        shell.read(|root| root.app.timeline_page.list_filters().session),
+        shell.read(|root| root.app.timeline_page.filters.session),
         None,
         "a filter by a deleted session shows every session"
     );
@@ -6267,7 +6266,7 @@ fn session_delete_and_undo() {
         app.timeline
             .events()
             .iter()
-            .map(|event| event.own_session())
+            .map(|event| event.session)
             .collect::<Vec<_>>()
     });
     assert!(
@@ -6443,7 +6442,7 @@ fn template_delete_and_undo() {
         "the synced words stay"
     );
     assert!(names(&mut shell).contains(&"Downtime".to_owned()));
-    let refused = "Not deleted. “Downtime” changed on disk. Look at it again, then delete it.";
+    let refused = "Downtime.md changed on disk. No outside edit was replaced.";
     assert!(
         shell.texts().iter().any(|(text, _)| text == refused),
         "the refusal names the template: {:?}",
@@ -9066,7 +9065,7 @@ fn travel_checks_in_the_plan() {
     // How long has the keyboard while the journey has no length.
     shell.type_text("2");
     assert_eq!(
-        shell.read(|root| root.app.timeline.length.words(&event_of(root, &journey))),
+        shell.read(|root| event_of(root, &journey).duration.clone()),
         "2",
         "How long takes the keyboard"
     );
@@ -9104,8 +9103,6 @@ fn travel_checks_in_the_plan() {
     // A roll, its result with Undo, and the Undo.
     shell.click(&format!("id:plan-checks-{journey}-roll-0"));
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
-    // Its short words show, its whole words are its name (`Undo roll`).
-    shell.expect_bounds("Undo roll", "the short form shows");
     shell.click("Undo roll 1 travel check");
     assert!(
         event(&mut shell).checks.is_empty(),
@@ -9502,12 +9499,7 @@ fn plan_add_menu_layout() {
             );
             assert_ne!(std::fs::read(&file).unwrap(), bytes);
             let events = timeline_events(shell).len();
-            shell.click_through(&[
-                "More to add",
-                "Day",
-                "1 older result",
-                "Undo remove Bridge Ambush",
-            ]);
+            shell.click_through(&["More to add", "Day", "Undo remove Bridge Ambush"]);
             shell.expect_no_target("Undo remove Bridge Ambush", "Undo ends its result");
             shell.expect_unclipped("More actions for Bridge Ambush");
             assert_eq!(note_words(shell), before);
@@ -11711,9 +11703,9 @@ fn the_note_editor_on_the_page() {
     shell.expect_index();
     assert!(!found(&mut shell, &first_target), "the index let A go");
     assert!(found(&mut shell, &second_target), "the index keeps B");
-    // Another program put a byte-order mark before B's bytes: its Undo refuses and keeps the
+    // Another program changed B's bytes: its Undo refuses and keeps the
     // file and the embed.
-    let edited = [&b"\xef\xbb\xbf"[..], &second_bytes[..]].concat();
+    let edited = [&second_bytes[..], &b"more"[..]].concat();
     #[allow(
         clippy::disallowed_methods,
         reason = "a test's outside change to the campaign"
@@ -11722,7 +11714,7 @@ fn the_note_editor_on_the_page() {
     shell.click(&format!("Undo add “{second}”"));
     shell.expect_note(
         &format!("Map:\n![[{second_target}]]"),
-        "a byte-order mark keeps B's embed",
+        "an outside edit keeps B's embed",
     );
     assert_eq!(
         std::fs::read(folder.join(&second)).ok().as_deref(),
@@ -11731,7 +11723,7 @@ fn the_note_editor_on_the_page() {
     );
     assert!(says(
         &mut shell,
-        &format!("“{second}” changed or moved since Splat saved it, so it stays.")
+        &format!("{second} changed on disk. No outside edit was replaced.")
     ));
     // Text Undo removes both embeds. The copies must stay available to Redo.
     let images = tempfile::tempdir().unwrap();
@@ -12862,7 +12854,7 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
         shell.press("escape");
         shell.click_through(&["id:nav-Timeline", "Start with day 1"]);
         assert_eq!(
-            shell.read_app(|app| app.timeline.events()[0].own_session()),
+            shell.read_app(|app| app.timeline.events()[0].session),
             Some(ferry)
         );
         shell.click_through(&["DM screen", "End play"]);

@@ -838,7 +838,7 @@ impl Campaigns {
             }
         }
         if self.data.same_settings(&data) {
-            crate::file_batch::apply(&changes).done()?;
+            crate::file_batch::apply(&changes)?;
         } else {
             self.store
                 .as_mut()

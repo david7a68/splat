@@ -143,8 +143,8 @@ impl PendingRoll {
         let result = match resolve(self.roll) {
             Err(error) => RollResult::Warning(error),
             Ok(resolved) => {
-                let (words, row) = resolved.into_parts();
-                match row.and_then(|at| self.source_rows.get(at)) {
+                let words = resolved.line;
+                match resolved.row.and_then(|at| self.source_rows.get(at)) {
                     Some(&row) => RollResult::Matched(MatchedRoll { words, row }),
                     None => RollResult::Warning(words),
                 }
@@ -508,10 +508,7 @@ mod tests {
                 text: "A potion".into(),
             }],
         };
-        assert_eq!(
-            roll_alone(&roll).unwrap().line(),
-            "Typed 4 on 1d6: A potion"
-        );
+        assert_eq!(roll_alone(&roll).unwrap().line, "Typed 4 on 1d6: A potion");
     }
 
     #[test]
@@ -519,8 +516,8 @@ mod tests {
         let note = "<!-- splat:rolls key=gifts dice=1d2 -->\n\n| d2 | Gift |\n|---|---|\n| 1 | A `knife` |\n| 2 | A net |\n\nWords.\n\n| Plain | Table |\n|---|---|\n| a | b |\n\n<!-- splat:rolls key=lost dice=1d2 -->\n\nWords break the link.\n\n| d2 | Lost |\n|---|---|\n| 1-2 | c |\n";
         let found = marked_tables(note);
         assert_eq!(found.len(), 1);
-        let (marker, rows) = &found[0];
-        let marker = marker.as_ref().unwrap();
+        let rows = &found[0].rows;
+        let marker = found[0].marker.as_ref().unwrap();
         assert_eq!(
             (marker.key.as_str(), marker.dice.as_str()),
             ("gifts", "1d2")

@@ -6,7 +6,7 @@ use crate::{
     ui_state::Store,
 };
 use splat_campaign::campaign::Campaign;
-use splat_campaign::file_batch::{self, Written};
+use splat_campaign::file_batch;
 use splat_content::recovery::Drafts;
 #[cfg(test)]
 use splat_content::recovery::{Editor, Kind, key};
@@ -181,8 +181,8 @@ impl File {
     pub fn confirm_copy(&mut self) {
         if self.failure().is_none()
             && !self.drafts.is_empty()
-            && let Err(error) = file_batch::FileState::read(&self.path, self.before.as_deref())
-                .verify(file_batch::Action::Write)
+            && let Err(error) = file_batch::holds(&self.path, self.before.as_deref())
+                .map_err(|why| why.words(&self.path))
         {
             self.write_error = Some(error);
             self.drafts.retry();
@@ -226,11 +226,11 @@ impl File {
             let result = file_batch::write(&path, before.as_deref(), &bytes);
             Write {
                 receipt,
-                baseline: match result {
-                    Written::Done(_) => Some(bytes),
+                baseline: match &result {
+                    Ok(_) => Some(bytes),
                     _ => before,
                 },
-                error: result.words(&path),
+                error: result.err().map(|why| why.words(&path)),
             }
         };
         self.drafts.saved();

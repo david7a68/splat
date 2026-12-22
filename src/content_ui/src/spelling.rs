@@ -203,7 +203,7 @@ impl File {
                     after: format!("{text}{gap}{word}\n"),
                     before,
                 };
-                FileAct::write_with(vec![change], |_| file_batch::Action::Write).map(|act| {
+                FileAct::write(vec![change]).map(|act| {
                     let after = act.files()[0].after.clone();
                     (Some(after), Some((word.to_owned(), act)))
                 })
@@ -228,7 +228,6 @@ impl File {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use file_batch::Written;
 
     #[test]
     #[allow(
@@ -258,7 +257,7 @@ mod tests {
         let old = "\u{feff}Thraxx\r\nBelvar";
         assert!(matches!(
             file_batch::write(&path, None, old.as_bytes()),
-            Written::Done(())
+            Ok(())
         ));
         assert!(file.follow(root.path()));
         assert!(file.contains("thraxx"));
@@ -272,7 +271,7 @@ mod tests {
                 Some(std::fs::read(&path).unwrap().as_slice()),
                 b"Sync"
             ),
-            Written::Done(())
+            Ok(())
         ));
         assert!(file.change(None).is_some());
         assert!(file.change(Some("Elvar")).is_some());

@@ -555,7 +555,7 @@ impl<F: NoteFile> FileDraft<F> {
         let disk =
             OnDisk::of(&self.file, &self.path, self.owner, bytes, None).map_err(Refused::words)?;
         file_act::restore(undo, self.root.as_deref(), &self.path)
-            .map_err(|error| error.explain(&self.path, crate::file_batch::Action::Entry))?;
+            .map_err(|error| error.words(&self.path))?;
         self.writes += 1;
         self.edited();
         self.conflict(disk);

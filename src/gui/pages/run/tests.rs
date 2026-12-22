@@ -2279,15 +2279,7 @@ fn run_loot_by_keyboard_beside_lookup() {
         assert!(shell.lookup_open());
         shell.update_app(|app| {
             let id = app.encounters.run().unwrap().id();
-            let event = app
-                .timeline
-                .run_events()
-                .of_run(id)
-                .next()
-                .unwrap()
-                .1
-                .id
-                .clone();
+            let event = app.timeline.of_run(id).next().unwrap().1.id.clone();
             app.timeline.edit_event(&event, |event| {
                 event.move_run_to(note.id);
                 event.record_play(Some(next.id), 10);

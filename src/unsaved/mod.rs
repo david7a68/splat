@@ -489,7 +489,6 @@ fn register(editor: Editor) -> Registration {
             reader: None,
             recover: checkpoint!(Campaign(|app, _, d, _| app.timeline.recover(d))),
             flush: Some((Flush::Timeline, |app| {
-                crate::timeline::checks::settle_length(&mut app.timeline, None);
                 app.timeline.save();
             })),
             lock: |app, switching| {

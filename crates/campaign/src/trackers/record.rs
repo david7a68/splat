@@ -1,21 +1,13 @@
-//! Check a tracker act against the current ledger before it writes.
 use super::*;
 use ledger::{Delta, ValueChange};
 use splat_content::dice::Random;
 
-/// A view supplies the effect it showed so a stale press cannot run a changed action.
 #[derive(Clone, Copy, Debug)]
 pub struct QuickRef<'a> {
     pub label: &'a str,
     pub does: Option<&'a Does>,
 }
 
-/// A quick action by what it is, never by its place: the tracker, the line of a tracker with
-/// `per`, the action's label, with the ledger's own field names, and what it does (`Does`). A view
-/// keeps it from a frame to a press, in the amount field and with the newest act, and a DM screen
-/// tile keeps it in its file. An edit of the house rule note that moves the action keeps it; one
-/// that removes or changes it leaves it naming nothing: it never names another action. Only
-/// [`ActionRef::of`] makes one from an action, so no field of it depends on what the view showed.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRef {
@@ -27,7 +19,6 @@ pub struct ActionRef {
 }
 
 impl ActionRef {
-    /// The reference of `quick`, an action of tracker `tracker`, on its line `line`.
     pub fn of(tracker: &str, line: Option<&str>, quick: &Quick) -> Self {
         Self {
             tracker: tracker.to_owned(),
@@ -37,7 +28,6 @@ impl ActionRef {
         }
     }
 
-    /// How a press names it (`find_quick`).
     pub fn quick(&self) -> QuickRef<'_> {
         QuickRef {
             label: &self.label,
@@ -67,7 +57,6 @@ impl<'a> From<&'a str> for QuickRef<'a> {
     }
 }
 
-/// Labels are unique in a validated tracker. A changed effect invalidates the press.
 pub fn find_quick<'d>(def: &'d Definition, action: QuickRef<'_>) -> Result<&'d Quick, Refused> {
     def.quick
         .iter()
@@ -77,7 +66,6 @@ pub fn find_quick<'d>(def: &'d Definition, action: QuickRef<'_>) -> Result<&'d Q
         .ok_or(Refused::Changed(Part::Action))
 }
 
-/// A tracker act, with its inputs and the identity of the row that offered it.
 pub enum Act<'a> {
     Press {
         key: &'a str,
@@ -100,8 +88,6 @@ pub enum Act<'a> {
     DismissAll {
         drawn: &'a Notice,
     },
-    /// The DM typed the tracker's value on one line: one `set` entry, with the value it
-    /// replaced (`was`), so a replay gives this value and its Undo puts the old one back.
     Set {
         key: &'a str,
         instance: Option<&'a str>,
@@ -117,7 +103,6 @@ struct Record<'a> {
 }
 
 impl Act<'_> {
-    /// Build the operation from the rules and ledger as they stand now.
     pub fn build(
         self,
         rules: &Rules,
@@ -206,7 +191,6 @@ impl Act<'_> {
                 if mark.changes.len() != ticked.len() {
                     return Err(Refused::Changed(Part::Mark));
                 }
-                // The label of the notice's end, as `label` names it.
                 let why = format!("{} done", open.name(rules));
                 let changes = mark
                     .changes
@@ -259,7 +243,6 @@ fn dismissed(id: NoticeRef) -> Entry {
     })
 }
 
-/// The total and faces of `dice`; `None` when Splat cannot roll them.
 fn roll_dice(dice: &str, new_id: fn() -> Uuid) -> Option<(i64, Vec<i64>)> {
     let mut random = Random::seeded(new_id().as_u128() as u64);
     let roll = Dice::parse(dice).ok()?.roll(&mut random, false).ok()?;
@@ -276,7 +259,6 @@ pub fn roll_range(rules: &Rules, key: &str) -> Option<(i64, i64)> {
     Dice::parse(&table.dice).ok().map(|dice| dice.range())
 }
 
-/// A roll on a marked table: its dice as rolled, the total, and the row's words.
 fn roll_table(
     rules: &Rules,
     key: &str,
@@ -318,11 +300,6 @@ fn roll_table(
     Ok((faces_text(&table.dice, &faces), total, row))
 }
 
-// ---------------------------------------------------------------------------------------------
-// Acts: each builds its entries from the ledger on disk at the click.
-
-/// One change's entry, with the value it leaves. A change that would pass `min` is refused.
-/// The line's name goes only to a tracker with `per`.
 fn change_entry(
     record: Record<'_>,
     values: &mut HashMap<(String, Option<String>), i64>,
@@ -410,7 +387,6 @@ fn change_entry(
     })
 }
 
-/// IDs, the session's stamp, and one `use` for a press of several entries.
 fn stamp(mut entries: Vec<Entry>, session: Option<Uuid>, new_id: fn() -> Uuid) -> Op {
     let press = (entries.len() > 1).then(|| ledger::new_id("u", new_id()));
     for entry in &mut entries {
@@ -422,8 +398,6 @@ fn stamp(mut entries: Vec<Entry>, session: Option<Uuid>, new_id: fn() -> Uuid) -
 }
 
 impl Record<'_> {
-    /// A change uses the pressed line unless it names another one. Each change reads the
-    /// values left by the changes before it, without writing to the ledger.
     fn changes<'a>(
         self,
         changes: impl IntoIterator<Item = &'a Change>,
@@ -446,7 +420,6 @@ impl Record<'_> {
     }
 }
 
-/// The entries of a quick action, pressed on one line.
 fn press_entries(
     context: Record<'_>,
     key: &str,
