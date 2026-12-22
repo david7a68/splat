@@ -18,16 +18,18 @@ pub(super) struct Step {
     pub rest: [State; 2],
     /// The row that waits for the end of its turn to move.
     pub waits: [Option<usize>; 2],
-    /// The total of each row.
-    pub totals: [Vec<Option<i64>>; 2],
+    /// Whether the DM settled a tie.
+    pub settled: [bool; 2],
 }
 
-fn totals(state: &State) -> Vec<Option<i64>> {
-    state
-        .participants
-        .iter()
-        .map(|row| row.initiative)
-        .collect()
+/// Whether a tie stands against the roster, as the DM can settle it.
+fn settled(state: &State) -> bool {
+    let total = |row: usize| state.participants[row].initiative;
+    let mut rows = state.order.iter().enumerate();
+    rows.any(|(at, row)| {
+        let mut above = state.order[..at].iter();
+        above.any(|other| other > row && total(*other) == total(*row))
+    })
 }
 
 fn turn(state: &State) -> (Phase, u64, Option<usize>) {
@@ -38,7 +40,7 @@ fn turn(state: &State) -> (Phase, u64, Option<usize>) {
 impl Step {
     pub fn between(mut before: State, mut after: State) -> Self {
         let waits = [before.moves_after_turn(), after.moves_after_turn()];
-        let totals = [totals(&before), totals(&after)];
+        let settled = [settled(&before), settled(&after)];
         let mut was = std::mem::take(&mut before.participants).into_iter();
         let rows = std::mem::take(&mut after.participants).into_iter();
         let rows = rows.map(|now| [was.next(), Some(now)]).enumerate();
@@ -48,7 +50,7 @@ impl Step {
             log: (log, std::mem::take(&mut after.log).split_off(log)),
             rest: [before, after],
             waits,
-            totals,
+            settled,
             ..Self::default()
         }
     }
@@ -71,6 +73,7 @@ impl Step {
         let (from, to) = (&self.rest[1 - side], &self.rest[side]);
         let waits = self.waits[side].or(state.moves_after_turn());
         let current = turn(state).2;
+        let roster_ties = roster_ties && !settled(state) && !self.settled[side];
         let mut placed = BTreeSet::new();
         for (&at, both) in &self.rows {
             let [was, now] = [0, 1].map(|side| both[side].as_ref().map(|p| p.initiative));
@@ -90,12 +93,7 @@ impl Step {
             (state.phase, state.round, row) = turn(to);
         }
         let moved = from.order != to.order;
-        if row == turn(to).2 && totals(state) == self.totals[side] {
-            // The totals are those of that time, so a tie that the DM settled stands too.
-            if moved {
-                state.order.clone_from(&to.order);
-            }
-        } else if moved || !placed.is_empty() || row != current {
+        if moved || !placed.is_empty() || row != current {
             // The act's own rows go back beside the rows that they stood after.
             let own = |row: &usize| placed.contains(row) || (moved && placed.is_empty());
             let mut ties = std::mem::take(&mut state.order);

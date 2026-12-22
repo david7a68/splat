@@ -764,7 +764,8 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     bench.library.choose_open(&bench.campaigns);
     let entry = read(&file).replace("  - Only:", "  %% Mine %%\n  - Only:");
     assert!(entry.contains("Mine"));
-    let rows = [&own, &before, &entry].map(|row| [(row, prose), (row, "")]);
+    let dos = own.replace('\n', "\r\n");
+    let rows = [&own, &before, &entry, &dos].map(|row| [(row, prose), (row, "")]);
     for (before, outside) in rows.into_iter().flatten() {
         fs::write(&file, before).unwrap();
         bench.frame();
@@ -773,8 +774,25 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         assert!(chosen(&bench, bench.module.id));
         fs::write(&file, read(&file) + outside).unwrap();
         assert_eq!(bench.undo("Undo package choice"), None);
+        let before = before.replace("\r\n", "\n");
         assert_eq!(read(&file), format!("{before}{outside}"));
     }
+    // The save writes a link of the row above in full, so this row moves in the file.
+    let mut builtin = content::builtin::entries().iter();
+    let short = builtin.find(|entry| entry.kind != "package").unwrap().id;
+    let rest = format!("- [ ] My rules for Sunday nights ^{id}");
+    let first = before
+        .lines()
+        .find(|line| line.starts_with("- [x]"))
+        .unwrap();
+    let linked = format!("{first}\n  - Only: [[{short}]]\n{rest}");
+    fs::write(&file, before.replace(first, &linked)).unwrap();
+    bench.frame();
+    bench.open("Package.md");
+    bench.library.choose_open(&bench.campaigns);
+    assert!(chosen(&bench, id) && !read(&file).contains(&linked));
+    assert_eq!(bench.undo("Undo package choice"), None);
+    assert!(read(&file).contains(&format!("\n{rest}\n")));
     fs::write(&file, &before).unwrap();
     bench.frame();
     // Create writes nothing when the package has another choice than the page shows.

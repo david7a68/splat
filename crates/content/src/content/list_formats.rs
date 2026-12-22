@@ -1913,24 +1913,35 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
 /// `now` with the package's row as it was `before` an act, or without a row that the act
 /// added. None: the row is not as the act left it.
 pub fn undo_package_row(now: &str, [before, after]: &[String; 2], package: Uuid) -> Option<String> {
-    let row = |text: &str| {
+    let texts = [before, after, now].map(crate::normalise_line_endings);
+    let [before, after, now] = &texts;
+    let place = |text: &str| {
         let mut tasks = package_tasks(text).into_iter();
-        let own = tasks.find(|task| Uuid::parse_str(&task.id) == Ok(package));
-        let lines = own?.lines;
-        Some(lines.first()?.start..lines.last()?.end)
+        tasks.position(|task| Uuid::parse_str(&task.id) == Ok(package))
     };
-    let (own, mine) = (row(after)?, row(now)?);
-    let (old, new) = (before.get(own.start..)?, &after[own.start..]);
-    let same = old.chars().rev().zip(new.chars().rev());
-    let same = same.take_while(|(old, new)| old == new);
-    let same: usize = same.map(|(letter, _)| letter.len_utf8()).sum();
-    // What the act changed can end under the row: the DM's own line can stand in between.
-    let rest = same.min(after.len() - own.end);
-    let (old, new) = (&old[..old.len() - rest], &new[..new.len() - rest]);
-    let (above, here) = now.split_at(mine.start);
-    let under = here.strip_prefix(new);
-    let under = under.filter(|_| now[mine] == after[own])?;
-    Some([above, old, under].concat())
+    // The lines of a row from its first to its last, and how many between them are the DM's own.
+    let row = |text: &str, at: usize| {
+        let lines = package_tasks(text).into_iter().nth(at)?.lines;
+        let (first, last) = (lines.first()?.start, lines.last()?.end);
+        Some((
+            first,
+            lines.len(),
+            text[first..last].lines().count() - lines.len(),
+        ))
+    };
+    // A new row goes under the others, so a row that was there has the same place in both.
+    let at = place(after)?;
+    let (left, old) = (row(after, at)?, row(before, at));
+    // The act can add or remove the last line of a row, but no line of the DM's own.
+    let between = left.2.max(old.map_or(0, |old| old.2));
+    let part = |text: &str, (start, own, _): (usize, usize, usize)| {
+        let lines = text[start..].split_inclusive('\n').take(own + between);
+        start..start + lines.map(str::len).sum::<usize>()
+    };
+    let mine = part(now, row(now, place(now)?)?);
+    let old = old.map_or("", |old| &before[part(before, old)]);
+    let same = now[mine.clone()] == after[part(after, left)];
+    same.then(|| [&now[..mine.start], old, &now[mine.end..]].concat())
 }
 
 fn package_list_end(text: &str) -> usize {

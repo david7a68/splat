@@ -2906,6 +2906,17 @@ mod tests {
             assert_eq!([0, 1].map(|row| run.row(row).initiative), [Some(15); 2]);
             assert_eq!(run.state().order, order);
         }
+        // Undo of an arrival leaves the later order of the other rows, also with the totals of then.
+        let (mut run, _, max) = matched_with_sheet(4);
+        next_turns(&mut run, 2);
+        run.play(Command::Initiative(1, Some(20)));
+        run.add_group(guard_group("Late", 1), Some(5)).unwrap();
+        for total in [17, 20] {
+            run.play(Command::Initiative(0, Some(total)));
+        }
+        read_sheet(&mut run, max, 5);
+        run.undo();
+        assert_eq!(run.state().order, [1, 0, 2]);
         // The fight goes back to Setup before a total does: nobody acts without one.
         let mut setup = super::tests::run();
         linked(&mut setup, 0, "11");
@@ -4095,6 +4106,9 @@ mod tests {
             run.undo();
             assert_eq!(run.state().order, [0, 3, 1, 2]);
         }
+        run.play(Command::Initiative(1, Some(5)));
+        run.undo();
+        assert_eq!(run.state().order, [0, 3, 1, 2]);
         run.undo();
         assert_eq!(run.state().order, [0, 1, 3, 2]);
         run.redo();
