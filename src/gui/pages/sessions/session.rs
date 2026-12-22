@@ -307,7 +307,9 @@ pub(super) fn note_tools(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let status = root.app.sessions.gv_note_status().map(|mut status| {
-        if status.word == "Saved" && root.app.sessions.gv_editing_details() {
+        if status.word == crate::design::SaveWord::Saved.words()
+            && root.app.sessions.gv_editing_details()
+        {
             status.word = "Note saved";
         }
         let name = match view {

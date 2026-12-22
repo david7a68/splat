@@ -6,7 +6,7 @@ use super::{
     new_recording_path, parts_of, plain_links, recording_title, update_details,
     without_own_heading,
 };
-use crate::design::{self, Color, Status, colors, icons, memo::Changed};
+use crate::design::{self, Color, SaveWord, Status, colors, icons, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
 use crate::recording::{Health, Recorder};

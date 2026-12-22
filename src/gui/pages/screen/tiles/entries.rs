@@ -1,7 +1,7 @@
 //! A pinned entry in its reader, and the search that pins one.
 use super::super::tile::{self, Body, Room, View};
 use super::super::{acts_on, lookup_for_link, on_grid, tabs};
-use crate::gui::pages::reader::entry::{self, EntryLink};
+use crate::gui::pages::reader::entry;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, card::Destination};
@@ -244,8 +244,7 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
 pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElement {
     let item = &index.items[at];
     let mut column = kit::v_flex().w_full().gap(XS);
-    if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.result_destination(at))
-    {
+    if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.object_at(at, None)) {
         let name = kit::text::one_line(Type::Strong, colors().text, card.name.clone());
         column = column.child(name);
         if let Some(spell) = &card.spell {
@@ -454,7 +453,6 @@ fn close(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut gpui
 
 #[derive(Clone)]
 enum Named {
-    Entry(EntryLink),
     Note(Destination),
     Bold(String),
 }
@@ -464,7 +462,6 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
         return;
     };
     let found = match &to {
-        Named::Entry(link) => link.place_in(&index),
         Named::Note(Destination::Object { id, path, .. }) => index.at_file(*id, path),
         Named::Note(_) => None,
         Named::Bold(words) => match index.resolve_link(words, None) {
@@ -479,11 +476,6 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
         return;
     }
     lookup_for_link(root, key, window, cx, |root| match to {
-        Named::Entry(_) => {
-            if let Some(at) = found {
-                root.app.lookup.open_id(index.items[at].entry.id);
-            }
-        }
         Named::Note(to) => {
             root.app.lookup.open_destination(&to);
             root.ctx.request_repaint();
@@ -494,10 +486,7 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
 
 fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     let key = room.key.clone();
-    let (links, notes, names) = (key.clone(), key.clone(), key.clone());
-    let link = room.on(move |root, link: &EntryLink, window, cx| {
-        follow(root, &links, Named::Entry(link.clone()), window, cx);
-    });
+    let (notes, names) = (key.clone(), key.clone());
     let note = room.on(move |root, to: &Destination, window, cx| {
         follow(root, &notes, Named::Note(to.clone()), window, cx);
     });
@@ -508,8 +497,8 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     let state = room.state();
     let scroll = state.body.clone();
     let from = (&scroll, &state.find);
-    let (link, note, bold) = (Rc::new(link), Rc::new(note), Rc::new(bold));
-    let view = entry::pinned(&name, index.clone(), at, from, link, note, bold);
+    let (note, bold) = (Rc::new(note), Rc::new(bold));
+    let view = entry::pinned(&name, index.clone(), at, from, note, bold);
     let title = room.compact_entry.then(|| {
         let name = index.items[at].entry.name.clone();
         kit::text(Type::Name, colors().text, name).mb(XS)

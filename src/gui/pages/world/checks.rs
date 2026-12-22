@@ -336,7 +336,7 @@ fn request(
     wanted: &Requested,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let checks = index.world_checks();
+    let checks = &index.world_checks;
     let (std::cmp::Reverse(lines), name) = wanted;
     let sources = checks.requests().get(wanted).map_or(&[][..], Vec::as_slice);
     let Some(&first) = sources.first() else {

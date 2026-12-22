@@ -150,7 +150,7 @@ pub use roll_link::RollNumber;
 pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
 pub use section::Section;
-pub use status::{Status, manual_save_row, searching, status, status_link};
+pub use status::{Status, searching, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
 pub use text::{

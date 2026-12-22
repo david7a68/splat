@@ -517,7 +517,7 @@ fn show_in_folder(_root: &mut SplatRoot, audio: &Path, _cx: &mut Context<SplatRo
         true => audio,
         false => audio.parent().unwrap_or(audio),
     };
-    let Some(url) = crate::design::outcome::file_url(path) else {
+    let Some(url) = crate::gui::kit::file::file_url(path) else {
         return;
     };
     #[cfg(test)]

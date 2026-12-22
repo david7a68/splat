@@ -1406,7 +1406,7 @@ fn travel_checks_in_the_plan() {
     shell.click("the site");
     assert!(!shell.lookup_open(), "a web link still goes outside Lookup");
     shell.click("id:session-source");
-    // The editor and plan use the same link rule (`Destination::of_link`). A Timeline link
+    // The editor and plan use the same link rule (`Destination::from_note`). A Timeline link
     // shows that event on the Timeline, in any case.
     let event = shell.update(|root, _, cx| {
         let id = root.app.timeline.add(crate::timeline::Kind::Day, None);

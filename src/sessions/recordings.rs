@@ -87,7 +87,12 @@ impl Ended {
     pub(super) fn status(self) -> (RecordingStatus, String) {
         let c = colors();
         let (icon, word, words, color) = match self {
-            Self::Saved => (icons::OK, "Saved", "Recording saved", c.document.saved),
+            Self::Saved => (
+                icons::OK,
+                SaveWord::Saved.words(),
+                "Recording saved",
+                c.document.saved,
+            ),
             Self::Processed => (icons::OK, "Processed", "Processed", c.result.success),
             Self::Warned => {
                 let words = "Processed, with a warning";

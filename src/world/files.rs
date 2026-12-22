@@ -61,7 +61,7 @@ pub struct Note {
 impl Note {
     pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
         let item = &index.items[index.position(id)?];
-        if !edit::editable_text(item, index) || !item.is_campaign_file() {
+        if !edit::editable_text(item, index) || !item.is_private() {
             return None;
         }
         Some(Self {
@@ -147,7 +147,7 @@ impl Target {
     pub(super) fn made(made: &MadeNote, index: &ContentIndex) -> Result<Self, String> {
         let at = index
             .at_file(made.id, &made.relative)
-            .filter(|&at| index.items[at].is_campaign_file())
+            .filter(|&at| index.items[at].is_private())
             .ok_or_else(|| {
                 let path = &made.relative;
                 format!("Splat cannot find {path}. Reload from disk and try again.")
@@ -803,7 +803,7 @@ fn plan_move(
     for source in index.linking_candidates(&old_stem.to_lowercase()) {
         let item = &index.items[source];
         let path = item.entry.path.as_str();
-        if path == from || !item.is_campaign_file() || links.sources.contains_key(path) {
+        if path == from || !item.is_private() || links.sources.contains_key(path) {
             continue;
         }
         let in_properties = item

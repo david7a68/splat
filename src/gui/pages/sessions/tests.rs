@@ -1595,7 +1595,7 @@ fn templates_keep_their_words() {
     });
     assert_eq!(read(&path), synced);
     shell.expect_contains("Downtime.md changed on disk.");
-    refresh(&mut shell);
+    shell.update_and_notify(|root| root.app.check_files());
     shell.click("id:template-delete");
     assert!(!path.exists());
     std::fs::write(&path, "Another computer’s template.").unwrap();
@@ -2133,7 +2133,7 @@ fn process_read_and_add_markers() {
     shell.capture("recording__04-marker__1200x800");
     shell.click("Open audio");
     let opened = shell.read(|root| root.opened_files.last().cloned());
-    assert_eq!(opened, crate::design::outcome::file_url(&recording));
+    assert_eq!(opened, crate::gui::kit::file::file_url(&recording));
     shell.focus_window_again();
     shell.type_in("Find in recording", "ferry");
     shell.click("Go to match");

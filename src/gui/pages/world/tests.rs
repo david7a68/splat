@@ -1830,7 +1830,13 @@ fn world_held_npc_row_discard_and_undo() {
     );
     assert_eq!(held(&mut shell), newer);
     shell.click_through(&["Clear", "Generate NPC"]);
-    let lookup = shell.read_app(|app| app.lookup.generated_name().unwrap().to_owned());
+    let lookup = shell.read_app(|app| {
+        app.lookup
+            .generated()
+            .map(|npc| npc.name.as_str())
+            .unwrap()
+            .to_owned()
+    });
     shell.click_through(&["Close Lookup", "Library", "Unsaved NPC"]);
     shell.expect_unclipped("A newer card · World");
     shell.click(&format!("{lookup} · Lookup"));
@@ -2907,7 +2913,7 @@ fn world_text_is_written_where_it_is_read() {
     shell.wait(std::time::Duration::from_secs(2));
     let waiting = shell.shows_text(message);
     edit(&mut shell, &path);
-    let url = crate::design::outcome::obsidian_url(&path);
+    let url = crate::gui::kit::file::obsidian_url(&path);
     assert_eq!(
         (
             warned,
@@ -2923,7 +2929,7 @@ fn world_text_is_written_where_it_is_read() {
             true,
             vec![
                 url.clone(),
-                crate::design::outcome::file_url(&path).unwrap(),
+                crate::gui::kit::file::file_url(&path).unwrap(),
                 url
             ],
             false,
@@ -6688,7 +6694,7 @@ fn the_second_heading_survives_refresh_and_open() {
     shell.click(&format!("id:lookup-result-{row}"));
     shell.reload_index(Some(id));
     assert_eq!(
-        shell.read_app(|app| app.lookup.highlighted()),
+        shell.read_app(|app| app.lookup.here.highlight),
         Some(row),
         "reload keeps the occurrence"
     );

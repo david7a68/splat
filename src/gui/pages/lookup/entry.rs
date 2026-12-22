@@ -65,25 +65,17 @@ fn without_campaign(
     let item = index.items[position].clone();
     let id = item.entry.id;
     crate::gui::pages::world::reader::ask_link_heading(root, Host::Lookup, id);
-    let open = kit::on_edit(cx, |root, link: &entry::EntryLink| {
-        let index = root.app.lookup.index();
-        if let Some(at) = index.and_then(|index| link.place_in(&index)) {
-            root.app.lookup.open_position(at);
-        }
-    });
     let follow = kit::on_edit(cx, |root, to: &crate::lookup::card::Destination| {
         root.app.lookup.open_destination(to);
         root.ctx.request_repaint();
     });
     let jump = &mut root.pages.lookup.jump;
     let id_of = |name| (name, id.as_u128() as u64);
-    let reader =
-        entry::EntryView::of_item(id_of("lookup-entry-view"), index.clone(), position, index)
-            .on_open(open)
-            .on_note(follow)
-            .jump_in(&jump.scroll(id))
-            .lands(jump.asked.landing())
-            .find(&jump.find);
+    let reader = entry::EntryView::of_item(id_of("lookup-entry-view"), index, position)
+        .on_note(follow)
+        .jump_in(&jump.scroll(id))
+        .lands(jump.asked.landing())
+        .find(&jump.find);
     let file = NoteFile::of(&item.entry);
     let body = kit::v_flex()
         .relative()

@@ -629,15 +629,15 @@ impl Sessions {
     }
 
     pub fn note_state_status(state: &DraftState) -> Status<'static> {
-        let c = colors().document;
-        let (icon, word, color) = match state {
-            DraftState::Clean | DraftState::Saved => (icons::OK, "Saved", c.clean),
-            DraftState::Unsaved => (icons::BUSY, "Saving…", colors().muted),
-            DraftState::Conflict { .. } => (icons::WARN, "Changed on disk", c.external),
-            DraftState::Missing { .. } => (icons::WARN, "Not saved", c.external),
-            DraftState::Failed(_) => (icons::ERROR, "Not saved", c.invalid),
-        };
-        Status { icon, word, color }
+        match state {
+            DraftState::Clean | DraftState::Saved => Status {
+                color: colors().document.clean,
+                ..SaveWord::Saved.status()
+            },
+            DraftState::Unsaved => SaveWord::Saving.status(),
+            DraftState::Conflict { .. } => SaveWord::ChangedOnDisk.status(),
+            DraftState::Missing { .. } | DraftState::Failed(_) => SaveWord::NotSaved.status(),
+        }
     }
 }
 

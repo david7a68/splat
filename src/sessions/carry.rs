@@ -538,7 +538,7 @@ impl Sessions {
                 let path = root.join(&item.entry.path);
                 if open.is_some_and(|note| note.path == path) {
                     return Some(fault(EmbedFault::Itself));
-                } else if !item.is_campaign_note() {
+                } else if !item.is_private() {
                     return None;
                 }
                 let is_session = item.note_role() == Some(crate::world::Role::Session);

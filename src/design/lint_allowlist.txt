@@ -11,7 +11,6 @@ crates/content/src/markdown_events.rs ban-allow 1
 src/campaign_content.rs ban-allow 1
 src/content_ui/src/file_act.rs ban-allow 3
 src/content_ui/src/roster.rs ban-allow 1
-src/content_ui/src/session_notes.rs ban-allow 1
 src/content_workspace.rs ban-allow 2
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
@@ -119,7 +118,6 @@ src/gui/kit/markdown/mod.rs window-state 1
 src/gui/recovery.rs frame-clock 2
 src/recording.rs frame-clock 3
 src/sessions/page.rs frame-clock 1
-src/sessions/recordings.rs frame-clock 2
 src/timeline.rs frame-clock 2
 
 # The links hold the event list, so its address is its own while they live.

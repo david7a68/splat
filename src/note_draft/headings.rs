@@ -1,6 +1,6 @@
 //! A note's headings, sections and blocks, as the Reader's parse finds them.
 use crate::note_editor::comments::Commented;
-use pulldown_cmark::{Event, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Tag};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
@@ -106,6 +106,7 @@ pub struct Headings<'a> {
     body: Cow<'a, str>,
     list: Vec<Heading>,
     code: Vec<Range<usize>>,
+    closed: Vec<bool>,
 }
 
 pub fn headings(body: &str) -> Headings<'_> {
@@ -117,7 +118,7 @@ pub(crate) fn shared(body: &str) -> SharedHeadings {
 }
 
 fn read(body: Cow<'_, str>) -> Headings<'_> {
-    let (mut list, mut code) = (Vec::new(), Vec::new());
+    let (mut list, mut code, mut closed) = (Vec::new(), Vec::new(), Vec::new());
     let hidden = Commented::of(&body);
     let mut depth = 0_usize;
     let mut open: Option<(u8, Range<usize>, String)> = None;
@@ -125,7 +126,11 @@ fn read(body: Cow<'_, str>) -> Headings<'_> {
         match event {
             Event::Start(tag) => {
                 match tag {
-                    Tag::CodeBlock(_) => code.push(range),
+                    Tag::CodeBlock(kind) => {
+                        let indented = kind == CodeBlockKind::Indented;
+                        closed.push(indented || fence_closed(&body[range.clone()]));
+                        code.push(range);
+                    }
                     Tag::Heading { level, .. } if depth == 0 && !hidden.holds(range.start) => {
                         open = Some((level as u8, range, String::new()));
                     }
@@ -154,7 +159,12 @@ fn read(body: Cow<'_, str>) -> Headings<'_> {
             _ => {}
         }
     }
-    Headings { body, list, code }
+    Headings {
+        body,
+        list,
+        code,
+        closed,
+    }
 }
 
 fn fence_closed(block: &str) -> bool {
@@ -299,9 +309,10 @@ impl Headings<'_> {
 
     fn code_holding(&self, start: usize, next: usize) -> Option<(usize, bool)> {
         let after = self.code.partition_point(|code| code.start < next);
-        let code = self.code[..after].last()?;
-        let closed = || fence_closed(&self.body[code.clone()]);
-        (code.end > start && !code.is_empty()).then(|| (line_end(&self.body, code.end), closed()))
+        let last = after.checked_sub(1)?;
+        let code = &self.code[last];
+        (code.end > start && !code.is_empty())
+            .then(|| (line_end(&self.body, code.end), self.closed[last]))
     }
 }
 
@@ -309,4 +320,28 @@ impl Headings<'_> {
 pub struct Section {
     pub heading: Range<usize>,
     pub words: Range<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_fence_can_stay_open() {
+        for (words, open) in [
+            ("```\ncode", true),
+            ("> ~~~~\n> code\n> ~~~", true),
+            ("```\ncode\n```", false),
+            ("    ~ rope\n    ` nail", false),
+            ("    ~~~\n    rope", false),
+        ] {
+            let found = headings(words);
+            let mut blocks = found.blocks(0..words.len());
+            assert_eq!(
+                blocks.any(|block| block.kind == Kind::Code { closed: false }),
+                open,
+                "{words}"
+            );
+        }
+    }
 }

@@ -56,7 +56,7 @@ pub(crate) struct WrittenView {
 impl WrittenView {
     fn of<'a>(state: &'a mut State, lookup: &Lookup, note: &Written, query: &str) -> &'a mut Self {
         use crate::matching::{MATCH_LINE_WIDTH, cut_around, find_ignoring_case, first_found};
-        let visit = (note.place.clone(), lookup.passage());
+        let visit = (note.place.clone(), lookup.here.seen.passage);
         let key = (
             visit.0.clone(),
             visit.1,
@@ -103,24 +103,6 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     root.pages.lookup.panel_focus = Some(cx.focus_handle());
 }
 
-pub(crate) fn back(
-    root: &mut SplatRoot,
-    _: &Back,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    press_step(root, Step::Back, window, cx);
-}
-
-pub(crate) fn forward(
-    root: &mut SplatRoot,
-    _: &Forward,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    press_step(root, Step::Forward, window, cx);
-}
-
 pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
     root.pages
         .lookup
@@ -129,7 +111,7 @@ pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) ->
         .is_some_and(|focus| focus.contains_focused(window, cx))
 }
 
-pub(super) fn press_step(
+pub(crate) fn press_step(
     root: &mut SplatRoot,
     step: Step,
     window: &mut Window,
@@ -185,13 +167,9 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
 
 pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     let lookup = &root.app.lookup;
-    if !lookup.drawn() || lookup.on_trackers() {
-        return None;
-    }
-    let Showing::Entry(at) = lookup.showing() else {
-        return None;
-    };
-    lookup.index()?.items.get(at).map(|item| item.entry.id)
+    let reads = matches!(lookup.showing(), Showing::Entry(_));
+    let id = lookup.current_id()?;
+    (reads && lookup.drawn() && !lookup.on_trackers()).then_some(id)
 }
 
 pub(crate) fn render_panel(
