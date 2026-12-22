@@ -460,42 +460,49 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
     })
 }
 
+/// Copies the text and gives each part outside code to `plain`.
 fn outside_code(body: &str, mut plain: impl FnMut(&str, &mut String)) -> String {
-    outside_code_at(body, |part, _, output| plain(part, output))
-}
-
-fn outside_code_at(body: &str, mut plain: impl FnMut(&str, usize, &mut String)) -> String {
     let mut output = String::with_capacity(body.len());
     let mut fence = false;
-    let mut at = 0;
     for line in body.split_inclusive('\n') {
         let trimmed = line.trim_start();
-        let start = at;
-        at += line.len();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = !fence;
+        let mark = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+        fence ^= mark;
+        if mark || fence {
             output.push_str(line);
             continue;
         }
-        if fence {
-            output.push_str(line);
-            continue;
-        }
-        let mut part_start = start;
         for (index, part) in line.split('`').enumerate() {
             if index > 0 {
                 output.push('`');
-                part_start += 1;
             }
             if index % 2 == 0 {
-                plain(part, part_start, &mut output);
+                plain(part, &mut output);
             } else {
                 output.push_str(part);
             }
-            part_start += part.len();
         }
     }
     output
+}
+
+type Written = (std::ops::Range<usize>, bool, String, Option<String>);
+
+/// Copies the text, with other words for each link that `new` changes.
+fn map_links(text: &str, output: &mut String, mut new: impl FnMut(&Written) -> Option<String>) {
+    let mut copied = 0;
+    for link in each_link(text) {
+        if let Some(words) = new(&link) {
+            output.push_str(&text[copied..link.0.start]);
+            output.push_str(&words);
+            copied = link.0.end;
+        }
+    }
+    output.push_str(&text[copied..]);
+}
+
+fn name_and_heading(target: &str) -> (&str, &str) {
+    target.split_at(target.find('#').unwrap_or(target.len()))
 }
 
 pub fn visible_links(text: &str) -> impl Iterator<Item = (usize, bool, String)> + '_ {
@@ -593,37 +600,12 @@ pub fn links_in(body: &str) -> Vec<String> {
 
 pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid>) -> String {
     outside_code(text, |part, output| {
-        let mut copied = 0;
-        for (range, embed, target, words) in each_link(part) {
-            output.push_str(&part[copied..range.start]);
-            let (name, heading) = target
-                .split_once('#')
-                .map_or((target.as_str(), String::new()), |(name, heading)| {
-                    (name, format!("#{heading}"))
-                });
-            if !embed && let Some(new_id) = target_id(name) {
-                output.push_str(&format!(
-                    "[[{new_id}{heading}|{}]]",
-                    words.as_deref().unwrap_or(&target)
-                ));
-            } else {
-                output.push_str(&part[range.clone()]);
-            }
-            copied = range.end;
-        }
-        output.push_str(&part[copied..]);
-    })
-}
-
-pub fn rename_note_links(text: &str, old: &str, new: &str) -> (String, usize) {
-    let (front, body) = crate::session_notes::split_note(text).unwrap_or(("", text));
-    let (after, count) = rename_links_in_words(body, old, new);
-    (format!("{front}{after}"), count)
-}
-
-pub fn rename_links_in_words(words: &str, old: &str, new: &str) -> (String, usize) {
-    rename_links_with(words, |name| {
-        name.eq_ignore_ascii_case(old).then(|| new.to_owned())
+        map_links(part, output, |(_, embed, target, words)| {
+            let (name, heading) = name_and_heading(target);
+            let id = target_id(name).filter(|_| !embed)?;
+            let words = words.as_deref().unwrap_or(target);
+            Some(format!("[[{id}{heading}|{words}]]"))
+        });
     })
 }
 
@@ -631,36 +613,25 @@ pub fn rename_links_with(
     words: &str,
     mut new_name: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
+    use splat::content::links::{Inside, LinkText};
     let mut count = 0;
     let after = outside_code(words, |part, output| {
-        let mut copied = 0;
-        for (range, embed, target, words) in each_link(part) {
-            output.push_str(&part[copied..range.start]);
-            let (name, heading) = target
-                .split_once('#')
-                .map_or((target.as_str(), String::new()), |(name, heading)| {
-                    (name, format!("#{heading}"))
-                });
-            let event = splat::content::links::LinkText::of(&target)
-                .event()
-                .is_some();
-            match (!event).then(|| new_name(name)).flatten() {
-                Some(new) => {
-                    let written = part[range.clone()].trim_start_matches('!');
-                    let bar =
-                        splat::content::links::Inside::of(&written[2..written.len() - 2]).bar();
-                    output.push_str(&format!(
-                        "{}[[{new}{heading}{}]]",
-                        if embed { "!" } else { "" },
-                        words.map_or(String::new(), |words| format!("{bar}{words}"))
-                    ));
-                    count += 1;
-                }
-                None => output.push_str(&part[range.clone()]),
+        map_links(part, output, |(range, embed, target, words)| {
+            let (name, heading) = name_and_heading(target);
+            if LinkText::of(target).event().is_some() {
+                return None;
             }
-            copied = range.end;
-        }
-        output.push_str(&part[copied..]);
+            let new = new_name(name)?;
+            count += 1;
+            let written = part[range.clone()].trim_start_matches('!');
+            let bar = Inside::of(&written[2..written.len() - 2]).bar();
+            let words = words.as_ref().map(|words| format!("{bar}{words}"));
+            let embed = if *embed { "!" } else { "" };
+            Some(format!(
+                "{embed}[[{new}{heading}{}]]",
+                words.unwrap_or_default()
+            ))
+        });
     });
     (after, count)
 }
@@ -686,18 +657,15 @@ pub fn link_words(target: &str, names: &HashMap<String, String>) -> String {
 
 pub(crate) fn plain_named_links(text: &str, names: &HashMap<String, String>) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (range, _, target, words) in each_link(text) {
-        out.push_str(&text[copied..range.start]);
-        copied = range.end;
-        out.push_str(&words.unwrap_or_else(|| link_words(&target, names)));
-    }
-    out.push_str(&text[copied..]);
+    map_links(text, &mut out, |(_, _, target, words)| {
+        let words = words.clone();
+        Some(words.unwrap_or_else(|| link_words(target, names)))
+    });
     out
 }
 
 pub fn with_named_links(body: &str, images: &Images, names: &HashMap<String, String>) -> String {
-    with_named_links_recorded(body, images, names, |_| NOTE_LINK).0
+    rewrite_links(body, images, names, false).0
 }
 
 pub fn with_named_links_keeping_embeds(
@@ -705,7 +673,7 @@ pub fn with_named_links_keeping_embeds(
     images: &Images,
     names: &HashMap<String, String>,
 ) -> String {
-    rewrite_links(body, images, names, |_| NOTE_LINK, true).0
+    rewrite_links(body, images, names, true).0
 }
 
 fn rewritten_links(body: &str) -> Vec<std::ops::Range<usize>> {
@@ -755,20 +723,11 @@ fn before_delimiter_row(body: &str, at: usize) -> bool {
             .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
-pub fn with_named_links_recorded(
-    body: &str,
-    images: &Images,
-    names: &HashMap<String, String>,
-    prefix: impl Fn(&str) -> &'static str,
-) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
-    rewrite_links(body, images, names, prefix, false)
-}
-
+/// Gives the new text and, for each link, its old place and its new length.
 fn rewrite_links(
     body: &str,
     images: &Images,
     names: &HashMap<String, String>,
-    prefix: impl Fn(&str) -> &'static str,
     keep_embeds: bool,
 ) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
     let mut replaced = Vec::new();
@@ -787,47 +746,26 @@ fn rewrite_links(
         let made = output.len();
         if embed && is_image(&target) {
             let plain = |words: &str| -> String {
+                let escape = |c: char| c.is_ascii_punctuation().then_some('\\');
                 words
                     .chars()
-                    .flat_map(|c| {
-                        c.is_ascii_punctuation()
-                            .then_some('\\')
-                            .into_iter()
-                            .chain([c])
-                    })
+                    .flat_map(|c| escape(c).into_iter().chain([c]))
                     .collect()
             };
-            match images.find(&target) {
+            output.push_str(&match images.find(&target) {
                 ImageFound::Found(path) => {
-                    output.push_str(&format!("[image](<{FILE_LINK}{}>)", path.display()));
+                    format!("[image](<{FILE_LINK}{}>)", path.display())
                 }
-                found => output.push_str(&image_words(&found, &target, plain)),
-            }
+                found => image_words(&found, &target, plain),
+            });
             replaced.push((source, output.len() - made));
             continue;
         }
         let words = words.unwrap_or_else(|| link_words(&target, names));
         let shown = words.replace('[', "\\[").replace(']', "\\]");
         let target = target.replace(['<', '>'], "");
-        let tail = format!("](<{}{target}>)", prefix(&target));
-        output.push_str(&format!("[{shown}{tail}"));
-        match body[source.clone()]
-            .rfind(words.as_str())
-            .filter(|_| !words.is_empty())
-        {
-            Some(at) => {
-                let label = source.start + at..source.start + at + words.len();
-                replaced.push((source.start..label.start, 1));
-                for (at, letter) in words.char_indices() {
-                    if matches!(letter, '[' | ']') {
-                        let at = label.start + at;
-                        replaced.push((at..at, 1));
-                    }
-                }
-                replaced.push((label.end..source.end, tail.len()));
-            }
-            None => replaced.push((source, output.len() - made)),
-        }
+        output.push_str(&format!("[{shown}](<{NOTE_LINK}{target}>)"));
+        replaced.push((source, output.len() - made));
     }
     output.push_str(&body[copied..]);
     (output, replaced)
@@ -1365,41 +1303,18 @@ pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result
     create_made(campaign, name, kind, "").map(|made| made.id)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LinkProblem {
-    PlaceNotFound,
-    HomeNotFound,
-    PlaceMatches(usize),
-    StatBlockNotFound,
-    GroupNotFound,
-    RelationshipNotFound(&'static str),
-    PlaceLoop,
-}
-
-impl std::fmt::Display for LinkProblem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::HomeNotFound => f.write_str("Home base not found"),
-            Self::PlaceNotFound => f.write_str("Place not found"),
-            Self::PlaceMatches(count) => write!(f, "Place has {count} matches"),
-            Self::StatBlockNotFound => f.write_str("Stat block not found"),
-            Self::GroupNotFound => f.write_str("Group not found"),
-            Self::RelationshipNotFound(label) => write!(f, "{label} link not found"),
-            Self::PlaceLoop => f.write_str("Place loop"),
-        }
-    }
+/// A link of a note that names no note, or more than one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LinkProblem {
+    pub words: String,
+    /// The link has a note to name, but not one.
+    fixing: bool,
 }
 
 pub fn link_problem_words(problems: &[LinkProblem]) -> String {
     match problems {
-        [one] => one.to_string(),
-        many if many.iter().any(|problem| {
-            matches!(
-                problem,
-                LinkProblem::PlaceMatches(_) | LinkProblem::PlaceLoop
-            )
-        }) =>
-        {
+        [one] => one.words.clone(),
+        many if many.iter().any(|problem| problem.fixing) => {
             design::count(many.len(), "link needs fixing", "links need fixing")
         }
         many => design::count(many.len(), "broken link", "broken links"),
@@ -1417,57 +1332,33 @@ pub fn renamed_file(item: &Item, index: &ContentIndex) -> Option<String> {
     (stem != item.entry.name).then(|| stem.into_owned())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NoteFault {
-    Duplicate,
-    Unread(usize),
-    Tables(usize),
-    Links(Vec<LinkProblem>),
-    Renamed(Option<String>),
-}
-
-impl NoteFault {
-    fn of(at: usize, index: &ContentIndex) -> Option<Self> {
-        let item = &index.items[at];
-        let entry = &item.entry;
-        let problems = broken_links(item, index);
-        let tables = crate::roll_table::fault_count(&entry.body);
-        if index.duplicate_world.contains_key(&entry.path) {
-            Some(Self::Duplicate)
-        } else if !entry.flags.is_empty() {
-            Some(Self::Unread(entry.flags.len()))
-        } else if tables > 0 {
-            Some(Self::Tables(tables))
-        } else if !problems.is_empty() {
-            Some(Self::Links(problems))
-        } else {
-            renamed_file(item, index)
-                .map(|stem| Self::Renamed(index.shares_name(at).then(|| format!("{stem}.md"))))
-        }
-    }
-
-    pub fn words(&self) -> String {
-        match self {
-            Self::Duplicate => "Same note in two files".into(),
-            Self::Unread(count) => design::count(*count, "value not read", "values not read"),
-            Self::Tables(count) => design::count(*count, "table fault", "table faults"),
-            Self::Links(problems) => link_problem_words(problems),
-            Self::Renamed(None) => "File name differs".into(),
-            Self::Renamed(Some(file)) => format!("File name differs · {file}"),
-        }
-    }
-
-    pub fn narrow_words(&self) -> Option<String> {
-        match self {
-            Self::Renamed(Some(file)) => Some(file.clone()),
-            _ => None,
-        }
+/// The words of the first fault of a note.
+fn note_fault(at: usize, index: &ContentIndex) -> Option<String> {
+    let item = &index.items[at];
+    let entry = &item.entry;
+    let tables = crate::roll_table::fault_count(&entry.body);
+    let problems = broken_links(item, index);
+    if index.duplicate_world.contains_key(&entry.path) {
+        Some("Same note in two files".into())
+    } else if !entry.flags.is_empty() {
+        let count = entry.flags.len();
+        Some(design::count(count, "value not read", "values not read"))
+    } else if tables > 0 {
+        Some(design::count(tables, "table fault", "table faults"))
+    } else if !problems.is_empty() {
+        Some(link_problem_words(&problems))
+    } else {
+        let stem = renamed_file(item, index)?;
+        Some(match index.shares_name(at) {
+            true => format!("File name differs · {stem}.md"),
+            false => "File name differs".into(),
+        })
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
-    by_position: imbl::HashMap<usize, NoteFault>,
+    by_position: imbl::HashMap<usize, String>,
     listed: imbl::OrdMap<usize, usize>,
     notes: usize,
     rows: std::sync::Arc<HashMap<usize, usize>>,
@@ -1480,7 +1371,7 @@ impl NoteFaults {
         for &(at, _) in index.world_groups("").values().flatten() {
             rows.insert(at, faults.notes);
             faults.notes += 1;
-            if let Some(fault) = NoteFault::of(at, index) {
+            if let Some(fault) = note_fault(at, index) {
                 faults.by_position.insert(at, fault);
                 faults.listed.insert(faults.notes - 1, at);
             }
@@ -1493,7 +1384,7 @@ impl NoteFaults {
         let Some(&row) = self.rows.get(&at) else {
             return;
         };
-        match NoteFault::of(at, index) {
+        match note_fault(at, index) {
             Some(fault) => {
                 self.by_position.insert(at, fault);
                 self.listed.insert(row, at);
@@ -1505,8 +1396,8 @@ impl NoteFaults {
         }
     }
 
-    pub fn of_note(&self, at: usize) -> Option<&NoteFault> {
-        self.by_position.get(&at)
+    pub fn of_note(&self, at: usize) -> Option<&str> {
+        self.by_position.get(&at).map(String::as_str)
     }
 
     pub fn listed(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
@@ -1519,42 +1410,38 @@ impl NoteFaults {
 }
 
 pub fn broken_links(item: &Item, index: &ContentIndex) -> Vec<LinkProblem> {
+    let entry = &item.entry;
     let mut problems = Vec::new();
-    if reader_field(&item.entry, "in").is_some() && index.place_of(item.entry.id).is_none() {
-        problems.push(match index.place_choices(item.entry.id).len() {
-            0 => LinkProblem::PlaceNotFound,
-            count => LinkProblem::PlaceMatches(count),
-        });
-    }
-    if reader_field(&item.entry, "home").is_some()
-        && index.world_target(&item.entry, "home").is_none()
-    {
-        problems.push(LinkProblem::HomeNotFound);
-    }
-    if index.in_place_loop(item.entry.id) {
-        problems.push(LinkProblem::PlaceLoop);
-    }
-    if reader_field(&item.entry, "creature").is_some()
-        && index.world_target(&item.entry, "creature").is_none()
-    {
-        problems.push(LinkProblem::StatBlockNotFound);
-    }
-    let found = index.groups_of(&item.entry);
-    for (at, value) in part_of(&item.entry).into_iter().enumerate() {
-        if empty_optional(value) {
-            continue;
+    let mut add = |words: String, fixing| problems.push(LinkProblem { words, fixing });
+    let lost = |key| reader_field(entry, key).is_some() && index.world_target(entry, key).is_none();
+    if reader_field(entry, "in").is_some() && index.place_of(entry.id).is_none() {
+        match index.place_choices(entry.id).len() {
+            0 => add("Place not found".into(), false),
+            count => add(format!("Place has {count} matches"), true),
         }
+    }
+    if lost("home") {
+        add("Home base not found".into(), false);
+    }
+    if index.in_place_loop(entry.id) {
+        add("Place loop".into(), true);
+    }
+    if lost("creature") {
+        add("Stat block not found".into(), false);
+    }
+    let found = index.groups_of(entry);
+    for (at, value) in part_of(entry).into_iter().enumerate() {
         let target = match found.get(at) {
             Some((name, target)) if *name == link_name(value, "Group") => *target,
             _ => index.world_value_target(value),
         };
-        if target.is_none() {
-            problems.push(LinkProblem::GroupNotFound);
+        if target.is_none() && !empty_optional(value) {
+            add("Group not found".into(), false);
         }
     }
-    related::each_relationship(&item.entry, index, |key, _, target| {
+    related::each_relationship(entry, index, |key, _, target| {
         if target.is_none() {
-            problems.push(LinkProblem::RelationshipNotFound(link_label(key)));
+            add(format!("{} link not found", link_label(key)), false);
         }
     });
     problems
@@ -1568,47 +1455,27 @@ pub fn create_generated(
     create_made(campaign, &npc.name, &WorldType::NPC, &npc.details()).map(|made| made.id)
 }
 
-pub fn common_folder<'a>(
-    entries: impl Iterator<Item = (&'a str, WorldType)>,
-    kind: &WorldType,
-) -> Option<String> {
-    type_folders(entries.filter(|(_, other)| other == kind)).preferred(kind)
-}
-
+/// How many notes of each type each folder has.
 #[derive(Clone, Default)]
-pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, Folders>);
-
-#[derive(Clone, Default)]
-struct Folders {
-    counts: imbl::HashMap<String, usize>,
-    order: imbl::OrdSet<(std::cmp::Reverse<usize>, String)>,
-}
+pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, imbl::OrdMap<String, usize>>);
 
 impl TypeFolders {
     pub(crate) fn change(&mut self, path: &str, kind: WorldType, add: bool) {
         if kind.is_none() {
             return;
         }
-        let folder = path
-            .rsplit_once('/')
-            .map_or("", |(folder, _)| folder)
-            .to_owned();
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let folders = self.0.entry(kind.clone()).or_default();
-        let before = folders.counts.remove(&folder).unwrap_or(0);
-        if before > 0 {
-            folders
-                .order
-                .remove(&(std::cmp::Reverse(before), folder.clone()));
-        }
-        let after = if add {
-            before + 1
+        let count = folders.get(folder).copied().unwrap_or(0);
+        match if add {
+            count + 1
         } else {
-            before.saturating_sub(1)
-        };
-        if after > 0 {
-            folders.counts.insert(folder.clone(), after);
-            folders.order.insert((std::cmp::Reverse(after), folder));
-        } else if folders.counts.is_empty() {
+            count.saturating_sub(1)
+        } {
+            0 => drop(folders.remove(folder)),
+            count => drop(folders.insert(folder.to_owned(), count)),
+        }
+        if folders.is_empty() {
             self.0.remove(&kind);
         }
     }
@@ -1617,13 +1484,11 @@ impl TypeFolders {
         self.0.keys()
     }
 
+    /// The folder with the most notes of a type, the first by name when two are equal.
     pub(crate) fn preferred(&self, kind: &WorldType) -> Option<String> {
-        self.0
-            .get(kind)?
-            .order
-            .iter()
-            .next()
-            .map(|(_, folder)| folder.clone())
+        let folders = self.0.get(kind)?.iter();
+        let most = folders.min_by_key(|(folder, count)| (std::cmp::Reverse(**count), *folder));
+        most.map(|(folder, _)| folder.clone())
     }
 }
 
@@ -1715,14 +1580,10 @@ fn folder_for(campaign: &Campaign, kind: &WorldType) -> String {
     let entries = splat::content::read_directory(&campaign.path)
         .map(|(entries, _)| entries)
         .unwrap_or_default();
-    common_folder(
-        entries
-            .iter()
-            .filter(|entry| entry.kind == "world")
-            .map(|entry| (entry.path.as_str(), world_type(entry))),
-        kind,
-    )
-    .unwrap_or_else(|| default_folder(kind))
+    let notes = entries.iter().filter(|entry| entry.kind == "world");
+    type_folders(notes.map(|entry| (entry.path.as_str(), world_type(entry))))
+        .preferred(kind)
+        .unwrap_or_else(|| default_folder(kind))
 }
 
 pub fn new_body(name: &str) -> String {
@@ -2096,7 +1957,7 @@ fn make_entry(
 ) -> Result<(Uuid, Change), String> {
     let relative = &item.entry.path;
     let id = if item.is_world_note() {
-        texts.guard_identity(campaign.id, item.entry.id)?;
+        texts.guard_identity(item.entry.id)?;
         crate::hermetic::new_uuid()
     } else {
         item.entry.id
@@ -2523,18 +2384,6 @@ impl ReaderStatus {
             Self::KindLine if duplicate => crate::library::presentation::subtitle(&item.entry),
             Self::KindLine => item.subtitle.clone(),
         }
-    }
-}
-
-pub fn title_line_rows(room: f32, line: f32, title: f32, widths: &[f32]) -> Option<Vec<usize>> {
-    match design::title_placement(title, design::title_lead_in(true), widths, room, line) {
-        design::TitlePlacement::OnTitle => None,
-        design::TitlePlacement::Under(rows) => Some(
-            rows.iter()
-                .enumerate()
-                .flat_map(|(row, range)| range.clone().map(move |_| row))
-                .collect(),
-        ),
     }
 }
 

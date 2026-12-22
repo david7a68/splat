@@ -1,5 +1,4 @@
 //! The source editor of a note that Splat cannot read.
-use super::file_fault::FileFault;
 use crate::{design::text_draft::TextDraft, persistence::Campaign};
 use uuid::Uuid;
 
@@ -40,12 +39,6 @@ pub fn refusal(
 
 pub const OWNERSHIP: &str = "Keep campaign ownership consistent with settings.";
 
-#[derive(Debug)]
-pub enum OpenError {
-    Unread(FileFault),
-    Words(String),
-}
-
 pub struct Repair {
     pub path: String,
     pub draft: TextDraft,
@@ -57,10 +50,8 @@ pub struct Repair {
 }
 
 impl Repair {
-    pub fn open(campaign: &Campaign, path: &str) -> Result<Self, OpenError> {
-        let file = crate::library::note_path(&campaign.path, path).map_err(OpenError::Words)?;
-        let text = std::fs::read_to_string(file)
-            .map_err(|error| OpenError::Unread(FileFault::read(path, &error)))?;
+    pub fn open(campaign: &Campaign, path: &str) -> Result<Self, String> {
+        let text = super::file_fault::read_note(&campaign.path, path)?;
         Ok(Self::from_draft(path.into(), (text.clone(), text)))
     }
 

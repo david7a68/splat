@@ -146,10 +146,10 @@ impl Splat {
             });
             rows.push((label.to_owned(), work));
         };
-        if self.world_page.answer().is_some() {
+        if self.world_page.has_answers() {
             let open = |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                if app.world_page.answer().is_some() {
+                if app.world_page.has_answers() {
                     app.lookup.close();
                     app.sessions.notes_open = false;
                     app.world_page

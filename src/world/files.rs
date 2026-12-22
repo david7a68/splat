@@ -216,7 +216,6 @@ impl Target {
         if texts.protects(self, campaign.id) {
             return Err(self.draft_refusal().into());
         }
-        texts.guard_identity(campaign.id, self.id)?;
         if let Some(copies) = index.duplicate_world.get(&self.path)
             && let Some(other) = copies.iter().find(|copy| copy.path() != self.path)
         {

@@ -111,12 +111,8 @@ impl Findings {
             .map_or(&[], |rows| rows.as_slice())
     }
 
-    pub fn groups(&self) -> impl ExactSizeIterator<Item = &[Found]> {
-        self.pages.values().map(|lines| lines.as_slice())
-    }
-
-    pub fn groups_from(&self, start: usize) -> impl Iterator<Item = &[Found]> {
-        self.pages.range(start..).map(|(_, lines)| lines.as_slice())
+    pub fn groups(&self) -> impl Iterator<Item = &Arc<Vec<Found>>> {
+        self.pages.values()
     }
 
     pub fn matching(&self, index: &ContentIndex, words: &str) -> Self {
@@ -140,26 +136,8 @@ impl Findings {
         matches
     }
 
-    pub fn page_starts(&self, start: usize, limit: usize) -> (Option<usize>, usize, Option<usize>) {
-        let previous = |at| {
-            self.pages
-                .range(..at)
-                .rev()
-                .take(limit)
-                .last()
-                .map(|(&at, _)| at)
-        };
-        let current = if self.pages.get_next(&start).is_some() {
-            start
-        } else {
-            previous(start).unwrap_or(0)
-        };
-        let next = self.pages.range(current..).nth(limit).map(|(&at, _)| at);
-        (previous(current), current, next)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &Found> {
-        self.groups().flatten()
+        self.groups().flat_map(|lines| lines.iter())
     }
 
     pub fn len(&self) -> usize {
@@ -185,10 +163,10 @@ pub struct Checks {
     pub questions: Findings,
     pub resolved: Findings,
     pub loose_dates: Findings,
-    pub no_summary: OrdSet<usize>,
-    pub alone: OrdSet<usize>,
-    pub shared_names: OrdMap<String, Vec<usize>>,
-    pub repeated: OrdMap<String, Vec<usize>>,
+    pub no_summary: Notes,
+    pub alone: Notes,
+    pub shared_names: Shared,
+    pub repeated: Shared,
     wanted: OrdMap<(Reverse<usize>, String), Vec<usize>>,
     sources: OrdMap<usize, Arc<Words>>,
     requests: OrdMap<String, OrdMap<usize, (String, usize)>>,
@@ -205,22 +183,10 @@ struct Words {
 }
 
 pub type Requested = (Reverse<usize>, String);
-
-#[derive(Default)]
-pub struct ProblemPages {
-    pub dates: usize,
-    pub requests: Option<(Requested, usize)>,
-    pub notes: [usize; 2],
-    pub phrases: [String; 2],
-}
+pub type Notes = OrdSet<usize>;
+pub type Shared = OrdMap<String, Vec<usize>>;
 
 impl Checks {
-    pub fn wanted(&self) -> impl ExactSizeIterator<Item = (&str, usize, &[usize])> {
-        self.wanted
-            .iter()
-            .map(|((Reverse(count), name), pages)| (name.as_str(), *count, pages.as_slice()))
-    }
-
     pub fn requests(&self) -> &OrdMap<Requested, Vec<usize>> {
         &self.wanted
     }
@@ -265,13 +231,6 @@ fn page(index: &ContentIndex, item: &Item) -> Page {
 
 fn entry(index: &ContentIndex, item: &Item) -> bool {
     page(index, item) != Page::Other
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static PAGES_CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    #[cfg(test)]
-    pub(crate) static REQUESTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
@@ -339,8 +298,6 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
 }
 
 fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, String), Vec<usize>) {
-    #[cfg(test)]
-    REQUESTS_COUNTED.set(REQUESTS_COUNTED.get() + requests.len());
     let name = requests
         .values()
         .next()
@@ -352,8 +309,6 @@ fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, St
 
 impl Checks {
     fn read(&mut self, index: &ContentIndex, page: usize) -> Arc<Words> {
-        #[cfg(any(test, feature = "test-support"))]
-        PAGES_CHECKED.set(PAGES_CHECKED.get() + 1);
         let item = &index.items[page];
         if item.entry.kind == "world" && !entry(index, item) {
             return Arc::default();
@@ -514,10 +469,6 @@ impl Checks {
             }
         }
     }
-}
-
-pub fn tick_file(text: &str, at: usize, question: &str, done: bool) -> Option<String> {
-    decide_file(text, at, question, "", done)
 }
 
 pub fn reopening(line: &str) -> bool {

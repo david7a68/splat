@@ -9,6 +9,7 @@ use gpui::{
 };
 use std::sync::Arc;
 
+mod checks;
 mod files;
 mod footer;
 pub(crate) use footer::note_acts;
@@ -35,9 +36,9 @@ pub struct State {
     marker: Option<kit::Copied<uuid::Uuid>>,
     repair_editor: Option<(String, kit::EditorHandle)>,
     link_request: Option<LinkRequest>,
-    request_source: Option<(uuid::Uuid, String, usize)>,
-    focus_answer: bool,
-    questions: Option<panes::QuestionMatches>,
+    /// The answer that takes the keyboard when it is drawn.
+    focus_answer: Option<uuid::Uuid>,
+    checks: Option<checks::List>,
     preview_questions: bool,
     focus_rename: bool,
     form_origin: kit::pane_step::Detour<(uuid::Uuid, Option<uuid::Uuid>)>,
@@ -300,10 +301,8 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let page = &mut root.app.world_page;
     match page.pane(&index) {
         Pane::Repair => page.save_repair(&campaign),
-        Pane::Creation => match page.new_form().map(|form| form.id) {
-            Some(id) => page.create(id, &campaign, &index),
-            None => page.card_act(CardAct::Save, &campaign, &index),
-        },
+        Pane::Creation if page.new_form().is_some() => page.create(&campaign, &index),
+        Pane::Creation => page.card_act(CardAct::Save, &campaign, &index),
         _ => {}
     }
     cx.notify();

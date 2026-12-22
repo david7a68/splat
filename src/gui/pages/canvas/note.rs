@@ -160,7 +160,6 @@ pub(super) fn render(
         view.snapshot,
         links::note_links(root, cx, links::Host::World(id)),
     )
-    .resume_task(reader::resume_task(id, cx))
     .name("Canvas note text")
     .handle(&handle)
     .fill()
