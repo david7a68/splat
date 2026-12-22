@@ -135,8 +135,9 @@ impl NoteHandle {
 
     pub(crate) fn mark_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
         const MARK: std::time::Duration = std::time::Duration::from_secs(2);
+        let until = cx.background_executor().now() + MARK;
         self.0.update(cx, |state, _| {
-            state.mark_passage(bytes, std::time::Instant::now() + MARK);
+            state.mark_passage(bytes, until);
         });
         window
             .spawn(cx, async move |cx| {

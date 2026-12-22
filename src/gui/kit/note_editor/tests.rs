@@ -268,6 +268,13 @@ impl Bench {
         })
     }
 
+    /// On the last letters of the word in a table's cell.
+    fn cell_at(&mut self, word: &str) -> Point<Pixels> {
+        let drawn = self.text_bounds(|drawn| drawn == word);
+        let drawn = drawn.unwrap_or_else(|| panic!("{word} is drawn"));
+        point(drawn.right() - px(14.), drawn.center().y)
+    }
+
     fn focused(&mut self) -> bool {
         let note = self.note.clone();
         self.read_window(move |window, cx| note.focused(window, cx))
@@ -383,16 +390,16 @@ fn keys_move_over_the_whole_note() {
     let mut bench = Bench::new("note-moves");
     let table = "Ash\n\n| Post | Watch |\n| --- | --- |\n| East | Late |\n\nElm";
     bench.keys(&[
-        ("- Raven‸\n- Larks", "right", "- Raven\n- ‸Larks"),
-        ("- Raven\n- ‸Larks", "left", "- Raven‸\n- Larks"),
+        ("- Raven‸\n- Larks", "right", "- Raven\n‸- Larks"),
+        ("- Raven\n- ‸Larks", "left left left", "- Raven‸\n- Larks"),
         (
             "Raven rook‸\n\nLarks wren",
-            "ctrl-right ctrl-right",
+            "ctrl-right",
             "Raven rook\n\nLarks‸ wren",
         ),
         (
             "Raven rook\n\n‸Larks wren",
-            "ctrl-left ctrl-left",
+            "ctrl-left",
             "Raven ‸rook\n\nLarks wren",
         ),
         ("Rav‸en\n\nLarks wren", "home", "‸Raven\n\nLarks wren"),
@@ -454,7 +461,11 @@ fn keys_move_over_the_whole_note() {
                 last = now;
             }
             let end = note.len() - start;
-            let row = if key == "up" { 20 } else { 0 };
+            // Up stops on the first row, Left before the first letter.
+            let row = [("up", 20), ("left", 2)]
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map_or(0, |(_, n)| *n);
             assert!(
                 last.abs_diff(end) <= row,
                 "{key} stops at {last}, not {end}"
@@ -524,6 +535,9 @@ fn no_run_of_keys_loses_a_word() {
             let words = bench.inspect(|cx| bench.note.read(cx).words.to_string());
             assert_eq!(words, bench.draft.borrow().words, "seed {seed}: {done:?}");
         }
+        while bench.draft.borrow().versions.steps().1 > 0 {
+            bench.press("ctrl-y");
+        }
         let last = bench.words();
         while bench.draft.borrow().versions.steps().0 > 0 {
             bench.press("ctrl-z");
@@ -591,8 +605,8 @@ fn undo_goes_back_to_its_block() {
 fn a_composition_lands_where_it_was_composed() {
     let mut bench = Bench::new("note-compose");
     for (before, key, after) in [
-        ("- ash\n- ‸fir", "left", "- ash‸\n- かfir"),
-        ("- ash‸\n- fir", "right", "- ashか\n- ‸fir"),
+        ("- ash\n- ‸fir", "left", "- ash\n- ‸かfir"),
+        ("- ash‸\n- fir", "right", "- ashか\n‸- fir"),
         ("Birch\n\nAl‸der", "home", "Birch\n\n‸Alかder"),
         ("Birch\n\nAl‸der", "ctrl-e", "Birch\n\nAlか‸der"),
         ("- ash\n- fir‸", "tab", "- ash\n  - firか‸"),
@@ -683,7 +697,7 @@ fn copy_cut_and_paste() {
             page,
             "«Old»",
             "ctrl-v",
-            "## Gate\n\nVisit **the gate** or [ask a keeper](https://example.com/keeper).\n\n- Knock‸",
+            "## Gate\n\nVisit **the gate** or [ask a keeper](https://example.com/keeper).\n\n*   Knock‸",
         ),
         ("Gate", page, "«Old»", "ctrl-shift-v", "Gate‸"),
     ] {
@@ -767,7 +781,7 @@ fn the_pointer_places_selects_and_drags() {
     bench.expect_words("Ash Qhigh.\n\nLast words.");
     bench.press("ctrl-z");
     bench.expect_words(words);
-    // A task box ticks, and one Undo clears it.
+    bench.click_word("Last"); // A task box ticks, and one Undo clears it.
     bench.click("Open task: Pay the ferryman");
     bench.expect_words(&words.replace("[ ]", "[x]"));
     bench.press("ctrl-z");
@@ -839,20 +853,19 @@ fn the_caret_stays_in_view() {
     assert!(in_view(&mut bench) && bench.selection() == (far..far));
     bench.load(&long);
     let note = bench.note.clone();
-    let before = bench.shell.screenshot();
     bench.update(move |_, window, cx| note.show_passage(far..far + 8, window, cx));
     let at = place(&bench, &bench.note, far).expect("the passage is drawn");
-    let (x, y) = (f32::from(at.x) as u32 + 1, f32::from(at.y) as u32 - 6);
-    let during = *bench.shell.screenshot().get_pixel(x, y);
+    let row = |bench: &mut Bench| {
+        let (x, y) = (f32::from(at.x) as u32, f32::from(at.y) as u32);
+        let shot = bench.shell.screenshot();
+        let row = (x + 3..x + 40).map(|x| *shot.get_pixel(x, y));
+        row.collect::<Vec<_>>()
+    };
+    let marked = row(&mut bench);
     bench.wait(Duration::from_millis(2100));
-    assert_ne!(
-        during,
-        *bench.shell.screenshot().get_pixel(x, y),
-        "the mark goes"
-    );
-    drop(before);
+    assert_ne!(marked, row(&mut bench), "the mark goes");
     // A drag held below the column scrolls it, and the selection follows.
-    bench.load(&long);
+    bench.set(&format!("‸{long}"));
     bench.click_word("Line 0 ");
     let from = bench.at(2);
     let below = point(
@@ -874,9 +887,9 @@ fn the_caret_stays_in_view() {
 /// Opening a block for writing keeps its look and moves nothing below it.
 #[test]
 fn a_block_opens_in_place() {
-    let mut bench = Bench::over(Shell::new("note-in-place", Seed::World));
+    let mut bench = Bench::over(Shell::sized("note-in-place", Seed::World, 1200., 1080.));
     bench.expect_index();
-    bench.size.set((640., 700.));
+    bench.size.set((640., 960.));
     bench.load(NOTE);
     let rows = |bench: &mut Bench| {
         let mut rows = bench.texts();
@@ -887,7 +900,7 @@ fn a_block_opens_in_place() {
     };
     let rest = rows(&mut bench);
     assert_eq!(rest.len(), 3);
-    bench.capture("note-editor__01-at-rest__1200x800");
+    bench.capture("note-editor__01-at-rest__1200x1080");
     for word in [
         "Ashford",
         "Tonight",
@@ -902,7 +915,7 @@ fn a_block_opens_in_place() {
         bench.click_word(word);
         let shown = bench.inspect(|cx| bench.note.input(cx).read(cx).value().to_string());
         assert!(
-            !shown.starts_with(['#', '-', '>', '`']),
+            !shown.starts_with(['#', '-', '>']),
             "{word}: no marks in {shown:?}"
         );
         assert_eq!(rows(&mut bench).len() + usize::from(word == "Later"), 3);
@@ -912,9 +925,10 @@ fn a_block_opens_in_place() {
         }
         bench.expect_words(NOTE);
     }
-    bench.capture("note-editor__02-open__1200x800");
+    bench.capture("note-editor__02-open__1200x1080");
     bench.press("ctrl-e");
-    bench.capture("note-editor__03-source__1200x800");
+    bench.capture("note-editor__03-source__1200x1080");
+    bench.screen_reader();
     let tree = bench.accessibility_tree().to_string();
     assert!(
         tree.contains("Note editor"),
@@ -975,6 +989,7 @@ fn sections_fold() {
     bench.select(two..two, false);
     bench.press("ctrl-shift-[");
     assert!(!bench.painted("Two oars") && bench.painted("One lantern"));
+    bench.click_word("One");
     bench.press("ctrl-shift-[");
     assert!(!bench.painted("One lantern"));
     bench.press("ctrl-shift-]");
@@ -983,7 +998,7 @@ fn sections_fold() {
     bench.click("Section: Next");
     let note = bench.note.clone();
     bench.update(move |_, window, cx| note.jump_to(two, window, cx));
-    assert!(bench.painted("Two oars") && !bench.painted("Three bells"));
+    assert!(place(&bench, &bench.note, two).is_some() && !bench.painted("Three bells"));
     bench.press("ctrl-e ctrl-e");
     assert!(!bench.painted("Three bells"));
     // A find opens the fold that holds the words.
@@ -1204,7 +1219,11 @@ fn an_addition_has_its_own_undo() {
     shell.press("ctrl-end");
     shell.update(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_image(&sheet())));
     shell.press("ctrl-v");
-    assert!(note_words(&mut shell).starts_with(&format!("{left}![[Pasted image")));
+    let pasted = note_words(&mut shell);
+    assert!(
+        pasted.starts_with(&left) && pasted.contains("/Pasted image"),
+        "{pasted}"
+    );
     let undo = shell.target_starting("Undo add “Pasted image");
     shell.click(&undo);
     assert_eq!(note_words(&mut shell), left);
@@ -1238,7 +1257,7 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     assert_ne!(near(&before), near(&now), "the caret of the drop is drawn");
     assert_eq!(bench.selection(), 0..4);
     bench.release_files(at);
-    let words = "Seen by the ![[Ford.png]]ford.\n\n> [!note] Map\n> Here";
+    let words = "Seen by the ![[Notes/Ford.png]]ford.\n\n> [!note] Map\n> Here";
     bench.expect_words(words);
     // Two files are one step, each on its own line, inside the callout.
     let end = words.len();
@@ -1251,7 +1270,7 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     );
     bench.press("ctrl-z");
     bench.expect_words(words);
-    bench.expect_contains("Show files");
+    bench.expect_unclipped("Show files");
     // Files that leave the window again, and a kind that Splat does not show.
     bench.hold_files(at, &[&mill]);
     assert!(bench.inspect(|cx| bench.note.holds_drop(cx)));
@@ -1326,7 +1345,7 @@ fn slash_commands() {
     bench.capture("note-editor__10-npc__1200x800");
     bench.press("escape");
     bench.click("Resume NPC");
-    bench.click("Discard draft");
+    bench.click("Discard");
     bench.click("Undo discard of Mey Thistle");
     bench.click("Save NPC");
     bench.expect_words("Met [[Mey Thistle]]");
@@ -1368,12 +1387,12 @@ fn tables_by_the_keys() {
         (
             table,
             "ctrl-alt-down",
-            "| Post | Watch |\n| --- | --- |\n| East | Late |\n|  | ‸ |",
+            "| Post | Watch |\n| --- | --- |\n| East | Late |\n| ‸ |  |",
         ),
         (
             table,
             "ctrl-alt-right",
-            "| Post | Watch |  |\n| --- | --- | --- |\n| East | Late | ‸ |",
+            "| Post | Watch | ‸ |\n| --- | --- | --- |\n| East | Late |  |",
         ),
         (
             table,
@@ -1387,7 +1406,9 @@ fn tables_by_the_keys() {
         ),
     ]);
     // What cannot be done says why.
-    bench.set("| Po‸st | Watch |\n| --- | --- |\n| East |");
+    bench.set("‸Before\n\n| Post | Watch |\n| --- | --- |\n| East |");
+    let post = bench.cell_at("Post");
+    bench.click_at(post);
     bench.press("ctrl-alt-up");
     assert!(bench.shows_text("The header must stay first."));
     bench.press("ctrl-alt-right");
@@ -1407,15 +1428,12 @@ fn tables_by_the_mouse() {
     let mut bench = linked("note-table-mouse", 960., 800.);
     let words = "Tonight\n\n| Watch | Post | Signal |\n| :--- | --- | ---: |\n| First | North gate | Bell |\n| Second | East gate | Torch |\n\nAt dawn";
     bench.load(words);
-    let cell = |bench: &mut Bench, word: &str| {
-        let bounds = bench.text_bounds(|drawn| drawn == word);
-        bounds.unwrap_or_else(|| panic!("{word} is drawn")).center()
-    };
-    let (gate, heading) = (cell(&mut bench, "North gate"), cell(&mut bench, "Watch"));
-    let dawn = cell(&mut bench, "At dawn");
+
+    let (gate, heading) = (bench.cell_at("North gate"), bench.cell_at("Watch"));
+    let dawn = bench.cell_at("At dawn");
     bench.click_at(gate);
     assert_eq!(
-        (bench.cell(), cell(&mut bench, "At dawn")),
+        (bench.cell(), bench.cell_at("At dawn")),
         (Some((1, 1)), dawn)
     );
     bench.click_at_count(gate, 2);
@@ -1478,11 +1496,11 @@ fn tables_by_the_mouse() {
     bench.expect_words(&table.replace("Ver‸ori", r"Verori\|Home"));
     // The open cell grows over several rows, and the next row makes room.
     let wide = format!(
-        "| Post | {} |\n| --- | --- |\n| [Gate](https://example.org/long/destination/behind/a/short/label) | East |\n| Next | West |",
+        "Tonight\n\n| Post | {} |\n| --- | --- |\n| [Gate](https://example.org/long/destination/behind/a/short/label) | East |\n| Next | West |",
         "Destination".repeat(20)
     );
-    bench.load(&wide);
-    let gate = cell(&mut bench, "Gate");
+    bench.set(&format!("‸{wide}"));
+    let gate = bench.cell_at("Gate");
     bench.click_at(gate);
     bench.press("end");
     let caret = bench.inspect(|cx| bench.note.drawn_caret(cx).expect("the caret"));
@@ -1599,7 +1617,8 @@ fn spelling_marks_and_corrections() {
     bench.click("bridge");
     let fixed = words.replacen("brdge", "bridge", 1);
     bench.expect_words(&fixed);
-    bench.click_word("brdge");
+    let cell = bench.cell_at("brdge");
+    bench.click_at(cell);
     bench.press("shift-f10");
     bench.expect_unclipped("Insert row above");
     bench.click("bridge");

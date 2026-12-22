@@ -336,7 +336,7 @@ impl NoteState {
         let Some((kept, bytes, until)) = &self.passage else {
             return;
         };
-        if Instant::now() >= *until || *kept != target(&self.model) {
+        if cx.background_executor().now() >= *until || *kept != target(&self.model) {
             return;
         }
         let color = colors().found_current;
