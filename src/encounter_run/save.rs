@@ -124,8 +124,10 @@ impl Run {
         if let Some(storage) = &mut self.storage {
             storage.holds(bytes);
         }
-        (self.unsaved, self.fault) = (false, None);
-        (self.undo_refused, self.copy_failure) = (None, None);
+        if self.fault.take().is_some() {
+            self.error = None;
+        }
+        (self.unsaved, self.copy_failure) = (false, None);
         Ok(())
     }
 
@@ -243,7 +245,7 @@ impl Run {
         self.added.clear();
         (self.id, self.recovery, self.storage) = (id, recovery, Some(copy));
         (self.unsaved, self.fault, self.error) = (false, None, None);
-        (self.undo_refused, self.copy_failure) = (None, None);
+        self.copy_failure = None;
         Ok(())
     }
 
@@ -276,7 +278,6 @@ impl Run {
         }
         step.id = self.next_step;
         self.next_step += 1;
-        self.undo_refused = None;
         self.added.clear();
         self.steps.push(step);
         self.dm_steps += 1;
@@ -291,11 +292,11 @@ impl Run {
     }
 
     pub fn undo(&mut self) {
-        self.undo_refused = self.travel(false).err();
+        self.error = self.travel(false).err();
     }
 
     pub fn redo(&mut self) {
-        self.undo_refused = self.travel(true).err();
+        self.error = self.travel(true).err();
     }
 
     pub(super) fn travel(&mut self, forward: bool) -> Result<(), String> {
@@ -330,7 +331,6 @@ impl Run {
             self.steps.pop();
             self.dm_steps += 1;
             self.count_step();
-            self.undo_refused = None;
             self.added.clear();
             let cast = there.cast.clone();
             if there.label == END_STEP {
@@ -396,10 +396,6 @@ impl Run {
         self.page.keep_fields(count);
         self.sheet_for = self.sheet_for.filter(|index| *index < count);
         self.forget_removed_rollers();
-    }
-
-    pub fn undo_refused(&self) -> Option<&str> {
-        self.undo_refused.as_deref()
     }
 
     pub fn step_count(&self) -> usize {

@@ -53,11 +53,13 @@ impl Run {
             notes.push(Note::new(Tone::Error, words));
         }
         let problem = self.save_problem();
-        let refused = [self.unend_refused(), self.undo_refused()];
-        let mut refused: Vec<&str> = refused.into_iter().flatten().collect();
+        let same = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
+        let (refused, error) = match self.error.as_ref() {
+            Some(error) if same(&error) => (Some(error), None),
+            error => (None, error.filter(|_| !disk)),
+        };
         if let Some(problem) = &problem {
-            let act = refused.iter().position(|words| words.ends_with(problem));
-            let words = act.map_or(problem.as_str(), |at| refused.remove(at));
+            let words = refused.unwrap_or(problem);
             let note = Note::new(Tone::Error, words);
             let (label, fix) = self.save_fix();
             notes.push(if disk {
@@ -69,15 +71,12 @@ impl Run {
                 note.dismiss()
             });
         }
-        if let Some(error) = self.error.as_ref().filter(|_| !disk) {
+        if let Some(error) = error {
             let mut note = Note::new(Tone::Error, error);
             if error.contains(STAT_BLOCK_UNREAD) {
                 note = note.choice("Open Campaign packages", Fix::Packages);
             }
             notes.push(note.dismiss());
-        }
-        for words in refused {
-            notes.push(Note::new(Tone::Warning, words).dismiss());
         }
         if let Some(words) = self
             .notice
@@ -174,8 +173,7 @@ impl Run {
             Fix::Dismiss => {
                 self.fault
                     .take_if(|fault| matches!(fault, Fault::Failed(_)));
-                (self.error, self.unend_asked, self.undo_refused) = (None, false, None);
-                self.notice = None;
+                (self.error, self.notice) = (None, None);
                 self.page.return_to_side();
             }
             Fix::Log => {

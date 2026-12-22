@@ -336,20 +336,16 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
             .initiative_bonus
             .map(|bonus| start::score(bonus).to_string());
         let refusal = start::creature_initiative_refusal(run.state(), index);
-        for (by, words) in [
-            (InitiativeBy::Roll, "Roll initiative".to_owned()),
-            (InitiativeBy::Score, with("Initiative score", score)),
-        ] {
-            let item = kit::MenuItem::new(words)
+        let item = |words: String, by: InitiativeBy| {
+            kit::MenuItem::new(words)
                 .checked(p.initiative_by == by)
                 .blocked(refusal.clone())
-                .on_click(on_command(cx, Command::InitiativeBy(index, by)));
-            menu = menu.item(if by == InitiativeBy::Roll {
-                item.heading_before("Every row of this creature")
-            } else {
-                item
-            });
-        }
+                .on_click(on_command(cx, Command::InitiativeBy(index, by)))
+        };
+        let roll = item("Roll initiative".to_owned(), InitiativeBy::Roll);
+        menu = menu
+            .item(roll.heading_before("Every row of this creature"))
+            .item(item(with("Initiative score", score), InitiativeBy::Score));
         let average = start::average_hp(p).map(|hp| hp.to_string());
         let dice = start::hp_dice(p).map(|dice| dice.to_string());
         for (by, words) in [
@@ -371,17 +367,14 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
             .checked(npc)
             .on_click(on_command(cx, Command::Npc(index, !npc))),
     );
-    for mode in [-1_i8, 0, 1] {
-        let item = kit::MenuItem::new(crate::encounter_run::mode_label(mode))
+    let item = |mode: i8| {
+        kit::MenuItem::new(crate::encounter_run::mode_label(mode))
             .checked(mode == p.initiative_mode)
-            .on_click(on_command(cx, Command::RollMode(index, mode)));
-        menu = menu.item(if mode == -1 {
-            item.heading_before("Initiative roll")
-        } else {
-            item
-        });
-    }
-    menu
+            .on_click(on_command(cx, Command::RollMode(index, mode)))
+    };
+    menu.item(item(-1).heading_before("Initiative roll"))
+        .item(item(0))
+        .item(item(1))
 }
 
 fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {

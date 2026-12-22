@@ -685,36 +685,24 @@ pub(super) fn reading_column(
         (format!("run-recent-log-{}", run.id()), top)
     };
     let scroll = root.pages.run.panel_scroll(&id);
-    if panel == Panel::Log {
-        let column = kit::v_flex().size_full().child(top.pb(theme::S)).child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(log(&root.pages.run, run, cx)),
-        );
-        let column = frame("run-panel-fight-tabs", width).child(column);
-        return kit::target(column, "Run reading column").into_any_element();
-    }
-    let body = if panel == Panel::Encounter {
-        prep(run, &scroll, cx)
-    } else {
-        let rows = window.viewport_size().height / Type::Small.line_px() + 1.0;
-        let lines = run.state().log.iter().rev().take(rows as usize);
-        kit::v_flex()
-            .gap(px(2.0))
-            .children(lines.map(|line| log_line(line)))
-            .into_any_element()
+    let body = match panel {
+        Panel::Log => log(&root.pages.run, run, cx),
+        Panel::Encounter => {
+            let prep = prep(run, &scroll, cx);
+            kit::scroll::scroll_column_with(named(id), &scroll, prep).into_any_element()
+        }
+        _ => {
+            let rows = window.viewport_size().height / Type::Small.line_px() + 1.0;
+            let lines = run.state().log.iter().rev().take(rows as usize);
+            let lines = lines.map(|line| log_line(line));
+            let lines = kit::v_flex().gap(px(2.0)).children(lines);
+            kit::scroll::scroll_column_with(named(id), &scroll, lines).into_any_element()
+        }
     };
-    let pane = kit::Pane::new(named(id))
-        .flush()
-        .scroll(&scroll)
-        .header(top.pb(theme::S))
-        .child(body);
-    kit::target(
-        frame("run-panel-fight-tabs", width).child(pane),
-        "Run reading column",
-    )
-    .into_any_element()
+    let column = frame("run-panel-fight-tabs", width)
+        .child(top.pb(theme::S))
+        .child(div().flex_1().min_h_0().child(body));
+    kit::target(column, "Run reading column").into_any_element()
 }
 
 /// The Log, newest first, with only its rows in view built.
@@ -768,12 +756,10 @@ pub(super) fn prep(
         .on_click(kit::clicked(cx, move |root| {
             root.app.edit_run_encounter(source);
         }));
-    let refusal = run.prep_refusal.as_ref();
     let edit = kit::v_flex()
         .when(!prep.is_empty(), |column| column.pl(theme::S))
         .items_start()
-        .child(kit::button::line([edit]))
-        .children(refusal.map(|refusal| kit::secondary_text(refusal.reason().to_owned())));
+        .child(kit::button::line([edit]));
     let words = |id: &'static str, words: &str| {
         kit::markdown::Markdown::new(id, words.to_owned())
             .entry("Prep")

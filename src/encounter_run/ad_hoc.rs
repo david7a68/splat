@@ -211,11 +211,12 @@ impl AdHoc {
     }
 
     pub fn reset_overrides(&mut self) {
-        self.count.clear();
-        self.hp.clear();
-        self.ac.clear();
-        self.total.clear();
-        self.side = None;
+        *self = Self {
+            arrival: self.arrival,
+            query: std::mem::take(&mut self.query),
+            picked: self.picked.take(),
+            ..Self::default()
+        };
     }
 
     pub fn has_overrides(&self) -> bool {

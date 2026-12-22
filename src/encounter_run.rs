@@ -241,7 +241,6 @@ pub struct Run {
     steps: Vec<Step>,
     undone: Vec<Step>,
     next_step: u64,
-    undo_refused: Option<String>,
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
     revision: Revised<u64>,
@@ -286,8 +285,6 @@ pub struct Run {
     pub copy_label: Option<String>,
     pub account_status: Option<crate::design::Status<'static>>,
     pub continue_blocked: Option<&'static str>,
-    unend_asked: bool,
-    pub prep_refusal: Option<PrepRefusal>,
     pub content: Option<Arc<crate::lookup::ContentIndex>>,
     pub sheet: Option<Arc<splat::character::EntitySnapshot>>,
     pub sheet_for: Option<usize>,
@@ -740,14 +737,9 @@ impl Run {
         } else {
             Some(CONTINUE_DISK_CHANGED)
         };
-        self.unend_asked = self.continue_blocked.is_some();
-        if !self.unend_asked {
+        if self.continue_blocked.is_none() {
             self.run_command(Command::Continue);
         }
-    }
-
-    pub fn unend_refused(&self) -> Option<&'static str> {
-        self.continue_blocked.filter(|_| self.unend_asked)
     }
 
     pub(crate) const UNSETTLED: &'static str = CONTINUE_DISK_CHANGED;
@@ -1017,9 +1009,6 @@ impl Run {
         self.changed();
         true
     }
-    pub fn set_inspiration(&mut self, inspiration: Option<Inspiration>) {
-        self.inspiration = inspiration;
-    }
 
     pub(crate) fn set_reads(
         &mut self,
@@ -1148,21 +1137,6 @@ impl Run {
             unsent: unsent.map(|(_, p)| p.name.clone()).collect(),
             seen: baseline.map(|(_, print)| *print),
             path,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum PrepRefusal {
-    Draft(crate::design::Unsaved),
-    Other(String),
-}
-
-impl PrepRefusal {
-    pub fn reason(&self) -> &str {
-        match self {
-            Self::Draft(draft) => draft.reason(),
-            Self::Other(words) => words,
         }
     }
 }
@@ -1367,7 +1341,7 @@ pub fn write_in_progress_run(
     let (participants, initiatives): (Vec<_>, Vec<_>) = participants.into_iter().unzip();
     let mut run = Run::new(source, name.into(), participants, details.to_owned())?;
     run.id = fixture_run_id(campaign, directory, name)?;
-    run.set_inspiration(Some(Inspiration::Reroll));
+    run.inspiration = Some(Inspiration::Reroll);
     run.fixture_state().random = Random::seeded(20_260_101);
     for (index, total) in initiatives.into_iter().enumerate() {
         run.apply(Command::Initiative(index, Some(total)))?;
@@ -2154,9 +2128,9 @@ mod tests {
             "“5 damage to {}” was not undone. {CHANGED}",
             run.row(0).name
         );
-        assert_eq!(run.undo_refused(), Some(refused.as_str()));
+        assert_eq!(run.error, Some(refused));
         run.play(Command::Damage(0, 1));
-        assert_eq!(run.undo_refused(), None, "the next act ends the refusal");
+        assert_eq!(run.error, None, "the next act ends the refusal");
         run.autosave();
         assert_eq!(fs::read(&path).unwrap(), external);
         assert!(run.needs_save() && run.save_problem().as_deref() == Some(CHANGED));
@@ -2253,7 +2227,7 @@ mod tests {
         run.redo();
         assert_eq!(json(&run), json(&reopened));
         let refused = format!("“1 damage to Guard 2” was not redone. {CHANGED}");
-        assert_eq!(run.undo_refused(), Some(refused.as_str()));
+        assert_eq!(run.error, Some(refused));
         assert_eq!(read(), b"outside");
     }
 
@@ -2690,6 +2664,11 @@ mod tests {
                         assert_eq!(confirmed, 5, "never the unsent 9");
                     }
                     offline_tick(&mut run);
+                    if matches!(way, Restarted) {
+                        let expected = (hit > 0).then(|| name.clone());
+                        let unsent = run.live_info().unwrap().unsent;
+                        assert_eq!(unsent, Vec::from_iter(expected), "{case}");
+                    }
                     if hit > 0 && !matches!(way, Restarted | BeforeTheFirstRead) {
                         assert_eq!(run.stranded_names(), [name], "{case}");
                         assert!(run.pending_sync() && run.close_block().is_none(), "{case}");
@@ -2758,6 +2737,13 @@ mod tests {
         run.undo();
         connected_tick(&mut run);
         assert_eq!(run.row(0).hp(), Some(max - 5));
+        // One tick can bring the choices, or the sheets, of two characters.
+        run.reconcile_sync_history(&run.state().clone(), &[], &[0, 1]);
+        let label = "Undo: D&D Beyond values for 2 characters";
+        assert_eq!(run.undo_label(), label);
+        run.note_sheets(&[("A".into(), "x".into()), ("B".into(), "y".into())], 0);
+        let both = "A’s sheet changed: x. B’s sheet changed: y.";
+        assert_eq!(run.notice.as_deref(), Some(both));
     }
 
     /// Act 1, act 2 on the same value, then Undo: never an older sheet's value.
@@ -3595,8 +3581,8 @@ mod tests {
             let mut run = Run::open(path, campaign).unwrap();
             assert!(!run.undo_continues());
             run.unend(book);
-            assert!(run.error.is_none() && run.ended() == run.unend_refused().is_some());
-            run.unend_refused()
+            assert!(run.error.is_none() && run.ended() == run.continue_blocked.is_some());
+            run.continue_blocked
         };
         assert_eq!(refused(&a, &mut book), Some(CONTINUE_LATER));
         assert_eq!(refused(&b, &mut book), None);

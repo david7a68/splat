@@ -104,7 +104,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     // A player's own dice are asked for; inspiration rerolls one die, once.
     let rule = on_run(&mut shell, |run| {
         let rule = run.inspiration;
-        run.set_inspiration(Some(Inspiration::Advantage));
+        run.inspiration = Some(Inspiration::Advantage);
         rule
     });
     shell.click(HERO);
@@ -114,7 +114,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.click("Roll with inspiration (advantage)");
     assert!(shell.read_run(|run| run.armed().unwrap().inspired));
     shell.click("Stop");
-    on_run(&mut shell, |run| run.set_inspiration(rule));
+    on_run(&mut shell, |run| run.inspiration = rule);
     shell.click_starting("Longsword");
     shell.click_through(&[WOLF, "Roll for them"]);
     shell.right_click(WOLF);

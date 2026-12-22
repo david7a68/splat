@@ -64,12 +64,8 @@ pub(super) fn conditions(
                 .children(clock.map(kit::secondary_text)),
         );
     }
-    let exhaustion = p
-        .conditions
-        .iter()
-        .find(|c| c.name().starts_with("Exhaustion"));
-    let exhaustion = exhaustion.map(|condition| {
-        let level = view::exhaustion_level(condition.name());
+    let mut names = p.conditions.iter().map(|c| c.name());
+    let exhaustion = names.find_map(view::exhaustion).map(|level| {
         let step = |up: bool| on_run(cx, move |run| run.step_exhaustion(index, up));
         let down = kit::IconButton::new("run-exhaustion-down", icons::SUBTRACT, "Lower exhaustion");
         let up = kit::IconButton::new("run-exhaustion-up", icons::ADD, "Raise exhaustion")

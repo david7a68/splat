@@ -479,7 +479,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let condition = condition.ok_or("Enter a condition name.")?;
             let new = condition.name().to_owned();
             let own = condition.is_effect()
-                || (recognized_condition(&new).is_none() && !new.starts_with("Exhaustion"));
+                || (recognized_condition(&new).is_none() && view::exhaustion(&new).is_none());
             let words = format!(": {}", condition.words());
             let Some(at) = p.conditions.iter().position(|c| c.named(&new)) else {
                 p.conditions.push(condition);
@@ -487,14 +487,13 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
                 return Ok(said(format!("add {kind}{new} on {name}"), &words));
             };
             let old = p.conditions[at].clone();
-            let level = old.name() != new && old.name().to_lowercase().starts_with("exhaustion");
+            let levels = view::exhaustion(old.name()).zip(view::exhaustion(&new));
+            let levels = levels.filter(|_| old.name() != new);
             if condition.is_effect() {
-                let kept = if level { &new } else { old.name() };
+                let kept = levels.map_or(old.name(), |_| &new);
                 p.conditions[at] = condition.renamed(kept.to_owned());
                 (format!("change {kept} on {name}"), words)
-            } else if level {
-                let level = view::exhaustion_level;
-                let (from, to) = (level(old.name()), level(&new));
+            } else if let Some((from, to)) = levels {
                 p.conditions[at] = old.renamed(new);
                 (format!("exhaustion {from} → {to} on {name}"), String::new())
             } else {
@@ -506,11 +505,9 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
                 return Err("Condition is missing.".into());
             }
             let old = p.conditions.remove(at);
-            let label = if old.name().starts_with("Exhaustion") {
-                let level = view::exhaustion_level(old.name());
-                format!("exhaustion {level} → 0 on {name}")
-            } else {
-                format!("remove {} from {name}", old.name())
+            let label = match view::exhaustion(old.name()) {
+                Some(level) => format!("exhaustion {level} → 0 on {name}"),
+                None => format!("remove {} from {name}", old.name()),
             };
             (label, String::new())
         }

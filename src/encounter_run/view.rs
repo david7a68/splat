@@ -15,9 +15,12 @@ pub fn condition_toggle<'a>(
     index: usize,
     name: &str,
 ) -> (Option<&'a super::Condition>, Command) {
-    match p.conditions.iter().enumerate().find(|(_, c)| {
-        c.named(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion"))
-    }) {
+    match p
+        .conditions
+        .iter()
+        .enumerate()
+        .find(|(_, c)| c.named(name) || (name == "Exhaustion" && exhaustion(c.name()).is_some()))
+    {
         Some((at, condition)) => (Some(condition), Command::RemoveCondition(index, at)),
         None => (None, Command::Condition(index, name.to_owned())),
     }
@@ -42,15 +45,12 @@ pub fn other_effects(
 }
 
 fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
-    let exhausted = p
-        .conditions
-        .iter()
-        .any(|c| c.name().starts_with("Exhaustion"));
-    let level = typed.starts_with("Exhaustion") && !super::Condition::read(&typed).is_effect();
-    if exhausted && level {
-        set_exhaustion(index, exhaustion_level(&typed))
-    } else {
-        Command::Condition(index, typed)
+    let mut names = p.conditions.iter().map(super::Condition::name);
+    let exhausted = names.any(|name| exhaustion(name).is_some());
+    let level = exhaustion(&typed).filter(|_| exhausted);
+    match level.filter(|_| !super::Condition::read(&typed).is_effect()) {
+        Some(level) => set_exhaustion(index, level),
+        None => Command::Condition(index, typed),
     }
 }
 
@@ -90,12 +90,11 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
 
 impl Run {
     pub fn step_exhaustion(&mut self, index: usize, up: bool) {
-        let conditions = &self.rows()[index].conditions;
-        let exhaustion = |c: &super::Condition| c.name().starts_with("Exhaustion");
-        let Some(at) = conditions.iter().position(exhaustion) else {
+        let mut conditions = self.rows()[index].conditions.iter().enumerate();
+        let level = |(at, c): (usize, &super::Condition)| Some((at, exhaustion(c.name())?));
+        let Some((at, level)) = conditions.find_map(level) else {
             return;
         };
-        let level = exhaustion_level(conditions[at].name());
         let command = match up {
             true if level >= 6 => return,
             true => set_exhaustion(index, level + 1),
@@ -121,10 +120,7 @@ impl Run {
             _ => None,
         };
         if let Err(error) = self.apply(command) {
-            let said = self
-                .save_problem()
-                .is_some_and(|problem| error.ends_with(&problem));
-            self.error = (!said).then_some(error);
+            self.error = Some(error);
             return false;
         }
         if let Some(key) = noted {
@@ -669,13 +665,18 @@ impl Run {
     }
 }
 
-pub fn exhaustion_level(condition: &str) -> u8 {
-    condition
+/// The level of exhaustion that a condition's name says. The bare word is level 1.
+pub fn exhaustion(condition: &str) -> Option<u8> {
+    let (word, rest) = condition.trim().split_at_checked("Exhaustion".len())?;
+    let level = rest
         .trim()
-        .strip_prefix("Exhaustion (")
-        .and_then(|rest| rest.strip_suffix(')'))
-        .and_then(|level| level.trim().parse().ok())
-        .unwrap_or(1)
+        .strip_prefix('(')
+        .and_then(|it| it.strip_suffix(')'));
+    word.eq_ignore_ascii_case("Exhaustion").then(|| {
+        level
+            .and_then(|level| level.trim().parse().ok())
+            .unwrap_or(1)
+    })
 }
 
 fn set_exhaustion(index: usize, level: u8) -> Command {
@@ -794,9 +795,7 @@ mod tests {
                 .conditions
                 .iter()
                 .map(super::super::Condition::name);
-            names
-                .find(|name| name.starts_with("Exhaustion"))
-                .map(exhaustion_level)
+            names.find_map(exhaustion)
         };
         let before = run.step_count();
         for expected in [2, 3, 4, 5, 6, 6] {
