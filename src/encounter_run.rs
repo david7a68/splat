@@ -517,13 +517,6 @@ type ArrivalKey = (
     crate::design::memo::Revision,
     crate::design::memo::Revision,
 );
-/// What an Arrivals line says comes from the run's steps, the groups' read and the scale's read
-/// (ruling M6: the owner's revisions, never a hash of the line's parts).
-type ArrivalLineKey = (
-    crate::design::memo::Revision,
-    crate::design::memo::Revision,
-    crate::design::memo::Revision,
-);
 /// What each group would make the fight, with the XP its members on the other side add.
 /// Per group: the fight it makes (with its word: groups without one are not listed) and the
 /// XP it adds.
@@ -671,11 +664,6 @@ pub struct Run {
     /// What each group in Arrivals would make the fight, with the XP its members on the other
     /// side add, worked out for one `revision`, one read of the groups and one scale. Never saved.
     arrival_words: Option<(ArrivalKey, ArrivalWords)>,
-    /// Arrivals' difficulty lines, fitted and kept by group (point 1 of the round 29 review):
-    /// this run's own, so they die with it and no other run reads them.
-    arrival_lines: crate::difficulty::Kept<Uuid, Option<crate::difficulty::Fitted>, ArrivalLineKey>,
-    /// The groups' revision that `arrival_lines` was last trimmed to.
-    arrival_lines_seen: Option<crate::design::memo::Revision>,
     /// Arrivals' rows and its Find a group list (`keep_arrival_offer`).
     pub arrival_offer: ArrivalOffer,
     /// How often frames asked for the Arrivals words, and how often they were worked out.
@@ -1334,8 +1322,6 @@ impl Run {
             portraits: BTreeMap::new(),
             portraits_read: None,
             arrival_words: None,
-            arrival_lines: crate::difficulty::Kept::default(),
-            arrival_lines_seen: None,
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_offer: ArrivalOffer::default(),
@@ -10825,20 +10811,6 @@ mod tests {
         }
         run.fight.count_step();
         assert_eq!(rating(&mut run).0.xp, 800);
-        // Point 1 of the third review: a group that is no longer offered here (it now belongs
-        // to another encounter) drops its kept Arrivals line; an offered one keeps it.
-        let mut elsewhere = (*group_of("Elsewhere", "enemies", Vec::new())).clone();
-        elsewhere.encounter = Some(Uuid::new_v4());
-        let elsewhere = Arc::new(elsewhere);
-        run.set_groups(Arc::new(vec![group.clone(), elsewhere.clone()]));
-        run.arrival_lines.seed(group.id);
-        run.arrival_lines.seed(elsewhere.id);
-        run.keep_offered_lines();
-        assert!(
-            run.arrival_lines.holds(&group.id) && !run.arrival_lines.holds(&elsewhere.id),
-            "iter-29-R1 point 1: only offered groups keep their lines"
-        );
-        run.set_groups(Arc::new(vec![group.clone()]));
         // Arrivals' rows show each group once: a second pick of a shown group only moves the
         // keyboard to its row, and a chosen group that comes into the plan shows there only.
         let rows = |run: &Run| {

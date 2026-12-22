@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::content_workspace::CampaignDocument;
-use crate::difficulty::{Difficulty, Scale, Summary, Unknown, character_level, creature_xp};
+use crate::difficulty::{
+    Difficulty, Member, Scale, Summary, Unknown, character_level, creature_xp,
+};
 use crate::encounter_run::ad_hoc::RunCreatures;
 use crate::encounter_run::{RunCreature, RunFolderFault, UnreadRunFile};
 use crate::file_batch::Print;
@@ -188,7 +190,11 @@ pub struct Participant {
 
 impl Participant {
     pub fn counted_name(&self, count: u64) -> String {
-        crate::difficulty::counted_name(count as usize, &self.name)
+        Member {
+            count: count as usize,
+            name: self.name.clone(),
+        }
+        .short()
     }
 
     fn new(entry: &Entry, side: &str, changes: &Overrides, initial: &Mapping) -> Self {
@@ -436,28 +442,25 @@ impl Snapshot {
                     usize::from(characters.insert(entry.id))
                 });
             }
-            let no_xp = !party
-                && sides::encounter(&plan.sides, side) == Role::Foe
-                && entry.and_then(creature_xp).is_none();
-            let key = (member, row.base_name(self), no_xp, party);
+            let key = (member, row.base_name(self), party);
             let total = grouped.entry(key).or_insert(0u64);
             *total = total.saturating_add(count);
         }
         let mut roster = Vec::with_capacity(grouped.len());
-        for ((member, base, no_xp, party), count) in grouped {
+        for ((member, base, party), count) in grouped {
             if !party {
-                use crate::difficulty::Member;
-                let n = usize::try_from(count).unwrap_or(1);
-                summary.members.push(if member.name == base {
-                    Member::new(n, base, no_xp)
-                } else {
-                    Member::renamed(n, &member.name, &base, no_xp)
+                summary.members.push(Member {
+                    count: usize::try_from(count).unwrap_or(1),
+                    name: match member.name == base {
+                        true => base,
+                        false => format!("{} (as {base})", member.name),
+                    },
                 });
             }
             roster.push((count, member));
         }
         if changed {
-            summary.facts.push(crate::difficulty::Fact::Changed);
+            summary.facts.push("Changed");
         }
         roster.sort_by(|(_, a), (_, b)| (&a.side, &a.name).cmp(&(&b.side, &b.name)));
         let (notes, loot, _) = notes_and_loot(&list_formats::prose(entry));

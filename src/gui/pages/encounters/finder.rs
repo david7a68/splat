@@ -4,7 +4,7 @@ use super::*;
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, L, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
-use gpui::px;
+use gpui::{StatefulInteractiveElement as _, px};
 use splat_content::content::creature_filter::Filter;
 use splat_content_ui::roster::RunGroup;
 use splat_encounters_ui::encounters::{Found, ResultRow, ResultSort};
@@ -360,9 +360,9 @@ fn results(
         return kit::target(empty, title).into_any_element();
     }
     let rows = Arc::clone(&found);
-    let draw = kit::virtual_list::visible_rows(cx, move |root, at, _, cx| {
+    let draw = kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
         let row = rows.rows.get(at)?;
-        Some(result(root, roster, row, rows.unavailable, cx))
+        Some(result(root, roster, row, rows.unavailable, window, cx))
     });
     result_keys(roster, found.rows.len()).fill("encounter-results", "Results", root, draw, cx)
 }
@@ -372,6 +372,7 @@ fn result(
     roster: Roster,
     row: &ResultRow,
     tall: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -414,17 +415,28 @@ fn result(
         let after = page
             .fight_after(id)
             .filter(|_| roster == Roster::Encounter && !row.party);
-        let hint = match after {
-            Some(after) => format!("After adding {} · {after}", row.name),
-            None => format!("Add {}", row.name),
-        };
-        let add = kit::Button::row_add(name_id(format!("add:{id}")))
+        let hint = after.map(|after| format!("After adding {} · {after}", row.name));
+        let button = name_id(format!("add:{id}"));
+        let focus = kit::focus::own_handle(&button, window, cx);
+        let add = kit::Button::row_add(button)
             .name(format!("Add {}", row.name))
-            .hint(hint)
+            .focus_handle(&focus)
             .blocked(row.unavailable.clone())
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 root.app.encounters.add_creature(roster, id, false);
             }));
+        // Beside the button, clear of the rows around it.
+        let mut add = div().id(name_id(format!("xp:{id}"))).relative().child(add);
+        if let Some(hint) = hint.map(SharedString::from) {
+            if focus.is_focused(window) && window.last_input_was_keyboard() {
+                add = add.child(kit::tooltip::anchored("fight-preview", hint.clone()));
+            }
+            let place = Rc::new(Cell::default());
+            let measured = Rc::clone(&place);
+            add = add
+                .child(kit::on_prepaint(move |bounds, _, _| measured.set(bounds)))
+                .tooltip(move |_, cx| kit::tooltip::beside(place.get(), hint.clone(), cx));
+        }
         let world = row.unavailable.is_some().then(|| {
             kit::Button::quiet(name_id(format!("open-in-world:{id}")), "Open in World")
                 .density(Density::Read)

@@ -195,9 +195,10 @@ pub(super) fn row(
                 window.focus(&handle, cx);
                 root.pages.encounters.reveal = Some(key.clone());
             }
+            let act = edit.trim_end_matches('…');
             let (label, name) = match open {
                 true => ("Done", "Done with changes".to_owned()),
-                false => (edit, format!("{edit} {}", line.name)),
+                false => (edit, format!("{act} {}", line.name)),
             };
             kit::Button::quiet(id("edit"), label)
                 .name(name)
@@ -733,7 +734,7 @@ fn conditions(root: &SplatRoot, key: &str, chosen: &[String], cx: &mut Context<S
         .on_change(kit::on_edit(
             cx,
             move |root: &mut SplatRoot, words: &str| {
-                let words = Some(words.to_owned());
+                let words = (!words.is_empty()).then(|| words.to_owned());
                 root.app.encounters.type_in(&owner, "effect", words);
             },
         ))

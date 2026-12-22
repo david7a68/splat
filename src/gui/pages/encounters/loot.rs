@@ -220,8 +220,8 @@ pub(super) fn list(
     if beside && mode != Mode::Quick {
         return body;
     }
-    let (picker, pager) = panel(root, &list, catalogue.as_deref(), cx);
-    body.children(pager).child(picker)
+    let (head, pager, rows) = panel(root, &list, catalogue.as_deref(), cx);
+    body.child(head).children(pager).child(rows)
 }
 
 /// The picker of the encounter's loot in the side column, while it is open.
@@ -239,7 +239,7 @@ pub(super) fn picker(
         Mode::Items => "Add item",
     };
     let catalogue = loot_editor::catalogue(&root.ctx);
-    let (picker, pager) = panel(root, &list, catalogue.as_deref(), cx);
+    let (head, pager, rows) = panel(root, &list, catalogue.as_deref(), cx);
     let back = kit::Button::quiet(list.id("close"), "Participants")
         .icon(icons::HISTORY_BACK)
         .name("Back to participants")
@@ -254,7 +254,7 @@ pub(super) fn picker(
     let pane = kit::Pane::new(list.id("picker"))
         .flush()
         .header(header)
-        .child(picker);
+        .child(kit::v_flex().gap(XS).child(head).child(rows));
     let pane = pager.into_iter().fold(pane, kit::Pane::footer);
     Some(pane.into_any_element())
 }
@@ -436,7 +436,9 @@ fn row(
         .children(below.map(kit::secondary_text))
 }
 
-type Panel = (Div, Option<Div>);
+/// The controls, the page turns and the rows. The rows differ in height: the page turns keep
+/// their place over them, or under the column.
+type Panel = (Div, Option<Div>, Div);
 
 fn panel(
     root: &mut SplatRoot,
@@ -444,13 +446,18 @@ fn panel(
     catalogue: Option<&Catalogue>,
     cx: &mut Context<SplatRoot>,
 ) -> Panel {
-    let (panel, pager) = match (list.state(root).mode, catalogue) {
-        (Mode::Tables, None) => (div().child(kit::help("Reading roll tables…")), None),
+    let (head, pager, rows) = match (list.state(root).mode, catalogue) {
+        (Mode::Tables, None) => only(kit::help("Reading roll tables…")),
         (Mode::Tables, Some(catalogue)) => tables(root, list, catalogue, cx),
         _ => items(root, list, catalogue, cx),
     };
     let reason = list.state(root).reason.clone();
-    (panel.children(reason.map(kit::secondary_text)), pager)
+    let reason = reason.map(kit::secondary_text);
+    (head.children(reason), pager, rows)
+}
+
+fn only(words: impl IntoElement) -> Panel {
+    (div().child(words), None, div())
 }
 
 // Items.
@@ -579,7 +586,8 @@ fn items(
             cx,
             move |root: &mut SplatRoot, words: &str| {
                 let page = &mut root.app.encounters;
-                page.type_in(&target.key, "loot", Some(words.to_owned()));
+                let typed = (!words.is_empty()).then(|| words.to_owned());
+                page.type_in(&target.key, "loot", typed);
                 let state = target.state(root);
                 let wrong = state.wrong.take();
                 state.turn(0);
@@ -607,7 +615,7 @@ fn items(
             .children(filter),
     );
     let blocked = wrong.as_ref().map(|_| "Correct the count first.");
-    if browse {
+    if browse || quantity > 1 || wrong.is_some() {
         let target = list.clone();
         let most = i64::from(MAX_QTY);
         let review = move |root: &mut SplatRoot, number: &Result<i64, String>| {
@@ -637,24 +645,28 @@ fn items(
             .gap(S)
             .child(kit::secondary_text("Quantity"));
         block = block.child(line.child(stepper).child(manual));
-        if rows.is_empty() {
+        if browse && rows.is_empty() {
             block = block.child(kit::help(crate::design::no_matches!(
                 "items",
                 "Choose Add as text to use your description."
             )));
         }
     }
+    let shown = list.shown(page, total);
+    let pager = list.pager("items", shown.start, total, cx);
+    let pager = pager.filter(|_| browse);
+    let mut list_rows = kit::v_flex().gap(XS);
     let tables = rows
         .iter()
         .take_while(|row| row.id.starts_with("table:"))
         .count();
     for (at, suggestion) in rows.iter().enumerate() {
         if at == 0 && tables > 0 {
-            block = block.child(kit::text::group_label("Roll tables", 0));
+            list_rows = list_rows.child(kit::text::group_label("Roll tables", 0));
         }
         if at == tables {
             let count = if browse { total } else { 0 };
-            block = block.child(kit::text::group_label("Items", count));
+            list_rows = list_rows.child(kit::text::group_label("Items", count));
         }
         let title = if at < tables {
             kit::body_text(suggestion.title.clone())
@@ -676,14 +688,9 @@ fn items(
                 submit(root, &target, Some(line.clone()));
             }));
         let mark = choice_mark(root, active == Some(at));
-        block = block.child(kit::h_flex().gap(S).children(mark).child(words).child(add));
+        list_rows = list_rows.child(kit::h_flex().gap(S).children(mark).child(words).child(add));
     }
-    let shown = list.shown(page, total);
-    (
-        block,
-        list.pager("items", shown.start, total, cx)
-            .filter(|_| browse),
-    )
+    (block, pager, list_rows)
 }
 
 fn rarity(
@@ -786,7 +793,7 @@ fn tables(
     let finding = state.find_table.is_some();
     let Some(roll) = state.roll.as_ref().filter(|_| !finding) else {
         if catalogue.sources.tables.is_empty() {
-            return (div().child(kit::help(loot_editor::NO_TABLES)), None);
+            return only(kit::help(loot_editor::NO_TABLES));
         }
         return find_table(root, list, catalogue, cx);
     };
@@ -814,11 +821,11 @@ fn tables(
     let panel = kit::v_flex().gap(XS).child(top);
     let Some(table) = table else {
         let why = format!("No roll table has the key “{key}”.");
-        return (panel.child(kit::secondary_text(why)), None);
+        return only(panel.child(kit::secondary_text(why)));
     };
     let panel = panel.child(kit::secondary_text(table.path.clone()));
     if let Some(why) = table.fault() {
-        return (panel.child(kit::secondary_text(why)), None);
+        return only(panel.child(kit::secondary_text(why)));
     }
     let target = list.clone();
     let review = move |root: &mut SplatRoot, number: &Result<i64, String>| {
@@ -908,6 +915,7 @@ fn tables(
     panel = panel
         .child(kit::rule())
         .child(kit::text::group_label("Table", table.rows.len()));
+    let mut outcomes = kit::v_flex().gap(XS);
     let pager = list.pager("outcomes", shown.start, table.rows.len(), cx);
     for at in shown {
         let row = &table.rows[at];
@@ -924,9 +932,9 @@ fn tables(
             cx,
         );
         let span = kit::secondary_text(span).w(XXL + L);
-        panel = panel.child(kit::h_flex().gap(S).child(span).child(words));
+        outcomes = outcomes.child(kit::h_flex().gap(S).child(span).child(words));
     }
-    (panel, pager)
+    (panel, pager, outcomes)
 }
 
 fn find_table(
@@ -1001,6 +1009,7 @@ fn find_table(
     if rows.is_empty() {
         panel = panel.child(kit::help(crate::design::no_matches("tables")));
     }
+    let mut choices = kit::v_flex().gap(XS);
     for (at, table) in rows.into_iter().enumerate() {
         let key = &table.key;
         let button = kit::Button::quiet(
@@ -1013,9 +1022,10 @@ fn find_table(
         .selected(active == Some(at))
         .on_click(kit::clicked(cx, choose(key.clone(), list)));
         let mark = choice_mark(root, active == Some(at));
-        panel = panel.child(kit::button::line([button]).children(mark));
+        choices = choices.child(kit::button::line([button]).children(mark));
     }
-    (panel, list.pager("tables", shown.start, found.len(), cx))
+    let pager = list.pager("tables", shown.start, found.len(), cx);
+    (panel, pager, choices)
 }
 
 // A reward as text, or as a link to its item.

@@ -447,19 +447,22 @@ impl<M: Kind> Doc<M> {
     /// Typed text that is not a value yet. A save would leave it behind.
     pub(super) fn unfinished(&self, snapshot: &Snapshot) -> Option<Fault> {
         let (key, field) = self.typed.keys().next()?.rsplit_once(':')?;
-        let what = match field {
-            "loot" => "Finish or clear the pending loot first.",
-            "effect" => "Add or clear the pending effect first.",
-            "side" | "changed side" => "Finish or clear the side name first.",
-            "count" | "loot count" => "Correct the count before saving.",
-            "hp" => "Correct the starting HP before saving.",
-            "temporary_hp" => "Correct the temp HP before saving.",
-            _ => "Correct the changes before saving.",
+        let what: Cow<str> = match field {
+            "loot" => "Finish or clear the pending loot first.".into(),
+            "effect" => "Add or clear the pending effect first.".into(),
+            "side" | "changed side" => "Finish or clear the side name first.".into(),
+            "count" | "loot count" => "Correct the count before saving.".into(),
+            "hp" => "Correct the starting HP before saving.".into(),
+            "temporary_hp" => "Correct the temp HP before saving.".into(),
+            _ => match STATS.iter().find(|stat| stat.key == field) {
+                Some(stat) => format!("Correct the {} change before saving.", stat.label).into(),
+                None => "Shorten the display name first.".into(),
+            },
         };
         let row = self.rows.iter().enumerate().find(|(_, row)| row.key == key);
         Some(Fault {
             words: row.map_or_else(
-                || what.to_owned(),
+                || what.to_string(),
                 |(at, row)| format!("Row {} ({}): {what}", at + 1, row.name(snapshot)),
             ),
             tone: Tone::Error,

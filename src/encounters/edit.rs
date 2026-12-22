@@ -146,7 +146,7 @@ impl Encounters {
             },
         };
         let name = format!("{key}:{field}");
-        match words.filter(|words| !words.is_empty()) {
+        match words {
             Some(words) => typed.insert(name, words),
             None => typed.remove(&name),
         };

@@ -263,7 +263,7 @@ fn head(
             cx,
             move |root: &mut SplatRoot, words: &str| {
                 let page = &mut root.app.encounters;
-                match page.open_group_id().filter(|_| group) {
+                match page.group.as_ref().map(|open| open.id).filter(|_| group) {
                     Some(id) => page.edit_group(id, |group| words.clone_into(&mut group.name)),
                     None => page.edit_encounter(|draft| words.clone_into(&mut draft.name)),
                 }
@@ -388,8 +388,8 @@ fn body(
         loot::picker(root, window, cx)
     };
     let page = &root.app.encounters;
-    let table = page.open_group_id().filter(|_| group);
-    let table = table.map_or(Table::Roster, Table::Group);
+    let table = page.group.as_ref().filter(|_| group);
+    let table = table.map_or(Table::Roster, |open| Table::Group(open.id));
     let count: usize = page
         .rows(table)
         .iter()
@@ -432,7 +432,7 @@ fn body(
             .border_color(colors().hairline)
             .pl(M - HAIRLINE_WIDTH)
             .children(side);
-        let side = kit::target(div().size_full().child(side), "column add");
+        let side = kit::target(div().size_full().child(side), "column encounter_add");
         return kit::flex_row()
             .size_full()
             .child(div().flex_1().min_w_0().h_full().pr(S).children(rows))
@@ -477,7 +477,7 @@ fn cost(root: &SplatRoot) -> Option<Div> {
     let c = colors();
     let difficulty = root.app.encounters.difficulty()?;
     let mut cost = kit::wrapping_row().items_baseline().gap_x(XS);
-    for (at, (words, rated)) in difficulty.parts()?.into_iter().enumerate() {
+    for (at, (words, rated)) in difficulty.roster_parts()?.into_iter().enumerate() {
         let ty = match (at, rated) {
             (0, _) if difficulty.unknown == 0 => Type::NumeralLarge,
             (_, true) => Type::Heading,

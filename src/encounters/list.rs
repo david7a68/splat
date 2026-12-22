@@ -677,17 +677,10 @@ impl Snapshot {
             }
         };
         let summary = template.summary.as_ref();
-        let words = summary.map_or("", |roster| roster.words.as_str());
         let hard = &template.difficulty;
-        let line = summary.filter(|_| !going);
-        let line = line
-            .and_then(|roster| crate::difficulty::Line::ledger(hard, &roster.parts).fit(|_| true));
-        let detail = match &line {
-            Some(line) => line.lead.clone(),
-            None if words.is_empty() => "No participants yet".into(),
-            None => words.to_owned(),
-        };
-        let form = line.map(|line| line.form.into_iter().map(|(text, _)| text).collect());
+        let detail = summary.map(|roster| roster.words.clone());
+        let detail = detail.filter(|words| !words.is_empty());
+        let detail = detail.unwrap_or_else(|| "No participants yet".into());
         let label = self.template_label(template);
         let rating = hard.rating.as_ref().filter(|_| !going);
         let items = vec![
@@ -710,9 +703,7 @@ impl Snapshot {
             items,
             kind: RowKind::Ready {
                 note,
-                context: form
-                    .filter(|form: &String| !form.is_empty())
-                    .unwrap_or(detail),
+                context: hard.form().filter(|_| !going).unwrap_or(detail),
                 budgets: rating.map(crate::difficulty::Rating::budget_line),
                 xp: (!going && hard.unknown == 0 && (hard.xp > 0 || rating.is_some()))
                     .then(|| grouped_number(hard.xp)),

@@ -309,9 +309,11 @@ pub(super) fn unread_rows(
         let message = kit::Message::new(kit::Tone::Error, row.words()).small();
         match file.filter(|_| at + 1 == rows.len()) {
             Some((root, path)) => {
-                let link = kit::file::OpenFile::Edit(root.join(path));
-                let link = link.footer_link(name_id(format!("{id}-unread-{at}")), path);
-                message.after(link).into_any_element()
+                use kit::file::OpenFile::{Edit, Show};
+                let file = root.join(path);
+                let show = Show(file.clone()).footer_link(name_id(format!("{id}-show-{at}")), path);
+                let edit = Edit(file).footer_link(name_id(format!("{id}-unread-{at}")), path);
+                message.after(show).after(edit).into_any_element()
             }
             None => message.into_any_element(),
         }
