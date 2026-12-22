@@ -189,11 +189,9 @@ fn form(
     if event.kind == Kind::Day {
         form = form.child(kind);
     } else {
-        let wanted = Some((id.to_owned(), DetailReveal::Length));
-        let focus = root.app.timeline_page.reveal_detail == wanted;
-        if focus {
-            root.app.timeline_page.reveal_detail = None;
-        }
+        let wanted = (id.to_owned(), DetailReveal::Length);
+        let reveal = &mut root.app.timeline_page.reveal_detail;
+        let focus = reveal.take_if(|at| *at == wanted).is_some();
         let usual = match event.kind {
             Kind::LongRest => "8 hours",
             Kind::ShortRest => "1 hour",
@@ -221,6 +219,7 @@ fn form(
     }
     let session = session_field(root, &event, cx);
     let after = after_field(root, id, index, cx);
+    form = form.children(notes);
     form = form.child(place_field(root, id, &event.place, cx));
     form = match width < crate::gui::theme::READER_MEASURE {
         true => form.child(session).child(after),
@@ -232,7 +231,6 @@ fn form(
         let result = kit::body_text(result);
         form = form.child(kit::field("From the run", None, None, result));
     }
-    form = form.children(notes);
     let tables = root.app.timeline_page.tables.as_ref();
     let offered = |tables: &std::sync::Arc<splat_campaign::loot::Sources>| {
         crate::timeline::checks::offered(&event, &tables.tables)

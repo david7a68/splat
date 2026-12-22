@@ -616,7 +616,11 @@ fn add_controls(
             Some(rest) => (kind.word(), rest.record_label().to_owned()),
             None => (kind.word(), format!("Add {}", kind.word())),
         };
-        kit::Button::primary_when(empty && kind == Kind::Day, id(kind), label)
+        let button = match empty && kind == Kind::Day {
+            true => kit::Button::primary(id(kind), label),
+            false => kit::Button::quiet(id(kind), label),
+        };
+        button
             .icon(icons::ADD)
             .name(name)
             .when(kind == Kind::Day, |button| button.track(&day))
@@ -625,8 +629,7 @@ fn add_controls(
             .blocked(blocked)
             .on_click(kit::clicked(cx, move |root| add_kind(root, kind)))
     };
-    let buttons = Kind::ALL.map(button);
-    let buttons = div().flex().flex_wrap().gap(XS).children(buttons);
+    let buttons = kit::wrapping_row().children(Kind::ALL.map(button));
     let destination = destination(root, cx);
     if empty {
         return super::page_empty(
