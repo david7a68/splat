@@ -6,7 +6,7 @@ pub mod view;
 
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, parse_signed};
-use ledger::{Action, Entry, Fault, Ledger, NoticeAct, NoticeRef, Op};
+use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
 use splat_content::content::Entry as Note;
@@ -66,7 +66,7 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
         }
         Err(error) => {
             let words = format!("{manifest} cannot be read: {error}");
-            return Rules::cannot_read(RulesFile::Manifest, words);
+            return Rules::cannot_read(words);
         }
     };
     let mut broken = Vec::new();
@@ -382,10 +382,9 @@ impl Trackers {
             (Some(campaign), Some(Ok(manifest)), Some(index)) => {
                 rules_on_disk(campaign, manifest, index.as_ref())
             }
-            (_, Some(Err(error)), _) => Rules::cannot_read(
-                RulesFile::Manifest,
-                format!("Campaign.md cannot be read: {error}"),
-            ),
+            (_, Some(Err(error)), _) => {
+                Rules::cannot_read(format!("Campaign.md cannot be read: {error}"))
+            }
             _ => Rules::default(),
         }
     }
@@ -394,7 +393,7 @@ impl Trackers {
     /// now, and writes nothing when a definition changed since the views drew it.
     fn commit(
         &mut self,
-        build: impl FnOnce(&Rules, &Ledger, &Today) -> Result<Op, Refused>,
+        build: impl FnOnce(&Rules, &Ledger, &Today) -> Result<Op, String>,
     ) -> Result<Op, String> {
         let path = self.ledger_path().ok_or("No campaign is open.")?;
         let rules = self.rules_now();
@@ -402,11 +401,10 @@ impl Trackers {
         let today = &self.today;
         let result = ledger::commit(&path, |ledger| {
             if rules.unreadable.is_some() {
-                let file = rules.unreadable_file.unwrap_or(RulesFile::HouseRuleNote);
-                return Err(Refused::RulesUnreadable(file));
+                return Err("Campaign.md cannot be read.".into());
             }
             if changed {
-                return Err(Refused::RulesChanged);
+                return Err(RULES_CHANGED.into());
             }
             build(&rules, ledger, today)
         });
@@ -418,9 +416,7 @@ impl Trackers {
                 self.settle();
                 return Ok(op);
             }
-            Err(Fault::NotRead(error)) => format!("{} cannot be read: {error}", ledger::FILE),
-            Err(Fault::Refused(cause)) => view::refusal(cause),
-            Err(Fault::NotSaved(error)) => format!("{} was not saved: {error}", ledger::FILE),
+            Err(why) => why,
         };
         if changed {
             self.rules = rules;
@@ -445,9 +441,7 @@ impl Trackers {
         }
         let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
         let done = self.commit(|rules, ledger, today| match (&seen, today) {
-            (Today::Day(seen), Today::Day(now)) if seen != now => {
-                Err(Refused::Changed(Part::DayCount))
-            }
+            (Today::Day(seen), Today::Day(now)) if seen != now => Err(DAY_CHANGED.into()),
             _ => act.build(rules, ledger, today, session, next_id),
         });
         let entries = match done {
@@ -508,7 +502,8 @@ impl Trackers {
         };
         let done = self.commit(undo).map(|_| ());
         let refused = undo(&self.rules, &self.ledger, &self.today);
-        if done.is_err() && matches!(refused, Err(Refused::DependsOn(_))) {
+        let depends = |why: &String| why.starts_with("Undo or delete “");
+        if done.is_err() && refused.as_ref().is_err_and(depends) {
             let place = history::Place::Result(made.object.clone());
             let review = Rc::new(self.deletion(place, &made.entries[0]));
             let entries = &review.entries;
@@ -544,19 +539,14 @@ impl Trackers {
 
     fn press(&mut self, action: &ActionRef, asked: Option<i64>, from: &AskedIn) -> bool {
         let object = view::line_object(&action.tracker, action.line.as_deref());
-        let act = Act::Press {
-            key: &action.tracker,
-            instance: action.line.as_deref(),
-            action: action.quick(),
-            asked,
-        };
+        let act = Act::Press { action, asked };
         self.act(from, (object, &action.label), None, act)
     }
 
     /// An action that asks for an amount opens its field in view `from`. Any other is done now.
     pub fn press_quick(&mut self, action: &ActionRef, from: &AskedIn) {
         let def = self.rules.def(&action.tracker);
-        let quick = def.and_then(|def| find_quick(def, action.quick()).ok());
+        let quick = def.and_then(|def| find_quick(def, action));
         if quick.is_some_and(Quick::asks) {
             self.ask(Asked::Amount(action.clone()), String::new(), from);
         } else {
@@ -749,8 +739,8 @@ fn removal(
     ledger: &Ledger,
     entries: &[Entry],
     undo: bool,
-) -> Result<Op, Refused> {
-    let needs = |later| Refused::DependsOn(label(rules, ledger, std::slice::from_ref(later)));
+) -> Result<Op, String> {
+    let needs = |later| depends_on(&label(rules, ledger, std::slice::from_ref(later)));
     let held = with_dependents(ledger, &entries[0]);
     if held != entries {
         let own = ids(entries);
@@ -759,15 +749,11 @@ fn removal(
             .partition(|entry| own.contains(entry.id.as_str()));
         return Err(match others.first() {
             Some(later) if mine.iter().copied().eq(entries) => needs(later),
-            _ => Refused::LedgerChanged,
+            _ => LEDGER_CHANGED.into(),
         });
     }
     if let Some(later) = touched_later(ledger, entries, undo) {
         return Err(needs(later));
     }
-    let op = Op::Remove(held);
-    match orphaned(rules, today, ledger, &ledger.apply(&op)?) {
-        Some(name) => Err(Refused::DependsOn(name)),
-        None => Ok(op),
-    }
+    checked_op(rules, today, ledger, Op::Remove(held))
 }

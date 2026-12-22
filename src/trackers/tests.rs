@@ -505,7 +505,10 @@ fn a_definition_must_fit_its_trackers() {
         value,
     };
     let built = act.build(&t.rules, &t.ledger, &Today::default(), None, Uuid::new_v4);
-    assert_eq!(built, Err(Refused::BadAmount("Crowd Favor".into())));
+    assert_eq!(
+        built,
+        Err("Crowd Favor cannot use this amount. Check the house rule note.".to_owned())
+    );
     race.write_file("---\ntrackers_version: 1\nchanges:\n- {id: c-1, tracker: seals, add: 1}\n- {id: c-2, tracker: favor, add: -2}\n- {id: c-3, tracker: gone, add: 1}\n---\n");
     race.trackers.read_disk();
     let t = &race.trackers;
