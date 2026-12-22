@@ -1,929 +1,955 @@
-//! The loot list of an encounter or a creature.
+//! The loot of an encounter or of one creature: its lines, and the picker of items and rolls.
 
-pub(super) mod items;
-mod tables;
-
-use super::common::reason;
-use crate::gui::theme::{Density, L, S, XS, XXL, colors};
-use crate::gui::{SplatRoot, icons, kit};
-use gpui::{Context, Div, ElementId, IntoElement, ParentElement, Styled, div};
+use super::*;
+use crate::gui::theme::{Density, L, XXL};
 use splat_content::content::creature_filter::{Facet, Filter};
-use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
-use splat_content::recovery::Drafts;
-use splat_encounters_ui::encounters::Encounters;
-use splat_encounters_ui::encounters::model::{
-    ChangeEdit, ChangesOf, DraftChoices, KeyWatch, PendingChoice, encounter_loot_key,
-};
-use splat_encounters_ui::loot_editor::{self, Catalogue, Mode, Search};
-use std::collections::{BTreeMap, HashMap};
+use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR};
+use splat_content_ui::lookup::card::Destination;
+use splat_encounters_ui::loot_editor::{self, Catalogue, MAX_QTY, Mode, Reward, Search};
+use std::ops::Range;
 use std::sync::Arc;
-use uuid::Uuid;
 
-const ITEM_PROMPT: &str = "Find or describe an item";
-const QUICK_SUGGESTIONS: usize = 6;
+const COUNT: &str = "loot count";
+const QUICK_ITEMS: usize = 6;
 
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-enum Count {
-    Valid(u32),
-    Rejected(u32, String),
-}
-
-impl Count {
-    fn edited(&self, edit: &Result<i64, String>) -> Self {
-        match edit {
-            Ok(n) => Self::Valid(*n as u32),
-            Err(words) => Self::Rejected(self.field().0, words.clone()),
-        }
-    }
-
-    fn field(&self) -> (u32, Option<&str>) {
-        match self {
-            Self::Valid(n) => (*n, None),
-            Self::Rejected(n, words) => (*n, Some(words)),
-        }
-    }
-
-    fn checked(&self) -> Result<u32, &'static str> {
-        match self {
-            Self::Valid(n) => Ok(*n),
-            Self::Rejected(..) => Err("Correct the count first."),
-        }
-    }
-}
-
-struct Undo {
-    before: Vec<String>,
-    after: Vec<String>,
-    message: String,
-    action: &'static str,
-    at: usize,
-    removed: usize,
-    added: usize,
-    removed_count: Option<String>,
-    removed_edit: Option<u32>,
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-pub struct LootState {
-    #[serde(skip)]
-    pub(super) draft: KeyWatch,
-    #[serde(skip)]
-    search: Search,
+/// What the page shows of one list. A list has the key of its draft or of its row.
+#[derive(Default)]
+pub(crate) struct State {
     mode: Mode,
-    #[serde(default, skip_serializing_if = "tables::Tables::idle")]
-    tables: tables::Tables,
-    add: String,
+    search: Search,
     filter: Filter,
-    item_page: usize,
-    quantity: Option<Count>,
-    highlight: Option<String>,
-    #[serde(skip)]
-    reveal_item: std::cell::Cell<bool>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    edits: BTreeMap<usize, u32>,
-    #[serde(skip)]
-    focus_edit: std::cell::Cell<Option<usize>>,
-    #[serde(skip)]
-    count: Option<(usize, String)>,
-    #[serde(skip)]
-    before_count: Option<(String, u32)>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    invalid_counts: BTreeMap<usize, String>,
-    #[serde(skip)]
-    undo: Option<Undo>,
-    #[serde(skip)]
+    page: usize,
+    quantity: u32,
+    /// The rejected words of the picker's number field.
+    wrong: Option<String>,
+    /// The line with its words in a text field: its place, its count and the words.
+    editing: Option<(usize, u32, String)>,
+    focus_line: Cell<bool>,
+    roll: Option<Roll>,
+    find_table: Option<String>,
     reason: Option<String>,
-    cell: Option<Vec<String>>,
 }
-impl LootState {
-    #[cfg(test)]
-    pub(super) fn highlighted_item(&self) -> Option<String> {
-        self.highlight.clone()
-    }
 
-    fn quantity(&self) -> &Count {
-        self.quantity.as_ref().unwrap_or(&Count::Valid(1))
-    }
+/// A table on its way to results that the DM can take.
+#[derive(Default)]
+struct Roll {
+    table: String,
+    times: u32,
+    results: Vec<(i64, String)>,
+    /// The saved roll that the results replace.
+    replace: Option<String>,
+}
 
-    fn item_pending(&self) -> bool {
-        !self.add.is_empty() || self.quantity.is_some()
-    }
-
-    fn clear_item(&mut self) {
-        self.add.clear();
-        self.quantity = None;
-        self.highlight = None;
-        self.item_page = 0;
-        self.reason = None;
-    }
-
-    pub(super) fn pending(&self) -> bool {
-        self.item_pending()
-            || !self.invalid_counts.is_empty()
-            || !self.edits.is_empty()
-            || !self.tables.idle()
-    }
-
-    pub(super) fn review(&mut self) {
-        if !self.invalid_counts.is_empty() || !self.edits.is_empty() {
-            self.show(Mode::Quick);
-        } else if !self.tables.idle() && !self.item_pending() {
-            self.show(Mode::Tables);
-        } else if self.mode != Mode::Quick {
-            self.show(Mode::Items);
-        }
-    }
-
-    fn finish_count(&mut self, at: usize) {
-        if self.count.take_if(|(row, _)| *row == at).is_some() {
-            self.before_count = None;
-        }
-    }
-
-    fn splice_rows(&mut self, at: usize, removed: usize, added: usize) {
-        fn move_rows<T>(
-            rows: &mut BTreeMap<usize, T>,
-            at: usize,
-            shifted: impl Fn(usize) -> Option<usize>,
-        ) {
-            for (row, value) in rows.split_off(&at) {
-                if let Some(next) = shifted(row) {
-                    rows.insert(next, value);
-                }
-            }
-        }
-
-        self.count = None;
-        self.before_count = None;
-        let shifted = |row: usize| {
-            if row < at {
-                Some(row)
-            } else if row < at + removed {
-                None
-            } else {
-                Some(row - removed + added)
-            }
-        };
-        self.focus_edit.set(self.focus_edit.get().and_then(shifted));
-        if let Some((row, _)) = &mut self.tables.replace {
-            if let Some(next) = shifted(*row) {
-                *row = next;
-            } else {
-                self.tables.finish();
-            }
-        }
-        move_rows(&mut self.edits, at, shifted);
-        move_rows(&mut self.invalid_counts, at, shifted);
+impl State {
+    pub(super) fn close(&mut self) {
+        self.show(Mode::Quick);
     }
 
     fn show(&mut self, mode: Mode) {
-        self.tables.stop_browsing();
         self.mode = mode;
+        self.turn(0);
+        self.find_table = None;
+    }
+
+    fn turn(&mut self, page: usize) {
+        self.page = page;
+        self.wrong = None;
         self.reason = None;
-        self.highlight = None;
-    }
-
-    pub(super) fn close_picker(&mut self) {
-        self.show(Mode::Quick);
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Rolls {
-    draft_editor: splat_content::recovery::Editor,
-    pub(super) campaign: Option<Uuid>,
-    open: Option<(Uuid, Uuid)>,
-    waiting: BTreeMap<Uuid, tables::Tables>,
-}
-
-impl Rolls {
-    pub(super) fn follow(&mut self, page: &Encounters, lists: &mut HashMap<String, LootState>) {
-        let open = page.open_encounter().zip(page.editor_key());
-        if self.open == open {
-            return;
-        }
-        if let Some((owner, old)) = self.open
-            && open.is_none_or(|(id, _)| id != owner)
-            && let Some(list) = lists.get_mut(&encounter_loot_key(old))
-            && !list.draft.alive()
-            && !list.tables.idle()
-        {
-            self.waiting.insert(owner, std::mem::take(&mut list.tables));
-        }
-        self.open = open;
-        if let Some((owner, key)) = open
-            && let Some(mut tables) = self.waiting.remove(&owner)
-        {
-            let list = lists.entry(encounter_loot_key(key)).or_default();
-            list.draft = page.loot_watch(None);
-            if tables.replace.is_some() && tables.reviewed.as_deref() != Some(page.encounter_loot())
-            {
-                tables.replace = None;
-                list.reason =
-                    Some("The loot changed. Review this roll before adding it as new loot.".into());
-            }
-            list.tables = tables;
-            list.mode = Mode::Tables;
-        }
-    }
-}
-
-pub(super) fn recover(
-    lists: &mut HashMap<String, LootState>,
-    rolls: &mut Rolls,
-    page: &Encounters,
-    drafts: &mut Drafts,
-) -> DraftChoices {
-    if rolls.campaign != drafts.campaign() {
-        *rolls = Rolls {
-            campaign: drafts.campaign(),
-            ..Rolls::default()
-        };
-    }
-    let (waiting, waiting_work) = drafts.claim(
-        &rolls.draft_editor,
-        splat_content::recovery::Kind::ENCOUNTER_LOOT_ROLLS,
-    );
-    if let Some(restored) = waiting_work {
-        rolls.waiting = restored;
-        rolls.open = None;
-    }
-    rolls.follow(page, lists);
-    waiting.changes(drafts, !rolls.waiting.is_empty(), || &rolls.waiting);
-    let (loot, restored) = drafts.claim::<BTreeMap<String, LootState>>(
-        &rolls.draft_editor,
-        splat_content::recovery::Kind::LOOT,
-    );
-    if restored.is_none() && !lists.values().any(LootState::pending) {
-        loot.resolved(drafts);
-        return DraftChoices::None;
-    }
-    let owners = page.loot_watches();
-    if let Some(restored) = restored {
-        for (key, mut list) in restored {
-            if let Some(owner) = owners.get(&key) {
-                list.draft = owner.clone();
-                lists.entry(key).or_insert(list);
-            }
-        }
-    }
-    let active: BTreeMap<_, _> = lists
-        .iter()
-        .filter(|(key, list)| list.pending() && owners.contains_key(*key))
-        .collect();
-    let choices = match active.len() {
-        0 => DraftChoices::None,
-        1 if rolls.open.is_some_and(|(_, key)| {
-            active.get(&encounter_loot_key(key)).is_some_and(|list| {
-                !list.tables.idle()
-                    && !list.item_pending()
-                    && list.invalid_counts.is_empty()
-                    && list.edits.is_empty()
-            })
-        }) =>
-        {
-            DraftChoices::Preview
-        }
-        _ => DraftChoices::Editing(PendingChoice::Loot),
-    };
-    loot.changes(drafts, !active.is_empty(), || active);
-    choices
-}
-
-#[derive(Clone)]
-pub(super) enum LootOwner {
-    Encounter,
-    Changes(ChangesOf),
-}
-
-impl LootOwner {
-    fn one_cell(&self) -> bool {
-        matches!(self, Self::Changes(_))
-    }
-}
-
-fn shown_lines(state: &LootState, owner: &LootOwner, stored: Vec<String>) -> Vec<String> {
-    match owner {
-        LootOwner::Encounter => stored,
-        LootOwner::Changes(_) => {
-            let now = parts(&stored.join(";"));
-            state
-                .cell
-                .clone()
-                .filter(|kept| parts(&kept.join(";")) == now)
-                .unwrap_or(now)
-        }
     }
 }
 
 #[derive(Clone)]
 struct List {
     key: String,
-    owner: LootOwner,
-    lines: Arc<Vec<String>>,
+    name: String,
+    /// The lines share one cell of a table, so a line cannot hold a `;`.
+    in_cell: bool,
     page: usize,
 }
 
 impl List {
+    fn new(root: &SplatRoot, key: &str, name: &str, window: &Window) -> Self {
+        let draft = root.app.encounters.draft.as_ref();
+        let rows = window.viewport_size().height / (Density::Read.row() + S * 2.0);
+        Self {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            in_cell: draft.is_none_or(|draft| draft.key.to_string() != key),
+            page: (rows as usize).saturating_sub(10).max(4),
+        }
+    }
+
     fn id(&self, part: &str) -> ElementId {
-        ElementId::Name(format!("loot-{part}:{}", self.key).into())
+        name_id(format!("loot-{part}:{}", self.key))
     }
 
-    fn state<'a>(&self, root: &'a mut SplatRoot) -> &'a mut LootState {
-        root.pages
-            .encounters
-            .loot
-            .entry(self.key.clone())
-            .or_insert_with(|| LootState {
-                draft: root.app.encounters.loot_watch(match &self.owner {
-                    LootOwner::Encounter => None,
-                    LootOwner::Changes(of) => Some(of),
-                }),
-                ..Default::default()
-            })
+    fn state<'a>(&self, root: &'a mut SplatRoot) -> &'a mut State {
+        root.pages.encounters.loot.entry(self.key.clone()).or_default()
     }
 
-    fn update(&self, act: impl Fn(&mut LootState) + 'static) -> impl Fn(&mut SplatRoot) + 'static {
-        let list = self.clone();
-        move |root| act(list.state(root))
-    }
-
-    fn change(&self, root: &mut SplatRoot, act: impl FnOnce(&mut Vec<String>, &mut LootState)) {
-        let state = self.state(root);
-        let mut lines = (*self.lines).clone();
-        act(&mut lines, state);
-        state.tables.reviewed = state.tables.replace.as_ref().map(|_| lines.clone());
-        if lines != *self.lines {
-            if state.undo.as_ref().is_some_and(|undo| undo.after != lines) {
-                state.undo = None;
-            }
-            if state.tables.replace.is_some() && state.tables.target(&lines).is_none() {
-                state.tables.finish();
-            }
-            match &self.owner {
-                LootOwner::Encounter => root.app.encounters.edit_draft(|draft| draft.loot(lines)),
-                LootOwner::Changes(of) => {
-                    let joined = parts(&lines.join(";")).join("; ");
-                    state.cell = Some(lines);
-                    root.app
-                        .encounters
-                        .edit_changes(of, ChangeEdit::Loot((!joined.is_empty()).then_some(joined)));
-                }
-            }
-        }
-    }
-
-    fn add(
+    fn set(
         &self,
-        lines: &mut Vec<String>,
-        state: &mut LootState,
-        rewards: Vec<String>,
-        replace: Option<usize>,
-    ) -> bool {
-        if rewards.is_empty() {
-            return false;
-        }
-        if self.owner.one_cell() && rewards.iter().any(|line| line.contains(SEPARATOR)) {
-            state.reason = Some(loot_editor::NO_SEPARATOR.into());
-            return false;
-        }
-        let before = lines.clone();
-        let at = replace.unwrap_or(lines.len());
-        let removed = usize::from(replace.is_some());
-        let added = rewards.len();
-        if let Some(at) = replace {
-            if state.invalid_counts.contains_key(&at) {
-                state.reason = Some("Correct the roll count first.".into());
-                return false;
-            }
-            if state.tables.target(lines) != Some(at) {
-                state.reason = Some("The loot changed. Choose the roll again.".into());
-                return false;
-            }
-            lines.splice(at..=at, rewards);
+        cx: &Context<SplatRoot>,
+        act: impl Fn(&mut State) + 'static,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+        let list = self.clone();
+        kit::clicked(cx, move |root: &mut SplatRoot| act(list.state(root)))
+    }
+
+    /// One step that Undo takes back.
+    fn change(
+        &self,
+        root: &mut SplatRoot,
+        words: String,
+        undo: &str,
+        edit: impl FnOnce(&mut Vec<String>),
+    ) {
+        let mut lines = root.app.encounters.loot(&self.key);
+        edit(&mut lines);
+        let page = &mut root.app.encounters;
+        page.type_in(&self.key, COUNT, None);
+        page.change_loot(&self.key, lines, words, undo);
+        let state = self.state(root);
+        (state.editing, state.reason) = (None, None);
+    }
+
+    fn add(&self, root: &mut SplatRoot, rewards: Vec<String>, replace: Option<&str>) -> bool {
+        let lines = root.app.encounters.loot(&self.key);
+        let at = replace.map(|line| lines.iter().position(|other| other == line));
+        let refusal = if self.in_cell && rewards.iter().any(|line| line.contains(SEPARATOR)) {
+            Some(loot_editor::NO_SEPARATOR)
         } else {
-            lines.extend(rewards);
+            (at == Some(None)).then_some("The loot changed. Choose the roll again.")
+        };
+        if let Some(why) = refusal {
+            self.state(root).reason = Some(why.into());
+            return false;
         }
-        if *lines != before {
-            let (message, action) = if replace.is_some() {
-                ("Updated the roll.".to_owned(), "Undo change loot")
-            } else {
-                (
-                    if added == 1 {
-                        format!("Added “{}” to loot.", loot_editor::plain(&lines[at]))
-                    } else {
-                        format!("Added {added} rewards to loot.")
-                    },
-                    "Undo add loot",
-                )
-            };
-            state.splice_rows(at, removed, added);
-            state.undo = Some(Undo {
-                before,
-                after: lines.clone(),
-                message,
-                action,
-                at,
-                removed,
-                added,
-                removed_count: None,
-                removed_edit: None,
-            });
-        }
-        state.reason = None;
+        let (words, undo) = match (at, rewards.as_slice()) {
+            (Some(_), _) => ("Updated the roll.".to_owned(), "Undo change loot"),
+            (None, [line]) => {
+                let line = loot_editor::plain(line);
+                (format!("Added “{line}” to loot."), "Undo add loot")
+            }
+            (None, rewards) => {
+                let count = rewards.len();
+                (format!("Added {count} rewards to loot."), "Undo add loot")
+            }
+        };
+        self.change(root, words, undo, |lines| match at.flatten() {
+            Some(at) => _ = lines.splice(at..=at, rewards),
+            None => lines.extend(rewards),
+        });
         true
     }
 
-    fn pages(
-        &self,
-        kind: &str,
-        start: usize,
-        len: usize,
-        set: fn(&mut LootState, usize),
-        cx: &mut Context<SplatRoot>,
-    ) -> Option<Div> {
-        let page = self.page;
-        if len <= page {
-            return None;
-        }
+    fn pager(&self, kind: &str, start: usize, len: usize, cx: &Context<SplatRoot>) -> Option<Div> {
+        let end = (start + self.page).min(len);
         let list = self.clone();
-        let end = (start + page).min(len);
-        Some(
-            kit::Pager::new(
-                self.id(kind),
-                start.checked_sub(page),
-                (end < len).then_some(end),
-            )
-            .count(format!("{}–{end} of {len}", start + 1))
-            .icons(
-                kind,
-                kit::on_edit(cx, move |root, &at| set(list.state(root), at)),
-            ),
-        )
+        let turn = kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
+            list.state(root).turn(*at);
+        });
+        let next = (end < len).then_some(end);
+        (len > self.page).then(|| {
+            kit::Pager::new(self.id(kind), start.checked_sub(self.page), next)
+                .count(format!("{}–{end} of {len}", start + 1))
+                .icons(kind, turn)
+        })
     }
-}
 
-fn count_limit(line: &Loot) -> u32 {
-    match line {
-        Loot::Roll { .. } => MAX_ROLLS,
-        Loot::Text(_) => loot_editor::MAX_QTY,
+    fn shown(&self, start: usize, len: usize) -> Range<usize> {
+        let start = start.min(len.saturating_sub(1)) / self.page * self.page;
+        start..(start + self.page).min(len)
     }
-}
-
-fn valid_count(words: &str, max: u32) -> Option<u32> {
-    words.trim().parse().ok().filter(|n| (1..=max).contains(n))
-}
-
-fn page_start(start: usize, len: usize, page: usize) -> usize {
-    start.min(len.saturating_sub(1)) / page * page
-}
-
-pub(super) struct LootList {
-    pub rows: Div,
-    pub picker: Option<kit::Pane>,
-    pub receipt: Option<gpui::AnyElement>,
 }
 
 pub(super) fn list(
-    root: &SplatRoot,
-    key: String,
-    name: String,
-    stored: Vec<String>,
-    owner: LootOwner,
+    root: &mut SplatRoot,
+    key: &str,
+    name: &str,
     beside: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> LootList {
-    let empty = LootState::default();
-    let state = root.pages.encounters.loot.get(&key).unwrap_or(&empty);
-    let catalog = loot_editor::catalogue(&root.ctx);
-    let lines = Arc::new(shown_lines(state, &owner, stored));
-    let list = List {
-        key,
-        owner,
-        lines: lines.clone(),
-        page: ((root.pages.encounters.body_height.get() - Density::Read.control() * 7.0)
-            / (Density::Read.row() + S))
-            .max(4.0) as usize,
-    };
-    let scope = kit::UndoScope::new(list.id("list"));
+) -> Div {
+    let list = List::new(root, key, name, window);
+    let lines = root.app.encounters.loot(key);
+    let catalogue = loot_editor::catalogue(&root.ctx);
+    let mode = list.state(root).mode;
     let mut actions = kit::wrapping_row().gap(XS);
-    let roll = if state.mode != Mode::Tables && !state.tables.idle() {
-        ("Review roll", format!("Review roll for {name}"))
-    } else {
-        ("Roll on a table…", format!("Roll on a table for {name}"))
-    };
-    let item = if state.mode != Mode::Items
-        && (state.quantity.is_some() || (state.mode == Mode::Tables && state.item_pending()))
-    {
-        ("Review item", format!("Review item for {name}"))
-    } else {
-        ("Add item…", format!("Add item to {name}"))
-    };
-    for (part, (label, action), icon, mode) in [
-        ("generate", roll, icons::DICE, Mode::Tables),
-        ("items", item, icons::ADD, Mode::Items),
+    for (part, label, act, icon, opens) in [
+        ("generate", "Roll on a table…", "Roll on a table for", icons::DICE, Mode::Tables),
+        ("items", "Add item…", "Add item to", icons::ADD, Mode::Items),
     ] {
+        let press = list.set(cx, move |state| {
+            state.show(if state.mode == opens { Mode::Quick } else { opens });
+        });
         let button = kit::Button::quiet(list.id(part), label)
             .icon(icon)
             .density(Density::Read)
-            .selected(state.mode == mode)
-            .name(action)
-            .on_click(kit::clicked(
-                cx,
-                list.update(move |s| {
-                    s.show(if s.mode == mode { Mode::Quick } else { mode });
-                }),
-            ));
-        actions = actions.child(button);
+            .selected(mode == opens)
+            .name(format!("{act} {name}"));
+        actions = actions.child(button.on_click(press));
     }
-    let heading = kit::wrapping_row()
+    let title = kit::wrapping_row()
         .items_center()
         .gap(S)
         .child(kit::text::group_label("Loot", lines.len()))
         .child(actions);
-    let mut body = scope.column().gap(XS).child(heading);
-    if root.pages.encounters.review_choice.as_deref() == Some(list.key.as_str()) {
-        body = body.child(kit::reveal::reveal(kit::reveal::Align::Top));
-    }
-    if !list.owner.one_cell() {
-        body = body.child(kit::help(
-            "For loot carried by one creature, edit its roster row.",
-        ));
+    let mut body = kit::v_flex().gap(XS).child(title);
+    if !list.in_cell {
+        let help = "For loot carried by one creature, edit its roster row.";
+        body = body.child(kit::help(help));
     }
     for (at, line) in lines.iter().enumerate() {
-        body = body.child(list.row(&name, at, line, state, catalog.as_deref(), cx));
+        body = body.child(row(root, &list, at, line, catalogue.as_deref(), window, cx));
     }
-    let result = state
-        .undo
-        .as_ref()
-        .filter(|undo| undo.after == *lines)
-        .map(|undo| {
-            let target = list.clone();
-            let press = kit::on_act(cx, move |root| {
-                target.change(root, |lines, state| {
-                    if let Some(undo) = state.undo.take()
-                        && undo.after == *lines
-                    {
-                        state.splice_rows(undo.at, undo.added, undo.removed);
-                        if let Some(words) = undo.removed_count {
-                            state.invalid_counts.insert(undo.at, words);
-                        }
-                        if let Some(qty) = undo.removed_edit {
-                            state.edits.insert(undo.at, qty);
-                        }
-                        *lines = undo.before;
-                    }
-                });
-            });
-            kit::Message::new(kit::Tone::Success, undo.message.clone())
-                .small()
-                .action(kit::Undo::new(
-                    &scope,
-                    None,
-                    kit::Button::quiet(list.id("undo"), "Undo")
-                        .name(undo.action)
-                        .hint(undo.action)
-                        .density(Density::Read),
-                    press,
-                ))
-                .into_any_element()
-        });
-    let (local, receipt) = if list.owner.one_cell() {
-        (result, None)
-    } else {
-        (None, result)
-    };
-    let (mut picker, pager) = match state.mode {
-        Mode::Tables => (
-            match &catalog {
-                Some(catalog) => list.tables(root, state, catalog, cx),
-                None => div().child(kit::help("Reading roll tables…")),
-            },
-            None,
-        ),
-        Mode::Quick | Mode::Items => list.items(&name, state, catalog.as_deref(), beside, cx),
-    };
-    if let Some(words) = &state.reason {
-        picker = picker.child(reason(words.clone()));
+    if beside && mode != Mode::Quick {
+        return body;
     }
-    if !beside || state.mode == Mode::Quick {
-        return LootList {
-            rows: body.child(picker).children(local),
-            picker: None,
-            receipt,
-        };
-    }
-    body = body.child(
-        kit::TextField::new(list.id("quick-mirror"), state.add.clone())
-            .name("Quick loot")
-            .search()
-            .placeholder(ITEM_PROMPT)
-            .disabled(true),
-    );
-    let title = if state.mode == Mode::Tables {
-        "Roll on a table"
-    } else {
-        "Add item"
+    let (picker, pager) = panel(root, &list, catalogue.as_deref(), cx);
+    body.children(pager).child(picker)
+}
+
+/// The picker of the encounter's loot in the side column, while it is open.
+pub(super) fn picker(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let draft = root.app.encounters.draft.as_ref()?;
+    let key = draft.key.to_string();
+    let list = List::new(root, &key, "the encounter", window);
+    let title = match list.state(root).mode {
+        Mode::Quick => return None,
+        Mode::Tables => "Roll on a table",
+        Mode::Items => "Add item",
     };
+    let catalogue = loot_editor::catalogue(&root.ctx);
+    let (picker, pager) = panel(root, &list, catalogue.as_deref(), cx);
+    let back = kit::Button::quiet(list.id("close"), "Participants")
+        .icon(icons::HISTORY_BACK)
+        .name("Back to participants")
+        .on_click(list.set(cx, State::close));
     let header = kit::wrapping_row()
         .items_center()
         .justify_between()
         .gap(S)
-        .child(kit::text(
-            crate::gui::theme::Type::Section,
-            colors().text,
-            title,
-        ))
-        .child(
-            kit::Button::quiet(list.id("close"), "Participants")
-                .icon(icons::HISTORY_BACK)
-                .name("Back to participants")
-                .on_click(kit::clicked(cx, list.update(LootState::close_picker))),
-        );
-    let pane = kit::Pane::form(list.id("picker"), &scope)
-        .header(header.pb(S))
-        .child(picker);
-    let pane = match pager {
-        Some(pager) => pane.footer(pager),
-        None => pane,
-    };
-    LootList {
-        rows: body.children(local),
-        picker: Some(pane),
-        receipt,
+        .pb(S)
+        .child(kit::text(Type::Section, colors().text, title))
+        .child(back);
+    let pane = kit::Pane::new(list.id("picker")).flush().header(header).child(picker);
+    let pane = pager.into_iter().fold(pane, kit::Pane::footer);
+    Some(pane.into_any_element())
+}
+
+fn with_count(line: &str, count: u32) -> String {
+    match Loot::parse(line) {
+        Loot::Roll { key, .. } => Loot::Roll { times: count, key }.line(),
+        Loot::Text(_) => Reward::parse(line).line(count),
     }
 }
 
-impl List {
-    fn row(
-        &self,
-        name: &str,
-        at: usize,
-        line: &str,
-        state: &LootState,
-        catalog: Option<&Catalogue>,
-        cx: &mut Context<SplatRoot>,
-    ) -> Div {
-        let row_name = format!("{name} loot line {}", at + 1);
-        let mut row = kit::h_flex().gap(S).min_h(Density::Read.control());
-        let mut below = None;
-        let parsed = Loot::parse(line);
-        let edit = state.edits.get(&at).copied();
-        let editing = edit.is_some();
-        let (qty, reward) = match edit {
-            Some(n) if n == 1 || line.trim().is_empty() => (n, line.to_owned()),
-            _ => {
-                let reward = loot_editor::Reward::parse(line);
-                (reward.count, reward.line(1))
-            }
-        };
-        let max = count_limit(&parsed);
-        let (count, label) = match &parsed {
-            Loot::Roll { times, key } => (*times, format!("Rolls on {key}, {row_name}")),
-            Loot::Text(_) => (qty, format!("Quantity for {row_name}")),
-        };
-        let shown_count = state
-            .count
-            .as_ref()
-            .filter(|(i, _)| *i == at)
-            .map(|(_, words)| words)
-            .or_else(|| state.invalid_counts.get(&at))
-            .cloned()
-            .unwrap_or_else(|| count.to_string());
-        let warning = valid_count(&shown_count, max)
-            .is_none()
-            .then(|| gpui::SharedString::from(format!("Enter 1–{max}. Esc keeps {count}.")));
-        let target = self.clone();
-        let change = move |root: &mut SplatRoot, words: &str| {
-            target.change(root, |lines, s| {
-                let Some(line) = lines.get_mut(at) else {
-                    return;
-                };
-                let Some(n) = valid_count(words, max) else {
-                    if let Some((before, original)) = s.before_count.take() {
-                        *line = before;
-                        if editing {
-                            s.edits.insert(at, original);
-                        }
-                    }
-                    s.count = None;
-                    s.invalid_counts.insert(at, words.to_owned());
-                    return;
-                };
-                s.invalid_counts.remove(&at);
-                s.count = Some((at, words.to_owned()));
-                s.before_count.get_or_insert_with(|| (line.clone(), qty));
-                if editing {
-                    s.edits.insert(at, n);
-                }
-                *line = match Loot::parse(line) {
-                    Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
-                    Loot::Text(_) => loot_editor::Reward::parse(line).line(n),
-                };
-            })
-        };
-        let step = |up: bool, cx: &mut Context<SplatRoot>| {
-            let (id, icon, action, next) = if up {
-                (
-                    "more",
-                    icons::ADD,
-                    "Increase",
-                    count.checked_add(1).filter(|n| *n <= max),
-                )
-            } else {
-                (
-                    "less",
-                    icons::SUBTRACT,
-                    "Decrease",
-                    count.checked_sub(1).filter(|n| *n > 0),
-                )
-            };
-            let change = change.clone();
-            let list = self.clone();
-            kit::IconButton::new(
-                self.id(&format!("count-{id}:{at}")),
-                icon,
-                format!("{action} {label}"),
-            )
-            .blocked(
-                warning
-                    .clone()
-                    .or_else(|| next.is_none().then(|| "Quantity limit reached.".into())),
-            )
-            .on_click(kit::clicked(cx, move |root| {
-                if let Some(n) = next {
-                    change(root, &n.to_string());
-                    list.state(root).finish_count(at);
-                }
-            }))
-        };
-        let less = step(false, cx);
-        let more = step(true, cx);
-        row = row.child(
-            kit::h_flex()
-                .gap(XS)
-                .child(less)
-                .child(
-                    kit::TextField::new(self.id(&format!("count:{at}")), shown_count)
-                        .name(label)
-                        .width(XXL + L)
-                        .on_change(kit::on_edit(cx, change))
-                        .on_blur(kit::on_act(cx, self.update(move |s| s.finish_count(at))))
-                        .on_escape(kit::on_act(
-                            cx,
-                            self.update(move |s| {
-                                s.finish_count(at);
-                                s.invalid_counts.remove(&at);
-                            }),
-                        )),
-                )
-                .child(more),
-        );
-        let mut menu = Vec::new();
-        match (parsed, catalog) {
-            (Loot::Roll { key, .. }, _) if !editing => {
-                let blocked = warning.clone().or_else(|| {
-                    (!state.tables.idle()).then(|| "Finish or clear the pending roll first.".into())
-                });
-                let table = catalog.and_then(|c| c.table(&key));
-                below = catalog.and_then(|_| match table {
-                    Some(t) => t.fault(),
-                    None => Some(format!("No roll table has the key “{key}”.")),
-                });
-                let title = table.map_or_else(|| key.clone(), |t| format!("{key} · {}", t.dice));
-                row = row.child(
-                    div().flex_1().min_w_0().child(
-                        kit::Button::quiet(self.id(&format!("table:{at}")), title)
-                            .fit()
-                            .density(Density::Read)
-                            .icon(icons::DICE)
-                            .icon_after(icons::DOWN)
-                            .name(format!("Table for {row_name}"))
-                            .blocked(blocked.clone())
-                            .on_click(kit::clicked(cx, self.open_roll(at, false))),
-                    ),
-                );
-                if table.is_some() && below.is_none() {
-                    row = row.child(
-                        kit::Button::quiet(self.id(&format!("now:{at}")), "Roll now")
-                            .density(Density::Read)
-                            .name(format!("Roll {key} now for {row_name}"))
-                            .blocked(blocked)
-                            .on_click(kit::clicked(cx, self.open_roll(at, true))),
-                    );
-                } else if below.is_some() {
-                    row = row.child(kit::status(&kit::Status::new(
-                        icons::WARN,
-                        "Cannot roll",
-                        colors().result.warning,
-                    )));
-                }
-            }
-            (Loot::Text(_), Some(catalog))
-                if !editing
-                    && (catalog.item(&reward).is_some()
-                        || loot_editor::single_target(&reward).is_some()) =>
-            {
-                row = row.child(self.reward(&format!("line:{at}"), &reward, catalog, cx));
-                menu.push(
-                    kit::MenuItem::new("Edit")
-                        .icon(icons::EDIT)
-                        .on_click(kit::clicked(
-                            cx,
-                            self.update(move |state| {
-                                state.edits.insert(at, qty);
-                                state.focus_edit.set(Some(at));
-                            }),
-                        )),
-                );
-            }
-            _ => {
-                let target = self.clone();
-                let blur = self.clone();
-                let focus = state.focus_edit.get() == Some(at);
-                if focus {
-                    state.focus_edit.set(None);
-                }
-                row = row.child(
-                    div().flex_1().min_w_0().child(
-                        kit::TextField::new(self.id(&format!("line:{at}")), reward)
-                            .name(row_name.clone())
-                            .placeholder("What the party finds")
-                            .focus_selected(focus)
-                            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                                target.change(root, |lines, s| {
-                                    s.edits.insert(at, qty);
-                                    if target.owner.one_cell() && words.contains(SEPARATOR) {
-                                        s.reason = Some(loot_editor::NO_SEPARATOR.into());
-                                    } else if let Some(line) = lines.get_mut(at) {
-                                        *line = loot_editor::Reward::new(words).line(qty);
-                                        s.reason = None;
-                                    }
-                                })
-                            }))
-                            .on_blur(kit::on_act(cx, move |root| {
-                                blur.change(root, |lines, s| {
-                                    if s.edits.remove(&at).is_some()
-                                        && lines.get(at).is_some_and(|l| l.trim().is_empty())
-                                    {
-                                        lines.remove(at);
-                                        s.splice_rows(at, 1, 0);
-                                    }
-                                });
-                            })),
-                    ),
-                );
-            }
+fn row(
+    root: &mut SplatRoot,
+    list: &List,
+    at: usize,
+    line: &str,
+    catalogue: Option<&Catalogue>,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let name = format!("{} loot line {}", list.name, at + 1);
+    let id = |part: &str| list.id(&format!("{part}:{at}"));
+    let parsed = Loot::parse(line);
+    let reward = Reward::parse(line);
+    let (count, most, label) = match &parsed {
+        Loot::Roll { times, key } => (*times, MAX_ROLLS, format!("Rolls on {key}, {name}")),
+        Loot::Text(_) => (reward.count, MAX_QTY, format!("Quantity for {name}")),
+    };
+    let prefix = format!("{at}:");
+    let typed = root.app.encounters.typed(&list.key, COUNT);
+    let typed = typed.and_then(|typed| typed.strip_prefix(&prefix));
+    let target = list.clone();
+    let review = kit::on_edit(cx, move |root: &mut SplatRoot, number: &Result<i64, String>| {
+        let page = &mut root.app.encounters;
+        let wrong = number.as_ref().err().map(|words| format!("{at}:{words}"));
+        page.type_in(&target.key, COUNT, wrong);
+        let mut lines = page.loot(&target.key);
+        if let (Ok(number), Some(line)) = (number, lines.get_mut(at)) {
+            *line = with_count(line, *number as u32);
+            page.set_loot(&target.key, lines);
         }
-        let target = self.clone();
-        let remove = kit::clicked(cx, move |root| {
-            target.change(root, |lines, state| {
-                if at < lines.len() {
-                    let before = lines.clone();
-                    let removed = lines.remove(at);
-                    let removed_count = state.invalid_counts.remove(&at);
-                    let removed_edit = state.edits.remove(&at);
-                    state.splice_rows(at, 1, 0);
-                    state.undo = Some(Undo {
-                        at,
-                        removed_count,
-                        removed_edit,
-                        removed: 1,
-                        added: 0,
-                        before,
-                        after: lines.clone(),
-                        message: format!("Removed {}.", loot_editor::plain(&removed)),
-                        action: "Undo remove loot",
+    });
+    let stepper = kit::Stepper::new(id("count"), label, i64::from(count), 1..=i64::from(most))
+        .well(kit::stepper::well_for(window, 3))
+        .grouped()
+        .review(typed, review);
+    let mut row = kit::h_flex().gap(S).min_h(Density::Read.control()).child(stepper);
+    let target = list.clone();
+    let removed = loot_editor::plain(line);
+    let remove = kit::clicked(cx, move |root: &mut SplatRoot| {
+        let words = format!("Removed {removed}.");
+        target.change(root, words, "Undo remove loot", |lines| {
+            if at < lines.len() {
+                lines.remove(at);
+            }
+        });
+    });
+    let editing = list.state(root).editing.clone().filter(|(row, ..)| *row == at);
+    let mut below = None;
+    match (&parsed, catalogue) {
+        (Loot::Roll { times, key }, _) if editing.is_none() => {
+            let table = catalogue.and_then(|catalogue| catalogue.table(key));
+            below = catalogue.and_then(|_| match table {
+                Some(table) => table.fault(),
+                None => Some(format!("No roll table has the key “{key}”.")),
+            });
+            let open = |now: bool, cx: &mut Context<SplatRoot>| {
+                let (list, table, line, times) = (list.clone(), key.clone(), line.to_owned(), *times);
+                kit::clicked(cx, move |root: &mut SplatRoot| {
+                    let state = list.state(root);
+                    state.show(Mode::Tables);
+                    state.roll = Some(Roll {
+                        table: table.clone(),
+                        times,
+                        replace: Some(line.clone()),
+                        ..Roll::default()
+                    });
+                    if now {
+                        draw(root, &list, None);
+                    }
+                })
+            };
+            let title = table.map_or_else(|| key.clone(), |t| format!("{key} · {}", t.dice));
+            let choose = kit::Button::quiet(id("table"), title)
+                .fit()
+                .density(Density::Read)
+                .icon(icons::DICE)
+                .icon_after(icons::DOWN)
+                .name(format!("Table for {name}"))
+                .on_click(open(false, cx));
+            row = row.child(div().flex_1().min_w_0().child(choose));
+            row = match &below {
+                None => row.child(
+                    kit::Button::quiet(id("now"), "Roll now")
+                        .density(Density::Read)
+                        .name(format!("Roll {key} now for {name}"))
+                        .blocked(table.is_none().then_some("Reading roll tables…"))
+                        .on_click(open(true, cx)),
+                ),
+                Some(_) => {
+                    let warning = colors().result.warning;
+                    let status = kit::Status::new(icons::WARN, "Cannot roll", warning);
+                    row.child(kit::status(&status))
+                }
+            };
+        }
+        (Loot::Text(_), Some(catalogue))
+            if editing.is_none()
+                && (catalogue.item(&reward.line(1)).is_some()
+                    || loot_editor::single_target(&reward.line(1)).is_some()) =>
+        {
+            let one = reward.line(1);
+            let (target, count, words) = (list.clone(), reward.count, one.clone());
+            let edit = kit::clicked(cx, move |root: &mut SplatRoot| {
+                let state = target.state(root);
+                state.editing = Some((at, count, words.clone()));
+                state.focus_line.set(true);
+            });
+            let items = vec![
+                kit::MenuItem::new("Edit").icon(icons::EDIT).on_click(edit),
+                kit::MenuItem::new("Remove").rule_before().removal().on_click(remove),
+            ];
+            return row
+                .child(linked(id("line"), &one, Some(catalogue), false, cx))
+                .child(row_menu(id("menu"), &name, items));
+        }
+        _ => {
+            let (_, count, words) = editing.unwrap_or_else(|| (at, reward.count, reward.line(1)));
+            let (typing, leaving) = (list.clone(), list.clone());
+            let change = kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
+                let state = typing.state(root);
+                state.editing = Some((at, count, words.to_owned()));
+                let split = typing.in_cell && words.contains(SEPARATOR);
+                state.reason = split.then(|| loot_editor::NO_SEPARATOR.into());
+                let mut lines = root.app.encounters.loot(&typing.key);
+                if !split && !words.trim().is_empty() && at < lines.len() {
+                    lines[at] = Reward::new(words).line(count);
+                    root.app.encounters.set_loot(&typing.key, lines);
+                }
+            });
+            let blur = kit::on_act(cx, move |root: &mut SplatRoot| {
+                let edited = leaving.state(root).editing.take();
+                if edited.is_some_and(|(row, _, words)| row == at && words.trim().is_empty()) {
+                    let words = "Removed an empty line.".to_owned();
+                    leaving.change(root, words, "Undo remove loot", |lines| {
+                        if at < lines.len() {
+                            lines.remove(at);
+                        }
                     });
                 }
             });
-        });
-        let row = if menu.is_empty() {
-            row.child(
-                kit::IconButton::new(
-                    self.id(&format!("remove:{at}")),
-                    icons::REMOVE,
-                    format!("Remove {row_name}"),
-                )
-                .on_click(remove),
-            )
-        } else {
-            menu.push(
-                kit::MenuItem::new("Remove")
-                    .rule_before()
-                    .removal()
-                    .on_click(remove),
-            );
-            row.child(super::common::row_menu(
-                self.id(&format!("menu:{at}")),
-                &row_name,
-                menu,
-            ))
-        };
-        kit::v_flex()
-            .child(row)
-            .children(warning.map(reason))
-            .children(below.map(reason))
+            let field = kit::TextField::new(id("line"), words)
+                .name(name.clone())
+                .placeholder("What the party finds")
+                .focus_selected(list.state(root).focus_line.take())
+                .on_change(change)
+                .on_blur(blur);
+            row = row.child(div().flex_1().min_w_0().child(field));
+        }
     }
+    let label = format!("Remove {name}");
+    let remove = kit::IconButton::new(id("remove"), icons::REMOVE, label).on_click(remove);
+    kit::v_flex()
+        .child(row.child(remove))
+        .children(below.map(kit::secondary_text))
+}
+
+type Panel = (Div, Option<Div>);
+
+fn panel(
+    root: &mut SplatRoot,
+    list: &List,
+    catalogue: Option<&Catalogue>,
+    cx: &mut Context<SplatRoot>,
+) -> Panel {
+    let (panel, pager) = match (list.state(root).mode, catalogue) {
+        (Mode::Tables, None) => (div().child(kit::help("Reading roll tables…")), None),
+        (Mode::Tables, Some(catalogue)) => tables(root, list, catalogue, cx),
+        _ => items(root, list, catalogue, cx),
+    };
+    let reason = list.state(root).reason.clone();
+    (panel.children(reason.map(kit::secondary_text)), pager)
+}
+
+// Items.
+
+#[derive(Clone)]
+struct Suggestion {
+    id: String,
+    line: String,
+    title: String,
+    detail: String,
+}
+
+/// The rows of the picker, and how many items there are in all.
+fn suggestions(
+    root: &mut SplatRoot,
+    list: &List,
+    catalogue: Option<&Catalogue>,
+) -> (Vec<Suggestion>, usize) {
+    let typed = root.app.encounters.typed(&list.key, "loot");
+    let typed = typed.unwrap_or_default().trim().to_owned();
+    let state = list.state(root);
+    let browse = state.mode == Mode::Items;
+    let Some(catalogue) = catalogue.filter(|_| browse || !typed.is_empty()) else {
+        return (Vec::new(), 0);
+    };
+    let found = state.search.find(catalogue, state.mode, &typed, &state.filter);
+    let mut rows = Vec::new();
+    let times = loot_editor::typed_times(&typed);
+    let tables = found.tables.iter().flat_map(|shown| (0..shown.len()).map_while(|at| shown.at(at)));
+    for table in tables.take(loot_editor::MOST_TABLES) {
+        let table = &catalogue.sources.tables[table];
+        let key = table.key.clone();
+        let detail = format!("{} · {}", table.dice, table.path);
+        let title = if times == 1 { key.clone() } else { format!("{times} × {key}") };
+        rows.push(Suggestion {
+            id: format!("table:{}:{key}", list.key),
+            line: Loot::Roll { times, key }.line(),
+            title,
+            detail: table.fault().unwrap_or(detail),
+        });
+    }
+    let total = found.items.len();
+    let shown = if browse { list.shown(state.page, total) } else { 0..total.min(QUICK_ITEMS) };
+    for at in &found.items[shown] {
+        let item = &catalogue.sources.items[*at];
+        rows.push(Suggestion {
+            id: format!("item:{}:{}", list.key, item.link),
+            line: item.link.clone(),
+            title: item.name.clone(),
+            detail: item.detail.clone(),
+        });
+    }
+    (rows, total)
+}
+
+/// Add a suggested line, or the typed words.
+fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) {
+    let typed = root.app.encounters.typed(&list.key, "loot");
+    let typed = typed.unwrap_or_default().trim().to_owned();
+    let state = list.state(root);
+    let count = state.quantity.max(1);
+    if picked.is_none() && loot_editor::too_many(&typed) {
+        state.reason = Some(format!("One line rolls at most {MAX_ROLLS} times."));
+        return;
+    }
+    let line = picked.unwrap_or(typed);
+    if line.is_empty() || state.wrong.is_some() {
+        return;
+    }
+    let roll = matches!(Loot::parse(&line), Loot::Roll { .. });
+    if roll && count > 1 {
+        state.reason = Some("Set quantity to 1 before adding a roll.".into());
+        return;
+    }
+    let line = if count > 1 { Reward::new(&line).line(count) } else { line };
+    if list.add(root, vec![line], None) {
+        root.app.encounters.type_in(&list.key, "loot", None);
+        let state = list.state(root);
+        state.quantity = 1;
+        state.turn(0);
+    }
+}
+
+fn items(
+    root: &mut SplatRoot,
+    list: &List,
+    catalogue: Option<&Catalogue>,
+    cx: &mut Context<SplatRoot>,
+) -> Panel {
+    let (rows, total) = suggestions(root, list, catalogue);
+    let typed = root.app.encounters.typed(&list.key, "loot").unwrap_or_default().to_owned();
+    let state = list.state(root);
+    let (browse, page) = (state.mode == Mode::Items, state.page);
+    let (quantity, wrong) = (state.quantity.max(1), state.wrong.clone());
+    let owner = list.id(&format!("choices:{page}:{typed}"));
+    let active = active_choice(root, &owner, rows.len(), browse);
+    let target = list.clone();
+    let field = kit::TextField::new(list.id("add"), typed.clone())
+        .search()
+        .name(format!("Add loot to {}", list.name))
+        .clearable(list.id("clear-description"), "Clear item")
+        .placeholder("Find or describe an item")
+        .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
+            let page = &mut root.app.encounters;
+            page.type_in(&target.key, "loot", Some(words.to_owned()));
+            let state = target.state(root);
+            let wrong = state.wrong.take();
+            state.turn(0);
+            state.wrong = wrong;
+        }));
+    let (target, lines) = (list.clone(), rows.clone());
+    let pick = move |root: &mut SplatRoot, at: Option<usize>| {
+        let line = at.map(|at| lines[at].line.clone());
+        if line.is_none() && target.state(root).mode == Mode::Items {
+            let why = "Choose an item or use Add as text.";
+            target.state(root).reason = Some(why.into());
+            return;
+        }
+        submit(root, &target, line);
+    };
+    let field = picker_keys(field, owner, rows.len(), browse, pick, cx);
+    let filter = catalogue.filter(|_| browse).map(|catalogue| rarity(root, list, catalogue, cx));
+    let mut block = kit::v_flex().gap(XS).child(
+        kit::h_flex()
+            .gap(S)
+            .child(div().flex_1().min_w_0().child(field))
+            .children(filter),
+    );
+    let blocked = wrong.as_ref().map(|_| "Correct the count first.");
+    if browse {
+        let target = list.clone();
+        let most = i64::from(MAX_QTY);
+        let review = move |root: &mut SplatRoot, number: &Result<i64, String>| {
+            let state = target.state(root);
+            state.wrong = number.as_ref().err().cloned();
+            state.quantity = number.as_ref().map_or(state.quantity, |n| *n as u32);
+        };
+        let stepper = kit::Stepper::new(list.id("quantity"), "loot quantity", quantity.into(), 1..=most)
+            .well(XXL + L + S)
+            .review(wrong.as_deref(), kit::on_edit(cx, review));
+        let empty = typed.trim().is_empty().then_some("Type a description first.");
+        let target = list.clone();
+        let manual = kit::Button::quiet(list.id("manual"), "Add as text")
+            .blocked(blocked.or(empty))
+            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| submit(root, &target, None)));
+        let line = kit::wrapping_row().gap(S).child(kit::secondary_text("Quantity"));
+        block = block.child(line.child(stepper).child(manual));
+        if rows.is_empty() {
+            let advice = "Choose Add as text to use your description.";
+            block = block.child(kit::help(crate::design::no_matches!("items", advice)));
+        }
+    }
+    let tables = rows.iter().take_while(|row| row.id.starts_with("table:")).count();
+    for (at, suggestion) in rows.iter().enumerate() {
+        if at == 0 && tables > 0 {
+            block = block.child(kit::text::group_label("Roll tables", 0));
+        }
+        if at == tables {
+            let count = if browse { total } else { 0 };
+            block = block.child(kit::text::group_label("Items", count));
+        }
+        let title = if at < tables {
+            kit::body_text(suggestion.title.clone())
+        } else {
+            let id = name_id(format!("loot-read:{}", suggestion.id));
+            linked(id, &suggestion.line, catalogue, false, cx)
+        };
+        let words = kit::v_flex()
+            .min_w_0()
+            .flex_1()
+            .child(title)
+            .child(kit::secondary_text(suggestion.detail.clone()).truncate());
+        let (target, line) = (list.clone(), suggestion.line.clone());
+        let add = kit::Button::row_add(name_id(format!("loot-suggest-{}", suggestion.id)))
+            .name(format!("Add {} to loot", suggestion.title))
+            .blocked(blocked)
+            .selected(active == Some(at))
+            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                submit(root, &target, Some(line.clone()));
+            }));
+        let mark = choice_mark(root, active == Some(at));
+        block = block.child(kit::h_flex().gap(S).children(mark).child(words).child(add));
+    }
+    let shown = list.shown(page, total);
+    (block, list.pager("items", shown.start, total, cx).filter(|_| browse))
+}
+
+fn rarity(
+    root: &mut SplatRoot,
+    list: &List,
+    catalogue: &Catalogue,
+    cx: &mut Context<SplatRoot>,
+) -> kit::MenuButton {
+    let filter = list.state(root).filter.clone();
+    let count = filter.count();
+    let label = match count {
+        0 => "Rarity".to_owned(),
+        count => format!("Rarity ({count})"),
+    };
+    let button = kit::Button::quiet(list.id("rarity-open"), label)
+        .name("Filter loot by rarity")
+        .icon_after(icons::DOWN)
+        .selected(count > 0);
+    let mut menu = kit::MenuButton::new(list.id("rarity"), button);
+    if count > 0 {
+        let clear = list.set(cx, |state| {
+            state.filter = Filter::default();
+            state.turn(0);
+        });
+        menu = menu.item(kit::MenuItem::new("Clear rarity").on_click(clear));
+    }
+    let Some(options) = catalogue.choices.get(&Facet::Rarity) else {
+        let none = "No items have a rarity.";
+        return menu.item(kit::MenuItem::new(none).blocked(Some(none)));
+    };
+    for (rarity, count) in options {
+        let value = rarity.clone();
+        let toggle = list.set(cx, move |state| {
+            state.filter.toggle(Facet::Rarity, &value);
+            state.turn(0);
+        });
+        let item = kit::MenuItem::new(format!("{rarity} ({count})"))
+            .checked(filter.is_chosen(Facet::Rarity, rarity));
+        menu = menu.item(item.on_click(toggle));
+    }
+    menu
+}
+
+// Rolls.
+
+/// Roll again: all the results, or the one at `at`.
+fn draw(root: &mut SplatRoot, list: &List, at: Option<usize>) {
+    let ctx = root.ctx.clone();
+    let catalogue = loot_editor::catalogue(&ctx);
+    let state = list.state(root);
+    let Some(roll) = &mut state.roll else { return };
+    let table = catalogue.as_ref().and_then(|catalogue| catalogue.table(&roll.table));
+    let count = if at.is_some() { 1 } else { roll.times };
+    let drawn = table
+        .ok_or_else(|| format!("No roll table has the key “{}”.", roll.table))
+        .and_then(|table| loot_editor::draw(&ctx, table, count));
+    match (drawn, at) {
+        (Ok(mut new), Some(at)) => roll.results[at] = new.remove(0),
+        (Ok(new), None) => roll.results = new,
+        (Err(why), _) => state.reason = Some(why),
+    }
+}
+
+/// Put the results in the list, or the roll itself for play.
+fn accept(root: &mut SplatRoot, list: &List, later: bool) {
+    let state = list.state(root);
+    let Some(roll) = &state.roll else { return };
+    let rewards: Vec<_> = if later {
+        let (times, key) = (roll.times, roll.table.clone());
+        vec![Loot::Roll { times, key }.line()]
+    } else {
+        roll.results.iter().map(|(_, line)| line.clone()).collect()
+    };
+    let bad = |line: &String| {
+        line.trim().is_empty() || matches!(Loot::parse(line), Loot::Roll { .. })
+    };
+    if !later && rewards.iter().any(bad) {
+        let why = "A result is empty or names another roll. Add it by hand.";
+        state.reason = Some(why.into());
+        return;
+    }
+    let replace = roll.replace.clone();
+    if list.add(root, rewards, replace.as_deref()) {
+        let state = list.state(root);
+        if let Some(roll) = &mut state.roll {
+            roll.results.clear();
+            roll.replace = None;
+        }
+    }
+}
+
+fn tables(
+    root: &mut SplatRoot,
+    list: &List,
+    catalogue: &Catalogue,
+    cx: &mut Context<SplatRoot>,
+) -> Panel {
+    let state = list.state(root);
+    let finding = state.find_table.is_some();
+    let Some(roll) = state.roll.as_ref().filter(|_| !finding) else {
+        if catalogue.sources.tables.is_empty() {
+            return (div().child(kit::help(loot_editor::NO_TABLES)), None);
+        }
+        return find_table(root, list, catalogue, cx);
+    };
+    let (key, times, page) = (roll.table.clone(), roll.times, state.page);
+    let (results, replaces) = (roll.results.clone(), roll.replace.is_some());
+    let wrong = state.wrong.clone();
+    let table = catalogue.table(&key);
+    let title = table.map_or_else(|| key.clone(), |table| format!("{key} · {}", table.dice));
+    let choose = kit::Button::secondary(list.id("change-table"), title)
+        .name("Choose a different roll table")
+        .icon_after(icons::DOWN)
+        .fit()
+        .on_click(list.set(cx, |state| {
+            state.turn(0);
+            state.find_table = Some(String::new());
+        }));
+    let clear = (!results.is_empty() || replaces).then(|| {
+        let clear = list.set(cx, |state| {
+            state.roll = None;
+            state.turn(0);
+        });
+        kit::Button::quiet(list.id("clear"), "Clear roll").on_click(clear)
+    });
+    let top = kit::h_flex().gap(S).child(choose).children(clear);
+    let panel = kit::v_flex().gap(XS).child(top);
+    let Some(table) = table else {
+        let why = format!("No roll table has the key “{key}”.");
+        return (panel.child(kit::secondary_text(why)), None);
+    };
+    let panel = panel.child(kit::secondary_text(table.path.clone()));
+    if let Some(why) = table.fault() {
+        return (panel.child(kit::secondary_text(why)), None);
+    }
+    let target = list.clone();
+    let review = move |root: &mut SplatRoot, number: &Result<i64, String>| {
+        let ctx = root.ctx.clone();
+        let state = target.state(root);
+        state.wrong = number.as_ref().err().cloned();
+        let (Ok(number), Some(roll)) = (number, &mut state.roll) else {
+            return;
+        };
+        roll.times = *number as u32;
+        let more = roll.times as usize;
+        roll.results.truncate(more);
+        let missing = more - roll.results.len();
+        let catalogue = loot_editor::catalogue(&ctx);
+        let table = catalogue.as_ref().and_then(|catalogue| catalogue.table(&roll.table));
+        if let Some(table) = table.filter(|_| missing > 0 && !roll.results.is_empty()) {
+            match loot_editor::draw(&ctx, table, missing as u32) {
+                Ok(new) => roll.results.extend(new),
+                Err(why) => state.reason = Some(why),
+            }
+        }
+    };
+    let blocked = wrong.as_ref().map(|_| "Correct the count first.");
+    let most = i64::from(MAX_ROLLS);
+    let stepper = kit::Stepper::new(list.id("times"), "loot rolls", times.into(), 1..=most)
+        .review(wrong.as_deref(), kit::on_edit(cx, review));
+    let roll_again = |at: Option<usize>, cx: &mut Context<SplatRoot>| {
+        let list = list.clone();
+        kit::clicked(cx, move |root: &mut SplatRoot| draw(root, &list, at))
+    };
+    let take = |later: bool, cx: &mut Context<SplatRoot>| {
+        let list = list.clone();
+        kit::clicked(cx, move |root: &mut SplatRoot| accept(root, &list, later))
+    };
+    let again = if results.is_empty() { "Roll now" } else { "Reroll all" };
+    let save = if replaces { "Update roll" } else { "Save rolls for play" };
+    let buttons = [
+        kit::Button::secondary(list.id("roll"), again)
+            .icon(icons::DICE)
+            .blocked(blocked)
+            .on_click(roll_again(None, cx)),
+        kit::Button::quiet(list.id("later"), save)
+            .blocked(blocked)
+            .on_click(take(true, cx)),
+    ];
+    let mut panel = panel.child(
+        kit::wrapping_row()
+            .gap(S)
+            .child(kit::secondary_text("Rolls"))
+            .child(stepper)
+            .child(kit::button::inline_line(buttons)),
+    );
+    if !results.is_empty() {
+        let title = kit::text::group_label("Results", results.len());
+        panel = panel.child(kit::rule()).child(title);
+        for (at, (value, line)) in results.iter().enumerate() {
+            let id = list.id(&format!("reroll:{at}"));
+            let again = kit::IconButton::new(id, icons::DICE, format!("Reroll result {}", at + 1))
+                .blocked(blocked)
+                .on_click(roll_again(Some(at), cx));
+            let id = list.id(&format!("preview:{at}"));
+            let value = kit::secondary_text(value.to_string()).w(XXL + L);
+            let line = linked(id, line, Some(catalogue), false, cx);
+            panel = panel.child(kit::h_flex().gap(S).child(value).child(line).child(again));
+        }
+        let label = if replaces { "Replace roll" } else { "Add to loot" };
+        let accept = kit::Button::secondary(list.id("accept"), label)
+            .blocked(blocked)
+            .on_click(take(false, cx));
+        panel = panel.child(kit::h_flex().child(accept));
+    }
+    let shown = list.shown(page, table.rows.len());
+    panel = panel
+        .child(kit::rule())
+        .child(kit::text::group_label("Table", table.rows.len()));
+    let pager = list.pager("outcomes", shown.start, table.rows.len(), cx);
+    for at in shown {
+        let row = &table.rows[at];
+        let span = match row.min == row.max {
+            true => row.min.to_string(),
+            false => format!("{}–{}", row.min, row.max),
+        };
+        let words = table.markup.get(at).unwrap_or(&row.text);
+        let words = linked(list.id(&format!("outcome:{at}")), words, Some(catalogue), false, cx);
+        let span = kit::secondary_text(span).w(XXL + L);
+        panel = panel.child(kit::h_flex().gap(S).child(span).child(words));
+    }
+    (panel, pager)
+}
+
+fn find_table(
+    root: &mut SplatRoot,
+    list: &List,
+    catalogue: &Catalogue,
+    cx: &mut Context<SplatRoot>,
+) -> Panel {
+    let state = list.state(root);
+    let words = state.find_table.clone().unwrap_or_default();
+    let found = state.search.find(catalogue, Mode::Tables, &words, &Filter::default());
+    let found = found.tables.expect("a search of tables");
+    let shown = list.shown(state.page, found.len());
+    let cancel = state.roll.is_some().then(|| {
+        let cancel = list.set(cx, |state| state.find_table = None);
+        let button = kit::Button::quiet(list.id("cancel-table"), "Cancel").on_click(cancel);
+        kit::button::line([button])
+    });
+    let choose = |key: String, list: &List| {
+        let list = list.clone();
+        move |root: &mut SplatRoot| {
+            let state = list.state(root);
+            let kept = state.roll.take().unwrap_or(Roll { times: 1, ..Roll::default() });
+            state.roll = Some(match kept.table == key {
+                true => kept,
+                false => Roll {
+                    table: key.clone(),
+                    results: Vec::new(),
+                    ..kept
+                },
+            });
+            state.find_table = None;
+            state.turn(0);
+        }
+    };
+    let rows: Vec<_> = shown
+        .clone()
+        .filter_map(|at| catalogue.sources.tables.get(found.at(at)?))
+        .collect();
+    let owner = list.id(&format!("table-choice:{}:{words}", shown.start));
+    let active = active_choice(root, &owner, rows.len(), true);
+    let target = list.clone();
+    let field = kit::TextField::new(list.id("find-table"), words)
+        .search()
+        .name("Find a roll table")
+        .placeholder("Find a roll table…")
+        .clearable(list.id("clear-table"), "Clear table search")
+        .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
+            let state = target.state(root);
+            state.turn(0);
+            state.find_table = Some(words.to_owned());
+        }));
+    let picks: Vec<_> = rows.iter().map(|table| choose(table.key.clone(), list)).collect();
+    let pick = move |root: &mut SplatRoot, at: Option<usize>| {
+        if let Some(at) = at {
+            picks[at](root);
+        }
+    };
+    let field = picker_keys(field, owner, rows.len(), true, pick, cx);
+    let mut panel = kit::v_flex().gap(XS).children(cancel).child(field);
+    if rows.is_empty() {
+        panel = panel.child(kit::help(crate::design::no_matches("tables")));
+    }
+    for (at, table) in rows.into_iter().enumerate() {
+        let key = &table.key;
+        let button = kit::Button::quiet(
+            list.id(&format!("choice:{key}")),
+            format!("{key} · {} · {}", table.dice, table.path),
+        )
+        .name(format!("Choose {key}"))
+        .density(Density::Read)
+        .fit()
+        .selected(active == Some(at))
+        .on_click(kit::clicked(cx, choose(key.clone(), list)));
+        let mark = choice_mark(root, active == Some(at));
+        panel = panel.child(kit::button::line([button]).children(mark));
+    }
+    (panel, list.pager("tables", shown.start, found.len(), cx))
+}
+
+// A reward as text, or as a link to its item.
+
+pub(in crate::gui::pages) fn reward(id: ElementId, line: &str, cx: &mut Context<SplatRoot>) -> Div {
+    given(id, line, false, cx)
+}
+
+/// A reward with its count, for a list of what a fight gave.
+pub(super) fn counted(id: ElementId, line: &str, cx: &mut Context<SplatRoot>) -> Div {
+    given(id, line, true, cx)
+}
+
+fn given(id: ElementId, line: &str, counted: bool, cx: &mut Context<SplatRoot>) -> Div {
+    let host = cx.try_global::<kit::markdown::Host>();
+    let catalogue: Option<Arc<Catalogue>> = host.and_then(|host| loot_editor::catalogue(&host.0));
+    linked(id, line, catalogue.as_deref(), counted, cx)
+}
+
+fn linked(
+    id: ElementId,
+    line: &str,
+    catalogue: Option<&Catalogue>,
+    counted: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let item = catalogue.and_then(|catalogue| catalogue.item(line));
+    let target = loot_editor::single_target(item.map_or(line, |item| &item.link));
+    let label = target.and_then(|_| loot_editor::shown(line)).unwrap_or(line);
+    let count = counted.then(|| Reward::parse(line).ledger_label()).flatten();
+    let label = count.unwrap_or_else(|| label.to_owned());
+    let row = kit::h_flex().gap(S).flex_1().min_w_0();
+    let index = kit::markdown::link_index_of(cx);
+    let to = target.zip(index).map(|(target, index)| index.note_link(target, None));
+    let Some(to @ Destination::Object { .. }) = to else {
+        return row.child(kit::body_text(label));
+    };
+    let link = kit::Link::object(id, label.clone(), Some(to.clone()))
+        .name(format!("Open {label} in Lookup"))
+        .wrap()
+        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.app.lookup.open_destination(&to);
+        }));
+    let own = splat_content_ui::library::BUILTIN_NAME;
+    let source = item.filter(|item| item.source != own);
+    let source = source.map(|item| kit::secondary_text(item.source.clone()).truncate());
+    row.child(div().min_w_0().child(link)).children(source)
 }

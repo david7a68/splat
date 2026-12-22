@@ -1,216 +1,224 @@
-//! The creature pane beside the roster.
+//! The creature form beside the roster, and the choice after an outside change.
 
-use super::common::with_page;
-use crate::gui::theme::{Density, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors};
-use crate::gui::{SplatRoot, kit};
-use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, div, px,
-};
-use splat_encounters_ui::encounters::CopyTarget;
-use splat_encounters_ui::encounters::model::{
-    CreatureAct, CreatureField, CreatureView, SaveTarget,
-};
+use super::*;
+use crate::design::DraftChoice;
+use crate::gui::theme::{Density, SCROLL_BAR_WIDTH, XXL};
+use gpui::px;
+use splat_encounters_ui::encounters::{CopyTo, CreatureDraft, CreatureField, DiskView};
 
-fn act(
-    cx: &mut Context<SplatRoot>,
-    act: CreatureAct,
-) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
-    cx.listener(move |root: &mut SplatRoot, _, _, cx| {
-        with_page(root, |page, _, active, campaigns| {
-            page.creature_act(act, active, campaigns.modules())
+pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    if let Some(disk) = root.app.encounters.creature_disk() {
+        let choose = |root: &mut SplatRoot, keep: bool| {
+            let page = &mut root.app.encounters;
+            if keep { page.keep_creature() } else { page.close_creature() }
+        };
+        return self::disk("creature-disk", &disk, choose, cx);
+    }
+    let page = &mut root.app.encounters;
+    let focus = page.creature_mut().and_then(|form| form.focus.take());
+    let (warning, target) = (page.creature_name_warning(), page.copy_target());
+    let page = &root.app.encounters;
+    let Some(form) = page.creature_form() else {
+        return div().into_any_element();
+    };
+    let title = match form.copy_of() {
+        Some(from) => format!("Copy of {from}"),
+        None if form.new() => "New creature".to_owned(),
+        None => "This campaign’s creature".to_owned(),
+    };
+    let help = match (&target, form.copy_of()) {
+        (Some(CopyTo::Row(_)), Some(from)) => Some(format!(
+            "Save creature replaces {from} in the row marked “Copy goes here”. Closing leaves no copy."
+        )),
+        (Some(CopyTo::NewRow), _) => {
+            Some("Save creature adds the copy to the roster as a new enemy.".into())
+        }
+        (Some(CopyTo::Choose), _) => Some(
+            "The original row is unavailable. Restore it or use a new row for this copy.".into(),
+        ),
+        _ if form.new() => {
+            let chosen = page.add_destinations().into_iter().find(|(.., on)| *on);
+            let place = chosen.map_or_else(|| "the roster".to_owned(), |(_, name, _)| name);
+            Some(format!("Save creature adds it to {place}."))
+        }
+        _ => None,
+    };
+    let new_row = (target == Some(CopyTo::Choose)).then(|| {
+        let press = kit::clicked(cx, |root: &mut SplatRoot| {
+            root.app.encounters.copy_to_new_row();
         });
-        cx.notify();
-    })
-}
-
-fn field(
-    cx: &mut Context<SplatRoot>,
-    which: CreatureField,
-) -> impl Fn(&str, &mut gpui::Window, &mut gpui::App) + 'static {
-    kit::on_edit(cx, move |root, words: &str| {
-        root.app.encounters.edit_creature(which, words);
-    })
-}
-
-pub(super) fn pane(
-    root: &SplatRoot,
-    view: &CreatureView,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
-    if let Some(disk) = &view.disk {
-        return super::disk::view(
-            "creature-disk",
-            disk,
-            |root: &mut SplatRoot, keep| {
-                with_page(root, |page, _, _, _| page.creature_disk_choice(keep));
-            },
-            cx,
-        );
-    }
-    let mut heading = kit::h_flex()
+        let button = kit::Button::secondary("creature-new-row", "Use a new row");
+        kit::h_flex().child(button.density(Density::Read).on_click(press))
+    });
+    let changed = form.dirty();
+    let save = crate::design::Save {
+        changed,
+        wrong: form.text().err().map(Into::into),
+        waits: new_row.is_some().then(|| "Choose a row for this copy first.".into()),
+        failed: form.error.is_some(),
+        ..Default::default()
+    };
+    let close = |cx: &mut Context<SplatRoot>| {
+        kit::clicked(cx, |root: &mut SplatRoot| root.app.encounters.close_creature())
+    };
+    let bar = kit::SaveBar::new("creature", "Save creature", &save)
+        .key(save_target(root) == Some(SaveTarget::Creature))
+        .on_save(kit::clicked(cx, |root| super::save(root, SaveTarget::Creature)))
+        .on_discard(close(cx));
+    let done = (!changed).then(|| {
+        kit::Button::quiet("creature-done", "Done")
+            .name("Done with this creature")
+            .density(Density::Read)
+            .on_click(close(cx))
+    });
+    let title = kit::text(Type::Heading, colors().text, title);
+    let title = kit::h_flex()
         .min_h(Density::Read.control())
-        .child(div().flex_1().child(kit::text(
-            Type::Heading,
-            c.text,
-            match &view.copy_of {
-                Some((from, _)) => format!("Copy of {from}"),
-                None if view.new => "New creature".to_owned(),
-                None => "This campaign’s creature".to_owned(),
-            },
-        )));
-    if !view.dirty {
-        heading = heading.child(
-            kit::Button::quiet("creature-done", "Done")
-                .name("Done with this creature")
-                .density(Density::Read)
-                .on_click(act(cx, CreatureAct::Close)),
-        );
-    }
-    let heading = kit::v_flex()
-        .child(heading)
-        .children(
-            view.new
-                .then(|| {
-                    let target = root.app.encounters.add_destination().unwrap_or_else(|| "the roster".to_owned());
-                    kit::help(format!("Save creature adds it to {target}."))
-                }),
-        )
-        .children(view.copy_of.as_ref().map(|(from, target)| match target {
-            CopyTarget::Row(_) => kit::help(format!(
-                "Save creature replaces {from} in the row marked “Copy goes here”. Closing leaves no copy."
-            )).min_h(Type::Small.line_px() * 2.0 + XS + Density::Read.control()),
-            CopyTarget::NewRow => kit::help("Save creature adds the copy to the roster as a new enemy.").min_h(Type::Small.line_px() * 2.0 + XS + Density::Read.control()),
-            CopyTarget::Choose => kit::v_flex()
-                .gap(XS)
-                .child(kit::help("The original row is unavailable. Restore it or use a new row for this copy."))
-                .child(kit::h_flex().child(
-                    kit::Button::secondary("creature-new-row", "Use a new row")
-                        .density(Density::Read)
-                        .on_click(act(cx, CreatureAct::UseNewRow)),
-                )),
-        }));
-    let mut state = kit::manual_save_row("creature-draft-scope", Some(view.state)).gap(XS);
-    if view.discard {
-        state = state.child(
-            kit::Button::quiet("creature-discard", "Discard")
-                .name("Discard creature changes")
-                .density(Density::Read)
-                .on_click(act(cx, CreatureAct::Close)),
-        );
-    }
-    let save = super::common::save_button(root, SaveTarget::Creature, view.save_primary)
-        .blocked(view.save_blocked.clone())
-        .on_click(act(cx, CreatureAct::Save));
-    let save_row = super::common::pinned_save_row(state, save).pr(SCROLL_BAR_WIDTH);
-    let key = view.path.clone();
-    let fields = kit::v_flex()
-        .gap(XS)
-        .child(kit::field(
-            "Name",
-            None,
-            None,
-            kit::TextField::new(
-                ElementId::Name(format!("creature-name:{key}").into()),
-                view.name.clone(),
-            )
-            .name("Name")
-            .placeholder("Name")
-            .focus_selected(view.focus_name)
-            .on_change(field(cx, CreatureField::Name)),
-        ))
-        .children(
-            view.name_warning
-                .clone()
-                .map(|words| kit::Message::new(kit::Tone::Warning, words)),
-        )
-        .child(
-            kit::flex_row()
-                .gap(S)
-                .child(kit::field(
-                    "Hit points",
-                    None,
-                    None,
-                    kit::TextField::new(
-                        ElementId::Name(format!("creature-hp:{key}").into()),
-                        view.hp.clone(),
-                    )
-                    .name("Hit points")
-                    .placeholder("HP")
-                    .width(px(56.0))
-                    .focus_selected(view.focus_hp)
-                    .on_change(field(cx, CreatureField::Hp)),
-                ))
-                .child(kit::field(
-                    "Armor class",
-                    None,
-                    None,
-                    kit::TextField::new(
-                        ElementId::Name(format!("creature-ac:{key}").into()),
-                        view.armor_class.clone(),
-                    )
-                    .name("Armor class")
-                    .placeholder("AC")
-                    .width(px(56.0))
-                    .on_change(field(cx, CreatureField::ArmorClass)),
-                ))
-                .child(kit::field(
-                    "Initiative",
-                    None,
-                    None,
-                    kit::TextField::new(
-                        ElementId::Name(format!("creature-initiative:{key}").into()),
-                        view.initiative.clone(),
-                    )
-                    .name("Initiative bonus")
-                    .placeholder("+0")
-                    .width(px(56.0))
-                    .on_change(field(cx, CreatureField::Initiative)),
-                ))
-                .child(kit::field(
-                    "CR",
-                    None,
-                    None,
-                    kit::TextField::new(
-                        ElementId::Name(format!("creature-cr:{key}").into()),
-                        view.cr.clone(),
-                    )
-                    .name("Challenge rating")
-                    .placeholder("CR")
-                    .width(px(56.0))
-                    .focus_selected(view.focus_cr)
-                    .on_change(field(cx, CreatureField::Cr)),
-                )),
-        )
-        .child(
-            kit::QuietSection::new(
-                ElementId::Name(format!("creature-text-section:{key}").into()),
-                "Its text, as Markdown",
-            )
-            .child(
-                kit::TextEditor::new(
-                    ElementId::Name(format!("creature-text:{key}").into()),
-                    view.body.clone(),
-                )
-                .name("Creature text")
-                .mono()
-                .rows(12)
-                .follow_links(None)
-                .on_change(field(cx, CreatureField::Body)),
-            ),
-        );
-    let mut pane = kit::Pane::new(ElementId::Name(format!("creature-pane:{key}").into()))
+        .child(div().flex_1().child(title))
+        .children(done);
+    let key = form.path.clone();
+    let mut pane = kit::Pane::new(name_id(format!("creature-pane:{key}")))
         .flush()
-        .child(fields);
-    if let Some(error) = &view.error {
+        .child(fields(form, focus, warning, cx));
+    if let Some(error) = &form.error {
         pane = pane.footer(kit::Message::new(kit::Tone::Error, error.clone()));
     }
     kit::v_flex()
         .key_context(super::super::save::scope(SaveTarget::Creature))
         .size_full()
         .gap(XS)
-        .child(heading)
-        .child(save_row)
+        .child(title)
+        .children(help.map(kit::help))
+        .children(new_row)
+        .child(div().pr(SCROLL_BAR_WIDTH).child(bar))
         .child(div().flex_1().min_h_0().child(pane))
         .into_any_element()
+}
+
+fn fields(
+    form: &CreatureDraft,
+    focus: Option<CreatureField>,
+    warning: Option<String>,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let key = &form.path;
+    let write = |cx: &mut Context<SplatRoot>, field: CreatureField| {
+        kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
+            let Some(form) = root.app.encounters.creature_mut() else {
+                return;
+            };
+            let fields = &mut form.fields;
+            let value = match field {
+                CreatureField::Name => &mut fields.name,
+                CreatureField::Hp => &mut fields.hp,
+                CreatureField::ArmorClass => &mut fields.armor_class,
+                CreatureField::Initiative => &mut fields.initiative,
+                CreatureField::Cr => &mut fields.cr,
+                CreatureField::Body => &mut fields.body,
+            };
+            words.clone_into(value);
+            form.error = None;
+        })
+    };
+    let now = &form.fields;
+    let name = kit::TextField::new(name_id(format!("creature-name:{key}")), now.name.clone())
+        .name("Name")
+        .placeholder("Name")
+        .focus_selected(focus == Some(CreatureField::Name))
+        .on_change(write(cx, CreatureField::Name));
+    let warning = warning.map(|words| kit::Message::new(kit::Tone::Warning, words));
+    let mut numbers = kit::flex_row().gap(S);
+    for (id, label, name, hint, value, field) in [
+        ("hp", "Hit points", "Hit points", "HP", &now.hp, CreatureField::Hp),
+        ("ac", "Armor class", "Armor class", "AC", &now.armor_class, CreatureField::ArmorClass),
+        (
+            "initiative",
+            "Initiative",
+            "Initiative bonus",
+            "+0",
+            &now.initiative,
+            CreatureField::Initiative,
+        ),
+        ("cr", "CR", "Challenge rating", "CR", &now.cr, CreatureField::Cr),
+    ] {
+        let id = name_id(format!("creature-{id}:{key}"));
+        let input = kit::TextField::new(id, value.clone())
+            .name(name)
+            .placeholder(hint)
+            .width(px(56.0))
+            .focus_selected(focus == Some(field))
+            .on_change(write(cx, field));
+        numbers = numbers.child(kit::field(label, None, None, input));
+    }
+    let text = kit::TextEditor::new(name_id(format!("creature-text:{key}")), now.body.clone())
+        .name("Creature text")
+        .mono()
+        .rows(12)
+        .follow_links(None)
+        .on_change(write(cx, CreatureField::Body));
+    let section = name_id(format!("creature-text-section:{key}"));
+    kit::v_flex()
+        .gap(XS)
+        .child(kit::field("Name", None, None, name))
+        .children(warning)
+        .child(numbers)
+        .child(kit::QuietSection::new(section, "Its text, as Markdown").child(text))
+}
+
+/// A draft whose file changed outside Splat: keep the draft, or take the file.
+pub(super) fn disk(
+    id: &'static str,
+    disk: &DiskView,
+    choose: impl Fn(&mut SplatRoot, bool) + 'static,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let choose = kit::on_edit(cx, move |root: &mut SplatRoot, choice: &DraftChoice| {
+        choose(root, *choice == DraftChoice::Keep);
+    });
+    let risk = match &disk.disk {
+        None => kit::outcome::DraftRisk::Missing,
+        Some(_) => kit::outcome::DraftRisk::Write,
+    };
+    let warn = |words: &String| kit::Message::new(kit::Tone::Warning, words.clone());
+    let (last, facts) = disk.facts.split_last().expect("a fact");
+    let choices = warn(last)
+        .copy_draft(format!("{id}-copy"), disk.draft.clone())
+        .draft_choices(
+            (name_id(format!("{id}-keep")), disk.keep),
+            (name_id(format!("{id}-lose")), disk.lose.clone()),
+            risk,
+            choose,
+        );
+    let mut block = kit::v_flex().gap(S).children(facts.iter().map(warn)).child(choices);
+    if !disk.differences.is_empty() {
+        let c = colors();
+        let title = kit::text::group_label("Changes to your draft", 0);
+        let row = |(label, words): &(String, String)| {
+            let label = kit::text(Type::Strong, c.text, label.clone());
+            let words = kit::text(Type::Body, c.text, words.clone());
+            kit::flex_row()
+                .items_start()
+                .child(div().flex_none().w(XXL * 3.0 + S).child(label))
+                .child(div().flex_1().min_w_0().child(words))
+        };
+        let rows = disk.differences.iter().map(row);
+        block = block.child(kit::v_flex().pt(S).child(title).children(rows));
+    }
+    if let Some((_, text)) = &disk.disk {
+        let both = (disk.draft.clone(), text.clone());
+        let comparison = name_id(format!("{id}-comparison"));
+        let comparison = kit::DraftComparison::new(comparison, both.0, both.1)
+            .compare_with(DiskView::compare)
+            .source();
+        let section = kit::QuietSection::new(name_id(format!("{id}-source")), "Compare source text")
+            .child(kit::help("This includes differences in spacing and formatting."))
+            .children_when_open(move |window, _| {
+                let reserve = Density::Read.row() * 9.0;
+                let height = (window.viewport_size().height - reserve).max(reserve);
+                let shown = div().h(height).child(comparison);
+                vec![kit::target(shown, "Encounter comparison").into_any_element()]
+            });
+        block = block.child(section);
+    }
+    kit::scroll_column(id, block).into_any_element()
 }

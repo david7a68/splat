@@ -58,6 +58,8 @@ struct Asked {
 #[derive(Default)]
 pub struct Found {
     pub rows: Vec<ResultRow>,
+    /// Some rows say why they cannot join.
+    pub unavailable: bool,
     /// No name holds the words as typed: these are close to them.
     pub close_names: bool,
 }
@@ -137,12 +139,15 @@ impl Snapshot {
                 ResultSort::Recent => seen(a).cmp(&seen(b)),
             })
         });
+        let close_names = ranked.first().is_some_and(|(rank, _)| rank.typo);
+        let rows: Vec<_> = ranked
+            .iter()
+            .map(|(_, creature)| ResultRow::of(creature, creature.in_rows(rows, self)))
+            .collect();
         Found {
-            close_names: ranked.first().is_some_and(|(rank, _)| rank.typo),
-            rows: ranked
-                .iter()
-                .map(|(_, creature)| ResultRow::of(creature, creature.in_rows(rows, self)))
-                .collect(),
+            unavailable: rows.iter().any(|row| row.unavailable.is_some()),
+            rows,
+            close_names,
         }
     }
 

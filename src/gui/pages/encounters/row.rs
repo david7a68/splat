@@ -33,28 +33,16 @@ struct Dragged {
     at: usize,
 }
 
-pub(super) fn table(
-    root: &mut SplatRoot,
-    table: Table,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<(RowLine, AnyElement)> {
-    let ctx = root.ctx.clone();
-    let lines = match table {
+pub(super) fn lines(root: &SplatRoot, table: Table) -> Vec<RowLine> {
+    match table {
         Table::Roster => {
             let active = root.app.campaigns.active_campaign();
             let linked = active.is_some_and(|active| active.dndbeyond_campaign_id.is_some());
             let live = linked.then_some(&root.app.party);
-            root.app.encounters.roster_lines(&ctx, live)
+            root.app.encounters.roster_lines(&root.ctx, live)
         }
-        Table::Group(id) => root.app.encounters.member_lines(&ctx, id),
-    };
-    let count = lines.len();
-    let draw = |(at, line): (usize, RowLine)| {
-        let drawn = row(root, table, &line, (at, count), window, cx);
-        (line, drawn)
-    };
-    lines.into_iter().enumerate().map(draw).collect()
+        Table::Group(id) => root.app.encounters.member_lines(&root.ctx, id),
+    }
 }
 
 fn toggle(root: &mut SplatRoot, key: &str) {
@@ -92,7 +80,7 @@ fn facts(parts: &[Fact], more: bool) -> Div {
     line
 }
 
-fn row(
+pub(super) fn row(
     root: &mut SplatRoot,
     table: Table,
     line: &RowLine,
@@ -258,7 +246,7 @@ fn row(
             let packages = line.gone.as_ref().is_some_and(|gone| gone.check_packages);
             block.child(replacement(root, line, packages, cx))
         } else {
-            block.child(form(root, table, line, cx))
+            block.child(form(root, table, line, window, cx))
         };
         block = block.child(kit::rule());
     }
@@ -328,6 +316,7 @@ fn form(
     root: &mut SplatRoot,
     table: Table,
     line: &RowLine,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let key = &line.key;
@@ -445,7 +434,7 @@ fn form(
         root.app.encounters.change(&owner, |values| values.note = note);
     };
     column = column.child(text_row(id("Note"), "Note", note, hint.into(), write, cx));
-    let loot = loot::list(root, key.clone(), &line.name, true, false, cx).rows;
+    let loot = loot::list(root, key, &line.name, false, window, cx);
     let loot = div().max_w(FORM_WIDTH + px(160.0)).pt(S).child(loot);
     column.child(loot)
 }
