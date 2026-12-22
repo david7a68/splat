@@ -316,16 +316,16 @@ pub struct Reader {
     draft_editor: splat_content::recovery::Editor,
     showing: Option<(Uuid, String)>,
     fields: Vec<FieldDraft>,
-    focus_field: Option<InlineField>,
+    pub focus_field: Option<InlineField>,
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
     pub picker: Option<Picker>,
     pub adding: Option<Adding>,
     pub many: Option<LinkChoice>,
-    place_choices_open: bool,
-    passage: Option<(Option<Uuid>, Passage)>,
-    focus_text: Option<Uuid>,
-    form_focused: bool,
+    /// A jump in a note. It can name the note that it is for.
+    pub passage: Option<(Option<Uuid>, Passage)>,
+    pub focus_text: Option<Uuid>,
+    pub form_focused: bool,
     pub compact: bool,
     facts: Option<((Uuid, u64), Arc<NoteFacts>)>,
     pub asks: Vec<Ask>,
@@ -435,18 +435,12 @@ impl Reader {
         self.focus_field = None;
         self.many = None;
         self.picker = None;
-        self.place_choices_open = false;
     }
 
     pub fn error(&self) -> Option<&str> {
         let mut acts = self.acts.newest_first();
         acts.find(|act| Acts::is_refusal(act))
             .map(|act| act.words.as_str())
-    }
-
-    pub fn take_picker_refusal(&mut self) -> Option<String> {
-        self.picker.as_ref()?;
-        take_refusal(&mut self.acts)
     }
 
     /// Whether the reader shows the result of `object` beside the note `open`.
@@ -579,10 +573,6 @@ impl Reader {
 
     pub fn takes_escape(&self) -> bool {
         self.picker.is_some() || self.form_focused
-    }
-
-    pub fn set_fields_focused(&mut self, focused: bool) {
-        self.form_focused = focused;
     }
 
     /// The unsaved words of notes that are gone, or that cannot be written.
@@ -1020,7 +1010,6 @@ impl Reader {
         let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         self.link(&index.items[at], key, to, out, plan)?;
         self.picker = None;
-        self.place_choices_open = false;
         Ok(())
     }
 }
@@ -1063,18 +1052,6 @@ impl Reader {
         self.picker.take().is_some()
     }
 
-    pub fn place_chooser_open(&self, item: &Item, index: &ContentIndex) -> bool {
-        let id = item.entry.id;
-        self.place_choices_open
-            && self.showing() == Some(id)
-            && index.place_of(id).is_none()
-            && !index.place_choices(id).is_empty()
-    }
-
-    pub fn toggle_place_choices(&mut self) {
-        self.place_choices_open = !self.place_choices_open;
-    }
-
     pub fn choose_place(&mut self, at: usize) {
         if let Some((_, index, _)) = self.shown() {
             let path = index.items[at].entry.path.trim_end_matches(".md");
@@ -1090,29 +1067,6 @@ impl Reader {
             .as_ref()
             .filter(|picker| is_link_list(picker.key))
             .map_or(&[], |picker| link_values(&item.entry, picker.key))
-    }
-
-    pub fn picker_leave_out(&self, item: &Item, index: &ContentIndex) -> Vec<Uuid> {
-        let linked = self
-            .picked_links(item)
-            .iter()
-            .filter_map(|value| index.world_value_target(value))
-            .map(|at| index.items[at].entry.id);
-        std::iter::once(item.entry.id).chain(linked).collect()
-    }
-
-    pub fn picker_removes(&self, item: &Item, index: &ContentIndex) -> Vec<String> {
-        self.picked_links(item)
-            .iter()
-            .map(|link| {
-                let shared = index
-                    .world_value_target(link)
-                    .filter(|&at| index.shared_folder(at).is_some());
-                let name =
-                    shared.map_or_else(|| link_name(link, "note"), |at| index.shown_name(at));
-                format!("Remove {name}")
-            })
-            .collect()
     }
 
     pub fn pick(&mut self, act: PickAct) {
@@ -1204,14 +1158,6 @@ impl Reader {
 
     pub fn field_unsaved(&self, field: InlineField) -> bool {
         self.field(field).is_some_and(FieldDraft::dirty)
-    }
-
-    pub fn field_error(&self, field: InlineField) -> Option<String> {
-        field.value(self.field_words(field)?).err()
-    }
-
-    pub fn take_field_focus(&mut self, field: InlineField) -> bool {
-        self.focus_field.take_if(|key| *key == field).is_some()
     }
 
     /// Opens every text field of the note for writing.
@@ -1758,30 +1704,8 @@ impl Reader {
         Some(Nav::Item(position))
     }
 
-    pub fn show_heading(&mut self, heading: Option<String>) {
-        self.show_passage(None, heading.map(Passage::Heading));
-    }
-
     pub fn show_passage(&mut self, document: Option<Uuid>, target: Option<Passage>) {
         self.passage = target.map(|target| (document, target));
-    }
-
-    pub fn requested_passage(&self) -> Option<&Passage> {
-        self.passage.as_ref().map(|(_, target)| target)
-    }
-
-    pub fn take_passage_for(&mut self, id: Uuid) -> Option<Passage> {
-        self.passage
-            .take_if(|(document, _)| document.is_none_or(|to| to == id))
-            .map(|(_, target)| target)
-    }
-
-    pub fn focus_new_text(&mut self, id: Uuid) {
-        self.focus_text = Some(id);
-    }
-
-    pub fn take_text_focus(&mut self, id: Uuid) -> bool {
-        self.focus_text.take_if(|waiting| *waiting == id).is_some()
     }
 }
 
@@ -2014,7 +1938,7 @@ pub fn separations(item: &Item, index: &ContentIndex) -> Vec<(DuplicateCopy, Str
         .collect()
 }
 
-fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown {
+pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown {
     let entry = &item.entry;
     let name = |value| link_name(value, field_label(key, item));
     if is_link_list(key) {

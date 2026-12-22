@@ -845,7 +845,8 @@ impl Lookup {
                 let Some(at) = index.and_then(|index| index.at_file(*id, path)) else {
                     return false;
                 };
-                self.reader.show_heading(heading.clone());
+                let target = heading.clone().map(Passage::Heading);
+                self.reader.show_passage(None, target);
                 self.open_position(at);
             }
             card::Destination::Several {
@@ -911,7 +912,7 @@ impl Lookup {
     }
 
     fn navigate(&mut self, position: usize) {
-        let target = self.reader.requested_passage().cloned();
+        let target = self.reader.passage.clone().map(|(_, target)| target);
         self.show_now(Showing::Entry(position), target.is_some());
         self.jump_to(target);
         self.here.seen.results_open = false;
@@ -1360,7 +1361,7 @@ impl Lookup {
                 self.here.seen.results_open = false;
                 self.files_written(change);
                 self.here.waiting_for = Some(WaitingFor::Id(id));
-                self.reader.focus_new_text(id);
+                self.reader.focus_text = Some(id);
             }
             Err(error) => self.here.create_error = Some(error),
         }

@@ -5,7 +5,7 @@ use crate::{
     gui::{DiscardedDraft, DraftId, kit},
     lookup::{Changed, ContentIndex, Item},
     sessions::page::threads::Edit,
-    world::texts::DraftUse,
+    world::{Passage, texts::DraftUse},
 };
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement};
 use splat_content::recovery::{Drafts, Editor, Kind};
@@ -174,7 +174,8 @@ pub(super) fn render(
             .small()
             .on_click(act(cx, move |root, _, index, _, _| {
                 if let Some(page) = index.position(source) {
-                    host.reader(root).show_heading(Some(heading.to_owned()));
+                    let target = Passage::Heading(heading.to_owned());
+                    host.reader(root).show_passage(None, Some(target));
                     host.go(root, index, page);
                 } else {
                     root.app.world_page.reload.add(Changed::Everything);

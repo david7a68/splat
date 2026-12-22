@@ -2480,7 +2480,7 @@ fn world_note_moved() {
     shell.world_entry("Locations/North Gate.md", "location", "");
     shell.reload_index(Some(npc));
     shell.click_starting("Rook Ambry · ");
-    shell.click("Watch House · 2 matches");
+    shell.expect_contains("Watch House · 2 matches");
     shell.click("Always use Locations/Watch House.md");
     assert!(shell.has_target("Undo change to Place"));
     shell.reload_index(None);

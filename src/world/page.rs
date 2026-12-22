@@ -553,7 +553,7 @@ impl WorldPage {
 
     fn visit(&mut self, id: Uuid) {
         self.press_note(id);
-        if let Some(target) = self.reader.requested_passage() {
+        if let Some((_, target)) = &self.reader.passage {
             let jump = |id| {
                 let target = target.clone();
                 Some(Arc::new(Jump { id, target }))
@@ -749,7 +749,7 @@ impl WorldPage {
         self.reload.add(Changed::note(campaign.id, &made.relative));
         let id = self.files.record(campaign, made, card);
         self.press_note(id);
-        self.reader.focus_new_text(id);
+        self.reader.focus_text = Some(id);
     }
 
     pub fn card(&self) -> Option<&OpenCard<GeneratedCard>> {

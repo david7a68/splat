@@ -76,9 +76,10 @@ pub(super) fn values(
         ValueShown::Link(at, _) if Some(row.key) == picking => Some(at),
         _ => None,
     });
-    let mut width = px(0.);
+    let (mut width, mut several) = (px(0.), false);
     let rows = rows.into_iter().map(|row| {
         let unset = row.value == ValueShown::NotSet;
+        several |= matches!(row.value, ValueShown::PlaceChoices(_));
         let (own, value) = display(host, item, row.key, row.value, index, window, cx);
         width = width.max(own);
         (row.key, row.label, row.blocked, unset, value)
@@ -146,7 +147,7 @@ pub(super) fn values(
                 .into_any_element(),
         });
         column = column.child(value_row(label, value, width, button));
-        if key == "in" && host.reader(root).place_chooser_open(item, index) {
+        if key == "in" && several {
             column = column.child(place_chooser(host, id, index, width, cx));
         }
         if picking == Some(key) {
@@ -258,16 +259,7 @@ fn display(
     match value {
         ValueShown::Link(at, name) => object((key, at), name, at),
         ValueShown::PlaceChoices(text) => {
-            let link = kit::Link::new(host.id("world-place-choices"), text)
-                .wrap()
-                .on_click(on_note(cx, host, id, |reader, _| {
-                    reader.toggle_place_choices();
-                }));
-            let icon = kit::measure::icon_width(window, Body, icons::WARN);
-            let width = icon + theme::XS + link.width(window);
-            let icon = kit::icon(icons::WARN, Body, c.result.warning);
-            let row = kit::h_flex().gap(theme::XS).child(icon).child(link);
-            (width, row.into_any_element())
+            words(Body, c.result.warning, format!("{} {text}", icons::WARN))
         }
         ValueShown::Missing(name) => missing(&name, window),
         ValueShown::NotSet => words(Small, c.muted, "not set".into()),
@@ -392,8 +384,14 @@ fn picker_of(
         window.refresh();
         return div().into_any_element();
     }
-    let leave_out = reader.picker_leave_out(item, index);
-    let removes = reader.picker_removes(item, index);
+    let links = match crate::world::linked_value(item, index, key) {
+        ValueShown::Groups(links) => links,
+        _ => Vec::new(),
+    };
+    let linked = links.iter().filter_map(|(_, at)| *at);
+    let chosen = linked.clone().next().or(now);
+    let linked = linked.map(|at| index.items[at].entry.id);
+    let leave_out = std::iter::once(id).chain(linked).collect();
     let label = crate::world::field_label(key, item);
     let (trigger, placeholder, search) = match key {
         "in" => ("Place", "Choose a place", "Find a location"),
@@ -405,8 +403,6 @@ fn picker_of(
         }
         _ => (label, label, "Find a note"),
     };
-    let linked = leave_out.get(1).filter(|_| list);
-    let chosen = linked.and_then(|id| index.position(*id)).or(now);
     let choices = ValueChoices { key, leave_out };
     let mut part = kit::Picker::new(picker_id, trigger, choices, cx)
         .search_name(search)
@@ -460,7 +456,9 @@ fn picker_of(
             return kit::Answer::Took;
         }
         reader.pick(act);
-        if let Some(error) = reader.take_picker_refusal() {
+        if reader.picker.is_some()
+            && let Some(error) = crate::world::take_refusal(&mut reader.acts)
+        {
             return kit::Answer::Refused(error.into());
         }
         host.settle(root, &index);
@@ -473,10 +471,11 @@ fn picker_of(
         .max_w(theme::FORM_WIDTH)
         .child(part);
     if list {
-        let removes = removes.into_iter().enumerate().map(|(at, name)| {
+        let removes = links.into_iter().enumerate().map(|(at, (name, _))| {
             let remove = on_note(cx, host, id, move |reader, _| {
                 reader.pick(PickAct::Remove(at));
             });
+            let name = format!("Remove {name}");
             let button = kit::Button::quiet(host.id(("world-pick-remove", at)), name);
             kit::button::line([button.on_click(remove)])
         });
@@ -502,13 +501,13 @@ fn inline_field(
     let id = item.entry.id;
     let focused = host.focused_field(window) == Some(key);
     let reader = host.reader(root);
-    let select = reader.take_field_focus(key);
+    let select = reader.focus_field.take_if(|field| *field == key).is_some();
     let Some(draft) = reader.field(key) else {
         return div().into_any_element();
     };
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
     let label = key.label(item);
-    let refused = reader.field_error(key);
+    let refused = key.value(&words).err();
     let conflict = matches!(state, FieldState::Conflict(_));
     let part = |part| host.id((part, key as u64));
     let cancel = match (conflict, unsaved) {

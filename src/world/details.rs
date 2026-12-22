@@ -97,7 +97,7 @@ impl InlineField {
         value.as_str().unwrap_or_default().to_owned()
     }
 
-    pub(super) fn value(self, words: &str) -> Result<Value, String> {
+    pub fn value(self, words: &str) -> Result<Value, String> {
         let words = words.trim();
         if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
             let items = list_items(words);

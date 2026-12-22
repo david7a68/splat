@@ -330,7 +330,8 @@ pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
         jump.campaign = root.app.campaigns.active_id();
         jump.passage = root.app.lookup.here.seen.passage;
     }
-    if let Some(target) = host.reader(root).take_passage_for(id) {
+    let passage = &mut host.reader(root).passage;
+    if let Some((_, target)) = passage.take_if(|(to, _)| to.is_none_or(|to| to == id)) {
         let jump = host.jump(root);
         let scroll = jump.scroll(id);
         let heading = target.heading().map(str::to_owned);
@@ -487,9 +488,8 @@ pub(crate) fn render_reader(
     jump.log_origin
         .show(owner, log.is_some(), &page, window, cx);
     jump.form_origin.show(owner, fields_open, &page, window, cx);
-    host.reader(root).set_fields_focused(
-        (log.is_some() && log_focused) || field_focused || (writable && text_focused),
-    );
+    host.reader(root).form_focused =
+        (log.is_some() && log_focused) || field_focused || (writable && text_focused);
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));
     if !stories::is_story(item) && !duplicate {
         column = column.children(super::stories::for_note(index, at, host, cx));
@@ -767,7 +767,8 @@ fn text_editor(
     };
     let now = &view.snapshot;
     let can_log = host.reader(root).can_log(item, index);
-    let new_note = host.reader(root).take_text_focus(id);
+    let new_note = host.reader(root).focus_text.take_if(|new| *new == id);
+    let new_note = new_note.is_some();
     let jump = host.jump(root);
     let key = (campaign_id, id, jump.passage);
     let handle = jump.editors.open(key, now, window, cx);
