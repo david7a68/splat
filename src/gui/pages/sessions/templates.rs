@@ -1,16 +1,11 @@
 //! The list of templates beside the open one: a built-in template to read, or a campaign
 //! template in an editor.
+use super::id;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::Sessions;
-use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use std::rc::Rc;
 use theme::{Density, L, S, Type, colors};
-
-fn id(words: impl std::fmt::Display) -> ElementId {
-    ElementId::Name(SharedString::from(words.to_string()))
-}
 
 pub(super) fn render(
     root: &mut SplatRoot,

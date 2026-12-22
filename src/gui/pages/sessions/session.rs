@@ -37,23 +37,15 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, super::Columns) {
-    let Some(date) = root
-        .app
-        .sessions
-        .gv_selected_note()
-        .map(|note| note.date.clone())
-    else {
+    let note = root.app.sessions.gv_selected_note();
+    let Some(date) = note.map(|note| note.date.clone()) else {
         return (gone(root, window, cx), super::Columns::single(width));
     };
     let lookup = root.side_width(window, cx).unwrap_or_default();
-    let with_lookup = width + lookup - root.lookup_width(window, cx);
+    let whole = width + lookup - root.lookup_width(window, cx);
     let reader = READER_MEASURE + (S + theme::HAIRLINE_WIDTH) * 2.;
-    let triple = with_lookup >= reader + theme::PANEL_MIN_WIDTH + L;
-    let limit = if triple {
-        with_lookup.min(width)
-    } else {
-        width
-    };
+    let triple = whole >= reader + theme::PANEL_MIN_WIDTH + L;
+    let limit = if triple { whole.min(width) } else { width };
     root.app
         .sessions
         .gv_init_panel(triple || width >= reader * 2. + theme::PANEL_MIN_WIDTH / 2.);
@@ -67,13 +59,9 @@ pub(super) fn render(
     let left = if canvas {
         let least = least_left();
         let natural = ((width - L) * (2. / 3.)).max(least);
-        kit::EdgeColumn::new(
-            kit::edge::CANVAS,
-            kit::edge::Side::Left,
-            natural,
-            least..=width,
-        )
-        .page_keeps((width - least).min(theme::PANEL_MIN_WIDTH + L))
+        let (canvas, side) = (kit::edge::CANVAS, kit::edge::Side::Left);
+        kit::EdgeColumn::new(canvas, side, natural, least..=width)
+            .page_keeps((width - least).min(theme::PANEL_MIN_WIDTH + L))
     } else if paired && !stacked {
         let least = theme::PANEL_MIN_WIDTH;
         column(least + S, least + L, limit)
@@ -81,11 +69,8 @@ pub(super) fn render(
         left_column(width, limit)
     };
     let left_width = left.width(width, cx);
-    let offset = if shown && !stacked {
-        left_width + L
-    } else {
-        px(0.)
-    };
+    let aside = shown && !stacked;
+    let offset = if aside { left_width + L } else { px(0.) };
     let available = width - offset;
     let spare = (available - LIST_MEASURE - L).min(LIST_MEASURE);
     let beside = expanded && !paired && !canvas && spare >= READER_MEASURE;
@@ -127,20 +112,13 @@ pub(super) fn render(
         .child(super::form::metadata(root, date, cx));
     let top = kit::v_flex().flex_none().w_full().child(toolbar);
     let content_width = if stacked { edge } else { left_width - S };
+    let plan_width = if beside { spare } else { edge };
     let columns = super::Columns {
-        first: if offset > px(0.) {
-            content_width
-        } else if beside {
-            spare
-        } else {
-            edge
-        },
+        first: if aside { content_width } else { plan_width },
         draft: start..width,
     };
-    let carry = matches!(
-        last.as_ref().and_then(|last| last.carry.as_ref()),
-        Some(Ok(_))
-    );
+    let carry = last.as_ref().and_then(|last| last.carry.as_ref());
+    let carry = matches!(carry, Some(Ok(_)));
     let last = last.map(|last| last_time(root, last, edge, cx));
     let mut body = kit::flex_row().size_full().gap(L);
     let mut upper = None;
@@ -165,7 +143,6 @@ pub(super) fn render(
     } else {
         super::plan::Placement::Above
     };
-    let plan_width = if beside { spare } else { edge };
     let mut events = expanded
         .then(|| super::plan::render(root, carry, placement, plan_width, window, cx).flex_none());
     if beside {
@@ -256,11 +233,8 @@ fn messages(
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
     let recording = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
-    let dated = if !recording && sessions.gv_list_playing() == sessions.gv_selected() {
-        sessions.current_dated()
-    } else {
-        None
-    };
+    let here = !recording && sessions.gv_list_playing() == sessions.gv_selected();
+    let dated = here.then(|| sessions.current_dated()).flatten();
     let dated = dated.map(|words| {
         let play = play_this_one("session-play-this-one", cx);
         kit::Message::new(kit::Tone::Warning, words).action(play)
@@ -585,12 +559,12 @@ fn last_time(
 ) -> AnyElement {
     let id = last.id;
     let label = last.label;
-    let locked = root.app.sessions.gv_locked();
-    let link = if locked {
+    let locked = super::locked(root);
+    let link = if locked.is_some() {
         kit::Button::quiet("last-time-link", label.clone())
             .density(Density::Read)
             .fit()
-            .blocked(Some(super::SWITCH_BLOCKED))
+            .blocked(locked)
             .into_any_element()
     } else {
         kit::Link::new("last-time-link", label.clone())
@@ -609,7 +583,7 @@ fn last_time(
             }
             Err(reason) => (button.blocked(Some(reason)), None),
         };
-        let button = button.when(locked, |button| button.blocked(Some(super::SWITCH_BLOCKED)));
+        let button = button.when(locked.is_some(), |button| button.blocked(locked));
         let button = button.on_click(cx.listener(move |root, _, _, cx| {
             with_plan(root, |sessions, _, book, plan| {
                 sessions.gv_carry_over(id, plan, book);
@@ -644,11 +618,8 @@ fn last_time(
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let name = root.app.sessions.note_name();
-    let status = root
-        .app
-        .sessions
-        .gv_note_status()
-        .map(|status| kit::status(&kit::Status::of(&status)));
+    let status = root.app.sessions.gv_note_status();
+    let status = status.map(|status| kit::status(&kit::Status::of(&status)));
     let title = kit::h_flex()
         .gap(L)
         .flex_1()
@@ -659,12 +630,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let scope = kit::UndoScope::new("session-gone");
     let footer = super::acts(root, "session-gone-acts", &scope, cx);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
-    kit::Pane::editor(
-        "session-gone",
-        &scope,
-        header,
-        div().size_full().children(editor),
-    )
-    .messages(footer)
-    .into_any_element()
+    let body = div().size_full().children(editor);
+    let pane = kit::Pane::editor("session-gone", &scope, header, body);
+    pane.messages(footer).into_any_element()
 }

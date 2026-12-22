@@ -454,7 +454,7 @@ impl Sessions {
         form.into_iter().chain(scene.then_some(CloseWork::Scene))
     }
 
-    fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
+    pub fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
         let forms = || self.unsent_form().into_iter().chain(&self.other_forms);
         forms().map(move |form| {
             let mut label = form.label();
@@ -465,11 +465,6 @@ impl Sessions {
             }
             (form, label)
         })
-    }
-
-    pub fn form_drafts(&self) -> impl Iterator<Item = (Option<Uuid>, String)> + '_ {
-        self.named_forms()
-            .map(|(form, label)| (form.owner(), label))
     }
 
     pub(super) fn has_unsent_forms(&self) -> bool {
@@ -486,24 +481,23 @@ impl Sessions {
             .map(|(form, label)| (form.close_line(&label), CloseWork::Form(form.owner()), None))
             .collect();
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
-            let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
+            let name = crate::sessions::file_stem(&draft.path);
             let line = if item == CloseWork::Note {
-                let label = self.note_name().unwrap_or_else(|| name.to_string());
+                let label = self.note_name().unwrap_or(name);
                 format!("Notes in “{label}” are not saved.")
             } else {
                 format!("Template “{name}” is not saved.")
             };
+            let (conflict, missing) = (
+                "The file changed on disk. Compare both copies before saving.",
+                "The file moved or disappeared. Choose where to save your draft.",
+            );
             let remedy = match &draft.state {
-                DraftState::Failed(_) => draft.problem().map(|error| {
-                    let words = error.strip_prefix("Not saved. ");
-                    words.unwrap_or(&error).to_owned()
-                }),
-                DraftState::Conflict { .. } => {
-                    Some("The file changed on disk. Compare both copies before saving.".to_owned())
-                }
-                DraftState::Missing { .. } => Some(
-                    "The file moved or disappeared. Choose where to save your draft.".to_owned(),
-                ),
+                DraftState::Failed(_) => draft
+                    .problem()
+                    .map(|error| error.trim_start_matches("Not saved. ").to_owned()),
+                DraftState::Conflict { .. } => Some(conflict.to_owned()),
+                DraftState::Missing { .. } => Some(missing.to_owned()),
                 _ => None,
             };
             items.push((line, item, remedy));
@@ -523,12 +517,7 @@ impl Sessions {
                     && form.owner() == owner
                     && form.check(&self.templates).is_ok()
             }),
-            CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
-            CloseWork::Template => {
-                let draft = self.template_draft.as_ref();
-                draft.is_some_and(|draft| draft.can_save())
-            }
-            CloseWork::Scene => false,
+            _ => (self.edited_files()).any(|(of, draft)| of == item && draft.can_save()),
         }
     }
 
@@ -606,9 +595,8 @@ impl Sessions {
     pub fn attention_files(
         &self,
     ) -> impl Iterator<Item = (CloseWork, Status<'static>, &'static str, String)> {
-        let files = self
-            .edited_files()
-            .filter(|(_, draft)| draft.needs_attention());
+        let files = self.edited_files();
+        let files = files.filter(|(_, draft)| draft.needs_attention());
         files.map(|(owner, draft)| {
             let conflict = draft.state.is_conflict();
             let word = match (owner, conflict) {
@@ -617,7 +605,7 @@ impl Sessions {
                 (_, true) => "Notes changed",
                 (_, false) => "Notes not saved",
             };
-            let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
+            let name = crate::sessions::file_stem(&draft.path);
             let change = if conflict { " on disk" } else { "" };
             let hover = format!("{word}{change} · {name}");
             (owner, Self::note_state_status(&draft.state), word, hover)

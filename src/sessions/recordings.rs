@@ -38,10 +38,8 @@ pub struct RecordRequest {
     input: Option<String>,
 }
 
-pub struct ProcessBlock {
-    pub words: String,
-    pub link: Option<SettingsLink>,
-}
+/// Why a recording cannot be processed, and the setting to change.
+pub type ProcessBlock = (String, Option<SettingsLink>);
 
 pub struct Reading {
     pub recording: PathBuf,
@@ -236,12 +234,10 @@ impl Sessions {
 
     /// What `row` does now, else what its files say.
     pub fn clip_of(&self, row: &Recording) -> Clip {
-        let live = self.live.as_ref();
-        let live = live.filter(|live| live.recorder.path() == row.path);
-        match self.job_of(&row.path) {
-            _ if live.is_some() => self.live_clip().unwrap_or(row.clip),
-            Some(_) => Clip::Processing,
-            None => row.clip,
+        match &self.live {
+            Some(live) if live.recorder.path() == row.path => self.live_clip().unwrap_or(row.clip),
+            _ if self.job_of(&row.path).is_some() => Clip::Processing,
+            _ => row.clip,
         }
     }
 
@@ -356,11 +352,8 @@ impl Sessions {
     }
 
     pub fn recording_file_gone(&self) -> bool {
-        self.folder_missing()
-            || self
-                .live
-                .as_ref()
-                .is_some_and(|live| !live.recorder.path().is_file())
+        let live = self.live.as_ref();
+        self.folder_missing() || live.is_some_and(|live| !live.recorder.path().is_file())
     }
 
     pub fn open_live_recording(&mut self) {
@@ -471,17 +464,17 @@ impl Sessions {
             return;
         };
         let session = live.session;
-        let result = if !live.recorder.stalled() {
-            Err("Stop recording first.".to_owned())
+        let ready = if !live.recorder.stalled() {
+            Err("Stop recording first.")
         } else if self.recording_file_gone() {
-            Err("Stop recording and check the session folder.".to_owned())
+            Err("Stop recording and check the session folder.")
         } else {
-            let ready = settings.ready_recorder().map_err(str::to_owned);
-            ready.and_then(|_| {
-                self.stop_recording(ctx);
-                self.start_recording(settings, session)
-            })
+            settings.ready_recorder().map(drop)
         };
+        let result = ready.map_err(str::to_owned).and_then(|()| {
+            self.stop_recording(ctx);
+            self.start_recording(settings, session)
+        });
         if let Err(why) = result {
             self.acts.refuse(why);
         }
@@ -504,12 +497,10 @@ impl Sessions {
             return;
         };
         let (session, label, path) = (live.session, live.label, finished.path);
-        let empty =
-            crate::recording::Empty::check(&path).is_some_and(crate::recording::Empty::remove);
-        let layout = crate::recording::Layout::read(&path).ok();
-        let held = layout
-            .map(|layout| layout.data_length > 0)
-            .or(empty.then_some(false));
+        use crate::recording::{Empty, Layout};
+        let empty = Empty::check(&path).is_some_and(Empty::remove);
+        let held = Layout::read(&path).map(|layout| layout.data_length > 0);
+        let held = held.ok().or(empty.then_some(false));
         let (clip, words) = match (held, live.recorder.health()) {
             (None, _) => {
                 let words = format!(
@@ -527,9 +518,7 @@ impl Sessions {
                     false => "Nothing was captured.",
                 };
                 let next = match reason.as_str() {
-                    _ if self.folder_missing() => {
-                        "Check the session folder before recording again."
-                    }
+                    _ if self.folder_missing() => "Check the session folder, then record again.",
                     NO_MICROPHONE => "Choose an input, then record again.",
                     _ => "Check the microphone, then record again.",
                 };
@@ -637,15 +626,9 @@ impl Sessions {
             "Restore the complete raw transcript before processing again."
         } else {
             let link = settings.problem(recording.audio)?;
-            return Some(ProcessBlock {
-                words: link.words().to_owned(),
-                link: Some(link),
-            });
+            return Some((link.words().to_owned(), Some(link)));
         };
-        Some(ProcessBlock {
-            words: words.to_owned(),
-            link: None,
-        })
+        Some((words.to_owned(), None))
     }
 
     pub fn processing_context(&mut self, book: &Book) -> Option<(String, String)> {
@@ -687,9 +670,8 @@ impl Sessions {
             return;
         };
         let recording = Recording::read(&shown.path, session);
-        if let Some(block) = self.processing_blocked(&recording, settings) {
-            self.acts.refuse(block.words);
-            return;
+        if let Some((why, _)) = self.processing_blocked(&recording, settings) {
+            return self.acts.refuse(why);
         }
         self.confirm_again = None;
         if !recording.can_continue() && replace.is_none() {
@@ -754,20 +736,13 @@ impl Sessions {
                 (clip, None, format!("“{label}” is processed. {next}"))
             }
             Err(error) if error == processing::CANCELLED => {
-                let status = format!("{CANCELLED}: {step} {advice}");
-                (
-                    Clip::Cancelled,
-                    Some(status),
-                    format!("{CANCELLED}. {advice}"),
-                )
+                let status = Some(format!("{CANCELLED}: {step} {advice}"));
+                (Clip::Cancelled, status, format!("{CANCELLED}. {advice}"))
             }
             Err(error) => {
                 let words = format!("Processing “{label}” failed. What is done is kept. {error}");
-                (
-                    Clip::Failed,
-                    Some(format!("{FAILED}: {step} {error}")),
-                    words,
-                )
+                let status = Some(format!("{FAILED}: {step} {error}"));
+                (Clip::Failed, status, words)
             }
         };
         let state = Owned::RecordingState { recording: &path };
@@ -789,11 +764,8 @@ impl Sessions {
         if suggestion.text(path).is_none() {
             self.recording_changed();
         } else if book.unreadable().is_none()
-            && book.add_marker(
-                &suggestion.source,
-                self.added_to_name(Some(suggestion.source.session))
-                    .as_deref(),
-            )
+            && let name = self.added_to_name(Some(suggestion.source.session))
+            && book.add_marker(&suggestion.source, name.as_deref())
         {
             self.event_act = book.acts.newest_first().next().map(|act| act.id);
             book.save();
@@ -802,8 +774,8 @@ impl Sessions {
 
     fn recording_changed(&mut self) {
         self.refresh_recordings();
-        self.acts
-            .refuse("The recording changed. Read its events again.");
+        let why = "The recording changed. Read its events again.";
+        self.acts.refuse(why);
     }
 
     pub fn read_marked(&mut self, path: &Path, suggestion: &Suggestion) {
@@ -908,8 +880,7 @@ impl Sessions {
             return;
         };
         if let Some(reason) = self.recording_in_use(&shown.path) {
-            self.acts.refuse(reason);
-            return;
+            return self.acts.refuse(reason);
         }
         self.reading = None;
         let told = crate::sessions::delete_recording(&shown);
@@ -920,9 +891,7 @@ impl Sessions {
             Err(why) => self.acts.refuse(why),
             Ok(words) => {
                 self.acts.say(shown.path.display(), words);
-                self.selected
-                    .into_iter()
-                    .for_each(|id| self.acts.owned_by(id));
+                self.acts.owned_by(self.page_shown());
             }
         }
         self.refresh_recordings();

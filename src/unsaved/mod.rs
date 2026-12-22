@@ -367,9 +367,14 @@ impl Splat {
     }
 
     fn session_forms(&self) -> Lines {
-        let forms = self.sessions.form_drafts();
+        let forms = self.sessions.named_forms();
         forms
-            .map(|(owner, label)| (format!("Resume {label}"), session(Session::Form(owner))))
+            .map(|(form, label)| {
+                (
+                    format!("Resume {label}"),
+                    session(Session::Form(form.owner())),
+                )
+            })
             .collect()
     }
 

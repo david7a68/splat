@@ -219,19 +219,14 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                         .density(crate::gui::theme::Density::Read)
                         .name("Open compared session")
                         .hint(format!("Open {} to edit", note.label()))
-                        .blocked(sessions.gv_locked().then_some(super::SWITCH_BLOCKED))
+                        .blocked(super::locked(root))
                         .on_click(kit::clicked(cx, move |root| {
-                            if root.app.campaigns.active_id() == owner.0
-                                && root.app.sessions.gv_selected() == Some(owner.1)
+                            if page(root).is_some_and(|page| page.owner == owner)
                                 && showing(root, id)
                             {
-                                let at = root
-                                    .pages
-                                    .sessions
-                                    .comparison
-                                    .search
-                                    .get(&(owner.0, id))
-                                    .and_then(kit::FindHandle::current_source);
+                                let search = &root.pages.sessions.comparison.search;
+                                let find = search.get(&(owner.0, id));
+                                let at = find.and_then(kit::FindHandle::current_source);
                                 super::choose_draft(root, id);
                                 let sessions = &mut root.app.sessions;
                                 if let Some(at) = at

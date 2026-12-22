@@ -227,7 +227,7 @@ impl Sessions {
             }
             DraftAct::SaveAgain => draft.save_again(),
             DraftAct::SaveMoved => draft.save_moved(),
-            DraftAct::Save => draft.save(),
+            DraftAct::Save => drop(draft.save()),
         }
         if let Some((left, words, undo)) = left
             && let Some(key) = key

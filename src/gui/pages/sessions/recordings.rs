@@ -1,21 +1,18 @@
 //! The recordings of the open session: a row for each, its marked events, and the text it made.
+use super::id;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::{Replace, without_retry_advice};
 use crate::sessions::page::{Reading, recording_destination};
 use crate::sessions::{Clip, Made, Recording};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, ElementId, IntoElement, ParentElement, Styled, Window,
+    div, prelude::*,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
 const ON_TIMELINE: &str = "On the Timeline";
-
-fn id(words: impl std::fmt::Display) -> ElementId {
-    ElementId::Name(SharedString::from(words.to_string()))
-}
 
 pub(crate) fn clip_status(clip: Clip) -> kit::Status {
     let status = kit::Status::of(&clip.status());
@@ -276,15 +273,11 @@ fn row(
             _ if recording.has(Made::Transcript) => "Continue processing",
             _ => "Process",
         };
-        let blocked = block.as_ref().map(|block| block.words.clone());
+        let blocked = block.as_ref().map(|(words, _)| words.clone());
         let process = button(words, primary && !recovers && block.is_none());
         let press = process_press(recording.clone(), None, cx);
-        line.push(
-            process
-                .blocked(blocked.clone())
-                .on_click(press)
-                .into_any_element(),
-        );
+        let process = process.blocked(blocked.clone()).on_click(press);
+        line.push(process.into_any_element());
         why = why.or(blocked);
         if block.is_none() {
             let to = recording_destination(&root.app.processing, recording.audio);
@@ -299,7 +292,7 @@ fn row(
             );
         }
     }
-    if let Some(link) = block.and_then(|block| block.link) {
+    if let Some(link) = block.and_then(|(_, link)| link) {
         let words = link.words().to_owned();
         let link = kit::Link::new(id(format!("recording-reason-{key}")), words)
             .small()
@@ -354,9 +347,8 @@ fn process_press(
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     kit::clicked(cx, move |root| {
         let (app, replace) = (&mut root.app, replace.clone());
-        let (settings, book) = (&app.processing, &app.timeline);
-        app.sessions
-            .process_recording(&root.ctx, &shown, replace, settings, book);
+        let (sessions, book) = (&mut app.sessions, &app.timeline);
+        sessions.process_recording(&root.ctx, &shown, replace, &app.processing, book);
     })
 }
 
@@ -379,17 +371,14 @@ fn menu(
     }
     if !live {
         let audio = path.clone();
-        menu = menu.item(kit::MenuItem::new("Show in folder").on_click(cx.listener(
-            move |root, _, _, cx| {
-                show_in_folder(root, &audio, cx);
-            },
-        )));
+        let show = cx.listener(move |root, _, _, cx| show_in_folder(root, &audio, cx));
+        menu = menu.item(kit::MenuItem::new("Show in folder").on_click(show));
     }
     if recording.has(Made::Summary) {
         let blocked = sessions.processing_blocked(recording, &root.app.processing);
         menu = menu.item(
             kit::MenuItem::new("Process again…")
-                .blocked(blocked.map(|block| block.words))
+                .blocked(blocked.map(|(words, _)| words))
                 .on_click(on(cx, path, |root, path| {
                     root.app.sessions.confirm_again = Some(Replace::of(path));
                 })),

@@ -58,7 +58,7 @@ pub(crate) fn open_folder_typed(campaign: &Campaign) -> Result<PathBuf, page::Fo
 
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
-    fs::create_dir_all(&path).map_err(|error| not_created(&error))?;
+    fs::create_dir_all(&path).map_err(not_created)?;
     let document = CampaignDocument::load(campaign)?;
     let mut map = serde_yaml_ng::Mapping::new();
     map.insert("directory".into(), Value::String(name.trim().to_owned()));
@@ -178,11 +178,10 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
         for item in fs::read_dir(root).map_err(|error| scan_fault(root, &error))? {
             let item = item.map_err(|error| scan_fault(root, &error))?;
             let path = item.path();
-            if item
+            let kind = item
                 .file_type()
-                .map_err(|error| scan_fault(&path, &error))?
-                .is_symlink()
-            {
+                .map_err(|error| scan_fault(&path, &error))?;
+            if kind.is_symlink() {
                 return Err(format!(
                     "{} is a link to another file or folder. Move it by hand first.",
                     path.display()
@@ -297,9 +296,8 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
     }
     front.insert("session_date".into(), new.date.to_owned().into());
     let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
-    write_new_io(&path, &text).map_err(|error| not_created(&error))?;
-    let note = parse_note(&path, &text).ok_or("The new note could not be read back.")?;
-    Ok(note)
+    write_new_io(&path, &text).map_err(not_created)?;
+    parse_note(&path, &text).ok_or_else(|| "The new note could not be read back.".to_owned())
 }
 
 fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
@@ -323,43 +321,29 @@ pub fn update_details(
     campaign: &str,
 ) -> Result<Note, String> {
     let text = fs::read_to_string(&note.path).map_err(|error| not_read(&error))?;
-    if !parse_note(&note.path, &text).is_some_and(|current| {
-        current.id == note.id
-            && current.number == note.number
-            && current.title == note.title
-            && current.date == note.date
-    }) {
+    let facts = |note: &Note| (note.id, note.number, note.title.clone(), note.date.clone());
+    if parse_note(&note.path, &text).as_ref().map(facts) != Some(facts(note)) {
         return Err(NOTE_CHANGED.to_owned());
     }
-    let mut patched = patch_fields(
-        &text,
-        &[
-            (
-                "session_title",
-                (!title.trim().is_empty()).then(|| Value::String(title.trim().to_owned())),
-            ),
-            ("session_date", Some(Value::String(date.trim().to_owned()))),
-            (
-                "session_number",
-                Some(Value::Number(u64::from(number).into())),
-            ),
-        ],
-    )?;
+    let (title, date) = (title.trim(), date.trim());
+    let fields = [
+        ("session_title", (!title.is_empty()).then(|| title.into())),
+        ("session_date", Some(date.into())),
+        ("session_number", Some(u64::from(number).into())),
+    ];
+    let mut patched = patch_fields(&text, &fields)?;
     if let Some((front, body)) = split_note(&patched)
         && let Some(header) = template_header(body, note, campaign)
     {
         let offset = front.len();
         if let Some(at) = header.date {
-            patched.replace_range(offset + at..offset + at + note.date.len(), date.trim());
+            patched.replace_range(offset + at..offset + at + note.date.len(), date);
         }
+        let (start, end) = (header.heading.start, header.heading.end);
         let heading = session_heading(number, title);
-        patched.replace_range(
-            offset + header.heading.start..offset + header.heading.end,
-            &heading,
-        );
+        patched.replace_range(offset + start..offset + end, &heading);
     }
-    write_note_over(&note.path, &text, &patched)
-        .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
+    write_note_over(&note.path, &text, &patched)?;
     parse_note(&note.path, &patched).ok_or_else(|| "The note could not be read back.".to_owned())
 }
 
@@ -367,19 +351,20 @@ pub fn update_details(
     clippy::disallowed_methods,
     reason = "save a session note against its baseline"
 )]
-fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option<String>> {
-    use splat_content_ui::file_act::write_guarded;
-    write_guarded(None, path, Some(expected), text)
-        .map(|_| ())
-        .map_err(|refusal| refusal.save_words())
+fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), String> {
+    let wrote = splat_content_ui::file_act::write_guarded(None, path, Some(expected), text);
+    let words = |words: Option<String>| words.unwrap_or_else(|| NOTE_CHANGED.to_owned());
+    wrote
+        .map(drop)
+        .map_err(|refusal| words(refusal.save_words()))
 }
 
 const NOTE_CHANGED: &str = "The note changed on disk. Nothing was written.";
 
 use splat_campaign::file_batch::sync_folder as sync_folder_io;
 
-fn not_created(error: &std::io::Error) -> String {
-    let fault = crate::world::file_fault::FileFault::write("", error);
+fn not_created(error: std::io::Error) -> String {
+    let fault = crate::world::file_fault::FileFault::write("", &error);
     format!("Not created. {}. {}", fault.cause(), fault.recovery())
 }
 
@@ -464,13 +449,13 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     match fs::create_dir(&templates) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(not_created(&error)),
+        Err(error) => return Err(not_created(error)),
     }
     let path = templates.join(format!("{name}.md"));
     if path.exists() {
         return Err(file_batch::Refusal::Exists.words(&path));
     }
-    write_new_io(&path, body).map_err(|error| not_created(&error))?;
+    write_new_io(&path, body).map_err(not_created)?;
     Ok(Template {
         name,
         path: Some(path),
@@ -481,10 +466,10 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
 fn restore_template(act: &file_batch::FileAct) -> Result<(), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
-        return Err(not_created(&std::io::Error::from_raw_os_error(code)));
+        return Err(not_created(std::io::Error::from_raw_os_error(code)));
     }
     for folder in act.files().iter().filter_map(|file| file.path.parent()) {
-        fs::metadata(folder).map_err(|error| not_created(&error))?;
+        fs::metadata(folder).map_err(not_created)?;
     }
     act.undo()
 }
@@ -578,11 +563,7 @@ fn put_below(body: &mut String, within: Range<usize>, block: &str) -> Range<usiz
         (None, None) => (within.end, within.end > 0),
     };
     let ends = body[..at].is_empty() || body[..at].ends_with('\n');
-    let before = format!(
-        "{}{}",
-        if ends { "" } else { "\n" },
-        if blank { "\n" } else { "" }
-    );
+    let before = "\n".repeat(usize::from(!ends) + usize::from(blank));
     let closed = last.is_some() || at < within.end || at == body.len();
     let after = if closed { "\n" } else { "\n\n" };
     body.insert_str(at, &format!("{before}{block}{after}"));
@@ -607,14 +588,11 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
     let before = if words == 0 { "" } else { "\n\n" };
     let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
     let used = before.len().min(blank);
+    let tight = end < body.len() && blank == used;
     FreshLine {
         at: kept + used,
         before: &before[used..],
-        then: if end < body.len() && blank == used {
-            "\n"
-        } else {
-            ""
-        },
+        then: if tight { "\n" } else { "" },
     }
 }
 
@@ -695,15 +673,11 @@ fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHe
     let dated = words.strip_prefix(&note.date).is_some_and(|rest| {
         rest.is_empty() || !campaign.is_empty() && rest.strip_prefix(", ") == Some(campaign)
     });
-    let dated = dated && !note.date.is_empty();
+    let date = (dated && !note.date.is_empty()).then_some(at);
     Some(TemplateHeader {
         heading: start..start + heading.len(),
-        date: dated.then_some(at),
-        content: if dated {
-            after_blank(at + line(at).len())
-        } else {
-            at
-        },
+        date,
+        content: date.map_or(at, |at| after_blank(at + line(at).len())),
     })
 }
 
@@ -1008,15 +982,12 @@ impl PlanEntry {
         let links = self.links.iter().map(|link| link.name.clone()).collect();
         match &self.line {
             PlanLine::Links(_) => PlanForm::Links(links),
-            PlanLine::Task(task) => PlanForm::Task {
-                lead: task
-                    .words
-                    .trim_start()
-                    .starts_with("[[")
-                    .then(|| each_linked_name(&task.words).into_iter().next())
-                    .flatten(),
-                links,
-            },
+            PlanLine::Task(task) => {
+                let leads = task.words.trim_start().starts_with("[[");
+                let lead = each_linked_name(&task.words).into_iter().next();
+                let lead = lead.filter(|_| leads);
+                PlanForm::Task { lead, links }
+            }
         }
     }
 }
@@ -1039,13 +1010,11 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 Kind::Heading => body[block.lines.clone()].lines().next().unwrap_or_default(),
                 Kind::Code { .. } => return None,
             };
-            let end = body[start..]
-                .find('\n')
-                .map_or(body.len(), |at| start + at + 1);
-            Some((block.number, start..end, line))
-        })
-        .filter(|(_, _, line)| !line.trim().is_empty())
-        .map(|(at, span, line)| {
+            if line.trim().is_empty() {
+                return None;
+            }
+            let end = body[start..].find('\n');
+            let span = start..end.map_or(body.len(), |at| start + at + 1);
             let links = each_link(line)
                 .into_iter()
                 .map(|(name, link)| PlanLink {
@@ -1056,18 +1025,22 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 })
                 .collect();
             let line = match task_parts(line.trim_end()) {
-                Some((done, words)) => PlanLine::Task(TaskLine {
-                    at,
-                    line: line.to_owned(),
-                    done,
-                    words: crate::timeline::checks::marked(words)
-                        .0
-                        .trim_end()
-                        .to_owned(),
-                }),
+                Some((done, words)) => {
+                    let (words, _) = crate::timeline::checks::marked(words);
+                    PlanLine::Task(TaskLine {
+                        at: block.number,
+                        line: line.to_owned(),
+                        done,
+                        words: words.trim_end().to_owned(),
+                    })
+                }
                 None => PlanLine::Links(each_linked_name(line)),
             };
-            PlanEntry { at, line, links }
+            Some(PlanEntry {
+                at: block.number,
+                line,
+                links,
+            })
         })
         .collect()
 }
@@ -1104,8 +1077,7 @@ pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, S
     if !rename_links(&mut renamed, old, new) {
         return Ok(false);
     }
-    write_note_over(path, &text, &format!("{front}{renamed}"))
-        .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
+    write_note_over(path, &text, &format!("{front}{renamed}"))?;
     Ok(true)
 }
 
@@ -1235,11 +1207,7 @@ impl Draft {
         self.core.edited();
     }
 
-    pub fn save(&mut self) {
-        self.save_now();
-    }
-
-    fn save_now(&mut self) -> Option<Wrote> {
+    pub fn save(&mut self) -> Option<Wrote> {
         let saved = self.core.save();
         let owner = self.core.owner();
         if let DraftState::Missing { moved_to, .. } = &mut self.core.state
@@ -1298,10 +1266,11 @@ impl Draft {
     fn refuse_save_again(&mut self, error: String) {
         self.core.gone();
         if let DraftState::Missing {
-            save_again_error, ..
+            save_again_error: why,
+            ..
         } = &mut self.core.state
         {
-            *save_again_error = Some(error);
+            *why = Some(error);
         }
     }
 
@@ -1315,8 +1284,9 @@ impl Draft {
     pub fn save_again_error(&self) -> Option<&str> {
         match &self.state {
             DraftState::Missing {
-                save_again_error, ..
-            } => save_again_error.as_deref(),
+                save_again_error: why,
+                ..
+            } => why.as_deref(),
             _ => None,
         }
     }
@@ -1350,10 +1320,6 @@ impl Draft {
             *self = moved;
         }
         self.dropped = Some(undo);
-    }
-
-    fn overwrite(&mut self) -> Option<WriteUndo> {
-        self.core.overwrite()
     }
 
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
@@ -1424,7 +1390,7 @@ impl Draft {
         let (prefix, after) = patch(self.header(), &self.body)?;
         let act = Box::new(self.core.act(Some(prefix), &after, typed));
         self.dropped = None;
-        self.save_now();
+        self.save();
         Ok(NoteUndo {
             path: self.path.as_path().into(),
             note,
@@ -1588,7 +1554,7 @@ impl NoteUndo {
             .ok_or(ActFault::LineChanged)?;
         draft.dropped = None;
         if !waits {
-            draft.save_now();
+            draft.save();
         }
         Ok(())
     }
@@ -1597,9 +1563,11 @@ impl NoteUndo {
 pub const REWARDS: &str = "Loot and rewards";
 pub const REWARDS_HEADING: &str = "## Loot and rewards";
 
+#[derive(Default)]
 struct Block<'a> {
     id: &'a str,
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
+    words: Option<usize>,
     xp: Option<&'a str>,
     loot: Vec<&'a str>,
     review: bool,
@@ -1612,28 +1580,20 @@ fn reference(words: &str) -> Option<(&str, bool)> {
 
 fn outline(text: &str) -> Vec<Block<'_>> {
     use pulldown_cmark::{Event, Options, Tag, TagEnd};
-    struct Open<'a> {
-        range: std::ops::Range<usize>,
-        words: Option<usize>,
-        xp: Option<&'a str>,
-        loot: Vec<&'a str>,
-    }
     let line_at = |at: usize| text[at..].lines().next().unwrap_or("").trim();
     let mut out = Vec::new();
-    let mut items: Vec<Open> = Vec::new();
+    let mut items: Vec<Block> = Vec::new();
     let rewards = section(text, REWARDS);
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
     for (event, range) in splat_content::markdown_events::offset_events(text, options) {
         match event {
-            Event::Start(Tag::Item) => items.push(Open {
+            Event::Start(Tag::Item) => items.push(Block {
                 range,
-                words: None,
-                xp: None,
-                loot: Vec::new(),
+                ..Block::default()
             }),
             Event::Start(Tag::Paragraph | Tag::CodeBlock(_)) => {}
             Event::End(TagEnd::Item) => {
-                let Some(item) = items.pop() else {
+                let Some(mut item) = items.pop() else {
                     continue;
                 };
                 let words = item.words.map_or("", line_at);
@@ -1644,21 +1604,17 @@ fn outline(text: &str) -> Vec<Block<'_>> {
                         parent.loot.push(words);
                     }
                 }
-                let under_rewards = rewards
-                    .as_ref()
-                    .is_some_and(|section| section.words.contains(&item.range.start));
+                let start = item.range.start;
+                let section = rewards.as_ref();
+                let under_rewards = section.is_some_and(|section| section.words.contains(&start));
                 if let Some((id, bare)) = reference(words)
                     && (item.xp.is_some() || !item.loot.is_empty() || (bare && under_rewards))
                 {
-                    let end = item.range.start + text[item.range.clone()].trim_end().len();
-                    let end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
-                    out.push(Block {
-                        id,
-                        range: item.range.start..end,
-                        xp: item.xp,
-                        review: !under_rewards && item.xp.is_none(),
-                        loot: item.loot,
-                    });
+                    let end = start + text[item.range.clone()].trim_end().len();
+                    item.range.end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
+                    item.review = !under_rewards && item.xp.is_none();
+                    item.id = id;
+                    out.push(item);
                 }
             }
             _ => {

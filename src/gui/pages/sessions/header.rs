@@ -28,12 +28,7 @@ fn picker(
     .placeholder("Choose a session")
     .search_name("Find a session")
     .shortcut("Ctrl+Shift+O")
-    .blocked(
-        root.app
-            .sessions
-            .gv_locked()
-            .then_some(super::SWITCH_BLOCKED),
-    )
+    .blocked(super::locked(root))
     .on_search_pick(|root, pick, query, _, cx| {
         if let kit::Pick::Row(id) = pick {
             super::choose_draft(root, id);
@@ -49,39 +44,25 @@ fn picker(
 }
 
 fn menu_id(id: Uuid) -> gpui::ElementId {
-    gpui::ElementId::Name(format!("session-actions-{id}").into())
+    super::id(format!("session-actions-{id}"))
 }
 
 pub(super) fn menu_open(root: &SplatRoot, window: &gpui::Window, cx: &gpui::App) -> bool {
-    root.app
-        .sessions
-        .gv_selected()
-        .is_some_and(|id| kit::menu::is_open(&menu_id(id), window, cx))
+    let selected = root.app.sessions.gv_selected();
+    selected.is_some_and(|id| kit::menu::is_open(&menu_id(id), window, cx))
 }
 
 fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
-    let blocked = if root.app.sessions.gv_locked() {
-        Some(super::SWITCH_BLOCKED)
-    } else if root.app.sessions.gv_editing_details() {
-        Some("Finish editing the session details first.")
-    } else {
-        None
-    };
+    let blocked = super::busy(root);
     let mut menu = kit::MenuButton::more(menu_id(id), "session-actions-button", "this session");
-    if root
-        .app
-        .sessions
-        .gv_played()
-        .is_some_and(|active| active != id)
-    {
+    let played = root.app.sessions.gv_played();
+    if played.is_some_and(|active| active != id) {
         menu = menu.item(
             kit::MenuItem::new("Switch play to this session")
                 .icon(icons::RUN)
                 .blocked(root.app.sessions.play_blocked(Some(id)))
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    if root.app.sessions.gv_selected() == Some(id)
-                        && root.app.sessions.switch_play(id)
-                    {
+                    if root.app.sessions.switch_play(id) {
                         planner::enter_screen(root, id, cx);
                     }
                 })),
@@ -99,11 +80,9 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
             .rule_before()
             .removal()
             .on_click(kit::clicked(cx, move |root| {
-                if root.app.sessions.gv_selected() == Some(id) {
-                    let app = &mut root.app;
-                    let seen = app.sessions.session_files(id);
-                    app.sessions.ask_to_delete(&app.timeline, id, &seen);
-                }
+                let app = &mut root.app;
+                let seen = app.sessions.session_files(id);
+                app.sessions.ask_to_delete(&app.timeline, id, &seen);
             })),
     )
 }
@@ -126,10 +105,8 @@ pub(super) fn render(
         && !folder_missing
         && (form.is_none() || editing)
         && !sessions.gv_notes().is_empty();
-    let selected = sessions
-        .gv_selected()
-        .and_then(|id| sessions.gv_note_of(id))
-        .map(|note| (note.id, note.label()));
+    let selected = sessions.gv_selected_note();
+    let selected = selected.map(|note| (note.id, note.label()));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
     let record = live || (browsing && id.is_some());

@@ -209,6 +209,11 @@ impl Sessions {
         subject: Uuid,
         change: Edit,
     ) -> bool {
+        let refuse = |sessions: &mut Self, why: &str| {
+            sessions.thread_acts.refuse(why);
+            sessions.thread_acts.owned_by(subject);
+            false
+        };
         let line = match &change {
             Edit::Complete(thread) => &thread.line,
             Edit::Add(words) => words,
@@ -219,10 +224,7 @@ impl Sessions {
         let label = note.label();
         let entries = linked(index, &NoteFile::session(&root, &note.path), line);
         if !entries.contains(&subject) {
-            self.thread_acts
-                .refuse("Include a link to this note in the thread.");
-            self.thread_acts.owned_by(subject);
-            return false;
+            return refuse(self, "Include a link to this note in the thread.");
         }
         let result = self.with_thread_note(session, |draft| {
             draft.apply(session, |body| {
@@ -231,11 +233,7 @@ impl Sessions {
         });
         let undo = match result {
             Ok(undo) => undo,
-            Err(fault) => {
-                self.thread_acts.refuse(fault.words());
-                self.thread_acts.owned_by(subject);
-                return false;
-            }
+            Err(fault) => return refuse(self, fault.words()),
         };
         let (done, verb) = match change {
             Edit::Complete(_) => ("Completed", "tick"),
