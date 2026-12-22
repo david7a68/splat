@@ -1436,6 +1436,17 @@ mod tests {
         fs::write(&paths[1], &outside).unwrap();
         assert!(undo(&mut sessions, label).is_some());
         assert_eq!(read(), [before[0].clone(), outside.clone()]);
+        // A note that left the folder keeps its name in the reason.
+        let away = campaign.path.join("Away.md");
+        fs::rename(&paths[1], &away).unwrap();
+        sessions.refresh();
+        let why = undo(&mut sessions, label).unwrap();
+        assert!(
+            why.contains(&crate::sessions::path_name(&paths[1])),
+            "{why}"
+        );
+        fs::rename(&away, &paths[1]).unwrap();
+        sessions.refresh();
         fs::write(&paths[1], &new[1]).unwrap();
         assert_eq!(undo(&mut sessions, label), None, "the rest");
         assert_eq!(read(), before);

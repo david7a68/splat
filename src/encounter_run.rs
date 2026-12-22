@@ -2893,6 +2893,19 @@ mod tests {
         run.undo();
         assert_eq!(run.state().order, [1, 0, 2]);
         assert_eq!(next_turns(&mut run, 3), [(2, 2), (2, 1), (2, 0)]);
+        // With ties by the roster, a row that comes back to a tie goes by the roster too.
+        for (roster_ties, order) in [(true, [0, 1, 2]), (false, [1, 0, 2])] {
+            let (mut run, _, max) = matched_with_sheet(4);
+            run.initiative.roster_ties = roster_ties;
+            next_turns(&mut run, 2);
+            for (row, total) in [(0, 12), (1, 25), (0, 15)] {
+                run.play(Command::Initiative(row, Some(total)));
+            }
+            read_sheet(&mut run, max, 5);
+            run.undo();
+            assert_eq!([0, 1].map(|row| run.row(row).initiative), [Some(15); 2]);
+            assert_eq!(run.state().order, order);
+        }
         // The fight goes back to Setup before a total does: nobody acts without one.
         let mut setup = super::tests::run();
         linked(&mut setup, 0, "11");

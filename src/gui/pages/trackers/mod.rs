@@ -129,7 +129,6 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
-        root.app.trackers.end_asking(&HERE, false);
         root.pages.trackers.jump = None;
         root.pages.trackers.focus_find = root.app.lookup.on_trackers();
     }

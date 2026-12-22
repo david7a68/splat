@@ -366,6 +366,11 @@ impl SplatRoot {
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
         kit::roll_link::show(ctx, preview, run.and_then(|run| run.card_roll()));
         app.route(ctx);
+        if !app.lookup.on_trackers() {
+            // An amount that nobody sees would hold the number keys.
+            let here = crate::trackers::view::AskedIn::Trackers;
+            app.trackers.end_asking(&here, false);
+        }
         if app.follow_page_change() == Some(Page::Screen) {
             pages::screen::tiles_hidden(self);
         }

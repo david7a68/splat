@@ -15,7 +15,7 @@ use crate::{
 use serde_json::{Map, Value};
 use splat_campaign::file_batch;
 use splat_content::recovery;
-use std::{fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
+use std::{collections::HashMap, fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
 use zeroize::Zeroizing;
 
 const FILE: &str = "session-processing.json";
@@ -425,6 +425,8 @@ pub struct ProcessingSettings {
     file: FileState,
     saved: Config,
     draft: Config,
+    /// The draft as the DM left each other service, until a save or a discard.
+    left: HashMap<ServiceChoice, Config>,
     recovery: recovery::Editor,
     just_saved: bool,
     save_error: Option<String>,
@@ -695,6 +697,7 @@ impl ProcessingSettings {
     pub fn discard_settings(&mut self) {
         let draft = self.draft.clone();
         self.set_draft(self.saved.clone());
+        self.left.clear();
         SLOTS
             .into_iter()
             .for_each(|slot| self.keys_mut(slot).clear());
@@ -765,10 +768,14 @@ impl ProcessingSettings {
             }),
             ServiceEdit::Service(chosen) if chosen == self.selected_service(chosen.slot) => {}
             ServiceEdit::Service(chosen) => {
-                let back = chosen == ServiceChoice::of(chosen.slot, saved.service(chosen.slot));
-                let back = back.then(|| saved.chosen(chosen.slot));
+                let slot = chosen.slot;
+                let now = self.selected_service(slot);
+                self.left.insert(now, self.draft.clone());
+                let back = chosen == ServiceChoice::of(slot, saved.service(slot));
+                let back = self.left.remove(&chosen).or(back.then_some(saved));
+                let back = back.as_ref().map(|config| config.chosen(slot));
                 let service = back.unwrap_or(chosen.service());
-                self.edit(|draft| draft.choose(chosen.slot, service));
+                self.edit(|draft| draft.choose(slot, service));
             }
         }
     }
@@ -835,6 +842,7 @@ impl ProcessingSettings {
             return;
         }
         self.saved = self.draft.clone();
+        self.left.clear();
         self.focus = None;
         self.just_saved = true;
         self.acts.changed(FORM);
@@ -917,6 +925,7 @@ impl ProcessingSettings {
         let same = file == self.saved || file == self.draft;
         let follow = !self.settings_unsaved();
         self.saved = file;
+        self.left.clear();
         self.file = FileState::InStep;
         if follow {
             self.set_draft(self.saved.clone());
@@ -1635,6 +1644,17 @@ mod tests {
             form.choose_service(slot, "OpenAI");
             form.choose_service(slot, "Another service");
             assert_eq!(form.draft, form.saved);
+            // The model that the DM typed for a service waits there until a discard.
+            let model = [SpeechModel, Setting::LlmModel][slot as usize];
+            for (service, words) in [("OpenAI", "ours"), ("Another service", "theirs")] {
+                form.choose_service(slot, service);
+                form.apply_service(ServiceEdit::Text(model, words.into()));
+            }
+            form.choose_service(slot, "OpenAI");
+            assert_eq!(form.setting(model), "ours");
+            form.discard_settings();
+            form.choose_service(slot, "OpenAI");
+            assert_ne!(form.setting(model), "ours");
         }
     }
 

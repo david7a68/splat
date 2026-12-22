@@ -54,7 +54,7 @@ impl Step {
     }
 
     /// Take the act back in this state, or do it again (`forward`).
-    pub fn travel(&self, state: &mut State, forward: bool) {
+    pub fn travel(&self, state: &mut State, roster_ties: bool, forward: bool) {
         let side = usize::from(forward);
         let (from, to) = (&self.rest[1 - side], &self.rest[side]);
         let waits = self.waits[side].or(state.moves_after_turn());
@@ -88,7 +88,7 @@ impl Step {
                 let above = above.find_map(|row| ties.iter().position(|other| other == row));
                 ties.insert(above.map_or(0, |at| at + 1), row);
             }
-            state.stand(ties, waits.filter(|_| waits == row));
+            state.stand(ties, roster_ties, waits.filter(|_| waits == row));
         }
         let at = state.order.iter().position(|at| Some(*at) == row);
         state.cursor = at.unwrap_or(0);
