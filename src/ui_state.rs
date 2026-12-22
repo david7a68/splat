@@ -290,11 +290,11 @@ mod tests {
             party_member: BTreeMap::from([(Uuid::new_v4(), "1234".to_owned())]),
             notebooks: [(Uuid::new_v4(), crate::sessions::page::Notebook::with_list())].into(),
             dm_screen: {
-                let mut kept = crate::screen::Kept::showing(
-                    Uuid::from_u128(7),
-                    &crate::screen::GridId("notes".to_owned()),
-                );
-                kept.keep_row_height(crate::screen::RowHeight::new(96));
+                let mut kept = crate::screen::Kept {
+                    row_height: Some(96),
+                    ..Default::default()
+                };
+                kept.shown.insert(Uuid::from_u128(7), "notes".to_owned());
                 // The tab shown in an entry tile, by its ID.
                 kept.tabs = BTreeMap::from([(
                     Uuid::from_u128(7),

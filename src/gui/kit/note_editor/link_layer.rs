@@ -165,7 +165,7 @@ fn fields(open: &Open, id: &ElementId, cx: &mut App) -> Vec<AnyElement> {
                 let links = view.read(cx).links.clone();
                 links.set_entry_name(new.definition.kind(), &new.task, words, place);
             }
-            editor.clear_error(cx);
+            editor.renamed(cx);
         };
         fields.push(list.hosted_field(prompt, open.focus_field, search, changed, cx));
     }
@@ -256,7 +256,9 @@ fn npc_fields(
         picker.on(move |ed, _: &ClickEvent| {
             let tables = ed.picker.source.as_ref().map(|links| links.npc_tables());
             if let Some(tables) = tables {
-                ed.change_npc(|draft| draft.reroll(action, tables?));
+                ed.change_npc(|draft, error| {
+                    *error = tables.and_then(|tables| draft.reroll(action, tables)).err();
+                });
             }
         })
     };
@@ -266,17 +268,16 @@ fn npc_fields(
         npc,
         &destination,
         picker.on(|ed, words: &str| {
-            ed.change_npc(|draft| {
+            ed.change_npc(|draft, error| {
                 draft.edit().rename(words);
-                Ok(())
+                Open::renamed(error);
             });
         }),
         Box::new(move |window, cx| save(&(), window, cx)),
         |at| {
             Box::new(picker.on(move |ed, words: &str| {
-                ed.change_npc(|draft| {
+                ed.change_npc(|draft, _| {
                     draft.edit().edit_attribute(at, words);
-                    Ok(())
                 });
             }))
         },
@@ -291,9 +292,9 @@ fn npc_fields(
         picker.on(|ed, _| ed.discard_npc()),
         draft.can_undo().then(|| {
             picker.on(|ed, _: &ClickEvent| {
-                ed.change_npc(|draft| {
+                ed.change_npc(|draft, error| {
                     draft.undo();
-                    Ok(())
+                    *error = None;
                 });
                 ed.keyboard_to_note();
             })

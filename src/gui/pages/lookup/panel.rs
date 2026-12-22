@@ -105,12 +105,11 @@ pub(crate) fn view(
     let query = lookup.refresh_matches();
     // Opening the side panel can coincide with a grid dialog. Let the dialog
     // keep the keys until it closes, then take the pending request.
-    let focus =
-        if root.app.page == crate::Page::Screen && root.pages.screen.mode.last().form().is_some() {
-            crate::lookup::SearchFocus::Keep
-        } else {
-            lookup.take_focus_search()
-        };
+    let focus = if root.app.page == crate::Page::Screen && root.pages.screen.form.is_some() {
+        crate::lookup::SearchFocus::Keep
+    } else {
+        lookup.take_focus_search()
+    };
     if focus == crate::lookup::SearchFocus::Reader && owns_back {
         super::focus_reader(root, window, cx);
     }
@@ -1003,20 +1002,20 @@ fn add_target(
     root: &SplatRoot,
     file: &kit::drag::Entry,
 ) -> Option<(
-    splat_encounters_ui::encounters::model::Roster,
+    splat_encounters_ui::encounters::Roster,
     (uuid::Uuid, String),
 )> {
     let roster = open_roster(root)?;
     let page = &root.app.encounters;
-    page.drop_adds(roster, file)?;
+    page.drop_adds(roster, file).ok()?;
     Some((roster, page.drop_destination(roster)?))
 }
 
-fn open_roster(root: &SplatRoot) -> Option<splat_encounters_ui::encounters::model::Roster> {
-    use splat_encounters_ui::encounters::model::Roster;
+fn open_roster(root: &SplatRoot) -> Option<splat_encounters_ui::encounters::Roster> {
+    use splat_encounters_ui::encounters::Roster;
     let app = &root.app;
-    if app.page == crate::Page::Encounters && app.encounters.builder_open() {
-        Some(if app.encounters.editor_open() {
+    if app.page == crate::Page::Encounters && app.encounters.editor_open() {
+        Some(if app.encounters.builder_open() {
             Roster::Encounter
         } else {
             Roster::Group

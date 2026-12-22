@@ -52,6 +52,15 @@ A long paragraph that keeps going so that it wraps over several rows in the edit
 The end of the night.
 ";
 
+thread_local! {
+    static READS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Counts work over the whole note. A frame with no change does none.
+pub(super) fn count_read() {
+    READS.set(READS.get() + 1);
+}
+
 /// The page's draft of the note: its words and their one history.
 type Draft = NoteBody;
 
@@ -240,6 +249,10 @@ impl Bench {
     fn clip(&mut self, item: impl Into<ClipboardItem>) {
         let item = item.into();
         self.update(move |_, _, cx| cx.write_to_clipboard(item));
+    }
+
+    fn dragged(&mut self) -> bool {
+        self.inspect(|cx| self.note.model(cx, super::NoteModel::holding))
     }
 
     /// A little right of the byte's left edge, in the middle of its row.
@@ -451,6 +464,14 @@ fn keys_move_over_the_whole_note() {
         (bench.cell(), bench.selection().start),
         (None, table.len() - 3)
     );
+    // A step back comes to the same byte, also where a mark at rest shares its place.
+    for (word, keys) in [("noon", "up down"), ("all", "down up")] {
+        let note = "## Road\n\n> Tea at **noon** for *all* of us\n\n- Ash trees stand here";
+        let at = note.find(word).unwrap();
+        bench.set(&mark(note, at..at));
+        bench.press(keys);
+        assert_eq!(bench.selection(), at..at, "{keys} in {word}");
+    }
     // Every letter of a note is reached by the arrows, both ways, and no byte changes.
     let note = &NOTE[..NOTE.find("## Later").unwrap()];
     for (start, keys) in [(0, ["right", "down"]), (note.len(), ["left", "up"])] {
@@ -587,6 +608,17 @@ fn undo_goes_back_to_its_block() {
     bench.expect(&mark(NOTE, tonight..tonight));
     bench.press("ctrl-y ctrl-y");
     bench.expect_words(&typed);
+    // The same words over the selected ones are a step of their own.
+    bench.set("A‸");
+    bench.type_text(" gate");
+    bench.select(2..6, false);
+    bench.clip(ClipboardItem::new_string("gate".into()));
+    bench.press("ctrl-shift-v");
+    bench.expect("A gate‸");
+    bench.press("ctrl-z");
+    bench.expect("A «gate»");
+    bench.press("ctrl-z");
+    bench.expect("A‸");
     // The page's own write is one step; words from the file end the history.
     bench.set("Raven‸.");
     bench.write("Raven[[Lake]]‸.");
@@ -604,6 +636,32 @@ fn undo_goes_back_to_its_block() {
     let _ = bench.draft.borrow_mut().own_words("Oak. Ash elm", None);
     bench.type_text("en");
     bench.expect_words("Oak. Ashen elm");
+}
+
+#[test]
+fn a_still_frame_reads_no_note() {
+    let mut bench = linked("note-still", 1200., 800.);
+    let words = format!("At ‸\n\n{}", "## Road\n\nDry.\n\n".repeat(40));
+    bench.set(&words);
+    for (line, _) in words.replace('‸', "").match_indices("## ") {
+        bench.select(line..line, false);
+        bench.press("ctrl-shift-[");
+    }
+    bench.select(3..3, false);
+    bench.type_text("/gen");
+    let still = |bench: &mut Bench| bench.frame_work(3, || READS.get());
+    assert_eq!(still(&mut bench), 0, "the command list is open");
+    bench.press("enter escape");
+    assert!(bench.has_target("Resume NPC"));
+    assert_eq!(
+        still(&mut bench),
+        0,
+        "an NPC waits, and sections are folded"
+    );
+    // A caret in a place that takes no link blocks the button.
+    let before = READS.get();
+    bench.set("`co‸de` here");
+    assert!(READS.get() > before);
 }
 
 /// The composed letters stay where the DM composed them, whatever comes next.
@@ -750,6 +808,28 @@ fn the_pointer_places_selects_and_drags() {
     let words = "Ash and elm grow here.\n\n- [ ] Pay the ferryman\n- Oats and hay\n\n> The river is high.\n\nLast words.";
     bench.load(words);
     assert!(!bench.focused());
+    // Letters typed in a drag, from a note at rest or beside an open block, replace all of it.
+    let (from, high) = (bench.of("and elm"), bench.of("high"));
+    for (open, letter) in [("", "Q"), ("elm", "Q"), ("Last", "Q"), ("elm", "か")] {
+        if !open.is_empty() {
+            bench.click_word(open);
+        }
+        let (a, b) = (bench.at(from), bench.at(high));
+        bench.hold_and_move(a, b);
+        assert!(bench.dragged());
+        match letter {
+            "Q" => bench.type_text(letter),
+            letter => {
+                bench.compose("k");
+                bench.commit(letter);
+            }
+        }
+        assert!(!bench.dragged());
+        bench.release(b);
+        bench.expect_words(&format!("Ash {letter}high.\n\nLast words."));
+        bench.press("ctrl-z");
+        bench.expect(&mark(words, from..high));
+    }
     // A press puts the caret on the letter, and typing goes there.
     for word in ["elm", "Oats", "river", "Last"] {
         bench.click_word(word);
@@ -827,6 +907,16 @@ fn the_caret_stays_in_view() {
         bench.press("down");
         assert!(in_view(&mut bench), "Down keeps it in view");
     }
+    // A second click after a scroll is a first click on the words there now.
+    let line = bench.selection().start;
+    let at = bench.at(line);
+    bench.click_at_count(at, 1);
+    let back = gpui::ScrollDelta::Pixels(point(px(0.), px(210.)));
+    bench.scroll(at, back, Modifiers::default());
+    let note = bench.note.clone();
+    let there = stop_under(&mut bench, &note, at);
+    bench.click_at_count(at, 2);
+    assert_eq!(bench.selection(), there..there);
     // The wheel moves away from it, and it stays away until the next key.
     let middle = bench.expect_bounds("Note editor", "the frame").center();
     let up = gpui::ScrollDelta::Pixels(point(px(0.), px(900.)));
@@ -1346,6 +1436,15 @@ fn pictures_and_entries_go_where_they_are_dropped() {
     bench.clip(ClipboardItem::new_image(&sheet()));
     bench.press("ctrl-v");
     bench.expect_words(hidden);
+    // Right of a wrapped row, the caret of the drop is at the end of that row.
+    let long = "The road goes past the mill and the inn. ".repeat(6);
+    bench.set(&format!("‸{long}"));
+    let row = bench.at(0);
+    let at = point(row.x + px(485.), row.y);
+    let note = bench.note.clone();
+    let drop = bench.inspect(|cx| note.0.read(cx).drop_target(at, cx));
+    let caret = drop.expect("a place for the drop").1;
+    assert!(caret.top() < row.y && row.y < caret.bottom() && caret.left() > row.x + px(300.));
 }
 
 #[test]
@@ -1384,6 +1483,31 @@ fn slash_commands() {
             .join("Locations/Glass Fort.md")
             .is_file()
     );
+    // The error of a failed write stays while the DM edits the name.
+    let root = bench.campaign().path;
+    for (command, folder, field) in [
+        ("/org", "Organizations", "Organization name"),
+        ("/gen", "NPCs", "NPC name"),
+    ] {
+        let folder = root.join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let free = std::fs::metadata(&folder).unwrap().permissions();
+        let mut locked = free.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&folder, locked).unwrap();
+        bench.set("At ‸");
+        bench.type_text(command);
+        bench.press("enter");
+        bench.replace_in(field, "Glass");
+        bench.press("enter");
+        bench.expect_contains("has no permission to");
+        bench.replace_in(field, "Glassy");
+        bench.expect_contains("has no permission to");
+        std::fs::set_permissions(&folder, free).unwrap();
+        bench.press("escape");
+    }
+    bench.click("Resume NPC");
+    bench.click("Discard");
     // An NPC draft waits for the DM, also after its card closes or goes.
     bench.set("Met ‸");
     bench.type_text("/gen");
@@ -1453,6 +1577,9 @@ fn tables_by_the_keys() {
         ),
     ]);
     // What cannot be done says why.
+    bench.set(table);
+    bench.press("enter");
+    assert!(bench.shows_text("Ctrl+Alt+Down adds a row."));
     bench.set("‸Before\n\n| Post | Watch |\n| --- | --- |\n| East |");
     let post = bench.cell_at("Post");
     bench.click_at(post);
@@ -1605,8 +1732,22 @@ fn menus_of_a_link_and_of_selected_words() {
     bench.expect_words("Home\n\nAt dusk");
     bench.press("ctrl-z");
     bench.expect_words("[[Verori|Home]]\n\nAt dusk");
+    // The click that follows a link leaves the caret and the selected words.
+    let selected = "At «dusk» in [[Verori]].";
+    bench.set(selected);
+    let link = bench.of("Verori") + 2;
+    let link = bench.at(link);
+    bench.click_at_with(link, key);
+    assert!(bench.lookup_open());
+    bench.update_app(|app| app.lookup.close());
+    bench.expect(selected);
     // A link to no note offers to choose one.
     bench.set("See [[Now‸here]].");
+    let link = bench.of("Nowhere") + 1;
+    let link = bench.at(link);
+    bench.pointer_batch(vec![pointer::hover(link)]);
+    bench.wait(Duration::from_millis(800));
+    assert!(bench.shows_text(super::state::CHOOSE_HINT));
     bench.press("shift-f10");
     bench.expect_no_target("Follow link", "there is nothing to follow");
     bench.press("escape ctrl-enter");
@@ -1671,6 +1812,23 @@ fn spelling_marks_and_corrections() {
     bench.click("bridge");
     bench.expect_words(&words.replace("brdge", "bridge"));
     assert_eq!(wavy(&mut bench), 0);
+    // The menu reads its word after the composed letters land.
+    for (keys, fixed) in [("", "あかAt\n\nbridge"), ("shift-f10", "あかAt\n\nbrdge")] {
+        bench.set("‸At\n\nbrdge");
+        bench.compose("あか");
+        match keys {
+            "" => bench.right("brdge"),
+            keys => bench.press(keys),
+        }
+        bench.expect_unclipped("Select all");
+        if keys.is_empty() {
+            bench.click("bridge");
+        }
+        bench.expect_no_target("bridge", "the caret is on another word");
+        bench.press("escape");
+        bench.expect_words(fixed);
+    }
+    bench.load(&words.replace("brdge", "bridge"));
     // Undo of the added word leaves the corrections; Ctrl+Z leaves the word.
     bench.click("Undo add “Zyrrith”");
     assert!(!file.exists());

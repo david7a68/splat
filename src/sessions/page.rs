@@ -308,9 +308,6 @@ pub enum SessionAct {
     NewSession,
     /// A press in the plan's part of the footer: the plan acts on it.
     Plan(plan::FooterAct),
-    /// A press of a line another owner put in the plan's footer (the party's rests, by that
-    /// owner's code): the app gives it back to that owner, and the plan does nothing with it.
-    Outside(u8),
 }
 
 /// The tools that can stand beside the open note.
@@ -360,10 +357,6 @@ enum Agenda {
     Open,
 }
 
-/// The Encounters store's line of a plan group's discard, for one frame's footer.
-pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -> Option<design::outcome::KeptLine<'f, ()>>
-    + 'a;
-
 /// What the rest of the app tells this page about fights.
 pub struct Plan<'a> {
     pub targets: std::sync::Arc<plan::Targets>,
@@ -385,10 +378,6 @@ pub struct Plan<'a> {
     pub group_blocked: Option<&'a str>,
     /// A group being assembled takes the plan's place, beside the note.
     pub group_open: bool,
-    /// A new group started in the plan was discarded there: the Encounters store's own line
-    /// of that discard for this frame's footer (`Encounters::group_discard_line`), with the
-    /// store's words, order and ticket.
-    pub group_discard: &'a GroupDiscardLine<'a>,
     /// A fight is open that something can still join.
     pub arrivals_open: bool,
     /// The run's own source, even when its name also matches another encounter.
@@ -419,7 +408,6 @@ impl Plan<'_> {
             groups: &[],
             group_blocked: None,
             group_open: false,
-            group_discard: &|_| None,
             arrivals_open: false,
             arrivals_source: None,
             blocked: None,
@@ -1501,11 +1489,8 @@ pub struct Sessions {
     pub wants_new_fight: bool,
     pub wants_encounters: bool,
     pub wants_new_group: bool,
-    /// The plan footer's `Undo discard` of a plan group, by its line's ticket
-    /// (`Encounters::undo_group_discard_in_plan`).
-    pub wants_group_undo: Option<design::results::Ticket>,
     /// The session whose plan a group is being assembled in. It is the one that gets the link.
-    group_session: Option<Uuid>,
+    pub group_session: Option<Uuid>,
     /// B4 review F1: the plan's group whose name the DM pressed while an unsaved draft refuses
     /// to open it: the session and the group's stable id (B4b N2: not its path, which another
     /// group can take). The plan paints the refusing reason under that group's line. It ends at
@@ -6254,13 +6239,12 @@ impl Sessions {
             SessionAct::PlayTonight => self.gv_play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             // The template pane's own press (`gv_draft_press`), and the plan's.
-            // Another owner's line: the app gives its press to that owner.
             SessionAct::Plan(plan::FooterAct::UndoNoteChange) => {
                 if let Some(ticket) = press.ticket {
                     self.undo_note_change(ticket);
                 }
             }
-            SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) | SessionAct::Outside(_) => {}
+            SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) => {}
         }
     }
 
@@ -7666,7 +7650,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&a).unwrap(), "New outside edit");
         assert_eq!(
             sessions.template_error.as_deref(),
-            Some(crate::library::NOTE_CHANGED.as_str())
+            Some("A.md changed on disk. No outside edit was replaced.")
         );
         assert!(sessions.overwrites.is_empty());
 
@@ -7704,7 +7688,7 @@ mod tests {
             sessions
                 .template_error
                 .as_deref()
-                .is_some_and(|error| error == super::super::NOTE_CHANGED),
+                .is_some_and(|error| error.contains("A.md")),
             "Undo overwrite refuses a missing file"
         );
         assert!(!a.exists(), "Undo overwrite leaves the missing file absent");

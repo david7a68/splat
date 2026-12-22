@@ -575,7 +575,7 @@ impl SplatRoot {
         kit::roll_link::show(ctx, preview, live);
         app.route(ctx);
         if app.follow_page_change() == Some(Page::Screen) {
-            pages::screen::tiles_hidden(self, &pages::screen::Left::All);
+            pages::screen::tiles_hidden(self);
         }
         // After the routing above, which can change what a reader shows.
         pages::end_heading_asks(self);

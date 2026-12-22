@@ -517,13 +517,6 @@ type ArrivalKey = (
     crate::design::memo::Revision,
     crate::design::memo::Revision,
 );
-/// What an Arrivals line says comes from the run's steps, the groups' read and the scale's read
-/// (ruling M6: the owner's revisions, never a hash of the line's parts).
-type ArrivalLineKey = (
-    crate::design::memo::Revision,
-    crate::design::memo::Revision,
-    crate::design::memo::Revision,
-);
 /// What each group would make the fight, with the XP its members on the other side add.
 /// Per group: the fight it makes (with its word: groups without one are not listed) and the
 /// XP it adds.
@@ -651,7 +644,7 @@ pub struct Run {
     /// setup row marks its own fault (FF1). It changes with `roster_faults` and nowhere else.
     roster_fault_keys: BTreeMap<String, usize>,
     pub roster_names: BTreeMap<String, String>,
-    roster_names_revision: Option<Uuid>,
+    roster_names_revision: Option<crate::design::memo::Revision>,
     /// What a player character's inspiration does, from the campaign's rules. None when its
     /// packages define no inspiration rule.
     pub inspiration: Option<Inspiration>,
@@ -671,18 +664,13 @@ pub struct Run {
     /// What each group in Arrivals would make the fight, with the XP its members on the other
     /// side add, worked out for one `revision`, one read of the groups and one scale. Never saved.
     arrival_words: Option<(ArrivalKey, ArrivalWords)>,
-    /// Arrivals' difficulty lines, fitted and kept by group (point 1 of the round 29 review):
-    /// this run's own, so they die with it and no other run reads them.
-    arrival_lines: crate::difficulty::Kept<Uuid, Option<crate::difficulty::Fitted>, ArrivalLineKey>,
-    /// The groups' revision that `arrival_lines` was last trimmed to.
-    arrival_lines_seen: Option<crate::design::memo::Revision>,
     /// Arrivals' rows and its Find a group list (`keep_arrival_offer`).
     pub arrival_offer: ArrivalOffer,
     /// How often frames asked for the Arrivals words, and how often they were worked out.
     #[cfg(any(test, feature = "test-support"))]
     arrival_counts: (usize, usize),
     /// The Encounters page's snapshot that `groups` and `scale` came from (`set_reads`).
-    reads_from: Option<Uuid>,
+    reads_from: Option<crate::design::memo::Revision>,
     /// A new revision with each new read of `groups` (a reload replaces it, also while
     /// Arrivals is closed). The Arrivals caches are keyed by it.
     groups_read: crate::design::memo::Revised<()>,
@@ -1334,8 +1322,6 @@ impl Run {
             portraits: BTreeMap::new(),
             portraits_read: None,
             arrival_words: None,
-            arrival_lines: crate::difficulty::Kept::default(),
-            arrival_lines_seen: None,
             #[cfg(any(test, feature = "test-support"))]
             arrival_counts: (0, 0),
             arrival_offer: ArrivalOffer::default(),
@@ -3511,7 +3497,7 @@ impl Run {
     /// again once per read, also while Arrivals is closed (not by comparing addresses).
     pub fn set_reads(
         &mut self,
-        from: Uuid,
+        from: crate::design::memo::Revision,
         groups: &Arc<Vec<Arc<RunGroup>>>,
         scale: &Arc<crate::difficulty::Scale>,
     ) {
@@ -3536,7 +3522,11 @@ impl Run {
         self.scale_read
             .revise(|()| crate::design::memo::Changed::Yes);
     }
-    pub fn set_roster_names(&mut self, revision: Uuid, names: &BTreeMap<String, String>) {
+    pub fn set_roster_names(
+        &mut self,
+        revision: crate::design::memo::Revision,
+        names: &BTreeMap<String, String>,
+    ) {
         if self.roster_names_revision != Some(revision) {
             self.roster_names.extend(names.clone());
             self.roster_names_revision = Some(revision);
@@ -9135,7 +9125,7 @@ mod tests {
     /// the fight played last at every step, so the next fight takes B's HP, and the Timeline,
     /// the plan row and the Encounters lists say how B stands.
     fn the_fight_played_last_goes_on(walk: Walk) {
-        use crate::timeline::{Book, FILE, FightStatus, party_state};
+        use crate::timeline::{Book, FILE, FightStatus};
         const HERO: Uuid = Uuid::from_u128(42);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("Runs");
@@ -9193,7 +9183,7 @@ mod tests {
         // The fight the next one starts from, and the hero's HP there, read as the app reads it.
         let carried = |book: &Book| {
             let mut found = None;
-            for (id, _) in party_state(book.events(), session).fights {
+            for (id, _) in book.party_state(session).fights {
                 let path = find_run(&dir, campaign, id).unwrap();
                 if let Some(&(hp, _)) = party_at_end(&path, campaign).unwrap().get(&HERO) {
                     found = Some((id, hp));
@@ -10741,7 +10731,7 @@ mod tests {
                 stated: None,
             })
         };
-        let snapshot = Uuid::new_v4();
+        let snapshot = crate::design::memo::Revised::new(()).revision();
         let level_four = scale(4);
         run.set_reads(snapshot, &groups, &level_four);
         // Counting the CR 5 ally would make the fight Above High. Using the old level-3
@@ -10763,13 +10753,21 @@ mod tests {
             run.arrival_counts.1, work,
             "an unchanged snapshot reuses its result"
         );
-        run.set_reads(Uuid::new_v4(), &groups, &scale(1));
+        run.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &groups,
+            &scale(1),
+        );
         assert_eq!(
             rating(&mut run).0.budgets[0],
             250,
             "a new revision uses the latest levels"
         );
-        run.set_reads(Uuid::new_v4(), &groups, &level_four);
+        run.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &groups,
+            &level_four,
+        );
 
         for (absent, characters, xp) in [(0, 4, 800), (5, 4, 600)] {
             run.fixture_row(absent).present = false;
@@ -10793,20 +10791,6 @@ mod tests {
         }
         run.fight.count_step();
         assert_eq!(rating(&mut run).0.xp, 800);
-        // Point 1 of the third review: a group that is no longer offered here (it now belongs
-        // to another encounter) drops its kept Arrivals line; an offered one keeps it.
-        let mut elsewhere = (*group_of("Elsewhere", "enemies", Vec::new())).clone();
-        elsewhere.encounter = Some(Uuid::new_v4());
-        let elsewhere = Arc::new(elsewhere);
-        run.set_groups(Arc::new(vec![group.clone(), elsewhere.clone()]));
-        run.arrival_lines.seed(group.id);
-        run.arrival_lines.seed(elsewhere.id);
-        run.keep_offered_lines();
-        assert!(
-            run.arrival_lines.holds(&group.id) && !run.arrival_lines.holds(&elsewhere.id),
-            "iter-29-R1 point 1: only offered groups keep their lines"
-        );
-        run.set_groups(Arc::new(vec![group.clone()]));
         // Arrivals' rows show each group once: a second pick of a shown group only moves the
         // keyboard to its row, and a chosen group that comes into the plan shows there only.
         let rows = |run: &Run| {
@@ -10893,13 +10877,21 @@ mod tests {
         Arc::make_mut(&mut watch).sides.set("watch", true);
         Arc::make_mut(&mut watch).sides.set("rivals", false);
         let edited = Arc::new(vec![watch.clone()]);
-        reopened.set_reads(Uuid::new_v4(), &edited, &level_four);
+        reopened.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &edited,
+            &level_four,
+        );
         assert_eq!(
             preview(&mut reopened, &watch),
             (1000, 200),
             "the saved run keeps both sides"
         );
-        run.set_reads(Uuid::new_v4(), &edited, &level_four);
+        run.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &edited,
+            &level_four,
+        );
         run.undo();
         assert_eq!(
             preview(&mut run, &watch),

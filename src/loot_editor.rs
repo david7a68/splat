@@ -1,7 +1,5 @@
-//! The loot list editor, for an encounter and for one creature's Changes. Each line is a row.
-//! The add field takes the typed words with Enter, and offers the campaign's roll tables and
-//! Library items while the DM types. A roll names its table from a list, so a key that no
-//! table has shows on its row before play.
+//! A loot list, one line per row.
+
 use crate::roll_table::Table;
 use crate::state_context::{Slot, StateContext};
 use splat::content::links::Inside;
@@ -15,14 +13,11 @@ use splat_content::content::creature_filter::{Choices, FactIndex, Filter, Query,
 use splat_content::dice::Random;
 use std::collections::HashMap;
 
-/// The most table suggestions under the quick field.
 pub const MOST_TABLES: usize = 4;
 
 pub const NO_SEPARATOR: &str =
     "Use one row for each item. A ; separates items in the roster table.";
 
-/// Search the same usable items and marked tables as a run. The window shares one index
-/// between all its open lists. Results are kept separately for each field.
 pub struct Catalogue {
     generation: u64,
     pub sources: Arc<Sources>,
@@ -73,8 +68,6 @@ impl Catalogue {
         all.sort_by_key(|&i| &items[i].lower);
         let mut by_name = HashMap::new();
         let mut by_link = HashMap::new();
-        // Full titles take precedence over titles with a price left off. A second match
-        // makes a plain description ambiguous, even when a filter hides one item.
         let mut aliases = HashMap::new();
         for (i, item) in items.iter().enumerate() {
             let name = folded(&item.name);
@@ -122,13 +115,10 @@ impl Catalogue {
         }
     }
 
-    /// A key lookup costs the same for every visible row of the editor.
     pub fn table(&self, key: &str) -> Option<&Table> {
         self.sources.tables.get(*self.by_key.get(key)?)
     }
 
-    /// A count changes the visible words only. An explicit link always wins over
-    /// a matching display name, even if the link no longer works.
     pub fn item(&self, line: &str) -> Option<&Item> {
         let uncounted;
         let line = if line.contains("× ") {
@@ -186,7 +176,6 @@ pub enum Mode {
     Items,
 }
 
-/// Only the last search for this list. Dropping the list releases all its hits.
 #[derive(Default)]
 pub struct Search(std::cell::RefCell<Option<Matches>>);
 
@@ -232,7 +221,6 @@ impl Search {
     }
 }
 
-/// Preview dice belong to this window and have no connection to a running fight.
 pub fn draw(ctx: &StateContext, table: &Table, count: u32) -> Result<Vec<(i64, String)>, String> {
     const DICE: Slot<Random> = Slot::new("loot_preview_dice");
     let mut random = ctx
@@ -257,14 +245,10 @@ pub fn draw(ctx: &StateContext, table: &Table, count: u32) -> Result<Vec<(i64, S
 
 pub const MAX_QTY: u32 = 999_999;
 
-/// Several links on one line are a description. Giving the first the whole
-/// line as an alias would drop the words between it and the last.
 pub fn single_target(line: &str) -> Option<&str> {
     Some(wiki(line)?.target)
 }
 
-/// Only a description or an alias can carry a count. A target such as
-/// `[[2× Gold]]` is a note name, even when it looks like a counted reward.
 pub struct Reward<'a> {
     pub count: u32,
     original: &'a str,
@@ -273,7 +257,6 @@ pub struct Reward<'a> {
 }
 
 impl<'a> Reward<'a> {
-    /// A new description. Keep the DM's words, including any literal prefix.
     pub fn new(line: &'a str) -> Self {
         let link = wiki(line);
         Self {
@@ -298,7 +281,6 @@ impl<'a> Reward<'a> {
         reward
     }
 
-    /// Write a count in the link's alias. Keep the target and the original separator.
     pub fn line(&self, n: u32) -> String {
         if n == self.count {
             return self.original.to_owned();
@@ -320,14 +302,11 @@ impl<'a> Reward<'a> {
     }
 }
 
-/// The campaign's sources, from the index every page shares. The index keeps them, so they
-/// are read once for each load of the campaign.
 pub fn sources(ctx: &StateContext) -> Option<Arc<Sources>> {
     ctx.get(crate::requests::LINK_INDEX)
         .map(|index| index.loot_sources())
 }
 
-/// The table keys in one creature's loot that cannot roll, when the sources are known.
 pub fn missing_in(ctx: &StateContext, loot: Option<&str>) -> Vec<String> {
     match (sources(ctx), loot) {
         (Some(sources), Some(loot)) => {
@@ -338,7 +317,6 @@ pub fn missing_in(ctx: &StateContext, loot: Option<&str>) -> Vec<String> {
     }
 }
 
-/// The words a link line shows: `[[Items/Potion|Potion of Healing]]` reads `Potion of Healing`.
 pub fn shown(line: &str) -> Option<&str> {
     let line = line.trim();
     if let Some(link) = wiki(line) {
@@ -354,7 +332,6 @@ fn wiki(line: &str) -> Option<Inside<'_>> {
     (!inner.contains("]]")).then(|| Inside::of(inner))
 }
 
-/// The line in plain words, for a summary.
 pub fn plain(line: &str) -> String {
     match Loot::parse(line) {
         Loot::Roll { times: 1, key } => format!("a roll on {key}"),
@@ -366,8 +343,6 @@ pub fn plain(line: &str) -> String {
 pub const NO_TABLES: &str =
     "No roll tables yet. In a World note, select Add to roll tables under a table.";
 
-/// After Roll, a count may end in × or have a separate × before the key.
-/// Only a whole word is a separator. A key can start with x.
 fn roll_input(typed: &str) -> Option<(u32, &str)> {
     fn split(s: &str) -> (&str, &str) {
         s.split_once(char::is_whitespace)
@@ -394,12 +369,10 @@ fn roll_input(typed: &str) -> Option<(u32, &str)> {
     ))
 }
 
-/// The count to keep when the DM picks a table, at most `MAX_ROLLS`.
 pub fn typed_times(typed: &str) -> u32 {
     roll_input(typed).map_or(1, |(times, _)| times.clamp(1, MAX_ROLLS))
 }
 
-/// A roll with a count above what one line can hold.
 pub fn too_many(typed: &str) -> bool {
     roll_input(typed).is_some_and(|(times, _)| times > MAX_ROLLS)
 }

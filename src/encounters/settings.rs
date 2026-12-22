@@ -1,0 +1,886 @@
+//! The run settings and the combat folders of a campaign as the DM edits them. An edit keeps the
+//! value the file held, so a change of the file under it shows.
+
+use super::*;
+use crate::design::save_row::{Changed as Edited, Diagnosis, DraftOrigin, Primary};
+use crate::encounter_run::{Phase, RunFolderFault, Standing, UnreadCause};
+use crate::encounter_settings::{
+    CombatFolder, Grouping, ReviewedRuns, Rules, move_runs, run_directory, runs_left, same_folder,
+    save_folder,
+};
+use splat::content::layout::FlagKind;
+use splat_content::recovery::{Drafts, Kind};
+
+#[derive(Clone, Copy)]
+pub enum PartyNumber {
+    Characters,
+    Level,
+}
+
+impl PartyNumber {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Characters => "Characters",
+            Self::Level => "Level",
+        }
+    }
+}
+
+pub struct InspirationChoices {
+    pub rules: Vec<(Uuid, String)>,
+    pub chosen: Option<Uuid>,
+}
+
+pub struct RunForm {
+    pub grouping: Grouping,
+    pub roster_ties: bool,
+    pub inspiration: Option<InspirationChoices>,
+    pub inspiration_unset: bool,
+    pub house_rules: Vec<(Uuid, String, bool)>,
+    pub weigh_for: Option<(u64, u64)>,
+    pub previous_party: Option<(u64, u64)>,
+    rejected: BTreeMap<String, String>,
+    pub has_party: bool,
+    pub weigh_most: (u64, u64),
+}
+
+impl RunForm {
+    pub fn rejected(&self, field: PartyNumber) -> Option<&str> {
+        self.rejected.get(field.label()).map(String::as_str)
+    }
+}
+
+pub struct RunRow<'a> {
+    pub state: design::DraftState<'a>,
+    pub changed: bool,
+}
+
+/// A line over a settings form: what is wrong, and the choices it leaves.
+pub struct Note {
+    pub words: String,
+    pub tone: Tone,
+    pub choices: Vec<(&'static str, NoteAct)>,
+    pub file: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy)]
+pub enum NoteAct {
+    MoveRuns,
+    LeaveRuns,
+    /// Of a folder, or of the rules.
+    KeepMine(Option<CombatFolder>),
+}
+
+fn problem(words: impl Into<String>) -> Note {
+    Note {
+        words: words.into(),
+        tone: Tone::Error,
+        choices: Vec::new(),
+        file: None,
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Edit {
+    was: Value,
+    now: Value,
+}
+
+/// The edited fields by name.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Edits(BTreeMap<String, Edit>);
+
+impl Edits {
+    fn set(&mut self, field: &str, file: Value, now: Value) {
+        if now == file {
+            self.0.remove(field);
+        } else {
+            let edit = self.0.entry(field.into());
+            edit.or_insert(Edit {
+                was: file,
+                now: Value::Null,
+            })
+            .now = now;
+        }
+    }
+
+    fn clash(&self, file: impl Fn(&str) -> Value) -> bool {
+        self.0.iter().any(|(field, edit)| {
+            let file = file(field);
+            edit.was != file && edit.now != file
+        })
+    }
+
+    fn settle(&mut self, file: impl Fn(&str) -> Value) {
+        self.0.retain(|field, edit| edit.now != file(field));
+    }
+
+    fn keep(&mut self, file: impl Fn(&str) -> Value) {
+        for (field, edit) in &mut self.0 {
+            edit.was = file(field);
+        }
+    }
+}
+
+const GROUPING: &str = "grouping";
+const TIES: &str = "roster_ties";
+const INSPIRATION: &str = "inspiration";
+const PARTY: &str = "party";
+
+/// The value of a field in the file. A field with another name is a house rule in play.
+fn rule(rules: &Rules, field: &str) -> Value {
+    let value = match field {
+        GROUPING => serde_yaml_ng::to_value(rules.initiative.grouping),
+        TIES => Ok(rules.initiative.roster_ties.into()),
+        INSPIRATION => serde_yaml_ng::to_value(rules.inspiration_choice),
+        PARTY => serde_yaml_ng::to_value(rules.weigh_for),
+        id => Ok(rules.in_play.iter().any(|on| on.to_string() == id).into()),
+    };
+    value.unwrap_or_default()
+}
+
+fn put<T: serde::de::DeserializeOwned>(to: &mut T, value: &Value) {
+    if let Ok(value) = serde_yaml_ng::from_value(value.clone()) {
+        *to = value;
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct RulesDraft {
+    edits: Edits,
+    /// Party numbers that are not in range yet.
+    typed: BTreeMap<String, String>,
+    party_before: Option<crate::difficulty::Stated>,
+}
+
+impl RulesDraft {
+    fn over(&self, file: &Rules) -> Rules {
+        let mut rules = file.clone();
+        for (field, edit) in &self.edits.0 {
+            match field.as_str() {
+                GROUPING => put(&mut rules.initiative.grouping, &edit.now),
+                TIES => put(&mut rules.initiative.roster_ties, &edit.now),
+                INSPIRATION => put(&mut rules.inspiration_choice, &edit.now),
+                PARTY => put(&mut rules.weigh_for, &edit.now),
+                id => {
+                    rules.in_play.retain(|on| on.to_string() != *id);
+                    if edit.now == Value::Bool(true) {
+                        rules.in_play.extend(Uuid::parse_str(id));
+                    }
+                }
+            }
+        }
+        rules
+    }
+
+    fn is_empty(&self) -> bool {
+        self.edits.0.is_empty() && self.typed.is_empty()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Settings {
+    rules: RulesDraft,
+    folders: Edits,
+    /// The form that the last save wrote: a folder's label, or `RULES`.
+    saved: Option<&'static str>,
+    failed: BTreeMap<&'static str, String>,
+    left: Memo<Revision, Arc<RunsLeft>>,
+    pub acts: Acts<Encounters>,
+}
+
+const RULES: &str = "Run settings";
+const HOUSE_RULE: &str = "house rule";
+const CHOOSE_CONFLICT: &str = "Keep your changes below, or discard them.";
+const CHOOSE_MOVE: &str = "Choose below to move the runs or not.";
+
+impl Settings {
+    /// Meet the file as it is after a read.
+    pub fn read(&mut self, file: &crate::encounter_settings::Options) {
+        self.rules.edits.settle(|field| rule(&file.rules, field));
+        self.folders.settle(|label| folder_value(file, label));
+    }
+
+    /// The form was edited: what was said about it ends.
+    fn edited(&mut self, form: &'static str) {
+        self.acts.changed(form);
+        self.failed.remove(form);
+        self.saved.take_if(|saved| *saved == form);
+    }
+}
+
+fn folder_value(file: &crate::encounter_settings::Options, label: &str) -> Value {
+    let kind = CombatFolder::ALL
+        .into_iter()
+        .find(|kind| kind.label() == label);
+    kind.map_or(Value::Null, |kind| kind.value(file).as_str().into())
+}
+
+/// What stays in the old run folder.
+#[derive(Default)]
+struct RunsLeft {
+    files: usize,
+    unfinished: usize,
+    unread: usize,
+    foreign: usize,
+    duplicate: bool,
+    single: Option<String>,
+    reviewed: ReviewedRuns,
+}
+
+impl RunsLeft {
+    fn has_files(&self) -> bool {
+        self.files + self.unread + self.foreign > 0
+    }
+
+    fn movable(&self) -> bool {
+        self.files > 0 && !self.duplicate
+    }
+
+    fn review(runs: &snapshot::Runs) -> Self {
+        let mut left = Self::default();
+        for row in runs.rows.iter() {
+            let print = runs
+                .rows
+                .observed_file(&row.path)
+                .and_then(|file| file.print);
+            left.reviewed.record(row.path.clone(), print);
+            if print.is_none() {
+                left.unread += 1;
+                continue;
+            }
+            left.files += 1;
+            left.unfinished += usize::from(row.standing == Standing::Unfinished);
+            if runs.rows.len() == 1 && runs.unread_files.is_empty() {
+                let state = row.label.split(" · Last: ").next().unwrap_or(&row.label);
+                left.single = Some(format!("{} ({state}).", row.encounter));
+            }
+            let twin = row
+                .id
+                .is_some_and(|id| runs.rows.with_id(id).nth(1).is_some());
+            left.duplicate |= twin;
+        }
+        for file in runs.unread_files.values() {
+            match file.cause {
+                UnreadCause::NotAFile => continue,
+                UnreadCause::Foreign => left.foreign += 1,
+                _ => left.unread += 1,
+            }
+            left.reviewed.record(file.path.to_path_buf(), None);
+        }
+        left
+    }
+
+    fn words(&self, saved: &str) -> String {
+        let mut words = self.single.clone().unwrap_or_else(|| {
+            let runs = design::count(self.files, "saved run", "saved runs");
+            let are = if self.unfinished == 1 { "is" } else { "are" };
+            format!("{runs} in {saved}. {} {are} unfinished.", self.unfinished)
+        });
+        if self.unread > 0 {
+            let they = if self.unread == 1 {
+                "it is"
+            } else {
+                "they are"
+            };
+            let n = self.unread;
+            words += &format!(" Splat cannot read {n}, so whether {they} unfinished is unknown.");
+        }
+        if self.foreign > 0 {
+            let files = design::count(self.foreign, "file", "files");
+            words += &format!(" Other campaigns own {files}.");
+        }
+        if self.foreign + self.unread > 0 {
+            words += " These files stay here.";
+        }
+        if self.duplicate {
+            words += " Resolve duplicate run IDs before moving runs.";
+        } else if self.files > 0 {
+            words += " Move runs and save transfers this campaign’s runs. You cannot undo a move.";
+        }
+        words
+            + &format!(
+                " Save without moving leaves all files in {saved}. Splat will no longer list them."
+            )
+    }
+}
+
+fn unread_choices(snapshot: &Snapshot, campaign: Uuid) -> Vec<(usize, String)> {
+    let note = snapshot.catalogue.entries.get(&campaign);
+    let flags = note.into_iter().flat_map(|note| &note.entry.flags);
+    flags
+        .filter(|flag| flag.kind == FlagKind::RuleChoice)
+        .map(|flag| (flag.line, flag.message.clone()))
+        .collect()
+}
+
+impl Encounters {
+    pub fn recover_settings(&mut self, drafts: &mut Drafts) {
+        if self.active.as_ref().map(|active| active.id) != drafts.campaign() {
+            return;
+        }
+        let (draft, kept) = drafts.claim::<RulesDraft>(&self.draft_editor, Kind::RUN_SETTINGS);
+        if let Some(kept) = kept {
+            self.settings.rules = kept;
+            if let Some(snapshot) = &self.snapshot {
+                self.settings.read(&snapshot.options);
+            }
+        }
+        draft.changes(drafts, self.settings_unsaved(), || &self.settings.rules);
+    }
+
+    pub fn settings_acts(&mut self) -> &mut Acts<Self> {
+        &mut self.settings.acts
+    }
+
+    /// The results of the run settings, or of one folder.
+    pub fn settings_results(
+        &self,
+        folder: Option<CombatFolder>,
+    ) -> impl Iterator<Item = &design::acts::Act<Self>> {
+        let folder = folder.map(CombatFolder::label);
+        self.settings
+            .acts
+            .newest_first()
+            .filter(move |act| match folder {
+                Some(folder) => act.object == folder,
+                None => [RULES, HOUSE_RULE].iter().any(|form| act.object == *form),
+            })
+    }
+
+    pub fn settings_unsaved(&self) -> bool {
+        !self.settings.rules.is_empty()
+    }
+
+    pub fn folder_unsaved(&self, kind: CombatFolder) -> bool {
+        self.settings.folders.0.contains_key(kind.label())
+    }
+
+    pub fn edited_folder(&self) -> Option<CombatFolder> {
+        CombatFolder::ALL
+            .into_iter()
+            .find(|&kind| self.folder_unsaved(kind))
+    }
+
+    pub(crate) fn settings_draft_waits(&self) -> Option<&'static str> {
+        if self.settings_unsaved() {
+            Some("Save or discard the changes in Campaign, Rules and runs first.")
+        } else if self.edited_folder().is_some() {
+            Some("Save or discard the folder changes in Campaign, Link and folder first.")
+        } else {
+            None
+        }
+    }
+
+    pub fn run_settings_prepare(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        self.poll(ctx, campaigns);
+    }
+
+    pub fn run_form(&self) -> Option<RunForm> {
+        let snapshot = self.snapshot.as_ref()?;
+        let draft = &self.settings.rules;
+        let now = draft.over(&snapshot.options.rules);
+        let rules = &now.inspiration_rules;
+        let named = rules
+            .iter()
+            .map(|rule| (rule.id, format!("{}: {}", rule.name, rule.effect.effect())));
+        let numbers = |party: crate::difficulty::Stated| (party.count, party.level);
+        let house = now.house_rules.iter();
+        Some(RunForm {
+            grouping: now.initiative.grouping,
+            roster_ties: now.initiative.roster_ties,
+            inspiration_unset: rules.len() > 1 && now.inspiration().is_none(),
+            inspiration: (rules.len() > 1).then(|| InspirationChoices {
+                rules: named.collect(),
+                chosen: now.inspiration_choice,
+            }),
+            house_rules: house
+                .map(|(id, name)| (*id, name.clone(), now.in_play.contains(id)))
+                .collect(),
+            weigh_for: now.weigh_for.map(numbers),
+            rejected: draft.typed.clone(),
+            previous_party: draft.party_before.map(numbers),
+            has_party: !snapshot.scale.party.is_empty(),
+            weigh_most: crate::encounter_settings::WEIGH_FOR_MOST,
+        })
+    }
+
+    fn set_rule(&mut self, field: &str, value: impl Serialize) {
+        if let (Some(snapshot), Ok(value)) = (&self.snapshot, serde_yaml_ng::to_value(value)) {
+            let file = rule(&snapshot.options.rules, field);
+            self.settings.rules.edits.set(field, file, value);
+            self.settings.edited(RULES);
+        }
+    }
+
+    pub fn set_grouping(&mut self, mode: Grouping) {
+        self.set_rule(GROUPING, mode);
+    }
+
+    pub fn set_roster_ties(&mut self, on: bool) {
+        self.set_rule(TIES, on);
+    }
+
+    pub fn set_inspiration(&mut self, id: Uuid) {
+        self.set_rule(INSPIRATION, id);
+    }
+
+    pub fn set_in_play(&mut self, id: Uuid, on: bool) {
+        self.set_rule(&id.to_string(), on);
+    }
+
+    pub fn set_weigh_for(&mut self, stated: Option<(u64, u64)>) {
+        let (most, highest) = crate::encounter_settings::WEIGH_FOR_MOST;
+        let stated = stated.map(|(count, level)| crate::difficulty::Stated {
+            count: count.clamp(1, most),
+            level: level.clamp(1, highest),
+        });
+        let form = self.run_form().filter(|_| stated.is_none());
+        self.settings.rules.party_before = form
+            .and_then(|form| form.weigh_for)
+            .map(|(count, level)| crate::difficulty::Stated { count, level });
+        if stated.is_none() {
+            self.settings.rules.typed.clear();
+        }
+        self.set_rule(PARTY, stated);
+    }
+
+    pub fn review_party(&mut self, field: PartyNumber, input: &Result<i64, String>) {
+        let form = self.run_form();
+        let Some((mut count, mut level)) = form.and_then(|form| form.weigh_for) else {
+            return;
+        };
+        let typed = &mut self.settings.rules.typed;
+        match input {
+            Ok(number) => {
+                typed.remove(field.label());
+                let number = u64::try_from(*number).unwrap_or(1);
+                match field {
+                    PartyNumber::Characters => count = number,
+                    PartyNumber::Level => level = number,
+                }
+            }
+            Err(words) => {
+                typed.insert(field.label().into(), words.clone());
+            }
+        }
+        self.set_weigh_for(Some((count, level)));
+    }
+
+    /// Why the settings cannot be written now.
+    fn settings_wait(&self, draft: bool, save: bool) -> Option<&'static str> {
+        if draft {
+            return Some("Save or discard the open encounter first.");
+        }
+        let running = matches!(self.run.as_ref()?.state().phase, Phase::Running);
+        Some(match (running, save) {
+            (true, true) => "Pause the fight to save run settings.",
+            (false, true) => "Close the fight to save run settings.",
+            (true, false) => "Pause the fight first. Making a note also puts its rule in play.",
+            (false, false) => "Close the fight first. Making a note also puts its rule in play.",
+        })
+    }
+
+    fn form_state<'a>(&self, form: &'static str, changed: bool) -> design::DraftState<'a> {
+        let edited = if changed { Edited::Yes } else { Edited::No };
+        let state = design::DraftState::new(DraftOrigin::Saved, edited, Primary::Draft);
+        let state = state.locks_campaign();
+        if self.settings.saved == Some(form) {
+            state.just_saved()
+        } else if self.settings.failed.contains_key(form) {
+            state.not_saved()
+        } else {
+            state
+        }
+    }
+
+    pub fn run_row<'a>(&mut self, active: &Campaign) -> Option<RunRow<'a>> {
+        let snapshot = self.snapshot.as_ref()?;
+        let draft = &self.settings.rules;
+        let changed = self.settings_unsaved();
+        let mut state = self.form_state(RULES, changed);
+        let lines = unread_choices(snapshot, active.id);
+        let lines: Vec<_> = lines.iter().map(|(line, _)| line.to_string()).collect();
+        if !lines.is_empty() {
+            let s = if lines.len() == 1 { "" } else { "s" };
+            let lines = splat_campaign::and_list(&lines);
+            state = state.repairs(format!(
+                "Save replaces the unread choice on line{s} {lines} with these settings"
+            ));
+        }
+        if let Some(wait) = self.settings_wait(self.draft_dirty(), true) {
+            state = state.waits(wait);
+        } else if draft
+            .edits
+            .clash(|field| rule(&snapshot.options.rules, field))
+        {
+            state = state.waits(CHOOSE_CONFLICT);
+        } else if !draft.typed.is_empty() {
+            state = state.waits("Correct the fallback party numbers first.");
+        }
+        Some(RunRow { state, changed })
+    }
+
+    pub fn save_run_settings(&mut self, active: &Campaign) {
+        if !self.run_row(active).is_some_and(|row| row.state.can_save()) {
+            return;
+        }
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let mut options = snapshot.options.clone();
+        options.rules = self.settings.rules.over(&options.rules);
+        let wrote = options.save(active, &snapshot.campaign_text);
+        self.settings.edited(RULES);
+        match wrote {
+            Ok(()) => {
+                self.settings.rules = RulesDraft::default();
+                self.settings.saved = Some(RULES);
+                self.read_after_write();
+            }
+            Err(error) => {
+                self.settings.failed.insert(RULES, error);
+            }
+        }
+    }
+
+    pub fn discard_run_settings(&mut self) {
+        let draft = std::mem::take(&mut self.settings.rules);
+        self.settings.edited(RULES);
+        let words = "Discarded the run settings draft.";
+        let undo = "Undo discard of Run settings";
+        self.settings.acts.done(RULES, words, undo, move |world| {
+            world.settings.rules = draft.clone();
+            Ok(())
+        });
+    }
+
+    pub fn say_settings_error(&mut self, error: String) {
+        self.settings.failed.insert(RULES, error);
+    }
+
+    /// What is wrong with the rules in `Campaign.md`.
+    pub fn rule_warnings(&self, active: &Campaign) -> Vec<Note> {
+        let snapshot = self.snapshot.as_ref();
+        let mut notes: Vec<_> = snapshot
+            .map(|snapshot| unread_choices(snapshot, active.id))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, words)| Note {
+                tone: Tone::Warning,
+                ..problem(words)
+            })
+            .collect();
+        if let Some(last) = notes.last_mut() {
+            last.file = Some(active.path.join("Campaign.md"));
+        }
+        notes
+    }
+
+    pub fn run_settings_notes(&self) -> Vec<Note> {
+        let mut notes = Vec::new();
+        let clash = |snapshot: &Snapshot| {
+            let edits = &self.settings.rules.edits;
+            edits.clash(|field| rule(&snapshot.options.rules, field))
+        };
+        if self.snapshot.as_ref().is_some_and(clash) {
+            notes.push(Note {
+                tone: Tone::Warning,
+                choices: vec![("Keep my changes", NoteAct::KeepMine(None))],
+                ..problem("A rule you changed was changed in Campaign.md too, after your edit.")
+            });
+        }
+        notes.extend(self.settings.failed.get(RULES).map(problem));
+        notes
+    }
+
+    // House rules.
+
+    pub fn house_rule_notes(&self) -> Option<usize> {
+        Some(self.snapshot.as_ref()?.options.rules.house_rules.len())
+    }
+
+    pub fn make_house_rule_blocked(&self) -> Option<&'static str> {
+        if self.snapshot.is_none() {
+            return Some("Wait for the campaign’s settings to be read.");
+        }
+        let rules = self.settings_unsaved();
+        let rules = rules.then_some("Save or discard the changes in Rules and runs first.");
+        self.settings_wait(self.draft_dirty(), false).or(rules)
+    }
+
+    pub fn make_house_rule_note(&mut self, active: &Campaign) -> Result<(), String> {
+        if let Some(reason) = self.make_house_rule_blocked() {
+            return Err(reason.to_owned());
+        }
+        let made = crate::encounter_settings::make_house_rule_note(active)?;
+        let words = format!("Made {} and put it in play.", made.entry.name);
+        let (act, id) = (made.act, made.entry.id);
+        let undo = "Undo add house rule note";
+        self.settings
+            .acts
+            .done(HOUSE_RULE, words, undo, move |world| {
+                act.undo()?;
+                world.read_after_write();
+                Ok(())
+            });
+        let edit = move |world: &mut Self| world.wants_rule = Some(id);
+        self.settings.acts.offer("Edit rule", edit);
+        self.read_after_write();
+        Ok(())
+    }
+
+    pub fn made_rule(&self) -> Option<&design::acts::Act<Self>> {
+        self.settings.acts.of(HOUSE_RULE)
+    }
+
+    // Folders.
+
+    pub fn folder(&self, kind: CombatFolder) -> Option<&str> {
+        let file = kind.value(&self.snapshot.as_ref()?.options).as_str();
+        let edit = self.settings.folders.0.get(kind.label());
+        Some(edit.and_then(|edit| edit.now.as_str()).unwrap_or(file))
+    }
+
+    pub fn want_run_folder_focus(&mut self) {
+        self.run_folder_focus = true;
+    }
+
+    pub fn take_run_folder_focus(&mut self) -> bool {
+        std::mem::take(&mut self.run_folder_focus)
+    }
+
+    pub fn set_folder(&mut self, kind: CombatFolder, words: &str) {
+        if kind == CombatFolder::Runs
+            && !self.folder_unsaved(kind)
+            && let Some(active) = self.active.clone()
+        {
+            self.read_runs_again(&active);
+        }
+        if let Some(snapshot) = &self.snapshot {
+            let file = folder_value(&snapshot.options, kind.label());
+            self.settings.folders.set(kind.label(), file, words.into());
+            self.settings.edited(kind.label());
+        }
+    }
+
+    pub fn folder_locked(&self, kind: CombatFolder) -> bool {
+        kind == CombatFolder::Runs && self.draft_dirty()
+    }
+
+    fn folder_clash(&self, kind: CombatFolder) -> bool {
+        let edit = self.settings.folders.0.get(kind.label());
+        let file = self.snapshot.as_ref();
+        let file = file.map(|snapshot| folder_value(&snapshot.options, kind.label()));
+        edit.zip(file)
+            .is_some_and(|(edit, file)| edit.was != file && edit.now != file)
+    }
+
+    /// What a change of the run folder leaves behind; nothing when there is no change.
+    fn runs_left_now(&mut self, active: &Campaign) -> Result<Option<Arc<RunsLeft>>, String> {
+        let words = self.folder(CombatFolder::Runs).unwrap_or_default();
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return Ok(None);
+        };
+        if !self.folder_unsaved(CombatFolder::Runs) {
+            return Ok(None);
+        }
+        let target = run_directory(words, active)?;
+        if target.is_file() {
+            return Err("Choose a folder for saved runs, not a file.".into());
+        }
+        let source = snapshot.runs_directory(active);
+        if source.map_or(true, |source| same_folder(&source, &target)) {
+            return Ok(None);
+        }
+        match &snapshot.runs.unread {
+            None | Some(RunFolderFault::Missing(_)) => {}
+            Some(fault) => return Err(fault.message()),
+        }
+        let left = self
+            .settings
+            .left
+            .get_or(snapshot.runs.read.revision(), || {
+                Arc::new(RunsLeft::review(&snapshot.runs))
+            });
+        Ok(left.has_files().then(|| Arc::clone(left)))
+    }
+
+    pub fn folder_row<'a>(&mut self, kind: CombatFolder, active: &Campaign) -> Option<RunRow<'a>> {
+        let runs = kind == CombatFolder::Runs;
+        let left = if runs {
+            self.runs_left_now(active)
+        } else {
+            Ok(None)
+        };
+        let file = kind.value(&self.snapshot.as_ref()?.options);
+        let changed = self.folder_unsaved(kind);
+        let mut state = self.form_state(kind.label(), changed);
+        if !changed && file.problem().is_some() {
+            state = state.check(Diagnosis::unreadable());
+        }
+        if let Some(wait) = self.settings_wait(self.folder_locked(kind), true) {
+            state = state.waits(wait);
+        } else if self.folder_clash(kind) {
+            state = state.waits(CHOOSE_CONFLICT);
+        } else {
+            state = match left {
+                Err(_) => state.waits("Check the run folder below."),
+                Ok(Some(left)) if left.movable() => state.commits_elsewhere(CHOOSE_MOVE),
+                Ok(Some(_)) => {
+                    state.commits_elsewhere("Choose below to leave these files in place.")
+                }
+                Ok(None) => state,
+            };
+        }
+        Some(RunRow { state, changed })
+    }
+
+    pub fn save_folder(&mut self, kind: CombatFolder, active: &Campaign) {
+        self.commit_folder(kind, active, None);
+    }
+
+    /// `runs`: the DM chose to move the runs, or to leave them.
+    fn commit_folder(&mut self, kind: CombatFolder, active: &Campaign, runs: Option<bool>) {
+        let held = self.settings_wait(self.folder_locked(kind), true).is_some();
+        if held || !self.folder_unsaved(kind) || self.folder_clash(kind) {
+            return;
+        }
+        let words = self.folder(kind).unwrap_or_default().trim().to_owned();
+        let wrote = self.write_folder(kind, &words, active, runs);
+        self.settings.edited(kind.label());
+        match wrote {
+            Ok(warning) => {
+                self.settings.folders.0.remove(kind.label());
+                self.settings.saved = Some(kind.label());
+                self.settings
+                    .failed
+                    .extend(warning.map(|words| (kind.label(), words)));
+                self.read_after_write();
+            }
+            Err(error) => {
+                self.settings.failed.insert(kind.label(), error);
+                if kind == CombatFolder::Runs {
+                    self.read_runs_again(active);
+                }
+            }
+        }
+    }
+
+    fn write_folder(
+        &mut self,
+        kind: CombatFolder,
+        words: &str,
+        active: &Campaign,
+        runs: Option<bool>,
+    ) -> Result<Option<String>, String> {
+        let left = match kind {
+            CombatFolder::Runs => self.runs_left_now(active)?,
+            _ => None,
+        };
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let baseline = &snapshot.campaign_text;
+        if kind == CombatFolder::Runs
+            && let Ok(source) = snapshot.runs_directory(active)
+        {
+            let target = run_directory(words, active)?;
+            match (left, runs) {
+                (None, _) if runs_left(&source, &target)?.is_empty() => {}
+                (Some(left), Some(true)) if left.movable() => {
+                    let old = snapshot.options.folder.as_str();
+                    return move_runs(words, old, active, baseline, &left.reviewed);
+                }
+                (Some(left), Some(false)) => left.reviewed.check(&source, &target)?,
+                _ => return Err(CHOOSE_MOVE.into()),
+            }
+        }
+        save_folder(kind, words, active, baseline).map(|_| None)
+    }
+
+    pub fn discard_folder(&mut self, kind: CombatFolder) {
+        let label = kind.label();
+        let Some(edit) = self.settings.folders.0.remove(label) else {
+            return;
+        };
+        self.settings.edited(label);
+        let words = design::outcome::discarded_draft(label);
+        let undo = format!("Undo discard of {}", label.to_lowercase());
+        self.settings
+            .acts
+            .done(label, words.as_str(), undo, move |world| {
+                world.settings.folders.0.insert(label.into(), edit.clone());
+                Ok(())
+            });
+    }
+
+    pub fn folder_notes(&mut self, kind: CombatFolder, active: &Campaign) -> Vec<Note> {
+        let left = match kind {
+            CombatFolder::Runs => self.runs_left_now(active),
+            _ => Ok(None),
+        };
+        let clash = self.folder_clash(kind);
+        let held = self.has_run() || self.draft_dirty() || clash;
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let file = kind.value(&snapshot.options);
+        let saved = file.as_str();
+        let mut notes = Vec::new();
+        match left {
+            Err(error) => notes.push(problem(error)),
+            Ok(Some(left)) => {
+                let mut choices = vec![("Save without moving", NoteAct::LeaveRuns)];
+                if left.movable() {
+                    choices.insert(0, ("Move runs and save", NoteAct::MoveRuns));
+                }
+                notes.push(Note {
+                    tone: Tone::Warning,
+                    choices: if held { Vec::new() } else { choices },
+                    ..problem(left.words(saved))
+                });
+            }
+            Ok(None) => {}
+        }
+        if !self.folder_unsaved(kind) {
+            notes.extend(file.problem().map(problem));
+        }
+        if clash {
+            let now = match saved.trim() {
+                "" => "The file has no valid folder name.".to_owned(),
+                saved => format!("The file now names {saved}."),
+            };
+            let label = kind.label();
+            notes.push(Note {
+                tone: Tone::Warning,
+                choices: vec![("Keep my changes", NoteAct::KeepMine(Some(kind)))],
+                ..problem(format!(
+                    "{label} changed in Campaign.md after your edit. {now}"
+                ))
+            });
+        }
+        notes.extend(self.settings.failed.get(kind.label()).map(problem));
+        notes
+    }
+
+    pub fn note_act(&mut self, act: NoteAct) {
+        let (Some(active), Some(snapshot)) = (self.active.clone(), &self.snapshot) else {
+            return;
+        };
+        let options = &snapshot.options;
+        match act {
+            NoteAct::MoveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(true)),
+            NoteAct::LeaveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(false)),
+            NoteAct::KeepMine(None) => {
+                self.settings
+                    .rules
+                    .edits
+                    .keep(|field| rule(&options.rules, field));
+            }
+            NoteAct::KeepMine(Some(kind)) => {
+                if let Some(edit) = self.settings.folders.0.get_mut(kind.label()) {
+                    edit.was = folder_value(options, kind.label());
+                }
+            }
+        }
+    }
+}

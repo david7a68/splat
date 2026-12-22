@@ -58,7 +58,7 @@ pub mod spell;
 pub mod spell_list;
 pub mod spell_rolls;
 pub mod uses;
-pub use markdown::{body_text, inline_text, note_events, source_events};
+pub use markdown::{DataFence, body_text, inline_text, note_events, source_events};
 mod shared;
 mod shared_text;
 pub use shared_text::SharedText;

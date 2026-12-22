@@ -500,15 +500,15 @@ fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let (draft, disk) = (draft.clone(), disk.clone());
     let message = kit::Message::new(
         kit::Tone::Warning,
-        "Timeline.md changed on disk. Choose the version to keep. You can undo your choice.",
+        "Timeline.md changed on disk. Choose the version to keep.",
     )
     .copy_draft("timeline-copy-draft", draft.clone())
     .draft_choices(
         ("timeline-overwrite", "Overwrite with my draft"),
         ("timeline-reload", crate::design::RELOAD_DRAFT),
-        kit::outcome::DraftRisk::ConfirmNext,
+        kit::outcome::DraftRisk::Write,
         kit::on_edit(cx, move |root, choice| match choice {
-            DraftChoice::Keep => root.app.timeline.overwrite(&draft, disk.clone()),
+            DraftChoice::Keep => root.app.timeline.overwrite(&draft, &disk),
             DraftChoice::Discard => root.app.timeline.use_disk(),
         }),
     );

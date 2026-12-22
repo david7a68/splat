@@ -46,17 +46,6 @@ pub use design::layout;
 /// The ownership and cost parts of `design` (kept results, the save row, per-change caches),
 /// public only so that their compile-fail doc tests can name them. The app uses them through
 /// `design`.
-/// The DM screen's rule of a tile kind's kept state (`view_state!`), public only so that its
-/// macro and its compile-fail doc tests can name it.
-/// The DM screen's file, public only so that its compile-fail doc tests can name it.
-#[doc(hidden)]
-pub mod screen_file {
-    pub use crate::screen::{DmScreen, FileName, ScreenFile};
-}
-#[doc(hidden)]
-pub mod tile_state {
-    pub use crate::gui::pages::screen::ViewState;
-}
 #[doc(hidden)]
 pub mod ownership {
     pub use crate::design::components::ResultOrder;
@@ -207,9 +196,9 @@ struct Splat {
     screen: screen::DmScreen,
     /// What the UI state keeps for the DM screen: the row height and the grid shown.
     screen_kept: screen::Kept,
-    /// The DM screen tile whose plan act this frame runs (`tiles::encounters`): a fight that
-    /// does not start says why in that tile, in place of a move to Encounters.
-    plan_asker: Option<screen::TabKey>,
+    /// A DM screen tile asked for this frame's plan act: a fight that does not start says why
+    /// there, in place of a move to Encounters.
+    plan_on_screen: bool,
 }
 
 impl library::Desk for Splat {
@@ -269,7 +258,7 @@ impl Default for Splat {
             recovery: Default::default(),
             screen: Default::default(),
             screen_kept: Default::default(),
-            plan_asker: None,
+            plan_on_screen: false,
         }
     }
 }
@@ -645,7 +634,7 @@ impl Splat {
             .is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
         self.carry_key = Some(key);
-        let state = timeline::party_state(self.timeline.events(), session);
+        let state = self.timeline.party_state(session);
         let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
             .map(|_| {
@@ -802,7 +791,7 @@ impl Splat {
         }
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
-        let day = timeline::day_now(self.timeline.events());
+        let day = self.timeline.shape().day_now();
         let start_blocked = self.encounters.plan_blocked();
         // A Log line whose entry is gone waits for no one; the footer says its words.
         if let Some(index) = self.lookup.index() {
@@ -982,8 +971,7 @@ impl Splat {
         let Some(campaign) = self.campaigns.active_campaign() else {
             return;
         };
-        self.encounters
-            .start_fight_with(fight, &campaign, self.campaigns.modules());
+        self.encounters.start_fight_with(fight, &campaign);
         if self.encounters.go_to_run.is_none() {
             self.page = Page::Encounters;
         }
@@ -1011,14 +999,11 @@ impl Splat {
             format!("Added “{title}” to the Timeline."),
             format!("Undo add {title}"),
             {
-                let (event, made) = (event.clone(), made.clone());
-                move |app| {
-                    app.remove_tracker_event(&event, ticket)?;
-                    app.trackers.event_removed(&made);
-                    Ok(())
-                }
+                let event = event.clone();
+                move |app| app.remove_tracker_event(&event, ticket)
             },
         );
+        self.trackers.event_added(made.clone(), event);
         self.tracker_events.offer("Show event", move |app| {
             app.trackers.wants_event = Some(shown.clone());
         });
@@ -1255,7 +1240,6 @@ impl Splat {
         if self.file_writes.changed() {
             self.campaigns.end_superseded();
             self.sessions.end_superseded();
-            self.encounters.end_superseded();
             self.world_page.reader.end_superseded();
             self.lookup.reader.end_superseded();
             self.world_page.creations.end_superseded();
@@ -1278,11 +1262,9 @@ impl Splat {
             self.lookup.open_destination(&to);
             ctx.request_repaint();
         }
-        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
-            && let Some(campaign) = self.campaigns.active_campaign()
-        {
+        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY) {
             self.encounters
-                .choose_entry(ctx, &campaign, &self.campaigns, package, entry);
+                .choose_entry(&self.campaigns, package, entry, "This creature");
         }
         if let Some(root) = self
             .campaign_content
@@ -1381,7 +1363,7 @@ impl Splat {
         }
         if std::mem::take(&mut self.campaigns.wants_encounters) {
             self.page = Page::Encounters;
-            if self.encounters.list_header().new_blocked.is_none()
+            if self.encounters.new_blocked().is_none()
                 && crate::design::first_unsaved(&self.encounters).is_none()
             {
                 self.encounters.new_encounter();
@@ -1401,9 +1383,6 @@ impl Splat {
         }
         if let Some((old, new)) = self.encounters.renamed_group.take() {
             self.sessions.rename_links(&old, &new);
-        }
-        if let Some(ticket) = self.sessions.wants_group_undo.take() {
-            self.encounters.undo_group_discard_in_plan(ticket);
         }
         if let Some(group) = self.sessions.wants_arrivals.take()
             && self.encounters.run_takes_arrivals()
@@ -1440,10 +1419,8 @@ impl Splat {
                     || !self.encounters.plan_refusal_stands(group) =>
             {
                 self.sessions.plan_group_refused = None;
-                self.encounters.forget_plan_refusal();
             }
-            Some(_) => {}
-            None => self.encounters.forget_plan_refusal(),
+            _ => {}
         }
         // The editor's way back belongs to its route: leaving the editor another way ends it.
         if self.page != Page::Encounters {
@@ -1465,12 +1442,19 @@ impl Splat {
         if std::mem::take(&mut self.trackers.wants_house_rule_note) {
             self.make_house_rule_note();
         }
+        if let Some(id) = self.encounters.wants_rule.take()
+            && let Some(campaign) = &active
+        {
+            self.library.refresh_destination(&campaign.path);
+            self.library.edit_copy(id);
+            self.page = Page::Library;
+        }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::Link);
             self.encounters.want_run_folder_focus();
         }
-        let asker = self.plan_asker.take();
+        let on_screen = std::mem::take(&mut self.plan_on_screen);
         if let Some(campaign) = &active {
             if std::mem::take(&mut self.sessions.wants_runs_refresh) {
                 self.encounters.read_runs_again(campaign);
@@ -1481,24 +1465,18 @@ impl Splat {
                 || self.sessions.wants_continue.is_some();
             if let Some(path) = self.sessions.wants_fight.take() {
                 self.encounters
-                    .run_path(&path, campaign, self.campaigns.modules());
+                    .list_act(encounters::ListAction::Run(path), campaign);
             }
             if let Some(path) = self.sessions.wants_saved_run.take() {
                 self.encounters.open_saved_run(&path, campaign);
             }
             if let Some(target) = self.sessions.wants_resume.take() {
-                self.encounters.list_act(
-                    encounters::ListAction::Resume(target),
-                    campaign,
-                    &self.campaigns,
-                );
+                self.encounters
+                    .list_act(encounters::ListAction::Resume(target), campaign);
             }
             if let Some(target) = self.sessions.wants_continue.take() {
-                self.encounters.list_act(
-                    encounters::ListAction::ContinueFight(target),
-                    campaign,
-                    &self.campaigns,
-                );
+                self.encounters
+                    .list_act(encounters::ListAction::ContinueFight(target), campaign);
             }
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);
@@ -1514,7 +1492,7 @@ impl Splat {
                 );
             }
             // Give the answer to the plan or tile that asked to open the fight.
-            if asked && asker.is_none() && self.page == Page::Sessions {
+            if asked && !on_screen && self.page == Page::Sessions {
                 let why = self
                     .encounters
                     .go_to_run
@@ -1527,16 +1505,12 @@ impl Splat {
                 }
                 self.sessions.plan_fight_answer(why);
             } else if asked && self.encounters.go_to_run.is_none() {
-                match asker {
-                    Some(key) => {
-                        let words = screen::FreeWords::of(
-                            self.encounters
-                                .take_refusal()
-                                .unwrap_or_else(|| "The fight did not start.".to_owned()),
-                        );
-                        self.screen.refused(&key, words);
-                    }
-                    None => self.page = Page::Encounters,
+                if on_screen {
+                    let words = self.encounters.take_refusal();
+                    let words = words.unwrap_or_else(|| "The fight did not start.".to_owned());
+                    self.screen.acts.refuse(words);
+                } else {
+                    self.page = Page::Encounters;
                 }
             }
         }
@@ -1656,7 +1630,8 @@ impl Splat {
         if std::mem::take(&mut self.timeline_page.play_current) {
             self.sessions.play_current();
         }
-        if let Some(session) = self.timeline_page.open_session.take() {
+        let wanted = self.timeline_page.open_session.take();
+        if let Some(session) = wanted.or_else(|| self.timeline.wants_session.take()) {
             self.sessions.open(session);
             self.page = Page::Sessions;
         }
@@ -1895,7 +1870,6 @@ impl Splat {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
             self.rail_preview = None;
-            self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
             let left = self.shown_page;

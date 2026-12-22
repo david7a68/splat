@@ -384,7 +384,7 @@ impl Splat {
 
     /// A wide window can show both panes. The last selection owns the history entry.
     pub(crate) fn inventory_selected(&self) -> bool {
-        self.party.reader.inventory.open()
+        self.party.reader.inventory.open
             && !self.party_sheet_open
             && self.party.by_hand.form.is_none()
     }
@@ -396,10 +396,7 @@ impl Splat {
             return false;
         }
         self.party_sheet_open = false;
-        self.party
-            .reader
-            .inventory
-            .visit(splat_party::inventory::Visit::Resume);
+        self.party.reader.inventory.show();
         true
     }
 
@@ -483,11 +480,8 @@ impl Splat {
         }
         match &place.item {
             Item::Page(_) | Item::Run(_) => match self.page {
-                Page::Party if self.party.reader.inventory.open() => {
-                    self.party
-                        .reader
-                        .inventory
-                        .visit(splat_party::inventory::Visit::Close);
+                Page::Party if self.party.reader.inventory.open => {
+                    self.party.reader.inventory.close();
                     true
                 }
                 Page::Encounters => match self.campaigns.active_campaign() {

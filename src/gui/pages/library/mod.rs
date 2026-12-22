@@ -24,7 +24,8 @@ use uuid::Uuid;
 /// What the last addition changed: its result ends with it.
 #[derive(PartialEq)]
 enum AddedTo {
-    Draft(Uuid),
+    /// The draft, and the result of its new row.
+    Draft(Uuid, crate::design::ResultOrder),
     Fight(StepOwner),
 }
 
@@ -152,26 +153,22 @@ fn add_to_draft(root: &mut SplatRoot, key: Uuid, id: Uuid, name: &str, place: &s
     let Some((_, draft)) = encounters.library_destination().filter(|to| to.0 == key) else {
         return false;
     };
-    let Some(line) = encounters.add_copy_to_draft(id, name) else {
+    let Some(row) = encounters.add_copy_to_draft(id, name) else {
         return false;
     };
-    let label = line
-        .undo
-        .as_ref()
-        .map_or("Undo add", |undo| &undo.label)
-        .to_owned();
     let state = &mut root.pages.library;
     state.added.clear();
-    state.added_to = Some(AddedTo::Draft(key));
+    state.added_to = Some(AddedTo::Draft(key, row));
     let words = format!("Added “{name}” from {place} to “{draft}”.");
-    state.added.done("", words, label, move |root| {
-        let app = &mut root.app;
-        let press = line.press_undo().zip(app.campaigns.active_campaign());
-        let (press, active) = press.ok_or("The draft changed. Undo the addition there.")?;
-        let encounters = &mut app.encounters;
-        encounters.footer_press(&root.ctx, press, &active, &app.campaigns);
-        Ok(())
-    });
+    state
+        .added
+        .done("", words, format!("Undo add {name}"), move |root| {
+            let page = &mut root.app.encounters;
+            crate::design::acts::undo(page, |page| &mut page.row_acts, row);
+            let refused = page.row_acts.newest_first().find(|act| act.id == row);
+            let refused = refused.and_then(|act| act.refused.clone());
+            refused.map_or(Ok(()), Err)
+        });
     state.added.offer("Open draft", |root: &mut SplatRoot| {
         root.app.page = Page::Encounters;
         root.app.encounters.refocus_draft();
@@ -189,9 +186,11 @@ fn newest_step(root: &SplatRoot) -> Option<StepOwner> {
 fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let encounters = &root.app.encounters;
     let current = match &root.pages.library.added_to {
-        Some(AddedTo::Draft(key)) => encounters
-            .library_destination()
-            .is_some_and(|to| to.0 == *key),
+        Some(AddedTo::Draft(key, row)) => {
+            let mut acts = encounters.row_acts.newest_first();
+            let to = encounters.library_destination();
+            to.is_some_and(|to| to.0 == *key) && acts.any(|act| act.id == *row)
+        }
         Some(AddedTo::Fight(step)) => newest_step(root).as_ref() == Some(step),
         None => false,
     };
