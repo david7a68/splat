@@ -1,15 +1,16 @@
 pub mod formats;
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 pub const FILE: &str = "Timeline.md";
 const VERSION: u64 = 3;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Hash)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    #[default]
     Day,
     Encounter,
     ShortRest,
@@ -51,47 +52,25 @@ impl Kind {
     }
 }
 
-fn is_zero(number: &u64) -> bool {
-    *number == 0
-}
-
-fn is_empty(text: &str) -> bool {
-    text.is_empty()
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Event {
     pub id: String,
     pub kind: Kind,
-    #[serde(default, skip_serializing_if = "is_empty")]
     pub title: String,
-    #[serde(default, skip_serializing_if = "is_empty")]
     pub duration: String,
-    #[serde(default, skip_serializing_if = "is_empty")]
     pub place: String,
-    #[serde(default, skip_serializing_if = "is_empty")]
     pub notes: String,
-    #[serde(default, skip_serializing_if = "is_empty")]
     pub result: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     session: Option<Uuid>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Uuid>,
-    #[serde(default, skip_serializing_if = "is_empty")]
     pub marker: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restores: bool,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     continued_in: BTreeSet<Uuid>,
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub played_order: u64,
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub hp_order: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_table: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<Check>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Within>,
     #[serde(flatten)]
     pub extra: serde_yaml_ng::Mapping,
@@ -139,22 +118,8 @@ impl Event {
         Self {
             id,
             kind,
-            title: String::new(),
-            duration: String::new(),
-            place: String::new(),
-            notes: String::new(),
-            result: String::new(),
             session,
-            run: None,
-            marker: String::new(),
-            restores: false,
-            continued_in: BTreeSet::new(),
-            played_order: 0,
-            hp_order: 0,
-            checks_table: None,
-            checks: Vec::new(),
-            within: None,
-            extra: Default::default(),
+            ..Self::default()
         }
     }
 
@@ -328,12 +293,17 @@ pub fn clock(events: &[Event]) -> Vec<Option<u64>> {
 pub fn clock_and_now(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
     let mut now = None;
     let mut starts: Vec<Option<u64>> = Vec::with_capacity(events.len());
-    let mut journeys = std::collections::HashMap::new();
+    let mut journeys = HashMap::new();
     for event in events {
         if event.kind == Kind::Travel {
             journeys.entry(event.id.as_str()).or_insert(starts.len());
         }
-        if let Some(start) = inside_journey(events, &starts, &journeys, event) {
+        let journey = event.within.as_ref();
+        let journey = journey.and_then(|within| journeys.get(within.journey.as_str()));
+        if let Some((at, offset)) =
+            journey.and_then(|&at| Some((at, inside_journey(&events[at], event)?)))
+        {
+            let start = starts[at].map(|start| start + offset);
             starts.push(start);
             now = now.max(start.map(|start| start + event.minutes()));
             continue;
@@ -348,50 +318,21 @@ pub fn clock_and_now(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
 }
 
 pub fn covers(journey: &Event, at: u64) -> bool {
-    journey_offset(journey, at).is_some()
-}
-
-fn journey_offset(journey: &Event, at: u64) -> Option<u64> {
-    let length = read_duration(journey.duration.trim());
-    check_fits(at, 1, length).then(|| at * HOUR)
+    check_fits(at, 1, read_duration(journey.duration.trim()))
 }
 
 pub fn check_fits(at: u64, every: u64, length: Option<u64>) -> bool {
     at.is_multiple_of(every) && length.map_or(at == 0, |minutes| at < minutes.div_ceil(HOUR))
 }
 
-fn inside_journey(
-    events: &[Event],
-    starts: &[Option<u64>],
-    journeys: &std::collections::HashMap<&str, usize>,
-    event: &Event,
-) -> Option<Option<u64>> {
-    let within = event
-        .within
-        .as_ref()
-        .filter(|_| event.kind == Kind::Encounter)?;
-    let at = *journeys.get(within.journey.as_str())?;
-    let offset = journey_offset(&events[at], within.at)?;
-    Some(starts[at].map(|start| start + offset))
-}
-
-pub fn road_days(events: &[Event]) -> std::collections::HashMap<String, String> {
-    let starts = clock(events);
-    let mut journeys: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for (at, event) in events.iter().enumerate() {
-        if event.kind == Kind::Travel {
-            journeys.entry(event.id.as_str()).or_insert(at);
-        }
-    }
-    events
-        .iter()
-        .enumerate()
-        .filter_map(|(index, event)| {
-            let within = event.within.as_ref()?;
-            let journey = *journeys.get(within.journey.as_str())?;
-            Some((event.id.clone(), road_day(events, &starts, index, journey)?))
-        })
-        .collect()
+/// The minutes from the start of `journey` to a fight on its road.
+fn inside_journey(journey: &Event, fight: &Event) -> Option<u64> {
+    let within = fight.within.as_ref()?;
+    let on_road = fight.kind == Kind::Encounter
+        && journey.kind == Kind::Travel
+        && journey.id == within.journey
+        && covers(journey, within.at);
+    on_road.then(|| within.at * HOUR)
 }
 
 pub fn road_day(
@@ -400,28 +341,17 @@ pub fn road_day(
     fight: usize,
     journey: usize,
 ) -> Option<String> {
-    let event = events.get(fight)?;
-    let within = event
-        .within
-        .as_ref()
-        .filter(|_| event.kind == Kind::Encounter)?;
-    let road = events.get(journey)?;
-    if journey >= fight || road.id != within.journey || road.kind != Kind::Travel {
-        return None;
-    }
-    let minute = starts.get(journey)?.unwrap_or(0) + journey_offset(road, within.at)?;
+    let (event, road) = (events.get(fight)?, events.get(journey)?);
+    let offset = inside_journey(road, event).filter(|_| journey < fight)?;
+    let minute = starts.get(journey)?.unwrap_or(0) + offset;
     Some(format!("Day {} · {}", minute / DAY + 1, road.label(0)))
-}
-
-pub fn clock_now(events: &[Event]) -> Option<u64> {
-    clock_and_now(events).1
 }
 
 pub const CHANGED_UNDER_DRAFT: &str =
     "Timeline.md changed on disk. Your draft is safe until you choose.";
 
 pub fn day_now(events: &[Event]) -> Option<u64> {
-    clock_now(events).map(|minute| minute / DAY + 1)
+    clock_and_now(events).1.map(|minute| minute / DAY + 1)
 }
 
 pub fn clock_words(minute: u64) -> String {
@@ -565,10 +495,6 @@ pub fn parse_markers(text: &str) -> Vec<Marker> {
     markers
 }
 
-pub fn markers_for_reading(text: &str) -> String {
-    markers_for_reading_with_ranges(text).0
-}
-
 pub fn markers_for_reading_with_ranges(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
     let mut ranges = Vec::new();
     let mut out = String::with_capacity(text.len());
@@ -591,8 +517,8 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
 
 pub fn check_version(text: &str) -> Result<(), String> {
     let (front, _) = crate::note::split_note(text).ok_or("Missing timeline properties.")?;
-    let front = front.trim_start_matches('\u{feff}').trim();
-    let front = front.trim_start_matches("---").trim_end_matches("---");
+    let fences = |c: char| matches!(c, '\u{feff}' | '-') || c.is_whitespace();
+    let front = front.trim_matches(fences);
     let fields: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(front).map_err(|e| format!("Invalid YAML: {e}"))?;
     let version = fields.get("timeline_version");

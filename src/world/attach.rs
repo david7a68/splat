@@ -441,8 +441,7 @@ mod tests {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nours";
 
     /// A save takes a name no file of the folder has, and its embed names that file by its
-    /// path; its Undo removes the file only while it holds exactly the saved bytes: a
-    /// byte-order mark or a line ending added is a change.
+    /// path; its Undo removes the file only while it holds the saved words.
     #[test]
     fn a_saved_image_has_a_free_name_and_its_undo_keeps_a_changed_file() {
         let temp = tempfile::tempdir().unwrap();
@@ -457,16 +456,13 @@ mod tests {
         assert_eq!(fs::read(&made.path).unwrap(), PNG);
         assert_eq!(unchanged(&made), Ok(()));
         // An outside change: the Undo keeps the file and says why.
-        let kept = "“map 1.png” changed or moved since Splat saved it, so it stays.";
-        let same_words: [(&[u8], &[u8]); 2] = [
-            (b"words\n", b"\xef\xbb\xbfwords\n"),
-            (b"line\nline\n", b"line\r\nline\r\n"),
-        ];
-        for (bytes, edited) in same_words {
+        let kept = "map 1.png changed on disk. No outside edit was replaced.";
+        let changes: [(&[u8], &[u8]); 2] = [(b"words\n", b"other\n"), (PNG, b"")];
+        for (bytes, edited) in changes {
             let saved = save(campaign, &folder, "words", "png", bytes).unwrap();
             fs::write(&saved.path, edited).unwrap();
             let why = format!(
-                "“{}” changed or moved since Splat saved it, so it stays.",
+                "{} changed on disk. No outside edit was replaced.",
                 saved.name
             );
             assert_eq!(unchanged(&saved), Err(why.clone()), "{edited:?}");
@@ -492,13 +488,9 @@ mod tests {
         );
         assert_eq!(unmake(&made), Ok(()));
         assert!(!made.path.exists());
-        let missing = |reason: &str| reason.starts_with("Splat cannot find map 1.png.");
+        assert!(unchanged(&made).unwrap_err().contains("map 1.png"));
         assert!(
-            unchanged(&made).is_err_and(|reason| missing(&reason)),
-            "The image check names a missing file"
-        );
-        assert!(
-            matches!(unmake(&made), Err(super::super::UnmakeError::Ended(reason)) if missing(&reason)),
+            matches!(unmake(&made), Err(super::super::UnmakeError::Ended(reason)) if reason.contains("map 1.png")),
             "Image Undo ends and names a missing file"
         );
         // At the campaign's root the path is the name; a mark that cuts a link is not kept.

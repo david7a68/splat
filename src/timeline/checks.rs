@@ -298,7 +298,11 @@ impl State {
 
     pub fn failed(&mut self, act: &Act, error: String) {
         let at = match act {
-            Act::Roll(rolls) if rolls.len() == 1 => Some(rolls[0].0),
+            Act::Roll(rolls) if let [(at, typed)] = rolls[..] => {
+                let typed = typed.map(|typed| (at, typed.to_string()));
+                self.typed.extend(typed);
+                Some(at)
+            }
             _ => None,
         };
         self.problem = Some((at, error));

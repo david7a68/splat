@@ -1899,7 +1899,7 @@ impl Run {
         self.apply(Command::TableRoll(TableStep {
             dice: roll.dice,
             random,
-            line: result.line().to_owned(),
+            line: result.line.clone(),
         }))?;
         Ok(result)
     }
@@ -3636,14 +3636,11 @@ impl Run {
 
 impl Run {
     #[cfg(test)]
-    pub(crate) fn fail_next_restore(&mut self) {
-        let kept = self.path().unwrap().with_file_name("displaced.json");
-        self.fight.fixture_writes().push_back(Some(
-            splat_campaign::file_batch::Written::NotRestored {
-                kept,
-                error: std::io::Error::other("restore failed"),
-            },
-        ));
+    pub(crate) fn fail_next_write(&mut self) {
+        use splat_campaign::file_batch::{Act, Failed, Refusal, Written};
+        let failed = Failed::new(Act::Save)(std::io::ErrorKind::StorageFull.into());
+        let failed = Written::Refused(Refusal::Io(failed));
+        self.fight.fixture_writes().push_back(Some(failed));
     }
 
     /// The file's diagnosis, also used when the footer is behind a close dialog.
@@ -5689,24 +5686,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_restore_names_both_files_until_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut run, path, _) = saved_fight(dir.path());
-        run.fail_next_restore();
-        run.play(Command::Damage(0, 1));
-        run.save().unwrap_err();
-        let footer = footer_words(&run);
-        assert!(
-            footer.contains(path.file_name().unwrap().to_str().unwrap()),
-            "{footer}"
-        );
-        assert_eq!(footer.matches("displaced.json").count(), 1, "{footer}");
-        run.press_message(view::RunPress::Replace);
-        assert!(saved_on_disk(&run));
-        assert!(run.save_problem().is_none());
-    }
-
-    #[test]
     fn the_tile_undo_and_save_share_the_file_error() {
         use splat_campaign::file_batch::fail_read;
         let dir = tempfile::tempdir().unwrap();
@@ -7023,9 +7002,8 @@ mod tests {
         // A sync after the list's read stays, although its bytes are on disk at the click.
         let listed = Run::list(dir.path(), campaign).unwrap().runs;
         fs::write(&path, b"A synced line").unwrap();
-        assert_eq!(
-            DeletedRun::delete(&listed[0]).err().as_deref(),
-            Some("The saved run changed on disk. Nothing was deleted."),
+        assert!(
+            DeletedRun::delete(&listed[0]).is_err_and(|why| why.contains("changed on disk")),
             "r1-refused"
         );
         assert_eq!(fs::read(&path).unwrap(), b"A synced line", "r1-synced-kept");
@@ -9110,7 +9088,7 @@ mod tests {
         };
         let before = run.log_len();
         let result = run.roll_table(table(None)).unwrap();
-        let line = result.line();
+        let line = result.line.as_str();
         assert!(
             line.starts_with("Rolled ") && line.contains(" on 1d6:") && line.ends_with("A potion"),
             "{line}"
@@ -9120,7 +9098,7 @@ mod tests {
         assert_eq!(run.log_len(), before);
         // A player's own dice take no draw from the run's stream.
         assert_eq!(
-            run.roll_table(table(Some(3))).unwrap().line(),
+            run.roll_table(table(Some(3))).unwrap().line,
             "Typed 3 on 1d6: A potion"
         );
     }

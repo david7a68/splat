@@ -9522,7 +9522,6 @@ mod tests {
             None,
             Some(&session),
         )])
-        .done()
         .unwrap();
         held.release();
         assert!(
@@ -9539,7 +9538,6 @@ mod tests {
             None,
             Some(&note),
         )])
-        .done()
         .unwrap();
         held.poll();
         assert!(held.page.busy(), "the idle page reads again");
@@ -9641,7 +9639,6 @@ mod tests {
             Some(&text),
             None,
         )])
-        .done()
         .unwrap();
         held.poll();
         assert_eq!(
@@ -9729,7 +9726,6 @@ mod tests {
         })
         .join()
         .unwrap()
-        .done()
         .unwrap();
         held.release();
         held.settle();
@@ -12373,13 +12369,12 @@ mod tests {
         run.apply(crate::encounter_run::Command::End("Won".into()))
             .unwrap();
         run.error = Some("Earlier command".into());
-        run.fail_next_restore();
+        run.fail_next_write();
         editor.open_saved_run(&next, &campaign);
         let words = editor.error_text().unwrap();
         assert!(
             words.contains(first.file_name().unwrap().to_str().unwrap())
-                && words.contains("displaced.json")
-                && words.contains("Compare the two files.")
+                && words.contains("The disk is full")
                 && editor.run().unwrap().ended(),
             "ended fight close failure: {words}"
         );

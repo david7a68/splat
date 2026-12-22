@@ -274,12 +274,7 @@ pub(super) fn write_checked(
     };
     let error = match written {
         Written::Done(()) => return Checked::Written,
-        // Splat's bytes are at the path and the outside file is kept beside: both paths, and
-        // the screen keeps its old baseline, so its next write asks again.
-        outcome @ Written::NotRestored { .. } => {
-            return Checked::NotSaved(outcome.words(path).unwrap_or_default());
-        }
-        outcome => outcome.words(path).unwrap_or_default(),
+        Written::Refused(refusal) => refusal.words(path),
     };
     on_disk(path, expected.as_deref())
         .err()

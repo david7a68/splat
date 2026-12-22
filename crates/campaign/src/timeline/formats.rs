@@ -652,10 +652,19 @@ impl Story {
             let id = id.as_ref()?;
             self.pieces.iter().position(|piece| piece.event.id == *id)
         };
-        let at = find(before).map(|at| at + 1).or_else(|| find(after));
-        let at = at.unwrap_or(0);
-        if self.gaps[at] == removed.joined {
-            let [before, after] = removed.around.clone();
+        let places = [find(before).map(|at| at + 1), find(after)];
+        let mut places = places.into_iter().flatten().peekable();
+        let first = places.peek().copied().unwrap_or(0);
+        let exact = |at: &usize| self.gaps[*at] == removed.joined;
+        let at = places.find(exact).unwrap_or(first);
+        let [before, after] = removed.around.clone();
+        let outside = self.gaps[at].strip_suffix(&*after).map(str::to_owned);
+        let before = match outside {
+            _ if self.gaps[at] == removed.joined => Some(before),
+            // The DM changed the words before it: they stay before it.
+            outside => outside.filter(|words| words.ends_with('\n')),
+        };
+        if let Some(before) = before {
             self.pieces.insert(at, removed.piece.clone());
             self.gaps[at] = before;
             self.gaps.insert(at + 1, after);
@@ -899,7 +908,7 @@ mod tests {
             (day.title.as_str(), day.label(1).as_str()),
             ("Day", "Day 1")
         );
-        assert!(crate::timeline::reference(day, 1).ends_with("|Day 1: Day]]"));
+        assert!(crate::timeline::reference(day, 1).ends_with("|Day 1]]"));
 
         let missing = "## Day 1\n%% splat order=3 %%\n";
         let id = &parse(missing).0[0].id;

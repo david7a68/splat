@@ -51,10 +51,6 @@ fn noted(path: &Path, written: &Written, before: impl FnOnce() -> Before, after:
             let before = before();
             record(|writes| writes.note(path, before, after, Made::File));
         }
-        // What is at the path now is not known: an Undo cannot say what it would put back.
-        Written::NotRestored { .. } => {
-            record(|writes| writes.mark_not_known(path, NotKnown::Changed))
-        }
         Written::Refused(_) => {}
     }
 }
@@ -227,14 +223,10 @@ impl Writes {
         }
     }
 
-    /// A write that could not put an outside file back: what is at `path` is not known.
+    /// A record that does not know what `path` held (tests).
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn mark_not_known(&mut self, path: &Path, why: NotKnown) {
-        let net = self.files.entry(path.to_owned()).or_insert(Net {
-            before: Before::NotKnown(why),
-            after: None,
-            made: Made::File,
-        });
-        net.before = Before::NotKnown(why);
+        self.note(path, Before::NotKnown(why), None, Made::File);
     }
 
     /// Puts back every file this record changed, as one batch (`file_batch::apply`), after a
@@ -267,14 +259,9 @@ impl Writes {
             return refused;
         }
         let mut faults = Vec::new();
-        match file_batch::apply(&changes) {
-            file_batch::Applied::Done => {}
-            // The batch found a file changed at its own swap, after the look: the same answer
-            // as the look's, by that file. Another refusal changed nothing, and the Undo stays.
-            file_batch::Applied::Refused(words) => {
-                return self.look().unwrap_or(Undone::Refused(words));
-            }
-            file_batch::Applied::NeedsRepair(words) => return Undone::NeedsRepair(words),
+        // A file changed after the look: the same answer as the look's, by that file.
+        if let Err(words) = file_batch::apply(&changes) {
+            return self.look().unwrap_or(Undone::Refused(words));
         }
         let mut kept = Vec::new();
         for (path, net) in self

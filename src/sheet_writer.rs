@@ -165,10 +165,6 @@ fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, 
         Written::Refused(Refusal::Changed | Refusal::Exists) => Ok(false),
         Written::Refused(Refusal::Io(failed)) => Err(fault(failed.fault(FILE))),
         Written::Refused(Refusal::Unreadable(e)) => Err(fault(FileFault::read(FILE, &e))),
-        Written::NotRestored { kept, error } => Err(format!(
-            "{} So Splat does not save sheets automatically.",
-            splat_campaign::file_batch::not_restored_words(&path, &kept, &error)
-        )),
     }
 }
 

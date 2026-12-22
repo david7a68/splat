@@ -190,7 +190,7 @@ pub(crate) fn render_in(
         column = column.child(kit::Message::new(kit::Tone::Info, words));
     }
     let empty = state(root, host).empty(&block.waiting);
-    if empty.len() > 1 {
+    if block.waiting.len() > 1 && !empty.is_empty() {
         let words = match empty.len() == block.waiting.len() {
             true => format!("Roll all {}", empty.len()),
             false => format!("Roll empty rows ({})", empty.len()),

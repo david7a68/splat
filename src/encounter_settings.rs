@@ -539,7 +539,6 @@ impl Options {
                 Some(&text),
             ),
         ])
-        .done()
     }
 }
 
@@ -660,15 +659,11 @@ pub(crate) fn move_runs(
     let manifest = match result {
         Ok((_, manifest)) => manifest,
         Err(error) => {
-            let mut words = vec![error];
             for (_, destination, bytes) in &copied {
                 // A copy that changed since this move made it stays, with its words.
-                match remove_read(destination, bytes) {
-                    Written::Done(_) | Written::Refused(_) => {}
-                    outcome => words.extend(outcome.words(destination)),
-                }
+                drop(remove_read(destination, bytes));
             }
-            return Err(words.join(" "));
+            return Err(error);
         }
     };
     if copied.is_empty() {
@@ -701,9 +696,6 @@ pub(crate) fn move_runs(
         match remove_read(&source, &bytes) {
             Written::Done(_) => {}
             Written::Refused(reason) => warnings.push(reason.words(&source)),
-            outcome @ Written::NotRestored { .. } => {
-                warnings.extend(outcome.words(&source));
-            }
         }
     }
     Ok((!warnings.is_empty())
@@ -750,7 +742,7 @@ pub fn save_folder(
         document.baseline.as_deref(),
         Some(&text),
     );
-    crate::file_batch::apply(std::slice::from_ref(&change)).done()?;
+    crate::file_batch::apply(std::slice::from_ref(&change))?;
     Ok((text, change.path))
 }
 

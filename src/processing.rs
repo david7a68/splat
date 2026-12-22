@@ -767,7 +767,6 @@ impl Transcript {
             // The next part must still find these bytes before writing.
             Written::Done(()) => Ok(text.into_bytes()),
             Written::Refused(reason) => Err(reason.words(path)),
-            outcome => Err(outcome.words(path).unwrap_or_default()),
         }
     }
 
@@ -2023,9 +2022,7 @@ mod tests {
         );
         let held = held.unwrap_err();
         assert!(
-            held.contains(
-                "night.summary.md is there already, so Splat kept it. Process again to replace it."
-            ),
+            held.contains("night.summary.md already exists. No file was replaced."),
             "{held}"
         );
         assert!(read(cleaned_path(&resumed.recording)).contains("Cleaned again."));

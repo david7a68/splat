@@ -4,36 +4,38 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Where the files of one folder go: a Trash on the same disk, if there is one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Bin {
-    folder: PathBuf,
-    trash: Option<Trash>,
-}
+pub struct Bin(Option<Trash>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Trash {
+struct Trash {
     root: PathBuf,
+    /// The top of the disk, for a Trash that is not in the home folder.
     top: Option<PathBuf>,
 }
 
 impl Bin {
     pub fn of(folder: &Path) -> Self {
-        Self {
-            folder: folder.to_owned(),
-            trash: find(folder),
-        }
+        let (data, top) = places(folder);
+        let home = data.map(|data| Trash {
+            root: data.join("Trash"),
+            top: None,
+        });
+        let own = top.map(|top| Trash {
+            root: top.join(format!(".Trash-{}", user())),
+            top: Some(top),
+        });
+        let mut found = [home, own].into_iter().flatten();
+        Self(found.find(|trash| trash.takes(folder).unwrap_or(false)))
     }
 
     pub fn is_trash(&self) -> bool {
-        self.trash.is_some()
+        self.0.is_some()
     }
 
-    pub(super) fn for_file(&self, path: &Path) -> io::Result<Option<&Trash>> {
-        if path.parent() != Some(self.folder.as_path()) {
-            let why = "The file is not in the folder the ask was about.";
-            return Err(io::Error::other(why));
-        }
-        Ok(self.trash.as_ref())
+    pub(super) fn slot(&self, path: &Path) -> io::Result<Option<Slot>> {
+        self.0.as_ref().map(|trash| trash.slot(path)).transpose()
     }
 }
 
@@ -70,144 +72,76 @@ pub fn set_test_trash(trash: TestTrash) {
     TEST_TRASH.with(|cell| *cell.borrow_mut() = trash);
 }
 
-#[cfg(target_os = "linux")]
-fn data_folder() -> Option<PathBuf> {
-    #[cfg(any(test, feature = "test-support"))]
-    return TEST_TRASH.with(|cell| cell.borrow().data.clone());
-    #[cfg(not(any(test, feature = "test-support")))]
-    {
-        let absolute = |value: std::ffi::OsString| {
-            let path = PathBuf::from(value);
-            path.is_absolute().then_some(path)
-        };
-        std::env::var_os("XDG_DATA_HOME")
-            .and_then(absolute)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .and_then(absolute)
-                    .map(|home| home.join(".local/share"))
-            })
-    }
+/// The data folder of the user, and the top of the disk that holds `folder`.
+#[cfg(any(test, feature = "test-support"))]
+fn places(folder: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let TestTrash { data, top } = TEST_TRASH.with(|cell| cell.borrow().clone());
+    let folder = fs::canonicalize(folder).unwrap_or_default();
+    (data, top.filter(|top| folder.starts_with(top)))
 }
 
-#[cfg(target_os = "linux")]
-fn top_of(folder: &Path) -> Option<PathBuf> {
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        let folder = fs::canonicalize(folder).ok()?;
-        TEST_TRASH
-            .with(|cell| cell.borrow().top.clone())
-            .filter(|top| folder.starts_with(top))
-    }
-    #[cfg(not(any(test, feature = "test-support")))]
-    mount_top(folder)
+#[cfg(all(target_os = "linux", not(any(test, feature = "test-support"))))]
+fn places(folder: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let folder_of = |name| {
+        let path = PathBuf::from(std::env::var_os(name)?);
+        path.is_absolute().then_some(path)
+    };
+    let home = || Some(folder_of("HOME")?.join(".local/share"));
+    let folder = fs::canonicalize(folder).unwrap_or_default();
+    let same = |parent: &&Path| same_disk(parent, &folder).unwrap_or(false);
+    let top = folder.ancestors().take_while(same).last();
+    let top = top.map(Path::to_owned);
+    (folder_of("XDG_DATA_HOME").or_else(home), top)
 }
 
-#[cfg(target_os = "linux")]
-#[cfg_attr(
-    any(test, feature = "test-support"),
-    allow(dead_code, reason = "test builds give their own top (`TestTrash`)")
-)]
-fn mount_top(folder: &Path) -> Option<PathBuf> {
+#[cfg(not(any(target_os = "linux", test, feature = "test-support")))]
+fn places(_folder: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    (None, None)
+}
+
+#[cfg(unix)]
+fn same_disk(one: &Path, other: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
-    let folder = fs::canonicalize(folder).ok()?;
-    let device = fs::metadata(&folder).ok()?.dev();
-    let mut top = folder.as_path();
-    while let Some(parent) = top.parent() {
-        match fs::metadata(parent) {
-            Ok(meta) if meta.dev() == device => top = parent,
-            _ => break,
-        }
-    }
-    Some(top.to_owned())
+    Ok(fs::metadata(one)?.dev() == fs::metadata(other)?.dev())
+}
+
+#[cfg(not(unix))]
+fn same_disk(_one: &Path, _other: &Path) -> io::Result<bool> {
+    Ok(false)
 }
 
 #[cfg(target_os = "linux")]
-fn find(folder: &Path) -> Option<Trash> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut candidates = Vec::new();
-    if let Some(data) = data_folder() {
-        candidates.push(Trash {
-            root: data.join("Trash"),
-            top: None,
-        });
-    }
-    if let Some(top) = top_of(folder) {
-        let uid = rustix::process::getuid().as_raw();
-        let shared = top.join(".Trash");
-        if fs::symlink_metadata(&shared)
-            .is_ok_and(|meta| meta.is_dir() && meta.permissions().mode() & 0o1000 != 0)
-        {
-            candidates.push(Trash {
-                root: shared.join(uid.to_string()),
-                top: Some(top.clone()),
-            });
-        }
-        candidates.push(Trash {
-            root: top.join(format!(".Trash-{uid}")),
-            top: Some(top),
-        });
-    }
-    candidates
-        .into_iter()
-        .find(|trash| trash.reached_from(folder))
+fn user() -> u32 {
+    rustix::process::getuid().as_raw()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn find(_folder: &Path) -> Option<Trash> {
-    None
+fn user() -> u32 {
+    0
 }
 
-#[cfg(target_os = "linux")]
 impl Trash {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the probe: Splat’s own empty file, moved into the Trash and removed there"
-    )]
-    fn reached_from(&self, folder: &Path) -> bool {
-        use rustix::fs::{Access, access};
-        if self.folders().is_err() || access(self.root.join("info"), Access::WRITE_OK).is_err() {
-            return false;
-        }
-        let Ok(probe) = super::swap_name().tempfile_in(folder) else {
-            return false;
-        };
-        let mut place = tempfile::Builder::new();
-        place.prefix(".splat-probe-").disable_cleanup(true);
-        match place.make_in(self.root.join("files"), |place| {
-            super::swap::rename_new(probe.path(), place)
-        }) {
-            Ok(moved) => {
-                let _ = fs::remove_file(moved.path());
-                true
-            }
-            Err(_) => false,
-        }
+    fn takes(&self, folder: &Path) -> io::Result<bool> {
+        let (files, _) = self.folders()?;
+        same_disk(&files, folder)
     }
 
     fn folders(&self) -> io::Result<(PathBuf, PathBuf)> {
-        use std::os::unix::fs::DirBuilderExt;
         let (files, info) = (self.root.join("files"), self.root.join("info"));
         for folder in [&files, &info] {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)?;
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.recursive(true).create(folder)?;
         }
         Ok((files, info))
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a new record in the Trash (create_new): it never replaces a file"
-    )]
-    pub(super) fn slot(&self, path: &Path) -> io::Result<Slot> {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    /// A free name in the Trash, with its record.
+    fn slot(&self, path: &Path) -> io::Result<Slot> {
         let (files, info) = self.folders()?;
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return Err(io::Error::other("Missing parent folder."));
-        };
-        let original = fs::canonicalize(parent)?.join(name);
+        let folder = fs::canonicalize(path.parent().unwrap_or(path))?;
+        let original = folder.join(path.file_name().unwrap_or_default());
         let named = match &self.top {
             Some(top) => original.strip_prefix(top).unwrap_or(&original),
             None => &original,
@@ -217,64 +151,38 @@ impl Trash {
             escaped(named),
             deletion_date()
         );
-        let stem = Path::new(name)
-            .file_stem()
-            .unwrap_or(name)
-            .to_string_lossy();
-        let extension = Path::new(name)
-            .extension()
-            .map(|extension| format!(".{}", extension.to_string_lossy()))
-            .unwrap_or_default();
+        let part = |part: Option<&std::ffi::OsStr>| {
+            part.map_or(String::new(), |part| part.to_string_lossy().into_owned())
+        };
+        let (stem, extension) = (part(path.file_stem()), part(path.extension()));
         for number in 1u32..=10_000 {
-            let place = if number == 1 {
-                name.to_string_lossy().into_owned()
-            } else {
-                format!("{stem}.{number}{extension}")
+            let mut place = match number {
+                1 => stem.clone(),
+                _ => format!("{stem}.{number}"),
             };
-            let info_path = info.join(format!("{place}.trashinfo"));
-            let mut file = match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&info_path)
-            {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            };
+            if !extension.is_empty() {
+                place = format!("{place}.{extension}");
+            }
             let slot = Slot {
                 file: files.join(&place),
-                info: info_path,
+                info: info.join(format!("{place}.trashinfo")),
             };
             if fs::symlink_metadata(&slot.file).is_ok() {
-                slot.forget();
                 continue;
             }
-            if let Err(error) = file
-                .write_all(record.as_bytes())
-                .and_then(|()| file.sync_all())
-            {
-                slot.forget();
-                return Err(error);
+            match super::create(&slot.info, record.as_bytes()) {
+                Ok(()) => return Ok(slot),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
             }
-            return Ok(slot);
         }
         Err(io::Error::other("No free name in the Trash."))
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-impl Trash {
-    pub(super) fn slot(&self, _path: &Path) -> io::Result<Slot> {
-        Err(io::Error::other("No Trash on this system."))
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn escaped(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
     let mut text = String::new();
-    for &byte in path.as_os_str().as_bytes() {
+    for &byte in path.as_os_str().as_encoded_bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~/".contains(&byte) {
             text.push(char::from(byte));
         } else {
@@ -304,6 +212,11 @@ fn deletion_date() -> String {
         time.tm_min,
         time.tm_sec
     )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn deletion_date() -> String {
+    String::new()
 }
 
 #[cfg(all(test, target_os = "linux"))]

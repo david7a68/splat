@@ -11776,7 +11776,7 @@ fn the_note_editor_on_the_page() {
     );
     assert!(says(
         &mut shell,
-        &format!("“{second}” changed or moved since Splat saved it, so it stays.")
+        &format!("{second} changed on disk. No outside edit was replaced.")
     ));
     // Text Undo removes both embeds. The copies must stay available to Redo.
     let images = tempfile::tempdir().unwrap();

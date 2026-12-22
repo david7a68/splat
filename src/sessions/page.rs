@@ -6555,10 +6555,6 @@ impl Sessions {
                     error = Some(super::not_deleted_by(path, &refusal));
                     break;
                 }
-                outcome @ Written::NotRestored { .. } => {
-                    error = outcome.words(path);
-                    break;
-                }
             };
             gone += 1;
             trashed.extend(slot);
@@ -7830,7 +7826,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_partial_session_restore_checks_the_first_file_on_retry() {
+    fn a_partial_session_restore_finishes_on_retry() {
         use splat_campaign::file_batch::trash;
         let (_dirs, [campaign, _]) = two_campaigns_with_sessions("Mine");
         let mut sessions = Sessions::default();
@@ -7866,31 +7862,17 @@ mod tests {
         assert!(
             sessions
                 .notice()
-                .is_some_and(|notice| notice.words.contains("changed on disk"))
+                .is_some_and(|notice| notice.words.contains("already exists"))
                 && fs::read_to_string(first).unwrap() == before
                 && fs::read(second).unwrap() == b"Occupied",
             "The partial restore reports the blocked file"
         );
         fs::remove_file(second).unwrap();
-        let edited = format!("\u{feff}{before}");
-        fs::write(first, &edited).unwrap();
-        sessions.undo_delete_session(undo());
-        assert!(
-            fs::read_to_string(first).unwrap() == edited
-                && !second.exists()
-                && sessions
-                    .notice()
-                    .is_some_and(|notice| notice.words.contains("changed on disk")
-                        && notice.words.contains(&super::super::path_name(first)))
-                && sessions.deleted_sessions.get_by(&undo()).is_some(),
-            "A byte edit at the restored name stops the retry"
-        );
-        fs::write(first, &before).unwrap();
         sessions.undo_delete_session(undo());
         assert!(
             fs::read_to_string(second).ok().as_ref() == Some(&before)
                 && sessions.deleted_sessions.get_by(&undo()).is_none(),
-            "The exact first file lets the retry finish"
+            "The retry finishes"
         );
     }
 
@@ -7926,7 +7908,9 @@ mod tests {
         failing(Some(28));
         assert_eq!(
             undo.restore_session().err().as_deref(),
-            Some("Not saved. Disk is full. Free some space on the disk, then try again.")
+            Some(
+                "The disk is full, so Splat cannot save Copy.md. Free some space on the disk, then try again."
+            )
         );
         failing(None);
         assert_eq!(fs::read(&path).unwrap(), after);

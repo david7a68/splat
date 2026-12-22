@@ -632,9 +632,6 @@ fn transfer_file(
             })
         }
         Written::Refused(Refusal::Io(failed)) => Err(remove_failed(failed.error)),
-        Written::NotRestored { kept, error } => Err(both(std::io::Error::other(
-            splat_campaign::file_batch::not_restored_words(source, &kept, &error),
-        ))),
     }
 }
 
@@ -1254,13 +1251,6 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
                 let words = refusal.words(path);
                 stop(&mut result, words);
-                return result;
-            }
-            Written::NotRestored { kept, error } => {
-                stop(
-                    &mut result,
-                    file_batch::not_restored_words(path, &kept, &error),
-                );
                 return result;
             }
         }

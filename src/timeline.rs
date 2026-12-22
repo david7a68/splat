@@ -174,7 +174,6 @@ pub struct Book {
     pub error: Option<String>,
     pub open_fight: Option<RunFact>,
     pub duplicate: Option<PathBuf>,
-    copies: HashMap<PathBuf, (Stamp, bool)>,
     last_check: Option<f64>,
     checked: Option<Stamp>,
     pub renamed_links: BTreeMap<String, Vec<String>>,
@@ -438,44 +437,26 @@ impl Book {
         let gone =
             self.duplicate.as_deref() == Some(path) && matches!(path.try_exists(), Ok(false));
         if gone {
-            self.check_copies(SystemTime::now());
+            self.check_copies();
         }
         gone
     }
 
-    /// Find a second timeline file in the folder. A file that did not change is not read again.
-    fn check_copies(&mut self, now: SystemTime) {
-        self.duplicate = None;
-        let previous = std::mem::take(&mut self.copies);
-        let Some(path) = &self.path else {
-            return;
+    /// Find a second timeline in the folder, as a sync conflict names it.
+    fn check_copies(&mut self) {
+        let copy = |file: io::Result<fs::DirEntry>| {
+            let file = file.ok()?;
+            let name = file.file_name().to_string_lossy().to_lowercase();
+            let named = name != "timeline.md" && name.contains("timeline") && name.ends_with(".md");
+            let text = fs::read_to_string(named.then(|| file.path())?).ok()?;
+            let mut lines = text.lines();
+            lines
+                .any(|line| line.starts_with("timeline_version:"))
+                .then(|| file.path())
         };
-        let Some(files) = path.parent().and_then(|folder| fs::read_dir(folder).ok()) else {
-            return;
-        };
-        for file in files.flatten() {
-            let other = file.path();
-            if other == *path || !splat::content::is_note_file(&other) {
-                continue;
-            }
-            let stamp = settled_stamp(&other, now);
-            let copy = match previous.get(&other) {
-                Some(&(old, copy)) if Some(old) == stamp => copy,
-                _ => {
-                    let Ok(text) = fs::read_to_string(&other) else {
-                        continue;
-                    };
-                    let mut lines = text.lines();
-                    lines.any(|line| line.starts_with("timeline_version:"))
-                }
-            };
-            if copy && self.duplicate.is_none() {
-                self.duplicate = Some(other.clone());
-            }
-            if let Some(stamp) = stamp {
-                self.copies.insert(other, (stamp, copy));
-            }
-        }
+        let folder = self.path.as_deref().and_then(Path::parent);
+        let files = folder.and_then(|folder| fs::read_dir(folder).ok());
+        self.duplicate = files.and_then(|files| files.filter_map(copy).min());
     }
 
     pub fn retry_read(&mut self) {
@@ -493,10 +474,12 @@ impl Book {
     }
 
     fn read_now(&mut self) {
-        let now = SystemTime::now();
-        self.check_copies(now);
+        self.check_copies();
         match self.path.clone() {
-            Some(path) => self.load(fs::read(&path), settled_stamp(&path, now)),
+            Some(path) => {
+                let stamp = settled_stamp(&path, SystemTime::now());
+                self.load(fs::read(&path), stamp);
+            }
             None => self.load(Err(io::ErrorKind::NotFound.into()), None),
         }
     }
@@ -695,18 +678,12 @@ impl Book {
         }
         match file_batch::write(&path, expected.as_deref(), text.as_bytes()) {
             Written::Done(()) => {}
-            Written::Refused(refusal) if let Some(fault) = refusal.fault(&path) => {
-                return Err(fault.message());
-            }
-            Written::Refused(_) => {
-                self.edits = Edits::Conflict;
-                return Err(format!(
-                    "{FILE} changed again on disk. Compare it before saving."
-                ));
-            }
-            outcome => {
-                self.edits = Edits::Conflict;
-                return Err(outcome.words(&path).unwrap_or_default());
+            Written::Refused(refusal) => {
+                let fault = refusal.fault(&path);
+                return Err(fault.map(|fault| fault.message()).unwrap_or_else(|| {
+                    self.edits = Edits::Conflict;
+                    format!("{FILE} changed again on disk. Compare it before saving.")
+                }));
             }
         }
         self.story.saved();
@@ -892,16 +869,15 @@ impl Book {
             .is_none_or(|at| now - at >= CHECK_DISK_EVERY)
         {
             self.last_check = Some(now);
-            let now = SystemTime::now();
-            self.check_copies(now);
+            self.check_copies();
             if !self.unsaved() {
-                self.follow(Some(now));
+                self.follow(Some(SystemTime::now()));
             }
         }
     }
 
     pub fn read_if_changed(&mut self) -> bool {
-        self.check_copies(SystemTime::now());
+        self.check_copies();
         self.follow(None);
         let missed = matches!(self.read, FileRead::Unchecked(_) | FileRead::Gone(_));
         !self.conflict() && !(missed && self.unsaved())
@@ -1026,8 +1002,15 @@ impl Book {
     }
 
     pub fn next_order(&self) -> u64 {
-        let gone = |event: &&Event| self.position(&event.id).is_none();
-        next_order(self.events.iter().chain(self.acted.values().filter(gone)))
+        // The Undo of a delete can bring an event back.
+        let deleted = |event: &&Event| {
+            self.position(&event.id).is_none() && self.acts.of(&event.id).is_some()
+        };
+        next_order(
+            self.events
+                .iter()
+                .chain(self.acted.values().filter(deleted)),
+        )
     }
 
     /// The results of the acts on the events of `session`, newest first.
@@ -1218,7 +1201,7 @@ impl Book {
             && event.kind != kind
         {
             let words = format!("Changed “{}” to {}.", self.label(at), kind.word());
-            self.change(at, words, "change Kind", |event| event.kind = kind);
+            self.change(at, words, "change to Kind", |event| event.kind = kind);
         }
     }
 
@@ -1227,7 +1210,7 @@ impl Book {
             && self.events[at].own_session() != session
         {
             let words = format!("Changed Session for “{}”.", self.label(at));
-            self.change(at, words, "change Session", |event| {
+            self.change(at, words, "change to Session", |event| {
                 event.set_own_session(session)
             });
         }
@@ -1265,7 +1248,7 @@ impl Book {
             true => "This long rest counts for starting HP in its session.",
             false => "This long rest no longer counts for starting HP.",
         };
-        self.change(at, words, "change starting HP", |event| {
+        self.change(at, words, "change to starting HP", |event| {
             event.restores = restores;
             event.hp_order = order;
         });
@@ -2072,7 +2055,7 @@ mod tests {
                 .map(|(kind, length)| event(*kind, length))
                 .collect();
             assert_eq!(day_numbers(&events), days);
-            assert_eq!(clock_now(&events), Some(now));
+            assert_eq!(clock_and_now(&events).1, Some(now));
         }
         assert_eq!(clock_words(DAY - 1), "Day 1, 23:59");
         assert_eq!(clock_words(DAY), "Day 2, 00:00");
@@ -2092,7 +2075,7 @@ mod tests {
         let events = [event(Day, ""), road.clone(), fight.clone()];
         assert_eq!(clock(&events)[2], Some(DAY));
         assert_eq!(
-            clock_now(&events),
+            clock_and_now(&events).1,
             Some(3 * DAY),
             "it ends after the journey"
         );
@@ -2207,7 +2190,7 @@ mod tests {
             (markers[1].kind, markers[1].title.as_str()),
             (Kind::Day, "")
         );
-        let reading = markers_for_reading(text);
+        let reading = markers_for_reading_with_ranges(text).0;
         assert!(
             reading.contains("**Long rest: Rest at the mill**\n\nWe sleep."),
             "{reading}"

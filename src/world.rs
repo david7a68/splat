@@ -2188,9 +2188,6 @@ fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(),
                 Err(UnmakeError::Retry(words))
             }
         }
-        Written::NotRestored { kept, error } => Err(UnmakeError::Ended(batch::not_restored_words(
-            path, &kept, &error,
-        ))),
     }
 }
 
@@ -2232,7 +2229,6 @@ fn unmake_checked(
                 after: None,
             },
         ])
-        .done()
         .map_err(UnmakeError::Retry);
     }
     removed_creation(
@@ -3712,9 +3708,6 @@ fn move_note_with(
                 let why = match (moves.remove)(&source, &seen) {
                     batch::Written::Done(_) => return Ok(()),
                     batch::Written::Refused(reason) => reason.words(Path::new(from)),
-                    outcome @ batch::Written::NotRestored { .. } => {
-                        outcome.words(&source).unwrap_or_default()
-                    }
                 };
                 match (moves.remove)(&target, &seen) {
                     batch::Written::Done(_) => Err(why),
@@ -6224,7 +6217,7 @@ mod tests {
         assert_eq!(
             refused,
             Err(
-                "Splat has no permission to delete Notes/Broken.md. Nothing was renamed."
+                "Splat has no permission to delete Notes/Broken.md. Give your user account permission to change the file and its folder."
                     .to_owned()
             ),
             "re-check-2-1-new-name-removed"
@@ -8517,7 +8510,7 @@ mod tests {
         );
         assert_eq!(
             reader.rename_refused(&campaign, item),
-            Some("Broken.md changed on disk. Nothing was renamed.".to_owned()),
+            Some("Broken.md changed on disk. No outside edit was replaced.".to_owned()),
             "refused-at-press"
         );
         // Another campaign opened during the check: nothing is written there.
@@ -8721,7 +8714,7 @@ mod tests {
         );
         assert_eq!(
             b.rename_refused(&campaign, item).as_deref(),
-            Some("Broken.md changed on disk. Nothing was renamed."),
+            Some("Broken.md changed on disk. No outside edit was replaced."),
             "refusal-stays-with-its-note"
         );
     }

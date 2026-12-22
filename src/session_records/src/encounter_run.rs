@@ -361,7 +361,6 @@ impl DeletedRun {
         let bytes = match remove_seen(&info.path, seen) {
             Written::Done(removed) => removed,
             Written::Refused(reason) => return Err(reason.words(&info.path)),
-            outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
         };
         Ok(Self {
             path: info.path.clone(),

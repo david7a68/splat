@@ -325,7 +325,7 @@ impl Restore<'_> {
                 .act()
                 .restore_at(target)
                 .expect("WriteUndo holds one replacement");
-            completed(target, result)
+            completed(result)
         };
         restore().map_err(words)
     }
@@ -449,18 +449,13 @@ fn save<B: file_batch::FileBytes>(
     after: &str,
 ) -> Result<FileAct<B, String>, Refusal> {
     writable(root, path)?;
-    completed(path, FileAct::save(path, expected, after))
+    completed(FileAct::save(path, expected, after))
 }
 
-fn completed<T>(path: &Path, outcome: Written<T>) -> Result<T, Refusal> {
+fn completed<T>(outcome: Written<T>) -> Result<T, Refusal> {
     let result = match outcome {
         Written::Done(value) => value,
         Written::Refused(error) => return Err(Refusal::Disk(error)),
-        Written::NotRestored { kept, error } => {
-            return Err(Refusal::Reason(file_batch::not_restored_words(
-                path, &kept, &error,
-            )));
-        }
     };
     #[cfg(any(test, feature = "test-support"))]
     crate::note_draft::WRITES.with(|writes| writes.set(writes.get() + 1));

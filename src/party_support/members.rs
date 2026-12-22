@@ -1743,7 +1743,7 @@ impl ByHand {
                     Cause::Occupied(File::CharacterNote),
                     Step::MoveAside,
                 )),
-                Written::Refused(_) | Written::NotRestored { .. } => Err(refused(
+                Written::Refused(_) => Err(refused(
                     Cause::FolderNotWritable(Folder::Characters),
                     Step::FixOutside(Folder::Characters),
                 )),

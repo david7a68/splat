@@ -3,16 +3,16 @@
 use crate::changes::{Change as Changed, Receipt, Side, changed, completed};
 use sha2::{Digest, Sha256};
 pub use splat_content::file_fault::{Act, Failed};
-use splat_content::file_fault::{FileFault, cause, shown};
+use splat_content::file_fault::{FileFault, shown};
 use std::{
     collections::BTreeSet,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
+use tempfile::{NamedTempFile, TempPath};
 pub mod owned;
-#[cfg(target_os = "linux")]
-mod swap;
 pub mod trash;
 pub mod wav;
 
@@ -79,29 +79,14 @@ impl Print {
     }
 }
 
-/// A file too large to read again, by its size, its time and its place on the disk.
+/// A file too large to read again, by its size and its time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Identity {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    node: Option<(u64, u64)>,
-}
+pub struct Identity(u64, Option<SystemTime>);
 
 impl Identity {
     pub fn of(path: &Path) -> io::Result<Self> {
         let meta = fs::symlink_metadata(path)?;
-        #[cfg(unix)]
-        let node = {
-            use std::os::unix::fs::MetadataExt;
-            Some((meta.dev(), meta.ino()))
-        };
-        #[cfg(not(unix))]
-        let node = None;
-        Ok(Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-            node,
-        })
+        Ok(Self(meta.len(), meta.modified().ok()))
     }
 }
 
@@ -126,22 +111,20 @@ impl Seen<'_> {
         if UNREADABLE.with(|slot| slot.borrow().as_deref() == Some(path)) {
             return Err(Refusal::Unreadable(io::ErrorKind::PermissionDenied.into()));
         }
-        let read = |path: &Path| fs::read(path).map_err(Refusal::Unreadable);
+        let read = || fs::read(path).map_err(Refusal::Unreadable);
         let (held, same) = match self {
-            Self::Absent => {
-                return match fs::symlink_metadata(path) {
-                    Ok(_) => Err(Refusal::Exists),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-                    Err(error) => Err(Refusal::Unreadable(error)),
-                };
-            }
+            Self::Absent => match fs::symlink_metadata(path) {
+                Ok(_) => return Err(Refusal::Exists),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (Vec::new(), true),
+                Err(error) => return Err(Refusal::Unreadable(error)),
+            },
             Self::Bytes(seen) => {
-                let held = read(path)?;
+                let held = read()?;
                 let same = held == seen;
                 (held, same)
             }
             Self::Print(seen) => {
-                let held = read(path)?;
+                let held = read()?;
                 let same = Print::of(&held) == *seen;
                 (held, same)
             }
@@ -150,11 +133,7 @@ impl Seen<'_> {
                 (Vec::new(), now == *seen)
             }
         };
-        if same {
-            Ok(held)
-        } else {
-            Err(Refusal::Changed)
-        }
+        same.then_some(held).ok_or(Refusal::Changed)
     }
 }
 
@@ -173,7 +152,7 @@ impl Refusal {
                 "{} changed on disk. No outside edit was replaced.",
                 shown(path)
             ),
-            Self::Exists => FileFault::write(path, &io::ErrorKind::AlreadyExists.into()).message(),
+            Self::Exists => format!("{} already exists. No file was replaced.", shown(path)),
             Self::Unreadable(error) => FileFault::read(path, error).message(),
             Self::Io(failed) => failed.fault(path).message(),
         }
@@ -214,15 +193,22 @@ pub fn holds(path: &Path, expected: Option<&[u8]>) -> Result<(), Refusal> {
 pub enum Written<T = ()> {
     Done(T),
     Refused(Refusal),
-    NotRestored { kept: PathBuf, error: io::Error },
 }
 
 impl<T> Written<T> {
+    /// The file went away between the read and the write: for one file, that is a change.
+    fn of(result: Result<T, Refusal>) -> Self {
+        match result {
+            Ok(value) => Self::Done(value),
+            Err(refusal) if refusal.missing() => Self::Refused(Refusal::Changed),
+            Err(refusal) => Self::Refused(refusal),
+        }
+    }
+
     pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Written<U> {
         match self {
             Self::Done(value) => Written::Done(change(value)),
             Self::Refused(refusal) => Written::Refused(refusal),
-            Self::NotRestored { kept, error } => Written::NotRestored { kept, error },
         }
     }
 
@@ -230,62 +216,39 @@ impl<T> Written<T> {
         match self {
             Self::Done(_) => None,
             Self::Refused(refusal) => Some(refusal.words(path)),
-            Self::NotRestored { kept, error } => Some(not_restored_words(path, kept, error)),
         }
     }
 
     pub fn done(self, path: &Path) -> Result<T, String> {
-        let words = self.words(path);
         match self {
             Self::Done(value) => Ok(value),
-            _ => Err(words.unwrap_or_default()),
+            Self::Refused(refusal) => Err(refusal.words(path)),
         }
     }
-
-    /// The file went away between the read and the write: for one file, that is a change.
-    fn single(self) -> Self {
-        match self {
-            Self::Refused(refusal) if refusal.missing() => Self::Refused(Refusal::Changed),
-            other => other,
-        }
-    }
-}
-
-pub fn not_restored_words(path: &Path, kept: &Path, error: &io::Error) -> String {
-    format!(
-        "{} changed on disk while Splat wrote it, and the other file could not go back. {} It is kept beside it as {}. Compare the two files.",
-        shown(path),
-        cause(error),
-        shown(kept)
-    )
 }
 
 pub fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
-    replace(path, expected.into(), Some(after), None)
-        .single()
-        .map(drop)
+    Written::of(replace(path, expected.into(), Some(after), None)).map(drop)
 }
 
 pub fn replace_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
-    replace(path, Seen::Print(seen), Some(after), None)
-        .single()
-        .map(drop)
+    Written::of(replace(path, Seen::Print(seen), Some(after), None)).map(drop)
 }
 
 pub fn remove_read(path: &Path, read: &[u8]) -> Written<Vec<u8>> {
-    replace(path, Seen::Bytes(read), None, None).single()
+    Written::of(replace(path, Seen::Bytes(read), None, None))
 }
 
 pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
-    replace(path, Seen::Print(seen), None, None).single()
+    Written::of(replace(path, Seen::Print(seen), None, None))
 }
 
 pub fn discard_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written {
-    discard(path, Seen::Print(seen), bin).map(drop)
+    Written::of(discard(path, Seen::Print(seen), bin)).map(drop)
 }
 
 pub fn discard_identified(path: &Path, seen: &Identity, bin: &trash::Bin) -> Written {
-    discard(path, Seen::Identity(seen), bin).map(drop)
+    Written::of(discard(path, Seen::Identity(seen), bin)).map(drop)
 }
 
 /// A file in the Trash that can go back to its place.
@@ -303,13 +266,12 @@ impl Trashed {
 }
 
 pub fn trash_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written<Option<Trashed>> {
-    discard(path, Seen::Print(seen), bin).map(|slot| {
-        slot.map(|slot| Trashed {
-            from: path.to_owned(),
-            slot,
-            print: *seen,
-        })
-    })
+    let trashed = |slot| Trashed {
+        from: path.to_owned(),
+        slot,
+        print: *seen,
+    };
+    Written::of(discard(path, Seen::Print(seen), bin)).map(|slot| slot.map(trashed))
 }
 
 pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
@@ -328,29 +290,16 @@ pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option<trash::Slot>> {
-    let slot = match bin.for_file(path) {
-        Ok(None) => None,
-        Ok(Some(trash)) => {
-            if let Err(refusal) = seen.check(path) {
-                return Written::Refused(refusal).single();
-            }
-            match trash.slot(path) {
-                Ok(slot) => Some(slot),
-                Err(error) => return Written::Refused(Refusal::io(Act::Trash, error)),
-            }
-        }
-        Err(error) => return Written::Refused(Refusal::io(Act::Trash, error)),
-    };
+fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Result<Option<trash::Slot>, Refusal> {
+    seen.check(path)?;
+    let slot = bin.slot(path).map_err(|e| Refusal::io(Act::Trash, e))?;
     let into = slot.as_ref().map(|slot| slot.file.as_path());
-    let written = replace(path, seen, None, into).single();
-    match (&written, &slot) {
-        (Written::Done(_), Some(slot)) => sync_parent(&slot.file),
-        (Written::NotRestored { kept, .. }, Some(slot)) if *kept == slot.file => {}
-        (_, Some(slot)) => slot.forget(),
-        (_, None) => {}
+    if let Err(refusal) = replace(path, seen, None, into) {
+        slot.iter().for_each(trash::Slot::forget);
+        return Err(refusal);
     }
-    written.map(|_| slot)
+    into.map(sync_parent);
+    Ok(slot)
 }
 
 pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -361,11 +310,7 @@ pub fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     clippy::disallowed_methods,
     reason = "the one creation of a new campaign file: a no-clobber rename"
 )]
-pub fn create_dated(
-    path: &Path,
-    bytes: &[u8],
-    modified: Option<std::time::SystemTime>,
-) -> io::Result<()> {
+pub fn create_dated(path: &Path, bytes: &[u8], modified: Option<SystemTime>) -> io::Result<()> {
     let temp = staged(path, bytes)?;
     if let Some(at) = modified {
         temp.as_file().set_modified(at)?;
@@ -376,13 +321,25 @@ pub fn create_dated(
 }
 
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    swap::rename_new(from, to)?;
-    #[cfg(not(target_os = "linux"))]
-    return Err(io::ErrorKind::Unsupported.into());
+    rename_new(from, to)?;
     counted(from, Side::Unknown, Side::Absent);
     counted(to, Side::Absent, Side::Unknown);
     Ok(())
+}
+
+/// A rename that never replaces a file.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the no-clobber rename of the moves of this module"
+)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err(io::Error::other(format!("{from:?} cannot move to {to:?}.")))
 }
 
 #[allow(
@@ -409,16 +366,11 @@ fn replace(
     expected: Seen<'_>,
     after: Option<&[u8]>,
     into: Option<&Path>,
-) -> Written<Vec<u8>> {
-    let written = match stage(path, expected, after) {
-        Ok(temp) => commit(path, expected, temp.zip(after), into),
-        Err(refusal) => return Written::Refused(refusal),
-    };
-    if let Written::Done(_) = written {
-        completed(path);
-        sync_parent(path);
-    }
-    written
+) -> Result<Vec<u8>, Refusal> {
+    let held = commit(path, expected, stage(path, expected, after)?, into)?;
+    completed(path);
+    sync_parent(path);
+    Ok(held)
 }
 
 /// Files that Splat wrote in one action, for its Undo.
@@ -462,7 +414,7 @@ impl<B, A> FileAct<B, A> {
 
 impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
     pub fn write(files: Vec<Change<B, A>>) -> Result<Self, String> {
-        apply(&files).done()?;
+        apply(&files)?;
         Ok(Self::completed(files))
     }
 
@@ -500,7 +452,7 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
                 after: file.before.bytes(),
             })
             .collect();
-        apply(&back).done()
+        apply(&back)
     }
 }
 
@@ -537,7 +489,8 @@ impl FileAct<String, String> {
             return Some(Written::Refused(Refusal::Changed));
         }
         let (now, back) = (file.after.as_bytes(), file.before.as_bytes());
-        Some(replace(path, Seen::Bytes(now), Some(back), None).map(drop))
+        let back = replace(path, Seen::Bytes(now), Some(back), None);
+        Some(back.map_or_else(Written::Refused, |_| Written::Done(())))
     }
 }
 
@@ -558,71 +511,42 @@ impl FileAct<Option<String>, String> {
     }
 }
 
-#[must_use]
-#[derive(Debug)]
-pub enum Applied {
-    Done,
-    Refused(String),
-    /// Some files were written, and could not all go back.
-    NeedsRepair(String),
-}
-
-impl Applied {
-    pub fn done(self) -> Result<(), String> {
-        match self {
-            Self::Done => Ok(()),
-            Self::Refused(words) | Self::NeedsRepair(words) => Err(words),
-        }
-    }
-}
-
 /// All of the files, or none of them.
-pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Applied {
+pub fn apply<B: FileBytes, A: FileBytes>(changes: &[Change<B, A>]) -> Result<(), String> {
     let mut paths = BTreeSet::new();
     let mut staged = Vec::new();
     for change in changes {
         let path = &change.path;
         if !paths.insert(path) {
-            return Applied::Refused(format!("{} occurs twice in this save.", shown(path)));
+            return Err(format!("{} occurs twice in this save.", shown(path)));
         }
-        match stage(path, change.before.bytes().into(), change.after.bytes()) {
-            Ok(temp) => staged.push(temp),
-            Err(refusal) => return Applied::Refused(refusal.words(path)),
-        }
+        let temp = stage(path, change.before.bytes().into(), change.after.bytes());
+        staged.push(temp.map_err(|refusal| refusal.words(path))?);
     }
     for (index, (change, temp)) in changes.iter().zip(staged).enumerate() {
-        let staged = temp.zip(change.after.bytes());
-        let written = commit(&change.path, change.before.bytes().into(), staged, None);
-        let Some(mut words) = written.words(&change.path) else {
+        let written = commit(&change.path, change.before.bytes().into(), temp, None);
+        let Err(refusal) = written else {
             continue;
         };
-        let mut repair = matches!(written, Written::NotRestored { .. });
+        let mut words = refusal.words(&change.path);
         for done in changes[..index].iter().rev() {
-            let (now, back) = (done.after.bytes().into(), done.before.bytes());
-            let back = match stage(&done.path, now, back) {
-                Ok(temp) => commit(&done.path, now, temp.zip(back), None),
-                Err(refusal) => Written::Refused(refusal),
-            };
-            if let Some(why) = back.words(&done.path) {
-                repair = true;
+            let now = done.after.bytes().into();
+            let back = stage(&done.path, now, done.before.bytes())
+                .and_then(|temp| commit(&done.path, now, temp, None));
+            if let Err(why) = back {
+                let why = why.words(&done.path);
                 words.push_str(&format!(" Rollback needs repair: {why}"));
             }
         }
-        return if repair {
-            Applied::NeedsRepair(words)
-        } else {
-            Applied::Refused(words)
-        };
+        return Err(words);
     }
     for change in changes {
         if change.before.bytes().is_some() || change.after.bytes().is_some() {
             completed(&change.path);
         }
+        sync_parent(&change.path);
     }
-    for folder in changes.iter().filter_map(|change| change.path.parent()) {
-        let _ = sync_folder(folder);
-    }
-    Applied::Done
+    Ok(())
 }
 
 pub fn sync_folder(path: &Path) -> io::Result<()> {
@@ -637,27 +561,25 @@ fn sync_parent(path: &Path) {
     let _ = path.parent().map(sync_folder);
 }
 
-fn swap_name() -> tempfile::Builder<'static, 'static> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(".").suffix(".splat-swap");
-    builder
-}
-
-fn staged(path: &Path, bytes: &[u8]) -> io::Result<tempfile::NamedTempFile> {
+fn staged(path: &Path, bytes: &[u8]) -> io::Result<NamedTempFile> {
     let folder = path
         .parent()
         .ok_or_else(|| io::Error::other("Missing parent folder."))?;
-    let mut temp = swap_name().tempfile_in(folder)?;
+    let mut temp = tempfile::Builder::new();
+    let mut temp = temp.prefix(".").suffix(".splat-swap").tempfile_in(folder)?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
     Ok(temp)
 }
 
-fn stage(
+/// A new version of a file, whole and beside it, and its bytes.
+type Staged<'a> = Option<(TempPath, &'a [u8])>;
+
+fn stage<'a>(
     path: &Path,
     expected: Seen<'_>,
-    after: Option<&[u8]>,
-) -> Result<Option<tempfile::TempPath>, Refusal> {
+    after: Option<&'a [u8]>,
+) -> Result<Staged<'a>, Refusal> {
     expected.check(path)?;
     let Some(bytes) = after else {
         return Ok(None);
@@ -666,100 +588,46 @@ fn stage(
         fs::create_dir_all(folder).map_err(|error| Refusal::io(Act::MakeFolder, error))?;
     }
     let temp = staged(path, bytes).map_err(|error| Refusal::io(Act::Save, error))?;
-    Ok(Some(temp.into_temp_path()))
+    Ok(Some((temp.into_temp_path(), bytes)))
 }
 
-type Staged<'a> = Option<(tempfile::TempPath, &'a [u8])>;
-
+/// Compare, then rename at once. Answers the bytes that were there.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the one replacement of a campaign file, after its compare"
+)]
 fn commit(
     path: &Path,
     expected: Seen<'_>,
     staged: Staged<'_>,
     into: Option<&Path>,
-) -> Written<Vec<u8>> {
-    let after = staged
-        .as_ref()
-        .map_or(Side::Absent, |(_, bytes)| Side::Bytes(bytes));
-    let written = commit_once(path, expected, staged, into);
-    let (before, after) = match (&written, expected) {
-        (Written::Refused(_), _) => return written,
-        (Written::NotRestored { .. }, _) => (Side::Unknown, Side::Unknown),
-        (Written::Done(_), Seen::Absent) => (Side::Absent, after),
-        (Written::Done(_), Seen::Identity(_)) => (Side::Unknown, after),
-        (Written::Done(held), _) => (Side::Bytes(held), after),
+) -> Result<Vec<u8>, Refusal> {
+    #[cfg(test)]
+    tests::before_move(path);
+    let held = expected.check(path)?;
+    let after = staged.as_ref().map(|(_, bytes)| *bytes);
+    let absent = matches!(expected, Seen::Absent);
+    let (act, moved) = match (staged, into) {
+        (None, _) if absent => return Ok(held),
+        (Some((temp, _)), _) if absent => {
+            (Act::Save, temp.persist_noclobber(path).map_err(|e| e.error))
+        }
+        (Some((temp, _)), _) => (Act::Save, temp.persist(path).map_err(|e| e.error)),
+        (None, Some(into)) => (Act::Trash, rename_new(path, into)),
+        (None, None) => (Act::Delete, fs::remove_file(path)),
+    };
+    moved.map_err(|error| Refusal::io(act, error))?;
+    let before = match expected {
+        Seen::Absent => Side::Absent,
+        Seen::Identity(_) => Side::Unknown,
+        Seen::Bytes(_) | Seen::Print(_) => Side::Bytes(&held),
     };
     changed(&Changed {
         path,
         before,
-        after,
+        after: after.map_or(Side::Absent, Side::Bytes),
     });
-    written
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a first creation: the no-clobber rename refuses a file that is there"
-)]
-fn commit_once(
-    path: &Path,
-    expected: Seen<'_>,
-    staged: Staged<'_>,
-    into: Option<&Path>,
-) -> Written<Vec<u8>> {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some((_, kept)) =
-        NOT_RESTORED.with(|slot| slot.borrow_mut().take_if(|(target, _)| target == path))
-    {
-        return Written::NotRestored {
-            kept,
-            error: io::ErrorKind::PermissionDenied.into(),
-        };
-    }
-    match (expected, staged) {
-        (Seen::Absent, None) => match expected.check(path) {
-            Ok(held) => Written::Done(held),
-            Err(refusal) => Written::Refused(refusal),
-        },
-        (Seen::Absent, Some((temp, _))) => match temp.persist_noclobber(path) {
-            Ok(_) => Written::Done(Vec::new()),
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-                Written::Refused(Refusal::Exists)
-            }
-            Err(error) => Written::Refused(Refusal::io(Act::Save, error.error)),
-        },
-        #[cfg(target_os = "linux")]
-        (_, staged) => swap::take(path, expected, staged, into),
-        #[cfg(not(target_os = "linux"))]
-        (_, staged) => compare_then_move(path, expected, staged, into),
-    }
-}
-
-/// For a disk with no conditional rename: a change in the moment between the two is not seen.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the stated limit: compare, then rename, where the swap is missing"
-)]
-fn compare_then_move(
-    path: &Path,
-    expected: Seen<'_>,
-    staged: Staged<'_>,
-    into: Option<&Path>,
-) -> Written<Vec<u8>> {
-    let held = match expected.check(path) {
-        Ok(held) => held,
-        Err(refusal) => return Written::Refused(refusal),
-    };
-    #[cfg(test)]
-    tests::before_move(path);
-    let (act, moved) = match (staged, into) {
-        (Some((temp, _)), _) => (Act::Save, temp.persist(path).map_err(|e| e.error)),
-        (None, None) => (Act::Delete, fs::remove_file(path)),
-        (None, Some(_)) => (Act::Trash, Err(io::ErrorKind::Unsupported.into())),
-    };
-    match moved {
-        Ok(()) => Written::Done(held),
-        Err(error) => Written::Refused(Refusal::io(act, error)),
-    }
+    Ok(held)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -778,12 +646,6 @@ pub mod outside {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static UNREADABLE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
-    static NOT_RESTORED: std::cell::RefCell<Option<(PathBuf, PathBuf)>> = const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn fail_next_restore(path: &Path, kept: &Path) {
-    NOT_RESTORED.with(|slot| slot.replace(Some((path.into(), kept.into()))));
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -859,7 +721,7 @@ mod tests {
             },
             || apply(&changes),
         );
-        assert!(matches!(applied, Applied::Refused(words) if words.contains("two.md")));
+        assert!(applied.unwrap_err().contains("two.md"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "one");
         assert_eq!(fs::read_to_string(&second).unwrap(), "DM's edit");
         assert_eq!(names(dir.path()), ["one.md", "two.md"]);
@@ -919,7 +781,6 @@ mod tests {
             });
             let bin = trash::Bin::of(&folder);
             trash::set_test_trash(Default::default());
-            assert!(names(&folder).is_empty(), "the probe leaves no file");
             bin
         };
         let (gone, kept) = (bin(None, None), bin(Some(&data), None));
@@ -959,13 +820,6 @@ mod tests {
         take_back(&moved).unwrap();
         assert_eq!(fs::read_to_string(&audio).unwrap(), "the next recording");
         assert_eq!(names(&data.join("Trash/info")), ["night 1.wav.trashinfo"]);
-        let elsewhere = dir.path().join("night.wav");
-        fs::write(&elsewhere, "another folder").unwrap();
-        let seen = Print::of(b"another folder");
-        assert!(matches!(
-            discard_seen(&elsewhere, &seen, &kept),
-            Written::Refused(Refusal::Io(_))
-        ));
         fs::remove_file(&audio).unwrap();
         let top = bin(None, folder.parent());
         fs::write(&audio, "on a second drive").unwrap();

@@ -236,9 +236,6 @@ impl Store {
             }
             Written::Refused(reason) if reason.changed() => Err(NotWritten::Outside),
             Written::Refused(reason) => Err(NotWritten::Failed(reason.words(path))),
-            Written::NotRestored { kept, error } => Err(NotWritten::Failed(
-                file_batch::not_restored_words(path, &kept, &error),
-            )),
         }
     }
 }

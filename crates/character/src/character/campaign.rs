@@ -372,11 +372,7 @@ impl EntitySnapshot {
             {
                 continue;
             }
-            if !answer(
-                &write.path,
-                write.publish(saving)?,
-                "Could not update a package note.",
-            )? {
+            if !answer(write.publish(saving)?, "Could not update a package note.")? {
                 return Ok(None);
             }
         }
@@ -466,13 +462,11 @@ fn put(
     words: &'static str,
 ) -> Result<bool, CampaignCopyError> {
     answer(
-        path,
         disk::write(path, expected.map(str::as_bytes), after.as_bytes()),
         words,
     )
 }
 fn answer(
-    path: &Path,
     written: splat_campaign::file_batch::Written,
     words: &'static str,
 ) -> Result<bool, CampaignCopyError> {
@@ -481,10 +475,6 @@ fn answer(
         Written::Done(()) => Ok(true),
         Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
         Written::Refused(Refusal::Io(_)) => Err(words.into()),
-        // An outside file is kept beside: its words name both files, and the save stops.
-        outcome @ Written::NotRestored { .. } => {
-            Err(outcome.words(path).unwrap_or_default().into())
-        }
     }
 }
 /// An archive that holds a campaign copy's exact bytes (`archive_copy`): what keeps its words

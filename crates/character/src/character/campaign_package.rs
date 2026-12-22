@@ -2663,7 +2663,6 @@ fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result
         Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
             Err(refusal.words(path))
         }
-        outcome @ Written::NotRestored { .. } => Err(outcome.words(path).unwrap_or_default()),
     }
 }
 

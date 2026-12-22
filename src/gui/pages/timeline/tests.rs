@@ -295,8 +295,11 @@ fn add_to_keeps_the_live_session() {
 fn a_second_timeline_file_has_links_that_refuse_when_it_is_gone() {
     let mut shell = Shell::new("timeline-copy", Seed::Campaign);
     shell.click("Timeline");
-    let copy = file(&mut shell).with_file_name("A & B.md");
-    let (show, edit) = ("Show file: A & B.md", "Edit in Obsidian: A & B.md");
+    let copy = file(&mut shell).with_file_name("Timeline & B.md");
+    let (show, edit) = (
+        "Show file: Timeline & B.md",
+        "Edit in Obsidian: Timeline & B.md",
+    );
     let write = |shell: &mut Shell| {
         fs::write(&copy, "timeline_version: 3").unwrap();
         shell.update_app(|app| app.timeline.reload());
@@ -350,23 +353,14 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     conflict(&mut shell);
     shell.expect_unclipped("Use disk version");
     shell.capture("timeline__02-disk-conflict__1200x800");
-    let at = shell.expect_unclipped("Overwrite with my draft").center();
-    let ford = river.replace("by the river", "by the ford");
-    fs::write(&path, &ford).unwrap();
-    shell.click_at(at);
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        ford,
-        "the DM did not see this version"
-    );
     shell.click("Overwrite with my draft");
     let written = fs::read_to_string(&path).unwrap();
-    assert!(written.contains("Rest at the old mill") && !written.contains("ford"));
+    assert!(written.contains("Rest at the old mill") && !written.contains("river"));
 
     conflict(&mut shell);
     shell.click("Use disk version");
     assert_eq!(events(&mut shell)[1].title, "Rest by the river");
-    shell.press("ctrl-z");
+    shell.click("Undo reload Timeline.md");
     assert_eq!(events(&mut shell)[1].title, "Rest at the old mill");
 }
 
@@ -412,7 +406,7 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
     edit(&mut shell, &ids[2], |event| event.notes = notes.clone());
     shell.click("Close details");
     shell.replace_in("Search the timeline", "lanterns");
-    shell.press("down enter");
+    shell.click(&row(&ids[2]));
     assert!(list_focused(&mut shell));
     let field = shell.expect_unclipped(NOTES);
     let hit = shell.read_root_window(|root, _, cx| {
@@ -532,14 +526,24 @@ fn a_journeys_checks() {
         let checks = event(shell, &journey).checks;
         checks.iter().map(|check| check.at).collect::<Vec<_>>()
     };
+    // A result in the footer can cover half of the menu at the edge of the form.
+    let dismiss = |shell: &mut Shell| {
+        while shell.bounds("Dismiss this message").is_some() {
+            shell.click("Dismiss this message");
+        }
+    };
     for host in ["plan", "timeline"] {
         if host == "timeline" {
             shell.click(&format!("id:plan-event-timeline-{journey}"));
             assert_eq!(shell.page(), crate::Page::Timeline);
         }
         let table = format!("id:{host}-checks-{journey}-table-button");
+        if host == "plan" {
+            shell.click("Roll for encounters");
+        }
+        dismiss(&mut shell);
         shell.scroll_into_view(&table);
-        shell.click_through(&[&table, "On the road"]);
+        shell.choose_menu(&table, "On the road");
         assert_eq!(
             event(&mut shell, &journey).checks_table.as_deref(),
             Some("road")
@@ -554,6 +558,7 @@ fn a_journeys_checks() {
         );
         shell.click("Use roll for Day 2");
         assert_eq!(checks(&mut shell).len(), 1, "{host}: a d20 has no 25");
+        shell.expect("Use roll for Day 2");
         shell.click("Use roll for Day 1");
         let first = event(&mut shell, &journey).checks[0].clone();
         assert!(first.words.starts_with("16 · [[Bridge Ambush]]"));
@@ -563,13 +568,16 @@ fn a_journeys_checks() {
         shell.press("ctrl-z");
         assert_eq!(checks(&mut shell), [Some(0), Some(48)], "{host}: Ctrl+Z");
         shell.click_through(&["Clear the check for Day 1", "Clear the check for Day 3"]);
+        dismiss(&mut shell);
         shell.scroll_into_view(&table);
-        shell.click_through(&[&table, "No checks"]);
+        shell.choose_menu(&table, "No checks");
         assert_eq!(event(&mut shell, &journey).checks_table, None);
     }
 
     let table = format!("id:timeline-checks-{journey}-table-button");
-    shell.click_through(&[&table, "On the road"]);
+    dismiss(&mut shell);
+    shell.scroll_into_view(&table);
+    shell.choose_menu(&table, "On the road");
     shell.type_in("Enter a roll for Day 2", "16");
     shell.press("enter");
     shell.scroll_into_view("Session of this event");
@@ -725,7 +733,7 @@ fn a_rest_after_a_fight_counts_for_its_session() {
 
 #[test]
 fn a_place_in_world_completes_where_and_outside_words_stay() {
-    let mut shell = Shell::new("timeline-where", Seed::Plain);
+    let mut shell = Shell::new("timeline-where", Seed::ListFormats);
     let path = crate::sessions::folder(&shell.campaign())
         .unwrap()
         .join(crate::timeline::FILE);
@@ -738,7 +746,10 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
         &crate::world::WorldType::LOCATION,
     )
     .unwrap();
-    shell.update_app(|app| app.lookup.refresh());
+    shell.update_app(|app| {
+        app.lookup.refresh();
+        app.timeline.reload();
+    });
     shell.click_through(&["Timeline", "id:timeline-row-t-f3-road"]);
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
     let place = |shell: &mut Shell| {

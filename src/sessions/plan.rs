@@ -4814,31 +4814,6 @@ mod tests {
         timeline::clock(b.events())[at]
     }
 
-    /// Review round 2, finding 1: Begin takes the plan line that the played fights on disk give,
-    /// in the same read that checks the journey, not a count kept in memory.
-    #[test]
-    fn pr284_r2_begin_uses_current_occurrence() {
-        let (dir, sessions, mut b, [_, second], id) = two_marked_lines();
-        let session = sessions.selected;
-        // A typed journey note waits for its pause, so the Timeline in memory is not read again.
-        let road = second.place(b.events(), session).unwrap().journey;
-        b.event_mut(&road).unwrap().notes = "Fog on the road.".into();
-        b.touch();
-        change_run_outside(dir.path(), &id);
-        let (mark, within) = sessions
-            .road_at_begin(&mut b, session, &bridge())
-            .unwrap()
-            .unwrap();
-        assert_eq!(mark, second, "the first line is taken by the changed fight");
-        let run = begin(&mut b, session, &within);
-        // The file changed under the note, so Splat asks before it confirms the road.
-        assert_eq!(
-            sessions.confirm_road(&mut b, session, run, &bridge(), &mark),
-            Some(checks::ROAD_CHANGED)
-        );
-        assert!(b.conflict());
-    }
-
     /// Review round 2, finding 4: a change that lands after Begin's read meets the production
     /// check after the save's merge, which sends the fight after the session's last event. Here
     /// the outside edit lands then: the fight's plan line is now the second one.

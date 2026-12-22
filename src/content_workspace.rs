@@ -2663,7 +2663,7 @@ impl CampaignDocument {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn save_metadata(campaign: &Campaign, previous: Option<&Campaign>) -> Result<(), String> {
-        crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?]).done()
+        crate::file_batch::apply(&[Self::metadata_change(campaign, previous)?])
     }
 
     pub(crate) fn metadata_change(
@@ -3941,7 +3941,7 @@ mod tests {
         let retry = repair.on_disk()
             && repair
                 .undo()
-                .is_err_and(|why| why.contains("no permission to read Rules/Broken.md"));
+                .is_err_and(|why| why.contains("no permission to read Broken.md"));
         crate::file_batch::fail_read(None);
         assert!(
             retry,
@@ -3952,7 +3952,7 @@ mod tests {
         fs::write(&path, &other).unwrap();
         assert!(
             PackageCopy::copy_folder(temp.path().into(), &read, "Copy", "package")
-                .is_err_and(|why| why.contains("Rules/Broken.md"))
+                .is_err_and(|why| why.contains("Broken.md"))
                 && fs::read_to_string(&path).unwrap() == other
                 && fs::read_to_string(temp.path().join("Package.md")).unwrap() == manifest,
             "copy-source-changed: do not assign a new ID to an unseen replacement"
@@ -3970,8 +3970,7 @@ mod tests {
         fs::set_permissions(&folder, permissions).unwrap();
         fs::set_permissions(&path, writable).unwrap();
         assert!(
-            copy.err()
-                .is_some_and(|why| why.contains("Rules/Broken.md")),
+            copy.err().is_some_and(|why| why.contains("Broken.md")),
             "Name the package member whose folder refused the write"
         );
         repair.undo().unwrap();

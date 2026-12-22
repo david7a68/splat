@@ -1574,7 +1574,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert!(shown(
         &mut shell,
-        "Shrine of Cinders copy 2 changed since it was made. Nothing was removed."
+        "Shrine of Cinders copy 2.md changed on disk. No outside edit was replaced."
     ));
     reload(&mut shell);
     assert!(
@@ -4759,7 +4759,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     assert!(file.exists(), "a creature changed since it was made stays");
     assert!(shown(
         &mut shell,
-        "Ash Wight changed since it was made. Nothing was removed."
+        "Ash Wight.md changed on disk. No outside edit was replaced."
     ));
     std::fs::write(&file, original_file).unwrap();
     shell.click("Set the CR of Ash Wight");

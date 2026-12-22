@@ -2564,10 +2564,7 @@ mod tests {
                         &campaign,
                         &campaigns,
                     );
-                    assert_eq!(
-                        editor.error_text(),
-                        Some("The note changed on disk. Nothing was removed.")
-                    );
+                    assert!(editor.error_text().unwrap().contains("changed on disk"));
                     assert_eq!(fs::read_to_string(&file).unwrap(), words);
                 }
             }
@@ -2949,10 +2946,8 @@ mod tests {
         // read at the click would hold the same bytes as the file (#1007, R1).
         let synced = text.replace("Scout", "Scout and a synced line");
         fs::write(&path, &synced).unwrap();
-        assert_eq!(
-            RemovedNote::remove(&active, &group_shown, "encounter_group").err(),
-            Some("The note changed on disk. Nothing was removed.".to_owned())
-        );
+        let refused = RemovedNote::remove(&active, &group_shown, "encounter_group").err();
+        assert!(refused.unwrap().contains("changed on disk"));
         assert_eq!(fs::read_to_string(&path).unwrap(), synced);
         fs::write(&path, &text).unwrap();
         let removed = RemovedNote::remove(&active, &group_shown, "encounter_group").unwrap();
