@@ -5603,13 +5603,14 @@ mod tests {
                 .is_empty(),
             "a link by the fight's path is a fight line"
         );
-        let mut north = planned_fight("Bridge Ambush", "Encounters/North/Ford.md");
+        // A path at the root names its own file, not every file of that name.
+        let mut north = planned_fight("Bridge Ambush", "Ford.md");
         north.id = Uuid::from_u128(77);
         let mut south = planned_fight("Bridge Ambush", "Encounters/South/Ford.md");
         south.id = Uuid::from_u128(78);
         let twins = [south, north];
         let paths = format!(
-            "## Plan for tonight\n\n- [ ] [[Encounters/North/Ford|the bridge]]\n- [[Encounters/South/Ford.md|at dawn]]\n- [[{}|old title]]\n",
+            "## Plan for tonight\n\n- [ ] [[Ford.md|the bridge]]\n- [[Encounters/South/Ford.md|at dawn]]\n- [[{}|old title]]\n",
             twins[1].id
         );
         let plan = Plan {

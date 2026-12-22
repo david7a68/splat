@@ -4,7 +4,7 @@ use crate::design::{Tone, memo::Revision};
 use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::trackers::history::{Deletion, Row, in_play, start_words};
+use crate::trackers::history::{Deletion, Place, Row, in_play, start_words};
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
     Window, div, prelude::*,
@@ -189,17 +189,17 @@ fn history_row(
         let state = &mut root.pages.trackers.history.menu;
         let deletion = match state {
             Some((made, of, deletion)) if *made == now && *of == entry.id => deletion.clone(),
-            _ => Rc::new(trackers.deletion(note, entry)),
+            _ => Rc::new(trackers.deletion(Place::History(note), entry)),
         };
         *state = Some((now, entry.id.clone(), deletion.clone()));
         let mut label = deletion.label.clone();
-        if deletion.related.is_some() {
+        if !deletion.related.is_empty() {
             label.push('…');
         }
         let item = kit::MenuItem::new(label)
             .detail(deletion.detail.clone())
             .on_click(kit::clicked(cx, move |root| {
-                if deletion.related.is_some() {
+                if !deletion.related.is_empty() {
                     root.pages.trackers.history.deleting = Some((now, deletion.clone()));
                 } else {
                     root.app.trackers.delete(&deletion);
@@ -243,14 +243,30 @@ pub(crate) fn dialog(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    let now = root.app.trackers.revision();
     let pending = &mut root.pages.trackers.history.deleting;
-    pending.take_if(|(made, _)| *made != root.app.trackers.revision());
+    if let Some(review) = root.app.trackers.wants_review.take() {
+        *pending = Some((now, review));
+    }
+    pending.take_if(|(made, _)| *made != now);
     let deletion = pending.as_ref()?.1.clone();
-    let words = format!(
-        "Deleting “{}” also removes these changes. {}",
-        deletion.name,
-        deletion.related.as_deref().unwrap_or_default()
-    );
+    let (what, act) = match deletion.related.as_slice() {
+        [] => (
+            "keeps the later changes. Splat counts their values again.",
+            "Delete",
+        ),
+        _ => ("also removes these changes.", "Delete together"),
+    };
+    let mut words = format!("Deleting “{}” {what}", deletion.name);
+    let mut last = None;
+    for (session, change) in &deletion.related {
+        if last != Some(session) {
+            let session = session_words(root, *session);
+            words.push_str(&format!(" {session}:"));
+        }
+        last = Some(session);
+        words.push_str(&format!(" {change}"));
+    }
     let cancel = |root: &mut SplatRoot| root.pages.trackers.history.deleting = None;
     let delete = kit::clicked(cx, |root| {
         if let Some((_, deletion)) = root.pages.trackers.history.deleting.take() {
@@ -264,10 +280,7 @@ pub(crate) fn dialog(
                 kit::Button::secondary("tracker-cancel-delete", "Cancel")
                     .on_click(kit::clicked(cx, cancel)),
             )
-            .action(
-                kit::Button::destructive("tracker-confirm-delete", "Delete together")
-                    .on_click(delete),
-            )
+            .action(kit::Button::destructive("tracker-confirm-delete", act).on_click(delete))
             .on_escape(kit::on_act(cx, cancel))
             .present(window, cx),
     )

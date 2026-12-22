@@ -12789,12 +12789,12 @@ mod tests {
         let mut copies: Vec<_> = (0..50)
             .map(|n| paused(n, id, crate::encounter_run::Standing::Unfinished))
             .collect();
-        copies.push(paused(
-            50,
-            Uuid::new_v4(),
-            crate::encounter_run::Standing::Ended,
-        ));
         let first = copies[0].path.clone();
+        // The newest runs of this encounter have ended.
+        copies.splice(
+            0..0,
+            (50..100).map(|n| paused(n, id, crate::encounter_run::Standing::Ended)),
+        );
         let read = editor.snapshot.take();
         editor.snapshot = Some(Snapshot {
             runs: runs::Rows::new(copies),
@@ -12808,6 +12808,10 @@ mod tests {
             walked <= 1,
             "the editor's head walks one run row, not every run of its name: {walked}"
         );
+        let before = rows_walked();
+        assert_eq!(editor.paused_run_count(), 50);
+        assert_eq!(rows_walked(), before, "a count is not a walk");
+        assert_eq!(editor.saved_runs().iter().count(), rows_walked() - before);
         editor.snapshot = read;
         editor
             .draft
