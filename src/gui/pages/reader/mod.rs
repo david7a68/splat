@@ -5,11 +5,10 @@ pub mod entry;
 use crate::gui::SplatRoot;
 use gpui::{Context, Window};
 
+#[cfg(test)]
 #[derive(Default)]
 pub struct State {
-    #[cfg(test)]
     pub(crate) preview: Option<Preview>,
-    #[cfg(test)]
     pub(crate) isolated: bool,
 }
 

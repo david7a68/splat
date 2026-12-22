@@ -27,7 +27,7 @@ fn part(host: Host, id: &str, name: &str) -> ElementId {
 fn state(root: &mut SplatRoot, host: Host) -> &mut logic::State {
     match host {
         Host::Timeline => &mut root.app.timeline_page.checks,
-        Host::Plan => root.app.sessions.gv_travel_block(),
+        Host::Plan => &mut root.app.sessions.travel().block,
     }
 }
 
@@ -38,10 +38,11 @@ fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act) {
             let (book, notes) = (&mut app.timeline, &mut app.sessions);
             app.timeline_page.act_on_checks(book, notes, id, act);
         }
-        Host::Plan => crate::gui::pages::sessions::travel_act(
-            root,
-            crate::sessions::page::PlanAct::Travel(id.to_owned(), act),
-        ),
+        Host::Plan => {
+            crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
+                sessions.travel_act(book, id, act, plan);
+            });
+        }
     }
 }
 
@@ -71,9 +72,9 @@ pub(super) fn render(root: &mut SplatRoot, id: &str, cx: &mut Context<SplatRoot>
     let app = &mut root.app;
     let page = &app.timeline_page;
     let (names, sources) = (&page.plan_names, page.tables.clone());
-    let plan = app.sessions.journey_plan(&app.timeline, id, names);
+    let plan = app.sessions.journey_plan(&app.timeline, id, names.files());
     let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
-    let sources: Sources<'_> = (tables, &|name| plan.get(name));
+    let sources: Sources<'_> = (tables, &|name| plan.plans(name));
     render_in(root, Host::Timeline, id, sources, cx)
 }
 

@@ -54,7 +54,6 @@ impl<W: ?Sized> Acts<W> {
         );
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this store issues the order")]
     fn push(
         &mut self,
         object: String,

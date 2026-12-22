@@ -4,7 +4,7 @@ extern crate self as splat;
 use splat_character::character;
 use splat_content::content;
 use splat_content_ui::requests;
-pub use splat_design::{choice, create_reasons, lead, sentence, state_context, word};
+pub use splat_design::{choice, lead, sentence, state_context};
 use splat_execution::execution;
 
 use splat_content_ui::{
