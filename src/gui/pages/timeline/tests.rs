@@ -790,10 +790,11 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
     let prose = "The toll keeper has a silver bell.";
     let text = format!("{}\n{prose}\n", fs::read_to_string(&path).unwrap());
     fs::write(&path, &text).unwrap();
-    crate::world::create_entry(
+    crate::world::create_made(
         &shell.campaign(),
         "North ford bridge",
         &crate::world::WorldType::LOCATION,
+        "",
     )
     .unwrap();
     shell.update_app(|app| {

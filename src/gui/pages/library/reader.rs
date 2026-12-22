@@ -249,7 +249,10 @@ fn acts(root: &SplatRoot) -> Vec<Act> {
             None => Some(MAKE_NEEDS_CAMPAIGN),
             Some(_) => Some(MAKE_NEEDS_COPY),
         };
-        let make: fn(&mut SplatRoot) = |root| root.app.library.make_npc_note();
+        let make: fn(&mut SplatRoot) = |root| {
+            let index = root.app.lookup.index();
+            root.app.library.make_npc_note(index.as_deref());
+        };
         acts.push(("Make NPC note", make, waits.or(held)));
     }
     if let Some(label) = library.choose_label(campaigns) {

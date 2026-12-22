@@ -122,7 +122,7 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && links::names_of(x) == links::names_of(y)
         && links::copy_origin(x) == links::copy_origin(y)
         && world::aliases(x) == world::aliases(y)
-        && world::part_of(x) == world::part_of(y)
+        && world::link_values(x, "part_of") == world::link_values(y, "part_of")
         && world::world_type(x) == world::world_type(y)
         && world::when(x) == world::when(y)
         && ["in", "home"]
@@ -385,8 +385,8 @@ impl ContentIndex {
             if let Some(home) = self.world_target(entry, "home") {
                 self.residents.entry(id(home)).or_default().push(at);
             }
-            let groups: Vec<_> = world::part_of(entry)
-                .into_iter()
+            let groups: Vec<_> = world::link_values(entry, "part_of")
+                .iter()
                 .map(|value| {
                     let name = world::link_name(value, "Group");
                     (name, self.world_value_target(value))
@@ -822,7 +822,34 @@ impl ContentIndex {
             let targets = targets.filter(|&target| self.items[target].has_mentions());
             linked.extend(targets.map(|target| (number, target)));
         }
-        self.mention_matcher.of_source(self, at, source, &linked)
+        let mut found = self.mention_matcher.of_source(self, at, source, &linked);
+        for target in self.property_targets(source).filter(|&target| target != at) {
+            let whole = Mention {
+                source: at,
+                line: None,
+            };
+            found.entry(target).or_insert_with(|| vec![whole]);
+        }
+        found
+    }
+
+    /// The notes that the properties of a note link. The World fields have lists of their own.
+    pub(crate) fn property_targets(&self, item: &Item) -> impl Iterator<Item = usize> {
+        let mut found = Vec::new();
+        if item.is_private() {
+            let file = NoteFile::of(&item.entry);
+            for (key, value) in item.entry.fields.iter() {
+                if key.as_str() != Some("splat_world") {
+                    splat::content::uses::property_links(value, &mut |link| {
+                        if let Go::Item(target, _) = self.resolve_link(link, Some(&file)) {
+                            found.push(target);
+                        }
+                    });
+                }
+            }
+        }
+        let found = found.into_iter();
+        found.filter(|&target| self.items[target].has_mentions())
     }
 
     pub(super) fn all_mentions(&self) -> imbl::HashMap<Uuid, Vec<Mention>> {

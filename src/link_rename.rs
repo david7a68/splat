@@ -85,8 +85,7 @@ impl PlannedEdits {
         self.changes.len()
     }
 
-    pub fn write(self, check: impl FnOnce() -> Result<(), String>) -> Result<LinkEdits, String> {
-        check()?;
+    pub fn write(self) -> LinkEdits {
         let mut edits = LinkEdits {
             written: Vec::new(),
             report: LinkReport { kept: self.kept },
@@ -97,7 +96,7 @@ impl PlannedEdits {
                 Err(reason) => edits.report.kept.push(Kept { path, reason }),
             }
         }
-        Ok(edits)
+        edits
     }
 }
 
@@ -251,23 +250,13 @@ impl LinkEdits {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn write(
-        files: Vec<Linking>,
-        kept: Vec<Kept>,
-        renames: Renames<'_>,
-        check: impl FnOnce() -> Result<(), String>,
-    ) -> Result<Self, String> {
-        Self::plan(files, kept, renames).write(check)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(files: Vec<(PathBuf, String, String, String)>) -> Self {
         let changes = files
             .into_iter()
             .map(|(root, path, text, after)| (Linking { root, path, text }, after))
             .collect();
         let kept = Vec::new();
-        PlannedEdits { changes, kept }.write(|| Ok(())).unwrap()
+        PlannedEdits { changes, kept }.write()
     }
 
     pub fn files(&self) -> usize {
@@ -330,7 +319,7 @@ mod tests {
             paths.iter().map(file).collect::<Vec<_>>()
         };
         let rename = |files, old: &str, new: &str| {
-            LinkEdits::write(files, Vec::new(), names(&by_name(old, new)), || Ok(())).unwrap()
+            LinkEdits::plan(files, Vec::new(), names(&by_name(old, new))).write()
         };
         let kept = |report: &LinkReport| {
             report
@@ -373,12 +362,6 @@ mod tests {
         assert_eq!(kept(&first.undo().unwrap().1), ["X.md"]);
         assert_eq!(on_disk("X.md"), "X: [[New]] by [[Den]].\n");
         assert_eq!(on_disk("Y.md"), "Y: [[Old]].\n");
-        // A refused check writes nothing.
-        let rule = by_name("Old", "New");
-        let refused = LinkEdits::write(read(&["A.md"]), Vec::new(), names(&rule), || {
-            Err("No.".into())
-        });
-        assert!(refused.is_err() && on_disk("A.md") == a);
     }
 
     #[test]

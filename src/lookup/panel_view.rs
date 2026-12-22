@@ -348,7 +348,7 @@ impl Lookup {
             let at = file.and_then(|file| file.position_in(&index));
             self.here.open = at.map_or(Showing::Nothing, Showing::Entry);
         }
-        self.reader.drop_choice();
+        self.reader.many = None;
         self.index = Some(Arc::new(index));
         self.error = None;
         self.check_target();
@@ -613,7 +613,7 @@ impl Lookup {
         here.jump_written = false;
         here.waiting_for = None;
         here.npc_shown = to == Showing::Generated;
-        self.reader.drop_choice();
+        self.reader.many = None;
         if !here.npc_shown {
             here.tracker_focus = None;
             here.open = to;
@@ -672,7 +672,8 @@ impl Lookup {
             return self.back_from_trackers();
         }
         if self.showing() == Showing::Choice {
-            return self.reader.drop_choice();
+            self.reader.many = None;
+            return;
         }
         let mut trail = std::mem::take(&mut self.here.trail);
         if let Some(Shown::Tracker(note, key)) = trail.peek(step).map(|visit| &visit.shown) {
@@ -844,7 +845,8 @@ impl Lookup {
                 let Some(at) = index.and_then(|index| index.at_file(*id, path)) else {
                     return false;
                 };
-                self.reader.show_heading(heading.clone());
+                let target = heading.clone().map(Passage::Heading);
+                self.reader.show_passage(None, target);
                 self.open_position(at);
             }
             card::Destination::Several {
@@ -858,7 +860,7 @@ impl Lookup {
                 self.show();
                 self.here.waiting_for = None;
                 self.reader
-                    .offer_files(&index, files, words, heading.clone());
+                    .choose_link(&index, files, words, heading.clone());
             }
             card::Destination::Timeline(id) => self.reader.asks.push(Ask::Event(id.clone())),
             card::Destination::Nothing { .. } => return false,
@@ -910,7 +912,7 @@ impl Lookup {
     }
 
     fn navigate(&mut self, position: usize) {
-        let target = self.reader.requested_passage().cloned();
+        let target = self.reader.passage.clone().map(|(_, target)| target);
         self.show_now(Showing::Entry(position), target.is_some());
         self.jump_to(target);
         self.here.seen.results_open = false;
@@ -1029,7 +1031,7 @@ impl Lookup {
         if same || self.on_trackers() {
             return;
         }
-        self.reader.drop_choice();
+        self.reader.many = None;
         self.replace_query(words);
         self.here.waiting_for = None;
         if words.trim().is_empty() {
@@ -1359,7 +1361,7 @@ impl Lookup {
                 self.here.seen.results_open = false;
                 self.files_written(change);
                 self.here.waiting_for = Some(WaitingFor::Id(id));
-                self.reader.focus_new_text(id);
+                self.reader.focus_text = Some(id);
             }
             Err(error) => self.here.create_error = Some(error),
         }

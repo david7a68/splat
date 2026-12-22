@@ -1,5 +1,4 @@
 //! What the world's notes still need: the questions the DM left open, and the places where a
-#![warn(deprecated)]
 use crate::lookup::{ContentIndex, Item};
 use imbl::{OrdMap, OrdSet};
 use std::{
@@ -336,13 +335,9 @@ impl Words {
                 words,
                 open_box: None,
             };
-            if line.task == Some(true) {
-                resolved.push(Found {
-                    open_box: line.open_box.clone(),
-                    ..found(line.words())
-                });
-            } else if line.task == Some(false) {
-                questions.push(Found {
+            if let Some(done) = line.task {
+                let list = if done { &mut resolved } else { &mut questions };
+                list.push(Found {
                     open_box: line.open_box.clone(),
                     ..found(line.words())
                 });
@@ -471,15 +466,25 @@ pub fn reopening(line: &str) -> bool {
         .is_some_and(|(_, rest)| rest.starts_with("x]") || rest.starts_with("X]"))
 }
 
-pub fn unique_task(file: &str, question: &str) -> Option<usize> {
+/// The numbers of the lines that are exactly this task.
+fn same_tasks(lines: &[super::lines::Line], task: &str) -> Vec<usize> {
+    let boxes = lines.iter().filter_map(|line| line.open_box.as_ref());
+    let same = boxes.filter(|(_, words)| words == task);
+    same.map(|(at, _)| *at).collect()
+}
+
+/// Which of the equal tasks is on line `at`, and how many there are.
+pub fn which(lines: &[super::lines::Line], task: &str, at: usize) -> Option<(usize, usize)> {
+    let same = same_tasks(lines, task);
+    Some((same.iter().position(|&line| line == at)?, same.len()))
+}
+
+/// The line of that task now. When a file holds more or fewer of them, no one can tell.
+pub fn find_task(file: &str, task: &str, (nth, of): (usize, usize)) -> Option<usize> {
     let file = &*splat_content::normalise_line_endings(file);
     let body = crate::session_notes::split_note(file).map_or(file, |(_, body)| body);
-    let mut tasks = super::lines::lines(body, "", &Default::default())
-        .into_iter()
-        .filter_map(|line| line.open_box)
-        .filter(|(_, line)| line == question);
-    let (at, _) = tasks.next()?;
-    tasks.next().is_none().then_some(at)
+    let same = same_tasks(&super::lines::lines(body, "", &Default::default()), task);
+    same.get(nth).copied().filter(|_| same.len() == of)
 }
 
 pub fn decide_file(

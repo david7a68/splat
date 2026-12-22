@@ -73,13 +73,21 @@ impl SplatRoot {
             let name = "Unfinished answers".to_owned();
             rows.push(local(key::WORLD_ANSWER, "", name, "World", open));
         }
+        if let Some(form) = app.world_page.held_form() {
+            let name = format!("New note · {}", form.title());
+            rows.push(local(key::WORLD_FORM, "", name, "World", |root| {
+                root.app.world_page.open_held_form();
+                root.app.page = Page::World;
+            }));
+        }
         if unticked {
             let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
             let name = "Trackers · Changes left unchecked".to_owned();
             rows.push(local(key::TRACKER_CHOICES, "", name, "Trackers", open));
         }
         let index = app.lookup.index();
-        for entry in pages.world.thread_drafts(campaign) {
+        for draft in pages.world.thread_drafts(campaign) {
+            let (_, entry, session) = draft;
             let item = index
                 .as_ref()
                 .and_then(|index| Some(&index.items[index.position(entry)?]));
@@ -88,9 +96,10 @@ impl SplatRoot {
                 None => format!("Thread · Missing World note {entry}"),
             };
             let missing = item.is_none();
-            let (id, label) = (format!("{missing}-{entry}"), review_label(missing, &title));
+            let id = format!("{missing}-{entry}-{session}");
+            let label = review_label(missing, &title);
             rows.push(local(key::WORLD_THREADS, id, label, "World", move |root| {
-                pages::world::State::resume_thread(root, (campaign, entry), title.clone());
+                pages::world::State::resume_thread(root, draft, title.clone());
             }));
         }
         for held in pages.editor_drafts.held(campaign) {

@@ -463,7 +463,7 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     assert_eq!(writing, Some((campaign, id)), "the new NPC takes the caret");
     shell.update_app(|app| {
         let reader = &mut app.world_page.reader;
-        reader.open_log(campaign, id, name, "Keep my line");
+        reader.open_log((campaign, id), name, "Keep my line", None);
     });
     let path = folder.join(format!("NPCs/{name}.md"));
     shell.click(&undo_create(name));
@@ -471,8 +471,10 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     shell.expect_contains("unsaved changes");
     shell.capture("lookup-new__03-undo-refused__960x1080");
     shell.update_app(|app| {
-        let part = crate::world::reader::Part::Log;
-        app.world_page.reader.discard_waiting(id, part)
+        let index = app.lookup.index().unwrap();
+        let reader = &mut app.world_page.reader;
+        reader.open_item(&index.items[index.position(id).unwrap()]);
+        reader.discard_log();
     });
     shell.click(&undo_create(name));
     assert!(!path.exists());
@@ -690,7 +692,9 @@ fn npc_in_lookup() {
             .unwrap()
             .contains("The lamps stay lit.")
     );
-    assert!(shell.read_app(|app| app.world_page.reader.texts().any_unsaved()));
+    let campaign = shell.campaign().id;
+    let texts = shell.read_app(|app| app.world_page.reader.texts().clone());
+    assert!(!texts.unsaved(campaign).is_empty());
 }
 
 /// The form of a new fighter keeps its stat block and initiative when the note or the run
@@ -749,7 +753,10 @@ fn an_npc_joins_after_a_refused_save() {
     std::fs::write(&run, b"outside").unwrap();
     shell.press("enter");
     shell.settle();
-    shell.expect_contains("changed on disk");
+    let why = "The run file changed on disk. Choose how to keep this run first.";
+    shell.expect_words(&format!(
+        "Bridge Warden was not added to Bridge Ambush. {why}"
+    ));
     shell.capture("world-add-to-fight__01-refused-in-lookup__1200x800");
     let note = shell.campaign().path.join(path);
     let linked = std::fs::read_to_string(&note).unwrap();

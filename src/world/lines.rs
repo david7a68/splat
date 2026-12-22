@@ -1,5 +1,4 @@
 //! A note as lines: one list item, one paragraph or one table row each. A line that links to
-#![warn(deprecated)]
 use super::each_link;
 use std::collections::HashMap;
 
@@ -64,37 +63,20 @@ pub(crate) fn indexed_note(
         .trim_start()
         .strip_prefix(&format!("# {}\n", note.name))
         .unwrap_or(&note.body);
-    let (body, changes) = super::rewrite_links(shown, images, names, true);
+    let body = super::with_named_links(shown, images, names, true);
     if note.role != super::Role::World {
+        // New link words leave each line break in its place, and both texts have one end.
         let editor = super::edit::editor_body(&note.body, &note.name);
-        let mut changes = changes.into_iter().peekable();
-        let (mut copied, mut made) = (0, 0);
-        let mut project = |at: usize| {
-            let at = (shown.len() + at).checked_sub(editor.len())?;
-            while changes.peek().is_some_and(|(range, _)| range.end <= at) {
-                let (range, len) = changes.next()?;
-                made += range.start - copied + len;
-                copied = range.end;
-            }
-            if changes.peek().is_some_and(|(range, _)| range.start < at) {
-                return None;
-            }
-            made.checked_add(at.checked_sub(copied)?)
-        };
+        let breaks = |text: &str| text.matches('\n').count();
+        let above = (breaks(&body) + 1).saturating_sub(breaks(editor) + 1);
+        let ends: Vec<_> = body.match_indices('\n').map(|(at, _)| at).collect();
         for line in &mut lines {
             let source = &mut line.source;
-            let start = project(source.start);
-            let end = project(source.end);
-            if let Some((start, end)) = start.zip(end)
-                && let Some(raw) = body.get(start..end)
-            {
-                source.start = start;
-                source.end = end;
-                source.stamp = crate::lookup::text_hash(raw);
-            } else {
-                source.start = 0;
-                source.end = 0;
-            }
+            let first = above + breaks(&editor[..source.start]);
+            let last = first + breaks(&editor[source.start..source.end]);
+            source.start = first.checked_sub(1).map_or(0, |line| ends[line] + 1);
+            source.end = ends.get(last).copied().unwrap_or(body.len());
+            source.stamp = crate::lookup::text_hash(&body[source.start..source.end]);
         }
     }
     (body, lines)

@@ -665,7 +665,7 @@ impl SplatRoot {
         if trackers && app.trackers.asking(&here).is_some() {
             app.trackers.end_asking(&here, false);
         } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
-            app.lookup.reader.drop_choice();
+            app.lookup.reader.many = None;
         } else if place == Place::Tile && app.lookup.cancel_accept() {
         } else if place == Place::Panel
             && !edits

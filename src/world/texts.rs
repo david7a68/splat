@@ -271,7 +271,6 @@ struct Store {
     texts: Vec<Text>,
     recent: VecDeque<Text>,
     drafts: Vec<DraftUse>,
-    used: HashSet<Uuid>,
     draw: u64,
     checked: Option<Instant>,
     writes: u64,
@@ -294,6 +293,11 @@ impl Store {
 
     fn find(&mut self, campaign: Uuid, id: Uuid) -> Option<&mut Text> {
         self.position(campaign, id).map(|at| &mut self.texts[at])
+    }
+
+    fn unsaved(&self, campaign: Uuid) -> impl Iterator<Item = &Text> {
+        let texts = self.texts.iter();
+        texts.filter(move |text| text.campaign == campaign && text.draft.unsaved())
     }
 
     fn at_path(&mut self, campaign: Uuid, id: Uuid, path: &Path) -> Option<&mut Text> {
@@ -441,12 +445,6 @@ impl Texts {
         self.store.borrow_mut().find(campaign, id).map(act)
     }
 
-    fn any_dirty(&self, mut found: impl FnMut(&Text) -> bool) -> bool {
-        let store = self.store.borrow();
-        let mut texts = store.texts.iter();
-        texts.any(|text| text.draft.unsaved() && found(text))
-    }
-
     pub fn view(&self, campaign: &Campaign, item: &Item, place: Place) -> Result<TextView, String> {
         let mut store = self.store.borrow_mut();
         let draw = store.draw;
@@ -484,10 +482,8 @@ impl Texts {
 
     pub fn waiting_at(&self, campaign: Uuid, path: &str) -> Option<Snapshot> {
         let store = self.store.borrow();
-        let mut held = store.texts.iter().filter(|text| {
-            text.campaign == campaign
-                && text.draft.unsaved()
-                && (text.relative == path || text.relative.strip_suffix(".md") == Some(path))
+        let mut held = store.unsaved(campaign).filter(|text| {
+            text.relative == path || text.relative.strip_suffix(".md") == Some(path)
         });
         let text = held.next()?;
         held.next().is_none().then(|| text.draft.body.snapshot())
@@ -762,10 +758,9 @@ impl Texts {
         }
     }
 
-    /// The unsaved words outside this store, and the notes that other pages' drafts use.
-    pub fn set_drafts(&self, drafts: Vec<DraftUse>, used: HashSet<Uuid>) {
-        let mut store = self.store.borrow_mut();
-        (store.drafts, store.used) = (drafts, used);
+    /// The unsaved words of the app outside this store.
+    pub fn set_drafts(&self, drafts: Vec<DraftUse>) {
+        self.store.borrow_mut().drafts = drafts;
     }
 
     pub(super) fn writing_files<'a>(
@@ -775,32 +770,25 @@ impl Texts {
     ) -> bool {
         let store = self.store.borrow();
         let dirty: HashSet<_> = store
-            .texts
-            .iter()
-            .filter(|text| text.campaign == campaign && text.draft.unsaved())
-            .map(|text| text.relative.as_str())
+            .unsaved(campaign)
+            .map(|text| &*text.relative)
             .collect();
-        !dirty.is_empty() && paths.any(|path| dirty.contains(path))
+        paths.any(|path| dirty.contains(path))
     }
 
     pub(super) fn protects(&self, target: &super::files::Target, campaign: Uuid) -> bool {
         let store = self.store.borrow();
-        store.used.contains(&target.id)
-            || store.drafts.iter().any(|draft| target.in_draft(draft))
-            || self.any_dirty(|text| {
-                text.campaign == campaign
-                    && (text.id == target.id
-                        || text.relative == target.path
-                        || target.linked(&text.relative, text.draft.body.as_str()))
+        store.drafts.iter().any(|draft| target.in_draft(draft))
+            || store.unsaved(campaign).any(|text| {
+                text.id == target.id
+                    || text.relative == target.path
+                    || target.linked(&text.relative, text.draft.body.as_str())
             })
     }
 
     pub fn unsaved(&self, campaign: Uuid) -> Vec<(Uuid, String, String)> {
         let store = self.store.borrow();
-        let dirty = store
-            .texts
-            .iter()
-            .filter(|text| text.campaign == campaign && text.draft.unsaved());
+        let dirty = store.unsaved(campaign);
         dirty
             .map(|text| {
                 let words = text.draft.body.as_str().to_owned();
@@ -816,36 +804,27 @@ impl Texts {
         place: Place,
         writable: impl Fn(Uuid) -> bool,
     ) -> Vec<(Uuid, String, bool)> {
-        let mut waiting = Vec::new();
-        self.any_dirty(|text| {
-            if text.campaign == campaign && text.place == place && !writable(text.id) {
+        let store = self.store.borrow();
+        let waiting = store.unsaved(campaign);
+        let waiting = waiting.filter(|text| text.place == place && !writable(text.id));
+        let mut waiting: Vec<_> = waiting
+            .map(|text| {
                 let gone = text.draft.state.is_missing();
-                waiting.push((text.id, text.draft.file.name.clone(), gone));
-            }
-            false
-        });
+                (text.id, text.draft.file.name.clone(), gone)
+            })
+            .collect();
         waiting.sort_by(|a, b| a.1.cmp(&b.1));
         waiting
     }
 
-    pub fn words_of(&self, campaign: Uuid, id: Uuid) -> Option<String> {
+    pub fn words(&self, campaign: Uuid, id: Uuid) -> Option<String> {
         self.with(campaign, id, |text| text.draft.body.as_str().to_owned())
     }
 
-    pub(super) fn any_edit_in(
-        &self,
-        place: Place,
-        mut found: impl FnMut(Uuid, &str) -> bool,
-    ) -> bool {
-        self.any_dirty(|text| text.place == place && found(text.id, &text.draft.file.name))
-    }
-
     pub fn unsaved_at(&self, id: Uuid, place: Place) -> bool {
-        self.any_dirty(|text| text.id == id && text.place == place)
-    }
-
-    pub fn any_unsaved(&self) -> bool {
-        self.any_dirty(|_| true)
+        let store = self.store.borrow();
+        let mut texts = store.texts.iter();
+        texts.any(|text| text.draft.unsaved() && text.id == id && text.place == place)
     }
 
     pub fn holds(&self, campaign: &Campaign, note: Uuid, text: &str) -> bool {
@@ -999,10 +978,6 @@ impl Texts {
 
     pub fn disk(&self, campaign: Uuid, id: Uuid) -> Option<String> {
         self.with(campaign, id, |text| text.draft.disk().map(str::to_owned))?
-    }
-
-    pub fn words(&self, campaign: Uuid, id: Uuid) -> Option<String> {
-        self.words_of(campaign, id)
     }
 
     pub fn fail_writes(&self, _campaign: Uuid, _id: Uuid, code: Option<i32>) {

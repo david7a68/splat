@@ -280,7 +280,7 @@ impl Scene {
             if let Some(fight) = crate::world::start_fight(item, index) {
                 scene.fights.push((fight, label.clone()));
             }
-            if crate::world::takes_log(item, index) {
+            if crate::world::edit::editable(item, index) {
                 scene.logs.push((entry.id, label));
             }
         }
