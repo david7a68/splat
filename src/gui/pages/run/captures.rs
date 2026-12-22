@@ -552,7 +552,7 @@ fn long_names_keep_the_header_and_the_roster_readable() {
         let encounters = &mut app.encounters;
         encounters.simulate_sync_state(HERO, SyncState::Conflict);
         encounters.simulate_sheet_update("Brannoch Vale HP 58 → 54, Iselle Marrowind HP 27 → 18");
-        encounters.simulate_run_error("The stat block of Ember Cultist could not be read.");
+        encounters.simulate_run_error("The turn order cannot change here.");
     });
     shell.capture("run-roster-conflict__04-loaded-roster-of-12__1200x800");
 }

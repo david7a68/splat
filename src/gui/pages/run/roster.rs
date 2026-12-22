@@ -123,7 +123,7 @@ impl Plan {
                 f32::from(measure::width_at(window, Type::Name, px(scale.name), &name)).ceil() + 8.0
             });
             (free * 0.55)
-                .min(free - 148.0)
+                .min(free - 176.0)
                 .max(need.fold(0.0, f32::max))
                 .min(limit)
                 .min(free - 128.0)
@@ -251,7 +251,7 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
 }
 
 /// A room for states that keeps only the marks of HP and concentration beside the conditions.
-const NARROW: Pixels = px(112.0);
+const NARROW: Pixels = px(152.0);
 
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
@@ -439,7 +439,7 @@ impl States {
         let count = self.conditions.len();
         let keep = |at: usize| if at + 1 < count { more } else { px(0.0) };
         // The first condition always shows, cut if needed. The words beside an icon go first.
-        let least = |group: &Vec<Part>| sum(group).min(px(64.0)) + keep(0);
+        let least = |group: &Vec<Part>| sum(group).min(px(120.0)) + keep(0);
         let least = self.conditions.first().map_or(px(0.0), least);
         for pressed in [false, true] {
             if sum(&parts) + least > room + dot {

@@ -30,17 +30,6 @@ impl Fault {
     }
 }
 
-#[derive(Clone, Default)]
-pub(super) struct Step {
-    pub state: State,
-    pub label: String,
-    pub id: u64,
-    /// The row whose setup total this step typed.
-    pub typed: Option<usize>,
-    pub cast: Option<rolling::Cast>,
-    pub file: Option<Arc<[u8]>>,
-}
-
 impl Storage {
     pub fn new(path: PathBuf, campaign: Uuid) -> Self {
         Self {
@@ -156,11 +145,12 @@ impl Run {
         matches!(self.fault, Some(Fault::Changed))
     }
 
-    /// How the DM keeps a fight that its file does not hold, with the least lost.
-    pub fn save_fix(&self) -> (&'static str, notes::Fix) {
+    /// The words for `Fix::SaveAsNew`: a new file has a new identity, also when the old one is
+    /// gone, which can come back under another name.
+    pub fn save_fix(&self) -> &'static str {
         match self.fault {
-            Some(Fault::Gone) => ("Save it again", notes::Fix::SaveAgain),
-            _ => ("Save as a new file", notes::Fix::SaveAsNew),
+            Some(Fault::Gone) => "Save it again",
+            _ => "Save as a new file",
         }
     }
 
@@ -194,7 +184,7 @@ impl Run {
         let storage = storage.ok_or("This run has no save location.")?;
         match fs::read(&storage.path) {
             Ok(bytes) => storage.holds(bytes.into()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => storage.baseline = None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return self.save_as_new_run(),
             Err(e) => {
                 let words = splat_content::file_fault::on_read(&storage.path)(e);
                 self.copy_failure = Some(words.clone());
@@ -225,7 +215,11 @@ impl Run {
         let copy_number = self.run_index.files().next_copy(folder, campaign, source);
         let mut recovery = self.recovery.clone();
         recovery.copied_from = Some(self.id);
-        recovery.copy_number = copy_number.map_err(|error| error.message())?;
+        let gone = matches!(self.fault, Some(Fault::Gone));
+        recovery.copy_number = match copy_number {
+            Err(RunFolderFault::Missing(_)) if gone => recovery.copy_number + 1,
+            number => number.map_err(|error| error.message())?,
+        };
         let mut copy = Storage::new(path, storage.campaign);
         if storage.hold.is_some() {
             copy.hold = Some(splat_campaign::changes::Live::hold(copy.path.clone(), None));
@@ -304,20 +298,17 @@ impl Run {
         let Some(step) = from.last().cloned() else {
             return Ok(());
         };
-        let state = self.with_confirmations(&step.state);
+        let mut state = self.state.clone();
+        step.travel(&mut state, forward);
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
-        self.write_state(&state, step.file)
+        self.write_state(&state, step.file.clone())
             .map_err(|why| format!("“{}” was not {act}. {why}", step.label))?;
         self.unsaved = self.storage.is_none();
-        let state = self.install(state);
-        let started = state.phase != Phase::Running && self.state.phase == Phase::Running;
+        let was = self.install(state);
+        let started = was != Phase::Running && self.state.phase == Phase::Running;
         let turn = step.label == NEXT_STEP;
-        let there = Step {
-            state,
-            file,
-            ..step
-        };
+        let there = Step { file, ..step };
         self.notice = None;
         self.dock.offer = None;
         if forward {
@@ -359,7 +350,7 @@ impl Run {
     }
 
     /// A typed total goes when its row gets another one.
-    pub(super) fn install(&mut self, state: State) -> State {
+    pub(super) fn install(&mut self, state: State) -> Phase {
         let old = std::mem::replace(&mut self.state, state);
         for (was, now) in old.participants.iter().zip(&self.state.participants) {
             let total = (now.key.clone(), Field::Total);
@@ -373,15 +364,7 @@ impl Run {
         {
             self.outcome.clone_from(outcome);
         }
-        old
-    }
-
-    pub(super) fn with_confirmations(&self, snapshot: &State) -> State {
-        let mut state = snapshot.clone();
-        for (p, now) in state.participants.iter_mut().zip(self.rows()) {
-            p.combat_values = now.combat_values.clone();
-        }
-        state
+        old.phase
     }
 
     pub(super) fn forget_removed_participants(&mut self) {

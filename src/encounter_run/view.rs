@@ -720,8 +720,6 @@ pub fn ordinal(place: usize) -> String {
     format!("{place}{suffix}")
 }
 
-pub(crate) const STAT_BLOCK_UNREAD: &str = "stat block could not be read";
-
 pub const CONFLICT_ADVICE: &str = "Choose which values to keep, or close and choose next time.";
 
 pub fn presence_action(present: bool) -> (&'static str, &'static str) {
