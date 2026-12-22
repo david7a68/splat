@@ -139,12 +139,8 @@ fn top(
             line.child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
         })
         .child(kit::secondary_text(words).min_w_0());
-    let actions = kit::button::toolbar(super::footer::close_button(run, cx))
-        .flex_wrap()
-        .gap(theme::XS)
-        .child(header::add_to_fight(run, cx).key("Ctrl+G"))
-        .children(super::footer::sync_party(run, cx))
-        .child(header::history(run, Density::Read, cx).flex_1());
+    let history = header::history(run, Density::Read, cx).flex_1();
+    let actions = header::actions(run, None, width, cx).child(history.min_w(px(170.0)));
     let close = run.close_block().map(kit::secondary_text);
     kit::v_flex()
         .flex_none()

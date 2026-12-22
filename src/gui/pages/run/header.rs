@@ -161,14 +161,28 @@ pub(super) fn path(
         .child(super::panel::fight_tabs(run, cx))
 }
 
-pub(super) fn add_to_fight(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Button {
-    kit::Button::quiet("run-add-to-fight", "Add to fight")
+pub(super) fn actions(
+    run: &Run,
+    end: Option<kit::Button>,
+    width: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let short = width < px(500.0);
+    let label = if short { "Add" } else { "Add to fight" };
+    let add = kit::Button::quiet("run-add-to-fight", label)
+        .name("Add to fight")
         .opens_form()
         .icon(icons::ADD)
         .hint("Add an encounter group or a creature (Ctrl+G)")
         .density(Density::Read)
         .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
-        .on_click(on_run(cx, Run::show_arrivals))
+        .on_click(on_run(cx, Run::show_arrivals));
+    kit::button::toolbar(super::footer::close_button(run, cx))
+        .flex_wrap()
+        .gap(theme::XS)
+        .children(end)
+        .child(add)
+        .children(super::footer::sync_party(run, cx))
 }
 
 pub(super) fn live(
@@ -252,23 +266,15 @@ pub(super) fn live(
                 .child(round),
         )
         .child(next);
-    let actions = kit::button::line(
-        [
-            super::footer::close_button(run, cx),
-            kit::Button::quiet("run-end", "End fight…")
-                .density(Density::Read)
-                .on_click(on_run(cx, Run::ask_end)),
-            add_to_fight(run, cx),
-        ]
-        .into_iter()
-        .chain(super::footer::sync_party(run, cx)),
-    );
+    let end = kit::Button::quiet("run-end", "End fight…")
+        .density(Density::Read)
+        .on_click(on_run(cx, Run::ask_end));
     kit::v_flex()
         .flex_none()
         .child(path(run, Some(reader), cx))
         .child(first)
         .child(kit::gap(px(2.0)))
-        .child(actions)
+        .child(actions(run, Some(end), width, cx))
         .child(notices(run, width, window, cx))
         .child(kit::gap(px(2.0)))
         .child(kit::rule())
