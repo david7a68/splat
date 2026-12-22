@@ -206,8 +206,8 @@ fn usual_words(
     let mut menu = kit::MenuButton::new(host.id(("world-usual", field as u64)), button);
     let story = field == InlineField::Status;
     let words = match story {
-        true => stories::STAGES,
-        false => &crate::world::VISIBILITY[..],
+        true => &stories::STAGES[..],
+        false => crate::world::VISIBILITY,
     };
     for &word in words {
         let same = now.eq_ignore_ascii_case(word);
@@ -330,7 +330,8 @@ fn place_chooser(
     let words = format!("{} Choose one.", crate::lookup::card::LINK_MANY);
     let mut column = kit::v_flex()
         .gap(theme::XS)
-        .pl(LABEL_COLUMN + theme::XS)
+        .flex_1()
+        .min_w(width)
         .child(kit::secondary_text(words));
     for at in index.place_choices(id) {
         let entry = &index.items[at].entry;
@@ -350,11 +351,15 @@ fn place_chooser(
             }));
         column = column.child(
             kit::wrapping_row()
-                .child(div().flex_none().min_w(width).child(link))
-                .child(div().pl(theme::L).flex_none().child(choose)),
+                .gap_x(theme::L)
+                .child(div().min_w(width).max_w_full().child(link))
+                .child(choose),
         );
     }
-    column
+    kit::wrapping_row()
+        .pl(theme::XS)
+        .child(div().w(LABEL_COLUMN))
+        .child(column)
 }
 
 fn picker_of(

@@ -14,9 +14,14 @@ pub(super) fn fault_details(
     cx: &gpui::Context<SplatRoot>,
 ) -> gpui::Div {
     let copied = copied.and_then(kit::Copied::owner);
-    let faults = app.recovery.files().filter_map(|file| {
-        let fault = file.failure().map(|(reason, _)| reason);
-        let reason = fault.or(file.unread.as_deref())?;
+    let faults = app.recovery.files().flat_map(|file| {
+        let reasons = [file.failure(), file.unread.as_deref()];
+        reasons
+            .into_iter()
+            .flatten()
+            .map(move |reason| (file, reason))
+    });
+    let faults = faults.map(|(file, reason)| {
         let (name, key) = match file.drafts.campaign() {
             Some(_) => (app.campaigns.switcher_label(), "campaign"),
             None => ("Settings", "global"),
@@ -27,8 +32,7 @@ pub(super) fn fault_details(
             .name(format!("Copy {key} draft path"))
             .density(theme::Density::Read)
             .on_click(cx.listener(move |root, _, window, cx| {
-                let copied = kit::Copied::write(path.clone(), path.clone(), window, cx);
-                root.copied_draft = Some(copied);
+                root.copied = Some(kit::Copied::write(path.clone(), path.clone(), window, cx));
                 cx.notify();
             }));
         let words = v_flex()
@@ -36,7 +40,7 @@ pub(super) fn fault_details(
             .min_w_0()
             .child(kit::body_text(format!("Drafts for {name}")))
             .child(kit::secondary_text(reason.to_owned()));
-        Some(kit::h_flex().gap(theme::S).child(words).child(copy))
+        kit::h_flex().gap(theme::S).child(words).child(copy)
     });
     v_flex()
         .min_w_0()
@@ -62,15 +66,14 @@ impl SplatRoot {
 
     pub(super) fn poll_drafts(&mut self) {
         let app = &mut self.app;
+        self.draft_review.acts.campaign(app.campaigns.active_id());
         let campaign = app.campaigns.active_campaign();
         let changed = app.recovery.follow(&app.ui_store, campaign.as_ref());
         if changed {
             app.library.release_forms();
         }
-        let ready = (
-            app.library.loaded.is_some() && !app.library.loading(),
-            app.encounters.is_read(),
-        );
+        let library = app.library.loaded.is_some() && !app.library.loading();
+        let ready = (library, app.encounters.is_read());
         let loaded = std::mem::replace(&mut app.recovery.ready, ready) != ready;
         let now = frame_clock::now();
         if self.ctx.take(SUBMITTED).is_some() || loaded || changed {
@@ -104,10 +107,5 @@ impl SplatRoot {
                 file.confirm_copy();
             }
         }
-        let failed = app.recovery.files().any(crate::recovery::File::at_risk);
-        app.recovery.at_risk = match failed {
-            true => app.local_drafts(pages, true),
-            false => Vec::new(),
-        };
     }
 }

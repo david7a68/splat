@@ -1,100 +1,25 @@
 //! The close prompt: what closing would lose, by name, and the ways on.
 use super::{SplatRoot, kit, theme};
-use crate::design::memo::Revision;
-use crate::unsaved::{CloseWork, Effect, Lines, resume};
-use crate::{CloseState, Page, Splat};
+use crate::unsaved::{Kind, Work};
+use crate::{CloseState, Page};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, div};
 use std::rc::Rc;
-use uuid::Uuid;
 
-/// What one opening of the prompt showed. An answer counts only while all of it still holds.
-#[derive(Clone, PartialEq)]
-pub(crate) struct CloseReview {
-    opening: Revision,
-    campaign: Option<Uuid>,
-    items: Lines,
-    saved_party: bool,
+/// An answer to the prompt counts only while the prompt still says what the DM read.
+fn current(root: &mut SplatRoot, shown: &[Work]) -> bool {
+    !shown.is_empty() && root.unsaved_items() == shown
 }
 
-impl CloseReview {
-    pub(crate) fn read(app: &Splat) -> Option<Self> {
-        let CloseState::Prompt(opening) = app.close_state else {
-            return None;
-        };
-        let items = app.unsaved_items();
-        Some(Self {
-            opening,
-            campaign: app.campaigns.active_id(),
-            saved_party: app.recovery.campaign_saved()
-                && items.iter().any(|(_, work)| work.effect == Effect::Sheet),
-            items,
-        })
-    }
-
-    fn current(&self, app: &Splat) -> bool {
-        !self.items.is_empty() && Self::read(app).as_ref() == Some(self)
-    }
-
-    fn any(&self, test: impl Fn(Effect) -> bool) -> bool {
-        self.items.iter().any(|(_, work)| test(work.effect))
-    }
-
-    fn loses(&self) -> bool {
-        let mut items = self.items.iter();
-        items.any(|(_, work)| work.loses_on_close(self.saved_party))
-    }
-
-    fn first(&self) -> Option<&CloseWork> {
-        let mut works = self.items.iter().map(|(_, work)| work);
-        works
-            .clone()
-            .find(|work| work.loses_on_close(self.saved_party))
-            .or_else(|| works.next())
-    }
-
-    /// The answer to close while Apply runs waits for it, then counts once.
-    pub fn finish_wait(root: &mut SplatRoot) -> bool {
-        let CloseState::AfterApply(saved) = &mut root.app.close_state else {
-            return false;
-        };
-        let Some(review) = saved.take() else {
-            root.app.close_state = CloseState::Open;
-            return false;
-        };
-        root.app.close_state = CloseState::Prompt(review.opening);
-        review.discard(root)
-    }
-
-    pub(crate) fn discard(&self, root: &mut SplatRoot) -> bool {
-        root.checkpoint_for_close();
-        let app = &mut root.app;
-        let current = self.current(app);
-        if current && app.campaign_content.applying() {
-            app.close_state = CloseState::AfterApply(Some(Box::new(self.clone())));
+impl SplatRoot {
+    /// The DM accepts to lose `shown`. While Apply runs, the answer waits for it.
+    pub(super) fn close_and_lose(&mut self, shown: &[Work]) -> bool {
+        self.checkpoint_for_close();
+        let same = current(self, shown);
+        if same && self.app.campaign_content.applying() {
+            self.app.close_state = CloseState::AfterApply(shown.to_vec());
             return false;
         }
-        current
-    }
-
-    /// The items as lines, each with its way back. Neighbours with one remedy stand under it.
-    fn lines(&self) -> Vec<(String, Option<&CloseWork>)> {
-        let mut lines = Vec::new();
-        let same = |a: &(_, CloseWork), b: &(_, CloseWork)| {
-            a.1.remedy.is_some() && a.1.remedy == b.1.remedy
-        };
-        for rows in self.items.chunk_by(same) {
-            let remedy = rows[0].1.remedy.as_deref().unwrap_or_default();
-            let shared = rows.len() > 1;
-            if shared {
-                lines.push((remedy.to_owned(), None));
-            }
-            lines.extend(rows.iter().map(|(line, work)| {
-                let own = if shared { "" } else { remedy };
-                let line = format!("{line} {own}").trim_end().to_owned();
-                (line, Some(work).filter(|work| work.place.is_some()))
-            }));
-        }
-        lines
+        same
     }
 }
 
@@ -104,30 +29,32 @@ fn close_origin(window: &mut Window, cx: &mut Context<SplatRoot>) -> Option<gpui
     origin.read(cx).clone()
 }
 
-fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
+/// Escape and the first button keep the window open.
+fn can_stay(
+    dialog: kit::Dialog,
+    button: kit::Button,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Dialog {
     let origin = close_origin(window, cx);
-    Rc::new(kit::on_window_act(cx, move |root, window, cx| {
+    let stay = Rc::new(kit::on_window_act(cx, move |root, window, cx| {
         root.app.close_state = CloseState::Open;
         if let Some(origin) = &origin {
             window.focus(origin, cx);
         }
         cx.notify();
-    }))
+    }));
+    let escape = stay.clone();
+    dialog
+        .on_escape(move |window, cx| escape(window, cx))
+        .action(button.on_click(move |_, window, cx| stay(window, cx)))
 }
 
 pub fn waiting(window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let stay = cancel_close(window, cx);
-    let escape = stay.clone();
-    kit::Dialog::new("closing-after-apply", "Closing after Apply")
-        .child(kit::body_text(
-            "Splat is writing campaign files. It will stay open if a write fails.",
-        ))
-        .action(
-            kit::Button::secondary("stay-open", "Stay open")
-                .on_click(move |_, window, cx| stay(window, cx)),
-        )
-        .on_escape(move |window, cx| escape(window, cx))
-        .present(window, cx)
+    let words = "Splat is writing campaign files. It will stay open if a write fails.";
+    let dialog = kit::Dialog::new("closing-after-apply", "Closing after Apply");
+    let stay = kit::Button::secondary("stay-open", "Stay open");
+    can_stay(dialog.child(kit::body_text(words)), stay, window, cx).present(window, cx)
 }
 
 /// Draw the prompt, or end it when nothing is left to lose.
@@ -136,11 +63,11 @@ pub fn prompt(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let shown: Rc<[Work]> = root.unsaved_items().into();
     let app = &mut root.app;
-    let Some(shown) = CloseReview::read(app).map(Rc::new) else {
-        return div().into_any_element();
-    };
-    let Some(first) = shown.first().cloned() else {
+    let loses = shown.iter().any(|work| work.loses);
+    let first = shown.iter().find(|work| work.loses).or(shown.first());
+    let Some(first) = first.cloned() else {
         app.close_state = CloseState::Open;
         if let Some(origin) = close_origin(window, cx) {
             window.focus(&origin, cx);
@@ -149,90 +76,98 @@ pub fn prompt(
         kit::refresh_next_frame(window);
         return div().into_any_element();
     };
-    let loses = shown.loses();
-    let run_only = shown.items.len() == 1 && first.effect == Effect::Run;
-    let can_save = shown.items.iter().all(|(_, work)| work.can_save(app));
-    let title = if loses {
-        "Unsaved changes"
-    } else {
-        "Before you close"
+    let run_only = shown.len() == 1 && first.kind == Kind::Run;
+    let can_save = shown.iter().all(|work| work.can_save(app));
+    let title = match loses {
+        true => "Unsaved changes",
+        false => "Before you close",
     };
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if can_save {
         dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL * 4.);
     }
-    let stay = cancel_close(window, cx);
-    // An answer counts only while the prompt still says what the DM read.
-    let answer = |act: Answer, work: &CloseWork| {
-        let (shown, work) = (shown.clone(), work.clone());
+    let stay = kit::Button::secondary("close-stay", "Stay here");
+    let mut dialog = can_stay(dialog, stay, window, cx);
+    let answer = |act: Answer| {
+        let shown = shown.clone();
         cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
-            if shown.current(&root.app) {
-                act(root, &work, window, cx);
+            if current(root, &shown) {
+                act(root, &shown, window, cx);
             }
             cx.notify();
         })
     };
-    let leave: Answer = |root, work, _, _| {
-        root.app.close_state = CloseState::Open;
-        resume(root, work);
+    let leave = |work: &Work| {
+        let work = work.clone();
+        answer(Box::new(move |root, _, _, _| {
+            root.app.close_state = CloseState::Open;
+            work.open(root);
+        }))
     };
-    for (at, (line, work)) in shown.lines().into_iter().enumerate() {
-        dialog = match work {
-            Some(work) => {
-                let link = kit::Link::new(format!("close-editor-{at}"), line);
-                dialog.child(link.wrap().on_click(answer(leave, work)))
-            }
-            None => dialog.child(kit::body_text(line)),
+    // Neighbours with one advice stand under it.
+    let mut above = "";
+    for (at, work) in shown.iter().enumerate() {
+        let shared = |other: Option<&Work>| other.is_some_and(|other| other.advice == work.advice);
+        let twin = at.checked_sub(1).and_then(|at| shown.get(at));
+        let grouped = !work.advice.is_empty() && (shared(twin) || shared(shown.get(at + 1)));
+        if grouped && above != work.advice {
+            dialog = dialog.child(kit::body_text(work.advice.clone()));
+        }
+        above = if grouped { &work.advice } else { "" };
+        let own = if grouped { "" } else { &work.advice };
+        let line = format!("{} {own}", work.line).trim_end().to_owned();
+        dialog = if work.place.is_empty() {
+            dialog.child(kit::body_text(line))
+        } else {
+            let link = kit::Link::new(format!("close-editor-{at}"), line);
+            dialog.child(link.wrap().on_click(leave(work)))
         };
     }
-    let sends = |effect| matches!(effect, Effect::Sync { .. } | Effect::Sheet);
-    if shown.any(sends) && app.settings.account() == crate::settings::Account::SignedOut {
+    let sheets = shown.iter().any(|work| work.kind == Kind::Sheet);
+    if sheets && app.settings.account() == crate::settings::Account::SignedOut {
         let link = kit::Link::new("close-connect", "Connect to D&D Beyond in Settings");
-        let connect = CloseWork::new("Settings", None, |root| root.app.open_sign_in());
-        dialog = dialog.child(link.on_click(answer(leave, &connect)));
+        dialog = dialog.child(link.on_click(answer(Box::new(|root, _, _, _| {
+            root.app.close_state = CloseState::Open;
+            root.app.open_sign_in();
+        }))));
     }
-    let saved = root.close_saved.iter();
-    dialog = dialog.children(saved.map(|saved| kit::secondary_text(format!("Saved “{saved}”."))));
+    if let CloseState::Prompt(saved) = &app.close_state {
+        let saved = saved.iter();
+        dialog = dialog.children(saved.map(|name| kit::secondary_text(format!("Saved “{name}”."))));
+    }
     if app.recovery.failed() {
-        let copied = root.copied_draft.as_ref();
-        dialog = dialog.child(super::recovery::fault_details(app, copied, cx));
+        let details = super::recovery::fault_details(app, root.copied.as_ref(), cx);
+        dialog = dialog.child(details);
     }
-    if shown.saved_party {
+    if app.party.unconfirmed() && app.recovery.campaign_saved() {
         dialog = dialog.child(kit::secondary_text(
             "Splat keeps unsent sheet changes on this computer and asks before sending them when you return.",
         ));
     }
     let run = app.encounters.run().filter(|_| run_only);
     let failure = run.and_then(|run| run.copy_failure.clone());
-    let escape = stay.clone();
-    dialog = dialog
-        .children(failure.map(kit::body_text))
-        .on_escape(move |window, cx| escape(window, cx))
-        .action(
-            kit::Button::secondary("close-stay", "Stay here")
-                .on_click(move |_, window, cx| stay(window, cx)),
-        );
-    if let (Effect::Edit, Some(place)) = (first.effect, first.place) {
+    dialog = dialog.children(failure.map(kit::body_text));
+    if first.kind == Kind::Edit && !first.place.is_empty() {
         let edit = kit::Button::secondary("close-keep", "Keep editing");
-        let edit = edit.name(format!("Keep editing in {place}"));
-        dialog = dialog.action(edit.on_click(answer(leave, &first)));
+        let edit = edit.name(format!("Keep editing in {}", first.place));
+        dialog = dialog.action(edit.on_click(leave(&first)));
     }
     if run_only {
         let save = kit::Button::primary("close-save-new", "Save as a new file and close");
-        dialog = dialog.action(save.on_click(answer(save_run_and_close, &first)));
+        dialog = dialog.action(save.on_click(answer(Box::new(save_run_and_close))));
     } else if can_save {
         let save = kit::Button::primary("close-save", "Save and close");
-        dialog = dialog.action(save.on_click(answer(save_and_close, &first)));
+        dialog = dialog.action(save.on_click(answer(Box::new(save_and_close))));
     }
     let close = if loses {
         kit::Button::destructive("close-discard", "Close and lose changes")
-    } else if shown.any(|effect| effect == Effect::Job) {
+    } else if shown.iter().any(|work| work.kind == Kind::Job) {
         kit::Button::secondary("close-discard", "Stop and close")
     } else {
         kit::Button::secondary("close-discard", "Close now")
     };
     dialog = dialog.action(close.on_click(cx.listener(move |root, _, window, cx| {
-        if shown.discard(root) {
+        if root.close_and_lose(&shown) {
             window.remove_window();
         } else {
             root.ctx.request_repaint();
@@ -242,19 +177,24 @@ pub fn prompt(
     dialog.present(window, cx)
 }
 
-type Answer = fn(&mut SplatRoot, &CloseWork, &mut Window, &mut Context<SplatRoot>);
+type Answer = Box<dyn Fn(&mut SplatRoot, &[Work], &mut Window, &mut Context<SplatRoot>)>;
 
 fn save_and_close(
     root: &mut SplatRoot,
-    _: &CloseWork,
+    shown: &[Work],
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
     if root.app.campaign_content.applying() {
         return;
     }
-    if !root.app.save_for_close(&mut root.close_saved) {
+    if !root.app.save_for_close(shown) {
         root.checkpoint();
+        let left = root.unsaved_items();
+        let gone = |work: &&Work| left.iter().all(|other| other.key != work.key);
+        if let CloseState::Prompt(saved) = &mut root.app.close_state {
+            saved.extend(shown.iter().filter(gone).map(|work| work.name.clone()));
+        }
     } else if root.should_close(window, cx) {
         window.remove_window();
     }
@@ -262,7 +202,7 @@ fn save_and_close(
 
 fn save_run_and_close(
     root: &mut SplatRoot,
-    _: &CloseWork,
+    _: &[Work],
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {

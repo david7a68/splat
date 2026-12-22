@@ -2,7 +2,7 @@
 use super::{SplatRoot, act, on_key, on_words, reader::Host};
 use crate::{
     design::{Acts, acts::undo},
-    gui::{DiscardedDraft, DraftId, kit},
+    gui::kit,
     lookup::{Changed, ContentIndex, Item},
     sessions::page::threads::Edit,
     world::{Passage, texts::DraftUse},
@@ -89,32 +89,22 @@ impl super::State {
             root.pages.world.threads.focus = true;
             return;
         }
-        let reason = "Restore the World note to edit this thread.".into();
-        let (label, shown) = (name.clone(), words.clone());
-        root.review_draft(
-            DraftId::Thread(key.1, key.2),
-            label,
-            reason,
-            shown,
-            move |root| {
+        let reason = "Restore the World note to edit this thread.";
+        let (id, label, shown) = (object(key), name.clone(), words.clone());
+        root.review_draft(id, label, reason, shown, move |root| {
+            let threads = &mut root.pages.world.threads;
+            if threads.drafts.get(&key) != Some(&words) {
+                return None;
+            }
+            threads.close(key, &name, false);
+            let id = threads.acts.of(object(key))?.id;
+            Some(Box::new(move |root| {
                 let threads = &mut root.pages.world.threads;
-                if threads.drafts.get(&key) != Some(&words) {
-                    return None;
-                }
-                threads.close(key, &name, false);
-                let id = threads.acts.of(object(key))?.id;
-                let live = move |pages: &crate::gui::pages::States| {
-                    let act = pages.world.threads.acts.of(object(key));
-                    act.is_some_and(|act| act.id == id)
-                };
-                Some(DiscardedDraft::new(
-                    move |_, pages| live(pages),
-                    move |_, pages| {
-                        undo(&mut pages.world.threads, |threads| &mut threads.acts, id).is_none()
-                    },
-                ))
-            },
-        );
+                let left = threads.acts.of(object(key));
+                left.is_some_and(|act| act.id == id)
+                    && undo(threads, |threads| &mut threads.acts, id).is_none()
+            }))
+        });
     }
 
     pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {

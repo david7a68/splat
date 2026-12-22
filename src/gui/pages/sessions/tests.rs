@@ -1273,9 +1273,9 @@ fn resume_the_chosen_session_form() {
     let path = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
     std::fs::remove_dir(path).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
-    shell.click_through(&["id:rail-saved-drafts-trigger", "Resume Session 1: Mill"]);
+    shell.open_draft("Session 1: Mill");
     assert_eq!(form(&mut shell), ("Mill".into(), "2026-05-01".into()));
-    shell.click_through(&["id:rail-saved-drafts-trigger", "Resume New session"]);
+    shell.open_draft("New session");
     assert_eq!(form(&mut shell).0, "Towers");
 }
 
@@ -2496,7 +2496,7 @@ fn interrupted_entry_names() {
     shell.click("Drafts saved locally");
     shell.click_starting("Storyline title · High tide · ^east · ");
     shell.expect_no_target("Storyline title", "a finished task makes no storyline");
-    shell.click("Copy name");
+    shell.click("Copy draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some("High tide"));
     shell.press("escape");
     // A name that a file already has is refused, and the file stays.
