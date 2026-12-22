@@ -13,13 +13,21 @@ pub const OPEN_NEEDS_ONE_FILE: &str =
 const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Reload from disk, then rename it again.";
 const SEVERAL_FILES: &str = "Several files have this entry’s ID. Choose one in Library.";
 
+/// What goes on when the file under the draft is found, or is in no folder.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Then {
+    Ask,
+    /// A Save: with no file, the DM chooses.
+    Save,
+    /// The DM chose to write the file again.
+    SaveAgain,
+}
+
 /// What happened to the file under the draft.
 #[derive(Clone, PartialEq)]
 pub enum DiskChange {
-    /// The next load says where the file is. Then a Save goes on.
-    Looking {
-        save: bool,
-    },
+    /// The next load says where the file is.
+    Looking(Then),
     Missing,
     Unreadable(FileFault),
     Changed(Arc<str>),
@@ -43,7 +51,7 @@ impl DiskChange {
     /// The buttons: the one that keeps the draft, and the one that loses it.
     pub fn choices(&self) -> Option<(String, &'static str)> {
         let keep = match self {
-            Self::Looking { .. } => return None,
+            Self::Looking(_) => return None,
             Self::Unreadable(_) => "Try again".to_owned(),
             Self::Moved { path, .. } => format!("Save my draft to {path}"),
             Self::Changed(_) => design::OVERWRITE_DRAFT.to_owned(),
@@ -328,7 +336,7 @@ impl Library {
 
     /// The new load says where the file of the draft is now.
     pub(super) fn follow_file(&mut self, new: &Loaded) {
-        let Some(DiskChange::Looking { save }) = self.disk.take() else {
+        let Some(DiskChange::Looking(then)) = self.disk.take() else {
             return;
         };
         self.stale = true;
@@ -345,7 +353,9 @@ impl Library {
         let mut files = here.map_or_else(moved, |here| vec![here]);
         files.retain(|&at| !new.notes[at].manifest_gone);
         match files[..] {
-            [] if save && note.manifest_gone => self.write(true),
+            [] if then == Then::SaveAgain || then == Then::Save && note.manifest_gone => {
+                self.write(true);
+            }
             [] => self.disk = Some(DiskChange::in_place(&note.owner, &note.path)),
             [file] => {
                 let Note { owner, path, .. } = new.notes[file].clone();
@@ -358,7 +368,7 @@ impl Library {
                     return;
                 }
                 self.rebase(at, note.over(owner, &path, text));
-                if save {
+                if then != Then::Ask {
                     self.save();
                 }
             }
@@ -375,7 +385,10 @@ impl Library {
         else {
             return;
         };
-        let save = self.disk == Some(DiskChange::Looking { save: true });
+        let then = match self.disk {
+            Some(DiskChange::Looking(then)) => then,
+            _ => Then::Ask,
+        };
         let baseline = (!note.manifest_gone).then_some(note.text.as_str());
         let single = self
             .open
@@ -384,7 +397,7 @@ impl Library {
         self.disk = match read_disk(root, &note.path) {
             Err(fault) => Some(DiskChange::Unreadable(fault)),
             Ok(text) if text.as_deref() == baseline => None,
-            Ok(None) if single => Some(DiskChange::Looking { save }),
+            Ok(None) if single => Some(DiskChange::Looking(then)),
             Ok(text) => Some(DiskChange::at_path(text)),
         };
     }
@@ -392,7 +405,7 @@ impl Library {
     pub fn disk_words(&self) -> Option<String> {
         let note = self.open_note()?;
         Some(match self.disk.as_ref()? {
-            DiskChange::Looking { .. } => {
+            DiskChange::Looking(_) => {
                 "This entry’s file is not in its place. Splat is looking for it.".into()
             }
             DiskChange::Unreadable(fault) => format!(
@@ -431,7 +444,6 @@ impl Library {
         };
         let Some(note) = self.note(at) else { return };
         let note = note.clone();
-        let gone = change == DiskChange::Missing;
         match change {
             DiskChange::Unreadable(_) => {
                 if let Some(root) = note.owner.root() {
@@ -439,11 +451,20 @@ impl Library {
                 }
                 return;
             }
-            DiskChange::Looking { .. } => {
+            DiskChange::Looking(_) => {
                 self.disk = Some(change);
                 return;
             }
-            DiskChange::Missing => {}
+            // A sync can have put the file in another folder.
+            DiskChange::Missing => {
+                let mut loaded = self.loaded.iter();
+                if loaded.any(|loaded| !loaded.duplicates(at).is_empty()) {
+                    return self.write(true);
+                }
+                self.disk = Some(DiskChange::Looking(Then::SaveAgain));
+                self.stale = true;
+                return;
+            }
             DiskChange::Changed(text) => {
                 self.rebase(at, note.over(note.owner.clone(), &note.path, text));
             }
@@ -452,7 +473,7 @@ impl Library {
                 self.rebase(at, note.over(owner, &path, text));
             }
         }
-        self.write(gone);
+        self.write(false);
     }
 
     /// Take the disk version, or close the entry when its file is gone.
@@ -482,7 +503,7 @@ impl Library {
         self.disk = None;
         self.stale = true;
         let note = match change {
-            DiskChange::Missing | DiskChange::Looking { .. } => {
+            DiskChange::Missing | DiskChange::Looking(_) => {
                 self.open = None;
                 self.source = false;
                 self.draft.clear();
@@ -528,7 +549,7 @@ impl Library {
         let absent =
             note.manifest_gone || note_path(&root, &note.path).is_ok_and(|path| !path.exists());
         if absent && !gone && loaded.duplicates(at).is_empty() {
-            self.disk = Some(DiskChange::Looking { save: true });
+            self.disk = Some(DiskChange::Looking(Then::Save));
             self.stale = true;
             return;
         }

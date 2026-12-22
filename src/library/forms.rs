@@ -632,7 +632,10 @@ impl Library {
         let Some(campaign) = campaigns.active_campaign() else {
             return Ok(());
         };
-        let (edits, names, unread) = copied.copy.notes.use_in_rosters(&campaign)?;
+        let (edits, names, unread) = copied
+            .copy
+            .notes
+            .use_in_rosters(&copied.copy.module.path, &campaign)?;
         let mut words = match names.len() {
             0 => "No encounter or group uses the entries of the original package.".to_owned(),
             _ => format!(

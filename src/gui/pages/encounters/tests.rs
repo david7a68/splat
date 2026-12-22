@@ -2622,7 +2622,7 @@ fn use_it_offers_a_creature_from_an_unused_package() {
     reads_done(&mut shell);
     shell.capture("encounter-build__17-use-it__1200x800");
     let manifest = shell.note("Campaign.md");
-    let before = std::fs::read(&manifest).unwrap();
+    let before = std::fs::read_to_string(&manifest).unwrap();
     shell.click("Choose for this campaign: Gloam Stalker");
     reads_done(&mut shell);
     assert!(
@@ -2630,11 +2630,14 @@ fn use_it_offers_a_creature_from_an_unused_package() {
         "Choose puts the creature in the campaign's search"
     );
     shell.replace_in("Encounter name", "Still preparing");
+    let outside = "\nAn outside edit.\n";
+    let chosen = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, chosen + outside).unwrap();
     shell.click("Undo choose Gloam Stalker");
     reads_done(&mut shell);
     assert_eq!(
-        std::fs::read(&manifest).unwrap(),
-        before,
+        std::fs::read_to_string(&manifest).unwrap(),
+        before + outside,
         "Undo restores the campaign choices byte for byte"
     );
     assert_eq!(shell.draft_name().as_deref(), Some("Still preparing"));
