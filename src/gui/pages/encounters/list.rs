@@ -39,6 +39,8 @@ pub(crate) struct Column {
     paused: Option<(usize, String)>,
     pub(crate) lines: Rc<[Line]>,
     index: Rc<kit::RowIndex>,
+    /// The first row of the section, else the first fight in progress.
+    first: Option<usize>,
     pub(crate) list: gpui::ListState,
 }
 
@@ -122,6 +124,13 @@ impl Column {
             }
             _ => None,
         };
+        let mut shown = (0..lines.len()).filter(|at| id(&lines[*at]).is_some());
+        let kind = |at: usize| match lines[at] {
+            Line::Row(row) => Some(&ledger.rows[row].kind),
+            _ => None,
+        };
+        let run = |at: &usize| matches!(kind(*at), Some(RowKind::Run { .. }));
+        let first = shown.clone().find(|at| !run(at)).or(shown.next());
         let index = Rc::new(kit::RowIndex::new(lines.iter().map(id)));
         let list = gpui::ListState::new(lines.len(), gpui::ListAlignment::Top, px(400.0));
         Self {
@@ -130,6 +139,7 @@ impl Column {
             counts,
             paused,
             index,
+            first,
             list,
             lines: lines.into(),
             ledger,
@@ -141,17 +151,6 @@ impl Column {
             Line::Row(at) => self.ledger.rows.get(*at),
             _ => None,
         }
-    }
-
-    /// The first row of the section, else the first fight in progress.
-    fn first(&self) -> Option<usize> {
-        let run = |at: &usize| {
-            let kind = self.row(*at).map(|row| &row.kind);
-            matches!(kind, Some(RowKind::Run { .. }))
-        };
-        let mut rows = (0..self.lines.len()).filter(|at| self.index.id(*at).is_some());
-        let first = rows.clone().next();
-        rows.find(|at| !run(at)).or(first)
     }
 }
 
@@ -234,7 +233,7 @@ pub(super) fn render(
     let reload = kit::title::reload(
         "encounters-reload",
         "Read encounters and fights from disk again",
-        kit::clicked(cx, |root: &mut SplatRoot| root.app.encounters.reload()),
+        page_act(cx, |page| page.reload()),
     )
     .blocked(page.reload_blocked());
     let reading = matches!(body, Body::Reading);
@@ -272,9 +271,7 @@ pub(super) fn render(
     let scope = kit::UndoScope::new("encounters-list");
     let folder = root.app.encounters.run_folder_fault().map(|words| {
         let edit = kit::Button::quiet("edit-run-folder", "Edit run folder");
-        let edit = edit.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.edit_run_folder()
-        }));
+        let edit = edit.on_click(app_act(cx, |app| app.edit_run_folder()));
         let message = kit::Message::new(kit::Tone::Warning, words);
         message.action(edit).into_any_element()
     });
@@ -372,7 +369,7 @@ fn ledger_body(
         )
     });
     let to = wanted.and_then(|id| column.index.row_of(&id));
-    let (first, counts, paused) = (column.first(), column.counts, column.paused.clone());
+    let (first, counts, paused) = (column.first, column.counts, column.paused.clone());
     let keys = keys(count);
     if let Some(at) = to {
         keys.set_active(root, at);

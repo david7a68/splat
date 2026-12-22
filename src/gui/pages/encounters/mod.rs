@@ -33,8 +33,7 @@ pub struct State {
     room: Rc<Cell<Option<Pixels>>>,
     notes: HashMap<Uuid, kit::NoteHandle>,
     pub(crate) loot: HashMap<String, loot::State>,
-    /// The search for a replacement: its words, whether it takes all rows, and its page.
-    replacing: HashMap<String, (String, bool, usize)>,
+    replacing: HashMap<String, row::Replacing>,
     /// The highlighted row of a picker, by the picker's identity.
     choice: Option<(ElementId, String)>,
     reveal_choice: Cell<bool>,
@@ -75,11 +74,11 @@ fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
     if !focus.on_page() {
         return None;
     }
-    if page.group.is_some() {
+    if page.open.group.is_some() {
         let in_plan = root.app.page == crate::Page::Sessions && root.app.sessions.gv_form_open();
         return (!in_plan || group_owns_save(root)).then_some(SaveTarget::Group);
     }
-    page.draft.as_ref()?;
+    page.open.draft.as_ref()?;
     let creature = page.creature_form().is_some() && page.creature_disk().is_none();
     let shown = creature && (!narrow(root) || page.pane == NarrowPane::Add);
     let forms = [
@@ -99,8 +98,7 @@ fn save(root: &mut SplatRoot, target: SaveTarget) {
         SaveTarget::Creature if !page.creature_dirty() => {}
         SaveTarget::Creature => page.save_creature(),
         _ if !page.encounter_dirty() => {}
-        SaveTarget::Encounter => _ = page.save_draft(),
-        SaveTarget::Group => _ = page.save_group(),
+        SaveTarget::Encounter | SaveTarget::Group => _ = page.save(),
     }
 }
 
@@ -112,8 +110,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
     let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
-    let open = page.draft.as_ref().map(|draft| draft.id);
-    let open = open.or_else(|| page.group.as_ref().map(|group| group.id));
+    let open = page.open.id();
     if state.editor != open {
         let list = std::mem::take(&mut state.list);
         let room = Rc::clone(&state.room);
@@ -135,7 +132,7 @@ pub(crate) fn render(
     let page = &root.app.encounters;
     let body = if root.app.campaigns.active_campaign().is_none() {
         div().into_any_element()
-    } else if page.draft.is_some() {
+    } else if page.open.draft.is_some() {
         editor::render(root, Roster::Encounter, window, cx)
     } else if page.editor_open() {
         editor::render(root, Roster::Group, window, cx)
@@ -185,6 +182,44 @@ fn press(cx: &Context<SplatRoot>, act: impl Fn(&mut SplatRoot) + 'static) -> Cli
     Box::new(kit::clicked(cx, act))
 }
 
+/// `kit::clicked` for one act of the app.
+fn app_act<T>(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut crate::Splat) -> T + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    kit::clicked(cx, move |root: &mut SplatRoot| {
+        act(&mut root.app);
+    })
+}
+
+/// `app_act` for one act of the model.
+fn page_act<T>(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut Encounters) -> T + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    app_act(cx, move |app| act(&mut app.encounters))
+}
+
+/// `kit::on_edit` for one edit of the model.
+fn page_edit<V: ?Sized, T>(
+    cx: &Context<SplatRoot>,
+    edit: impl Fn(&mut Encounters, &V) -> T + 'static,
+) -> impl Fn(&V, &mut Window, &mut gpui::App) + 'static {
+    kit::on_edit(cx, move |root: &mut SplatRoot, value: &V| {
+        edit(&mut root.app.encounters, value);
+    })
+}
+
+/// `page_edit` for the row, or the draft, with this key.
+fn on_row<V: ?Sized, T>(
+    key: &str,
+    cx: &Context<SplatRoot>,
+    edit: impl Fn(&mut Encounters, &str, &V) -> T + 'static,
+) -> impl Fn(&V, &mut Window, &mut gpui::App) + 'static {
+    let key = key.to_owned();
+    page_edit(cx, move |page, value: &V| edit(page, &key, value))
+}
+
 fn small_icon(glyph: &'static str, color: gpui::Hsla) -> Div {
     kit::icon(glyph, Type::Small, color)
 }
@@ -203,12 +238,11 @@ fn results(
     let page = &root.app.encounters;
     let world: fn(&mut SplatRoot) -> &mut Encounters = |root| &mut root.app.encounters;
     let files = page.acts.newest_first();
-    let files = files.filter(|act| act.object != splat_encounters_ui::encounters::SAVED);
     let mut lines = kit::acts(id, scope, files, cx, world, |page| &mut page.acts);
-    if page.editor_open() || page.group.is_some() {
-        let rows = page.row_acts.newest_first();
+    if page.editor_open() || page.open.group.is_some() {
+        let rows = page.row_results();
         let rows = kit::acts("row-acts", scope, rows, cx, world, |page| {
-            &mut page.row_acts
+            &mut page.open.row_acts
         });
         lines.splice(0..0, rows);
     }

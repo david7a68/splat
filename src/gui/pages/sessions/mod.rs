@@ -23,7 +23,6 @@ pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::design::acts::Act;
 use crate::encounter_run::SavedRunInfo;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
@@ -166,15 +165,12 @@ fn acts(
     root: &SplatRoot,
     id: &'static str,
     scope: &kit::UndoScope,
-    shown: impl Fn(&Sessions, &Act<Sessions>) -> bool,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let sessions = &root.app.sessions;
-    let acts = sessions.acts.newest_first();
     kit::acts(
         id,
         scope,
-        acts.filter(|act| shown(sessions, act)),
+        root.app.sessions.acts_here(),
         cx,
         |root| &mut root.app.sessions,
         |sessions| &mut sessions.acts,
@@ -373,7 +369,7 @@ fn notes_view(
             list::render(root, width, false, cx)
         };
         let scope = kit::UndoScope::new("session-empty");
-        let footer = acts(root, "session-empty-acts", &scope, Sessions::act_here, cx);
+        let footer = acts(root, "session-empty-acts", &scope, cx);
         let pane = kit::Pane::form("session-empty", &scope)
             .fixed()
             .child(div().flex_1().min_h_0().child(content))

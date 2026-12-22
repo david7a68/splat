@@ -1,6 +1,5 @@
 //! The results of acts on notes, with their Undo, for the World page and Lookup.
 use super::{SplatRoot, reader::Host, world};
-use crate::design::Acts;
 use crate::gui::{kit, kit::acts::Guard};
 use crate::world::texts::DraftUse;
 use gpui::{AnyElement, Context, IntoElement};
@@ -35,7 +34,7 @@ pub(super) fn protect(root: &mut SplatRoot) {
     app.world_notes.texts().set_drafts(drafts);
     app.world_page.files.npc_waits = [
         app.world_page.has_generated(),
-        app.lookup.npc.is_some() || !app.lookup.acts.is_empty(),
+        app.lookup.npc.is_some() || app.lookup.acts.newest_first().any(|act| !act.dismissed),
     ];
 }
 
@@ -65,10 +64,8 @@ pub(crate) fn note_acts(
         Host::Lookup => ("lookup-result", "lookup-file-result"),
     };
     let files = &root.app.world_page.files;
-    let acts = files.acts.newest_first();
-    let acts = acts.filter(|act| {
-        Acts::is_refusal(act) || files.shows_act(&act.object, open, host == Host::World)
-    });
+    let gone = host == Host::World;
+    let acts = (files.acts).shown(|owner| files.shows_act(owner, open, gone));
     let mut lines = kit::acts::guarded(
         files_id,
         scope,
@@ -84,8 +81,7 @@ pub(crate) fn note_acts(
         }),
         Host::Lookup => (&root.app.lookup.reader, |root| &mut root.app.lookup.reader),
     };
-    let acts = reader.acts.newest_first();
-    let acts = acts.filter(|act| Acts::is_refusal(act) || reader.shows_act(&act.object, open));
+    let acts = (reader.acts).shown(|owner| reader.shows_act(owner, open));
     lines.extend(kit::acts::guarded(
         id,
         scope,
@@ -119,8 +115,7 @@ pub(super) fn page_acts(
 ) -> Vec<AnyElement> {
     let scope = &super::detail_scope();
     let page = &root.app.world_page;
-    let acts = page.acts.newest_first();
-    let acts = acts.filter(|act| Acts::is_refusal(act) || page.shows_act(&act.object));
+    let acts = page.acts.shown(|owner| page.shows_act(owner));
     let mut lines = kit::acts(
         "world-page-result",
         scope,
@@ -131,20 +126,19 @@ pub(super) fn page_acts(
     );
     if let Some((campaign, note)) = root.app.campaigns.active_id().zip(open) {
         let threads = &root.pages.world.threads;
-        let acts = threads.acts.newest_first();
         lines.extend(kit::acts(
             "world-thread-draft-result",
             scope,
-            acts.filter(|act| super::threads::Fields::is_of(&act.object, campaign, note)),
+            (threads.acts).shown(|owner| super::threads::Fields::is_of(owner, campaign, note)),
             cx,
             |root| &mut root.pages.world.threads,
             |threads| &mut threads.acts,
         ));
-        let acts = root.app.sessions.thread_acts.newest_first();
+        let (note, acts) = (note.to_string(), &root.app.sessions.thread_acts);
         lines.extend(kit::acts(
             "world-thread-result",
             scope,
-            acts.filter(|act| Acts::is_refusal(act) || act.object.contains(&note.to_string())),
+            acts.shown(|owner| owner.contains(&note)),
             cx,
             |root| &mut root.app.sessions,
             |sessions| &mut sessions.thread_acts,

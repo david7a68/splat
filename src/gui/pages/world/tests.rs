@@ -297,7 +297,7 @@ fn world_list_and_new_npc() {
     // A group inside an encounter and its separate loot list can both
     // have links that are absent from the encounter's notes on disk.
     let write = |page: &mut splat_encounters_ui::encounters::Encounters, words: &str| {
-        let id = page.draft.as_ref().unwrap().groups[0].id;
+        let id = page.open.draft.as_ref().unwrap().groups[0].id;
         let notes = splat_content_ui::note_draft::NoteBody::new(words);
         page.edit_group(id, |group| group.notes = notes);
     };

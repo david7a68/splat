@@ -1423,6 +1423,7 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     other.recover(&mut drafts);
     assert!(other.npc.is_none());
     let mut second = lookup_in(load(&campaign), &campaign);
+    second.acts.campaign(Some(campaign.id));
     second.recover(&mut drafts);
     assert_eq!(second.generated_card(), held.as_ref());
     assert!(second.generated_on_screen());
@@ -1446,9 +1447,9 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     second.save_generated(&mut Default::default());
     assert!(second.npc.is_some() && second.here.create_error.is_some());
     second.discard_generated();
-    second.leave_campaign();
-    assert!(
-        second.acts.is_empty(),
-        "the discarded NPC belongs to its campaign"
-    );
+    for (open, waits) in [(None, true), (Some(campaign.id), false)] {
+        second.leave_campaign(open);
+        let hidden = second.acts.is_empty();
+        assert_eq!(hidden, waits, "the discarded NPC belongs to its campaign");
+    }
 }

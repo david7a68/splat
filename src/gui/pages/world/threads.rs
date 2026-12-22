@@ -110,8 +110,7 @@ impl super::State {
                 Some(DiscardedDraft::new(
                     move |_, pages| live(pages),
                     move |_, pages| {
-                        undo(&mut pages.world.threads, |threads| &mut threads.acts, id);
-                        !live(pages)
+                        undo(&mut pages.world.threads, |threads| &mut threads.acts, id).is_none()
                     },
                 ))
             },

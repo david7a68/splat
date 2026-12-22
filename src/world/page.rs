@@ -10,7 +10,6 @@ use crate::{
         checks::{self, Checks, Found, decide_file, reopening},
         file_fault::{FileFault, read_note},
         files::{Files, SavedCard, Went, act_parts},
-        reader::take_refusal,
         repair::Repair,
         texts::DraftUse,
     },
@@ -378,6 +377,7 @@ impl WorldPage {
             filter: view.filter.clone(),
             ..Place::default()
         };
+        self.acts.campaign(Some(id));
         self.widened = None;
         self.form = None;
         self.repairs.clear();
@@ -519,7 +519,8 @@ impl WorldPage {
         self.repairs.retain(Repair::dirty);
         self.form.take_if(|form| !form.touched());
         self.open = Open::Note;
-        take_refusal(&mut self.acts);
+        self.acts.take_refusal();
+        self.files.acts.take_refusal();
     }
 
     pub fn open_view(&mut self, view: View) {
@@ -691,7 +692,7 @@ impl WorldPage {
     pub fn edit_form(&mut self, edit: impl FnOnce(&mut NewForm)) {
         if let Some(form) = &mut self.form {
             edit(form);
-            take_refusal(&mut self.acts);
+            self.acts.take_refusal();
         }
     }
 
@@ -820,7 +821,7 @@ impl WorldPage {
     pub fn edit_card(&mut self, edit: impl FnOnce(&mut GeneratedCard)) {
         if let Some(card) = &mut self.card {
             edit(card.edit());
-            take_refusal(&mut self.acts);
+            self.acts.take_refusal();
         }
     }
 
@@ -833,7 +834,7 @@ impl WorldPage {
             CardAct::Reroll(part) => Reroll::Part(part),
             CardAct::UndoReroll => {
                 open.undo();
-                take_refusal(&mut self.acts);
+                self.acts.take_refusal();
                 return;
             }
             CardAct::Save => {
@@ -853,7 +854,7 @@ impl WorldPage {
             CardAct::Discard => return self.discard_card(),
         };
         match open.reroll(action, index.npc_tables()) {
-            Ok(()) => drop(take_refusal(&mut self.acts)),
+            Ok(()) => drop(self.acts.take_refusal()),
             Err(why) => self.acts.refuse(why),
         }
     }

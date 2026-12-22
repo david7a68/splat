@@ -350,14 +350,6 @@ fn object(campaign: Uuid, note: Uuid, part: &str) -> String {
     format!("{campaign}/{note}/{part}")
 }
 
-/// Ends the refusal on screen and gives its words.
-pub fn take_refusal<W>(acts: &mut Acts<W>) -> Option<String> {
-    let refusal = acts.newest_first().find(|act| Acts::is_refusal(act))?;
-    let (id, words) = (refusal.id, refusal.words.clone());
-    acts.dismiss(id);
-    Some(words)
-}
-
 const NOT_SHOWN: &str = "The note changed. Choose it again.";
 const TAKEN: &str = "New unsaved words are here now. Save or discard them first.";
 
@@ -386,6 +378,7 @@ impl Reader {
         let moved = generation(self.index.as_ref()) != generation(index);
         if self.campaign.as_ref() != campaign {
             self.campaign = campaign.cloned();
+            self.acts.campaign(campaign.map(|campaign| campaign.id));
         }
         if moved {
             self.index = index.cloned();
@@ -424,23 +417,18 @@ impl Reader {
 
     pub fn open_item(&mut self, item: &Item) {
         let id = item.entry.id;
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        self.acts.open(object(campaign.unwrap_or_default(), id, ""));
         if self.showing() == Some(id) {
             self.showing = Some((id, item.entry.path.clone()));
             return;
         }
-        take_refusal(&mut self.acts);
         self.fields.retain(FieldDraft::dirty);
         self.logs.retain(|log| log.unsaved() || log.note == id);
         self.showing = Some((id, item.entry.path.clone()));
         self.focus_field = None;
         self.many = None;
         self.picker = None;
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        let mut acts = self.acts.newest_first();
-        acts.find(|act| Acts::is_refusal(act))
-            .map(|act| act.words.as_str())
     }
 
     /// Whether the reader shows the result of `object` beside the note `open`.

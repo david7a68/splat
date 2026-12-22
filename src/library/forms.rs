@@ -184,10 +184,7 @@ impl Library {
     /// The last refusal and the discard of the form were for its old words.
     fn form_changed(&mut self, form: &str) {
         self.acts.changed(form);
-        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act));
-        if let Some(id) = refusal.map(|act| act.id) {
-            self.acts.dismiss(id);
-        }
+        self.acts.take_refusal();
     }
 
     /// The folder that gets the new entry: the chosen one, or else the one that the page shows.

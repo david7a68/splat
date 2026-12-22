@@ -3,7 +3,7 @@ use super::{SplatRoot, kit, links, pages::States};
 use crate::Splat;
 use crate::design::{Acts, memo};
 use gpui::{AnyElement, Context, ParentElement, SharedString, Window};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,17 +55,12 @@ enum View {
     Results,
 }
 
-struct Discarded {
-    campaign: Option<Uuid>,
-    object: String,
-    live: Live,
-}
-
 #[derive(Default)]
 pub(super) struct State {
     view: View,
     acts: Acts<SplatRoot>,
-    discarded: Vec<Discarded>,
+    /// By object: whether the place of a discarded draft is still free.
+    free: HashMap<String, Live>,
     refusal: Option<&'static str>,
 }
 
@@ -92,25 +87,19 @@ impl SplatRoot {
     }
 
     pub(super) fn has_discarded_drafts(&self) -> bool {
-        let campaign = self.app.campaigns.active_id();
-        let mut discarded = self.draft_review.discarded.iter();
-        discarded.any(|draft| draft.campaign == campaign)
+        !self.draft_review.acts.is_empty()
     }
 
     /// A later edit in the draft's place ends its Undo, even when that edit goes again.
     pub(super) fn expire_draft_results(&mut self) {
-        let campaign = self.app.campaigns.active_id();
         let Self { app, pages, .. } = self;
-        let State {
-            acts, discarded, ..
-        } = &mut self.draft_review;
-        discarded.retain(|draft| {
-            let live = draft.campaign != campaign || (draft.live)(app, pages);
-            if !live {
-                acts.changed(&draft.object);
-            }
-            live
-        });
+        let State { acts, free, .. } = &mut self.draft_review;
+        acts.campaign(app.campaigns.active_id());
+        let gone = acts.newest_first().map(|act| act.object.clone());
+        let gone = gone.filter(|object| free.get(object).is_some_and(|free| !free(app, pages)));
+        for object in gone.collect::<Vec<_>>() {
+            acts.changed(object);
+        }
     }
 
     pub(super) fn show_discarded_drafts(&mut self) {
@@ -135,24 +124,16 @@ impl SplatRoot {
         };
         let object = format!("{campaign:?}{:?}", seen.id);
         let state = &mut self.draft_review;
-        state.discarded.retain(|draft| draft.object != object);
-        let (free, ended) = (live.clone(), object.clone());
-        state.discarded.push(Discarded {
-            campaign,
-            object: object.clone(),
-            live,
-        });
+        state.free.insert(object.clone(), live.clone());
         state.acts.done(
             object,
             format!("Discarded the draft of “{}”.", seen.label),
             format!("Undo discard of {}", seen.label),
             move |root| {
-                if !free(&root.app, &root.pages) || !undo(&mut root.app, &mut root.pages) {
+                if !live(&root.app, &root.pages) || !undo(&mut root.app, &mut root.pages) {
                     return Err("The draft changed. Splat could not restore it.".to_owned());
                 }
-                let state = &mut root.draft_review;
-                state.discarded.retain(|draft| draft.object != ended);
-                state.view = View::Closed;
+                root.draft_review.view = View::Closed;
                 root.checkpoint();
                 Ok(())
             },
@@ -179,16 +160,11 @@ impl SplatRoot {
             .on_escape(kit::on_act(cx, close))
             .children(state.refusal.map(kit::help));
         let View::Reading(review, copied) = &state.view else {
-            let campaign = self.app.campaigns.active_id();
-            let acts = state.acts.newest_first().filter(|act| {
-                let mut discarded = state.discarded.iter();
-                discarded.any(|draft| draft.object == act.object && draft.campaign == campaign)
-            });
             let scope = kit::UndoScope::new("discarded-drafts");
             let lines = kit::acts(
                 "discarded-draft",
                 &scope,
-                acts,
+                state.acts.newest_first(),
                 cx,
                 |root| root,
                 |root| &mut root.draft_review.acts,

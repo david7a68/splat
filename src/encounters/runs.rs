@@ -337,7 +337,7 @@ impl Encounters {
     // Starting.
 
     fn unfinished_run(&self) -> Option<SavedRunInfo> {
-        let draft = self.draft.as_ref()?;
+        let draft = self.open.draft.as_ref()?;
         self.saved_runs().unfinished_of(draft.id).cloned()
     }
 
@@ -347,7 +347,7 @@ impl Encounters {
     }
 
     pub fn start_button(&self) -> Option<Start> {
-        let draft = self.draft.as_ref()?;
+        let draft = self.open.draft.as_ref()?;
         let run = self.run.as_ref();
         let paused = self.unfinished_run();
         let open = paused.as_ref().is_some_and(|run| self.open_run_is(run));
@@ -411,7 +411,7 @@ impl Encounters {
     /// Save the open encounter when it has changes, then start its fight or go back to it.
     pub fn start(&mut self, another: bool, active: &Campaign) {
         let paused = self.unfinished_run().filter(|_| !another);
-        if self.encounter_dirty() && !self.save_draft() || self.draft_dirty() {
+        if self.encounter_dirty() && !self.save() || self.draft_dirty() {
             return;
         }
         match paused {
@@ -426,8 +426,8 @@ impl Encounters {
                 }
             }
         }
-        if self.from_session.is_some() && self.go_to_run.is_some() {
-            self.show(None, None);
+        if self.open.from_session.is_some() && self.go_to_run.is_some() {
+            self.show(Open::default());
             if self.go_to_run == Some(RunEntry::Open) {
                 self.go_to_run = Some(RunEntry::FromSession);
             }
@@ -440,11 +440,11 @@ impl Encounters {
             return Err(reason.into());
         }
         let draft = Encounter::open(&active.path, path)?;
-        let was = (self.draft.replace(draft), self.group.take());
+        let was = std::mem::replace(&mut self.open, draft.into());
         let started = self.open_run(active);
-        (self.draft, self.group) = was;
+        self.open = was;
         if started.is_ok() {
-            self.show(None, None);
+            self.show(Open::default());
         }
         started
     }
@@ -466,6 +466,7 @@ impl Encounters {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let draft = self
+            .open
             .draft
             .as_ref()
             .ok_or("Select a saved encounter first.")?;
@@ -545,11 +546,7 @@ impl Encounters {
     ) -> Result<(), String> {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let mut draft = Encounter::new();
-        let party = snapshot.creatures.iter().filter(|creature| creature.party);
-        draft
-            .rows
-            .extend(party.map(|creature| Row::slot(creature.id, "party")));
+        let mut draft = Encounter::for_party(snapshot);
         if let Some(id) = fight.creature {
             let mut row = Row::slot(id, "enemies");
             if fight.npc {
@@ -569,13 +566,16 @@ impl Encounters {
             1 => base.clone(),
             n => format!("{base} {n}"),
         });
-        let chosen = names.find_map(|name| {
-            let mut templates = snapshot.templates.iter();
-            match templates.find(|t| t.name.eq_ignore_ascii_case(&name)) {
-                None => Some((name, None)),
-                Some(template) if same(template) => Some((name, Some(template.path.clone()))),
-                Some(_) => None,
-            }
+        let mut templates = HashMap::new();
+        for template in snapshot.templates.iter() {
+            templates
+                .entry(template.name.to_lowercase())
+                .or_insert(template);
+        }
+        let chosen = names.find_map(|name| match templates.get(&name.to_lowercase()).copied() {
+            None => Some((name, None)),
+            Some(template) if same(template) => Some((name, Some(template.path.clone()))),
+            Some(_) => None,
         });
         let (name, existing) = chosen.unwrap_or_default();
         let path = match existing {
@@ -599,10 +599,10 @@ impl Encounters {
     // What other pages ask of the open draft.
 
     pub fn library_destination(&self) -> Option<(Uuid, String)> {
-        if let Some(group) = &self.group {
+        if let Some(group) = &self.open.group {
             return Some((group.key, group.name.clone()));
         }
-        let draft = self.draft.as_ref()?;
+        let draft = self.open.draft.as_ref()?;
         let target = draft.target();
         Some(target.map_or_else(
             || (draft.key, draft.name.clone()),
@@ -612,18 +612,12 @@ impl Encounters {
 
     /// Add a creature that the Library just made. The result's id is for its Undo there.
     pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) -> Option<design::ResultOrder> {
-        let roster = if self.group.is_some() {
-            Roster::Group
-        } else {
-            Roster::Encounter
-        };
-        self.add_new(self.add_table(roster)?, id, name);
-        Some(self.row_acts.newest_first().next()?.id)
+        self.add_new(self.adding()?, id, name);
+        Some(self.open.row_acts.newest_first().next()?.id)
     }
 
     pub fn draft_uses_creature(&self, id: Uuid) -> bool {
-        self.draft.as_ref().is_some_and(|draft| draft.uses(id))
-            || self.all_groups().any(|group| group.uses(id))
+        self.open.uses(id, None)
     }
 
     /// The unsaved words of the open encounter and of the groups, with the creatures they name.
@@ -639,7 +633,7 @@ impl Encounters {
                 words: words.collect::<Vec<_>>().join("\n"),
             }
         }
-        let own = self.draft.iter().filter(|draft| draft.dirty());
+        let own = self.open.draft.iter().filter(|draft| draft.dirty());
         let groups = self.all_groups().filter(|group| group.dirty());
         own.map(|draft| words(&draft.doc))
             .chain(groups.map(|group| words(group)))
@@ -652,7 +646,7 @@ impl Snapshot {
         let reference = row.creature.as_ref().ok_or("needs one creature.")?;
         let id = self.catalogue.resolve_ref(reference)?;
         let none = Mapping::new();
-        let synced = sync && self.creature(id).is_some_and(Creature::synced);
+        let synced = sync && self.creature(id).is_some_and(|c| c.synced());
         let present = match row.extra.get("initial_presence").and_then(Value::as_str) {
             None | Some("active") => true,
             Some("absent" | "removed") => false,

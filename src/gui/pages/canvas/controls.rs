@@ -568,8 +568,8 @@ pub(super) fn footer(
     let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
     let here = here.map(super::Tab::key);
     let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let acts = state.active.acts.newest_first();
-    let acts = acts.filter(|act| Some(&act.object) == here.as_ref() || !open.contains(&act.object));
+    let acts = (state.active.acts)
+        .shown(|owner| here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner));
     lines.extend(kit::acts(
         "canvas-acts",
         scope,

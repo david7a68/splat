@@ -291,7 +291,7 @@ impl Lookup {
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
         if self.campaign.as_ref().map(|campaign| campaign.id) != id {
-            self.leave_campaign();
+            self.leave_campaign(id);
         }
         self.campaign = active;
         let scope = Some((id, campaigns.modules().iter().map(|m| m.id).collect()));
@@ -370,8 +370,8 @@ impl Lookup {
         self.files_written(Changed::Everything);
     }
 
-    fn leave_campaign(&mut self) {
-        self.acts.clear();
+    fn leave_campaign(&mut self, next: Option<Uuid>) {
+        self.acts.campaign(next);
         if self.load.scope.is_some() {
             self.index = None;
             self.error = None;

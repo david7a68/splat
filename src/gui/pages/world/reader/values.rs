@@ -457,7 +457,7 @@ fn picker_of(
         }
         reader.pick(act);
         if reader.picker.is_some()
-            && let Some(error) = crate::world::take_refusal(&mut reader.acts)
+            && let Some(error) = reader.acts.take_refusal()
         {
             return kit::Answer::Refused(error.into());
         }
