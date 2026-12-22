@@ -94,7 +94,7 @@ fn plan_scenes_and_their_fold() {
         for row in [
             "Not done: Warden Ostrel",
             "Done: The miller is the informer",
-            "id:plan-fight-open-Encounters/Bridge Ambush.md-0",
+            "id:plan-row-- [[Bridge Ambush]]-0-0",
         ] {
             shell.expect_unclipped(row);
         }
@@ -188,7 +188,7 @@ fn plan_add_reveals_its_row() {
     let before = shell.event_count();
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     let added = timeline_events(&mut shell).last().unwrap().id.clone();
-    let row = shell.expect_bounds(&format!("id:plan-event-{added}"), "the new row");
+    let row = shell.expect_bounds(&format!("id:plan-row-{added}"), "the new row");
     let undo = shell.expect_unclipped("Undo add Long rest");
     let strip = shell.expect_unclipped("Add a fight");
     assert!(strip.bottom() <= row.top() && row.bottom() <= undo.top());
@@ -265,7 +265,7 @@ const FERRY: &str = "- [ ] Meet the ferryman\n";
 const DAWN: &str = "- [ ] Cross the ford\n  - at dawn\n";
 const DUSK: &str = "- [ ] Cross the ford\n  - at dusk\n";
 const BRIDGE: &str = "- [[Bridge Ambush]]\n";
-const MOVE_DUSK: &str = "Undo move Cross the ford · at dusk";
+const MOVE_DUSK: &str = "Undo move Cross the ford · 2 of 2";
 
 fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
     let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
@@ -297,8 +297,8 @@ fn plan_rows_change_their_order() {
     };
     let read = || fs::read_to_string(&path).unwrap();
     let dusk = RowId::Item {
-        line: "- [ ] Cross the ford".into(),
-        nth: 1,
+        words: DUSK.trim_end().into(),
+        nth: 0,
     };
 
     // Of two equal rows the focused one moves, whole, and the keyboard stays on it. Its Undo
@@ -337,11 +337,11 @@ fn plan_rows_change_their_order() {
     shell.click("Undo move Meet the ferryman");
     let moved = order([FERRY, DAWN, DUSK, BRIDGE]);
     assert_eq!(read(), moved);
-    shell.click("More actions for Cross the ford · at dusk");
+    shell.click("More actions for Cross the ford · 2 of 2");
     assert!(shell.shows_text("Includes 1 nested line"));
     shell.click("Remove from plan");
     assert_eq!(read(), moved.replacen(DUSK, "", 1));
-    shell.click("Undo remove Cross the ford · at dusk");
+    shell.click("Undo remove Cross the ford · 2 of 2");
     assert_eq!(read(), moved);
 
     // An outside order with the same rows stays, and ends the Undo.
@@ -1201,7 +1201,7 @@ fn a_scene_with_two_entries_asks_for_one() {
             shell.click(&format!("More actions for {VARRA}"));
             shell.expect_unclipped("Start fight");
             shell.press("escape");
-            shell.click("More actions for Cross the ford · at dusk");
+            shell.click("More actions for Cross the ford · 2 of 2");
             shell.capture_layout("session-remove");
             shell.press("escape");
             if shell.size().height == px(640.) {

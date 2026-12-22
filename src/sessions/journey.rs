@@ -183,7 +183,7 @@ impl Sessions {
         let name = &chosen.name;
         self.acts.done(
             road_key(journey),
-            format!("“{name}” is in the plan."),
+            format!("Added “{name}” to the plan."),
             format!("Undo add {name}"),
             move |sessions| sessions.undo_write(note, &undo),
         );
@@ -194,7 +194,7 @@ impl Sessions {
     /// An act on the checks of a journey, from its row in the plan.
     pub fn travel_act(&mut self, book: &mut Book, id: &str, act: checks::Act, plan: &Plan<'_>) {
         self.travel.block.problem = None;
-        self.scenes.reveal = Some(Reveal::Event(id.to_owned()));
+        self.scenes.reveal = Some(Reveal::Row(id.to_owned()));
         let done = match &act {
             checks::Act::Plan(chosen) => self.plan_check(book, id, chosen, plan.files()),
             _ => checks::apply(book, id, &act, plan.tables).map(drop),

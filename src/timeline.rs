@@ -99,14 +99,14 @@ pub const LENGTH_HELP: &str =
 pub const TIME_REPAIR: &str = "Write a number and a unit, such as 4 hours, 1 day or half a day.";
 pub const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full HP in Splat.";
 
-/// `restores`: the fights that keep their saved HP, when the event is a rest that restores.
+/// `restores`: the saved fights that the rest did not change, when the event is a rest that restores.
 pub fn added_message(label: &str, session: Option<&str>, restores: Option<Vec<String>>) -> String {
     let to = session.map_or_else(String::new, |session| format!(" to {session}"));
     let mut words = format!("Added “{label}”{to}.");
     if let Some(fights) = restores {
         words.push_str(&format!(" {REST_RESTORES_WORDS}"));
         for name in fights {
-            words.push_str(&format!(" {name} keeps its saved HP."));
+            words.push_str(&format!(" The saved fight “{name}” was not changed."));
         }
     }
     words

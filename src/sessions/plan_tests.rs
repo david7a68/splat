@@ -155,7 +155,7 @@ fn each_link_of_the_plan_is_read_one_way() {
         ),
         (
             "- [ ] Cross\n  - at dawn\n- [ ] Cross\n",
-            "scene Cross · at dawn, scene Cross · 2 of 2",
+            "scene Cross · 1 of 2, scene Cross · 2 of 2",
         ),
         (
             &format!("{done}\n"),
@@ -408,7 +408,7 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
             after,
             before.replacen(plan, &format!("{start}{line}{next}"), 1)
         );
-        assert_eq!(road.page.undo("is in the plan"), None);
+        assert_eq!(road.page.undo("to the plan"), None);
         assert_eq!(road.page.file(0), before);
     }
     // A long rest names the paused fight, which keeps its HP.
@@ -422,7 +422,11 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
     let rest = road.book.add_long_rest(road.page.notes[0].id);
     road.book.record_added(&rest, None, &runs);
     let newest = road.book.acts.newest_first().next().unwrap();
-    assert!(newest.words.contains("Bridge keeps its saved HP."));
+    assert!(
+        newest
+            .words
+            .contains("The saved fight “Bridge” was not changed.")
+    );
     // The line would be code: the note stays, and the reason shows.
     let mut road = Road::new("\n```\nsignal\n");
     let before = road.page.file(0);
@@ -455,10 +459,10 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     );
 
     // The folder takes no file: the Undo keeps its line, says why, and works later.
-    let why = road.page.read_only(|page| page.undo("is in the plan"));
+    let why = road.page.read_only(|page| page.undo("to the plan"));
     assert!(why.is_some());
     assert_eq!(road.page.file(0), with_line);
-    assert_eq!(road.page.undo("is in the plan"), None);
+    assert_eq!(road.page.undo("to the plan"), None);
     assert_eq!(road.page.file(0), before);
     let why = road.page.read_only(|page| {
         let chosen = checks::Planned {
@@ -479,7 +483,7 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     road.plan("Shrine").unwrap();
     let outside = road.page.file(0) + "Outside.\n";
     road.page.write(0, &outside);
-    assert!(road.page.undo("is in the plan").is_some());
+    assert!(road.page.undo("to the plan").is_some());
     assert_eq!(road.page.file(0), outside);
 
     // Its session is open and holds words that are not saved: both are written.
@@ -489,7 +493,7 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     road.plan("Shrine").unwrap();
     assert!(road.page.file(0).contains("The ferry is late."));
     road.open(1);
-    assert_eq!(road.page.undo("is in the plan"), None);
+    assert_eq!(road.page.undo("to the plan"), None);
     assert_eq!(road.page.file(0), before + "The ferry is late.\n");
 
     // Its file moves while it holds words that are not saved: neither file is written.
@@ -651,7 +655,8 @@ fn scene_words_stay_with_their_session() {
     page.it.close_scene_field();
     assert_eq!(page.it.scene_field(), None);
     page.it.open_scene_field();
-    page.it.add_typed_scene();
+    page.it.add_typed_scene(b);
+    page.it.add_typed_scene(a);
     assert!(page.file(0).contains("- [ ] At the bridge\n"));
     assert_eq!(page.it.scene_field(), Some((a, "")));
     // The words of a deleted session come back with it, and newer words stay.
