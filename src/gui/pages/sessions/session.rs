@@ -1,9 +1,10 @@
 //! The notebook. One panel can sit to the left of the draft. Lookup belongs
 //! to the window on the right.
 use super::super::timeline;
-use super::{NoteView, SessionKey, comparison, with_plan};
+use super::{NoteView, SessionKey, clip_status, comparison, with_plan};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::sessions::Clip;
 use crate::sessions::page::{LastTimeView, Panel, RecordRequest, clock};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -417,13 +418,14 @@ pub(super) fn record_control(
 fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
     let sessions = &root.app.sessions;
     let live = sessions.live.as_ref()?;
-    let status = sessions.recording_status()?;
-    let time = clock(live.recorder.seconds());
-    let mut words = format!("{} {time}", status.word);
+    let (clip, words) = sessions.clip_line()?;
+    let mut status = clip_status(clip);
     let mut detail = sessions.microphone_words()?.to_owned();
     let mut check = None;
-    if sessions.recording_silence() {
-        words = status.word.to_owned();
+    if clip != Clip::Silent {
+        status.word = words.into();
+    } else {
+        let time = clock(live.recorder.seconds());
         detail = format!("{detail} · {time} recorded");
         let input = kit::Button::quiet("session-check-input", "Check the input in Settings");
         check = Some(
@@ -441,12 +443,11 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
             .id("recording-owner")
             .with_tooltip(label)
     });
-    let icon = theme::color(status.icon_color);
-    let word = kit::text(Type::Strong, theme::color(status.word_color), words);
+    let icon = status.icon_color.unwrap_or(status.color);
     let status = kit::h_flex()
         .gap(XS)
-        .child(kit::icon(status.icon, Type::Strong, icon))
-        .child(word);
+        .child(kit::icon(clip.status().icon, Type::Strong, icon))
+        .child(kit::text(Type::Strong, status.color, status.word));
     Some(
         kit::wrapping_row()
             .gap(S)

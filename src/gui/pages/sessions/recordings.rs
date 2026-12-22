@@ -1,8 +1,8 @@
 //! The recordings of the open session: a row for each, its marked events, and the text it made.
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::{Replace, without_retry_advice};
-use crate::sessions::Recording;
-use crate::sessions::page::{Made, Reading, recording_destination};
+use crate::sessions::page::{Reading, recording_destination};
+use crate::sessions::{Clip, Made, Recording};
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::*,
@@ -15,6 +15,14 @@ const ON_TIMELINE: &str = "On the Timeline";
 
 fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
+}
+
+pub(crate) fn clip_status(clip: Clip) -> kit::Status {
+    let status = kit::Status::of(&clip.status());
+    match clip {
+        Clip::Recording => status.icon_color(colors().recording),
+        _ => status,
+    }
 }
 
 fn on(
@@ -82,8 +90,9 @@ pub(super) fn render(
         || sessions.notices_elsewhere().next().is_some()
         || kit::menu::is_open(&"record-consent".into(), window, cx);
     let recovered = rows.iter().position(|row| sessions.recovers(&row.path));
-    let ready =
-        |row: &Recording| !row.summary && sessions.processing_blocked(row, settings).is_none();
+    let ready = |row: &Recording| {
+        !row.has(Made::Summary) && sessions.processing_blocked(row, settings).is_none()
+    };
     let primary = recovered
         .or_else(|| rows.iter().position(ready))
         .filter(|_| !quiet);
@@ -159,9 +168,12 @@ fn row(
     let key = path.display().to_string();
     let live = sessions.live.as_ref();
     let live = live.filter(|live| live.recorder.path() == path);
-    let status = live.and_then(|_| sessions.recording_status());
-    let icon =
-        status.map(|status| kit::icon(status.icon, Type::Strong, theme::color(status.icon_color)));
+    let clip = sessions.clip_of(recording);
+    let status = clip_status(clip);
+    let icon = live.map(|_| {
+        let color = status.icon_color.unwrap_or(status.color);
+        kit::icon(clip.status().icon, Type::Strong, color)
+    });
     let title = kit::text(Type::Strong, c.text, recording.title.clone());
     let head = kit::h_flex()
         .gap(L)
@@ -174,7 +186,7 @@ fn row(
     let sentence = |words: String| kit::secondary_text(words).max_w(READER_MEASURE);
     let job = sessions.job_of(path);
     let finished = live.is_none() && job.is_none();
-    let stalled = live.is_some_and(|live| live.recorder.stalled());
+    let stalled = clip == Clip::NotSaving;
     let recovers = sessions.recovers(path);
     let missing_input = root.app.processing.input_missing() || recording.missing_input();
     let block = sessions.processing_blocked(recording, &root.app.processing);
@@ -205,26 +217,17 @@ fn row(
         });
     }
     if finished {
-        let state = recording.state();
-        let status = kit::Status::new(state.icon, state.word, theme::color(state.word_color));
         column = column.child(kit::status(&status));
-        let reason = recording.reason().map(|mut words| {
-            if block.is_some() || !recording.can_continue() {
-                words = without_retry_advice(&words);
-            }
-            if recovers {
-                words.push_str(match missing_input {
-                    true => " Choose an input, then record again.",
-                    false => " Check the microphone, then record again.",
-                });
-            }
-            words
+        let reason = recording.reason().map(|words| match block {
+            Some(_) => without_retry_advice(words),
+            None => words.to_owned(),
         });
         let notes = reason.into_iter().chain(recording.warning.clone());
         column = column.children(notes.map(sentence));
     }
-    if recording.views().next().is_some() {
-        let views = recording.views().map(|made| {
+    if !recording.made.is_empty() {
+        let views = recording.made.iter().map(|made| {
+            let made = *made;
             let link = id(format!("recording-read-{key}-{}", made as usize));
             kit::Link::new(link, made.word())
                 .wrap()
@@ -243,7 +246,7 @@ fn row(
     };
     let mut line: Vec<AnyElement> = Vec::new();
     let mut why = None;
-    if recovers && (stalled || finished && recording.stopped_by_itself()) {
+    if recovers && (stalled || finished) {
         let blocked = match stalled {
             true => (root.app.processing.ready_recorder().err()).map(str::to_owned),
             false => sessions.record_blocked(&root.app.processing),
@@ -266,13 +269,14 @@ fn row(
     }
     let mut details = None;
     if finished && recording.can_continue() {
-        let words = match recording.begun() {
-            true => "Continue processing",
-            false => "Process",
+        let words = match recording.clip {
+            Clip::Failed | Clip::Cancelled => "Continue processing",
+            _ if recording.has(Made::Transcript) => "Continue processing",
+            _ => "Process",
         };
         let blocked = block.as_ref().map(|block| block.words.clone());
         let process = button(words, primary && !recovers && block.is_none());
-        let press = process_press(recording.clone(), cx);
+        let press = process_press(recording.clone(), None, cx);
         line.push(
             process
                 .blocked(blocked.clone())
@@ -309,7 +313,9 @@ fn row(
         column = column.child(kit::wrapping_row().gap(S).children(line));
     }
     column = column.children(details);
-    if let Some(words) = sessions.replace_question(path, &root.app.processing) {
+    let replace = sessions.confirm_again.as_ref();
+    if let Some(shown) = replace.filter(|replace| replace.recording() == path) {
+        let words = sessions.replace_question(shown, &root.app.processing);
         let not_now = kit::Button::secondary(id(format!("recording-not-now-{key}")), "Not now")
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
@@ -318,7 +324,7 @@ fn row(
         let replace = id(format!("recording-replace-{key}"));
         let replace = kit::Button::destructive(replace, "Replace the results")
             .density(Density::Read)
-            .on_click(process_press(recording.clone(), cx));
+            .on_click(process_press(recording.clone(), Some(shown.clone()), cx));
         let message = kit::Message::new(kit::Tone::Info, words)
             .detail(preview_button(&key, cx))
             .action(not_now)
@@ -341,12 +347,14 @@ fn row(
 
 fn process_press(
     shown: Recording,
+    replace: Option<Replace>,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     kit::clicked(cx, move |root| {
-        let app = &mut root.app;
+        let (app, replace) = (&mut root.app, replace.clone());
+        let (settings, book) = (&app.processing, &app.timeline);
         app.sessions
-            .process_recording(&root.ctx, &shown, &app.processing, &app.timeline);
+            .process_recording(&root.ctx, &shown, replace, settings, book);
     })
 }
 
@@ -375,7 +383,7 @@ fn menu(
             },
         )));
     }
-    if recording.summary {
+    if recording.has(Made::Summary) {
         let blocked = sessions.processing_blocked(recording, &root.app.processing);
         menu = menu.item(
             kit::MenuItem::new("Process again…")
@@ -591,7 +599,7 @@ fn reading(
                 .on_click(move |_, window, cx| search.open(window, cx)),
         );
     let row = sessions.recordings.iter().find(|row| row.path == path);
-    let views: Vec<_> = row.into_iter().flat_map(Recording::views).collect();
+    let views: Vec<_> = row.map(|row| row.made.clone()).unwrap_or_default();
     let labels = views.iter().map(|made| made.word());
     let chosen = views.iter().position(|view| *view == made).unwrap_or(0);
     let read = {

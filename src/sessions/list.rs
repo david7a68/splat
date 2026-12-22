@@ -133,17 +133,20 @@ impl Sessions {
         (file.then(|| super::super::path_name(&note.path)), excerpt)
     }
 
-    pub fn list_status(&self, session: Uuid) -> Option<(RecordingStatus, String)> {
-        let live = self.live.as_ref().map(|live| live.session);
-        let job = self.job.as_ref().map(|(_, session)| *session);
-        if live == Some(session) || job == Some(session) {
-            let status = self.recording_line()?.0;
-            return Some((status, status.word.to_owned()));
+    pub fn list_status(&self, session: Uuid) -> Option<Clip> {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.session == session)
+        {
+            return self.live_clip();
+        }
+        if self.job.as_ref().is_some_and(|(_, of)| *of == session) {
+            return Some(Clip::Processing);
         }
         let mut notices = self.notices.iter().rev();
-        let notice =
-            notices.find(|notice| notice.session == session && notice.kind != Ended::Saved)?;
-        Some(notice.kind.status())
+        let of_session = |notice: &&Notice| notice.session == session && notice.clip != Clip::Saved;
+        Some(notices.find(of_session)?.clip)
     }
 
     pub fn gv_excerpt(&self, note: &Note, query: &str) -> Option<String> {

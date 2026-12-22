@@ -14,7 +14,7 @@ mod selector;
 pub(crate) use plan::in_notes;
 pub(crate) mod planner;
 mod recordings;
-pub(crate) use recordings::preview_dialog as recording_preview;
+pub(crate) use recordings::{clip_status, preview_dialog as recording_preview};
 mod session;
 pub(crate) use session::navigate;
 mod templates;

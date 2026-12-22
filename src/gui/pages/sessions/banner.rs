@@ -1,8 +1,8 @@
 //! What cannot wait, below every page: the recorder, the job, and drafts that need a choice.
 use crate::design::{OVERWRITE_DRAFT, RELOAD_DRAFT, Tone};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::{DraftAct, Ended, Notice};
-use crate::sessions::{Draft, DraftState};
+use crate::sessions::page::{DraftAct, Notice};
+use crate::sessions::{Clip, Draft, DraftState};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
@@ -106,8 +106,8 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
 
 /// The recording's row has every way to go on.
 fn notice(notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
-    let tone = match notice.kind {
-        Ended::Cancelled => Tone::Warning,
+    let tone = match notice.clip {
+        Clip::Cancelled => Tone::Warning,
         _ => Tone::Error,
     };
     let (session, path) = (notice.session, notice.recording.clone());
@@ -115,14 +115,11 @@ fn notice(notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
         root.app.sessions.open_recording(session, path.clone());
     });
     let message = kit::Message::new(tone, notice.words.clone()).action(open);
-    let name = "Dismiss this message";
-    let words = notice.words.clone();
-    let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name).on_click(kit::clicked(
-        cx,
-        move |root| {
-            root.app.sessions.dismiss_notice(&words);
-        },
-    ));
+    let (name, path) = ("Dismiss this message", notice.recording.clone());
+    let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name)
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.sessions.dismiss_notice(&path)
+        }));
     let row = kit::flex_row().items_start().gap(S);
     let words = div().flex_1().min_w_0().child(message);
     row.child(words).child(dismiss).into_any_element()

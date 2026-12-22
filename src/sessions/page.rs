@@ -1,12 +1,11 @@
 //! The state of the Sessions page: notes, templates and recordings, one campaign at a time.
 //! The recorder and the processing job keep going while the DM uses other pages.
 use super::{
-    ActFault, Apply, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template,
-    body_of, create_note, folder_setting, insert_in_note, insert_in_plan, list_templates,
-    new_recording_path, parts_of, plain_links, recording_title, update_details,
-    without_own_heading,
+    ActFault, Apply, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template,
+    body_of, clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
+    list_templates, parts_of, plain_links, recording_title, update_details, without_own_heading,
 };
-use crate::design::{self, Color, SaveWord, Status, colors, icons, memo::Changed};
+use crate::design::{self, SaveWord, Status, colors, icons, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
 use crate::recording::{Health, Recorder};
@@ -82,8 +81,8 @@ use recap::{
     compact_plan, excerpt_source, has_written_text, recorded_events, words_to_read, written_prose,
 };
 pub use recordings::{
-    Ended, Live, Made, Notice, ProcessBlock, Reading, RecordRequest, RecordingStatus, clock,
-    processing_llm, recording_destination,
+    Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
+    recording_destination,
 };
 pub use rewards::{RewardOffer, RewardRow, RewardStatus, RunRewards};
 
@@ -1029,7 +1028,7 @@ impl Sessions {
     pub fn just_saved(&self) -> bool {
         self.notices
             .iter()
-            .any(|notice| notice.kind == Ended::Saved)
+            .any(|notice| notice.clip == super::Clip::Saved)
     }
 
     pub fn simulated_recording_input(&self) -> Option<&str> {
@@ -1074,7 +1073,7 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-    use crate::sessions::list_recordings;
+    use crate::sessions::{Made, list_recordings};
     use crate::timeline::Kind;
 
     fn two_campaigns() -> ([tempfile::TempDir; 2], [Campaign; 2]) {
@@ -1166,7 +1165,7 @@ mod tests {
         let release = sessions.live.as_mut().unwrap().recorder.delay_stop();
         again(&mut sessions, &settings);
         assert!(private.exists() && !first.exists());
-        assert_eq!(sessions.recording_status().unwrap().word, "Restarting");
+        assert_eq!(sessions.live_clip().unwrap().status().word, "Restarting");
         sessions.selected = Some(other);
         release.send(()).unwrap();
         let start = std::time::Instant::now();
@@ -1186,7 +1185,7 @@ mod tests {
         let release = sessions.live.as_mut().unwrap().recorder.delay_stop();
         again(&mut sessions, &settings);
         sessions.stop_recording(&ctx);
-        assert_eq!(sessions.recording_status().unwrap().word, "Stopping");
+        assert_eq!(sessions.live_clip().unwrap().status().word, "Stopping");
         release.send(()).unwrap();
         wait(&mut sessions, Sessions::recording);
         assert_eq!(list_recordings(dir.path(), session).len(), 2);
@@ -1198,17 +1197,29 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let recordings = folder.path().join("Recordings");
         fs::create_dir(&recordings).unwrap();
-        let recording = recordings.join("Evening.wav");
+        let [recording, other] = ["Evening.wav", "Dawn.wav"].map(|name| recordings.join(name));
         let summary = processing::summary_path(&recording);
         fs::write(&recording, crate::recording::wav_bytes(&[100])).unwrap();
         fs::write(&summary, "The session summary").unwrap();
-        let job = Job::held(recording.clone(), processing::Progress::Reading);
-        let mut page = Sessions {
-            job: Some((job, Uuid::new_v4())),
-            ..Sessions::default()
+        let transcript = "## 00:00:00\nDusk.\n## 00:10:00\nNight.\n";
+        fs::write(processing::transcript_path(&other), transcript).unwrap();
+        let mut page = Sessions::default();
+        let ends = |page: &mut Sessions, recording: &Path, result| {
+            let job = Job::held(recording.to_owned(), processing::Progress::Reading);
+            page.job = Some((job, Uuid::from_u128(1)));
+            page.finish_job(result);
         };
-        page.finish_job(Ok(None));
-        let word = |page: &Sessions| page.recording_line().map(|(status, ..)| status.word);
+        let word = |page: &Sessions| page.clip_line().map(|(clip, _)| clip.status().word);
+        // A job of one clip leaves the failure and the reading place of another.
+        ends(&mut page, &other, Err("Busy.".into()));
+        page.read_made(&other, Made::Transcript);
+        page.read_part(1);
+        page.read_made(&other, Made::Summary);
+        ends(&mut page, &recording, Ok(None));
+        page.read_made(&other, Made::Transcript);
+        assert_eq!(page.reading.as_ref().unwrap().part, 1);
+        assert_eq!(word(&page), Some("Processing failed"));
+        page.dismiss_notice(&other);
         assert_eq!(word(&page), Some("Processed"));
         let delete = |page: &mut Sessions, mode| {
             use std::os::unix::fs::PermissionsExt as _;
@@ -1291,6 +1302,11 @@ mod tests {
             press(&mut sessions, DraftAct::Overwrite);
             let written = read();
             assert!(written.ends_with("Mine alone.\n"));
+            // A recording is an object of its own: its results leave the note's Undo.
+            let id = sessions.selected.unwrap();
+            let tool = crate::recording::Tool::Simulated;
+            sessions.begin_recording(id, tool, None).unwrap();
+            sessions.stop_recording(&StateContext::new());
             poll(&mut sessions);
             splat_campaign::file_batch::fail_read(Some(&path));
             assert!(undo(&mut sessions, &overwrite).is_some());

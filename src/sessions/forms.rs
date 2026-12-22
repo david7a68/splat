@@ -192,8 +192,7 @@ impl Sessions {
                 sessions.focus_form = Some(FormField::Title);
                 Ok(())
             });
-        self.acts
-            .owned_by(owner.unwrap_or(super::files::EACH_PAGE));
+        self.acts.owned_by(owner.unwrap_or(super::files::EACH_PAGE));
     }
 
     pub fn gv_open_form(&mut self) {

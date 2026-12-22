@@ -2214,7 +2214,7 @@ fn a_synced_summary_survives_process_again_and_delete() {
     std::fs::write(&summary, "The summary synced again.").unwrap();
     shell.click("Delete recording");
     let name = summary.file_name().unwrap().to_string_lossy();
-    shell.expect_contains(&format!("Kept {name}: changed after you chose Delete."));
+    shell.expect_contains(&format!("{name} stays. It changed after you chose Delete."));
     assert_eq!(
         std::fs::read_to_string(&summary).unwrap(),
         "The summary synced again."
@@ -2252,6 +2252,12 @@ fn a_failed_job_goes_on_from_its_own_clip() {
     let own = "---\nsummary_model: \"test\"\n---\n\nThe DM’s own recap.\r\n";
     std::fs::write(&summary, own).unwrap();
     shell.update_and_notify(|root| root.app.sessions.refresh_recordings());
+    shell.click_starting("Continue processing:");
+    assert_eq!(std::fs::read_to_string(&summary).unwrap(), own);
+    // The question about its results approves nothing for another button.
+    let menu = format!("id:recording-menu-button-{}", clip.display());
+    shell.click_through(&[&menu, "Process again…"]);
+    shell.expect_contains("It replaces the summary");
     shell.click_starting("Continue processing:");
     assert_eq!(std::fs::read_to_string(&summary).unwrap(), own);
 

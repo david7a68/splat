@@ -117,13 +117,11 @@ impl Source {
 }
 
 pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
-    let recordings = list_recordings(folder, session).into_iter();
-    recordings
-        .filter(|recording| recording.summary)
-        .find_map(|recording| {
-            let text = fs::read_to_string(crate::processing::summary_path(&recording.path)).ok()?;
-            section_text(body_of(&text), "Recap")
-        })
+    let recordings = list_recordings(folder, session);
+    recordings.into_iter().find_map(|recording| {
+        let text = fs::read_to_string(crate::processing::summary_path(&recording.path)).ok()?;
+        section_text(body_of(&text), "Recap")
+    })
 }
 
 fn to_come(

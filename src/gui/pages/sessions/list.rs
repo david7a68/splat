@@ -150,13 +150,12 @@ fn row(
     if let Some(excerpt) = excerpt {
         spoken.push_str(&format!(" · {excerpt}"));
     }
-    if let Some((state, words)) = status {
-        let look = kit::Status::new(state.icon, state.word, theme::color(state.word_color))
-            .icon_color(theme::color(state.icon_color));
+    if let Some(clip) = status {
+        let look = super::clip_status(clip);
         detail = detail
             .child(dot())
             .child(div().flex_none().child(kit::status(&look)));
-        spoken.push_str(&format!(" · {words}"));
+        spoken.push_str(&format!(" · {}", clip.status().word));
     }
     if current == Some(id) {
         let (label, state) = match playing {
