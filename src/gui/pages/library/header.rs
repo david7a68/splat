@@ -150,7 +150,7 @@ pub(super) fn render(
             kit::wrapping_row()
                 .gap(S)
                 .pb(S)
-                .child(kit::secondary_text(crate::Page::Library.purpose()))
+                .child(kit::secondary_text(crate::Page::Library.says(None)))
                 .child(kit::secondary_text(if root.app.campaigns.modules().is_empty() {
                     "Open a campaign or add a package to create and copy entries. NPC notes need a campaign."
                 } else {

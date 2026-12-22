@@ -1,20 +1,10 @@
-//! The two local files a window can change. Editors own the values and their
-//! baselines. The window owns the timer, the checked writes and the close decision.
-use crate::{SettingsForm, StateContext};
-use crate::{
-    design::{Status, colors, icons},
-    ui_state::Store,
-};
-use splat_campaign::campaign::Campaign;
-use splat_campaign::file_batch;
-use splat_content::recovery::Drafts;
-#[cfg(test)]
-use splat_content::recovery::{Editor, Kind, key};
-use std::{
-    fs,
-    path::PathBuf,
-    sync::mpsc::{Receiver, TryRecvError},
-};
+//! The local draft files: one for the campaign, one for Settings and a Library with no campaign.
+use crate::design::{Status, colors, icons};
+use crate::{SettingsForm, StateContext, ui_state::Store};
+use splat_campaign::{campaign::Campaign, file_batch};
+use splat_content::recovery::{Drafts, key};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -24,52 +14,33 @@ pub(crate) struct Recovery {
     owner: Option<(Uuid, PathBuf)>,
     pub next: f64,
     pub ready: (bool, bool),
-    pub at_risk: Vec<(String, crate::unsaved::CloseWork)>,
+    pub at_risk: crate::unsaved::Lines,
 }
 
-struct Write {
-    baseline: Option<Vec<u8>>,
+/// What a write left in the file: its bytes, how many drafts, and the key of a lone one.
+struct Written {
+    bytes: Option<Vec<u8>>,
     error: Option<String>,
-    receipt: Receipt,
+    held: Held,
 }
 
-/// What the last successful write covered. A new edit can belong to a different
-/// form even when the number of drafts stays the same.
-#[derive(Clone, Copy)]
-enum Receipt {
-    Empty,
-    One(Option<SettingsForm>),
-    Session,
-    World,
-    Several,
-}
+type Held = (usize, Option<String>);
 
-impl Receipt {
-    fn for_drafts(drafts: &Drafts) -> Self {
-        use splat_content::recovery::key;
-        match drafts.len() {
-            0 => Self::Empty,
-            1 => match drafts.keys("").first().map(String::as_str) {
-                Some(
-                    kind @ (key::ENTRY_NAMES
-                    | key::SLASH_NPCS
-                    | key::WORLD_THREADS
-                    | key::WORLD_TEXT
-                    | key::SCREEN_SETTINGS),
-                ) if drafts.multiple_owners(kind) => Self::Several,
-                Some(key::SESSION_NOTE) => Self::Session,
-                Some(splat_content::recovery::key::WORLD_TEXT) => Self::World,
-                key => Self::One(key.and_then(SettingsForm::for_key)),
-            },
-            _ => Self::Several,
+fn held(drafts: &Drafts) -> Held {
+    const SHARED: [&str; 5] = [
+        key::ENTRY_NAMES,
+        key::SLASH_NPCS,
+        key::WORLD_THREADS,
+        key::WORLD_TEXT,
+        key::SCREEN_SETTINGS,
+    ];
+    match &*drafts.keys("") {
+        [key] if !SHARED.contains(&key.as_str()) || !drafts.multiple_owners(key) => {
+            (1, Some(key.clone()))
         }
+        [_] => (2, None),
+        keys => (keys.len(), None),
     }
-}
-
-struct PendingWrite {
-    result: Receiver<Write>,
-    /// The last write was still running at the next one-second poll.
-    slow: bool,
 }
 
 pub(crate) const NOT_SAVED: &str = "Draft not saved";
@@ -78,7 +49,7 @@ pub(crate) const NOT_READ: &str = "Draft not read";
 pub(crate) struct DraftFault<'a> {
     pub campaign: bool,
     pub writing: bool,
-    pub path: &'a std::path::Path,
+    pub path: &'a Path,
     pub reason: &'a str,
 }
 
@@ -86,8 +57,9 @@ pub(crate) struct File {
     path: PathBuf,
     before: Option<Vec<u8>>,
     pub drafts: Drafts,
-    writing: Option<PendingWrite>,
-    receipt: Receipt,
+    /// The write that runs now, and whether it outlasted a check.
+    writing: Option<(Receiver<Written>, bool)>,
+    held: Held,
     read_error: Option<String>,
     write_error: Option<String>,
 }
@@ -102,52 +74,51 @@ impl File {
     }
 
     pub(crate) fn failure(&self) -> Option<(&str, bool)> {
-        self.write_error
-            .as_deref()
-            .or(self.read_error.as_deref())
-            .map(|error| (error, self.writing.is_some()))
+        let error = self.write_error.as_ref().or(self.read_error.as_ref())?;
+        Some((error, self.writing.is_some()))
     }
 
     fn read(store: &Store, campaign: Option<Uuid>) -> Option<Self> {
-        let path = store.draft_path(campaign)?;
         let mut file = Self {
-            path,
+            path: store.draft_path(campaign)?,
             before: None,
             drafts: Drafts::new(campaign),
             writing: None,
-            receipt: Receipt::Empty,
+            held: (0, None),
             read_error: None,
             write_error: None,
         };
-        match fs::read(&file.path) {
+        match std::fs::read(&file.path) {
             Ok(bytes) => match serde_json::from_slice::<Drafts>(&bytes) {
                 Ok(drafts) if drafts.campaign() == campaign => {
-                    file.receipt = Receipt::for_drafts(&drafts);
+                    file.held = held(&drafts);
                     file.drafts = drafts;
                     file.before = Some(bytes);
                 }
                 _ => {
                     file.read_error =
-                        Some(format!("Could not read drafts in {}.", file.path.display()))
+                        Some(format!("Could not read drafts in {}.", file.path.display()));
                 }
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => file.read_error = Some(splat_content::file_fault::on_read(&file.path)(e)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                file.read_error = Some(splat_content::file_fault::on_read(&file.path)(error));
+            }
         }
         Some(file)
     }
 
-    fn accept(&mut self, result: Write) {
-        self.before = result.baseline;
-        self.write_error = result.error;
+    fn accept(&mut self, written: Written) {
+        self.writing = None;
+        self.before = written.bytes;
+        self.write_error = written.error;
         if self.write_error.is_some() {
             self.drafts.retry();
         } else {
-            // A checked create succeeds only after an unreadable file was moved aside.
+            // The write takes the place of nothing: someone moved the unreadable file away.
             self.read_error = None;
-            self.receipt = result.receipt;
+            self.held = written.held;
         }
-        self.writing = None;
         self.check_entries();
     }
 
@@ -157,90 +128,73 @@ impl File {
         }
     }
 
-    /// A timer write runs off the UI thread. A checkpoint, campaign switch
-    /// or close waits for that one result before using its file baseline.
     pub fn finish_write(&mut self, wait: bool) {
-        let Some(pending) = &self.writing else { return };
-        let rx = &pending.result;
-        let result = match rx.try_recv() {
-            Err(TryRecvError::Empty) if !wait => return,
-            Ok(result) => Some(result),
-            Err(_) => rx.recv().ok(),
+        let Some((result, _)) = &self.writing else {
+            return;
         };
-        if let Some(result) = result {
-            self.accept(result);
-        } else {
-            self.writing = None;
-            self.drafts.retry();
-            self.write_error = Some(format!("Could not save drafts in {}.", self.path.display()));
-        }
+        let written = match result.try_recv() {
+            Err(TryRecvError::Empty) if !wait => return,
+            Err(TryRecvError::Empty) => result.recv().ok(),
+            result => result.ok(),
+        };
+        let lost = || Written {
+            bytes: None,
+            error: Some(format!("Could not save drafts in {}.", self.path.display())),
+            held: (0, None),
+        };
+        let written = written.unwrap_or_else(lost);
+        self.accept(written);
     }
 
-    /// Only a decision to leave needs to recheck a successful local save.
-    /// A missing or replaced copy follows the same path as a failed write.
+    /// Before a close or a switch: a copy that is gone or replaced is a failed write.
     pub fn confirm_copy(&mut self) {
         if self.failure().is_none()
             && !self.drafts.is_empty()
-            && let Err(error) = file_batch::holds(&self.path, self.before.as_deref())
-                .map_err(|why| why.words(&self.path))
+            && let Err(why) = file_batch::holds(&self.path, self.before.as_deref())
         {
-            self.write_error = Some(error);
+            self.write_error = Some(why.words(&self.path));
             self.drafts.retry();
         }
     }
 
+    /// Write the drafts: on another thread with a context, else now.
     pub fn save(&mut self, background: Option<&StateContext>) {
         self.finish_write(background.is_none());
         self.drafts.finish();
         self.check_entries();
-        if let Some(pending) = &mut self.writing {
-            // Keep collecting the latest edits without blocking the UI on a slow disk.
-            pending.slow = true;
+        if let Some((_, slow)) = &mut self.writing {
+            *slow = true;
             return;
         }
         if !self.drafts.changed() {
             return;
         }
         if self.before.is_none() && self.drafts.is_empty() {
-            // The editor saved its file after the first local write failed.
             self.drafts.saved();
-            self.receipt = Receipt::Empty;
+            self.held = (0, None);
             self.write_error = None;
             return;
         }
-        let encode = self.drafts.writer();
-        let path = self.path.clone();
-        let receipt = Receipt::for_drafts(&self.drafts);
-        let before = self.before.take();
+        let (encode, path) = (self.drafts.writer(), self.path.clone());
+        let (held, before) = (held(&self.drafts), self.before.take());
         let write = move || {
-            let bytes = match encode() {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    return Write {
-                        receipt,
-                        baseline: before,
-                        error: Some(format!("Could not save drafts in {}. {e}", path.display())),
-                    };
-                }
+            let result = encode()
+                .map_err(|error| format!("Could not save drafts in {}. {error}", path.display()))
+                .and_then(|bytes| {
+                    file_batch::write(&path, before.as_deref(), &bytes)
+                        .map(|_| bytes)
+                        .map_err(|why| why.words(&path))
+                });
+            let (bytes, error) = match result {
+                Ok(bytes) => (Some(bytes), None),
+                Err(error) => (before, Some(error)),
             };
-            let result = file_batch::write(&path, before.as_deref(), &bytes);
-            Write {
-                receipt,
-                baseline: match &result {
-                    Ok(_) => Some(bytes),
-                    _ => before,
-                },
-                error: result.err().map(|why| why.words(&path)),
-            }
+            Written { bytes, error, held }
         };
         self.drafts.saved();
-        if let Some(ctx) = background {
-            self.writing = Some(PendingWrite {
-                result: ctx.background(write),
-                slow: false,
-            });
-        } else {
-            self.accept(write());
+        match background {
+            Some(ctx) => self.writing = Some((ctx.background(write), false)),
+            None => self.accept(write()),
         }
     }
 }
@@ -251,20 +205,20 @@ impl Recovery {
         self.follow(store, campaign);
     }
 
-    /// A move keeps the campaign id but reopens its editors. Offer those editors
-    /// their drafts again, just as after a restart.
+    /// Read the open campaign's file. A folder that moved opens its editors again, so it also
+    /// offers them their drafts again.
     pub fn follow(&mut self, store: &Store, campaign: Option<&Campaign>) -> bool {
-        let changed =
-            self.owner.as_ref().map(|(id, root)| (*id, root)) != campaign.map(|c| (c.id, &c.path));
+        let owner = self.owner.as_ref().map(|(id, root)| (*id, root));
+        let changed = owner != campaign.map(|campaign| (campaign.id, &campaign.path));
         self.finish_writes(changed);
         if changed {
-            self.owner = campaign.map(|c| (c.id, c.path.clone()));
-            self.campaign = campaign.and_then(|c| File::read(store, Some(c.id)));
+            self.owner = campaign.map(|campaign| (campaign.id, campaign.path.clone()));
+            self.campaign = campaign.and_then(|campaign| File::read(store, Some(campaign.id)));
         }
         changed
     }
 
-    /// Library drafts follow the selected campaign. Without one they live in Settings.
+    /// The Library's drafts: with the campaign, or with Settings while none is open.
     pub(crate) fn active_or_global(&self) -> Option<&File> {
         self.campaign.as_ref().or(self.global.as_ref())
     }
@@ -282,38 +236,40 @@ impl Recovery {
     }
 
     pub fn would_lose_campaign(&self) -> bool {
-        self.campaign
-            .as_ref()
-            .is_some_and(|f| f.drafts.changed() || f.drafts.invalid())
+        let file = self.campaign.as_ref();
+        file.is_some_and(|file| file.drafts.changed() || file.drafts.invalid())
+    }
+
+    pub(crate) fn files(&self) -> impl Iterator<Item = &File> {
+        self.global.iter().chain(&self.campaign)
+    }
+
+    pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut File> {
+        self.global.iter_mut().chain(&mut self.campaign)
     }
 
     pub fn finish_writes(&mut self, wait: bool) {
-        for file in self.global.iter_mut().chain(&mut self.campaign) {
-            file.finish_write(wait);
-        }
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.errors().next()
+        self.files_mut().for_each(|file| file.finish_write(wait));
     }
 
     pub fn errors(&self) -> impl Iterator<Item = &str> {
-        self.files().flat_map(|file| {
-            file.write_error
-                .iter()
-                .chain(&file.read_error)
-                .map(String::as_str)
-        })
+        self.files()
+            .flat_map(|file| file.write_error.iter().chain(&file.read_error))
+            .map(String::as_str)
+    }
+
+    pub fn failed(&self) -> bool {
+        self.errors().next().is_some()
     }
 
     pub fn faults(&self) -> impl Iterator<Item = DraftFault<'_>> {
         self.files().filter_map(|file| {
-            let (error, _) = file.failure()?;
+            let (reason, _) = file.failure()?;
             Some(DraftFault {
                 campaign: file.drafts.campaign().is_some(),
                 writing: file.write_error.is_some(),
                 path: &file.path,
-                reason: error,
+                reason,
             })
         })
     }
@@ -332,62 +288,39 @@ impl Recovery {
         }
     }
 
-    pub(crate) fn files(&self) -> impl Iterator<Item = &File> {
-        self.global.iter().chain(&self.campaign)
-    }
-
-    fn receipt(&self) -> Receipt {
-        self.files()
-            .fold(Receipt::Empty, |prior, file| match (prior, file.receipt) {
-                (Receipt::Empty, current) => current,
-                (_, Receipt::Empty) => prior,
-                _ => Receipt::Several,
-            })
-    }
-
     pub(crate) fn slow_write(&self) -> bool {
         self.files()
-            .any(|file| file.writing.as_ref().is_some_and(|pending| pending.slow))
+            .any(|file| matches!(file.writing, Some((_, true))))
     }
 
-    /// Only combine a draft link with its own local save receipt.
+    /// The settings form that is the only work in the files.
     pub fn sole_saved_form(&self) -> Option<SettingsForm> {
-        match self.receipt() {
-            Receipt::One(form) if self.error().is_none() && !self.slow_write() => form,
-            _ => None,
-        }
+        let mut held = self
+            .files()
+            .map(|file| &file.held)
+            .filter(|held| held.0 > 0);
+        let sole = held.next().filter(|_| held.next().is_none())?;
+        SettingsForm::for_key(sole.1.as_ref()?).filter(|_| !self.failed() && !self.slow_write())
     }
 
     pub fn status(&self) -> Option<Status<'static>> {
         let c = colors();
-        if self.error().is_some() {
-            Some(Status {
-                icon: icons::ERROR,
-                word: if self.write_failed() {
-                    NOT_SAVED
-                } else {
-                    NOT_READ
-                },
-                color: c.document.invalid,
-            })
-        } else if self.slow_write() {
-            Some(Status {
-                icon: icons::BUSY,
-                word: "Saving draft",
-                color: c.muted,
-            })
-        } else {
-            Some(Status {
-                icon: icons::DRAFT,
-                word: match self.receipt() {
-                    Receipt::Empty => return None,
-                    Receipt::Several => "Drafts saved locally",
-                    Receipt::Session => "Session draft saved locally",
-                    Receipt::World => "World draft saved locally",
-                    Receipt::One(_) => "Draft saved locally",
-                },
-                color: c.muted,
-            })
+        let status = |icon, word, color| Some(Status { icon, word, color });
+        if self.failed() {
+            let word = if self.write_failed() {
+                NOT_SAVED
+            } else {
+                NOT_READ
+            };
+            return status(icons::ERROR, word, c.document.invalid);
+        }
+        if self.slow_write() {
+            return status(icons::BUSY, "Saving draft", c.muted);
+        }
+        match self.files().map(|file| file.held.0).sum() {
+            0usize => None,
+            1 => status(icons::DRAFT, "Draft saved locally", c.muted),
+            _ => status(icons::DRAFT, "Drafts saved locally", c.muted),
         }
     }
 }
