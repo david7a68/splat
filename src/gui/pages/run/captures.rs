@@ -3916,7 +3916,7 @@ fn linked_spell_layout() {
         "the wider side panel needs fewer lines for the cantrips: {views:?}"
     );
     assert!(
-        !views.minimum.fireball && views.narrow.fireball,
+        !views.minimum.second_level && views.narrow.second_level,
         "{views:?}"
     );
 }

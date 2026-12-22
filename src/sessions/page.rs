@@ -308,9 +308,6 @@ pub enum SessionAct {
     NewSession,
     /// A press in the plan's part of the footer: the plan acts on it.
     Plan(plan::FooterAct),
-    /// A press of a line another owner put in the plan's footer (the party's rests, by that
-    /// owner's code): the app gives it back to that owner, and the plan does nothing with it.
-    Outside(u8),
 }
 
 /// The tools that can stand beside the open note.
@@ -6254,13 +6251,12 @@ impl Sessions {
             SessionAct::PlayTonight => self.gv_play_this_one(),
             SessionAct::NewSession => self.start_new_session(),
             // The template pane's own press (`gv_draft_press`), and the plan's.
-            // Another owner's line: the app gives its press to that owner.
             SessionAct::Plan(plan::FooterAct::UndoNoteChange) => {
                 if let Some(ticket) = press.ticket {
                     self.undo_note_change(ticket);
                 }
             }
-            SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) | SessionAct::Outside(_) => {}
+            SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) => {}
         }
     }
 
