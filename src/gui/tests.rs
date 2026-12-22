@@ -129,7 +129,7 @@ fn window_settings_retry_without_a_page_change() {
     let retry = |shell: &mut Shell| {
         shell.update_and_notify(|root| {
             let expired = std::time::Instant::now() - std::time::Duration::from_secs(6);
-            root.state_retry = Some((expired, false));
+            root.state_retry = Some(expired);
         })
     };
     retry(&mut shell);

@@ -55,7 +55,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Recording => {
             shell.update_app(|app| app.processing.set_input(Some("table.mic".into())));
             Case {
-                close: &["Recording and processing settings have unsaved changes."],
+                close: &["Recording settings have unsaved changes."],
                 menu: &["Recording settings draft"],
                 ..local(key::RECORDING)
             }
@@ -187,7 +187,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             Case {
                 key: key::PACKAGE_CHOICES,
                 lock: Some(CHANGES),
-                close: &["Package selections for The Emberfall Marches have unsaved changes."],
+                close: &["Package selections have unsaved changes."],
                 menu: &["Package selections draft"],
             }
         }
@@ -195,7 +195,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.update_app(|app| app.encounters.set_weigh_for(Some((4, 2))));
             Case {
                 lock: Some(CHANGES),
-                close: &["Run settings for The Emberfall Marches have unsaved changes."],
+                close: &["Run settings have unsaved changes."],
                 menu: &["Run settings draft"],
                 ..local(key::RUN_SETTINGS)
             }

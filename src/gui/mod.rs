@@ -154,8 +154,8 @@ pub struct SplatRoot {
     draft_review: draft_review::State,
     /// The path or the details that a Copy button of the shell put on the clipboard.
     copied: Option<kit::Copied<String>>,
-    /// When a write of the window state failed, and whether it failed again since.
-    state_retry: Option<(Instant, bool)>,
+    /// When a write of the window state failed.
+    state_retry: Option<Instant>,
     pub(crate) places: crate::places::Places,
     keyboard: places::Keyboard,
     window: Option<WindowPlace>,
@@ -398,17 +398,16 @@ impl SplatRoot {
         let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
         };
-        let accepted = accepted.clone();
         if self.app.campaign_content.applying() {
             self.ctx.request_repaint();
             return false;
         }
+        let accepted = accepted.clone();
+        self.app.close_state = CloseState::Open;
         if applied {
-            self.app.close_state = CloseState::Open;
             return self.close_and_lose(&accepted) || self.should_close(window, cx);
         }
         // Stay at the result of a write that failed.
-        self.app.close_state = CloseState::Open;
         self.app.open_campaign(CampaignTab::Packages);
         cx.notify();
         false
@@ -447,7 +446,7 @@ impl SplatRoot {
         if cx.has_active_drag() {
             return;
         }
-        if let Some((at, _)) = self.state_retry
+        if let Some(at) = self.state_retry
             && let Some(left) = RETRY.checked_sub(at.elapsed())
         {
             self.ctx.request_repaint_after(left);
@@ -458,7 +457,7 @@ impl SplatRoot {
         if self.app.ui_store.save(&now) {
             self.state_retry = None;
         } else {
-            self.state_retry = Some((Instant::now(), self.state_retry.is_some()));
+            self.state_retry = Some(Instant::now());
             self.ctx.request_repaint_after(RETRY);
         }
     }
@@ -744,8 +743,8 @@ impl SplatRoot {
 
     fn add_campaign_in_settings(&mut self, cx: &mut Context<Self>) {
         self.app.campaigns.focus_add();
-        self.app.settings_tab = SettingsTab::Account;
-        self.show_page(Page::Settings, cx);
+        self.app.open_tab(PageTab::Settings(SettingsTab::Account));
+        cx.notify();
     }
 
     fn no_campaign(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -800,14 +799,7 @@ impl SplatRoot {
         let header = vec![pages::settings::preferences(cx).into()];
         let header = kit::title::with_reload("Settings", None, header, reload);
         let tabs = SettingsTab::ALL.map(PageTab::Settings);
-        tabbed(
-            "settings-tabs",
-            header,
-            tabs,
-            PageTab::Settings(tab),
-            body,
-            cx,
-        )
+        tabbed(header, tabs, PageTab::Settings(tab), body, cx)
     }
 
     fn touchpad_control(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -859,14 +851,7 @@ impl SplatRoot {
         };
         let header = kit::title::with_reload("Campaign", None, actions, reload);
         let tabs = CampaignTab::ALL.map(PageTab::Campaign);
-        tabbed(
-            "campaign-tabs",
-            header,
-            tabs,
-            PageTab::Campaign(tab),
-            body,
-            cx,
-        )
+        tabbed(header, tabs, PageTab::Campaign(tab), body, cx)
     }
 
     fn side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -901,13 +886,16 @@ impl SplatRoot {
 }
 
 fn tabbed<const N: usize>(
-    id: &'static str,
     header: impl IntoElement,
     tabs: [PageTab; N],
     shown: PageTab,
     body: AnyElement,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
+    let id = match shown {
+        PageTab::Campaign(_) => "campaign-tabs",
+        PageTab::Settings(_) => "settings-tabs",
+    };
     let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
     let row = kit::Segmented::new(id, tabs.map(PageTab::label), at).on_select(kit::on_edit(
         cx,

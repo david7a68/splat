@@ -45,17 +45,6 @@ impl SettingsForm {
         }
     }
 
-    /// A folder and the details keep no local draft: they are short.
-    fn kept(self) -> (&'static str, Lock) {
-        match self {
-            Self::Packages => (key::PACKAGE_CHOICES, Lock::Always),
-            Self::RunSettings => (key::RUN_SETTINGS, Lock::Switch),
-            Self::SessionFolder | Self::CombatFolder(_) => ("", Lock::Switch),
-            Self::CampaignDetails => ("", Lock::Never),
-            Self::Recording => (key::RECORDING, Lock::Never),
-        }
-    }
-
     pub(crate) fn id(self) -> &'static str {
         self.facts().0
     }
@@ -73,8 +62,6 @@ impl SettingsForm {
 }
 
 pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
-    let campaign = app.campaigns.active_campaign();
-    let campaign = campaign.map_or_else(|| "this campaign".to_owned(), |campaign| campaign.name);
     if let Some(line) = app.processing.key_close_warning() {
         let open = |root: &mut crate::gui::SplatRoot| {
             root.app.open_tab(PageTab::Settings(SettingsTab::Recording));
@@ -91,15 +78,18 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         .into_iter()
         .filter(|form| form.unsaved(app));
     rows.extend(forms.map(|form| {
-        let ((id, name, tab), (draft, lock)) = (form.facts(), form.kept());
-        let line = match form {
-            SettingsForm::Packages | SettingsForm::RunSettings => {
-                format!("{name} for {campaign} have unsaved changes.")
-            }
-            SettingsForm::Recording => {
-                "Recording and processing settings have unsaved changes.".to_owned()
-            }
-            _ => String::new(),
+        let (id, name, tab) = form.facts();
+        // A folder and the details keep no local draft: they are short.
+        let (draft, lock) = match form {
+            SettingsForm::Packages => (key::PACKAGE_CHOICES, Lock::Always),
+            SettingsForm::RunSettings => (key::RUN_SETTINGS, Lock::Switch),
+            SettingsForm::Recording => (key::RECORDING, Lock::Never),
+            SettingsForm::CampaignDetails => ("", Lock::Never),
+            SettingsForm::SessionFolder | SettingsForm::CombatFolder(_) => ("", Lock::Switch),
+        };
+        let line = match draft {
+            "" => String::new(),
+            _ => format!("{name} have unsaved changes."),
         };
         let open = move |root: &mut crate::gui::SplatRoot| {
             root.app.open_tab(tab);

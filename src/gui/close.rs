@@ -29,30 +29,32 @@ fn close_origin(window: &mut Window, cx: &mut Context<SplatRoot>) -> Option<gpui
     origin.read(cx).clone()
 }
 
-fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
+/// Escape and the first button keep the window open.
+fn can_stay(
+    dialog: kit::Dialog,
+    button: kit::Button,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Dialog {
     let origin = close_origin(window, cx);
-    Rc::new(kit::on_window_act(cx, move |root, window, cx| {
+    let stay = Rc::new(kit::on_window_act(cx, move |root, window, cx| {
         root.app.close_state = CloseState::Open;
         if let Some(origin) = &origin {
             window.focus(origin, cx);
         }
         cx.notify();
-    }))
+    }));
+    let escape = stay.clone();
+    dialog
+        .on_escape(move |window, cx| escape(window, cx))
+        .action(button.on_click(move |_, window, cx| stay(window, cx)))
 }
 
 pub fn waiting(window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let stay = cancel_close(window, cx);
-    let escape = stay.clone();
-    kit::Dialog::new("closing-after-apply", "Closing after Apply")
-        .child(kit::body_text(
-            "Splat is writing campaign files. It will stay open if a write fails.",
-        ))
-        .action(
-            kit::Button::secondary("stay-open", "Stay open")
-                .on_click(move |_, window, cx| stay(window, cx)),
-        )
-        .on_escape(move |window, cx| escape(window, cx))
-        .present(window, cx)
+    let words = "Splat is writing campaign files. It will stay open if a write fails.";
+    let dialog = kit::Dialog::new("closing-after-apply", "Closing after Apply");
+    let stay = kit::Button::secondary("stay-open", "Stay open");
+    can_stay(dialog.child(kit::body_text(words)), stay, window, cx).present(window, cx)
 }
 
 /// Draw the prompt, or end it when nothing is left to lose.
@@ -76,16 +78,16 @@ pub fn prompt(
     };
     let run_only = shown.len() == 1 && first.kind == Kind::Run;
     let can_save = shown.iter().all(|work| work.can_save(app));
-    let title = if loses {
-        "Unsaved changes"
-    } else {
-        "Before you close"
+    let title = match loses {
+        true => "Unsaved changes",
+        false => "Before you close",
     };
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if can_save {
         dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL * 4.);
     }
-    let stay = cancel_close(window, cx);
+    let stay = kit::Button::secondary("close-stay", "Stay here");
+    let mut dialog = can_stay(dialog, stay, window, cx);
     let answer = |act: Answer| {
         let shown = shown.clone();
         cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
@@ -144,14 +146,7 @@ pub fn prompt(
     }
     let run = app.encounters.run().filter(|_| run_only);
     let failure = run.and_then(|run| run.copy_failure.clone());
-    let escape = stay.clone();
-    dialog = dialog
-        .children(failure.map(kit::body_text))
-        .on_escape(move |window, cx| escape(window, cx))
-        .action(
-            kit::Button::secondary("close-stay", "Stay here")
-                .on_click(move |_, window, cx| stay(window, cx)),
-        );
+    dialog = dialog.children(failure.map(kit::body_text));
     if first.kind == Kind::Edit && !first.place.is_empty() {
         let edit = kit::Button::secondary("close-keep", "Keep editing");
         let edit = edit.name(format!("Keep editing in {}", first.place));

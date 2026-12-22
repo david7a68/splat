@@ -68,18 +68,16 @@ fn name_label(kind: &WorldType, task: &str, words: &str) -> String {
     let label = format!("{prompt} · {words}");
     let numbered = task.split_once(' ').and_then(|(prior, line)| {
         let prior: usize = prior.parse().ok()?;
-        Some((prior, line.split_once("] ").map_or(line, |(_, text)| text)))
+        let text = line.split_once("] ").map_or(line, |(_, text)| text);
+        let text = text.replace('\n', " ");
+        Some(match prior {
+            0 => text,
+            _ => format!("{text} ({})", prior.saturating_add(1)),
+        })
     });
     let command = task.strip_prefix('/').and_then(|key| key.split_once(' '));
     match (numbered, command) {
-        (Some((0, text)), _) => format!("{label} · {}", text.replace('\n', " ")),
-        (Some((prior, text)), _) => {
-            format!(
-                "{label} · {} ({})",
-                text.replace('\n', " "),
-                prior.saturating_add(1)
-            )
-        }
+        (Some(text), _) => format!("{label} · {text}"),
         (_, Some((line, _))) => format!("{label} · Line {line}"),
         _ if task.is_empty() => label,
         _ => format!("{label} · {task}"),
@@ -307,27 +305,18 @@ impl SplatRoot {
 }
 
 /// After this frame, review a requested name that no editor took while it drew.
-pub(super) fn saved_name(root: &SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn saved_name(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
     let campaign = root.app.campaigns.active_id();
     let local = campaign.and_then(|id| root.pages.editor_drafts.0.get(&id));
-    let Some(local) = local
-        .filter(|local| local.request.borrow().is_some())
-        .cloned()
-    else {
-        return;
-    };
-    let weak = cx.weak_entity();
-    window.defer(cx, move |_, cx| {
-        let Some((key, label)) = local.request.take() else {
-            return;
-        };
-        let _ = weak.update(cx, |root, cx| {
-            if root.app.campaigns.active_id() == campaign {
+    if let Some(local) = local.filter(|local| local.request.borrow().is_some()) {
+        let local = local.clone();
+        cx.defer_in(window, move |root, _, cx| {
+            if let Some((key, label)) = local.request.take() {
                 root.review_name(&local, key, label);
                 cx.notify();
             }
         });
-    });
+    }
 }
 
 pub(crate) fn note_links(
@@ -392,26 +381,14 @@ pub struct CampaignLinks {
     root: WeakEntity<SplatRoot>,
 }
 
-#[derive(Clone, Copy)]
-enum Place {
-    Note(usize),
-    Event(usize),
-}
-
-impl Place {
-    fn encode(self) -> usize {
-        match self {
-            Self::Note(at) => at * 2,
-            Self::Event(at) => at * 2 + 1,
-        }
-    }
-
-    fn decode(place: usize) -> Self {
-        match place % 2 {
-            0 => Self::Note(place / 2),
-            _ => Self::Event(place / 2),
-        }
-    }
+/// A note or an event that the link picker found.
+pub struct Hit {
+    pub row: PickerRow<NoteKey>,
+    /// How near its name is to the words, or nothing when only its text holds them.
+    pub rank: Option<(u8, bool)>,
+    pub alias: Option<String>,
+    /// The kind of a campaign's note, for two notes with names as near.
+    pub kind: Option<String>,
 }
 
 const SPLAT_ONLY: &str = "Splat only · ";
@@ -816,10 +793,6 @@ impl CampaignLinks {
         self.index.upgrade()
     }
 
-    fn events(&self) -> Option<Arc<EventNames>> {
-        self.events.upgrade()
-    }
-
     fn loaded(&self) -> Result<Arc<ContentIndex>, String> {
         self.index().ok_or_else(|| LOADING.to_owned())
     }
@@ -931,81 +904,52 @@ impl CampaignLinks {
     }
 
     /// The best rows for `words`, and how many match. Notes and events take turns in one rank.
-    pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
+    pub fn find(&self, words: &str, best: usize) -> (Vec<Hit>, usize) {
         let Some(index) = self.index() else {
             return Default::default();
         };
-        let (notes, all_notes) = index.search_best(words, best);
-        let events = self.events().map(|events| events.find(words, best));
-        let (events, all_events) = events.unwrap_or_default();
-        let notes = notes.into_iter().map(Place::Note).enumerate();
-        let rows = notes.chain(events.into_iter().map(Place::Event).enumerate());
-        let mut found: Vec<_> = rows
-            .map(|(row, place)| {
-                let at = place.encode();
-                let rank = self.completion_rank(at, words);
-                (rank.unwrap_or((u8::MAX, false)), row, at)
+        let note = |at: usize| {
+            let item = &index.items[at];
+            let rank = item.name_match(words);
+            let kind = || match &*item.entry.kind {
+                "world" => crate::world::type_label(&crate::world::world_type(&item.entry)),
+                _ => item.subtitle.clone(),
+            };
+            Some(Hit {
+                row: note_row(&index, at)?,
+                // The campaign's own note comes before a book's entry, except for an exact name.
+                rank: rank.map(|(tier, _)| (tier, tier != 0 && !item.is_private())),
+                alias: item.matched_alias(words).map(str::to_owned),
+                kind: item.is_private().then(kind),
             })
+        };
+        let events = self.events.upgrade();
+        let event = |at: usize| {
+            let row = event_row(events.as_ref()?, at)?;
+            let rank = splat_content::matching::name_rank(&row.words.to_lowercase(), words);
+            Some(Hit {
+                row,
+                rank: rank.map(|tier| (tier, false)),
+                alias: None,
+                kind: None,
+            })
+        };
+        let (notes, all_notes) = index.search_best(words, best);
+        let found = events.as_ref().map(|events| events.find(words, best));
+        let (found, all_events) = found.unwrap_or_default();
+        let notes = notes.into_iter().filter_map(note).enumerate();
+        let mut hits: Vec<_> = notes
+            .chain(found.into_iter().filter_map(event).enumerate())
             .collect();
-        found.sort_by_key(|&(rank, row, _)| (rank, row));
-        let shown = found.into_iter().take(best).map(|(.., at)| at);
-        (shown.collect(), all_notes + all_events)
+        hits.sort_by_key(|(at, hit)| (hit.rank.unwrap_or((u8::MAX, false)), *at));
+        let hits = hits.into_iter().take(best).map(|(_, hit)| hit);
+        (hits.collect(), all_notes + all_events)
     }
 
-    pub fn name_match(&self, at: usize, words: &str) -> Option<(u8, bool)> {
-        match Place::decode(at) {
-            Place::Note(at) => self.index()?.items.get(at)?.name_match(words),
-            Place::Event(at) => {
-                let name = self.events()?.event(at)?.name.to_lowercase();
-                let tier = splat_content::matching::name_rank(&name, words)?;
-                Some((tier, false))
-            }
-        }
-    }
-
-    pub fn matched_alias(&self, at: usize, words: &str) -> Option<String> {
-        let Place::Note(at) = Place::decode(at) else {
-            return None;
-        };
-        let index = self.index()?;
-        index.items.get(at)?.matched_alias(words).map(str::to_owned)
-    }
-
-    /// The campaign's own note comes before a book's entry, except for an exact name.
-    pub fn completion_rank(&self, at: usize, words: &str) -> Option<(u8, bool)> {
-        let (tier, _) = self.name_match(at, words)?;
-        let library = match Place::decode(at) {
-            Place::Note(at) => !self.index()?.items.get(at)?.is_private(),
-            Place::Event(_) => false,
-        };
-        Some((tier, tier != 0 && library))
-    }
-
-    pub fn note_type(&self, at: usize) -> Option<String> {
-        let Place::Note(at) = Place::decode(at) else {
-            return None;
-        };
-        let index = self.index()?;
-        let item = index.items.get(at).filter(|item| item.is_private())?;
-        Some(match &*item.entry.kind {
-            "world" => crate::world::type_label(&crate::world::world_type(&item.entry)),
-            _ => item.subtitle.clone(),
-        })
-    }
-
-    pub fn row(&self, at: usize) -> Option<PickerRow<NoteKey>> {
-        match Place::decode(at) {
-            Place::Note(at) => note_row(&*self.index()?, at),
-            Place::Event(at) => event_row(&*self.events()?, at),
-        }
-    }
-
-    pub fn place(&self, key: &NoteKey) -> Option<usize> {
-        let place = match key {
-            NoteKey::File { .. } => Place::Note(self.at(key)?.1),
-            NoteKey::Event { id } => Place::Event(self.events()?.place(id)?),
-        };
-        Some(place.encode())
+    /// Whether the note has `words` as another name.
+    pub fn is_alias(&self, key: &NoteKey, words: &str) -> bool {
+        let found = self.at(key);
+        found.is_some_and(|(index, at)| index.items[at].name_match(words) == Some((0, true)))
     }
 
     pub fn link(
@@ -1020,7 +964,7 @@ impl CampaignLinks {
         let NoteKey::Event { id } = key else {
             return Err(GONE.to_owned());
         };
-        let events = self.events();
+        let events = self.events.upgrade();
         let link = events.and_then(|events| event_link(&events, events.place(id)?, shown, context));
         link.ok_or_else(|| GONE.to_owned())
     }
@@ -1511,14 +1455,13 @@ mod tests {
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
         let row = |id: &str| {
             let (found, _) = links.find("storm", kit::note_editor::BEST);
-            let mut rows = found.iter().filter_map(|&at| links.row(at));
+            let mut rows = found.into_iter().map(|hit| hit.row);
             rows.find(|row| row.key == NoteKey::Event { id: id.into() })
                 .unwrap_or_else(|| panic!("{id} is a row"))
         };
         let (eve, storm) = (row("t-eve"), row("t-storm"));
         let day = links.link(&eve.key, None, LinkContext::Prose);
         assert!(splat_only(&eve) && matches!(day, Ok(NoteLink::SplatOnly(_))));
-        assert!(links.place(&storm.key).is_some(), "a pick finds it again");
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
         for (shown, context) in [
             (None, LinkContext::Prose),

@@ -5,10 +5,9 @@ use crate::gui::kit::{
 };
 use crate::gui::kit::{clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::{CampaignTab, Page, PageTab, SettingsTab, settings::Account, unsaved::Work};
+use crate::{CampaignTab, Page, PageTab, settings::Account, unsaved::Work};
 use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role};
 use gpui::{Styled, Window, div, prelude::*, px};
-use pages::settings::Reveal;
 use splat_party::party_sync::live_rolls::Connection;
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
 
@@ -178,17 +177,6 @@ fn statuses(
     let app = &root.app;
     let mut faults = v_flex().gap(RAIL_ITEM_GAP);
     let mut facts = v_flex().gap(RAIL_ITEM_GAP);
-    if let Some(reason) = app.campaigns.switch_error.as_deref() {
-        let status = Status::new(icons::ERROR, "Switch failed", c.result.error);
-        let line = status_link("rail-switch-error", status)
-            .hint(format!("{reason} Open Settings to review the campaigns."))
-            .show_hint_on_focus();
-        faults = faults.child(line.on_click(go(cx, |root| {
-            root.app.settings_tab = SettingsTab::Account;
-            root.pages.settings.reveal = Some(Reveal::CampaignResults);
-            Page::Settings
-        })));
-    }
     if app.party.reader.connection == Connection::Interrupted {
         let status = Status::new(icons::WARN, "Rolls offline", c.result.error);
         let line = status_link("rail-rolls-offline", status)
@@ -241,21 +229,15 @@ fn statuses(
         let discarded = || root.has_discarded_drafts().then_some("Discarded drafts");
         app.recovery.progress().or_else(discarded)
     };
-    if root.state_retry.is_some_and(|(_, again)| again) {
+    if root.state_retry.is_some() {
         let words = "Splat will try to save the window layout again automatically.";
         let status = Status::new(icons::WARN, "Window layout not saved", c.muted);
         let link = status_link("rail-window-error", status).hint(words);
         faults = faults.child(details_on("rail-window-help", link, kit::body_text(words)));
     }
-    if let Some((word, reason, color)) = trackers_fault(&app.trackers) {
-        let status = Status::new(icons::WARN, word, color);
-        let line = status_link("rail-trackers", status)
-            .hint(format!("{reason} Open Trackers (Ctrl+T)."))
-            .on_click(clicked(cx, |root| pages::trackers::show(root, None)));
-        faults = faults.child(line);
-    }
-    for (status, open) in app.attention() {
-        let line = status_link(format!("rail-{}", status.word), Status::of(&status));
+    for (status, hint, open) in app.attention() {
+        let line = status_link(format!("rail-{}", status.word), Status::of(&status))
+            .when_some(hint, |line, hint| line.hint(hint).show_hint_on_focus());
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
     let roll = app.rail_roll(&root.ctx);
@@ -321,26 +303,6 @@ fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> 
     layer::in_window(Popover::on_status(id, link, move |_, _| {
         details.max_w(theme::READER_MEASURE).p(S).into_any_element()
     }))
-}
-
-fn trackers_fault(
-    trackers: &crate::trackers::Trackers,
-) -> Option<(&'static str, String, gpui::Hsla)> {
-    let c = colors();
-    let file = match (&trackers.unreadable, &trackers.rules.unreadable) {
-        (Some(_), _) => crate::trackers::ledger::FILE,
-        (_, Some(_)) => "A house rule file",
-        _ => "",
-    };
-    if !trackers.in_play() || file.is_empty() && !trackers.due_incomplete() {
-        None
-    } else if file.is_empty() {
-        let reason = "Some notices may be missing.".to_owned();
-        Some(("Check rules", reason, c.result.warning))
-    } else {
-        let reason = format!("{file} cannot be read.");
-        Some(("Trackers not read", reason, c.result.error))
-    }
 }
 
 /// The account's line: two rows high, so a longer status never moves the others.

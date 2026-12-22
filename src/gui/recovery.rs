@@ -71,10 +71,8 @@ impl SplatRoot {
         if changed {
             app.library.release_forms();
         }
-        let ready = (
-            app.library.loaded.is_some() && !app.library.loading(),
-            app.encounters.is_read(),
-        );
+        let library = app.library.loaded.is_some() && !app.library.loading();
+        let ready = (library, app.encounters.is_read());
         let loaded = std::mem::replace(&mut app.recovery.ready, ready) != ready;
         let now = frame_clock::now();
         if self.ctx.take(SUBMITTED).is_some() || loaded || changed {

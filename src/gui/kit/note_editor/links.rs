@@ -601,10 +601,7 @@ impl Ed<'_, '_> {
             open.heading = query.heading.map(str::to_owned);
         }
         let context = open.context;
-        let by_alias = |key: &NoteKey| {
-            let at = links.place(key);
-            at.and_then(|at| links.name_match(at, &query.name.to_lowercase())) == Some((0, true))
-        };
+        let by_alias = |key: &NoteKey| links.is_alias(key, &query.name.to_lowercase());
         let shown = match (&open.stage, &pick) {
             (Stage::Selection { shown, .. }, _) if !shown.is_empty() => Some(shown.clone()),
             (Stage::Types(shown), _) => shown.clone(),

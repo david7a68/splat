@@ -27,11 +27,6 @@ impl Loader {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn load_from(&mut self, pending: mpsc::Receiver<ArtIndex>) {
-        self.pending = Some(pending);
-    }
-
     pub fn poll(&mut self, ctx: &StateContext, modules: &[Module]) {
         if !modules.iter().map(|m| &m.path).eq(self.roots.iter()) {
             self.roots = modules.iter().map(|m| m.path.clone()).collect();

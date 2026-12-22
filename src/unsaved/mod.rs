@@ -6,8 +6,9 @@ mod settings;
 use crate::design::{Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
 use crate::sessions::page::CloseWork as Session;
-use crate::world::{Reader, texts::Place};
-use crate::{Page, Splat, StateContext, encounter_run::Phase, timeline::RunState};
+use crate::timeline::RunState;
+use crate::world::texts::Place;
+use crate::{Page, PageTab, SettingsTab, Splat, StateContext, encounter_run::Phase};
 pub(crate) use settings::SettingsForm;
 use splat_content::recovery::key;
 use splat_party::combat_sync::{SyncState, UNSENT_SHEET_CHANGES};
@@ -310,81 +311,65 @@ impl Splat {
                 ..Work::new(draft, format!("{name} · {place}"), place, open)
             }));
         };
-        npc(
-            self.world_page.held_npc(),
-            "World",
-            key::WORLD_NPC,
-            |root| {
-                root.app.page = Page::World;
-                root.app.world_page.open_held();
-            },
-        );
+        let held = self.world_page.held_npc();
+        npc(held, "World", key::WORLD_NPC, |root| {
+            root.app.page = Page::World;
+            root.app.world_page.open_held();
+        });
         let generated = self.lookup.generated().map(|npc| npc.name.as_str());
         npc(generated, "Lookup", key::LOOKUP_NPC, |root| {
             root.app.notes_give_way();
             root.app.lookup.show_generated();
         });
-        let mut notes = |reader: &Reader, place, name, draft, open: fn(&mut SplatRoot, Uuid)| {
-            let mut edits = reader.unsaved_edits_in(place);
-            // A field and the text can hold different names after a rename.
-            let mut seen = std::collections::HashSet::new();
-            edits.retain(|(id, _)| seen.insert(*id));
-            let index = self.lookup.index();
-            let path = |id| {
-                let index = index.as_ref()?;
-                let path = &index.items[index.position(id)?].entry.path;
-                Some(path.trim_end_matches(".md").to_owned())
-            };
-            let start = rows.len();
-            for (id, called) in &edits {
-                let twin = edits.iter().filter(|(_, other)| other == called).count() > 1;
-                let title = twin.then(|| path(*id)).flatten();
-                let title = title.unwrap_or_else(|| called.clone());
-                let id = *id;
-                rows.push(Work {
-                    line: format!("Edits to “{title}” are not saved."),
-                    // World and Lookup share one store for a note's text; each keeps its fields.
-                    draft: match reader.texts().unsaved_at(id, place) {
-                        true => key::WORLD_TEXT,
-                        false => draft,
-                    },
-                    lock: Lock::Always,
-                    ..Work::new(
-                        format!("{name}-{id}"),
-                        format!("{title} · {name}"),
-                        name,
-                        move |root| open(root, id),
-                    )
-                });
-            }
-            rows[start..].sort_by(|a, b| a.name.cmp(&b.name));
+        self.note_work(Place::World, rows);
+        self.note_work(Place::Lookup, rows);
+    }
+
+    fn note_work(&self, place: Place, rows: &mut Vec<Work>) {
+        let (name, reader, fields) = match place {
+            Place::World => ("World", &self.world_page.reader, key::WORLD_READER),
+            Place::Lookup => ("Lookup", &self.lookup.reader, key::LOOKUP_READER),
         };
-        let world = &self.world_page.reader;
-        notes(
-            world,
-            Place::World,
-            "World",
-            key::WORLD_READER,
-            |root, id| {
-                root.app.page = Page::World;
-                root.app.world_page.press_note(id);
-            },
-        );
-        let lookup = &self.lookup.reader;
-        notes(
-            lookup,
-            Place::Lookup,
-            "Lookup",
-            key::LOOKUP_READER,
-            |root, id| root.app.open_in_lookup(id),
-        );
+        let mut edits = reader.unsaved_edits_in(place);
+        // A field and the text can hold different names after a rename.
+        let mut seen = std::collections::HashSet::new();
+        edits.retain(|(id, _)| seen.insert(*id));
+        let index = self.lookup.index();
+        let path = |id| {
+            let index = index.as_ref()?;
+            let path = &index.items[index.position(id)?].entry.path;
+            Some(path.trim_end_matches(".md").to_owned())
+        };
+        let start = rows.len();
+        rows.extend(edits.iter().map(|&(id, ref called)| {
+            let twin = edits.iter().filter(|(_, other)| other == called).count() > 1;
+            let title = twin.then(|| path(id)).flatten();
+            let title = title.unwrap_or_else(|| called.clone());
+            let open = move |root: &mut SplatRoot| match place {
+                Place::World => {
+                    root.app.page = Page::World;
+                    root.app.world_page.press_note(id);
+                }
+                Place::Lookup => root.app.open_in_lookup(id),
+            };
+            let (key, row) = (format!("{name}-{id}"), format!("{title} · {name}"));
+            Work {
+                line: format!("Edits to “{title}” are not saved."),
+                // World and Lookup share one store for a note's text; each keeps its fields.
+                draft: match reader.texts().unsaved_at(id, place) {
+                    true => key::WORLD_TEXT,
+                    false => fields,
+                },
+                lock: Lock::Always,
+                ..Work::new(key, row, name, open)
+            }
+        }));
+        rows[start..].sort_by(|a, b| a.name.cmp(&b.name));
     }
 
     fn encounter_work(&self, rows: &mut Vec<Work>) {
-        let (page, name) = (
-            &self.encounters,
-            self.encounters.draft_name().unwrap_or_default(),
-        );
+        let page = &self.encounters;
+        let name = page.draft_name().unwrap_or_default();
         let kind = page.draft_kind();
         let encounter = page.encounter_dirty().then(|| {
             let line = format!("{kind} “{name}” has unsaved changes.");
@@ -479,17 +464,16 @@ impl Splat {
             ..Work::page(&line, "", Page::Party)
         }));
         let kept = self.recovery.campaign_saved();
-        rows.extend(party.pending_sheets().map(|sheet| Work {
-            line: format!("{} · {}.", sheet.name, sheet.values.join(" · ")),
-            advice: sheet.advice.to_owned(),
-            kind: Kind::Sheet,
-            loses: !kept,
-            ..Work::new(
-                format!("{:?}", sheet.owner),
-                format!("Sheet changes · {}", sheet.name),
-                Page::Party.name(),
-                pages::party::review_changes,
-            )
+        rows.extend(party.pending_sheets().map(|sheet| {
+            let name = format!("Sheet changes · {}", sheet.name);
+            let (key, open) = (format!("{:?}", sheet.owner), pages::party::review_changes);
+            Work {
+                line: format!("{} · {}.", sheet.name, sheet.values.join(" · ")),
+                advice: sheet.advice.to_owned(),
+                kind: Kind::Sheet,
+                loses: !kept,
+                ..Work::new(key, name, Page::Party.name(), open)
+            }
         }));
     }
 
@@ -502,29 +486,21 @@ impl Splat {
                 Session::Note => (key::SESSION_NOTE, Lock::Switch),
                 Session::Template => (key::TEMPLATE_BODY, Lock::Switch),
             };
+            let open = move |root: &mut SplatRoot| open_session(root, item);
             Work {
                 line,
                 advice,
                 draft,
                 save: Some(Save::Session(item)),
                 lock,
-                ..Work::new(
-                    format!("{item:?}"),
-                    name,
-                    Page::Sessions.name(),
-                    move |root| open_session(root, item),
-                )
+                ..Work::new(format!("{item:?}"), name, "Session", open)
             }
         }));
         let failed = self.timeline.not_saved();
         if failed || self.timeline.unsaved() {
-            let line = if failed {
-                "The timeline is not saved."
-            } else {
-                ""
-            };
+            let line = failed.then_some("The timeline is not saved.");
             rows.push(Work {
-                line: line.to_owned(),
+                line: line.unwrap_or_default().to_owned(),
                 draft: key::TIMELINE_FAILED,
                 lock: Lock::Switch,
                 ..Work::page("timeline", "Timeline", Page::Timeline)
@@ -548,23 +524,50 @@ impl Splat {
         }
     }
 
-    /// What the rail says needs the DM, each with its way there.
-    pub(crate) fn attention(&self) -> Vec<(Status<'static>, Open)> {
+    /// What the rail says needs the DM, each with its reason and its way there.
+    pub(crate) fn attention(&self) -> Vec<(Status<'static>, Option<String>, Open)> {
         let c = colors();
-        let mut lines: Vec<(_, Open)> = Vec::new();
+        let mut lines: Vec<(_, _, Open)> = Vec::new();
         let status = |icon, word, color| Status { icon, word, color };
         let page = |page| -> Open { Rc::new(move |root: &mut SplatRoot| root.app.page = page) };
+        if let Some(why) = self.campaigns.switch_error.as_deref() {
+            let hint = format!("{why} Open Settings to review the campaigns.");
+            let open = |root: &mut SplatRoot| {
+                root.app.open_tab(PageTab::Settings(SettingsTab::Account));
+                root.pages.settings.reveal = Some(pages::settings::Reveal::CampaignResults);
+            };
+            let status = status(icons::ERROR, "Switch failed", c.result.error);
+            lines.push((status, Some(hint), Rc::new(open)));
+        }
+        let trackers = &self.trackers;
+        let ledger = trackers.unreadable.as_ref();
+        let ledger = ledger.map(|_| crate::trackers::ledger::FILE);
+        let rules = trackers.rules.unreadable.as_ref();
+        let fault = if let Some(file) = ledger.or(rules.map(|_| "A house rule file")) {
+            let why = format!("{file} cannot be read.");
+            Some(("Trackers not read", why, c.result.error))
+        } else {
+            let why = || "Some notices may be missing.".to_owned();
+            let missing = trackers.due_incomplete();
+            missing.then(|| ("Check rules", why(), c.result.warning))
+        };
+        if let Some((word, why, color)) = fault.filter(|_| trackers.in_play()) {
+            let hint = format!("{why} Open Trackers (Ctrl+T).");
+            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
+            lines.push((status(icons::WARN, word, color), Some(hint), Rc::new(open)));
+        }
+        let mut say = |status, open: Open| lines.push((status, None, open));
         if self.sessions.folder_missing() {
             let status = status(icons::WARN, "Session folder not found", c.result.warning);
-            lines.push((status, page(Page::Sessions)));
+            say(status, page(Page::Sessions));
         }
         if self.timeline.unreadable().is_some() {
             let status = status(icons::ERROR, "Timeline not readable", c.document.invalid);
-            lines.push((status, page(Page::Timeline)));
+            say(status, page(Page::Timeline));
         }
         let fight = self.timeline.open_fight.as_ref();
         if self.old_session && fight.is_some_and(|fact| !matches!(fact.state, RunState::Ended(_))) {
-            lines.push((crate::sessions::page::old_session(), page(Page::Sessions)));
+            say(crate::sessions::page::old_session(), page(Page::Sessions));
         }
         let party = &self.party;
         let (waits, conflict) = (party.unconfirmed(), party.conflicted_sheet());
@@ -576,11 +579,11 @@ impl Splat {
                 root.app.party.wants_combat_sync = true;
                 root.app.page = Page::Party;
             };
-            lines.push((crate::party::SyncStopped::rail(), Rc::new(open)));
+            say(crate::party::SyncStopped::rail(), Rc::new(open));
         }
         if waits && (conflict.is_some() || !party.connected() && !party.sync_stopped) {
             let status = status(icons::WARN, UNSENT_SHEET_CHANGES, c.sync.conflict);
-            lines.push((status, Rc::new(pages::party::review_changes)));
+            say(status, Rc::new(pages::party::review_changes));
         } else if let Some(owner) = conflict {
             let open = move |root: &mut SplatRoot| {
                 root.app.page = Page::Party;
@@ -591,16 +594,16 @@ impl Splat {
                 }
             };
             let status = status(icons::WARN, "Combat sync conflict", c.sync.conflict);
-            lines.push((status, Rc::new(open)));
+            say(status, Rc::new(open));
         }
         let files = self.sessions.attention_files();
-        lines.extend(files.map(|(item, status, word)| {
+        for (item, status, word) in files {
             let open = move |root: &mut SplatRoot| open_session(root, item);
-            (Status { word, ..status }, Rc::new(open) as Open)
-        }));
+            say(Status { word, ..status }, Rc::new(open));
+        }
         if let Some(status) = self.timeline.attention_status() {
             let word = self.timeline.rail_word();
-            lines.push((Status { word, ..status }, page(Page::Timeline)));
+            say(Status { word, ..status }, page(Page::Timeline));
         }
         lines
     }
