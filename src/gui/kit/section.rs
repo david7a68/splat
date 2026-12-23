@@ -81,23 +81,30 @@ impl RenderOnce for Section {
             let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into());
             window.use_keyed_state(id, cx, move |_, _| first)
         });
-        let open = kept.as_ref().map_or(self.open, |kept| *kept.read(cx));
+        let find = super::find::searching(window, cx);
+        let held = find.clone().filter(|find| find.holds(&self.id));
+        let open = held.is_some() || kept.as_ref().map_or(self.open, |kept| *kept.read(cx));
         let keyboard = super::focus::own_handle(&self.id, window, cx);
         if self.focus {
             window.focus(&keyboard, cx);
         }
         let on_toggle = self.on_toggle;
         let c = colors();
-        let heading = FoldHeading::new(self.id, self.title.clone(), open)
+        let heading = FoldHeading::new(self.id.clone(), self.title.clone(), open)
             .focus_handle(Some(keyboard))
             .blocked(self.blocked)
-            .on_toggle(move |to, window, cx| match (&kept, &on_toggle) {
-                (Some(kept), _) => {
-                    kept.update(cx, |open, _| *open = *to);
-                    window.refresh();
+            .on_toggle(move |to, window, cx| {
+                if let Some(find) = &held {
+                    find.let_go();
                 }
-                (None, Some(on_toggle)) => on_toggle(to, window, cx),
-                (None, None) => {}
+                match (&kept, &on_toggle) {
+                    (Some(kept), _) => {
+                        kept.update(cx, |open, _| *open = *to);
+                        window.refresh();
+                    }
+                    (None, Some(on_toggle)) => on_toggle(to, window, cx),
+                    (None, None) => {}
+                }
             });
         let title = super::text(Type::Strong, c.text, self.title.clone());
         let heading = match (self.quiet, self.warning) {
@@ -109,14 +116,18 @@ impl RenderOnce for Section {
         };
         v_flex()
             .child(heading)
-            .when(open, |section| {
+            .when(open || find.is_some(), |section| {
                 let body = if self.quiet {
                     v_flex().gap(S).pl(S)
                 } else {
                     v_flex().gap(XS).pl(ICON_SLOT)
                 };
                 let later = self.later.map(|make| make(window, cx)).unwrap_or_default();
-                section.child(body.children(self.body).children(later))
+                let body = body.children(self.body).children(later);
+                section.child(match &find {
+                    Some(find) => super::find::fold(find, self.id, open, body),
+                    None => body.into_any_element(),
+                })
             })
             .when(self.focus, |section| {
                 section

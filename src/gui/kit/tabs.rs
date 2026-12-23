@@ -157,6 +157,12 @@ impl Segmented {
         handles.collect()
     }
 
+    /// The row, or one button when `room` is too small for it, and whether the row fits.
+    pub fn fit(self, room: gpui::Pixels, window: &Window) -> (Self, bool) {
+        let fits = self.width(window) <= room;
+        (self.listed(!fits), fits)
+    }
+
     /// One button in place of the row. It shows the chosen tab, and its menu has them all.
     pub(super) fn listed(mut self, listed: bool) -> Self {
         self.listed = listed;
@@ -202,6 +208,10 @@ impl Segmented {
             chosen: self.chosen,
             on_select: self.on_select.clone(),
         };
+        // The page's list or document has first choice. Otherwise start at its chosen tab.
+        if let Some(chosen) = row.focus.get(row.chosen) {
+            super::pane_step::home(chosen.clone(), window, cx);
+        }
         super::layer::of(window, cx).tabs.push(row.clone());
         row
     }

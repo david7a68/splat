@@ -153,6 +153,11 @@ pub fn roller(ctx: &StateContext) -> Option<usize> {
     Some(ctx.get(RUN_ROW)?.row)
 }
 
+/// What the fight adds to an attack and to damage. None outside a fight.
+pub fn changes(ctx: &StateContext) -> Option<(i64, i64)> {
+    Some(ctx.get(RUN_ROW)?.changes)
+}
+
 pub fn inspired(ctx: &StateContext) -> bool {
     ctx.get(RUN_ROW).is_some_and(|row| row.inspired)
 }
@@ -585,8 +590,56 @@ pub fn actions_of(text: &str) -> Arc<Vec<(usize, Chip)>> {
     ACTIONS.get_or(&[text.as_bytes()], || Arc::new(parse_actions(text)))
 }
 
+/// An action can be an item of a list: `1. **Fear Ray.** *Wisdom Saving Throw:*`. The number of
+/// the item, then its words.
+pub fn numbered(paragraph: &str) -> (&str, &str) {
+    let digits = paragraph.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = paragraph.len() - digits.len();
+    match digits.strip_prefix(". ") {
+        Some(words) if number > 0 => (&paragraph[..number + ". ".len()], words),
+        _ => ("", paragraph),
+    }
+}
+
+/// The marks of bold and italic words.
+pub const STYLE: [char; 2] = ['*', '_'];
+
+/// A paragraph of an action as it is shown, without its style marks. Its name and its numbers
+/// roll what is read here.
+pub struct Reading {
+    pub plain: String,
+    /// Where each byte of `plain` is in the paragraph.
+    pub places: Vec<usize>,
+    /// The bytes of the title in `plain`.
+    pub title: usize,
+    pub rolls: Vec<dice_text::Span>,
+}
+
+impl Reading {
+    /// None: the paragraph has no title.
+    pub fn of(paragraph: &str) -> Option<Self> {
+        let (mut plain, mut places) = (String::new(), Vec::new());
+        for (at, letter) in paragraph.char_indices() {
+            if !STYLE.contains(&letter) {
+                plain.push(letter);
+                places.extend(at..at + letter.len_utf8());
+            }
+        }
+        let title = design::reader::run_in_title(&plain)?;
+        let name = title.split(" (").next().unwrap_or(title);
+        let (title, rolls) = (title.len(), dice_text::find(&plain, name));
+        Some(Self {
+            plain,
+            places,
+            title,
+            rolls,
+        })
+    }
+}
+
 /// Quotes, tables and headings are not rules, and the lists of spells are tiles of their own.
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
+    let text = &*splat::content::uses::without_comments(text);
     let mut chips: Vec<(usize, Chip)> = Vec::new();
     for (at, paragraph) in text.split("\n\n").map(str::trim).enumerate() {
         if paragraph.starts_with(['>', '|', '#', '<'])
@@ -595,16 +648,9 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
         {
             continue;
         }
-        // An action can be an item of a list: `1. **Fear Ray.** *Wisdom Saving Throw:*`.
-        let item = paragraph.trim_start_matches(|c: char| c.is_ascii_digit());
-        let item = item
-            .strip_prefix(". ")
-            .filter(|_| item.len() < paragraph.len());
-        let plain = item.unwrap_or(paragraph).replace('*', "");
-        let Some(title) = design::reader::run_in_title(&plain) else {
+        let Some(read) = Reading::of(numbered(paragraph).1) else {
             continue;
         };
-        let spans = dice_text::find(&plain, title.split(" (").next().unwrap_or(title));
         let rank = |link: &RollLink| match link {
             RollLink::D20 {
                 what: D20::Attack, ..
@@ -613,9 +659,9 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
             RollLink::Damage { .. } => Some(2),
             _ => None,
         };
-        let links = spans.into_iter().map(|span| span.link);
+        let links = read.rolls.into_iter().map(|roll| roll.link);
         let link = links.filter(|link| rank(link).is_some()).min_by_key(rank);
-        let chip = link.and_then(|link| Chip::new(link, plain.replace('_', "")));
+        let chip = link.and_then(|link| Chip::new(link, read.plain));
         chips.extend(
             chip.filter(|chip| chips.iter().all(|(_, known)| known.label != chip.label))
                 .map(|chip| (at, chip)),
@@ -812,16 +858,18 @@ fn preview_dice() -> Random {
     Random::seeded(seed)
 }
 
-pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<RailPreview> {
+/// `selected` is the sheet that the Party page shows. Another sheet's roll keeps its own words.
+pub fn preview(ctx: &StateContext, ask: &Ask, selected: Option<Uuid>) -> Option<RailPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(preview_dice);
     let entry = &ask.entry;
     let outcome = make(&entry.name, &ask.link, ask.mode, (0, 0), None, &mut random);
     ctx.set(PREVIEW, random);
     let outcome = outcome.ok()?;
+    let sheet = entry.sheet_id();
     let preview = match ask.intent {
-        _ if entry.sheet_id().is_some() => Some(RailPreview::SelectedSheet),
-        Intent::Number => entry.summary(&outcome).map(RailPreview::Number),
-        Intent::Action => None,
+        _ if sheet.is_some() && sheet == selected => Some(RailPreview::SelectedSheet),
+        Intent::Action if sheet.is_none() => None,
+        _ => entry.summary(&outcome).map(RailPreview::Number),
     };
     if let Some(slot) = entry.outcome_slot(ctx) {
         ctx.set(slot, outcome);
@@ -1060,7 +1108,13 @@ pub fn roll_tiles(ctx: &StateContext, chips: &[(Option<usize>, Chip)]) -> Vec<Ti
         let facts = tile_facts(chip);
         let lands = facts.as_ref().map(|facts| format!(" {facts}."));
         let printed = (shown != chip.link).then(|| format!("Printed {}", tile_detail(&chip.link)));
-        let does = format!("{}{press}", hint(&shown));
+        let does = match &shown {
+            // Without a fight there is no target to save.
+            RollLink::SaveDc { label, damage, .. } if run.is_none() => {
+                format!("Roll {}: {label} damage.", parts_text(damage))
+            }
+            _ => format!("{}{press}", hint(&shown)),
+        };
         TileView {
             icon: if armed {
                 design::icons::ARMED
@@ -1204,7 +1258,7 @@ mod tests {
         let link = attack(vec![part("2d6+2", "Bludgeoning", None)]);
         let roll = |source: &RollSource| {
             Ask::action(Some(&ctx), source, link.clone(), None).send(&ctx);
-            preview(&ctx, &take_ask(&ctx, None).unwrap());
+            preview(&ctx, &take_ask(&ctx, None).unwrap(), None);
         };
         roll(&ash);
         let shown = |source: &RollSource| preview_words(&ctx, source, &[&link]);
@@ -1232,7 +1286,7 @@ mod tests {
                 )
             }
             .send(&ctx);
-            let number = preview(&ctx, &take_ask(&ctx, None).unwrap());
+            let number = preview(&ctx, &take_ask(&ctx, None).unwrap(), None);
             assert!(matches!(number, Some(RailPreview::Number(_))));
             assert_eq!(shown(&ash).as_ref(), Some(&original));
         }

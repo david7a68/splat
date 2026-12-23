@@ -42,13 +42,14 @@ pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
     let beside = f32::from(XS);
     let named = !glance.first_name.is_empty();
     let state = kit::hp::word(glance.hp, glance.max_hp);
-    let temp = || icon(icons::TEMP_HP) + beside + small(&format!("+{}", glance.temp));
+    let temp = |word| (glance.temp > 0).then(|| small(&kit::hp::temp_words(glance.temp, word)));
     let stats = glance.stats().into_iter();
     Measured {
         first: named.then(|| small(&glance.first_name)),
         initial: named.then(|| small(&glance.short_name)),
         hp: f32::from(hp_width(window, glance)),
-        temp: (glance.temp > 0).then(temp),
+        temp: temp(true),
+        short_temp: temp(false),
         full_word: state.map(|(glyph, word, _)| icon(glyph) + beside + small(word)),
         icon_word: state.map(|(glyph, _, _)| icon(glyph)),
         stats: stats
@@ -211,6 +212,19 @@ pub(crate) struct Parts {
     pub hover: String,
 }
 
+/// Where a member's other numbers come from, and from when they are.
+pub(super) fn sheet_source(party: &splat_party::party::Party, glance: &Glance) -> Vec<String> {
+    if glance.by_hand {
+        return vec!["Made by hand".to_owned()];
+    }
+    let age = party.sheet(&glance.id).map_or_else(
+        || "No successful read yet".to_owned(),
+        |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
+    );
+    let fault = party.sheet_fault(&glance.id).map(str::to_owned);
+    fault.into_iter().chain([age]).collect()
+}
+
 pub(crate) fn parts(
     glance: &Glance,
     step: Step,
@@ -219,16 +233,7 @@ pub(crate) fn parts(
 ) -> Parts {
     let c = colors();
     let mut facts = glance.facts();
-    if glance.by_hand {
-        facts.push("Made by hand".to_owned());
-    } else {
-        let age = party.sheet(&glance.id).map_or_else(
-            || "No successful read yet".to_owned(),
-            |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
-        );
-        facts.extend(party.sheet_fault(&glance.id).map(str::to_owned));
-        facts.push(age);
-    }
+    facts.extend(sheet_source(party, glance));
     let name = match step.names {
         Names::Initial => &glance.short_name,
         Names::First => &glance.first_name,
@@ -273,7 +278,10 @@ pub(crate) fn parts(
             kit::target(stat, format!("{} {label}", glance.name)).into_any_element()
         });
     let portrait = || kit::portrait(glance.portrait.as_deref(), &glance.name, PORTRAIT);
-    let temp = || kit::hp::temp(glance.temp);
+    let temp = || {
+        let words = kit::hp::temp(glance.temp, step.state_word);
+        kit::target(words, format!("{} temporary HP", glance.name))
+    };
     Parts {
         portrait: step.portrait.then(|| portrait().into_any_element()),
         name,

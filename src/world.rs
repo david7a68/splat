@@ -446,6 +446,7 @@ pub fn note_entry(path: &str, name: &str, body: String) -> Entry {
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
+        copy: false,
     })
 }
 

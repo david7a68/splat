@@ -59,6 +59,27 @@ fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
     shell.click("Undo remove tile “Empty tile”");
     file.expect_bytes(&empty, "Undo");
     shell.click_through(&["Remove empty tile", "Undo remove tile “Empty tile”"]);
+
+    // A tab with one more button takes room from the names. They come back with the first tab.
+    let mut shell = at("screen-tabs-again", crate::gui::WINDOW_SIZE);
+    harbour(&mut shell);
+    let five = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "many", "col": 0, "row": 0, "cols": 4, "rows": 6, "tabs": [
+            { "id": "due", "kind": "due" }, { "id": "party", "kind": "party" },
+            { "id": "fight", "kind": "run" }, { "id": "rolls", "kind": "rolls" },
+            { "id": "log", "kind": "section", "heading": "What happened" } ] } ] } ] }"#;
+    write_screen(&mut shell, five);
+    let tabs = |shell: &mut Shell| {
+        let names = ["Due", "Party", "Fight", "Rolls", "What happened"];
+        names.map(|name| shell.expect_unclipped(&format!("tab {name}")))
+    };
+    let before = tabs(&mut shell);
+    shell.press("alt-1 ctrl-shift-tab");
+    shell.expect_tab_of("many", "What happened", "the last tab");
+    assert!(shell.has_target("4 more"), "its button takes the room");
+    shell.press("ctrl-tab");
+    shell.expect_tab_of("many", "Due", "the first tab again");
+    assert_eq!(tabs(&mut shell), before, "all names are back");
 }
 
 /// Two Section tabs on one note in one tile: each has its own caret, and a composition keeps its

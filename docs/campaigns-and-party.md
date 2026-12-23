@@ -112,6 +112,9 @@ first. In the Session party bar, select a name to open that character. If the ba
 2. Choose **Sync** to see when Splat last read the sheet, whether you can
    edit it, and which changes need review. While combat sync is on, **Read now** reads
    this sheet. The tab and its open sections stay open when you select another character.
+   In Lookup and on the DM screen, a party member has the same numbers as on **Party**. The line
+   under them says whether the HP is from the open fight or from the sheet, and when Splat last
+   read the sheet. **Open in Party** goes to the character.
 3. Select **Refresh party** for the latest sheets. If you are signed out, the same place
    offers **Connect D&D Beyond**.
 

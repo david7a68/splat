@@ -62,9 +62,25 @@ fn row(id: &str) -> String {
     format!("id:timeline-row-{id}")
 }
 
+#[track_caller]
+pub(crate) fn expect_active(shell: &mut Shell, id: &str) {
+    let rows = rows(shell);
+    let active = shell.read(|root| root.pages.timeline.list.active(rows.len()));
+    assert_eq!(ids(shell)[rows[active.unwrap()]], id);
+    let event = shell.expect_unclipped(&row(id));
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&event.center()), "{id}");
+}
+
 fn open(shell: &mut Shell, id: &str) {
     let id = id.to_owned();
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(id)));
+}
+
+fn show_row(shell: &mut Shell, at: usize) {
+    shell.update_and_notify(|root| {
+        root.app.timeline.reveal = Some(root.app.timeline.events()[at].id.clone());
+    });
 }
 
 fn selected(shell: &mut Shell) -> Option<String> {
@@ -100,6 +116,52 @@ fn read_only(shell: &mut Shell, act: impl FnOnce(&mut Shell)) {
     fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
     act(shell);
     fs::set_permissions(folder, kept).unwrap();
+}
+
+#[test]
+fn a_later_deletion_replaces_the_hidden_lists_request() {
+    let mut shell = Shell::new("timeline-under-details", Seed::Campaign);
+    new_session_on_page(&mut shell, "Camp");
+    shell.click("Play session");
+    let [a, b, c] = shell.update_app(|app| {
+        ["Ford", "Mill", "Gate"].map(|title| {
+            let id = app.timeline.add(Kind::Event, None);
+            app.timeline.edit_event(&id, |e| e.title = title.into());
+            id
+        })
+    });
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.click(&row(&b));
+    shell.expect_unclipped("All events");
+    shell.click("Kind of event");
+    shell.press("escape");
+    shell.expect_focus("Kind of event");
+    shell.press("escape");
+    assert!(
+        shell.notes_open(),
+        "Escape leaves event details before Notes"
+    );
+    assert_eq!(selected(&mut shell), None);
+    shell.click(&row(&b));
+    shell.click_through(&["More actions for Mill", "Delete event"]);
+    shell.click(&row(&a));
+    shell.click("Undo delete Mill");
+    assert_eq!(selected(&mut shell).as_ref(), Some(&a));
+    shell.click_through(&["More actions for Ford", "Delete event"]);
+    shell.press("f12");
+    expect_active(&mut shell, &b);
+    shell.press("delete");
+    assert_eq!(ids(&mut shell), [c]);
+
+    use crate::gui::pages::sessions::tests::{Corner, page_blank};
+    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    shell.press("home enter");
+    shell.click("Title");
+    shell
+        .update(|_, window, cx| crate::gui::kit::field::compose_in_focused_field("か", window, cx));
+    shell.click_at(blank);
+    shell.expect_focus("Title");
 }
 
 #[test]
@@ -148,12 +210,29 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("ctrl-z");
     assert!(restores(&mut shell), "Ctrl+Z takes the last act back");
 
-    shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
-    assert_eq!(kinds(&mut shell), [Kind::Day]);
-    assert!(selected(&mut shell).is_none() && list_focused(&mut shell));
-    shell.click("Undo delete Rest at the mill");
-    assert_eq!(selected(&mut shell), Some(rest.id.clone()));
-    assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
+    for by_key in [false, true] {
+        if by_key {
+            shell.press("f12");
+            expect_active(&mut shell, &rest.id);
+            shell.press("delete");
+        } else {
+            shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
+        }
+        assert_eq!(kinds(&mut shell), [Kind::Day]);
+        assert!(selected(&mut shell).is_none() && list_focused(&mut shell));
+        if by_key {
+            shell.press("ctrl-z");
+        } else {
+            shell.click("Undo delete Rest at the mill");
+        }
+        assert_eq!(selected(&mut shell), Some(rest.id.clone()));
+        assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
+        assert!(list_focused(&mut shell));
+        assert_eq!(
+            shell.read(|root| root.pages.timeline.list.active(2)),
+            Some(1)
+        );
+    }
 
     shell.update(super::close_details);
     shell.press("home down enter");
@@ -166,8 +245,36 @@ fn events_are_added_edited_moved_and_deleted() {
     assert_eq!(kinds(&mut shell), [Kind::LongRest, Kind::Day]);
     shell.click("Undo move Rest at the mill");
     assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
+
+    // An active row can differ from the event open beside it.
     shell.update(super::focus_list);
-    shell.press("home delete");
+    for (keys, open, target) in [
+        ("home enter down", &day, &rest.id),
+        ("alt-up", &rest.id, &rest.id),
+        ("alt-down", &rest.id, &rest.id),
+        ("home enter down ctrl-, ctrl-alt-4", &day, &day),
+        ("down alt-up", &rest.id, &rest.id),
+        ("down enter up", &day, &rest.id),
+    ] {
+        shell.press(keys);
+        assert_eq!(selected(&mut shell).as_deref(), Some(open.as_str()));
+        expect_active(&mut shell, target);
+    }
+    assert_eq!(kinds(&mut shell), [Kind::LongRest, Kind::Day]);
+    shell.press("delete");
+    assert_eq!(ids(&mut shell), std::slice::from_ref(&day));
+    shell.click("Undo delete Rest at the mill");
+    assert_eq!(kinds(&mut shell), [Kind::LongRest, Kind::Day]);
+    assert_eq!(selected(&mut shell).as_ref(), Some(&day));
+    shell.press("f12");
+    expect_active(&mut shell, &rest.id);
+    shell.capture("timeline-events__restored-beside-day__1200x800");
+    shell.press("ctrl-z");
+    assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
+    shell.update(super::focus_list);
+    shell.press("home");
+    expect_active(&mut shell, &day);
+    shell.press("delete");
     assert_eq!(kinds(&mut shell), [Kind::LongRest]);
     shell.click("Undo delete Day 1");
     assert_eq!(kinds(&mut shell), [Kind::Day, Kind::LongRest]);
@@ -770,6 +877,14 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
         shell.click(NOTES);
         shell.press("ctrl-z");
         assert_eq!(&event(&mut shell, &day).notes, words, "no typing here yet");
+        assert!(!shell.shows_text("Nothing more to undo."));
+        shell.click(&row(&day));
+        assert!(list_focused(&mut shell));
+        shell.press("ctrl-z");
+        shell.expect_words("Nothing more to undo.");
+        shell.press("ctrl-shift-z");
+        shell.expect_words("Nothing more to redo.");
+        assert!(!shell.shows_text("Nothing more to undo."));
     }
     let mut shell = shell.reopen("timeline-autosave");
     assert_eq!(on_disk(&path, &day).notes, notes);
@@ -847,6 +962,7 @@ fn a_journeys_checks() {
     shell.choose_menu(&table, "On the road");
     shell.replace_in("Enter a roll for Day 2", "16");
     shell.press("enter");
+    shell.expect_focus("Enter a roll for Day 3");
     shell.scroll_into_view("Session of this event");
     shell.click_through(&["Session of this event", "No session"]);
     shell.type_in("Assign session", "Crossing");
@@ -1009,6 +1125,12 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         shell.press("enter");
         match way {
             "menu" => shell.click(&row(&original[4])),
+            "spine" => {
+                shell.click(&row(anchor));
+                shell.press("down");
+                let inserted = ids(&mut shell)[2].clone();
+                expect_active(&mut shell, &inserted);
+            }
             "key" | "filtered-key" => shell.press("escape"),
             _ => {}
         }
@@ -1016,8 +1138,10 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         assert_eq!(ids(&mut shell), order);
         assert!(list_focused(&mut shell));
         if way == "menu" {
+            expect_active(&mut shell, &original[4]);
             assert_eq!(selected(&mut shell), Some(original[4].clone()));
         } else {
+            expect_active(&mut shell, &new);
             shell.press("enter");
             assert_eq!(selected(&mut shell), Some(new));
         }
@@ -1277,8 +1401,10 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     assert_eq!(event(&mut shell, &ids[10]).notes, "The bell.");
     shell.capture("timeline-long__01-moved-back__1200x640");
     shell.update(super::close_details);
-    shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(36));
+    show_row(&mut shell, 36);
     shell.click(&row(&ids[35]));
+    shell.press("f12");
+    expect_active(&mut shell, &ids[35]);
     shell.press("delete");
     shell.expect_unclipped(&row(&ids[36]));
     assert_eq!(
@@ -1293,6 +1419,10 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(900.)));
     shell.scroll(list, up, gpui::Modifiers::default());
     assert!(shell.bounds(&row(&ids[35])).is_none());
+    shell.press("ctrl-, ctrl-alt-4");
+    expect_active(&mut shell, &ids[35]);
+    shell.scroll(list, up, gpui::Modifiers::default());
+    assert!(shell.bounds(&row(&ids[35])).is_none());
     let ring = shell.tab_to_active_row("Search the timeline");
     let active = shell.expect_unclipped(&row(&ids[35]));
     assert!(ring.contains(&active.center()), "the active row shows");
@@ -1304,7 +1434,7 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
         if filtered {
             shell.type_in("Search the timeline", "Stop");
         }
-        shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(36));
+        show_row(&mut shell, 36);
         let mut outside = events(&mut shell);
         let next = outside[36].id.clone();
         shell.click(&row(&next));
@@ -1340,11 +1470,11 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
         }
         book.events_mut()[59].kind = Kind::Travel;
         book.touch();
-        root.app.timeline_page.scroll_to = Some(59);
+        book.reveal = Some(book.events()[59].id.clone());
     });
     shell.click(&row(&ids[59]));
     shell.click("Days");
-    shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(20));
+    show_row(&mut shell, 20);
     let days = rows(&mut shell);
     assert_eq!(days, (0..59).collect::<Vec<_>>());
     let place = shell.expect_unclipped(&row(&ids[20]));
@@ -1525,10 +1655,7 @@ fn a_journey_crosses_a_day_mark_and_points_to_the_next_one() {
             shell.expect_no_target(due, "the market is done");
             shell.click(upcoming);
             let note = splat::character::stable_id("Tournament.md");
-            crate::gui::pages::trackers::tests::expect_focus(
-                shell,
-                &format!("id:trackers-history-{note}-oath"),
-            );
+            shell.expect_focus(&format!("id:trackers-history-{note}-oath"));
             shell.expect_words("Next on Day 9");
         }
         (road.size.width, rows)
@@ -1766,7 +1893,7 @@ fn the_timeline_at_each_window_size() {
             shell.expect_text(Query::under(format!("timeline-row-{gate}"), words));
         }
         shell.click("All");
-        shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(14));
+        show_row(shell, 14);
         for words in ["Day 3", "Session 1"] {
             shell.expect_text(Query::under(format!("timeline-row-{}", events[13]), words));
         }
