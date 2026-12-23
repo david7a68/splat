@@ -921,27 +921,6 @@ impl Loaded {
         Some(rosters.next()?.path.as_str())
     }
 
-    /// The names of the campaign's encounters that need a creature of this package.
-    pub fn encounters_using(&self, package: Uuid) -> Vec<String> {
-        let kind = |note: &Note, kind: &str| {
-            let entry = note.entry.as_ref();
-            entry.is_some_and(|entry| entry.kind == kind)
-        };
-        let own = self
-            .notes
-            .iter()
-            .filter(|note| note.owner.package_id() == Some(package) && kind(note, "creature"));
-        let ids = own
-            .filter_map(|note| note.entry.as_ref())
-            .flat_map(own_names);
-        let users = ids.flat_map(|id| self.at(What::Needs, &id));
-        let users = users
-            .map(|&at| &self.notes[at])
-            .filter(|note| matches!(note.owner, Owner::Campaign(_)) && kind(note, "encounter"));
-        let names: BTreeSet<_> = users.map(|note| note.name().to_owned()).collect();
-        names.into_iter().collect()
-    }
-
     pub fn users_of(&self, at: usize) -> EntryUsers {
         let Some(entry) = &self.notes[at].entry else {
             return EntryUsers::default();

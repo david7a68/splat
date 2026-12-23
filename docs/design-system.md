@@ -1964,8 +1964,9 @@ different package. Choose the folder that holds Ashen Marches.` `Remove from thi
 waits while choices are unsaved. Recovery and removal have Undo. Only Technical details shows the ID.
 
 `Remove from Splat` keeps the files: `Removed “<package>” from Splat. Its files stay in <folder>.` It names
-the campaigns that lose its entries, and the encounters of the open campaign: `2 encounters lose creatures:
-Bridge Ambush and Shrine of Cinders.` Its Undo checks that the folder still holds the same package.
+the campaigns that lose its entries, and the encounters and groups of the open campaign that have one of its
+creatures, saved or in an editor: `2 encounters lose creatures: Bridge Ambush and Shrine of Cinders.` Two of
+one name have their folders. Its Undo checks that the folder still holds the same package.
 
 **A broken or deleted manifest** leaves the entries available. Campaign lists it as a content issue with
 `Open <package> in Library`. Library offers `Write the manifest again` for a missing file and

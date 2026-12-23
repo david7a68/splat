@@ -470,8 +470,7 @@ fn head(
         .parsed()
         .filter(|_| library.editable() && library.disk.is_none());
     let gaps = gaps.filter(|parsed| !parsed.gaps.is_empty()).map(|parsed| {
-        let names: Vec<_> = parsed.gaps.iter().map(|(name, _)| *name).collect();
-        let words = format!("Not set yet: {}.", names.join(", "));
+        let words = format!("Not set yet: {}.", parsed.gaps.join(", "));
         let add = (!library.source).then(|| {
             kit::Link::new("library-add-gap", "Add in Markdown")
                 .small()

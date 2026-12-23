@@ -438,7 +438,8 @@ fn package_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         let module = module.clone();
         let unregister = move |root: &mut SplatRoot| {
             let app = &mut root.app;
-            app.library.unregister(&module, &mut app.campaigns);
+            let losing = app.encounters.with_creatures_of(module.id);
+            app.library.unregister(&module, losing, &mut app.campaigns);
         };
         let id = named(format!("library-unregister-{id}"));
         let button = quiet(id, "Remove from Splat", unregister, cx)

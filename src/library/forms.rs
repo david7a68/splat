@@ -387,7 +387,7 @@ impl Library {
         let at = loaded.push(Note::from_entry(entry, text, owner));
         self.open_to_edit(at);
         if creature {
-            self.focus = Some(Focus::After(ARMOR_CLASS));
+            self.focus = Some(Focus::Gap(ARMOR_CLASS));
         }
         Ok(())
     }
@@ -710,7 +710,13 @@ impl Library {
         Ok(())
     }
 
-    pub fn unregister(&mut self, module: &Module, campaigns: &mut Campaigns) {
+    /// `losing` names the encounters and the groups that have creatures of this package.
+    pub fn unregister(
+        &mut self,
+        module: &Module,
+        losing: [Vec<String>; 2],
+        campaigns: &mut Campaigns,
+    ) {
         if self.page_locked().is_some() {
             return;
         }
@@ -723,8 +729,6 @@ impl Library {
         if let Err(why) = campaigns.unregister_module(module) {
             return self.acts.refuse(why);
         }
-        let loaded = self.loaded.as_ref();
-        let broken = loaded.map_or_else(Vec::new, |loaded| loaded.encounters_using(module.id));
         let mut words = format!(
             "Removed “{label}” from Splat. Its files stay in {}.",
             module.path.display()
@@ -735,9 +739,15 @@ impl Library {
                 " {users} chose it, and cannot use its entries now."
             ));
         }
-        if !broken.is_empty() {
-            let count = design::count(broken.len(), "encounter loses", "encounters lose");
-            words.push_str(&format!(" {count} creatures: {}.", name_list(&broken)));
+        let nouns = [
+            ("encounter loses", "encounters lose"),
+            ("group loses", "groups lose"),
+        ];
+        for (names, (one, many)) in losing.iter().zip(nouns) {
+            if !names.is_empty() {
+                let count = design::count(names.len(), one, many);
+                words.push_str(&format!(" {count} creatures: {}.", name_list(names)));
+            }
         }
         self.view.scope = Scope::default();
         self.stale = true;

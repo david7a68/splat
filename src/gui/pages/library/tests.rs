@@ -1478,6 +1478,30 @@ fn library_to_encounter_copy() {
 fn remove_package_in_use() {
     let mut shell = Shell::new("remove-package-in-use", Seed::Campaign);
     let remove = "Remove Ashen Marches from Splat";
+    // Another file with the name of an encounter names the creature with no id, and a new encounter
+    // is not saved.
+    let ambush = shell.campaign().path.join("Encounters/Bridge Ambush.md");
+    let twin = ambush.with_file_name("Night").join("Bridge Ambush.md");
+    let text = read(&ambush);
+    let id = crate::content_workspace::note_id(&text)
+        .unwrap()
+        .to_string();
+    let wolf = text.lines().find(|line| line.contains("actor_wolf_1"));
+    let (_, wolf) = wolf.unwrap().split_once("[[").unwrap();
+    let wolf = wolf.split_once("]]").unwrap().0;
+    let text = text
+        .replace(&id, &uuid::Uuid::from_u128(1).to_string())
+        .replace(wolf, "Cinder Wolf");
+    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    std::fs::write(&twin, text).unwrap();
+    shell.show_page(Page::Encounters);
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    assert!(shell.poll_until(100, |shell| shell.read_app(|app| !app.encounters.busy())));
+    shell.type_in("New encounter", "Deep Ford");
+    shell.type_in("Find a creature or party member", "Cinder Wolf");
+    assert!(shell.poll_until(100, |shell| shell.has_target("Add Cinder Wolf")));
+    shell.click("Add Cinder Wolf");
     library(&mut shell);
     manage_packages(&mut shell);
     shell.click(remove);
@@ -1487,8 +1511,17 @@ fn remove_package_in_use() {
         shell.has_text(|text| text
             .starts_with("Removed “Ashen Marches” from Splat. Its files stay in ")
             && text.contains("The Emberfall Marches chose it")
-            && text.contains("2 encounters lose creatures: Bridge Ambush and Shrine of Cinders.")),
-        "the result names the package, its folder and who used it"
+            && text.contains("4 encounters lose creatures: ")
+            && ["Encounters · Bridge Ambush", "Night · Bridge Ambush"]
+                .iter()
+                .all(|name| text.contains(name))),
+        "the result names the package, its folder and who used it: {:?}",
+        shell.read_app(|app| app
+            .library
+            .acts
+            .newest_first()
+            .next()
+            .map(|act| act.words.clone()))
     );
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
     shell.click("Undo remove Ashen Marches");
@@ -4566,6 +4599,7 @@ fn package_to_table() {
     assert!(reader_shows(&mut shell, "Creatures/Copper Drake.md"));
     shell.capture("package-to-table__03-created-entry__1200x800");
     shell.click("Read");
+    shell.expect_words("Not set yet: Armor Class, Hit Points, actions.");
     let empty = shell.texts().into_iter().filter(|(words, _)| words == "—");
     assert_eq!(empty.count(), 2, "Armor Class and Hit Points");
     shell.capture("package-to-table__03b-what-is-not-set__1200x800");

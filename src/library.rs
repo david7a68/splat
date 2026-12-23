@@ -186,8 +186,8 @@ pub enum Focus {
     Kept,
     Body,
     Line(usize),
-    /// The first place after these words.
-    After(&'static str),
+    /// The place of what a creature does not have yet.
+    Gap(&'static str),
 }
 
 fn not_there(file: &EntryFile) -> String {

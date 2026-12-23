@@ -334,8 +334,15 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
         let text = loaded_text(&module.path, folder, &entry.path)?;
         let mut note = Note::from_entry(entry.clone(), text, owner.clone());
         if entry.kind == "package" && entry.id != module.id {
+            let own = |entry: &&Entry| entry.kind == "package" && entry.id == module.id;
             note.entry = None;
-            note.error = Some("This file has another splat_id than the package. Put the first splat_id back, or replace the file.".into());
+            note.error = Some(match folder.entries.iter().find(own) {
+                Some(own) => format!(
+                    "This is a second package file. Splat uses {}. Move this one out of the folder.",
+                    own.path
+                ),
+                None => "This file has another splat_id than the package. Put the first splat_id back, or replace the file.".into(),
+            });
         }
         notes.push(note);
     }

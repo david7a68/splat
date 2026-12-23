@@ -89,20 +89,40 @@ pub struct Parsed {
     corrections: Vec<Correction>,
     pub entry: Result<Entry, String>,
     pub reading: Option<content::Reading>,
-    /// What a creature does not have yet: its name, and the words before its place in the note.
-    pub gaps: Vec<(&'static str, &'static str)>,
+    /// What a creature does not have yet.
+    pub gaps: Vec<&'static str>,
 }
 
-pub(super) const ARMOR_CLASS: &str = "| Armor Class | ";
+pub(super) const ARMOR_CLASS: &str = "Armor Class";
+const ACTIONS: &str = "actions";
 
-fn gaps(entry: &Entry) -> Vec<(&'static str, &'static str)> {
+fn gaps(entry: &Entry) -> Vec<&'static str> {
     let vitals = super::creature::empty_vitals(entry).map(|label| match label {
-        "ARMOR CLASS" => ("Armor Class", ARMOR_CLASS),
-        _ => ("Hit Points", "| Hit Points | "),
+        "ARMOR CLASS" => ARMOR_CLASS,
+        _ => "Hit Points",
     });
     let actions = entry.body.trim_end().ends_with("## Actions");
-    let actions = actions.then_some(("actions", "\n## Actions\n"));
-    vitals.chain(actions).collect()
+    vitals.chain(actions.then_some(ACTIONS)).collect()
+}
+
+/// Where the DM writes what is missing: in the row of the stat table, or under `## Actions`.
+fn gap_place(text: &str, gap: &str) -> Option<usize> {
+    let short = if gap == ARMOR_CLASS { "AC" } else { "HP" };
+    let in_line = |line: &str| {
+        if gap == ACTIONS {
+            return (line.trim() == "## Actions").then_some(line.len());
+        }
+        let (label, value) = line.strip_prefix('|')?.split_once('|')?;
+        let mut names = [gap, short].into_iter();
+        let named = names.any(|name| label.trim().eq_ignore_ascii_case(name));
+        named.then_some(label.len() + 2 + usize::from(value.starts_with(' ')))
+    };
+    let mut start = 0;
+    text.split_inclusive('\n').find_map(|line| {
+        let at = in_line(line).map(|at| start + at);
+        start += line.len();
+        at
+    })
 }
 
 impl Parsed {
@@ -328,9 +348,9 @@ impl Library {
         let gap = self
             .parsed()
             .and_then(|parsed| parsed.gaps.first().copied());
-        if let Some((_, place)) = gap.filter(|_| self.disk.is_none() && self.editable()) {
+        if let Some(gap) = gap.filter(|_| self.disk.is_none() && self.editable()) {
             self.set_source(true);
-            self.focus = Some(Focus::After(place));
+            self.focus = Some(Focus::Gap(gap));
         }
     }
 
@@ -344,10 +364,7 @@ impl Library {
                 let before = text.split_inclusive('\n').take(line.saturating_sub(1));
                 Some(before.map(str::len).sum())
             }
-            Focus::After(words) => {
-                let at = text.find(words).map(|at| at + words.len());
-                Some(at.unwrap_or_else(|| body_start(text)))
-            }
+            Focus::Gap(gap) => Some(gap_place(text, gap).unwrap_or_else(|| body_start(text))),
         }
     }
 

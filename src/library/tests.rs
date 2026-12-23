@@ -1199,10 +1199,27 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     for (name, uses) in [("Test", true), ("Test pieces", false)] {
         fs::write(&file, named(name)).unwrap();
         let module = bench.module.clone();
-        bench.library.unregister(&module, &mut bench.campaigns);
+        bench
+            .library
+            .unregister(&module, Default::default(), &mut bench.campaigns);
         let words = &bench.library.acts.newest_first().next().unwrap().words;
         assert_eq!(words.contains("Marches chose it"), uses, "{words}");
         assert_eq!(bench.undo("Undo remove Test"), None);
+    }
+}
+
+#[test]
+fn the_caret_finds_the_row_of_what_is_missing() {
+    let mut library = Library::default();
+    let text = "---\r\n---\r\n| AC |  |\r\n| hit points | |\r\n\r\n## Actions\r\n";
+    library.draft.replace(text);
+    for (gap, before) in [
+        ("Armor Class", "| AC | "),
+        ("Hit Points", "| hit points | "),
+        ("actions", "## Actions\r\n"),
+    ] {
+        let at = library.caret(Focus::Gap(gap)).unwrap();
+        assert!(text[..at].ends_with(before), "{gap}: {:?}", &text[..at]);
     }
 }
 

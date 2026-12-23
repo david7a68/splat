@@ -216,6 +216,7 @@ fn packages_choose_and_discard() {
     );
     shell.click_through(&["id:content-discard", "Clear whole package"]);
     shell.expect_words("0 of 6 chosen");
+    assert!(!shell.shows_text("Not used"));
     let required = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(required[marches].detail(), "0 of 6 chosen · 3 required");
     shell.click("Undo clear Ashen Marches");
