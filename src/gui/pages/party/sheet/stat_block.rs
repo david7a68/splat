@@ -107,7 +107,7 @@ struct Sheet<'a> {
 
 impl<'a> Sheet<'a> {
     fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &str, run: bool) -> Self {
-        let (words, filter) = query(searched(root, place));
+        let (words, filter) = asked(root, record, place);
         let search = words.to_lowercase();
         let search = search.replace("unprepared", "not prepared");
         Self {
@@ -142,7 +142,7 @@ impl<'a> Sheet<'a> {
     }
 
     fn entry_matches(&self, entry: &SheetEntry) -> bool {
-        self.matches(&entry.name) || self.matches(&entry.meta) || self.matches(entry.body.words())
+        holds(entry, &self.search)
     }
 
     fn groups<'e>(&self, spells: &'e [SheetEntry]) -> (Vec<Attack>, Levels<'e>) {
@@ -219,14 +219,15 @@ impl<'a> Sheet<'a> {
     }
 
     fn actions(&self, attacks: Vec<Attack>, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
-        // A trait of the same name says the words once.
+        // The trait of the same name says its words. An action with a fact after its source stays.
         let traits = entries(self.root, self.record, TRAITS_PAGE);
-        let said = |name: &str| {
-            let mut traits = traits.iter().filter(|a| a.name == name);
-            traits.any(|a| !a.body.words().is_empty())
+        let said = |action: &SheetEntry| {
+            let mut traits = traits.iter().filter(|a| a.name == action.name);
+            let words = action.body.words();
+            !action.meta.contains(" · ") && traits.any(|a| a.body.words().contains(words))
         };
         let mut entries = self.entries(ACTIONS_PAGE);
-        entries.retain(|(_, entry)| !said(&entry.name));
+        entries.retain(|(_, entry)| !said(entry));
         let filtered = self.filtered();
         if filtered && attacks.is_empty() && entries.is_empty() {
             return None;
@@ -430,8 +431,9 @@ impl<'a> Sheet<'a> {
     }
 
     fn equipment(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
-        let shows = self.filter.is_none()
-            && (self.search.is_empty() || !self.entries(EQUIPMENT_PAGE).is_empty());
+        let entries = entries(self.root, self.record, EQUIPMENT_PAGE);
+        let found = self.search.is_empty() || entries.iter().any(|e| self.entry_matches(e));
+        let shows = self.filter.is_none() && found;
         let items = || equipment(self.root, self.record, "party", &self.search, cx);
         let column = kit::v_flex().child(title("Equipment"));
         shows.then(|| kit::target(column.child(items()), "Party equipment"))
@@ -551,7 +553,7 @@ pub(super) fn body(
     };
     let groups = [&actions, &casting, &traits, &items];
     let none = groups.iter().all(|group| group.is_none());
-    let life = (columns > 3 && !sheet.filtered()).then(|| background(record));
+    let wide = columns > 3;
     let casts = sheet.casts();
     let searches = searches(columns);
     let columns = match columns {
@@ -571,8 +573,9 @@ pub(super) fn body(
         content =
             content.children(columns.map(|groups| column().children(groups.into_iter().flatten())));
     }
-    let life = life.map(|life| kit::target(column().child(life), "Party background"));
-    let content = content.children(life);
+    let life = || kit::target(div().child(background(record)), "Party background");
+    let life = (!sheet.filtered()).then(life);
+    let content = content.children(wide.then(|| column().children(life)));
     let selection = id(sheet.key("stat-block"));
     kit::v_flex()
         .relative()

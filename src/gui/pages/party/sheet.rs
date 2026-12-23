@@ -72,8 +72,17 @@ fn searched<'a>(root: &'a SplatRoot, place: &str) -> (&'a str, Option<SpellFilte
     search.map_or(("", None), |(_, words, chosen)| (words, *chosen))
 }
 
-/// A filter's exact words also choose it, alone or before other words: `Ritual: fire`.
-fn query((search, chosen): (&str, Option<SpellFilter>)) -> (&str, Option<SpellFilter>) {
+/// The words to find, and the filter while the sheet has spells. A filter's exact words also choose
+/// it, alone or before other words: `Ritual: fire`.
+fn asked<'a>(
+    root: &'a SplatRoot,
+    record: &EntitySnapshot,
+    place: &str,
+) -> (&'a str, Option<SpellFilter>) {
+    let (search, chosen) = searched(root, place);
+    if !has_spells(record) {
+        return (search.trim(), None);
+    }
     let (first, rest) = search.split_once(':').unwrap_or((search, ""));
     let named = |filter: &SpellFilter| filter.words().eq_ignore_ascii_case(first.trim());
     match SpellFilter::ALL.into_iter().find(named) {
@@ -82,8 +91,13 @@ fn query((search, chosen): (&str, Option<SpellFilter>)) -> (&str, Option<SpellFi
     }
 }
 
-fn spell_filters(root: &SplatRoot, place: &str, cx: &Context<SplatRoot>) -> kit::MenuButton {
-    let (rest, selected) = query(searched(root, place));
+fn spell_filters(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    place: &str,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let (rest, selected) = asked(root, record, place);
     let label = selected.map_or("Filters", SpellFilter::words);
     let trigger = Link::new("sheet-spell-filter", label);
     let menu = trigger.small().name("Filter spells");
@@ -152,7 +166,6 @@ pub(super) fn view(
     let place = record
         .map(|record| place("party", record, page))
         .unwrap_or_default();
-    let no_search = query(searched(root, &place)) == ("", None);
     let mut side = inventory;
     let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
@@ -164,7 +177,7 @@ pub(super) fn view(
                 record,
                 key: "party",
                 roller: None,
-                live: None,
+                death_saves: root.app.party.death_saves(&state.fight, record),
                 conditions: super::conditions(root, id, Some(record)),
                 room,
                 compact: window.viewport_size().height <= px(700.),
@@ -178,7 +191,7 @@ pub(super) fn view(
                 .child(kit::text::one_line(Type::Name, c.text, name))
                 .child(comparisons(record, now.hp, now.max, now.temp))
                 .child(summary);
-            if page == 0 && no_search {
+            if page == 0 && asked(root, record, &place) == ("", None) {
                 body = body.child(panel(room - SCROLL_BAR_WIDTH - S));
             }
         } else if side.is_some() {
@@ -220,7 +233,7 @@ pub(super) fn view(
         };
         if page != BACKGROUND_PAGE {
             let filters = page == 0 && has_spells(record);
-            let filters = filters.then(|| spell_filters(root, &place, cx));
+            let filters = filters.then(|| spell_filters(root, record, &place, cx));
             column = column.child(search_field(root, place, hint, cx).children(filters));
         }
         if page == 0 {
@@ -328,7 +341,9 @@ pub(crate) fn page_body(
             record,
             key: "run",
             roller: Some(*index),
-            live: Some(live),
+            death_saves: live
+                .death_saves
+                .and_then(|saves| overview_death_saves(live.hp, saves)),
             conditions: super::condition_lines(Some(&live.conditions), Some(record)),
             room: room.get(),
             compact: false,
@@ -351,7 +366,7 @@ pub(crate) fn page_body(
         SPELLS_PAGE => {
             let place = place(host, record, page);
             let field = search_field(root, place.clone(), "Find spells…".into(), cx);
-            let field = field.child(spell_filters(root, &place, cx));
+            let field = field.child(spell_filters(root, record, &place, cx));
             let spells = stat_block::spells(root, record, &place, cx);
             let help = "Spell text leaves out higher levels and this character’s own bonuses.";
             kit::v_flex()
@@ -559,6 +574,11 @@ fn entry_words(
         .children(more.map(|more| kit::h_flex().child(more)))
 }
 
+fn holds(entry: &SheetEntry, search: &str) -> bool {
+    let mut words = [&entry.name, &entry.meta, entry.body.words()].into_iter();
+    search.is_empty() || words.any(|words| words.to_lowercase().contains(search))
+}
+
 fn equipment(
     root: &SplatRoot,
     record: &EntitySnapshot,
@@ -568,11 +588,8 @@ fn equipment(
 ) -> gpui::Div {
     let search = search.trim().to_lowercase();
     let entries = entries(root, record, EQUIPMENT_PAGE);
-    let shown = entries.iter().enumerate().filter(|(_, entry)| {
-        let words = [&entry.name, &entry.meta, entry.body.words()].join(" ");
-        let words = words.to_lowercase();
-        words.contains(&search)
-    });
+    let shown = entries.iter().enumerate();
+    let shown = shown.filter(|(_, entry)| holds(entry, &search));
     let shown: Vec<_> = shown.collect();
     let coins = profile::coins(&record.source.raw);
     let coins = coins.map_or_else(|| "None".into(), |coins| profile::coin_line(&coins));

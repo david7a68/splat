@@ -132,6 +132,7 @@ fn list_and_sheet() {
     shell.capture("party__03-member-focused__1200x800");
     shell.press("enter");
     shell.expect_member(&members[0], "Up and Enter open the first member");
+    shell.expect_no_target("Filter spells", "a fighter has no spells");
     shell.click("Equipped Plate Armor");
     shell.expect_words("Heavy armor. AC 18.");
     shell.capture("party__03b-equipped-item__1200x800");
@@ -158,9 +159,13 @@ fn list_and_sheet() {
         }
     }
     shell.click("Stat block");
-    // Two descriptions, eight attacks and an imported attack with no roll.
+    // Eight attacks, one with no roll, and actions of which a trait says one in the same words.
     shell.read_changed(&members[1], |sheet| {
-        sheet.source.raw["customActions"] = serde_json::json!([{"name": "Disengage"}]);
+        sheet.source.raw["customActions"] = serde_json::json!([
+            {"name": "Disengage"},
+            {"name": "Scholar", "description": "Gain Expertise in one skill."},
+            {"name": "Arcane Recovery", "description": "Take back three levels of slots."},
+        ]);
         sheet.source.raw["spells"]["class"][1]["definition"]["concentration"] = false.into();
         add_cantrip(sheet);
         for n in 1..=7 {
@@ -174,7 +179,9 @@ fn list_and_sheet() {
             .attacks
             .push(serde_json::json!({"name": "No roll"}));
     });
-    shell.expect_bounds("Spark 7", "each attack has a tile");
+    for n in 1..=7 {
+        shell.expect_bounds(&format!("Spark {n}"), "each attack has a tile");
+    }
     shell.expect_no_target("No roll", "an attack with no roll has no tile");
     shell.type_in("Filter this page", "fire bolt");
     shell.expect_unclipped("Fire Bolt");
@@ -184,6 +191,12 @@ fn list_and_sheet() {
     shell.expect_unclipped("Fire Bolt");
     shell.replace_in("Filter this page", "disengage");
     shell.expect_words("Disengage (Custom action)");
+    shell.replace_in("Filter this page", "gain expertise");
+    shell.expect_bounds("Party traits", "the trait says the words");
+    shell.expect_no_target("Party actions", "its action does not say them again");
+    shell.replace_in("Filter this page", "three levels");
+    shell.expect_contains("Take back three levels of slots.");
+    shell.expect_no_target("Party traits", "the trait of the same name has other words");
     shell.replace_in("Filter this page", "illusion");
     shell.expect_unclipped("Ash Veil · 30 ft · Action · Concentration · School: Illusion");
     shell.replace_in("Filter this page", "concentration");
@@ -286,23 +299,48 @@ fn linked_sheet_layout() {
             let score = shell.expect_unclipped("party-score-strength");
             assert!(score.right() < skills[0].left() && skills[0].right() <= tab.left());
             let known = shell.text_bounds(|text| text.starts_with("Languages: "));
-            assert!(known.is_none_or(|known| known.right() < skills[0].left()));
+            assert!(known.map_or(visible == 16, |known| known.right() < skills[0].left()));
+            for words in ["Perception 11", "Insight 11", "Investigation 14"] {
+                shell.expect_words(words);
+            }
+            for words in ["Level 1 spell slots · 3/4", "Level 2 spell slots · 0/3"] {
+                let seen = crate::gui::kit::probe::find_all(&format!("{words} remaining"));
+                assert!(
+                    seen.len() == 2
+                        && seen.iter().any(|fact| fact.right() < view.left())
+                        && seen.iter().any(|level| view.left() < level.left()),
+                    "beside the checks and over the spells: {words} {seen:?}"
+                );
+            }
             assert!(
                 skills
                     .windows(2)
                     .all(|rows| rows[0].bottom() <= rows[1].top())
             );
-            let groups = [
-                "actions",
-                "spellcasting",
-                "traits",
-                "equipment",
-                "background",
+            let [actions, casting, traits] = ["actions", "spellcasting", "traits"]
+                .map(|group| shell.expect_bounds(&format!("Party {group}"), "at every size"));
+            let width = shell.size().width;
+            assert_eq!(
+                actions.right() <= casting.left() && casting.top() == actions.top(),
+                width >= px(1920.),
+                "a wider sheet fits spellcasting beside actions: {actions:?}, {casting:?}"
+            );
+            // A page that stands beside them gives up its tab.
+            let pages = [
+                ("equipment", "Equipment", 1920.),
+                ("background", "Background", 3840.),
             ];
-            let whole = groups.map(|group| {
+            let pages = pages.map(|(group, tab, from)| {
                 let group = shell.bounds(&format!("Party {group}"));
-                group.is_some_and(|group| view.contains(&group.bottom_right()))
+                let tab = shell.has_target(&format!("id:party-sheet-pages-{tab}"));
+                let beside = width >= px(from);
+                assert_eq!((group.is_some(), tab), (beside, !beside), "{width}");
+                group
             });
+            let groups = [Some(actions), Some(casting), Some(traits)];
+            let whole = groups.into_iter().chain(pages).flatten();
+            let whole = whole.filter(|group| view.contains(&group.bottom_right()));
+            let whole = whole.count();
             let numbers = shell.text_bounds(|text| text.starts_with("Save DC"));
             shell.hint_at(numbers.unwrap().center(), "does not work out upcasting");
             shell.expect_unclipped("Fire Bolt");
@@ -311,7 +349,7 @@ fn linked_sheet_layout() {
             let reader = shell.expect_unclipped("Spell reader");
             let next = shell.expect_bounds("Level 1 spells 2", "the next level");
             assert!(reader.bottom() < next.top(), "{reader:?} {next:?}");
-            shell.expect_unclipped("Fire Bolt");
+            assert!(shell.expect_unclipped("Fire Bolt").bottom() <= reader.top());
             shell.capture_step("party-spell-reader__layout");
             shell.press("escape");
             shell.expect_no_target("Spell reader", "Escape closes the spell");
@@ -322,7 +360,6 @@ fn linked_sheet_layout() {
                     shell.capture_step(&format!("party-sheet-{}__layout", tab.to_lowercase()));
                 }
             }
-            let whole = whole.into_iter().filter(|whole| *whole).count();
             (view.size, shell.whole_rows("party-member-"), whole)
         });
     assert!(
@@ -449,7 +486,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         "Spiritual Weapon",
         "a mention in the spell name is not a tag",
     );
-    shell.expect_no_target("Ritual Adept", "the filter shows spells only");
+    shell.expect_no_target("Party traits", "the filter shows spells only");
     // Escape closes one thing: the inventory that has the keyboard, then the spell beside it.
     shell.click_through(&["Light · Ritual", "id:party-shared"]);
     shell.expect_unclipped("Add item");
@@ -459,6 +496,16 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.expect_bounds("Close Light", "the spell stays open");
     shell.press("escape");
     shell.expect_no_target("Close Light", "the next press closes the spell");
+    // The last spell takes its filter along. The chosen filter must hide nothing then.
+    let mut spells = serde_json::Value::Null;
+    shell.read_changed("9100002", |wizard| {
+        spells = std::mem::take(&mut wizard.source.raw["spells"]);
+    });
+    shell.expect_no_target("Filter spells", "there is nothing to filter");
+    shell.type_in("Filter this page", "expertise");
+    shell.expect_bounds("Party traits", "the field finds a trait");
+    shell.click("Clear sheet search");
+    shell.read_changed("9100002", |wizard| wizard.source.raw["spells"] = spells);
     shell.click_through(&["Filter spells", "All spells", "Ashfall", "Read in Lookup"]);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
 
@@ -1595,7 +1642,30 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         "no card repeats the source of them all"
     );
     shell.expect_words("Wizard 6");
+    shell.expect_words("Spell slots: not read from the sheet");
     shell.capture("party-bar-crowded__02-open-sheet__1200x800");
+    // Without sync the read sheet keeps its HP. The fight's 0 HP must bring the saves.
+    use crate::encounter_run::Command;
+    let of_iselle = |shell: &mut Shell, command: fn(usize) -> Command| {
+        shell.update_app(|app| {
+            let run = app.encounters.run_mut().unwrap();
+            let mut all = run.state().participants.iter();
+            let at = all.position(|p| p.name == "Iselle Marrowind").unwrap();
+            run.run_command(command(at));
+        });
+        let mut words = shell.visible_words();
+        let saves = words.find(|words| words.starts_with("Death saves: "));
+        saves.map(|words| words.replace('\u{a0}', " "))
+    };
+    let down = of_iselle(&mut shell, |at| Command::Health(at, Some(0), Some(38)));
+    let none_marked = "Death saves: Successes 0 · Failures 0";
+    assert_eq!(down.as_deref(), Some(none_marked));
+    let marked = of_iselle(&mut shell, |at| Command::DeathSaves(at, 1, 2));
+    let one = "Death saves: Successes 1 · Failures 2";
+    assert_eq!(marked.as_deref(), Some(one));
+    shell.capture("party-bar-crowded__03-at-zero__1200x800");
+    let back = of_iselle(&mut shell, |at| Command::Health(at, Some(19), Some(38)));
+    assert_eq!(back, None, "HP above 0 ends them");
     // Only a character made by hand has commands that change it.
     shell.expect_no_target("More actions for the selected row", "nothing to choose");
     shell.right_click(&card);
@@ -1604,8 +1674,13 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     assert!(details.contains("Character check:"), "{details}");
     shell.expect_copied_on(&card);
     shell.expect_no_target("Find a party member", "every card is in view");
-    shell.click_starting("Brenna · Guest · ");
+    // Beside Lookup no card is in view. Find a member by a condition of the fight.
+    shell.press("ctrl-k");
+    shell.click("Find a party member");
+    shell.type_in("Find a character, class or condition", "dazed");
+    shell.press("down enter");
     shell.expect_words("Made by hand");
+    shell.press("ctrl-k escape");
     shell.expect_unclipped("More actions for the selected row");
     let brenna = shell.target_starting("Brenna · Guest · ");
     assert!(
@@ -1782,6 +1857,22 @@ fn shared_inventory_layout() {
             && sizes.tall == 92,
         "a taller inventory shows more complete rows: {sizes:?}"
     );
+}
+
+/// Closing Lookup gives the sheet room for the equipment, so the tab with the keyboard goes.
+#[test]
+fn a_tab_that_goes_gives_its_keyboard_to_the_chosen_one() {
+    let mut shell = Shell::sized("party-tab-goes", Seed::Campaign, 1920., 1080.);
+    shell.open_linked_party();
+    shell.press("ctrl-k");
+    let equipment = "id:party-sheet-pages-Equipment";
+    shell.click("Stat block");
+    shell.press("right");
+    assert_eq!(shell.read(|root| root.pages.party.page), 3);
+    shell.press("escape");
+    shell.expect_no_target(equipment, "the equipment stands beside the actions");
+    shell.press("right");
+    assert_eq!(shell.read(|root| root.pages.party.page), 5, "Background");
 }
 
 /// The list keeps the DM's stack, search and bag while Lookup and a sheet take its place.

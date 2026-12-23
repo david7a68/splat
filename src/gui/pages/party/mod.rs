@@ -19,7 +19,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_campaign::encounter_run::FightRow;
-use splat_party::party_bar::{Glance, Measured};
+use splat_party::party_bar::{Glance, HpFrom, Measured, common_source};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -32,7 +32,7 @@ pub(crate) use rest::lines as rest_lines;
 pub struct State {
     reviewing: bool,
     fight: Revised<FightParty>,
-    glances: std::cell::RefCell<Memo<Stamp, Arc<Vec<Glance>>>>,
+    glances: std::cell::RefCell<Memo<Stamp, Read>>,
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
     pub(crate) page: usize,
@@ -179,10 +179,21 @@ fn stamp(root: &SplatRoot) -> Stamp {
     (sheets, tonight, by_hand, root.pages.party.fight.revision())
 }
 
-fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
+/// The members, and where most of their HP comes from.
+type Read = (Arc<Vec<Glance>>, HpFrom);
+
+fn read(root: &SplatRoot) -> Read {
     let state = &root.pages.party;
-    let make = || root.app.party.glances(&state.fight).into();
+    let make = || {
+        let members = root.app.party.glances(&state.fight);
+        let from = common_source(&members);
+        (members.into(), from)
+    };
     state.glances.borrow_mut().get_or(stamp(root), make).clone()
+}
+
+fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
+    read(root).0
 }
 
 type Members = (Arc<Vec<Glance>>, Arc<Vec<Measured>>);
@@ -327,17 +338,19 @@ pub(crate) fn render(
     let showing_sheet = !reviewing
         && (!narrow(room)
             || (root.app.party_sheet_open && root.pages.party.inventory.shown.is_none()));
-    let members = glances(root);
+    let (members, common) = read(root);
+    let party = &root.app.party;
     // Below the ribbon's width the open sheet has no card to name its own source.
-    let alone = root.app.party.selected_sheet();
+    let alone = party.selected_sheet();
     let alone = alone.filter(|_| narrow(room) && showing_sheet);
-    let alone = alone.and_then(|id| members.iter().find(|member| member.id == id));
-    let from = match alone {
-        Some(member) => member.hp_from.words(),
-        None => splat_party::party_bar::common_source(&members),
-    };
+    let from = alone.map_or(common, |id| {
+        party.sheet(id).map_or(HpFrom::Sheet, |record| {
+            party.sheet_hp(&root.pages.party.fight, record).from
+        })
+    });
+    let from = from.words();
     let (icon, words) =
-        splat_party_page::page_status(&root.app.party, connected, linked, showing_sheet, from);
+        splat_party_page::page_status(party, connected, linked, showing_sheet, from);
     let context = kit::status(&kit::Status::new(icon, words, c.muted));
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.

@@ -398,7 +398,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
+| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. When the segment with the keyboard goes, the chosen one takes the keyboard. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField).undo_in(scope)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)` | Content in a raised layer under a button or a status. As it opens, its first Tab stop takes the keyboard, unless its content takes it. Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is only for the rail's campaign switcher |
@@ -3372,7 +3372,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   expertise, half proficiency, advantage and disadvantage, with their full words for the keyboard and hover.
 - The facts start with the three passive scores, then initiative, speed, proficiency bonus and inspiration, then
   **Resources left**, the defenses and senses, and the languages and training. Short facts stand in one line that
-  wraps. Death saves show at 0 HP or while one is marked.
+  wraps. Death saves show at 0 HP or while one is marked, from the place that supplies the HP: the open fight or
+  the sheet.
 - **Resources left** counts what is left, never what is spent, with the spell slots first: up to six marks,
   filled for what is left, and the number (`3/4`). Say `not read from the sheet` when a class gives spells of a
   level and the sheet gives no slots.
@@ -3382,16 +3383,16 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   (`stat_block::columns`). From two columns Equipment stands beside them, and from four Background too; a page
   that stands there has no tab. A filter moves no column.
 - Name each group in a gold heading. An attack is one `kit::action_tile`; an attack that belongs to a spell shows
-  with the spell. An action or a trait is its text after its name (`text::run_in`), said once. A text over 420
-  characters shows its start with `More`; a search shows it whole. Group the spells by level beside their slots.
-  Cantrips come first and spells without a level last.
+  with the spell. An action or a trait is its text after its name (`text::run_in`). Leave out an action when
+  the trait of its name has all its words. A text over 420 characters shows its start with `More`; a search shows
+  it whole. Group the spells by level beside their slots. Cantrips come first and spells without a level last.
 - A spell tile shows range, casting time, concentration and the other limits that the sheet gives. A press opens
   the spell's text directly below the tiles of its level, one for each character, with `Read in Lookup` when the
   library has the spell. Escape closes it and gives the tile the keyboard. Show the sheet's own words and
   numbers; Splat works out no upcasting. Only an attack that the sheet gives can roll.
-- The filter searches the groups on the page with their facts and text. On a sheet with spells, **Filters** puts
-  `Prepared`, `Ritual` or `Concentration` before the words in the field, so one Clear ends both. A change of tab
-  clears it.
+- The filter searches the groups on the page with their facts and text. On a sheet with spells, **Filters**
+  chooses `Prepared`, `Ritual`, `Concentration` or another state of a spell. The words `Ritual: fire` do the same
+  from the field. The chosen filter stays when the words are cleared, until `All spells` or a change of tab.
 - The latest roll takes the class line's place and has its dice in hover. It moves nothing.
 - The run shows the same pages in its panel (`page_body`), with the row's live values and its own rolls. See
   [Header and selected participant](#header-and-selected-participant).

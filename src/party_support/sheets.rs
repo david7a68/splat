@@ -218,6 +218,22 @@ impl Party {
         self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
     }
 
+    /// The death saves that go with `sheet_hp`. A fight that ended and a rest leave none.
+    pub fn death_saves(
+        &self,
+        run: &BTreeMap<Uuid, FightRow>,
+        record: &EntitySnapshot,
+    ) -> Option<String> {
+        let now = self.sheet_hp(run, record);
+        let sheet = &record.initial.death_saves;
+        let saves = match now.from {
+            HpFrom::Fight => run.get(&record.definition.splat_id)?.death_saves,
+            HpFrom::Sheet => (sheet.successes, sheet.failures),
+            HpFrom::Tonight(_) | HpFrom::LongRest => return None,
+        };
+        overview_death_saves(now.hp, saves)
+    }
+
     pub fn order(&self) -> Vec<Uuid> {
         let linked = self.reader.members.iter();
         let linked = linked.filter_map(|m| Some(self.sheet(&m.id)?.definition.splat_id));
@@ -372,8 +388,8 @@ pub struct LiveValues {
     pub max_hp: Option<i64>,
     pub temporary_hp: i64,
     pub conditions: Vec<Condition>,
-    pub death_saves: character::DeathSaves,
-    pub death_saves_shown: bool,
+    /// None while the run has its own row for them.
+    pub death_saves: Option<(u64, u64)>,
 }
 
 fn sheet_hp(record: &EntitySnapshot) -> (i64, i64) {
@@ -518,13 +534,7 @@ pub fn skill_order(record: &EntitySnapshot) -> Vec<usize> {
 }
 
 /// The death saves at 0 HP, or while one is marked.
-pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) -> Option<String> {
-    let (saves, hp) = match live {
-        Some(live) if live.death_saves_shown => return None,
-        Some(live) => (&live.death_saves, live.hp),
-        None => (&record.initial.death_saves, Some(record.initial.hp)),
-    };
-    let (good, bad) = (saves.successes, saves.failures);
+pub fn overview_death_saves(hp: Option<i64>, (good, bad): (u64, u64)) -> Option<String> {
     let shows = hp == Some(0) || good + bad > 0;
     shows.then(|| format!("Successes {good} · Failures {bad}"))
 }
@@ -931,32 +941,13 @@ mod sheet_now_tests {
     use serde_json::json;
 
     #[test]
-    fn overview_death_saves_come_from_the_live_sheet_until_it_shows_them() {
-        let mut stored = wizard(0);
-        let saves = |successes, failures| splat::character::DeathSaves {
-            successes,
-            failures,
-        };
-        stored.initial.death_saves = saves(1, 2);
-        let words = super::overview_death_saves(&stored, None);
-        assert_eq!(words.as_deref(), Some("Successes 1 · Failures 2"));
-        stored.initial.death_saves = saves(0, 0);
-        assert_eq!(super::overview_death_saves(&stored, None), None);
-        stored.initial.hp = 0;
-        let none_marked = super::overview_death_saves(&stored, None);
+    fn death_saves_show_at_zero_or_while_one_is_marked() {
+        let words = |hp, saves| super::overview_death_saves(hp, saves);
+        assert_eq!(words(Some(1), (0, 0)), None);
+        let none_marked = words(Some(0), (0, 0));
         assert_eq!(none_marked.as_deref(), Some("Successes 0 · Failures 0"));
-        let mut live = super::LiveValues {
-            hp: Some(1),
-            max_hp: Some(25),
-            temporary_hp: 0,
-            conditions: vec![],
-            death_saves: saves(0, 1),
-            death_saves_shown: false,
-        };
-        let words = super::overview_death_saves(&stored, Some(&live));
-        assert_eq!(words.as_deref(), Some("Successes 0 · Failures 1"));
-        live.death_saves_shown = true;
-        assert_eq!(super::overview_death_saves(&stored, Some(&live)), None);
+        let marked = words(Some(1), (1, 2));
+        assert_eq!(marked.as_deref(), Some("Successes 1 · Failures 2"));
     }
 
     #[test]

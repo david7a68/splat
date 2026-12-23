@@ -11,7 +11,7 @@ pub(super) struct Stats<'a> {
     pub record: &'a EntitySnapshot,
     pub key: &'static str,
     pub roller: Option<usize>,
-    pub live: Option<&'a LiveValues>,
+    pub death_saves: Option<String>,
     pub conditions: Vec<String>,
     pub room: Pixels,
     pub compact: bool,
@@ -212,7 +212,7 @@ impl Stats<'_> {
             fact_line("Proficiency", [signed(record, "proficiency_bonus")]),
             fact_line("Inspiration", [inspired]),
         ]);
-        let saves = overview_death_saves(record, self.live);
+        let saves = self.death_saves.as_ref();
         let saves = saves.map(|saves| fact_line("Death saves", [saves]));
         let condition =
             |line: &String| kit::text(Type::Small, colors().participant.condition, line.clone());

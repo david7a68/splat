@@ -162,11 +162,11 @@ impl Glance {
     }
 }
 
-/// Where the party's HP comes from, when that is not the sheets.
-pub fn common_source(party: &[Glance]) -> Option<&str> {
+/// Where most members' HP comes from.
+pub fn common_source(party: &[Glance]) -> HpFrom {
     let mut party = party.iter();
-    let common = party.find(|member| member.has_source() && !member.hp_apart)?;
-    common.hp_from.words()
+    let common = party.find(|member| member.has_source() && !member.hp_apart);
+    common.map_or(HpFrom::Sheet, |member| member.hp_from.clone())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -286,10 +286,10 @@ mod tests {
             Vec::from_iter(party.iter().map(|member| member.hp_apart))
         };
         assert_eq!(apart(&mut party), [false, false, true, false]);
-        assert_eq!(common_source(&party), Some("the open fight"));
+        assert_eq!(common_source(&party), HpFrom::Fight);
         party.push(member(read, false, HpFrom::Sheet));
         assert_eq!(apart(&mut party), [false, false, false, true, false]);
-        assert_eq!(common_source(&party), None);
+        assert_eq!(common_source(&party), HpFrom::Sheet);
     }
 
     /// One member's measured parts: Bloodied members have the state's word.
