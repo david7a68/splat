@@ -1558,7 +1558,7 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     let restored = of_run(&mut shell);
     assert_eq!((&restored.id, &*restored.notes), (&fight, "The ogre fled."));
     shell.show_page(crate::Page::Run);
-    shell.click("Pause fight");
+    shell.click_through(&["Fight menu", "Pause fight"]);
     shell.show_page(crate::Page::Timeline);
     open(&mut shell, &fight);
     shell.click("Open the log");

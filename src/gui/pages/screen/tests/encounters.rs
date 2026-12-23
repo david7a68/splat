@@ -471,9 +471,16 @@ fn a_fight_that_stays_ended_starts_no_play() {
         |shell: &mut Shell| shell.read_run(|run| (run.id(), run.ended(), run.state().round));
     let on = (fight, false, 2);
     assert_eq!(state(&mut shell), on, "the same fight goes on in its round");
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
+    shell.click_through(&["Fight menu", "End fight…", "id:run-end-confirm"]);
     assert_eq!(state(&mut shell), (fight, true, 2));
+    // The way out names the page where the fight began, and its session stands beside its name.
+    shell.expect_unclipped("View DM screen");
+    let name = shell.read_app(|app| app.sessions.gv_name_of(session.unwrap()).unwrap());
+    assert!(shell.has_text(|words| words.ends_with(&format!(" · {name}"))));
     shell.click("Undo: end fight");
+    shell.click_through(&["Fight menu", "View DM screen"]);
+    assert_eq!(shell.page(), Page::Screen);
+    shell.show_page(Page::Run);
     assert_eq!(state(&mut shell), on, "End has its own Undo");
 }
 

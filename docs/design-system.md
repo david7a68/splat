@@ -413,7 +413,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.glyph(icon)`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. `glyph` shows an icon in place of the words where they have no room, and the words stay the name. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
@@ -2611,9 +2611,12 @@ right (`src/gui/pages/run/`). On a wide window a third column shows the recent l
 column has its full width. The page is never wider than
 two large rosters and the widest panel (2,080 px), so AC, PP and HP stay near the name on a 4K screen.
 
-All phases share the line above the title: `View encounters`, the encounter's name, the live rolls in a fight,
-the save word and the `Log` and `Prep` tabs. `View encounters` keeps the fight open. A run with a copy number
-says it after the save word (`Saved · Copy 2`), and the hover gives the file's path or the save problem.
+The way out has the name of the page where the fight began (`View encounters`, `View session`,
+`View DM screen`) and keeps the fight open. The fight's name has its session beside it
+(`Bridge Ambush · Session 12`, `header::fight_name`). Setup and the results show both on a line above the title,
+with the save word and the `Log` and `Prep` tabs. A run with a copy number says it after the save word
+(`Saved · Copy 2`), and the hover gives the file's path or the save problem. In a running fight all of these are
+in the second row of the header and in its `Fight` menu, and ordinary saving is silent.
 
 ### Roster and setup
 
@@ -2705,8 +2708,10 @@ when several present rows have one roll. Keep every slot when it is empty, so no
   default, and the button beside it rolls another way for this roll only. Rows that share a roll share one
   total.
 - Show the places only when every present row has a total. The arrows change the order of rows with one total,
-  unless the campaign keeps the roster's order for ties. The ready line names who goes first and each tie of
-  different rolls (`Same total: Guard 1 before Guard 3`).
+  unless the campaign keeps the roster's order for ties. A tied row keeps both arrows, and the one that leads out
+  of the tie is blocked. After a move the keyboard goes to `Start round 1`, except on an arrow that was pressed by
+  key and can go on. The ready line names who goes first and each tie of different rolls
+  (`Same total: Guard 1 before Guard 3`), and its hint lists the whole turn order.
 - The row menu has `Edit`, `Heal`, `Tag`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
   `For every Cinder Wolf` chooses `Roll initiative` or `Initiative score (11)`, and `Average HP (33)` or
   `Rolled HP (4d8 + 4)`, as one step for all rows of that stat block.
@@ -2719,20 +2724,25 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 
 ### Header and selected participant
 
-The fight's header has the turn, the round and `Next turn` on one line, then `Pause fight`, `End fight…`,
-`Add to fight` and the party sync button, then who is next with Undo and Redo at the right. Cut a long name
-before any control. `Next turn` shows its `Ctrl+Enter` only from 560 px and never beside Lookup. When no row can
-take a turn, `Next turn` is blocked, and the reason with what to do (`State::no_turns`) stands in place of
-`Next: …`: under the line of `Undo` here, and in its own place on the run strip (`Run::next_words`). The heading
-keeps the name of a creature that died on its own turn. With no current turn it shows the reason itself.
+The fight's header is two rows, and nothing in the fight changes their height or their places (`header::live`).
 
-The line of `Undo` starts with the turn's reminders and who is next. Reminders that do not fit become
-`3 reminders`; a press opens the list. The notices have a line of their own under it: `Recording silence`, then the
-first sync conflict or error with a link that opens it. A signed-out party shows its state with
-`Connect D&D Beyond`.
+1. Whose turn it is and who is next, in the two largest sizes of the page, then the round and `Next turn`. Below
+   560 px who is next stands under the turn in Body. `Next turn` drops its `Ctrl+Enter` first, then the turn takes
+   its smaller size, then both names are cut. Beside Lookup the button shows no key.
+2. Undo and Redo, one place for what the DM must hear now (the turn's reminders and the last D&D Beyond roll, else
+   the fight's name), `Add to fight`, the `Fight` menu and the `Log` and `Prep` tabs. Reminders that do not fit
+   become `3 reminders`, then the number; a press opens the list. The menu has the acts on the whole fight: the way
+   out, the party sync with `Connect D&D Beyond`, `Pause fight` and `End fight…`. Below 560 px it has `Log` and
+   `Prep` too.
+
+What waits for the DM stands in the messages below the roster (`header::alerts`): why no turn comes
+(`State::no_turns`), `Recording silence`, and the first sync conflict or error with a link that opens it. When no
+row can take a turn, `Next turn` is blocked. The run strip shows that reason in the place of `Next: …`
+(`Run::next_words`). The heading keeps the name of a creature that died on its own turn. With no current turn it
+shows the reason itself.
 
 **Undo and Redo.** `Undo` names its step, `Undo: 5 damage to Guard 2`, with the whole words on hover. In the
-fight it keeps one place and 300 px (60% of a narrow roster), so that it does not move under the pointer. When
+fight it keeps one place and a third of the row (180 to 300 px), so that it does not move under the pointer. When
 words do not fit, the creature stays and the words before it are cut, never inside a number:
 `Undo: spend Legend… on Ember Cultist`. Redo is an icon, and its hint names the step. Ctrl+Z works in the
 fight, also from Amount until the DM types there. Then it edits the field. Ctrl+Shift+Z is Redo. A step for
@@ -2747,6 +2757,12 @@ words do not fit. The steps last until the run closes, at most 100.
   steps the fight keys can take.
 - A change on a linked sheet ends only the steps that touched that row. The notice says so:
   `Undo no longer takes back 2 earlier steps.` The Log names them.
+
+**The Log** goes by round and turn (`src/gui/pages/run/log.rs`). The newest turn is first, and its lines stand in
+the order in which they happened. A turn with no lines shows only while it is the newest. Each line says who did
+what to whom: `Cinder Wolf 1, Bite → Iselle Marrowind: 19 vs AC 13 (1d20 + 4: [15]).`, then
+`13 damage to Iselle Marrowind (Cinder Wolf 1, Bite); 14 HP left.` An attack line gives no verdict, because the DM
+can rule after it. The dice of a damage roll are muted. `Copy log` copies the text oldest first.
 
 **Messages.** The run has one message footer below the roster, in every phase (`Run::notes`). It holds the
 changed file, a failed save, a refusal, the numbers that are not applied, a sheet's change with `Log`, and

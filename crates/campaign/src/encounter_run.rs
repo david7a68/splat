@@ -538,6 +538,16 @@ pub struct State {
     pub loot: BTreeMap<String, Vec<Found>>,
 }
 
+/// The turn that a line of the Log starts: the words before it, its round, its creature, and the
+/// words after it.
+pub fn turn_in(line: &str) -> Option<(&str, &str, &str, &str)> {
+    let (head, after) = line.split_once(TURN)?;
+    let (before, turn) = head.rsplit_once("Round ")?;
+    let (round, who) = turn.split_once(": ")?;
+    round.parse::<u64>().ok()?;
+    Some((before.trim_end(), round, who, after.trim_start()))
+}
+
 impl State {
     pub fn keep_sides(&mut self) {
         for p in &self.participants {

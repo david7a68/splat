@@ -355,7 +355,7 @@ pub(super) fn ask_ruling(name: &str, question: &str) -> String {
 
 pub(super) fn damage_shares(command: &Command) -> Vec<(usize, i64)> {
     match command {
-        Command::Damage(row, amount) => vec![(*row, *amount)],
+        Command::Damage(row, amount) | Command::Hit(row, amount, _) => vec![(*row, *amount)],
         Command::Several(commands) => commands.iter().flat_map(damage_shares).collect(),
         _ => Vec::new(),
     }
@@ -567,6 +567,12 @@ impl Run {
         armed.concentrates.then(spell)
     }
 
+    /// Who does what: `Cinder Wolf 1, Bite`.
+    pub(super) fn source_of(&self, armed: &Armed) -> String {
+        let actor = self.rows()[armed.actor].shown_name();
+        format!("{actor}, {}", rolls::link_label(&armed.link))
+    }
+
     pub fn arm(
         &mut self,
         actor: usize,
@@ -624,7 +630,7 @@ impl Run {
         inspired: bool,
     ) -> Result<(), String> {
         let mode = if inspired { Mode::Advantage } else { mode };
-        let outcome = self.roll(actor, link, mode, (0, 0), inspired)?;
+        let outcome = self.roll(actor, None, link, mode, (0, 0), inspired)?;
         if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let key = self.rows()[actor].key.clone();
             self.badge(actor, first.headline());
@@ -634,18 +640,25 @@ impl Run {
         Ok(())
     }
 
+    fn attacked(&self, row: usize) -> (String, Option<i64>) {
+        let p = &self.rows()[row];
+        (p.shown_name(), p.armor_class)
+    }
+
     fn roll(
         &mut self,
         actor: usize,
+        on: Option<usize>,
         link: &RollLink,
         mode: Mode,
         changes: (i64, i64),
         inspired: bool,
     ) -> Result<Outcome, String> {
         let who = self.rows()[actor].shown_name();
+        let on = on.map(|row| self.attacked(row));
         let outcome = self.record(
             |random| rolls::make(&who, link, mode, changes, None, random),
-            |outcome: &Outcome| spent_lines(&who, inspired, outcome.lines()),
+            |outcome: &Outcome| spent_lines(&who, inspired, outcome.lines(on.as_ref())),
         )?;
         if inspired {
             self.spend_inspiration(actor);
@@ -720,17 +733,25 @@ impl Run {
         }
         let who = self.rows()[kept.actor].shown_name();
         let changes = self.changes(kept.actor);
+        let on = kept
+            .targets
+            .as_ref()
+            .filter(|_| self.save_caster().is_none());
+        let on = on.map(|rows| self.attacked(rows[0]));
         let (outcome, ..) = self.record(
             |random| rolls::reroll(&who, &kept.outcome, die, changes, random),
             |(outcome, old, new): &(Outcome, i64, i64)| {
                 let mut lines = vec![format!(
                     "{who} expends inspiration to reroll a die: {old} becomes {new}."
                 )];
-                let changed = |new: &Option<Rolled>, old: &Option<Rolled>| {
-                    new.as_ref().filter(|_| new != old).map(Rolled::line)
-                };
-                lines.extend(changed(&outcome.first, &kept.outcome.first));
-                lines.extend(changed(&outcome.damage, &kept.outcome.damage));
+                let mut changed = outcome.clone();
+                changed
+                    .first
+                    .take_if(|new| Some(&*new) == kept.outcome.first.as_ref());
+                changed
+                    .damage
+                    .take_if(|new| Some(&*new) == kept.outcome.damage.as_ref());
+                lines.extend(changed.lines(on.as_ref()));
                 lines
             },
         )?;
@@ -1130,7 +1151,8 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) -> Result<(), String> {
-        let outcome = self.roll(actor, link, mode, self.changes(actor), inspired)?;
+        let changes = self.changes(actor);
+        let outcome = self.roll(actor, Some(row), link, mode, changes, inspired)?;
         if let Some(armed) = self.dock.armed.as_mut().filter(|_| inspired) {
             armed.inspired = false;
         }
@@ -1205,19 +1227,29 @@ impl Run {
         bonus: i64,
         ability: &str,
         mode: Mode,
+        against: Option<String>,
     ) -> Result<i64, String> {
         let save = RollLink::d20(D20::Save, bonus, ability);
         let name = self.rows()[row].shown_name();
         let rolled = self.record(
             |random| rolls::roll(&name, &save, mode, 0, random),
-            |rolled: &Rolled| vec![rolled.line()],
+            |rolled: &Rolled| match &against {
+                Some(against) => vec![format!("{} Against {against}.", rolled.line())],
+                None => vec![rolled.line()],
+            },
         );
         Ok(rolled?.total)
     }
 
     fn roll_save(&mut self, row: usize, ability: &str, mode: Mode) {
         if let Some(bonus) = self.save_modifier(row, ability) {
-            match self.save_roll(row, bonus, ability, mode) {
+            let against = self.armed().and_then(|armed| {
+                let RollLink::SaveDc { dc, .. } = armed.link else {
+                    return None;
+                };
+                Some(format!("{}, DC {dc}", self.source_of(armed)))
+            });
+            match self.save_roll(row, bonus, ability, mode, against) {
                 Ok(total) => self.set_save(row, Save::Roll(total)),
                 Err(error) => self.error = Some(error),
             }
@@ -1295,7 +1327,7 @@ impl Run {
             self.error = Some("No concentration save is due for this participant.".into());
             return;
         };
-        match self.save_roll(row, bonus, "Constitution", Mode::Normal) {
+        match self.save_roll(row, bonus, "Constitution", Mode::Normal, None) {
             Ok(total) => self.run_command(Command::ConcSave(row, total >= i64::from(dc))),
             Err(error) => self.error = Some(error),
         }
@@ -1424,7 +1456,7 @@ impl Run {
             parts: parts.to_vec(),
         };
         let changes = self.changes(armed.actor);
-        let outcome = self.roll(armed.actor, &link, Mode::Normal, changes, false)?;
+        let outcome = self.roll(armed.actor, None, &link, Mode::Normal, changes, false)?;
         self.cast_armed_spell();
         self.show_save_damage(&outcome);
         self.keep_for_reroll(armed.actor, outcome, Some(self.sorted_targets()));
@@ -2569,6 +2601,7 @@ mod tests {
             run.use_link(spear());
             run.faces([face, 1, 1, 1, 1]);
             let (lines, steps) = (run.log_len(), run.step_count());
+            let (actor, on) = (run.row(ACTOR).name.clone(), run.row(1).name.clone());
             assert_eq!(run.enter_does(), target, "the actor is no target");
             target = Some(Enter::Target(1));
             assert_eq!(run.row_chance(1).is_some(), armor.is_some());
@@ -2578,6 +2611,11 @@ mod tests {
             assert_eq!((run.page.selected, run.panel_row()), (1, ACTOR));
             assert!(run.row_chance(1).is_none() && !run.aims(2), "{verdict}");
             assert_eq!(run.log_len(), lines + 2);
+            // The Log says who did it, to whom and against which armor class.
+            let line = &run.state().log[lines];
+            let start = format!("{actor}, Spear \u{2192} {on}: ");
+            let armor = armor.map_or("to hit".to_owned(), |armor| format!("vs AC {armor}"));
+            assert!(line.starts_with(&start) && line.contains(&armor), "{line}");
             let amount = [String::new(), deals.to_string()][usize::from(deals > 0)].clone();
             assert_eq!(run.amount(), amount, "{verdict}");
             run.enter();
@@ -2585,6 +2623,9 @@ mod tests {
             assert_eq!((dealt, words(&run)), (usize::from(deals > 0), None));
             if deals > 0 {
                 assert_eq!(lost(&run), -deals, "{verdict}");
+                let line = run.last_log();
+                let words = format!("{deals} damage to {on} ({actor}, Spear)");
+                assert!(line.starts_with(&words), "{line}");
             }
             let done = (run.log_len(), run.hps());
             run.enter();
@@ -2783,7 +2824,7 @@ mod tests {
         );
         assert!(
             run.logged("2 damage to Guard 2") == 1
-                && run.logged("10 damage to Guard 3, 3 from temporary HP; 10 HP left.") == 1,
+                && run.logged("Fire Breath), 3 from temporary HP; 10 HP left.") == 1,
             "{:?}",
             run.state().log
         );

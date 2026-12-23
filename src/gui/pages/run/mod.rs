@@ -11,6 +11,7 @@ mod footer;
 mod header;
 mod keys;
 mod live;
+mod log;
 mod measure;
 mod panel;
 mod roster;
@@ -65,7 +66,7 @@ pub struct State {
     card: std::cell::RefCell<crate::gui::pages::reader::entry::combat::Reading>,
     panel_scrolls: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>>,
     final_scroll: gpui::ScrollHandle,
-    log: std::cell::RefCell<Option<(uuid::Uuid, gpui::ListState)>>,
+    log: std::cell::RefCell<log::Shown>,
     roster_room: f32,
     side_open: bool,
     begin_focus: Option<gpui::FocusHandle>,
@@ -76,20 +77,6 @@ impl State {
     fn panel_scroll(&self, id: &str) -> gpui::ScrollHandle {
         let mut scrolls = self.panel_scrolls.borrow_mut();
         scrolls.entry(id.to_owned()).or_default().clone()
-    }
-
-    /// The Log's list: one row above the lines, and the newest line first.
-    fn log_list(&self, run: &Run) -> gpui::ListState {
-        let mut kept = self.log.borrow_mut();
-        kept.take_if(|(id, _)| *id != run.id());
-        let new = || gpui::ListState::new(1, gpui::ListAlignment::Top, px(400.0));
-        let (_, list) = kept.get_or_insert_with(|| (run.id(), new()));
-        let (had, count) = (list.item_count(), run.state().log.len() + 1);
-        if had != count {
-            let gone = had.saturating_sub(count);
-            list.splice(1..1 + gone, count.saturating_sub(had));
-        }
-        list.clone()
     }
 
     fn copy_button(&self, run: &Run, what: CopyOf, cx: &mut Context<SplatRoot>) -> kit::Button {

@@ -526,7 +526,11 @@ fn a_long_roster_builds_only_the_rows_in_view() {
 
     // An open Log builds the lines in view, and the newest is first.
     on_run(&mut shell, |run| {
-        let lines = (0..500).map(|at| format!("Line {at} of the Log"));
+        let line = |at| match at % 5 {
+            0 => format!("Round {}: Turn {at}’s turn.", 2 + at / 100),
+            _ => format!("Line {at} of the Log"),
+        };
+        let lines = (0..500).map(line);
         run.fixture_state().log.extend(lines);
         run.page.show(Panel::Log);
     });
@@ -777,7 +781,7 @@ fn fight_layouts() {
             run.row_click(index_in(run, OTHER), None);
         });
         enter_is_on(shell, "Roll damage");
-        let beside = roster(shell).size;
+        let lookup = roster(shell).size;
         shell.click("Stop");
         shell.press("ctrl-shift-d");
         shell.expect_unclipped("Roll dice");
@@ -880,7 +884,6 @@ fn fight_layouts() {
             play(shell, Command::Damage(row, amount));
         }
         select(shell, "Cinder Wolf 4");
-        shell.expect_contains("Sync on · Not connected");
         let still = shell.expect_unclipped("id:run-undo");
         assert_eq!(still, undo, "no notice and no step moves Undo");
         // The chosen row keeps its face beside its menu, and no mark stands without its word.
@@ -898,9 +901,18 @@ fn fight_layouts() {
             !words.is_empty() && !alone,
             "a mark without its word: {words:?}"
         );
+        // Two rows of header: the turn and who is next, then Undo and the fight's menu.
         let next = shell
             .text_bounds(|words| words.starts_with("Next: "))
             .unwrap();
+        let title = shell.target_starting("Turn heading: ");
+        let title = shell.expect_unclipped(&*title);
+        let menu = shell.expect_unclipped("Fight menu");
+        assert!(
+            still.bottom() - title.top() <= px(92.0) && menu.center().y == still.center().y,
+            "{title:?} {still:?} {menu:?}"
+        );
+        let beside = next.left() >= title.right() && title.size.height >= px(20.0);
         let due = shell.text_bounds(|words| words.ends_with("DC 10"));
         assert!(
             due.is_some_and(|at| list.contains(&at.center())),
@@ -939,6 +951,8 @@ fn fight_layouts() {
         on_run(shell, Run::undo);
 
         // One press reaches the outcome; the result keeps the roster and its Undo.
+        shell.click("Fight menu");
+        shell.capture_step("fight-phases__18-fight-menu");
         shell.click("End fight…");
         whole(shell, &["Outcome", "Back to fight"]);
         shell.capture_step("fight-phases__07-outcome");
@@ -954,7 +968,7 @@ fn fight_layouts() {
             ],
         );
         shell.capture_step("fight-phases__08-ended");
-        (panel, beside, log, next.size.height)
+        (panel, lookup, log, beside)
     });
     let height = views.map(|view| view.0.height);
     let beside = views.map(|view| view.1);
@@ -970,8 +984,8 @@ fn fight_layouts() {
         "a wide window adds the Log"
     );
     assert!(
-        views.desktop.3 > views.compact.3,
-        "a wide roster has larger words"
+        views.compact.3 && views.desktop.3 && views.full_4k.3,
+        "who is next stands beside the turn"
     );
 }
 
