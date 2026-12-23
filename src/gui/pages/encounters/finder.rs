@@ -342,15 +342,9 @@ fn results(
             return div().into_any_element();
         }
         let words = if filter.is_empty() {
-            concat!(
-                crate::design::no_matches!(advice),
-                " Check the spelling or choose"
-            )
+            concat!(crate::design::no_matches!(advice), " Check the spelling.")
         } else {
-            concat!(
-                crate::design::no_matches!(advice),
-                " Remove a filter or choose"
-            )
+            concat!(crate::design::no_matches!(advice), " Remove a filter.")
         };
         let title = crate::design::no_matches!(heading "creatures");
         let link = row::packages_link("encounter-packages".into(), cx);
@@ -647,7 +641,7 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
             root.app.encounters.add_saved_group(group);
         }
     });
-    let help = "Add puts available members in the starting roster. For later copies the group for this encounter without changing starting XP.";
+    let help = "Only the starting roster counts toward XP.";
     let panel = kit::v_flex()
         .size_full()
         .gap(S)
@@ -693,9 +687,9 @@ fn saved(root: &SplatRoot, at: usize, group: &Arc<RunGroup>, cx: &mut Context<Sp
         .blocked(group.problem.clone())
         .on_click(page_act(cx, move |page| page.add_saved_group(&adding)));
     let faulty = group.problem.is_some() || !group.warnings.is_empty();
-    let later = kit::Button::quiet(("participant-later", at), "For later")
+    let later = kit::Button::quiet(("participant-later", at), "Keep as a later wave")
         .density(Density::Read)
-        .name(format!("Copy {name} for later"))
+        .name(format!("Keep {name} as a later wave"))
         .hint("Copy this group so it can join during play.")
         .blocked(faulty.then_some("Repair the group before copying it."))
         .on_click(page_act(cx, move |page| {

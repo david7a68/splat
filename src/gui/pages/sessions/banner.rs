@@ -176,10 +176,11 @@ fn draft_warning(
     let warning = |words: String| kit::Message::new(Tone::Warning, words);
     let message = match &draft.state {
         DraftState::Conflict { .. } => {
+            let undo = kit::message::undo_choice(RELOAD_DRAFT);
             let words = match template {
-                true => "Compare both copies. You can undo a reload.",
+                true => format!("Compare both copies. {undo}"),
                 false => {
-                    "Keep writing in your local draft. You can undo a reload. Choose before you open another session."
+                    format!("Keep writing in your local draft. {undo} Choose before you open another session.")
                 }
             };
             warning(format!("{subject} changed on disk. {words}"))

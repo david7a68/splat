@@ -118,6 +118,7 @@ pub struct SaveBar {
     steady: bool,
     discard: Option<SharedString>,
     blocked: Option<SharedString>,
+    reason: Option<SharedString>,
     key: bool,
     on_save: Option<OnClick>,
     on_discard: Option<OnClick>,
@@ -126,6 +127,7 @@ pub struct SaveBar {
 
 impl SaveBar {
     pub fn new(id: &'static str, label: impl Into<SharedString>, save: &Save<'_>) -> Self {
+        let blocked: Option<SharedString> = save.blocked().map(|why| why.to_owned().into());
         Self {
             id,
             label: label.into(),
@@ -134,7 +136,8 @@ impl SaveBar {
             local_draft: false,
             steady: false,
             discard: (save.changed && !save.conflict).then(|| "Discard".into()),
-            blocked: save.blocked().map(|why| why.to_owned().into()),
+            reason: blocked.clone().filter(|why| why != NO_CHANGES),
+            blocked,
             key: true,
             on_save: None,
             on_discard: None,
@@ -149,6 +152,22 @@ impl SaveBar {
         /// The reason under the buttons has its line from the start, so that it moves no field.
         steady(bool),
     }
+    /// Give the reason the width of the whole header, with room for a way to the fault.
+    pub fn reason_line(mut self, action: Option<Button>) -> (Self, gpui::Div) {
+        let reason = self.reason.take().map(|words| {
+            super::secondary_text(words.clone())
+                .truncate()
+                .id(SharedString::from(format!("{}-reason", self.id)))
+                .tooltip(tip(words))
+        });
+        let line = super::h_flex()
+            .min_h(Density::Read.control())
+            .gap(S)
+            .children(reason)
+            .children(action);
+        (self, line)
+    }
+
     /// The words of Discard where another save bar can be on screen too.
     pub fn discard_words(mut self, words: &'static str) -> Self {
         self.discard = self.discard.map(|_| words.into());
@@ -194,8 +213,7 @@ impl RenderOnce for SaveBar {
                     "Splat keeps a local draft. Choose Save to update the file.".into(),
                 )))
             });
-        let why = self.blocked.filter(|why| why != NO_CHANGES);
-        let why = why.map(super::secondary_text);
+        let why = self.reason.map(super::secondary_text);
         let room = self.steady.then(|| Type::Small.line_px());
         super::v_flex()
             .child(

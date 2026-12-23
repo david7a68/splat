@@ -379,6 +379,7 @@ impl Splat {
         self.encounter_section = match self.encounters.reveal {
             Some(Reveal::Note(_, section)) => section,
             Some(Reveal::Run(_)) => EncounterSection::History,
+            Some(Reveal::Paused) => EncounterSection::Ready,
             None => return,
         };
         self.encounter_search_origin = None;

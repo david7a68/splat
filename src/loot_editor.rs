@@ -31,16 +31,23 @@ pub struct Catalogue {
 }
 
 pub fn catalogue(ctx: &StateContext) -> Option<Arc<Catalogue>> {
-    const INDEX: Slot<Arc<Catalogue>> = Slot::new("loot_catalogue");
+    const INDEX: Slot<(u64, Arc<Catalogue>)> = Slot::new("loot_catalogue");
     let content = ctx.get(crate::requests::LINK_INDEX)?;
     let generation = content.generation();
-    if let Some(index) = ctx.get(INDEX)
-        && index.generation == generation
+    let cached = ctx.get(INDEX);
+    if let Some((seen, index)) = &cached
+        && *seen == generation
     {
-        return Some(index);
+        return Some(index.clone());
     }
-    let index = Arc::new(Catalogue::new(content.loot_sources(), generation));
-    ctx.set(INDEX, index.clone());
+    // Saving an encounter refreshes the campaign. Keep the search and the marked
+    // item when the files that supply loot still give the same choices.
+    let sources = content.loot_sources();
+    let index = cached
+        .map(|(_, index)| index)
+        .filter(|index| index.sources == sources)
+        .unwrap_or_else(|| Arc::new(Catalogue::new(sources, generation)));
+    ctx.set(INDEX, (generation, index.clone()));
     Some(index)
 }
 

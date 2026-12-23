@@ -204,6 +204,7 @@ impl EncounterSection {
 pub enum Reveal {
     Note(Uuid, EncounterSection),
     Run(PathBuf),
+    Paused,
 }
 
 #[derive(Clone)]

@@ -532,6 +532,17 @@ fn controls<V: Host>(
                     ),
             ),
         );
+    let save = crate::design::Save {
+        changed: true,
+        wrong: Some("Correct the count before saving.".into()),
+        ..Default::default()
+    };
+    let review = kit::Button::quiet("g-row", "Show the row")
+        .density(theme::Density::Read)
+        .on_click(press(cx, "Show the row"));
+    let (bar, reason) = kit::SaveBar::new("g-draft", "Save encounter", &save)
+        .on_discard(press(cx, "Discard"))
+        .reason_line(Some(review));
     let controls = v_flex()
         .gap(S)
         .child(
@@ -541,6 +552,7 @@ fn controls<V: Host>(
                 })),
         )
         .child(undo_pane("Rook", px(420.), "Undo remove Rook", cx))
+        .child(v_flex().child(bar).child(reason))
         .child(
             div().h(px(160.)).child(
                 kit::DraftComparison::new(

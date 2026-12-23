@@ -712,7 +712,11 @@ impl Paused {
                 taken(root, started);
                 cx.notify();
             }
-            None => root.show_page(crate::Page::Encounters, cx),
+            None => {
+                root.app.encounters.return_to(None);
+                root.app.encounters.reveal = Some(crate::encounters::Reveal::Paused);
+                root.show_page(crate::Page::Encounters, cx);
+            }
         })
     }
 

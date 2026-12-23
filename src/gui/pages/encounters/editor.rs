@@ -280,6 +280,7 @@ fn head(
         .on_discard(page_act(cx, move |page| page.discard()));
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
+    let (bar, reason) = bar.reason_line(review);
     let start = page.start_button().filter(|_| !group);
     let (help, running) = start
         .as_ref()
@@ -294,7 +295,6 @@ fn head(
         .min_w(PANEL_MIN_WIDTH)
         .items_start()
         .gap(S)
-        .children(review)
         .child(div().flex_1().min_w_0().child(bar))
         .children(start.map(|start| start_buttons(&start, state.changed, cx)));
     let toolbar = kit::wrapping_row()
@@ -315,7 +315,7 @@ fn head(
             .child(toolbar.child(actions))
             .child(name.max_w(width.max(PANEL_MIN_WIDTH))),
     };
-    head.children(help.map(kit::help))
+    head.child(reason).children(help.map(kit::help))
 }
 
 fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> Div {
@@ -590,7 +590,7 @@ fn roster(
     };
     let (key, words) = (draft.key, draft.notes.as_str().to_owned());
     let loot_owned = draft.loot_owned();
-    let placeholder = "What you read to the table, then your tactics. The fight shows this before the first turn.";
+    let placeholder = "Read this to the table. Then your tactics.";
     let notes = notes(root, key, "Read-aloud and notes", placeholder, window, cx);
     let groups = owned_groups(root, window, cx);
     let loot = if loot_owned {
@@ -952,7 +952,7 @@ fn members(
     for (at, line) in lines.iter().enumerate() {
         column = column.child(row::row(root, table, line, (at, lines.len()), window, cx));
     }
-    let placeholder = "When they arrive, what they want. Markdown is fine.";
+    let placeholder = "When they arrive and what they want.";
     let editor = notes(root, key, "Group notes", placeholder, window, cx);
     match writing {
         Some(writing) => {

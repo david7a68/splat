@@ -12,7 +12,7 @@ opens a saved fight at its current turn. **Edit encounter** opens the prepared e
    twelve creatures you added in this window and campaign first. Hover over
    **Add** to see how the creature would change the starting XP and difficulty.
    In **Groups**, **Add** puts available members in the starting roster.
-   **For later** copies the complete group into this encounter as reinforcements.
+   **Keep as a later wave** copies the complete group into this encounter as reinforcements.
    You can edit the copy without changing the original or the starting XP.
 3. Add participants and choose their sides. **Party** and **Enemies** are
    hostile to each other. Choose **Other…** to name your own side. A new side
@@ -52,7 +52,8 @@ remove the entry before starting.
 
 Under **Loot**, type a reward and press Enter, or choose one of these actions.
 
-- **Add item…** searches the campaign and its packages. Filter by rarity, set the quantity and
+- **All items…** opens a scrolling list. Type in the same field to search the campaign and its
+  packages. Filter by rarity, set the quantity and
   use **Add** to add a link, or **Add as text** to keep the words you typed. Select the item
   name to open its source in Lookup.
 - **Roll on a table…** lets you choose a campaign roll table. Set the number of rolls.
@@ -67,7 +68,7 @@ creature search. To give a creature its own loot, select **Edit** on its roster 
 
 An encounter group is a set of creatures you can add together. Use **Groups**
 in the builder to find a shared group. **Add** uses all members who can join
-now. **For later** copies a group for this fight only. If a member cannot
+now. **Keep as a later wave** copies a group for this fight only. If a member cannot
 join, repair the group before copying it.
 
 - Select **New group** in Encounters, or on Session in **Events** under **Group**. Add creatures and set their counts and changes.

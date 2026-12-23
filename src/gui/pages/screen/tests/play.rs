@@ -211,11 +211,26 @@ fn a_paused_fight_resumes_from_the_screen() {
     assert_eq!((shell.page(), open), (Page::Run, Some(path)));
 
     let mut shell = Shell::sized("resume-pick", Seed::LargeRosters, 960., 1080.);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.click_starting("Groups");
+    shell.type_in(
+        "Search encounters, groups and fights by name",
+        "No such fight",
+    );
+    shell.type_in("New encounter", "The bridge");
     new_session_on_page(&mut shell, "The ferry");
     shell.click("Play session");
     shell.choose_menu("More actions for this session", "Paused fights (3)");
     assert_eq!(shell.page(), Page::Encounters);
+    assert!(
+        !shell.encounter_editor_open(),
+        "Paused fights opens the list"
+    );
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+    let resume = shell.target_starting("id:detail-resume:");
+    shell.expect_unclipped(&resume);
+    shell.click("Resume The bridge");
+    assert!(shell.encounter_dirty());
 }
 
 /// One row of tiles, with free room below.

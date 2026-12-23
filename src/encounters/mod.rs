@@ -397,15 +397,18 @@ impl Encounters {
     }
 
     pub fn save_state(&self, fault: Option<&Fault>) -> design::Save<'static> {
-        let reading = self.snapshot.is_none().then(|| STILL_READING.into());
+        let (wrong, waits) = match fault {
+            Some(fault) if fault.tone == Tone::Info => (None, Some(fault.words.clone().into())),
+            Some(fault) => (Some(fault.words.clone().into()), None),
+            None => (None, self.snapshot.is_none().then(|| STILL_READING.into())),
+        };
         design::Save {
             changed: self.encounter_dirty(),
-            wrong: fault.map(|fault| fault.words.clone().into()),
-            waits: reading,
-            conflict: false,
+            wrong,
+            waits,
             failed: self.save_error().is_some(),
             saved: self.open.saved == Some(Ok(())),
-            repair: None,
+            ..Default::default()
         }
     }
 
