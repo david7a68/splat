@@ -761,20 +761,19 @@ fn missing(room: &Room, section: &Section, add: Option<bool>, name: Option<Strin
     View::empty(words.clone(), Some(row.children(choose).into_any_element())).warned(words)
 }
 
-/// The events of the session in play, for its empty What happened.
+/// The events of the session, for its empty What happened.
 fn add_events(room: &Room, section: &Section, session: Option<Uuid>) -> Option<AnyElement> {
     use crate::sessions::page::evening::events_of;
     let app = &room.root.app;
     let session = session.filter(|_| section.heading == crate::sessions::WHAT_HAPPENED)?;
     let any = !events_of(&app.timeline, session).is_empty();
-    let playing = any && app.sessions.live_place()?.session == session;
     let link = room.link("add-events", "Add the events so far", move |root, _, _| {
         let app = &mut root.app;
         let events = events_of(&app.timeline, session);
         let added = app.sessions.add_evening(session, &events, &[]);
         super::super::taken(root, added);
     });
-    playing.then(|| link.into_any_element())
+    any.then(|| link.into_any_element())
 }
 
 fn open_link(

@@ -398,7 +398,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         words.unwrap_or_default().trim().to_owned()
     };
     let happened = section(&mut shell, "What happened");
-    assert_eq!(happened, "- Shrine of Cinders: Party won");
+    assert_eq!(happened, "- Shrine of Cinders: Party won, round 1");
     assert_eq!(section(&mut shell, "People and places"), "- [[Venn]]");
     shell.capture("play-combat__added__1200x800");
     shell.expect_no_target("Add 1 event and 1 new note", "it is in the note");
