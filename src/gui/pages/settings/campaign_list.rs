@@ -332,10 +332,9 @@ pub(crate) fn campaign_form(
     }
     form = form.child(kit::help(crate::campaigns::FOLDER_HELP));
     if !c.import_open() {
-        let scope = kit::UndoScope::new("local-campaign-add");
+        let scope = kit::PaneStop::new("local-campaign-add");
         let clear = kit::acts(
             "local-add",
-            &scope,
             c.forms.shown(|owner| owner == "local"),
             cx,
             |r| &mut r.app.campaigns,
@@ -356,7 +355,7 @@ pub(crate) fn campaign_form(
     .into_any_element()
 }
 
-pub(super) fn list_lock(root: &SplatRoot) -> Option<&'static str> {
+pub(crate) fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.lock(root.app.blocked_switch())
 }
 

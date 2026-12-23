@@ -235,7 +235,6 @@ fn footer(
     root: &SplatRoot,
     connected: bool,
     linked: bool,
-    scope: &kit::UndoScope,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let party = &root.app.party;
@@ -301,7 +300,6 @@ fn footer(
     let acts = party.acts.newest_first();
     lines.extend(kit::acts(
         "party-acts",
-        scope,
         acts,
         cx,
         |root| &mut root.app.party,
@@ -310,7 +308,6 @@ fn footer(
     let acts = party.by_hand.acts.newest_first();
     lines.extend(kit::acts(
         "party-hand-acts",
-        scope,
         acts,
         cx,
         |root| &mut root.app.party.by_hand,
@@ -392,7 +389,7 @@ pub(crate) fn render(
     let page = kit::v_flex()
         .size_full()
         .child(kit::page_header_with("Party", jump, actions));
-    let scope = kit::UndoScope::new("party-page");
+    let scope = kit::PaneStop::new("party-page");
     let body = if reviewing {
         pending::pane(root, cx)
     } else if empty {
@@ -419,8 +416,8 @@ pub(crate) fn render(
         .on_click(kit::clicked(cx, review_changes));
         results.push(kit::button::flush_line([review]).into_any_element());
     }
-    results.extend(inventory::footer(root, &scope, cx));
-    results.extend(footer(root, connected, linked, &scope, cx));
+    results.extend(inventory::footer(root, cx));
+    results.extend(footer(root, connected, linked, cx));
     page.child(
         scope
             .column()

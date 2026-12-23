@@ -14,8 +14,6 @@ kit::key_table::actions! {
         TempHp [Chord::Alt("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
-        Undo [Chord::Ctrl("z")] => "Undo a fight step. After you type in Amount, it edits the field",
-        Redo [Chord::CtrlShift("z")] => "Redo the step Undo took back",
         Select [Chord::Plain("up"), Chord::Plain("down")] => "Select another row",
         KeyboardRow [Chord::Ctrl("up"), Chord::Ctrl("down")] =>
             "Move the keyboard\u{2019}s row and keep the targets",
@@ -43,7 +41,7 @@ kit::key_table::actions! {
 
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
-        "A letter alone never changes the fight. A digit goes to Amount, also from Conditions and Lookup. When Notes is open, words that you type in the page go to Notes.",
+        "A letter alone never changes the fight. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes.",
     )]
 }
 
@@ -178,7 +176,6 @@ fn take_key(
 }
 
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> bool {
-    let ended = matches!(run.state().phase, Phase::Ended { .. });
     let setup = run.state().phase == Phase::Setup;
     if setup && action == RunKey::RollNpcs {
         run.roll_npcs(run.initiative().grouping);
@@ -199,10 +196,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
     }
     if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
         run.close_arrivals();
-        return true;
-    }
-    if (setup || ended) && action == RunKey::Redo {
-        run.redo();
         return true;
     }
     if run.state().phase != Phase::Running {
@@ -247,8 +240,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
                 run.arm_by_number(number);
             }
         }
-        RunKey::Undo => run.undo(),
-        RunKey::Redo => run.redo(),
         RunKey::Next => run.next_turn(),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),

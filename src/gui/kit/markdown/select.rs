@@ -3,7 +3,7 @@
 use super::placed::Hidden;
 use super::words::Line as Drawn;
 use super::{Block, Row, draw, source};
-use crate::gui::kit::{self, layer, spelling, undo_key};
+use crate::gui::kit::{self, layer, spelling};
 use crate::gui::theme::MIN_TARGET;
 use crate::lookup::NoteFile;
 use gpui::{
@@ -617,7 +617,7 @@ pub(crate) fn cancel(window: &Window, cx: &mut App) {
 }
 
 pub(crate) fn copy(_: &gpui_base::input::Copy, window: &mut Window, cx: &mut App) {
-    if !undo_key::layer_open(window, cx)
+    if !layer::open(window, cx)
         && !kit::field::typing(window)
         && let Gesture::Selected(press, head) = &state(window, cx).gesture
         && let Some(text) = press.copy(*head)
@@ -665,7 +665,7 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
             if !phase.capture() {
                 return;
             }
-            let own = event.button == MouseButton::Left && !undo_key::layer_open(window, cx);
+            let own = event.button == MouseButton::Left && !layer::open(window, cx);
             let event = match own {
                 true => Event::Down(event.position),
                 false => Event::Cancel,

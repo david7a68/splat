@@ -5,7 +5,7 @@ pub mod history;
 pub mod view;
 
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, parse_signed};
+use crate::design::{Acts, ResultOrder, parse_signed};
 use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
@@ -148,10 +148,8 @@ pub struct Trackers {
     /// The results of deletions from a history, by house rule note and entry.
     pub deleted: Acts<Trackers>,
     made: HashMap<String, Rc<Made>>,
-    /// By object: the act that the DM added to the Timeline, its event, and whether it is there.
-    added: HashMap<String, (Rc<Made>, String, bool)>,
-    /// Where the last act was made: Ctrl+Z works there.
-    pub pressed_in: AskedIn,
+    /// Each add points at the Timeline's own ticket.
+    added: HashMap<ResultOrder, (Rc<Made>, String, bool)>,
     pub asking: Option<Asking>,
     focus_asking: bool,
     unticked: HashSet<Tick>,
@@ -423,7 +421,6 @@ impl Trackers {
     /// day at the click, `now`, to be the one on screen.
     fn act(
         &mut self,
-        from: &AskedIn,
         (object, name): (String, &str),
         now: Option<Clock<'_>>,
         act: Act<'_>,
@@ -458,18 +455,17 @@ impl Trackers {
             title,
             words,
         });
-        self.pressed_in = from.clone();
         self.made.insert(made.object.clone(), made.clone());
-        self.show(&made, true);
+        self.show(&made);
         true
     }
 
     /// The result of an act. It offers `Add to Timeline` until the event is there.
-    fn show(&mut self, made: &Rc<Made>, add: bool) {
-        let (undone, added) = (made.clone(), made.clone());
+    fn show(&mut self, made: &Rc<Made>) {
+        let undone = made.clone();
         let undo = format!("Undo: {}", made.label);
         self.acts
-            .done(&made.object, &made.words, undo, move |trackers| {
+            .checked(&made.object, &made.words, undo, move |trackers| {
                 trackers.take_back(&undone)
             });
         let raised = self.state.due.iter().map(|notice| &notice.id).find(|id| {
@@ -481,11 +477,15 @@ impl Trackers {
                 trackers.wants_notice = Some(notice.clone());
             });
         }
-        if add {
-            self.acts.offer("Add to Timeline", move |trackers| {
+        self.offer_event(made);
+    }
+
+    fn offer_event(&mut self, made: &Rc<Made>) {
+        let added = made.clone();
+        self.acts
+            .offer_on(&made.object, "Add to Timeline", move |trackers| {
                 trackers.wants_timeline = Some(added.clone());
             });
-        }
     }
 
     /// Undo an act. When later changes need it, its result offers to delete it in their place.
@@ -494,6 +494,9 @@ impl Trackers {
             removal(rules, today, ledger, &made.entries, true)
         };
         let done = self.commit(undo).map(|_| ());
+        if done.is_err() {
+            self.acts.remove_offer(&made.object, "Add to Timeline");
+        }
         let refused = undo(&self.rules, &self.ledger, &self.today);
         let depends = |why: &String| why.starts_with("Undo or delete “");
         if done.is_err() && refused.as_ref().is_err_and(depends) {
@@ -518,34 +521,44 @@ impl Trackers {
             self.acts.refuse(words);
             return None;
         }
-        self.show(&made, false);
+        self.acts.remove_offer(&made.object, "Add to Timeline");
         Some(made)
     }
 
-    pub fn event_added(&mut self, made: Rc<Made>, event: String) {
-        self.added.insert(made.object.clone(), (made, event, true));
+    pub fn event_added(&mut self, made: Rc<Made>, event: String, ticket: ResultOrder) {
+        self.added.retain(|_, (old, ..)| old.object != made.object);
+        self.added.insert(ticket, (made, event, true));
+    }
+
+    pub fn shows_event(&self, ticket: ResultOrder) -> bool {
+        self.added.contains_key(&ticket)
     }
 
     /// The result of an act offers `Add to Timeline` while its event is not there.
     pub fn follow_events(&mut self, there: impl Fn(&str) -> bool) {
         let mut added = std::mem::take(&mut self.added);
-        added.retain(|object, (made, event, was)| {
+        added.retain(|_, (made, event, was)| {
+            let object = &made.object;
             let last = self.made.get(object);
             let last = last.is_some_and(|last| Rc::ptr_eq(last, made));
             let last = last && self.acts.of(object).is_some();
             if last && *was != there(event) {
                 *was = !*was;
-                self.show(made, !*was);
+                if *was {
+                    self.acts.remove_offer(object, "Add to Timeline");
+                } else {
+                    self.offer_event(made);
+                }
             }
             last
         });
         self.added = added;
     }
 
-    fn press(&mut self, action: &ActionRef, asked: Option<i64>, from: &AskedIn) -> bool {
+    fn press(&mut self, action: &ActionRef, asked: Option<i64>) -> bool {
         let object = view::line_object(&action.tracker, action.line.as_deref());
         let act = Act::Press { action, asked };
-        self.act(from, (object, &action.label), None, act)
+        self.act((object, &action.label), None, act)
     }
 
     /// An action that asks for an amount opens its field in view `from`. Any other is done now.
@@ -555,7 +568,7 @@ impl Trackers {
         if quick.is_some_and(Quick::asks) {
             self.ask(Asked::Amount(action.clone()), String::new(), from);
         } else {
-            self.press(action, None, from);
+            self.press(action, None);
         }
     }
 
@@ -611,7 +624,7 @@ impl Trackers {
         let amount = parse_signed(&asking.typed).filter(|n| i32::try_from(*n).is_ok());
         let done = match (&asking.asked, amount) {
             (_, None) => false,
-            (Asked::Amount(action), amount) => self.press(action, amount, from),
+            (Asked::Amount(action), amount) => self.press(action, amount),
             (Asked::Value(line), Some(value)) => {
                 let (key, instance) = (line.tracker.as_str(), line.line.as_deref());
                 let name = place_name(&self.rules, key, instance);
@@ -621,7 +634,7 @@ impl Trackers {
                     value,
                 };
                 let object = view::line_object(key, instance);
-                self.act(from, (object, &name), None, act)
+                self.act((object, &name), None, act)
             }
         };
         if !done && asking.still_shown(&self.rules) {
@@ -638,26 +651,19 @@ impl Trackers {
         );
     }
 
-    pub fn end(&mut self, drawn: &Notice, act: Act<'_>, from: &AskedIn, now: Clock<'_>) {
+    pub fn end(&mut self, drawn: &Notice, act: Act<'_>, now: Clock<'_>) {
         let (object, name) = (view::notice_id(&drawn.id), drawn.name(&self.rules));
-        self.act(from, (object, &name), Some(now), act);
+        self.act((object, &name), Some(now), act);
     }
 
-    pub fn press_done(&mut self, drawn: &Notice, ticks: &[Tick], from: &AskedIn, now: Clock<'_>) {
+    pub fn press_done(&mut self, drawn: &Notice, ticks: &[Tick], now: Clock<'_>) {
         let ticked: Vec<bool> = ticks.iter().map(|tick| self.ticked(tick)).collect();
         let ticked = &ticked;
-        self.end(drawn, Act::Done { drawn, ticked }, from, now);
+        self.end(drawn, Act::Done { drawn, ticked }, now);
     }
 
     /// Roll a notice's table, or take the typed die. A wrong typed die rolls nothing.
-    pub fn roll(
-        &mut self,
-        drawn: &Notice,
-        roll: &DueRoll,
-        automatic: bool,
-        from: &AskedIn,
-        now: Clock<'_>,
-    ) {
+    pub fn roll(&mut self, drawn: &Notice, roll: &DueRoll, automatic: bool, now: Clock<'_>) {
         let words = self.typed_roll(&roll.key).trim().to_owned();
         let typed = roll.number(&words);
         if typed.is_none() && (!automatic || !words.is_empty()) {
@@ -670,7 +676,7 @@ impl Trackers {
             table,
             typed,
         };
-        if self.act(from, (object, &roll.label), Some(now), act) {
+        if self.act((object, &roll.label), Some(now), act) {
             self.rolls.remove(&roll.key);
         }
     }

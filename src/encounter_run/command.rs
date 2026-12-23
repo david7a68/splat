@@ -96,7 +96,10 @@ impl Run {
             _ => None,
         };
         let arrival = joins.is_some() || matches!(command, C::MoveArrivalBefore(..));
-        let edited = self.steps.last().filter(|step| step.typed == typed);
+        let edited = self
+            .steps
+            .last()
+            .filter(|step| step.applied() && step.typed == typed);
         let edited = edited.filter(|_| typed.is_some()).cloned();
         let mut before = self.state.clone();
         if let Some(step) = &edited {
@@ -153,14 +156,15 @@ impl Run {
         let cast_done = cast.as_ref().map(|cast| cast.number);
         let step = Step::between(before, next.clone());
         self.install(next);
-        self.undone.clear();
-        self.push_step(Step {
+        self.push_step(
             label,
-            typed,
-            cast,
-            file,
-            ..step
-        });
+            Step {
+                typed,
+                cast,
+                file,
+                ..step
+            },
+        );
         (self.dock.reroll, self.dock.offer) = (None, None);
         self.error = None;
         self.notice = (rolled || !(turns.is_empty() || arrival)).then_some(line);

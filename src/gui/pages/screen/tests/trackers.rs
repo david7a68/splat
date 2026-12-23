@@ -74,13 +74,7 @@ fn a_quick_action_is_the_trackers_own_act() {
     let from_tile = newest(&mut shell);
     result_at_footer(&mut shell, "Undo: Enter room");
     shell.press("f6 ctrl-z");
-    assert_eq!(
-        clock(&mut shell),
-        10,
-        "Ctrl+Z in another tile is not this one's"
-    );
-    shell.press("alt-1 ctrl-z");
-    assert_eq!(clock(&mut shell), 0, "in the tile it is its Undo");
+    assert_eq!(clock(&mut shell), 0, "Undo from another tile");
     shell.press("ctrl-t");
     shell.choose_menu("More actions for Elapsed race time", "Edit tracker…");
     shell.type_text("Lap time");
@@ -431,7 +425,7 @@ fn the_due_tile_is_the_trackers_due_list() {
             let trackers = &mut root.app.trackers;
             let first = trackers.due_rows[0].clone();
             let ticks: Vec<_> = first.checks.into_iter().map(|(_, tick)| tick).collect();
-            trackers.press_done(&first.notice, &ticks, &AskedIn::Trackers, now);
+            trackers.press_done(&first.notice, &ticks, now);
         });
     };
     finish_first(&mut shell);
@@ -537,4 +531,8 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
     shell.click_through(&["Add to Timeline", "Show event"]);
     assert_eq!(shell.page(), Page::Timeline);
+    shell.click(&undo);
+    shell.click("DM screen");
+    shell.press("f6 ctrl-z");
+    assert_eq!(clock(&mut shell), now - 10, "one ticket for the event");
 }

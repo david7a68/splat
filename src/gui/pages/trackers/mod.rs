@@ -208,26 +208,25 @@ pub(crate) fn preview_data(root: &SplatRoot, limit: usize) -> Vec<String> {
     due.chain(values).take(limit).collect()
 }
 
-pub(crate) fn results(
-    root: &SplatRoot,
-    scope: &kit::UndoScope,
-    cx: &Context<SplatRoot>,
-) -> Vec<AnyElement> {
+pub(crate) fn keep_place(root: &mut SplatRoot) -> &mut Trackers {
+    root.pages.trackers.hold.pressed.set(true);
+    &mut root.app.trackers
+}
+
+pub(crate) fn results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let app = &root.app;
-    let events = app.tracker_events.newest_first();
-    let events =
-        events.filter(|act| act.refused.is_some() || app.timeline.position(&act.object).is_some());
     let mut lines = kit::acts(
         "tracker-events",
-        scope,
-        events,
+        app.timeline
+            .acts
+            .newest_first()
+            .filter(|act| app.trackers.shows_event(act.id)),
         cx,
-        |root| &mut root.app,
-        |app| &mut app.tracker_events,
+        |root| &mut root.app.timeline,
+        |book| &mut book.acts,
     );
     lines.extend(kit::acts(
         "tracker-forms",
-        &root.pages.lookup.undo_scope(),
         app.tracker_forms.acts.newest_first(),
         cx,
         |root| &mut root.app,
@@ -235,13 +234,9 @@ pub(crate) fn results(
     ));
     lines.extend(kit::acts(
         "trackers-acts",
-        scope,
         app.trackers.acts.newest_first(),
         cx,
-        |root| {
-            root.pages.trackers.hold.pressed.set(true);
-            &mut root.app.trackers
-        },
+        keep_place,
         |trackers| &mut trackers.acts,
     ));
     lines
@@ -423,14 +418,13 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
     let mut footer = if root.app.page == crate::Page::Screen {
         Vec::new()
     } else {
-        results(root, &root.pages.lookup.undo_scope(), cx)
+        results(root, cx)
     };
     let beside_settings = root.app.page == crate::Page::Campaign
         && root.app.campaign_tab() == crate::CampaignTab::RunSettings;
     if !beside_settings {
         let made = root.app.encounters.made_rule();
-        let scope = root.pages.lookup.undo_scope();
-        let made = super::encounters::settings::acts("trackers-made-rule", &scope, made, cx);
+        let made = super::encounters::settings::acts("trackers-made-rule", made, cx);
         if root.app.page == crate::Page::Screen {
             super::screen::embed(root, made);
         } else {
@@ -660,7 +654,7 @@ fn due_row(
             move |root: &mut SplatRoot| {
                 let now = clock_now(&mut root.app.timeline);
                 let trackers = &mut root.app.trackers;
-                trackers.roll(&notice, &roll, automatic, &HERE, now)
+                trackers.roll(&notice, &roll, automatic, now)
             }
         };
         let button = kit::Button::quiet(roll_id, kit::field::roll_label(&typed, &roll.label))
@@ -718,7 +712,7 @@ fn due_row(
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
             let now = clock_now(&mut root.app.timeline);
-            root.app.trackers.press_done(&notice, &ticks, &HERE, now)
+            root.app.trackers.press_done(&notice, &ticks, now)
         }));
     let mut finish = kit::flex_row()
         .flex_none()
@@ -730,7 +724,7 @@ fn due_row(
         let notice = row.notice.clone();
         move |root: &mut SplatRoot| {
             let now = clock_now(&mut root.app.timeline);
-            root.app.trackers.end(&notice, act(&notice), &HERE, now)
+            root.app.trackers.end(&notice, act(&notice), now)
         }
     };
     if !row.checks.is_empty() || row.dismiss_series.is_some() {

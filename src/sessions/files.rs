@@ -93,12 +93,16 @@ impl Sessions {
 
     /// The results of the open session, or of the templates.
     pub fn acts_here(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
+        self.acts.shown(self.shown_owners())
+    }
+
+    pub fn shown_owners(&self) -> impl Fn(&str) -> bool + use<> {
         let templates = self.on_templates();
         let owners = [EACH_PAGE, self.selected.unwrap_or(EACH_PAGE)].map(|id| id.to_string());
-        self.acts.shown(move |owner| match templates {
+        move |owner| match templates {
             true => owner.starts_with("template:"),
             false => owners.iter().any(|own| own == owner),
-        })
+        }
     }
 
     fn draft_for(&mut self, key: &str) -> Option<&mut Draft> {

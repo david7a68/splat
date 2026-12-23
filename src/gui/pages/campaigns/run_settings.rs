@@ -36,11 +36,10 @@ pub(crate) fn render(
     };
     let save = root.app.encounters.run_save(&active);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
-    let scope = kit::UndoScope::new("run-settings");
     let notes = root.app.encounters.run_settings_notes();
     let mut footer = settings::notes("run-settings-note", notes, cx);
     let results = root.app.encounters.settings_results(None);
-    footer.extend(settings::acts("run-settings-footer", &scope, results, cx));
+    footer.extend(settings::acts("run-settings-footer", results, cx));
     let warnings = root.app.encounters.rule_warnings(&active);
     let warnings = settings::notes("run-rule-warnings", warnings, cx);
     let mut initiative = kit::v_flex().child(kit::field(
@@ -187,7 +186,7 @@ pub(crate) fn render(
     }
     let layout = kit::FormLayout::new(root.page_width(window, cx));
     let groups = layout.groups(initiative, rules);
-    let mut pane = Pane::form("run-settings", &scope)
+    let mut pane = Pane::form("run-settings")
         .children(warnings)
         .child(groups.pt(S));
     if let Some(save) = save {

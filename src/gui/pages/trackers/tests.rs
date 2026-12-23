@@ -363,7 +363,7 @@ fn change_a_tracker() {
         shell.click("Draft · Patrols");
         shell.click("Discard draft");
         if name == "Suspicion" {
-            shell.click_through(&["1 older result", undo, "Undo discard tracker draft"]);
+            shell.click_through(&[undo, "Undo discard tracker draft"]);
             shell.expect_contains("The house rules changed.");
             shell.expect_no_target("Draft · Patrols", "the tracker no longer exists");
             shell.expect_no_target("Open note", "the note no longer exists");
@@ -520,7 +520,7 @@ fn change_a_tracker() {
     assert_eq!(fs::read_to_string(dir.join("Other.md")).unwrap(), copy);
 }
 
-/// Acts with their results: each tracker line keeps its own last Undo.
+/// Each tracker press has its own Undo.
 #[test]
 fn quick_actions_amounts_and_values() {
     let mut shell = Shell::new("trackers-race", Seed::Campaign);
@@ -535,8 +535,13 @@ fn quick_actions_amounts_and_values() {
     assert!(!shell.trackers_open());
     shell.press("ctrl-t");
     expect_focus(&mut shell, "Enter room");
-    shell.press("ctrl-z");
-    assert_eq!(value(&mut shell, "race_clock", None), 0, "Ctrl+Z: its Undo");
+    shell.click("Enter room");
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(
+        value(&mut shell, "race_clock", None),
+        0,
+        "both tracker presses"
+    );
     // A sync gives the actions another order. Ctrl+T comes back to the action, not to its place.
     shell.press("ctrl-t");
     let words = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();
@@ -644,11 +649,17 @@ fn quick_actions_amounts_and_values() {
             && words.contains("Timeline.md")
     ));
     shell.capture("trackers__08-undo-add-refused__1200x800");
-    fs::write(&timeline, saved).unwrap();
+    fs::write(&timeline, &saved).unwrap();
     let folder = timeline.parent().unwrap();
     fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
     shell.click(undo_add());
     assert!(shell.has_text(|words| words.contains("The timeline was not saved. ")));
+    assert_eq!(
+        events(&mut shell),
+        count + 1,
+        "the refused event stays for retry"
+    );
+    assert_eq!(fs::read(&timeline).unwrap(), saved);
     fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
     shell.click(undo_add());
     let left = fs::read_to_string(&timeline).unwrap();

@@ -110,7 +110,7 @@ pub mod tabs;
 pub mod text;
 pub mod title;
 pub mod tooltip;
-pub mod undo_key;
+pub(crate) mod undo_key;
 pub mod virtual_list;
 pub mod world_type;
 
@@ -141,6 +141,7 @@ pub use note_editor::{
     Attached, EditAnswer, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor, NoteHandle,
     NoteKey, NoteLink, NoteLinks, NoteRead,
 };
+pub use pane_step::PaneStop;
 pub use panes::{FormLayout, ListDetail, Pane};
 pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
@@ -156,7 +157,7 @@ pub use text::{
 };
 pub use title::{page_header, page_header_with};
 pub use tooltip::WithTooltip;
-pub use undo_key::{Undo, UndoScope};
+pub use undo_key::undo_button;
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 
 use gpui::{ParentElement, SharedString, Styled};
