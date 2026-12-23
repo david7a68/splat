@@ -281,6 +281,7 @@ impl SplatRoot {
     ) {
         let redo = keys::is(keys::AppKey::Redo, event, cx);
         if !redo && !keys::is(keys::AppKey::Undo, event, cx)
+            || self.app.page == Run && super::menu::any_open(window, cx)
             || self.app.window_dialog_open()
             || super::dialog::any_open(window, cx)
             || super::field::typing(window)

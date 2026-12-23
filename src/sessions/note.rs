@@ -126,7 +126,10 @@ impl Sessions {
         let (mut back, mut expected) = (before.to_owned(), after.to_owned());
         self.acts.swap(
             format!("scene-task:{session}"),
-            format!("Changed task “{}”.", plain_links(after)),
+            format!(
+                "Changed task “{}”",
+                plain_links(crate::sessions::bare(after))
+            ),
             "Undo task",
             move |sessions| {
                 sessions
