@@ -167,8 +167,11 @@ This reference describes how Splat behaves across pages. The
   changed on disk since Splat read it keeps its words and is named in the
   result. Undo of a rename gives each file that is as the rename left it its
   exact words back. In a file that changed since, only the links go back, so
-  other words, another event and another rename stay. A file that the rename
-  did not write keeps its links. The result stands on the note that came back
+  other words, another event and another rename stay. The same applies when
+  the exact words would lead to another note that now has the old name. A file
+  that the rename did not write keeps its links. So does a file that changed
+  since and had a link with the new name before the rename, because Splat
+  cannot tell its links apart. The result stands on the note that came back
   and names each file that keeps the new name. Undo of **Update links** keeps
   a file that changed since, and names it. When a property or an event names
   the note without a link, **Rename** refuses and names that file. It also

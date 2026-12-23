@@ -3,7 +3,10 @@
 use super::{file_fault::read_note, *};
 use crate::{
     design::Acts,
-    link_rename::{self, Follows, LinkEdits, LinkReport, Linking, Place, PlannedEdits, Renames},
+    link_rename::{
+        self, Asked, Follows, LinkEdits, LinkReport, Linking, Place, PlannedEdits, Renames,
+        Returns, Seen, To,
+    },
     lookup::{Changed, GeneratedCard, NoteFile, RelativeLink},
 };
 use splat::content::{
@@ -762,7 +765,8 @@ impl Moved {
             .at_file(now, &self.to)
             .ok_or_else(|| batch::Refusal::Changed.words(Path::new(&self.to)))?;
         let target = Target::of(&index.items[at].entry, index);
-        let (_, mut back) = plan_links(campaign, index, at, (&self.from, &self.name), false)?;
+        let links = NoteLinks::new(index, at, &self.from, &self.name);
+        let (_, mut back) = plan_links(campaign, &links, false)?;
         back.done(&self.from);
         let writes: Vec<_> = self.links.paths().collect();
         target.settled(texts, index, campaign.id, &writes)?;
@@ -774,7 +778,7 @@ impl Moved {
             &self.before,
         )?;
         let stays = format!("It still links to {}.", path_and_stem(&self.to).1);
-        self.links.restore(&mut back, &stays);
+        let back = self.links.back(back, &links, &stays);
         texts.moved(campaign, Some(before), &self.from);
         Ok(back.write().report)
     }
@@ -793,7 +797,8 @@ fn plan_move(
         true => path_and_stem(to).1,
         false => &item.entry.name,
     };
-    let (before, mut edits) = plan_links(campaign, index, at, (to, name), retitle.is_some())?;
+    let links = NoteLinks::new(index, at, to, name);
+    let (before, mut edits) = plan_links(campaign, &links, retitle.is_some())?;
     let own = edits.take_after(&campaign.path, to);
     let mut after = own.unwrap_or_else(|| before.clone());
     if let Some(keep_alias) = retitle {
@@ -805,17 +810,22 @@ fn plan_move(
     Ok((before, after, edits))
 }
 
-/// The words of the note, and the edits of each link to it when it gets this path and name. A file
-/// that names the note without a link refuses the act, or keeps the name and is in the result.
+/// The words of the note, and the edits of each link to it when it gets its new path and name. A
+/// file that names the note without a link refuses the act, or keeps the name and is in the result.
 fn plan_links(
     campaign: &Campaign,
-    index: &ContentIndex,
-    at: usize,
-    (to, name): (&str, &str),
+    links: &NoteLinks<'_>,
     refuse: bool,
 ) -> Result<(String, PlannedEdits), String> {
+    let &NoteLinks {
+        now: index,
+        at,
+        from,
+        to,
+        name,
+        ..
+    } = links;
     let entry = &index.items[at].entry;
-    let from = entry.path.as_str();
     let renamed = entry.name != name;
     let sessions = sessions_folder(campaign, index);
     let book = sessions.join(timeline::FILE);
@@ -828,13 +838,6 @@ fn plan_links(
         |path: &str| format!("{path} changed while the files were checked. Nothing was renamed.");
     let before = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
     let (old_stem, new_stem) = (path_and_stem(from).1, path_and_stem(to).1);
-    let links = NoteLinks {
-        now: index,
-        then: index.after_move(at, to, name),
-        at,
-        from,
-        to,
-    };
     let link = |place: Place<'_>, name: &str| links.link(place, name);
     let markdown = |path: &str, to: &str, angled: bool| links.markdown(path, to, angled);
     let renames = Renames {
@@ -1020,10 +1023,10 @@ fn plan_timeline(
         true => &campaign.path,
         false => sessions,
     };
-    let mut stays = Vec::new();
+    let mut asked = Asked::default();
     let edit = file_fault::read_indexed_note(campaign, &path).and_then(|before| {
         let text = splat_content::normalise_line_endings(&before);
-        let find = |words: &str| renames.in_body(&path, words, &mut stays);
+        let find = |words: &str| renames.in_body(&path, words, &mut asked);
         let unread = "Splat could not read it with the new name, so its links stay. Change them in Obsidian.";
         let (after, day_stays) = timeline::formats::map_words(&text, find).ok_or(unread)?;
         if after.is_some() || day_stays {
@@ -1033,11 +1036,11 @@ fn plan_timeline(
             return Err(unread.into());
         }
         if day_stays {
-            stays.push("The title of a day keeps the old link. Save the Timeline in Splat, then change the title.".into());
+            asked.stays.push("The title of a day keeps the old link. Save the Timeline in Splat, then change the title.".into());
         }
         Ok(after.map(|after| (before, after)))
     });
-    edits.include(root, path, edit, stays);
+    edits.include(root, path, edit, asked);
 }
 
 /// The links to one note before and after its file moves.
@@ -1047,9 +1050,49 @@ struct NoteLinks<'a> {
     at: usize,
     from: &'a str,
     to: &'a str,
+    /// The name of the note after the move.
+    name: &'a str,
 }
 
-impl NoteLinks<'_> {
+impl Returns for NoteLinks<'_> {
+    fn comes_back(&self, path: &str, link: &Seen) -> bool {
+        match (&link.to, &link.new) {
+            (To::Name(key, name), Some(new)) => {
+                let key = key.as_deref();
+                let value = self.is_value(Place { path, key }, new);
+                self.leads(&self.then, path, name, value.unwrap_or_default())
+            }
+            (To::Markdown(to, _), _) => self.leads_by_path(&self.then, path, to),
+            (To::Card(file), _) => file == self.to,
+            (To::Name(..), None) => false,
+        }
+    }
+
+    fn is_caught(&self, path: &str, link: &Seen) -> bool {
+        let follows = match &link.to {
+            To::Name(key, name) => {
+                let key = key.as_deref();
+                self.link(Place { path, key }, name)
+            }
+            To::Markdown(to, angled) => self.markdown(path, to, *angled),
+            To::Card(file) => return file == self.from,
+        };
+        follows != Ok(None)
+    }
+}
+
+impl<'a> NoteLinks<'a> {
+    fn new(now: &'a ContentIndex, at: usize, to: &'a str, name: &'a str) -> Self {
+        Self {
+            now,
+            then: now.after_move(at, to, name),
+            at,
+            from: &now.items[at].entry.path,
+            to,
+            name,
+        }
+    }
+
     /// The answer of a press on the link. The value of a World field leads to a note of the
     /// campaign before an entry of the Library, so it can lead where the same link in a text asks.
     fn leads(&self, index: &ContentIndex, path: &str, name: &str, value: bool) -> bool {
@@ -1134,15 +1177,17 @@ impl NoteLinks<'_> {
         format!("No link from there leads only to {to}, so “{link}” stays.")
     }
 
+    fn leads_by_path(&self, index: &ContentIndex, path: &str, destination: &str) -> bool {
+        let from = NoteFile::new(Uuid::nil(), path);
+        match index.relative_link(destination, Some(&from)) {
+            Some(RelativeLink::Note(at, _)) => at == self.at,
+            Some(RelativeLink::Name(name, _)) => self.leads(index, path, &name, false),
+            _ => false,
+        }
+    }
+
     fn markdown(&self, path: &str, destination: &str, angled: bool) -> Follows {
-        let leads = |index: &ContentIndex, destination: &str| {
-            let from = NoteFile::new(Uuid::nil(), path);
-            match index.relative_link(destination, Some(&from)) {
-                Some(RelativeLink::Note(at, _)) => at == self.at,
-                Some(RelativeLink::Name(name, _)) => self.leads(index, path, &name, false),
-                _ => false,
-            }
-        };
+        let leads = |index, destination: &str| self.leads_by_path(index, path, destination);
         let old_stem = path_and_stem(self.from).1;
         let (new_path, new_stem) = path_and_stem(self.to);
         let named = RelativePath::of(destination)

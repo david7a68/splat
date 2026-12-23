@@ -1798,6 +1798,201 @@ fn an_undo_of_a_rename_keeps_what_came_since_in_the_same_files() {
     }
 }
 
+/// `Written::back` decides each row by what the file holds now and by where its links lead.
+#[test]
+fn an_undo_of_a_rename_gives_each_file_one_answer() {
+    enum Since {
+        Nothing,
+        Words(&'static str),
+        Gone,
+        /// Another rename wrote the file, and its Undo took that back.
+        Again,
+    }
+    use Since::*;
+    let earlier = Some("Before the rename, it had a link with the new name too.");
+    let changed = Some("");
+    let (note, map) = ("Routes/Ferry.md", "Canvases/Map.canvas");
+    let cards = |moved: u8, [a, b]: [&str; 2]| -> &'static str {
+        let card = |id: &str, file: &str| {
+            format!(
+                r#"{{"id":"{id}","type":"file","file":"{file}","x":{moved},"y":0,"width":9,"height":9}}"#
+            )
+        };
+        let nodes = [card("a", a), card("b", b)].join(",");
+        format!(r#"{{"nodes":[{nodes}],"edges":[]}}"#).leak()
+    };
+    let rook = "NPCs/Rook.md";
+    // The file, its words before the rename, what came since, whether another note has the old
+    // name now, the words after the Undo, and why the result names the file.
+    let rows = [
+        (
+            note,
+            "[[hob]], [him](Hob.md).\n",
+            Nothing,
+            false,
+            "[[hob]], [him](Hob.md).\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]]. [[Rook]].\n",
+            Nothing,
+            false,
+            "[[hob]]. [[Rook]].\n",
+            None,
+        ),
+        // The exact words would lead to the other note.
+        (
+            note,
+            "[him](Hob.md).\n",
+            Nothing,
+            true,
+            "[him](NPCs/Hob.md).\n",
+            None,
+        ),
+        (note, "[[hob]].\n", Nothing, true, "[[NPCs/Hob]].\n", None),
+        (
+            note,
+            "[[NPCs/hob]].\n",
+            Nothing,
+            true,
+            "[[NPCs/hob]].\n",
+            None,
+        ),
+        (
+            note,
+            "---\nguide: '[[hob]]'\n---\n",
+            Nothing,
+            true,
+            "---\nguide: '[[NPCs/Hob]]'\n---\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]]. [[Rook]].\n",
+            Nothing,
+            true,
+            "[[Rook]]. [[Rook]].\n",
+            earlier,
+        ),
+        (
+            note,
+            "[[hob]].\n",
+            Words("Rain. [[Rook]].\n"),
+            false,
+            "Rain. [[Hob]].\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]].\n",
+            Words("Rain. [[Rook]].\n"),
+            true,
+            "Rain. [[NPCs/Hob]].\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]].\n",
+            Words("Rain.\n"),
+            false,
+            "Rain.\n",
+            changed,
+        ),
+        // Splat cannot tell the links of the rename from the others.
+        (
+            note,
+            "[[Hob]] guards. [[Rook]] is a tavern.\n",
+            Words("[[Rook]] guards. [[Rook]] is a tavern. Rain.\n"),
+            false,
+            "[[Rook]] guards. [[Rook]] is a tavern. Rain.\n",
+            earlier,
+        ),
+        (
+            note,
+            "[[Hob]]. [later](../NPCs/Rook.md)\n",
+            Words("[[Rook]]. [later](../NPCs/Rook.md) Rain.\n"),
+            false,
+            "[[Rook]]. [later](../NPCs/Rook.md) Rain.\n",
+            earlier,
+        ),
+        (
+            map,
+            cards(1, [HOB, rook]),
+            Words(cards(5, [rook, rook])),
+            false,
+            cards(5, [rook, rook]),
+            earlier,
+        ),
+        (
+            map,
+            cards(1, [HOB, "a.png"]),
+            Words(cards(5, [rook, "a.png"])),
+            false,
+            cards(5, [HOB, "a.png"]),
+            None,
+        ),
+        (note, "[[Hob]].\n", Gone, false, "", None),
+        (
+            note,
+            "[[hob]] meets [[Ash]].\n",
+            Again,
+            false,
+            "[[hob]] meets [[Ash]].\n",
+            None,
+        ),
+        (
+            note,
+            "[[hob]] meets [[Ash]].\n",
+            Again,
+            true,
+            "[[NPCs/Hob]] meets [[Ash]].\n",
+            None,
+        ),
+    ];
+    for (path, before, since, taken, after, why) in rows {
+        let case = format!("{path}: {before}");
+        let mut desk = Desk::hob(&[("NPCs/Ash.md", "Alone.\n"), (path, before)]);
+        desk.rename(HOB, "Rook", false).unwrap();
+        assert_ne!(desk.read(path), before, "the rename wrote {case}");
+        match since {
+            Nothing => {}
+            Words(words) => desk.put(path, words),
+            Gone => fs::remove_file(desk.dir.path().join(path)).unwrap(),
+            Again => {
+                desk.load();
+                desk.rename("NPCs/Ash.md", "Elm", false).unwrap();
+                desk.load();
+                desk.undo_file_act("Undo rename Elm").unwrap();
+            }
+        }
+        if taken {
+            desk.put("Routes/Hob.md", "Another Hob.\n");
+        }
+        desk.load();
+        desk.undo_file_act("Undo rename Rook").unwrap();
+        assert_eq!(desk.read(HOB), hob(), "{case}");
+        match after {
+            "" => assert!(!desk.exists(path), "{case}"),
+            after => assert_eq!(desk.read(path), after, "{case}"),
+        }
+        let acts = desk.files.acts.newest_first();
+        let said = acts
+            .map(|act| act.words.clone())
+            .find(|words| words.starts_with("Kept "));
+        match why {
+            None => assert_eq!(said, None, "{case}"),
+            Some(why) => {
+                let said = said.unwrap_or_default();
+                assert!(
+                    said.starts_with(&format!("Kept {path}: {why}")),
+                    "{case} {said}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_rename_names_a_session_folder_that_is_missing() {
     let gone = tempfile::tempdir().unwrap().path().join("Sessions");

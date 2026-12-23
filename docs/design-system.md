@@ -2305,9 +2305,10 @@ link leads to the note after the move: when the new name leads to another file f
 the root of the campaign. The result names each file that keeps the old name and each file or folder that Splat
 could not read. **Rename and keep alias** also keeps the old name as an alias. A refusal shows beside the field
 and the dialog stays open. Rename and its Undo wait for unsaved words in each file that they write, and name
-that file. The Undo takes back the links also in a file that changed since, and keeps its other words. Show each
-file that keeps the new name on the note that came back. When a property or a Timeline event uses the name as
-plain text, name that file and move nothing.
+that file. The Undo gives a file that holds the words of the rename its exact words back, if its links then lead
+to the note. In each other file it takes back only the links. A file that changed and had a link with the new
+name before the rename keeps its links. Show each file that keeps the new name on the note that came back. When
+a property or a Timeline event uses the name as plain text, name that file and move nothing.
 
 **Delete** refuses while another note, a session or a draft uses the note. Show the first three files as links,
 with **Copy file list** for all of them. Then open the next note of the list, or the previous one. An Undo of a
