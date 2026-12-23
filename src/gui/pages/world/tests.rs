@@ -2784,9 +2784,8 @@ fn world_rows_go_to_another_place() {
     let before = std::fs::read(&path).unwrap();
     assert!(shell.drag_starts(&row(rook)), "a row drags");
     shell.drag_target(&row(rook), &row(hall));
-    let said: Vec<_> = shell.visible_words().collect();
     shell.reload_index(Some(rook));
-    assert_eq!(place(&mut shell, rook), Some(hall), "{said:?}");
+    assert_eq!(place(&mut shell, rook), Some(hall), "the drag moved it");
     shell.expect_world_note(keep, "the open note stays");
     shell.capture("world-moves");
     shell.click("Undo change to Place");
@@ -2809,7 +2808,7 @@ fn world_rows_go_to_another_place() {
     shell.type_text("Long Hall");
     shell.press("enter");
     shell.reload_index(Some(rook));
-    assert_eq!(place(&mut shell, rook), Some(hall));
+    assert_eq!(place(&mut shell, rook), Some(hall), "the menu moved it");
     shell.right_click(&row(hall));
     shell.click("New NPC here…");
     let named = shell.read_app(|app| {
@@ -2897,7 +2896,8 @@ fn world_at_960() {
         before,
         "the open note keeps the width of its name"
     );
-    let rows = shell.expect_bounds("Notes", "the list");
+    let rows = Query::under("column-world_list_panel", "Notes");
+    let rows = shell.expect_bounds(rows, "the list");
     let filter = shell.expect_bounds("Filter notes", "the filter");
     let questions = shell.target_starting("Questions · ");
     let questions = shell.expect_bounds(questions.as_str(), "the questions");

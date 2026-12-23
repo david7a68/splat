@@ -761,7 +761,7 @@ fn place_commands(root: &SplatRoot, id: Uuid, rows: &mut Vec<kit::RowCommand<Spl
     if crate::world::edit::editable(&index.items[at], &index) {
         rows.push(kit::RowCommand::menu(
             "Move to…",
-            move |root: &mut SplatRoot, _, cx| {
+            move |root: &mut SplatRoot, window, cx| {
                 let Some(index) = root.app.lookup.index() else {
                     return;
                 };
@@ -770,6 +770,7 @@ fn place_commands(root: &SplatRoot, id: Uuid, rows: &mut Vec<kit::RowCommand<Spl
                     page.press_open(&index, at, None);
                     page.reader.open_item(&index.items[at]);
                     page.reader.press_change("in");
+                    super::reader::values::open_places(window, cx);
                 }
                 cx.notify();
             },

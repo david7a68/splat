@@ -36,6 +36,11 @@ fn picker_id(host: Host, key: &str) -> gpui::ElementId {
     host.id(format!("world-picker-{key}"))
 }
 
+/// Opens the choices of the place in the World reader, for a press outside the reader.
+pub(in crate::gui::pages::world) fn open_places(window: &mut Window, cx: &mut gpui::App) {
+    kit::picker::open(picker_id(Host::World, "in"), window, cx);
+}
+
 fn choices_id(host: Host, field: InlineField) -> gpui::ElementId {
     host.id(("world-usual", field as u64))
 }

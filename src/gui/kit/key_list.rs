@@ -1202,8 +1202,11 @@ impl<V: 'static> Keys<V> {
                     true => div().child(trigger.listed()),
                     false => trigger.on_row_hover(),
                 };
+                // Over the words, the button has the fill of its row.
+                let open = object == keys.start;
+                let fill = if open { c.selected } else { c.hover };
                 end = end.child(slot.when(keys.menus_over, |slot| {
-                    slot.rounded(RADIUS_CONTROL).bg(c.raised)
+                    slot.rounded(RADIUS_CONTROL).bg(fill)
                 }));
             }
             let mut frame = super::menu::shows_on_hover(div())
