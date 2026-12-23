@@ -78,13 +78,22 @@ impl FightStatus<'_> {
     }
 }
 
-/// Where a manual entry goes. A rest for a continued fight uses the chosen session.
+/// Where a manual entry goes.
 #[derive(Clone, Copy)]
 pub enum Insertion<'a> {
     Here(Kind, Option<&'a str>),
     FirstDay(Option<&'a str>),
     DayHere(Option<&'a str>),
     FightRest(&'a str),
+}
+
+impl<'a> Insertion<'a> {
+    pub fn after(self) -> Option<&'a str> {
+        match self {
+            Self::Here(_, id) | Self::FirstDay(id) | Self::DayHere(id) => id,
+            Self::FightRest(id) => Some(id),
+        }
+    }
 }
 
 pub fn kind_icon(kind: Kind) -> &'static str {
@@ -1288,19 +1297,30 @@ impl Book {
         }
     }
 
+    /// The successor in the file must have been the successor on screen too.
+    /// A save, a rename or moving the pair together leaves the gap intact.
+    pub fn check_gap(&self, drawn: &Shape, after: Option<&str>) -> Result<(), &'static str> {
+        let now = self.gap(after)?;
+        let changed = "The timeline changed. Nothing moved.";
+        let then = match after {
+            Some(id) => drawn.at.get(id).ok_or(changed)? + 1,
+            None => 0,
+        };
+        let same = match self.events.get(now) {
+            Some(next) => drawn.at.get(&next.id) == Some(&then),
+            None => then == drawn.days.len(),
+        };
+        same.then_some(()).ok_or(changed)
+    }
+
     pub fn insert(
         &mut self,
         entry: Insertion<'_>,
-        destination: Option<Uuid>,
+        session: Option<Uuid>,
     ) -> Result<String, &'static str> {
         use Insertion::*;
-        let anchor = match entry {
-            Here(_, id) | FirstDay(id) | DayHere(id) => id,
-            FightRest(id) => Some(id),
-        };
+        let anchor = entry.after();
         let gap = self.gap(anchor)?;
-        let above = gap.checked_sub(1).map(|at| &self.events[at]);
-        let mut session = above.map_or(destination, |e| e.session);
         let changed = "The timeline changed. Check where Day 1 starts.";
         let kind = match entry {
             FirstDay(_) => return self.start_clock(session).ok_or(changed),
@@ -1308,12 +1328,9 @@ impl Book {
             DayHere(_) => Kind::Day,
             Here(kind, _) => kind,
             FightRest(_) => {
-                let fight = above
-                    .filter(|e| e.run.is_some())
+                self.events[gap - 1]
+                    .run
                     .ok_or("This event is no longer a linked fight. No rest added.")?;
-                if fight.sessions().nth(1).is_some() {
-                    session = destination;
-                }
                 Kind::LongRest
             }
         };

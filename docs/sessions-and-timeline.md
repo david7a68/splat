@@ -381,10 +381,12 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   keys and Enter to open a result.
 - Use **Ctrl+N** to choose an event to add. To fill a gap, point at the line beside the events and
   press **+**, choose **Add event after…** on the row above or press **Ctrl+Enter** on that row.
-  The new event takes that row’s session and goes immediately after it, even with filters on.
+  The new event goes immediately after that row. A session filter sets its session. With no session
+  filter it takes the row’s session. Undo takes you to the next visible event or the last one left.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Drag it to the gap or use
   **Place after** to move it farther. Press **Escape** to cancel a drag. You can undo a move from **Events** or
-  Timeline while the event and the order are unchanged.
+  Timeline while the event and the order are unchanged. If a sync splits the two events around
+  a gap, choose the gap again before you move or insert an event.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
   Before the first day, checks show the time since departure, such as **After 8 hours**.
   Choose **Roll**, or type a die result and press Enter or **Use roll**.
@@ -401,9 +403,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   adds its own event when it begins. If you edit that event, Undo of the start clears its result
   and keeps your edits and links. **Redo** puts the result back on the same event.
 - Use **Record fight** for a manual record. To plan a fight, use the session plan.
-  A fight linked to combat keeps its kind. Check the session shown under
-  **Add long rest**. For a fight that continued in another session, use **Add to**
-  to choose where the rest goes. Choose **Add long rest** under **Linked fight**,
+  A fight linked to combat keeps its kind. A long rest after it goes in the session where
+  the fight started. To use a session where it continued, filter by that session first.
+  Choose **Add long rest after this fight**,
   then **Count for starting HP** if the rest should restore HP in that session.
 - If you start a session during a fight, choose **Move it here** to move that
   fight's Timeline event. **Started in** identifies the first session and

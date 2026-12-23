@@ -3064,7 +3064,7 @@ A press opens Trackers at the notice or the upcoming mark.
 filter by kind, a search that fills the space and a filter that shows the short session name.
 The search reads titles, places, notes, results and checks;
 `day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
-The filter line counts the events it would otherwise hide.
+Reserve room for the count of events outside the filters so the fields stay in place as the DM types.
 
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
@@ -3072,10 +3072,13 @@ new events. A session filter sets this destination until the filter clears. A ch
 the DM leaves Timeline. Play stays in its own session.
 
 To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
-Ctrl+Enter. Only the spine shows a plus, with a line to the end of the longer row. A drag of 4 px shows the same
-line. Scroll at the edges and cancel on Escape. The gap belongs to the event above it, even when the next
-event is hidden. A new event takes that session. A moved event keeps its own. Keep the list in place when
-the new row fits. A new event opens with the focus on its title. Enter in Title, How long or Where takes the keyboard to the open row, or to the
+Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of 4 px
+shows the same line. Scroll at the edges and cancel on Escape. Insert immediately after the row, even when
+the next event is hidden. Check that the same two events still surround the gap in the file. The session
+filter comes first, then the row’s session, then **Add to** for a toolbar entry. Show the destination in
+the menu. A moved event keeps its session. Keep the list in place when the new row fits. A new event opens
+at its title. Undo of an insertion returns the keyboard to the next visible row or the last one left.
+Enter in Title, How long or Where takes the keyboard to the open row, or to the
 event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
 **The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days

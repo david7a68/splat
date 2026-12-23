@@ -173,6 +173,9 @@ fn form(
 ) -> gpui::Div {
     let c = colors();
     let focus_title = std::mem::take(&mut root.app.timeline_page.focus_title);
+    if focus_title {
+        root.pages.timeline.form.set_offset(Default::default());
+    }
     let event = root.app.timeline.events()[index].clone();
     let start = root.app.timeline.shape().times[index];
     let words = event.title.clone();
@@ -226,7 +229,7 @@ fn form(
         }
         form = form.child(line).children(entries);
     }
-    let kind = kind_field(&event, cx);
+    let kind = kind_field(root, &event, cx);
     if event.kind == Kind::Day {
         form = form.child(kind);
     } else {
@@ -301,7 +304,7 @@ fn form(
     form
 }
 
-fn kind_field(event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn kind_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let owner = event.id.clone();
     if event.run.is_none() {
         let kinds = Kind::ALL.iter().map(|kind| (*kind, kind.word()));
@@ -313,11 +316,12 @@ fn kind_field(event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
         );
         return kit::field("Kind", None, None, choice);
     }
+    let order = root.app.timeline.shape();
     let rest = kit::Button::quiet(part(&owner, "rest"), "Add long rest after this fight")
         .name("Add long rest after fight")
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
-            super::insert(root, super::Insertion::FightRest(&owner));
+            super::insert(root, super::Insertion::FightRest(&owner), Some(&order));
         }));
     kit::button::flush_line([rest])
 }
@@ -490,6 +494,7 @@ fn after_field(root: &SplatRoot, id: &str, index: usize, cx: &mut Context<SplatR
         }
     };
     let owner = id.to_owned();
+    let order = root.app.timeline.shape();
     let source = pickers::place_after(id.to_owned());
     let key = part(id, "place-after");
     let picker = kit::Picker::new(key, "Place this event after", source, cx)
@@ -502,7 +507,7 @@ fn after_field(root: &SplatRoot, id: &str, index: usize, cx: &mut Context<SplatR
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
             if after != before {
-                super::place(root, &owner, after.as_deref(), None);
+                super::place(root, &owner, after.as_deref(), &order);
                 cx.notify();
             }
             kit::Answer::Took
