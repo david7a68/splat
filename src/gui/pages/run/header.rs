@@ -149,7 +149,7 @@ pub(super) fn path(
     let rolls = reader
         .filter(|reader| reader.signed_in())
         .map(|reader| crate::gui::live_rolls::space(reader, cx));
-    kit::button::inset_toolbar(back)
+    kit::button::flush_toolbar(back)
         .flex_none()
         .flex_wrap()
         .child(

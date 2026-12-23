@@ -85,7 +85,7 @@ impl Scene {
             }
         }));
         Some(
-            kit::button::inset_toolbar(advance)
+            kit::button::flush_toolbar(advance)
                 .flex_wrap()
                 .items_start()
                 .gap_y(gpui::px(0.))

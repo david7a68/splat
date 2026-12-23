@@ -779,7 +779,7 @@ fn due_row(
             .density(Density::Read)
             .blocked(roll.blocked)
             .on_click(kit::clicked(cx, submit(true)));
-        let mut controls = kit::button::inset_toolbar(button).flex_wrap();
+        let mut controls = kit::button::flush_toolbar(button).flex_wrap();
         let warned = roll.warning(&typed).map(warning);
         if let Some(reason) = roll.blocked {
             controls = controls.child(kit::secondary_text(reason));

@@ -86,9 +86,10 @@ pub fn render(
         .child(switcher)
         .child(kit::gap(S))
         .children(nav)
-        .children(review)
-        .children(live);
-    let statuses = div().flex_1().min_h_0();
+        .children(review);
+    // The statuses stand together at the foot, over the panels.
+    let statuses = v_flex().flex_1().min_h_0().justify_end().py(S);
+    let statuses = statuses.children(live.map(|live| div().flex_none().child(live)));
     div()
         .id("rail")
         .flex()
@@ -99,7 +100,7 @@ pub fn render(
         .border_r(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .child(top.flex_none())
-        .child(statuses.child(kit::scroll_column("rail-statuses", slot)))
+        .child(statuses.child(kit::scroll_column("rail-statuses", slot).fit()))
         .child(lower_group(root, shown, window, cx).flex_none())
 }
 
@@ -322,7 +323,7 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     .to_owned();
     let updating = app.party.connected() && app.party.busy();
     let second = updating.then_some("Updating");
-    let indent = theme::ICON_SLOT - XS;
+    let indent = kit::status::ICON_WIDTH + XS;
     v_flex()
         .id("rail-account")
         .pl(XS)
@@ -386,7 +387,7 @@ fn lower_group(
     let on_session = app.page == Page::Sessions;
     let waiting = app.notes_gave_way && !on_session;
     let open = app.sessions.notes_open && !on_session;
-    let notes = NavItem::new("nav-notes", icons::DRAFT, "Notes")
+    let notes = NavItem::new("nav-notes", icons::NOTES, "Notes")
         .key("Ctrl+J")
         .selected(open && !waiting)
         .waiting(waiting)

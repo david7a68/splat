@@ -606,7 +606,7 @@ pub(super) fn render(
         .compact()
         .on_click(kit::clicked(cx, new_canvas));
     head = if root.pages.canvas.names.is_empty() {
-        head.child(new)
+        head.child(new.flush())
     } else if space < px(288.) {
         let new = kit::IconButton::new("canvas-new", icons::ADD, "New canvas");
         head.child(tabs(

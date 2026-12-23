@@ -133,8 +133,9 @@ impl RenderOnce for Row {
             colors().hover
         };
         let id = self.press.id.clone();
-        // The list draws the button of the row's menu over the end of the row.
-        let menu = self.listed.is_some_and(|listed| listed.menu);
+        // The list draws the button of the row's menu over the end of the row. The chosen row
+        // shows it, so its name stops there. The button of another row covers the name on hover.
+        let menu = self.selected && self.listed.is_some_and(|listed| listed.menu);
         let mut row = super::h_flex()
             .id(id.clone())
             .w_full()

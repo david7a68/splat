@@ -162,7 +162,7 @@ pub(super) fn render(
             .name(label)
             .on_click(page_act(cx, Encounters::back));
         return editor
-            .child(kit::button::inset_toolbar(back))
+            .child(kit::button::flush_toolbar(back))
             .child(
                 div()
                     .flex_1()
@@ -301,7 +301,7 @@ fn head(
         .items_center()
         .gap_x(S)
         .gap_y(XS)
-        .child(kit::button::inset_toolbar(back))
+        .child(kit::button::flush_toolbar(back))
         .children(running);
     let name = div().min_w_0().child(name);
     let head = match layout {
@@ -534,7 +534,7 @@ fn roster(
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 root.ctx.set(PARTY_OPEN, !open);
             }));
-        column = column.child(kit::button::inset_toolbar(fold));
+        column = column.child(kit::button::flush_toolbar(fold));
     }
     // The tabs have the cost beside them.
     let cost = cost(root).filter(|_| !matches!(layout, Layout::Tabs(_)));

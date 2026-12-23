@@ -163,7 +163,7 @@ The colour-distance test keeps changed participants and damaged HP distinct from
 
 Every control the app draws is at least 24 px (WCAG 2.5.8, `MIN_TARGET`). The exception is the scroll bar,
 which is `SCROLL_BAR_WIDTH` (8 px) in a lane that the column keeps for it; the wheel, the touchpad and the page
-keys also scroll. Tab steps over it. No app control or text lies over a scroll bar or a splitter: the press
+keys also scroll. At rest its thumb is half as wide and quiet, and it fills the lane under the pointer. Tab steps over it. No app control or text lies over a scroll bar or a splitter: the press
 there belongs to the bar or the splitter. A reader table's sideways bar has its own lane below the last row.
 While that lane is below view, the bar floats up to the reader's visible bottom edge, and the lane goes with
 it: rows pass under the lane's hairline, as they pass under the fixed header at the top, so the bar never covers
@@ -186,7 +186,8 @@ by an accent line. Left and Right move its edge by `L`. Home, or a double-click 
 width, which follows the window again. Save a width only when the edge moves. Each handle has an accessible name.
 Show its keys and reset action on hover and in its accessible description. Keep the same rail width on every page, including Run.
 
-Pin the live microphone status below the page links, above the notices that scroll.
+The statuses stand at the foot of the rail, above Lookup. Pin the live microphone status above the
+notices that scroll.
 Keep Lookup, Trackers, Notes, Settings and the account line at the bottom of the rail.
 Use the account’s second line for progress so that Connected stays on one line.
 Keep Ctrl+K, Ctrl+T and Ctrl+J visible in all states. Mark the open panel with the selected
@@ -233,9 +234,9 @@ cells and Enter moves down.
 
 Reserve two `Small` lines below Settings for the account. A one-line status leaves the second
 line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
-sync) share one scrolling area between Campaign and Lookup. Show faults first, then waiting
+sync) share one area just above Lookup, which scrolls when they do not fit. Show faults first, then waiting
 work, then information. Keep the page items and the lower controls fixed. Line up status icons
-with the page icons. Underline links that go straight to one item. Use a caret for a choice of
+and words with the icons and names of the pages. Underline links that go straight to one item. Use a caret for a choice of
 destinations and an information button for details. A failed connection opens the account and its reason. Tab order follows
 reading order. Show `Trackers not read` in the status area only when the ledger, the manifest or
 a house rule note in play cannot be read. Otherwise show the Due count in the icon slot of
@@ -416,7 +417,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
-| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
+| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `flush_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. `on_row_hover` shows it only under the pointer. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
 | File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()` | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
@@ -542,7 +543,8 @@ A window's state never goes in a GPUI global: the design lint finds one (`window
 **Row menus**
 
 - A row menu is a quiet `⋯` over the right end of the row, named `More actions for <name>`. It shows on
-  the active or hovered row. Right-click, Shift+F10, the Menu key and the button open the same commands
+  the active or hovered row. Only the active row keeps room for it; on another row it covers the end of
+  the name while the pointer is there. Right-click, Shift+F10, the Menu key and the button open the same commands
   for the same object. The menu holds Remove and Delete.
 - `kit::KeyList` draws the button. A list with its own rows marks each with `menu::shows_on_hover` and uses
   `IconButton::on_row_hover`, which is no Tab stop.
@@ -621,13 +623,15 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - Give `button::line` one or more actions at the text edge. It hangs a quiet button's padding in the
   gutter, so its words start at the edge. Where a splitter or scroll area leaves no gutter, use
   `flush_line`. After a field or at the right edge, use `inline_line`.
-- Start a row of actions and other content with `button::toolbar(first)`, or `inset_toolbar(first)`
-  inside a clip. Add fields, counts or status after it.
+- Start a row of actions and other content with `button::toolbar(first)`, or `flush_toolbar(first)`
+  where there is no gutter. Add fields, counts or status after it.
 - A label wider than its room ends with `…`. Its accessible name and its hover keep the whole label. The
   rows above do this for each button (`Button::fit`). `Button::width(window)` measures the configured
   button.
 - End a form with `button::form_actions(cancel, commit)`, or `inline_form_actions` beside a field.
   A destructive choice comes last, `L` after the safe ones. See [Inline creation](#inline-creation).
+- `Button::key_when(words, shown)` keeps the width of the button when its key does not act now, and the
+  words stand in the middle.
 - A blocked button, section heading, checkbox or switch stays in the Tab order. Hover and keyboard
   focus show the reason, which is also its accessible description. It is dim at rest and at full
   contrast while it has the keyboard. Enter, Space and a click do nothing.

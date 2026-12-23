@@ -290,7 +290,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 details
                     .flex_1()
                     .min_h_0()
-                    .child(kit::button::inset_toolbar(back))
+                    .child(kit::button::flush_toolbar(back))
                     .child(pane.child(form).messages(footer)),
             )
             .into_any_element();

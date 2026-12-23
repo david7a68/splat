@@ -941,7 +941,7 @@ impl Room<'_, '_> {
         let row = if given.below {
             let button = button.map(|button| match given.under.is_some() {
                 true => in_row(button),
-                false => in_row(kit::button::inset_toolbar(button)).ml(-XS),
+                false => in_row(kit::button::flush_toolbar(button)),
             });
             let line = kit::h_flex().flex_none().gap(XS).children(given.under);
             let line = line.children(button).children(asides);
