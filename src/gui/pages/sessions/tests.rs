@@ -1386,30 +1386,59 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
             shell.press("alt-left");
         }
     }
-    // A form and a scene keep the keyboard on the way back. The note takes none of their words.
+    // Each text of the session, by each way: its next letters go where the last ones went, also
+    // when the note's file changes meanwhile. The note takes no word of another field.
+    let ways = [
+        ("Templates", "escape", "a"),
+        ("Templates", "ctrl-alt-3", "b"),
+        ("Templates", "alt-right", "c"),
+        ("Templates", "id:templates-back", "d"),
+        ("World", "ctrl-alt-3", "e"),
+        ("World", "alt-left", "f"),
+    ];
+    shell.update_app(|app| app.sessions.flush());
     let before = note_words(&mut shell);
-    let finish = |shell: &mut Shell| {
-        for (back, letter) in [("escape", "b"), ("ctrl-alt-3", "o"), ("alt-right", "r")] {
-            shell.press("alt-left");
-            assert!(templates(shell), "{back}");
-            shell.press(back);
+    let go_on = |shell: &mut Shell| {
+        for (away, back, letter) in ways {
+            if away == "World" {
+                shell.press("ctrl-alt-5");
+            } else {
+                let opens = (0..4).any(|_| {
+                    shell.press("alt-left");
+                    templates(shell)
+                });
+                assert!(opens, "before {back}");
+            }
+            change_note_outside(shell, |_, file| format!("{file}Gulls.\n"));
+            match back.starts_with("id:") {
+                true => shell.click(back),
+                false => shell.press(back),
+            }
             shell.type_text(letter);
         }
     };
     shell.click_through(&["id:session-actions-button", "Rename…"]);
     shell.type_text("Har");
-    finish(&mut shell);
-    assert_eq!(shell.session_form().title, "Harbor");
+    go_on(&mut shell);
+    shell.click("Date");
+    shell.press("ctrl-a");
+    shell.type_text("Dec");
+    go_on(&mut shell);
+    let form = shell.session_form();
+    assert_eq!(
+        (form.title.as_str(), form.date.as_str()),
+        ("Harabcdef", "Decabcdef")
+    );
     shell.click_through(&["Cancel", "Events", "Add a scene"]);
     shell.type_text("Am");
-    finish(&mut shell);
+    go_on(&mut shell);
     let scene = |app: &crate::Splat| {
         app.sessions
             .scene_field()
             .map(|(_, words)| words.to_owned())
     };
-    assert_eq!(shell.read_app(scene).as_deref(), Some("Ambor"));
-    assert_eq!(note_words(&mut shell), before);
+    assert_eq!(shell.read_app(scene).as_deref(), Some("Amabcdef"));
+    assert_eq!(note_words(&mut shell), before + &"Gulls.\n".repeat(18));
     shell.click("id:plan-scene-cancel");
     // Forward gives the keyboard back to the field and to the text that had it.
     shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
@@ -2382,14 +2411,16 @@ fn a_recorder_that_stops_says_why() {
     shell.click("Not now");
     shell.expect_no_target("Record this session", "the form has the header again");
     shell.click_through(&["Cancel", &retry, "Not now"]);
-    shell.click_through(&["id:session-actions-button", "Rename…", &retry, "Not now"]);
-    shell.click(&retry);
-    assert!(!is_recording(&mut shell), "it asks each time");
-    shell.press("enter");
-    assert!(
-        is_recording(&mut shell),
-        "each question starts at its main act"
-    );
+    shell.click_through(&["id:session-actions-button", "Rename…"]);
+    for end in ["Not now", "escape", "enter"] {
+        shell.click(&retry);
+        assert!(!is_recording(&mut shell), "it asks each time");
+        match end {
+            "Not now" => shell.click(end),
+            _ => shell.press(end),
+        }
+    }
+    assert!(is_recording(&mut shell), "each question starts at its act");
     shell.click_through(&["Cancel", "Stop recording"]);
     shell.expect_no_target(&retry, "the later recording settled it");
     assert!(shell.has_text(|text| text.starts_with("Reason: ") && text.contains("device busy")));
