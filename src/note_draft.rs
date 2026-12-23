@@ -6,6 +6,7 @@ pub mod body;
 pub mod headings;
 
 use crate::file_act::{self, Refusal, WriteUndo, Wrote, write_guarded};
+use crate::file_batch::Print;
 pub use crate::file_batch::not_saved_because;
 use crate::note_editor::{floor_boundary, history::BodyRevision, normalise_line_endings};
 pub use body::NoteBody;
@@ -527,8 +528,15 @@ impl<F: NoteFile> FileDraft<F> {
         WriteUndo::of(&self.write(disk.clone(), text)?)
     }
 
+    /// Whether the file still has the words that this overwrite left, and the draft no others. The
+    /// Undo lives while this holds. The write itself compares the bytes.
+    pub fn as_left_by(&self, undo: &WriteUndo) -> bool {
+        let print = |text: &str| Print::of(text.as_bytes());
+        !self.unsaved() && self.file_text().map(print) == Some(print(undo.written()))
+    }
+
     pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<(), String> {
-        if self.unsaved() || self.file_text() != Some(undo.written()) {
+        if !self.as_left_by(undo) {
             return Err(crate::library::NOTE_CHANGED.into());
         }
         let bytes = undo.replaced().to_owned();
