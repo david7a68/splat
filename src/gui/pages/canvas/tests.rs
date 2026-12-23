@@ -2396,6 +2396,32 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     assert!(!path.exists() && read(&mut shell, MARA) == note);
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), original);
+    // Reuse the path, free it and put the original tab back, in both directions.
+    shell.choose_menu("More actions for Low water", "Remove canvas");
+    shell.type_in("New canvas", "Low water");
+    shell.press("enter");
+    let blank = read(&mut shell, BOARD);
+    shell.click_starting("Undo create");
+    assert!(!path.exists());
+    shell.click_starting("Undo remove");
+    assert!(
+        path.exists() && read(&mut shell, BOARD) == original,
+        "Undo must restore the removed canvas when its name is free again"
+    );
+    shell.expect_unclipped("Card Mara Venn");
+    for (key, expected) in [
+        ("ctrl-shift-z", None),
+        ("ctrl-shift-z", Some(&blank)),
+        ("ctrl-z", None),
+        ("ctrl-z", Some(&original)),
+    ] {
+        shell.press(key);
+        assert_eq!(fs::read_to_string(&path).ok().as_ref(), expected, "{key}");
+        assert_eq!(
+            shell.has_target("Card Mara Venn"),
+            expected == Some(&original)
+        );
+    }
     // Another canvas took the name: Undo keeps it and says why.
     shell.choose_menu("More actions for Low water", "Remove canvas");
     shell.type_in("New canvas", "Low water");
@@ -2404,6 +2430,7 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click("1 older result");
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), new);
+    shell.expect_contains("Low water.canvas already exists");
     shell.choose_menu("More actions for Low water", "Remove canvas");
     shell.click("Party");
     Board::create(&shell.campaign().path, "Outer harbour").unwrap();
