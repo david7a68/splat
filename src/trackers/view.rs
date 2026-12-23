@@ -1,7 +1,7 @@
 //! The words of the trackers: results, refusals, the Due rows and the quick actions.
 use super::{
-    ActionRef, Amount, Change, ChangeLookup, Definition, Does, Effect, Notice, Rules, Says, State,
-    head, mark_of, notice_name, place_name, roll_range, short_name,
+    ActionRef, Amount, Change, ChangeLookup, Definition, Effect, Notice, Rules, Says, State, head,
+    mark_of, notice_name, place_name, roll_range, short_name,
 };
 use crate::design::{parse_signed, signed};
 use crate::trackers::ledger::{Action, Entry, NoticeAct, NoticeRef};
@@ -232,19 +232,23 @@ fn change_words(rules: &Rules, key: &str, line: Option<&str>, change: &Change) -
     format!("{} {amount}", place_name(rules, key, line))
 }
 
-/// All changes of an action that changes more than its own line.
-pub fn effects(rules: &Rules, action: &ActionRef) -> Option<String> {
-    let Does::Changes { changes, .. } = &action.does else {
+/// Show a short amount only when it describes the action on this line.
+fn suffix(action: &ActionRef, changes: &[Change]) -> Option<String> {
+    let [change] = changes else { return None };
+    if action.label.contains(|c: char| c.is_ascii_digit())
+        || change
+            .tracker
+            .as_ref()
+            .is_some_and(|key| key != &action.tracker)
+        || change.instance.is_some() && change.instance != action.line
+    {
         return None;
-    };
-    let elsewhere = |change: &Change| {
-        let key = change.tracker.as_ref().unwrap_or(&action.tracker);
-        *key != action.tracker || change.instance.is_some() && change.instance != action.line
-    };
-    let line = action.line.as_deref();
-    let words = |change| change_words(rules, &action.tracker, line, change);
-    (changes.len() > 1 || changes.iter().any(elsewhere))
-        .then(|| changes.iter().map(words).collect::<Vec<_>>().join(", "))
+    }
+    match (&change.add, change.set) {
+        (_, Some(set)) => Some(format!("={set}")),
+        (Some(Amount::Number(n)), None) => Some(signed(*n)),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -252,7 +256,8 @@ pub struct QuickAction {
     pub reference: ActionRef,
     pub asks: bool,
     pub tracker: String,
-    pub effects: Option<String>,
+    pub effects: String,
+    pub suffix: Option<String>,
 }
 
 pub fn line_actions(
@@ -263,8 +268,14 @@ pub fn line_actions(
 ) -> Vec<QuickAction> {
     let action = |quick| {
         let reference = ActionRef::of(key, line, quick);
+        let (changes, table) = reference.does.parts();
+        let effects = changes
+            .iter()
+            .map(|change| change_words(rules, key, line, change));
+        let roll = table.map(|key| format!("Roll on {}", rules.table_name(key)));
         QuickAction {
-            effects: effects(rules, &reference),
+            effects: effects.chain(roll).collect::<Vec<_>>().join(", "),
+            suffix: suffix(&reference, &changes),
             asks: quick.asks(),
             tracker: def.name.clone(),
             reference,
@@ -338,10 +349,13 @@ pub(super) fn due_rows(rules: &Rules, state: &State) -> Vec<DueRow> {
             let key = &row.notice.key;
             let tracker = rules.def(key).map_or(key, |def| &def.name);
             row.short = format!("{} at {at} · {tracker}", row.short);
-            row.words = format!("{tracker} at {at}: {}", row.words);
         }
     }
     rows
+}
+
+pub fn reminder(name: &str, at: i64) -> String {
+    format!("{name} reached {at}.")
 }
 
 fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
@@ -393,10 +407,7 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
     let checks = mark.changes.iter().map(words);
     let days = notice.days.len();
     let mut row = DueRow {
-        words: match &notice.instance {
-            Some(name) => format!("{name}: {}", mark.say),
-            None => mark.say.to_owned(),
-        },
+        words: mark.say.to_owned(),
         under_heading: None,
         rolls,
         other_results,
@@ -416,6 +427,12 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
         }
         row.words = format!("{title} · {body}");
         row.under_heading = Some(body);
+    } else if let NoticeRef::Value { at, .. } = &notice.id {
+        let name = place_name(rules, &notice.key, notice.instance.as_deref());
+        let cause = reminder(&name, *at);
+        if row.words != cause {
+            row.words = format!("{cause} {}", row.words);
+        }
     }
     row
 }

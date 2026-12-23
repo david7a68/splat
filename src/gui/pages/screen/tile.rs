@@ -973,6 +973,7 @@ impl Room<'_, '_> {
             let mut layer = kit::LayerMenu::new(menu.clone());
             for choice in given.menu {
                 let item = kit::MenuItem::new(choice.label).blocked(choice.blocked);
+                let item = choice.hint.into_iter().fold(item, kit::MenuItem::detail);
                 let item = if choice.ruled {
                     item.rule_before()
                 } else {

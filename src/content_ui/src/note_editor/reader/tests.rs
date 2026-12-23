@@ -56,6 +56,39 @@ fn keys_change_only_what_they_say() {
         (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
         (Unnest, "- ash\n  - birch‸", Some("- ash\n- birch‸")),
         (Unmark, "1. [x] ‸ash", Some("1. ‸ash")),
+        (Unmark, "Ash\n## ‸Oak ##\nElm", Some("Ash\n\n‸Oak\n\nElm")),
+        (Unmark, "‸Oak\nand elm\n---", Some("‸Oak\nand elm")),
+        (Unmark, "## ‸", Some("‸")),
+        (Unmark, "- ## ‸Oak\n\n  Elm", Some("- ‸Oak\n\n  Elm")),
+        (Unmark, "> ## ‸Oak", Some("> ‸Oak")),
+        // The words of a heading can look like an item.
+        (
+            Unmark,
+            "## ‸12. The hall\n- Ash",
+            Some("‸12. The hall\n\n- Ash"),
+        ),
+        (Unmark, "## ‸<!--\n\nOak -->", None),
+        (
+            Unmark,
+            "Fir\n> ‸Ash\nand elm\n>\n> - oak\nBirch",
+            Some("Fir\n\n‸Ash\nand elm\n\n- oak\nBirch"),
+        ),
+        (
+            Unmark,
+            "> > ‸Ash\n> > Elm\n>\n> Oak",
+            Some("> ‸Ash\n> Elm\n>\n> Oak"),
+        ),
+        (
+            Unmark,
+            "- > ‸Ash\n  > Elm\n- Oak",
+            Some("- ‸Ash\n  Elm\n\n- Oak"),
+        ),
+        (
+            Unmark,
+            "> [!warning]- ‸Ice\n> Thin.\n> > Cold.",
+            Some("‸Ice\nThin.\n> Cold."),
+        ),
+        (Unmark, "> ‸", Some("‸")),
         (
             Unmark,
             "- ash\n  - ‸elm\n    - fir",

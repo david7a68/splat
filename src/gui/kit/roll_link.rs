@@ -121,6 +121,11 @@ impl RenderOnce for Modes {
             };
             let keyboard = self.keyboard.clone();
             let mut item = super::MenuItem::new(words);
+            item = match mode {
+                rolls::Mode::Advantage if !inspired => item.key("Shift+click"),
+                rolls::Mode::Disadvantage => item.key("Ctrl+click"),
+                _ => item,
+            };
             if at == 0 {
                 item = item.heading_before(rolls::link_label(&ask.link).to_owned());
             }
@@ -276,7 +281,7 @@ impl RollNumber {
         let c = colors();
         let answer = result(ctx, keyboard, &self.link);
         let mut hint = rolls::hint(&self.link);
-        let name = format!("{} {}", rolls::link_label(&self.link), self.words);
+        let name = rolls::number_name(&self.link, &self.words);
         let ask = rolls::Ask {
             intent: rolls::Intent::Number,
             roller: self.roller,

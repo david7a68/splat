@@ -121,7 +121,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         true
     }
 
-    fn preselect(&self, _: &V, matches: &Self::Matches, words: &str, _: bool) -> Option<usize> {
+    fn preselect(&self, _: &V, matches: &Self::Matches, words: &str) -> Option<usize> {
         if let [first, second, ..] = matches.as_slice()
             && fight(*first).0.eq_ignore_ascii_case(words)
             && fight(*second).0.eq_ignore_ascii_case(words)
@@ -346,6 +346,10 @@ fn controls<V: Host>(
         kit::Button::primary("g-blocked", "Connect")
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),
+        kit::Button::secondary("g-effect", "Enter room")
+            .suffix(Some("+10"))
+            .hint("Elapsed race time +10")
+            .on_click(press(cx, "Enter room")),
     ]);
     let field = |label: &'static str, width, control: AnyElement| {
         div()

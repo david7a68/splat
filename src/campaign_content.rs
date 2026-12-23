@@ -10,13 +10,14 @@ use crate::{
     requests::LibraryRepair,
     state_context::StateContext,
 };
+use list_formats::RetainedTasks;
 use splat::character::campaign_package::{self, Applied, Move, Outcome, Proposal, Undone};
 use splat::content::{Requirements, layout::FlagKind, list_formats, required_references};
 use splat_content::matching::KeyedNames;
 use splat_content::recovery::{Drafts, Editor, Kind};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use std::{fs, mem};
 use uuid::Uuid;
@@ -26,13 +27,17 @@ const CHOICES_CHANGED: &str = "Package selections changed. Review them here.";
 pub const CHANGED_ON_DISK: &str = "Package selections changed on disk. Review your selections, then discard them to see the file.";
 pub const APPLY_HINT: &str = "Moves update sheets and add D&D Beyond IDs to package notes. Archive unused notes in a separate review.";
 
+type ChoiceBase = (Vec<PackageSelection>, RetainedTasks);
+
 pub struct Snapshot {
     file: CampaignDocument,
     choices: WorkingChoices,
     /// The draft took other choices as a whole.
     replaced: bool,
     /// The choices that the draft began with, when the file has others now.
-    conflict: Option<Vec<PackageSelection>>,
+    conflict: Option<ChoiceBase>,
+    /// Every pending package choice sees the actual text of its first successful save.
+    next_save: Arc<OnceLock<RetainedTasks>>,
     /// Why the last Save of this draft failed.
     failed: Option<String>,
     stored: bool,
@@ -189,6 +194,7 @@ impl Snapshot {
             choices: WorkingChoices::new(Vec::new(), &catalogue),
             replaced: false,
             conflict: None,
+            next_save: Default::default(),
             failed: None,
             stored: false,
             closure: Closure::default(),
@@ -213,26 +219,27 @@ impl Snapshot {
         self.replaced || self.choices.edited()
     }
 
-    // Compare just the links left on disk by a Clear or Remove. A Clear may
-    // have followed unsaved edits, so its old working choices need not match.
-    fn kept_targets(&self, choice: &PackageSelection) -> Option<Vec<String>> {
-        let mut tasks = list_formats::PackageChoices::read(&self.file.text);
-        match self.file.task_selection(&mut tasks, choice)? {
-            Selection::All => Some(Vec::new()),
-            Selection::Selected { entries } => Some(targets(&entries)),
-        }
-    }
-
     fn check_restore(
         &self,
-        choice: &PackageSelection,
-        kept: &Option<Vec<String>>,
-    ) -> Result<(), String> {
-        if self.kept_targets(choice) != *kept {
-            let name = choice.display_name();
-            return Err(format!("The choice for “{name}” changed in Campaign.md."));
+        id: Option<Uuid>,
+        name: String,
+    ) -> impl Fn(&Self) -> Result<(), String> + use<> {
+        let saved = self.next_save.clone();
+        let before = RetainedTasks::read(&self.file.text).task(id, &name);
+        move |snapshot| {
+            let now = RetainedTasks::read(&snapshot.file.text).task(id, &name)?;
+            let unchanged = before.as_ref().is_ok_and(|old| *old == now);
+            let ours = || {
+                saved
+                    .get()
+                    .is_some_and(|after| after.task(id, &name) == Ok(now))
+            };
+            if unchanged || before.is_ok() && ours() {
+                Ok(())
+            } else {
+                Err(format!("The choice for “{name}” changed in Campaign.md."))
+            }
         }
-        Ok(())
     }
 
     // A draft or Undo chooses entries. Their labels belong to the current file.
@@ -301,10 +308,45 @@ impl Snapshot {
         (self.listed, self.issues, self.failed, self.stored) = (None, None, None, false);
     }
 
+    fn choice_base(&self) -> ChoiceBase {
+        self.conflict.clone().unwrap_or_else(|| {
+            (
+                self.file.selections.clone(),
+                RetainedTasks::read(&self.file.text),
+            )
+        })
+    }
+
     /// Put a draft on this file. `before` has the choices that the draft began with.
-    fn restore(&mut self, before: Vec<PackageSelection>, choices: Vec<PackageSelection>) {
+    fn restore(&mut self, before: ChoiceBase, choices: Vec<PackageSelection>) {
         let file = &self.file.selections;
-        self.conflict = (before != *file && choices != *file).then_some(before);
+        let now = RetainedTasks::read(&self.file.text);
+        let changed = before.0 != *file
+            || before.1.changed(&now)
+            || before.0.iter().zip(file).any(|(old, current)| {
+                let id = current.package.id;
+                let name = current.display_name();
+                let Some(draft) = choices.iter().find(|c| c.package == current.package) else {
+                    // Clear leaves the line in the file.
+                    return false;
+                };
+                if !before.1.changed_task(&now, id, name) {
+                    return false;
+                }
+                let (Selection::Selected { entries: was }, Selection::Selected { entries: saved }) =
+                    (&old.selection, &current.selection)
+                else {
+                    return false;
+                };
+                let Selection::Selected { entries } = &draft.selection else {
+                    return true;
+                };
+                let kept: BTreeSet<_> = entries.iter().map(EntryRef::label).collect();
+                was.iter()
+                    .zip(saved)
+                    .any(|(a, b)| a.link != b.link && !kept.contains(&b.label()))
+            });
+        self.conflict = (changed && choices != *file).then_some(before);
         self.set(choices);
     }
 
@@ -315,6 +357,8 @@ impl Snapshot {
             self.file.selections = before;
             return Err(error);
         }
+        let save = mem::take(&mut self.next_save);
+        save.get_or_init(|| RetainedTasks::read(&self.file.text));
         self.set(self.file.selections.clone());
         Ok(())
     }
@@ -634,7 +678,8 @@ impl CampaignContent {
                 campaigns.remember_campaign_document(&new.file);
                 if let Some(old) = old {
                     let choices = old.choices.ordered();
-                    new.restore(old.conflict.unwrap_or(old.file.selections), choices);
+                    new.restore(old.choice_base(), choices);
+                    new.next_save = old.next_save;
                 }
                 self.module = self.module.filter(|id| new.counts.contains_key(id));
                 self.snapshot = Some(new);
@@ -724,7 +769,7 @@ impl CampaignContent {
         };
         let choices = snapshot.choices.ordered();
         let saved = snapshot.file.selections.clone();
-        let before = snapshot.conflict.take().unwrap_or_else(|| saved.clone());
+        let before = snapshot.choice_base();
         snapshot.set(saved);
         for package in &snapshot.catalogue.modules {
             self.acts.changed(package.id);
@@ -745,12 +790,8 @@ impl CampaignContent {
     }
 
     pub fn recover(&mut self, drafts: &mut Drafts) {
-        /// The choices that the draft began with, and its choices. The third value is not used.
-        type Choices = (
-            Vec<PackageSelection>,
-            Vec<PackageSelection>,
-            BTreeMap<Uuid, ()>,
-        );
+        /// The choices that the draft began with, and its choices. The third value keeps the exact task lines.
+        type Choices = (Vec<PackageSelection>, Vec<PackageSelection>, RetainedTasks);
         let Some(id) = drafts.campaign() else { return };
         let review = &mut self.review;
         if review.campaign.is_none_or(|owner| owner == id) {
@@ -770,8 +811,8 @@ impl CampaignContent {
             return;
         };
         let (claim, work) = drafts.claim::<Choices>(&self.editor, Kind::PACKAGE_CHOICES);
-        if let Some((before, choices, _)) = work {
-            snapshot.restore(before, choices);
+        if let Some((before, choices, retained)) = work {
+            snapshot.restore((before, retained), choices);
         }
         if !claim.can_write(drafts) {
             return;
@@ -779,13 +820,9 @@ impl CampaignContent {
         if snapshot.stored && claim.is_open(drafts) {
             claim.unchanged(drafts);
         } else if snapshot.changed() {
-            let before = snapshot.conflict.as_ref();
-            let before = Arc::new(before.unwrap_or(&snapshot.file.selections).clone());
+            let (before, retained) = snapshot.choice_base();
             let choices = snapshot.choices.clone();
-            let unused = BTreeMap::<Uuid, ()>::new();
-            claim.defer(drafts, move || {
-                (before.clone(), choices.ordered(), unused.clone())
-            });
+            claim.defer(drafts, move || (before, choices.ordered(), retained));
         } else {
             claim.resolved(drafts);
         }
@@ -869,14 +906,19 @@ impl CampaignContent {
             choice.selection = selection;
             choices.insert(at, choice);
         }
-        let kept = before
+        let name = before
             .as_ref()
-            .filter(|_| new.is_none())
-            .map(|old| snapshot.kept_targets(old));
+            .and_then(|c| c.name.clone())
+            .unwrap_or_else(|| snapshot.catalogue.package_name(id));
+        let check = snapshot.check_restore(Some(id), name);
+        // A second Clear can make the draft look clean. Its Undo still belongs
+        // to the file the restored choices were made against.
+        let conflict = snapshot.conflict.clone();
         snapshot.set(choices);
         self.acts.changed("discard");
         self.acts.done(id, words, undo, move |page| {
             let snapshot = page.current()?;
+            check(snapshot)?;
             let chosen = snapshot.choices.chosen(id);
             if chosen.map(|choice| &choice.selection) != new.as_ref() {
                 return Err(CHOICES_CHANGED.into());
@@ -884,12 +926,10 @@ impl CampaignContent {
             let mut choices = snapshot.choices.ordered();
             choices.retain(|choice| !is_it(snapshot, choice));
             if let Some(old) = &before {
-                if let Some(targets) = &kept {
-                    snapshot.check_restore(old, targets)?;
-                }
                 choices.insert(at.min(choices.len()), old.clone());
             }
-            snapshot.set(choices);
+            let base = conflict.clone().unwrap_or_else(|| snapshot.choice_base());
+            snapshot.restore(base, choices);
             Ok(())
         });
     }
@@ -1095,7 +1135,10 @@ impl CampaignContent {
             return;
         }
         let name = snapshot.missing_name(campaigns, &after.remove(index));
-        let kept = snapshot.kept_targets(&before[index]);
+        let check = snapshot.check_restore(
+            before[index].package.id,
+            before[index].display_name().to_owned(),
+        );
         if let Err(why) = snapshot.save(after) {
             return self.acts.refuse(why);
         }
@@ -1109,7 +1152,7 @@ impl CampaignContent {
                 if snapshot.changed() || snapshot.file.selections != after {
                     return Err(CHOICES_CHANGED.into());
                 }
-                snapshot.check_restore(&before[index], &kept)?;
+                check(snapshot)?;
                 snapshot.save(before.clone())?;
                 page.wrote_choices();
                 Ok(())

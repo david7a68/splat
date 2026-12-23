@@ -3489,7 +3489,7 @@ fn creature_finder_layout() {
         shell.capture_layout("creature-finder");
         shell.expect_contains("1 in roster");
         let preview = shell.expect_text("After add · XP 650 · Low".into());
-        let mark = shell.expect_unclipped("Keyboard row");
+        let mark = shell.expect_unclipped("Marked creature");
         assert!(preview.bottom() < mark.bottom() && preview.right() < mark.right());
         shell.expect_contains("Small fey");
         let title = "Stat block for Goblin Boss";
@@ -3980,11 +3980,11 @@ fn an_npc_is_found_and_added_by_its_name() {
     let text = add_rook_to_new_encounter(&mut shell, "Rook's ambush");
     let rows = shell.roster_names().unwrap();
     shell.press("end");
-    let mark = shell.expect_unclipped("Keyboard row");
+    let mark = shell.expect_unclipped("Marked creature");
     shell.press("enter ctrl-a ctrl-c");
     shell.expect_clipboard("Rook Ambry", "a refused add keeps the search");
     shell.expect_contains("In roster");
-    assert_eq!(shell.expect_unclipped("Keyboard row"), mark);
+    assert_eq!(shell.expect_unclipped("Marked creature"), mark);
     assert_eq!(shell.roster_names().unwrap(), rows);
     let campaign = shell.campaign();
     shell.press("ctrl-k");

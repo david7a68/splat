@@ -540,7 +540,12 @@ fn result(
         .child(line)
         .child(detail)
         .child(more);
-    if active { kit::selected_look(row) } else { row }.into_any_element()
+    if active {
+        kit::target(kit::selected_look(row), "Marked creature")
+    } else {
+        row
+    }
+    .into_any_element()
 }
 
 fn projection(page: &Encounters, roster: Roster, row: &ResultRow) -> Option<String> {
