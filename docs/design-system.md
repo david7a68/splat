@@ -1079,7 +1079,8 @@ buttons step through the places the DM visited in this window.
 - The hint names the destination, and the shortcut only where it acts. An arrow with nowhere to go is dim and
   says why. Right-click, Shift+F10 or the Menu key opens the visits in that direction, nearest first, under
   their pages. When two titles are equal, the row says where each one is.
-- A jump keeps the skipped visits in the other direction. A new visit clears Forward.
+- A jump keeps the skipped visits in the other direction. A new visit clears Forward. After a step, a page or row
+  that Splat reveals belongs to that step until the next key or mouse press.
 - Lookup keeps its own history. The keys step Lookup's while the keyboard is in Lookup, and the mouse's
   buttons while the pointer is over it. The arrows in the rail always step the window's.
 
@@ -2157,7 +2158,28 @@ the list. One footer below both panes holds the results with their Undo and the 
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
-**The list.** Fights in progress come first: they show on Ready to run, and on the other two tabs several of
+**The list.** Drafts come first on Ready to run and Groups. Each replaces its file’s row, says `Draft` and
+shows when the file changed or went missing. Resume opens the draft with its unfinished fields. Back or Escape
+leaves it there. An untouched new form leaves no draft. Each draft stays local through a restart or campaign
+switch. A draft does not block a different encounter, group or fight.
+
+Find the editor by the note’s ID. A group or creature with edits in an encounter opens with that encounter.
+A plan link belongs to the session that requested it. Leave it out if that session is no longer selected.
+Back visits the tab that holds the note and gives the list the keys, also after Save or Discard.
+Forward reopens the editor. Undo of a discarded group shows it where the DM used Undo, in the plan
+or on Encounters. While the list
+waits for that note, the previous row takes no commands. Duplicate selects
+the copy’s name for typing. Enter resumes a draft. Ctrl+Enter uses the editor’s fight action. Save and
+resume an existing fight or save and start a new one. `Start another fight` always starts a new one.
+Before any write, check the draft for Save, the roster and run folder for a new fight, or the exact
+saved file for Resume. A second file
+with the same fight ID blocks Resume. Use the draft’s roster even from History, a plan or a tile.
+The plan and DM screen mark a draft with `Draft` and show its name, roster and difficulty. A paused
+fight keeps its own state. The selected draft says why a start is blocked. Resume opens the editor for repairs.
+A draft of a group keeps only a
+reference to its unedited encounter. If the file is missing, keep the draft until the file returns.
+
+Fights in progress follow the drafts. They show on Ready to run, and on the other two tabs several of
 them fold into `Show 3 fights in progress`. Below them stand the rows of the tab: Ready to run, Groups or
 History, each tab with its number of matches. Each tab keeps its chosen row and its place. A saved fight that
 Splat cannot read stays under In progress with its file, and History names it once. When two encounters have the

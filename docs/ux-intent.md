@@ -86,6 +86,7 @@ Compare creature stats and the party's XP budget while building the roster.
 Try four players, two copies of a creature and a boss. Add the same creature
 twice to increase Count, or choose a separate row to change just one copy.
 Inspect a full stat block and save without losing the search or the draft.
+Leave several drafts, run another fight and return to each draft by name.
 
 **Targets** T5.1 to T5.7.
 
@@ -379,14 +380,14 @@ a change with the [GUI tests](development.md#gui-tests).
 | T4.1 | Cold start with a saved encounter to run setup in ≤ 3 |
 | T4.2 | Cold start to the interrupted turn in ≤ 2, current participant selected |
 | T4.3 | A player's initiative in ≤ 2. Rows do not move during entry |
-| T4.4 | Unfinished runs show their encounter, date and status, and come first |
+| T4.4 | Unfinished runs show their encounter, date and status after the drafts |
 | T4.5 | Setup and live views differ clearly. Live has no setup controls |
 | T4.6 | An unfinished run appears only in In progress and blocks Start fight in Ready. A played encounter leaves Ready unless the DM keeps it there. Opening an ended run adds nothing to the timeline |
 | T5.1 | Creature results show existing CR, HP, and AC |
 | T5.2 | Read a full stat block with the draft open in ≤ 2, without leaving the editor |
 | T5.3 | Roster of 4 party, 2 + 1 monsters saved in ≤ 10 |
 | T5.4 | Creature results stay smooth at about 340 rows |
-| T5.5 | `Edit run folder` works with no draft open |
+| T5.5 | `Edit run folder` works with an encounter draft open |
 | T5.6 | With sync on, the roster shows what the party has now. With it off, the roster says nothing reaches D&D Beyond |
 | T5.7 | The roster line, a Ready row, a planned fight’s row and a group in a fight give the difficulty in one form, `XP 400 · Low (up to 2,800)`. When the room is short, the rating is the last part to go. When XP or a level is not known, say so and name the creature |
 | T6.1 | Prose line length ≤ 75 characters at 1200x800 and 1920x1080; reader usable at 960x640 |

@@ -180,6 +180,9 @@ impl Splat {
         self.campaign_content.recover(drafts);
         self.encounters.recover_settings(drafts);
         self.encounters.recover(drafts);
+        if self.encounters.group_open_in_plan() {
+            self.sessions.group_session = self.encounters.open.from_session;
+        }
         if let Some(run) = self.encounters.run_mut() {
             run.recover(drafts);
         }
@@ -375,35 +378,40 @@ impl Splat {
 
     fn encounter_work(&self, rows: &mut Vec<Work>) {
         let page = &self.encounters;
-        let name = page.draft_name().unwrap_or_default();
-        let kind = page.draft_kind();
-        let encounter = page.encounter_dirty().then(|| {
-            let line = format!("{kind} “{name}” has unsaved changes.");
-            (format!("{kind} draft"), line)
-        });
-        let creature = page.creature_dirty().then(|| {
-            let line = format!("A creature in “{name}” has unsaved changes.");
-            ("Creature draft".to_owned(), line)
-        });
-        let open = |root: &mut SplatRoot| {
-            let app = &mut root.app;
-            if app.encounters.group_open_in_plan() {
-                app.page = Page::Sessions;
-                app.sessions.show_group_plan();
+        for editor in page.editors().filter(|open| open.kept()) {
+            let Some(id) = editor.id() else { continue };
+            let name = editor.title().unwrap_or_default().1;
+            let kind = if editor.group.is_some() {
+                "Group"
             } else {
-                app.page = Page::Encounters;
-                app.encounters.refocus_draft();
-            }
-        };
-        rows.extend(encounter.into_iter().chain(creature).map(|(name, line)| {
-            let work = Work::new(name.clone(), name, Page::Encounters.name(), open);
-            Work {
-                line,
+                "Encounter"
+            };
+            let open = move |root: &mut SplatRoot| {
+                let app = &mut root.app;
+                if app.encounters.open.id() == Some(id)
+                    && app.encounters.group_open_in_plan()
+                    && app.sessions.group_session.is_some()
+                {
+                    app.page = Page::Sessions;
+                    app.sessions.show_group_plan();
+                } else {
+                    app.encounters.resume_draft(id);
+                    app.page = Page::Encounters;
+                    app.encounters.refocus_draft();
+                }
+            };
+            rows.push(Work {
+                line: format!("{kind} “{name}” has unsaved changes."),
                 draft: key::ENCOUNTERS,
-                lock: Lock::Always,
-                ..work
-            }
-        }));
+                lock: Lock::Unsafe,
+                ..Work::new(
+                    format!("encounter:{id}"),
+                    format!("{kind} draft · {name}"),
+                    Page::Encounters.name(),
+                    open,
+                )
+            });
+        }
         let Some(run) = page.run() else {
             return;
         };

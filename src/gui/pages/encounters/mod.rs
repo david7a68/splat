@@ -110,6 +110,9 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
     let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
+    if root.app.page != crate::Page::Encounters || page.editor_open() {
+        state.list.here = false;
+    }
     let open = page.open.id();
     if state.editor != open {
         let list = std::mem::take(&mut state.list);
