@@ -86,6 +86,24 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
         .is_some_and(|row| row.step(forward, window, cx))
 }
 
+/// Keep Ctrl+Tab for a picker without building a segment for every choice.
+pub fn menu_row(
+    id: impl Into<ElementId>,
+    count: usize,
+    chosen: usize,
+    select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &mut App,
+) {
+    super::layer::of(window, cx).tabs.push(Row {
+        id: id.into().to_string().into(),
+        focus: Vec::new(),
+        count,
+        chosen,
+        on_select: Some(std::rc::Rc::new(select)),
+    });
+}
+
 impl Segmented {
     pub fn new(
         id: impl Into<ElementId>,
@@ -139,6 +157,12 @@ impl Segmented {
         handles.collect()
     }
 
+    /// The row, or one button when `room` is too small for it, and whether the row fits.
+    pub fn fit(self, room: gpui::Pixels, window: &Window) -> (Self, bool) {
+        let fits = self.width(window) <= room;
+        (self.listed(!fits), fits)
+    }
+
     /// One button in place of the row. It shows the chosen tab, and its menu has them all.
     pub(super) fn listed(mut self, listed: bool) -> Self {
         self.listed = listed;
@@ -184,6 +208,10 @@ impl Segmented {
             chosen: self.chosen,
             on_select: self.on_select.clone(),
         };
+        // The page's list or document has first choice. Otherwise start at its chosen tab.
+        if let Some(chosen) = row.focus.get(row.chosen) {
+            super::pane_step::home(chosen.clone(), window, cx);
+        }
         super::layer::of(window, cx).tabs.push(row.clone());
         row
     }

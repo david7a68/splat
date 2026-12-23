@@ -63,6 +63,16 @@ impl Section {
         }
     }
 
+    /// The kind of a new entry that the DM makes from this section.
+    pub fn new_kind(self) -> &'static str {
+        match self {
+            Self::Spells => "spell",
+            Self::Items => "item",
+            Self::Rules | Self::Glossary => "rule",
+            _ => "creature",
+        }
+    }
+
     pub fn for_entry(entry: &Entry) -> Self {
         Self::for_kind(category(entry))
     }
@@ -336,7 +346,8 @@ pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>
                 if matches!(event, Event::Start(Tag::BlockQuote(_)))
                     && body[range.clone()].starts_with("> [!note]- Splat data")
                 {
-                    return Some(("Splat data".into(), range));
+                    // The words below the data are the note's own.
+                    return Some(("Overview".into(), range));
                 }
                 if !matches!(
                     event,

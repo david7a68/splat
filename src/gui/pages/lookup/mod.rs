@@ -31,6 +31,8 @@ pub struct State {
     pub(crate) written: Option<WrittenView>,
     written_read: Option<crate::sessions::page::WrittenRead>,
     written_scrolls: Vec<((WrittenIn, u64), gpui::ScrollHandle)>,
+    /// The width of the panel or the tile in this frame.
+    pub(crate) room: gpui::Pixels,
 }
 
 fn panel_scope() -> kit::PaneStop {
@@ -97,12 +99,20 @@ pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     root.pages.lookup.panel_focus = Some(cx.focus_handle());
 }
 
+const LOOKUP: &str = "Lookup";
+
 pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    root.pages
-        .lookup
-        .panel_focus
-        .as_ref()
-        .is_some_and(|focus| focus.contains_focused(window, cx))
+    let Some(panel) = &root.pages.lookup.panel_focus else {
+        return false;
+    };
+    // The Lookup key context includes the tile frame. There is no dispatch tree before the first draw.
+    panel.contains_focused(window, cx)
+        || root.app.lookup.place() == crate::lookup::Place::Tile
+            && panel.is_rendered(window)
+            && window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains(LOOKUP))
 }
 
 pub(crate) fn press_step(
@@ -140,9 +150,6 @@ pub(crate) fn keeps_lost_focus(
         || !root.app.lookup.drawn()
     {
         return None;
-    }
-    if let Some(control) = root.pages.lookup.jump.back(window) {
-        return Some(control);
     }
     cx.notify();
     if root.app.lookup.on_trackers() {
@@ -259,7 +266,7 @@ pub(crate) fn takes_input(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
     scope
-        .surface_in(area, "Lookup")
+        .surface_in(area, LOOKUP)
         .child(crate::gui::places::side_buttons(cx, press_step))
 }
 

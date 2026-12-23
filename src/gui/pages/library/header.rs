@@ -102,7 +102,7 @@ fn issues(
 pub(super) fn render(
     root: &mut SplatRoot,
     index: Option<&Arc<ContentIndex>>,
-    width: f32,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let (library, campaigns) = (&root.app.library, &root.app.campaigns);
@@ -110,36 +110,30 @@ pub(super) fn render(
     let total = library.total();
     let no_campaign = campaigns.active_id().is_none();
     let blocked = library.new_entry_blocked(campaigns);
-    let mut actions = Vec::new();
-    actions.push(
-        kit::Button::secondary("library-new", "New entry")
-            .opens_form()
-            .icon(icons::ADD)
-            .blocked(blocked)
-            .on_click(kit::clicked(cx, super::new_item))
-            .into(),
-    );
-    actions.push(
-        kit::Button::quiet("library-packages", "Manage packages…")
-            .blocked(locked)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.library.toggle_package_form();
-            }))
-            .into(),
-    );
-    if no_campaign && blocked.is_some() {
-        actions.reverse();
-    }
-    actions.extend(issues(root, index, cx).map(Into::into));
-    let reload = kit::clicked(cx, |root| {
-        root.app.library.reload(&root.ctx, &root.app.campaigns);
-    });
-    let hint = "Read entries and packages from disk again";
-    let reload = kit::title::reload("library-reload", hint, reload);
-    actions.push(reload.blocked(locked.map(str::to_owned)).into());
-    let context = (total > 0 && width >= f32::from(READER_MEASURE))
-        .then(|| crate::design::count(total, "entry", "entries").into());
-    let column = kit::page_header("Library", context, actions);
+    let packages = kit::clicked(cx, |root| root.app.library.toggle_package_form());
+    let manage = "Manage packages…";
+    let scope = library.loaded.is_some();
+    let scope = scope.then(|| super::list::scope_menu(root, cx));
+    let header = kit::Header::new("Library")
+        .scope(scope, super::SCOPE_WIDTH, window)
+        .count((total > 0).then(|| crate::design::count(total, "entry", "entries")))
+        .status(issues(root, index, cx))
+        .main(
+            kit::Button::secondary("library-new", "New entry")
+                .opens_form()
+                .icon(icons::ADD)
+                .blocked(blocked)
+                .on_click(kit::clicked(cx, super::new_item)),
+        );
+    // With no campaign, a package is the next step. An edit must not move the act.
+    let header = if no_campaign {
+        let packages = kit::Button::quiet("library-packages", manage).on_click(packages);
+        header.quiet(packages.blocked(locked))
+    } else {
+        let packages = kit::MenuItem::keyed("packages", manage).on_click(packages);
+        header.more(packages.blocked(locked))
+    };
+    let column = header.draw(root.page_width(window, cx), window, cx);
     if !no_campaign {
         return column.into_any_element();
     }

@@ -2,8 +2,8 @@
 //! reader. Copy also takes the rows that are not drawn.
 use super::placed::Hidden;
 use super::words::Line as Drawn;
-use super::{Block, Row, draw, source};
-use crate::gui::kit::{self, layer, spelling};
+use super::{Block, Row, draw, found, source};
+use crate::gui::kit::{self, find, layer, spelling};
 use crate::gui::theme::MIN_TARGET;
 use crate::lookup::NoteFile;
 use gpui::{
@@ -325,6 +325,12 @@ fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut State {
     &mut layer::of(window, cx).selection
 }
 
+/// The page checks this after controls have had their press. A button's
+/// label can itself be part of the selection.
+pub(crate) fn pressed_words(window: &Window, cx: &mut App) -> bool {
+    matches!(&state(window, cx).gesture, Gesture::Pressed(press) if press.anchor.is_some())
+}
+
 fn seen(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     bounds.intersect(&window.content_mask().bounds)
 }
@@ -418,6 +424,9 @@ pub(crate) struct Label {
     pub(super) spelling: Option<Vec<Range<usize>>>,
     pub(super) source: Option<(source::Recorder, Range<usize>, Rc<source::Map>)>,
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
+    found: Option<find::InLine>,
+    /// The words with their own ground, such as code in a line.
+    pub(super) fills: (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds),
 }
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
@@ -448,6 +457,38 @@ impl Label {
             spelling: None,
             source: None,
             links: Vec::new(),
+            found: None,
+            fills: Default::default(),
+        }
+    }
+
+    /// The boxes of the matches in these words, and if each is of the current one.
+    fn matches(&self, marks: &find::Marks) -> Vec<(Bounds<Pixels>, bool)> {
+        let text = self.text.layout();
+        let lines = Drawn::of(text);
+        let mut all = Vec::new();
+        for (at, found) in marks.found.iter().enumerate() {
+            let found::Place::Words(range) = &found.place else {
+                continue;
+            };
+            let from = all.len();
+            let boxes = lines.iter().filter_map(|line| line.part(range));
+            all.extend(boxes.map(|part| (part, marks.current == Some(at))));
+            // An ellipsis stands for these words.
+            if all.len() == from {
+                all.push((text.bounds(), marks.current == Some(at)));
+            }
+        }
+        all
+    }
+
+    fn reveal_match(&self, window: &mut Window, cx: &mut App) {
+        let marks = self.found.as_ref().and_then(|found| found.marks());
+        let marks = marks.filter(|marks| marks.reveal && marks.current.is_some());
+        if let Some((found, marks)) = self.found.as_ref().zip(marks) {
+            let boxes = self.matches(&marks).into_iter();
+            let boxes = boxes.filter_map(|(part, current)| current.then_some(part));
+            found.shows(boxes.reduce(|all, part| all.union(&part)), window, cx);
         }
     }
 
@@ -544,6 +585,7 @@ impl Element for Label {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
+        self.found = find::label(&self.words, 0, window, cx);
         self.text.request_layout(id, inspector, window, cx)
     }
 
@@ -558,14 +600,24 @@ impl Element for Label {
     ) -> Option<AnyElement> {
         self.text
             .prepaint(id, inspector, bounds, layout, window, cx);
+        self.reveal_match(window, cx);
         let layout = self.text.layout();
         if let Some((recorder, range, map)) = self.source.take() {
             recorder.words(layout.clone(), self.words.clone(), map, range);
         }
-        if self.links.is_empty() {
+        let (fills, grounds) = &self.fills;
+        if self.links.is_empty() && fills.is_empty() {
             return None;
         }
         let lines = Drawn::of(layout);
+        for (range, color) in fills {
+            for part in lines.iter().filter_map(|line| line.part(range)) {
+                grounds.add(part, *color, Pixels::ZERO, window);
+            }
+        }
+        if self.links.is_empty() {
+            return None;
+        }
         let of_link = |(at, (range, _)): (usize, &(Range<usize>, PlaceLink))| {
             let boxes = lines.iter().filter_map(|line| line.part(range));
             let boxes = boxes.map(|part| (at, part - bounds.origin));
@@ -594,6 +646,9 @@ impl Element for Label {
         cx: &mut App,
     ) {
         self.record(window, cx);
+        if let Some(marks) = self.found.as_ref().and_then(|found| found.marks()) {
+            find::tint(self.matches(&marks).into_iter(), window);
+        }
         let text = self.text.layout();
         #[cfg(test)]
         if self.position.is_none() {

@@ -314,9 +314,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     shell.expect_contains("→ 40 ft · add by hand");
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
-    shell.click(
-        Query::child("run-stat-block-actor_rival", "action-text-4", "+4").role(gpui::Role::Link),
-    );
+    shell.click(Query::child("run-stat-block-actor_rival", "prose-9", "+4").role(gpui::Role::Link));
     assert_eq!(shell.read_run(|run| run.card_roll().unwrap().flat), 4);
     shell.click_starting("Scorching Sickle");
     shell.click(HERO);
@@ -504,7 +502,7 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     assert_eq!(selected(&mut shell), "Copy 50");
     give(&mut shell, "Copy 50", "Petrified");
     shell.press("ctrl-k escape");
-    shell.press("shift-f10 end enter");
+    shell.press("shift-f10 end up enter");
     assert!(shell.lookup_open());
     shell.press("tab end");
     let read = shell.update(|root, _, _| {
@@ -810,7 +808,7 @@ fn fight_layouts() {
         assert!(counts[0].right() <= counts[1].left());
         select(shell, OTHER);
         shell.right_click(OTHER);
-        whole(shell, &["Keep its turns"]);
+        whole(shell, &["Keep its turns", "Remove from fight"]);
         shell.capture_step("fight-phases__12-dead-menu");
         shell.press("escape");
 

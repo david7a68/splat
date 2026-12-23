@@ -21,15 +21,18 @@ pub(crate) use reader::dismiss_more;
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
-/// The place whose folders a form offers: the field, the folder and the kind of entry.
-type FolderKey = (&'static str, PathBuf, Option<String>);
+/// The place whose folders a form offers: the field, the root and the usual folder of the entry.
+type FolderKey = (&'static str, PathBuf, &'static str);
 
 #[derive(Default)]
 pub struct State {
     /// The result of an addition to the open encounter draft. It ends with the new row there.
     pub(crate) added: Acts<SplatRoot>,
     added_to: Option<(Uuid, crate::design::ResultOrder)>,
+    form_origin: kit::pane_step::Detour<Option<Uuid>>,
     keys: kit::KeyList,
+    /// The keyboard goes to the row of the open entry, or to the search when no row has it.
+    to_list: bool,
     sections: kit::KeyList,
     scroll: ScrollHandle,
     /// Where each entry was read to, the newest last.
@@ -42,7 +45,8 @@ pub struct State {
     /// What the list shows, and whether its search still reads the text.
     query: Option<(Query, bool)>,
     folders: Option<(FolderKey, Vec<String>)>,
-    editor: Option<(String, kit::EditorHandle)>,
+    /// The editor, with its file and the id of the entry in it.
+    editor: Option<((String, Option<Uuid>), kit::EditorHandle)>,
 }
 
 impl State {
@@ -118,7 +122,7 @@ pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
-/// `This campaign can use` fits on one line of the scope menu.
+/// The sections column at first, and the least that the header leaves the scope menu.
 const SCOPE_WIDTH: Pixels = px(166.0);
 const READER_MIN: f32 = crate::gui::WINDOW_MIN_SIZE.0
     - crate::design::RAIL_WIDTH
@@ -197,10 +201,18 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.library.keys.focus_handle(cx), window, cx);
     root.app.library.begin(&root.ctx, &mut root.app.campaigns);
+    root.pages.library.form_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.library.form != Form::Closed,
+        &root.focus,
+        window,
+        cx,
+    );
     let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
-    let header = header::render(root, index.as_ref(), width, cx);
+    let header = header::render(root, index.as_ref(), window, cx);
     let body = body(root, index.as_ref(), width, window, cx);
     div()
         .id("library-page")
@@ -228,7 +240,9 @@ pub(crate) fn page_keys(
                 }
             }),
         )
-        .on_action(cx.listener(dismiss))
+        .on_action(
+            cx.listener(|root, _: &crate::gui::Dismiss, window, cx| dismiss(root, window, cx)),
+        )
 }
 
 fn list_key(
@@ -265,12 +279,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     }
 }
 
-fn dismiss(
-    root: &mut SplatRoot,
-    _: &crate::gui::Dismiss,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
+fn dismiss(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let library = &mut root.app.library;
     if kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx) {
         return cx.propagate();
@@ -278,11 +287,20 @@ fn dismiss(
     if !library.dismiss_links() {
         match library.form {
             Form::Closed => return cx.propagate(),
+            Form::Packages if library.package.naming => library.package.naming = false,
             Form::Packages => library.form = Form::Closed,
             Form::Entry => library.hide_new_entry(),
         }
     }
     cx.notify();
+}
+
+/// Read the entries and the packages again.
+fn try_again(id: &'static str, cx: &Context<SplatRoot>) -> kit::Button {
+    let again = kit::Button::secondary(id, "Try again").density(theme::Density::Read);
+    again.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+        root.app.library.reload(&root.ctx, &root.app.campaigns);
+    }))
 }
 
 fn body(
@@ -296,18 +314,22 @@ fn body(
     if library.loaded.is_none() {
         let error = library.load_error.clone().filter(|_| !library.loading());
         return match error {
-            Some(error) => {
-                kit::Message::new(kit::Tone::Error, format!("Error: {error}")).into_any_element()
-            }
-            None => kit::h_flex()
-                .gap(theme::S)
-                .child(kit::icon(
+            Some(error) => kit::Message::new(kit::Tone::Error, format!("Error: {error}"))
+                .action(try_again("library-retry", cx))
+                .into_any_element(),
+            None => {
+                let busy = kit::icon(
                     crate::gui::icons::BUSY,
                     theme::Type::Body,
                     theme::colors().muted,
-                ))
-                .child(kit::body_text("Loading the Library…"))
-                .into_any_element(),
+                );
+                let reading = kit::h_flex()
+                    .gap(theme::S)
+                    .child(busy)
+                    .child(kit::body_text("Loading the Library…"));
+                let list = &mut root.pages.library.keys;
+                list.loading(reading, window, cx).into_any_element()
+            }
         };
     }
     let compact = width < SECTIONS_WIDTH || library.disk.is_some();

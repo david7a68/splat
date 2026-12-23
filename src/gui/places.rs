@@ -34,18 +34,20 @@ fn text_has_keyboard(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>)
     match root.app.page {
         Page::World => root.pages.world.jump.writing(window, cx).is_some(),
         // The name of a new template is a field, and not the text.
-        _ => {
+        Page::Sessions => {
             let sessions = &root.app.sessions;
             let text = sessions.gv_templates_shown() && sessions.gv_new_template_name().is_none();
             text && kit::field::typing(window)
         }
+        _ => false,
     }
 }
 
 fn focus_text(root: &mut SplatRoot) {
     match root.app.page {
         Page::World => root.pages.world.jump.resume_text = root.app.world_page.selected(),
-        _ => root.pages.sessions.focus_template = true,
+        Page::Sessions => root.pages.sessions.focus_template = true,
+        _ => {}
     }
 }
 
@@ -56,11 +58,11 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     let here = root.app.place().map(Visit);
     let beside = root.lookup_beside();
     let keyboard = &mut root.keyboard;
-    let owner = here.clone();
-    keyboard.lookup.show(owner, beside, &root.focus, window, cx);
+    keyboard
+        .lookup
+        .show(here.clone(), beside, &root.focus, window, cx);
     let last = std::mem::replace(&mut keyboard.last, here.clone());
-    let restores = matches!(root.app.page, Page::World | Page::Sessions);
-    let Some(visit) = here.clone().filter(|_| restores) else {
+    let Some(visit) = here else {
         return;
     };
     let templates = last.as_ref().is_some_and(|last| last.0.is_templates());
@@ -69,30 +71,28 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
         window.focus(&root.focus, cx);
     }
     let on_page = root.focus.is_focused(window);
-    if last != here {
+    if last.as_ref() != Some(&visit) {
         let mut recent = keyboard.recent.iter();
         match recent.find(|(key, _)| *key == visit && on_page) {
             Some((_, At::Text)) => focus_text(root),
-            Some((_, At::Control(origin))) => origin.clone().resume(&root.focus, window, cx),
-            None => {}
+            Some((_, At::Control(origin))) if !left_templates || origin.writing() => {
+                origin.clone().resume(&root.focus, window, cx);
+            }
+            _ => {}
         }
         if left_templates {
-            // After the draw: a field that this move opened, such as the list's search, has it now.
-            cx.defer_in(window, |root, window, cx| {
-                if root.focus.is_focused(window) {
-                    root.app.sessions.gv_focus_words();
-                    cx.notify();
-                }
-            });
+            let words = kit::on_act(cx, |root| root.app.sessions.gv_focus_words());
+            kit::pane_step::home_action(words, window, cx);
         }
         return;
     }
-    if on_page || !root.focus.contains_focused(window, cx) {
+    // A menu may lead to another visit. Keep the place from before it opened.
+    if on_page || !root.focus.contains_focused(window, cx) || kit::menu::any_open(window, cx) {
         return;
     }
     let target = if text_has_keyboard(root, window, cx) {
         Some(At::Text)
-    } else if window.last_input_was_keyboard() || kit::field::typing(window) {
+    } else if root.ctx.get(super::PRESSED).is_none() || kit::field::typing(window) {
         kit::pane_step::Origin::here(window, cx).map(At::Control)
     } else {
         // A pointer can press another row before its click leaves this page.
@@ -161,17 +161,18 @@ fn navigate(
         return;
     }
     pages::canvas::history(root, true);
+    let from = root.app.page;
     if !root.places.go(step, choice, &mut root.app) {
         return;
     }
-    if matches!(root.app.page, Page::World | Page::Sessions) {
+    if from != root.app.page || matches!(root.app.page, Page::World | Page::Sessions) {
         window.focus(&root.focus, cx);
     }
     if let Some(card) = root.places.card().cloned() {
         pages::canvas::return_to(root, card);
     }
     if root.app.page == Page::Party && root.places.on_sheet() {
-        pages::party::show_selected(root);
+        pages::party::uncover(root);
         root.pages.party.members.reset();
     }
     cx.notify();

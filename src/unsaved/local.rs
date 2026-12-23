@@ -212,7 +212,8 @@ impl Splat {
             local(key::LIBRARY_COPY, id, label, "Library", move |root| {
                 let app = &mut root.app;
                 if app.copy_dialog.is_none() {
-                    app.copy_dialog = app.copy_drafts.resume(&source, &app.campaigns, &root.ctx);
+                    let dialog = app.copy_drafts.resume(&source, &app.campaigns, &root.ctx);
+                    app.show_copy_dialog(dialog);
                 }
             })
         });

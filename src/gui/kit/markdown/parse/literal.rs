@@ -1,6 +1,7 @@
 //! The Markdown itself, one block for each segment of the editor. The Reader's blocks give the
 //! links, folds and task boxes.
-use super::{Block, Blocks, Lines, Look, Paragraph, Type, TypeFace, Words, colors, heading_type};
+use super::page::heading_type;
+use super::{Block, Blocks, Lines, Look, Paragraph, Type, TypeFace, Words, colors};
 use crate::gui::kit::markdown_source::{decoration, skip_spelling};
 use pulldown_cmark::HeadingLevel;
 use splat_content_ui::markdown_source::{Runs, source_looks};
@@ -23,7 +24,8 @@ fn words(text: &str, runs: &Runs, span: Range<usize>, ty: Type, line: gpui::Pixe
             Rc::make_mut(&mut words.source).skip(part.len());
         }
         let (face, style) = decoration(*look);
-        let role = face.filter(|_| ty != Type::Mono).unwrap_or(ty);
+        let own = |face: &Type| ty == Type::Prose || *face == Type::Mono;
+        let role = face.filter(own).unwrap_or(ty);
         let look = Look {
             slant: style.font_style.is_some(),
             struck: style.strikethrough.is_some(),
@@ -41,7 +43,7 @@ pub(super) fn blocks(
     lines: &Lines,
     managed: Option<Managed>,
 ) -> Blocks {
-    let (runs, rules) = source_looks(text);
+    let runs = source_looks(text);
     let mut out = Blocks::default();
     let mut parsed = parsed.blocks.into_iter().zip(parsed.sources).peekable();
     for segment in segments_with(text, managed) {
@@ -51,7 +53,7 @@ pub(super) fn blocks(
         let source = lines.block(lines.line(span.start)..lines.line(span.end) + 1);
         let (mut links, mut fold, mut task) = (Vec::new(), None, None);
         while let Some((block, _)) = parsed.next_if(|(block, at)| {
-            let quote = matches!(block, Block::QuoteStart | Block::QuoteEnd);
+            let quote = matches!(block, Block::QuoteStart(_) | Block::QuoteEnd);
             quote || at.as_ref().is_none_or(|at| at.range.start <= span.end)
         }) {
             match block {
@@ -71,12 +73,16 @@ pub(super) fn blocks(
             }
         }
         if segment.kind == BlockKind::Blank && text[span.clone()].trim().is_empty() {
-            out.push(Block::Blank, Some(source));
+            let height = Type::Prose.line_px() * source.lines.len() as f32;
+            out.push(Block::Blank(height), Some(source));
             continue;
         }
+        let heading = match segment.kind {
+            BlockKind::Heading(level) => HeadingLevel::try_from(level as usize).ok(),
+            _ => None,
+        };
         let ty = match segment.kind {
-            BlockKind::Heading(level) => HeadingLevel::try_from(level as usize)
-                .map_or(Type::Prose, |level| heading_type(level, false)),
+            BlockKind::Heading(_) => heading.map_or(Type::Prose, heading_type),
             BlockKind::Code | BlockKind::Table => Type::Mono,
             _ => Type::Prose,
         };
@@ -91,8 +97,8 @@ pub(super) fn blocks(
             task: task.map(|(done, _)| done),
             task_source: task.map(|(_, at)| at),
             words_at,
+            heading,
             size: ty.size_px(),
-            section_rule: rules.binary_search(&span.end).is_ok(),
             fold,
             ..Paragraph::default()
         };

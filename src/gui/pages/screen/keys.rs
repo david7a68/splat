@@ -78,7 +78,11 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
         &[Chord::Plain("enter")],
         "Use a row, edit a section, or open the fight or the note in play",
     ),
-    KeyRow::new(Act::InTile, &[Chord::Shift("f10")], "Open the row menu"),
+    KeyRow::new(
+        Act::InTile,
+        &[Chord::Shift("f10"), Chord::Plain("menu")],
+        "Open the tile or row menu",
+    ),
     KeyRow::new(
         Act::InTile,
         &[Chord::Ctrl("tab"), Chord::CtrlShift("tab")],
@@ -250,6 +254,10 @@ fn tile_key(
     let Some(tab) = super::selected(root, &held, tile) else {
         return false;
     };
+    if own && matches!(key, "shift-f10" | "menu") {
+        kit::menu::open_popup(super::tabs::actions_id(&held), window, cx);
+        return true;
+    }
     let tab_key: TabKey = held.with(&tab.id);
     let row = match key {
         "up" => Some(kit::ListCommand::Up),

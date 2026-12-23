@@ -1081,6 +1081,14 @@ fn row(
         .into_any_element()
 }
 
+pub(super) fn remove_item() -> kit::MenuItem {
+    kit::MenuItem::new("Remove from fight")
+        .removal()
+        .rule_before()
+        .key("Delete")
+        .detail("The Log keeps its lines")
+}
+
 pub(super) fn row_menu_id(key: &str) -> ElementId {
     named(format!("run-row-menu-{key}"))
 }
@@ -1160,5 +1168,6 @@ fn row_menu(
         });
         menu = menu.item(item.on_click(read));
     }
+    menu = menu.item(remove_item().on_click(on_row(Run::remove_row)));
     Some(menu.on_row().into_any_element())
 }

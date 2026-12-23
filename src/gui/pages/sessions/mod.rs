@@ -4,7 +4,6 @@ mod banner;
 pub(crate) use banner::render as render_banner;
 mod comparison;
 mod form;
-pub(crate) use form::editing_field;
 mod header;
 mod list;
 pub(crate) mod note;
@@ -55,7 +54,9 @@ pub struct State {
     list_opens: bool,
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
-    pub(super) add_fight_focus: Option<gpui::FocusHandle>,
+    form_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
+    scene_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
+    template_origin: kit::pane_step::Detour<Option<uuid::Uuid>>,
     saved_runs: Option<(SavedRunsKey, std::rc::Rc<crate::encounters::SavedRuns>)>,
 }
 
@@ -78,13 +79,13 @@ fn busy(root: &SplatRoot) -> Option<&'static str> {
 
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     note::init(root, cx);
-    form::init(cx);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionKey {
     List,
     Panel,
+    Events,
     Draft,
     Compare,
     Older,
@@ -101,6 +102,11 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         SessionKey::Panel,
         &[kit::Chord::CtrlShift("\\")],
         "Show or hide the left panel",
+    ),
+    kit::KeyRow::new(
+        SessionKey::Events,
+        &[kit::Chord::CtrlShift("e")],
+        "Show or hide the events above the note",
     ),
     kit::KeyRow::new(
         SessionKey::Draft,
@@ -342,6 +348,27 @@ pub(crate) fn render(
 ) -> AnyElement {
     root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
+    root.pages.sessions.form_origin.show(
+        root.app.sessions.gv_selected(),
+        root.app.sessions.gv_form_open(),
+        &root.focus,
+        window,
+        cx,
+    );
+    root.pages.sessions.scene_origin.show(
+        root.app.sessions.gv_selected(),
+        root.app.sessions.scene_field().is_some(),
+        &root.focus,
+        window,
+        cx,
+    );
+    root.pages.sessions.template_origin.show(
+        root.app.campaigns.active_id(),
+        root.app.sessions.gv_new_template_open(),
+        &root.focus,
+        window,
+        cx,
+    );
     root.app.sessions.note_had_focus = false;
     let width = root.page_width(window, cx);
     let sessions = &root.app.sessions;
@@ -352,6 +379,12 @@ pub(crate) fn render(
         Content::Templates => (templates::render(root, window, cx), Columns::single(width)),
         Content::New | Content::Notes => notes_view(root, width, window, cx),
     };
+    let home = if root.app.sessions.gv_templates_shown() {
+        root.pages.sessions.template_keys.focus_handle(cx)
+    } else {
+        root.pages.sessions.list_keys.focus_handle(cx)
+    };
+    kit::pane_step::home(home, window, cx);
     let live = root.app.sessions.recording();
     let header = header::render(root, &columns, width, folder_missing, window, cx);
     let column = if kit::menu::is_open(&selector::MENU.into(), window, cx) {
@@ -464,7 +497,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if sessions.gv_templates_shown() {
         if !sessions.gv_new_template_open() {
             sessions.gv_save_template();
-        } else if focused && sessions.gv_new_template_name().is_some() {
+        } else if focused {
             templates::create_template(root);
         }
     } else if focused && sessions.gv_form_open() {

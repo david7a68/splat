@@ -121,6 +121,30 @@ fn expect_mixed_package(shell: &mut Shell) {
     let choice = shell.accessible("CheckBox", "Use Ashen Marches");
     assert_eq!(choice["toggled"], "Mixed");
 }
+
+#[test]
+fn returning_to_packages_shows_the_open_package() {
+    let mut shell = Shell::sized("package-return", Seed::Campaign, 1200., 640.);
+    for n in 0..14 {
+        let name = format!("Extra {n}");
+        let book =
+            crate::library::create_module(&shell.home().join(&name), &name, &format!("extra{n}"))
+                .unwrap();
+        shell.update_app(|app| app.campaigns.register_module(book).unwrap());
+    }
+    shell.click("Campaign");
+    let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
+    let name = format!("id:content-package-{first}");
+    shell.click(&name);
+    let inside = shell.expect_unclipped(&name).center();
+    shell.press("end");
+    let down = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-800.)));
+    shell.scroll(inside, down, Default::default());
+    shell.press("tab shift-tab");
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&shell.expect_unclipped(&name).center()));
+}
+
 #[test]
 fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");

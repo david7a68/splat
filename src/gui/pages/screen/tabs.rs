@@ -28,6 +28,10 @@ pub(crate) struct State {
     pub(crate) search: Option<entries::Search>,
 }
 
+pub(super) fn actions_id(key: &TileKey) -> ElementId {
+    id(key, "tab-actions")
+}
+
 fn id(key: &TileKey, suffix: &str) -> ElementId {
     ElementId::Name(format!("screen-{}-{}-tabs-{suffix}", key.grid, key.tile).into())
 }
@@ -45,7 +49,8 @@ pub(super) fn choose(
     shown
 }
 
-/// Put the tab in front. The keyboard stays where it is ([`super::keeps_lost_focus`]).
+/// Put the tab in front. The keyboard stays where it is, and goes to the tile when its
+/// control goes.
 pub(super) fn show(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -193,7 +198,7 @@ pub(super) fn tab_actions(
         .filter(|_| line.is_some());
     let whole = state.map(|state| whole_tabs(&state.tabs.scroll, tile.tabs.len()));
     let hidden = whole.into_iter().flatten().filter(|whole| !whole).count();
-    let menu_id = id(&key.tile, "tab-actions");
+    let menu_id = actions_id(&key.tile);
     let trigger = id(&key.tile, "tab-actions-button");
     let mut menu = if hidden > 0 {
         let words = match compact {
@@ -226,9 +231,9 @@ pub(super) fn tab_actions(
     if tile.tabs.len() > 1 {
         if compact
             && let Kind::Entry(pin) = &kind
-            && let Some(open) = entries::open_in_lookup(root, key, pin, cx)
+            && let Some((words, open)) = entries::open_out(root, key, pin, cx)
         {
-            menu = menu.item(kit::MenuItem::new("Open in Lookup").on_click(open));
+            menu = menu.item(kit::MenuItem::new(words).on_click(open));
         }
         menu = move_items(menu, key, tile, false, cx);
     }

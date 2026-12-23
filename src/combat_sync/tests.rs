@@ -186,7 +186,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
                 if write.body["characterId"] == character
                     && write.body["removedHitPoints"] == damage));
             tick(&mut party);
-            assert_eq!(party.reader.selected.as_deref(), Some(a));
+            assert_eq!(party.selected_sheet(), Some(a));
             assert_eq!(party.pending_sheets().count(), usize::from(id == first));
             assert_eq!(party.sheet(id).unwrap().source.character_id, id);
             assert_eq!(

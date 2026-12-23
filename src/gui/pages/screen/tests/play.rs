@@ -2,7 +2,6 @@
 use super::*;
 use crate::encounter_run::Command;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
-use crate::gui::pages::trackers::tests::expect_focus;
 use crate::lookup::Place;
 
 #[test]
@@ -382,9 +381,21 @@ fn keys_move_between_tiles_and_grids() {
     ] {
         shell.press("f6");
         assert_eq!(pane(&mut shell).as_deref(), Some(want));
+        if want == "screen-tile-table-party-pane" {
+            assert!(tile_has_keyboard(&mut shell, "party"));
+        }
     }
     shell.press("shift-f6 shift-f6");
-    shell.expect_tile_focus("fight", "Shift+F6 goes back");
+    assert!(tile_has_keyboard(&mut shell, "fight"), "Shift+F6 goes back");
+    for key in ["shift-f10", "menu"] {
+        shell.press(key);
+        shell.expect_unclipped("Remove tab");
+        shell.press("escape");
+        assert!(
+            tile_has_keyboard(&mut shell, "fight"),
+            "{key} returns to its tile"
+        );
+    }
     for alt in [true, false] {
         hold_alt(&mut shell, alt);
         assert_eq!(
@@ -410,10 +421,8 @@ fn keys_move_between_tiles_and_grids() {
     shell.press("alt-1 tab tab tab");
     shell.expect_row(0, "Tab reaches the rows after the title's controls");
     shell.press("down down up enter");
-    let sheet = shell.read_app(|app| {
-        let reader = &app.party.reader;
-        reader.selected.as_ref() == Some(&reader.members[1].id)
-    });
+    let sheet =
+        shell.read_app(|app| app.party.selected_sheet() == Some(&app.party.reader.members[1].id));
     assert!(
         sheet && shell.page() == Page::Party,
         "Enter opens the player"
@@ -431,18 +440,18 @@ fn keys_move_between_tiles_and_grids() {
     shell.press("alt-1 shift-f6");
     assert_eq!(pane(&mut shell).as_deref(), Some("screen-page"));
     let more = "More actions for this session";
-    expect_focus(&mut shell, "Prep");
+    shell.expect_focus("Prep");
     for name in ["Play session", more] {
         shell.press("tab");
-        expect_focus(&mut shell, name);
+        shell.expect_focus(name);
     }
     shell.press("enter escape");
-    expect_focus(&mut shell, more);
+    shell.expect_focus(more);
     shell.press("enter end enter");
     assert!(shell.notes_open(), "Notes is the last act of the menu");
     shell.press("ctrl-j");
     assert!(!shell.notes_open());
-    expect_focus(&mut shell, more);
+    shell.expect_focus(more);
     shell.press("shift-tab enter");
     let now = (shell.page(), shell.explicit_play());
     assert_eq!(now, (Page::Screen, session), "Enter plays the session");

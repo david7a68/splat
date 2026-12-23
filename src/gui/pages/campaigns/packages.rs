@@ -319,6 +319,7 @@ fn changes(
         move |root, at, _, cx| {
             toggle(root, at);
             cx.notify();
+            true
         },
     );
     let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
@@ -365,7 +366,10 @@ fn held_changes(
         rows.len(),
         (room / height) as usize,
         |root: &mut SplatRoot| &mut root.pages.campaigns.held_changes,
-        move |root, at, _, cx| open_change(root, first + at, cx),
+        move |root, at, _, cx| {
+            open_change(root, first + at, cx);
+            true
+        },
     );
     let draw = move |root: &mut SplatRoot, at: usize, _: &mut Window, cx: &mut Context<_>| {
         let at = first + at;
@@ -479,6 +483,7 @@ fn lists(
             content(root).module = shown.get(at).map(|row| row.id);
             root.pages.campaigns.entries.reset();
             cx.notify();
+            true
         },
     )
     .start_at(Some(
@@ -676,9 +681,11 @@ fn entries(
         root.pages.campaigns.entries.page(height, 1),
         |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
         move |root: &mut SplatRoot, at, window, cx| {
-            if let Some(&entry) = acted.get(at) {
+            let entry = acted.get(at);
+            if let Some(&entry) = entry {
                 open(entry)(root, window, cx);
             }
+            entry.is_some()
         },
     );
     if let Some(package) = package {

@@ -203,8 +203,8 @@ impl Line {
     pub(super) fn edge<'a>(&self, board: &'a Board) -> &'a Edge {
         &board.edges()[self.route.edge]
     }
-    fn label_box(&self, view: Rect) -> Rect {
-        let width = if self.show {
+    fn label_box(&self, view: Rect, show: bool) -> Rect {
+        let width = if show {
             self.route.width.min(view.size.width - S * 2.)
         } else {
             px(0.)
@@ -273,7 +273,7 @@ pub(super) fn visible(
             tint,
             head: edge.to_end.as_deref() != Some("none"),
         };
-        line.label = line.label_box(view);
+        line.label = line.label_box(view, line.show);
         lines.push(line);
     });
     lines.sort_unstable_by_key(|l| l.route.edge);
@@ -288,7 +288,7 @@ pub(super) fn visible(
         {
             line.tint = colors().accent;
             line.show = !line.edge(board).label.is_empty();
-            line.label = line.label_box(view);
+            line.label = line.label_box(view, line.show);
         }
     }
     Rc::new(lines)
@@ -312,7 +312,214 @@ fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window:
     }
 }
 
-pub(super) fn paint(lines: Rc<Vec<Line>>, source: Option<Rect>) -> impl IntoElement {
+fn card_hit(layout: &geometry::Layout, card: &Card, at: P) -> bool {
+    let r = layout.rect(card);
+    r.contains(&at)
+        && (!matches!(card.content, Content::Group { .. })
+            || at.y < r.top() + Type::Strong.line_px() + XS * 2.
+            || !r.inset(S).contains(&at))
+}
+
+pub(super) fn card_at<'a>(layout: &geometry::Layout, cards: &'a [Card], at: P) -> Option<&'a Card> {
+    cards
+        .iter()
+        .filter(|card| card_hit(layout, card, at))
+        .max_by_key(|card| !matches!(card.content, Content::Group { .. }))
+}
+
+pub(super) fn landing(
+    drop: Stateful<Div>,
+    layout: Rc<geometry::Layout>,
+    cards: Rc<Vec<Card>>,
+    connecting: bool,
+    cx: &Context<SplatRoot>,
+) -> Stateful<Div> {
+    if connecting {
+        return drop.on_click(
+            cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+                if !matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() <= DRAG_THRESHOLD)
+                    || !page::connect_mode(root)
+                    || !page::at_revision(root, layout.revision)
+                {
+                    return;
+                }
+                let at = root.pages.canvas.viewport().point(event.position());
+                if let Some(card) = card_at(&layout, &cards, at) {
+                    press_card(root, &card.id, window, cx);
+                } else {
+                    page::cancel(root);
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        );
+    }
+    kit::drag::target_with_feedback(
+        drop,
+        |_: &Pull, _| None,
+        cx.listener(move |root, from: &Pull, window, cx| {
+            let mouse = window.mouse_position();
+            if !matches!(root.pages.canvas.mode, Mode::Browse)
+                || !root
+                    .pages
+                    .canvas
+                    .viewport()
+                    .scroll
+                    .bounds()
+                    .contains(&mouse)
+            {
+                return;
+            }
+            let at = root.pages.canvas.viewport().point(mouse);
+            if let Err(why) = from.check(root) {
+                page::error(root, why);
+            } else if let Some(target) = card_at(&layout, &cards, at) {
+                if target.id != from.source.id {
+                    root.pages.canvas.select(Some(from.source.id.clone()));
+                    from.connect(root, &target.id);
+                }
+            } else {
+                from.search(root, Some(layout.position(at)));
+            }
+            cx.notify();
+        }),
+    )
+}
+
+fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
+    cards
+        .iter()
+        .rposition(|card| card.note() && layout.rect(card).dilate(theme::MIN_TARGET).contains(&at))
+}
+
+pub(super) fn handles(
+    root: &SplatRoot,
+    layout: &Rc<geometry::Layout>,
+    cards: &Rc<Vec<Card>>,
+    bar: Option<Rect>,
+    lines: &[Line],
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let mut dots = Vec::new();
+    let state = &root.pages.canvas;
+    let tab = state.tab().unwrap();
+    if !matches!(state.mode, Mode::Browse) || tab.view.motion.is_some() || state.editor().is_some()
+    {
+        return dots;
+    }
+    let view = Rect::new(P::default() - tab.view.scroll.offset(), layout.room);
+    let hot = hovered(layout, cards, tab.view.point(window.mouse_position()));
+    let target = theme::MIN_TARGET;
+    let square = size(target, target);
+    for (n, card) in cards.iter().enumerate() {
+        if !card.note() || (Some(n) != hot && tab.selected() != Some(&card.id)) {
+            continue;
+        }
+        let rect = layout.rect(card);
+        for (side, label) in [
+            (Side::Top, "top"),
+            (Side::Right, "right"),
+            (Side::Bottom, "bottom"),
+            (Side::Left, "left"),
+        ] {
+            let (at, d) = end(rect, Some(side), rect);
+            let outside = if matches!(side, Side::Top)
+                || rect.size.height < (Density::Read.control() + S) * 2.
+            {
+                target / 2.
+            } else {
+                XS
+            };
+            let middle = at + d * f32::from(outside);
+            let along = if d.x == px(0.) {
+                point(rect.size.width / 4., px(0.))
+            } else {
+                point(px(0.), rect.size.height / 4.)
+            };
+            let half = point(target, target) * 0.5;
+            let clear = |hit: &Rect| {
+                view.contains(&hit.origin)
+                    && view.contains(&hit.bottom_right())
+                    && !bar.is_some_and(|r| r.intersects(hit))
+                    && !cards.iter().any(|other| {
+                        other.id != card.id && !matches!(other.content, Content::Group { .. })
+                            && layout.rect(other).intersects(hit)
+                    })
+                    // Reserve the full label even before the line lights up.
+                    && !lines.iter().any(|line| {
+                        line.label_box(view, true).intersects(hit)
+                            || line.route.distance(hit.center()) <= half.magnitude() + f64::from(f32::from(target / 2.))
+                    })
+            };
+            let Some(hit) = [middle, middle - along, middle + along]
+                .into_iter()
+                .map(|at| Rect::new(at - half, square))
+                .find(clear)
+            else {
+                continue;
+            };
+            let dot = div()
+                .id(named(label, &card.id))
+                .absolute()
+                .occlude()
+                .cursor_pointer()
+                .size(target)
+                .left(hit.left())
+                .top(hit.top())
+                .flex()
+                .justify_center()
+                .items_center()
+                .child(
+                    div()
+                        .size(S + XS)
+                        .rounded_full()
+                        .bg(colors().accent)
+                        .border(theme::FOCUS_WIDTH)
+                        .border_color(colors().raised),
+                );
+            #[cfg(test)]
+            let dot = kit::target(
+                dot,
+                format!("Drag from {label} of {}", page::title(root, &card.id)),
+            );
+            let pull = Pull {
+                source: Drag {
+                    revision: layout.revision,
+                    id: card.id.clone(),
+                },
+                side,
+            };
+            dots.push(
+                kit::drag::in_place(
+                    dot,
+                    pull,
+                    cx.listener(|root, pull: &Pull, window, cx| {
+                        begin(root, &pull.source, Some(pull.side), window, cx)
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+    }
+    let layout = layout.clone();
+    let cards = cards.clone();
+    dots.push(
+        kit::on_paint(move |bounds, window, _| {
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
+                if phase.capture()
+                    && hovered(&layout, &cards, event.position - bounds.origin) != hot
+                {
+                    window.refresh();
+                }
+            });
+        })
+        .into_any_element(),
+    );
+    dots
+}
+
+pub(super) fn paint(lines: Rc<Vec<Line>>, drawing: bool) -> impl IntoElement {
     kit::on_paint(move |bounds, window, _| {
         for line in lines.iter() {
             let [p, q] = line.route.controls;
@@ -325,24 +532,32 @@ pub(super) fn paint(lines: Rc<Vec<Line>>, source: Option<Rect>) -> impl IntoElem
                 window,
             );
         }
-        if let Some(source) = source {
-            let mouse = window.mouse_position() - bounds.origin;
-            let start = end(source, None, Rect::new(mouse, Default::default())).0;
-            stroke(
-                [start, start, start, mouse],
-                bounds.origin,
-                colors().accent,
-                true,
-                window,
-            );
-        }
         let hover = move |mouse| hit(&lines, mouse - bounds.origin);
         let was = hover(window.mouse_position());
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
-            if phase.capture() && (source.is_some() || hover(event.position) != was) {
+            if phase.capture() && (drawing || hover(event.position) != was) {
                 window.refresh();
             }
         });
+    })
+}
+
+pub(super) fn preview((source, side): (Rect, Option<Side>)) -> impl IntoElement {
+    kit::on_paint(move |bounds, window, _| {
+        let mouse = window.mouse_position() - bounds.origin;
+        let (start, dir) = end(source, side, Rect::new(mouse, Default::default()));
+        stroke(
+            [
+                start,
+                start + dir * f32::from(theme::MIN_TARGET),
+                start,
+                mouse,
+            ],
+            bounds.origin,
+            colors().accent,
+            true,
+            window,
+        );
     })
 }
 
@@ -595,7 +810,7 @@ pub(super) fn bar(
     view: Rect,
     window: &Window,
     cx: &Context<SplatRoot>,
-) -> Option<AnyElement> {
+) -> Option<(AnyElement, Rect)> {
     let tab = root.pages.canvas.tab()?;
     if !matches!(root.pages.canvas.mode, Mode::Browse | Mode::Target)
         || tab.view.motion.is_some()
@@ -641,13 +856,15 @@ pub(super) fn bar(
     let last = (room.bottom_right() - size.into()).max(&room.origin);
     let centre = at.center() - point(size.width, size.height) * 0.5;
     let gap = theme::HAIRLINE_WIDTH;
-    let places = [
-        point(centre.x, at.top() - size.height - gap),
-        point(centre.x, at.bottom() + gap),
-        point(at.right() + gap, centre.y),
-        point(at.left() - size.width - gap, centre.y),
-    ];
-    let options = places.map(|p| Rect::new(p.clamp(&room.origin, &last), size));
+    let places = |gap| {
+        [
+            point(centre.x, at.top() - size.height - gap),
+            point(centre.x, at.bottom() + gap),
+            point(at.right() + gap, centre.y),
+            point(at.left() - size.width - gap, centre.y),
+        ]
+    };
+    let options = |gap| places(gap).map(|p| Rect::new(p.clamp(&room.origin, &last), size));
     let clear = |r: &Rect| {
         !lines.iter().any(|l| l.show && r.intersects(&l.label))
             && !selected.is_some_and(|l| {
@@ -656,8 +873,19 @@ pub(super) fn bar(
                 })
             })
     };
-    let best = options
+    // Leave room for an edge dot only if the bar still clears the next card.
+    let spaced = options(theme::MIN_TARGET);
+    let options = options(gap);
+    let best = spaced
         .iter()
+        .filter(|r| {
+            selected.is_none()
+                && !cards.iter().any(|card| {
+                    !matches!(card.content, Content::Group { .. })
+                        && layout.rect(card).intersects(r)
+                })
+        })
+        .chain(&options)
         .find(|r| !r.intersects(&at) && clear(r))
         .or_else(|| options.iter().find(|r| clear(r)))
         .copied()
@@ -673,12 +901,12 @@ pub(super) fn bar(
                 .find(clear)
         })?;
     let origin = best.origin - view.origin;
-    let bar = kit::menu::raised()
+    let bar = kit::menu::floating_bar()
         .absolute()
         .left(origin.x)
         .top(origin.y)
         .w(width)
         .occlude()
         .child(kit::h_flex().gap(XS).children(slot).children(buttons));
-    Some(kit::target(bar, "Canvas actions").into_any_element())
+    Some((kit::target(bar, "Canvas actions").into_any_element(), best))
 }

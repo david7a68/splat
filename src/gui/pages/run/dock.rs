@@ -351,7 +351,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
         .selected(open)
         .on_click(on_run(cx, move |run| {
             if open {
-                run.page.show(Panel::Reference)
+                super::panel::leave(run)
             } else {
                 run.conditions_for(run.page.selected)
             }

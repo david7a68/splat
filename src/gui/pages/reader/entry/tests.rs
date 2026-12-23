@@ -132,10 +132,10 @@ fn creature_stat_block_and_its_dice() {
         (&action, crate::rolls::link_label(&action).to_owned()),
         (&skill, "Perception +11".to_owned()),
     ] {
-        let bounds = scroll_to(&mut shell, &scroll, &name);
         shell.right_click(&name);
         shell.expect_unclipped("Roll with advantage");
         shell.press("escape");
+        let bounds = scroll_to(&mut shell, &scroll, &name);
         shell.click_at(point(bounds.left() + px(8.0), bounds.center().y));
         assert!(rolled(&mut shell, &dragon_rolls, link).is_some(), "{name}");
         assert!(rolled(&mut shell, &aboleth_rolls, link).is_none(), "{name}");
@@ -152,6 +152,15 @@ fn creature_stat_block_and_its_dice() {
             rolled(&mut shell, &dragon_rolls, link).is_some(),
             "Enter rolls {name} again"
         );
+    }
+    // The name has its recharge or its uses beside it.
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    shell.settle();
+    for (name, ready) in [("Acid Breath", "Recharge 5–6"), ("Dominate Mind", "2/Day")] {
+        let row = scroll_to(&mut shell, &scroll, name);
+        let beside =
+            |words: &str, at: gpui::Bounds<_>| words == ready && row.contains(&at.center());
+        assert!(shell.unique_text(beside).is_some(), "{name}: {ready}");
     }
     tab_to(&mut shell, &scroll, "Rend");
     shell.press("shift-f10");
@@ -191,7 +200,31 @@ fn creature_stat_block_and_its_dice() {
             assert!(target.width >= MIN_TARGET && target.height >= MIN_TARGET);
         }
     }
+    // A comment is not a rule: the name and the number roll what is printed.
+    shell.update_and_notify(|root| crate::rolls::set_run_row(&root.ctx, None));
     let mut dragon = dragon;
+    let whole = dragon.body.clone();
+    let printed = "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d4 + 2) Piercing damage.";
+    let named = crate::rolls::plain::actions_of(&format!("Snap. {printed}"))[0].clone();
+    let number = RollLink::d20(D20::Attack, 5, "Snap");
+    for hidden in [
+        "%%Old Melee Attack Roll: __+7__.%%",
+        "%%\n\n## Old\n\nSnap. Melee Attack Roll: +7, reach 5 ft.\n\n%%",
+    ] {
+        dragon.body = format!("{whole}\n\nSnap. {hidden} {printed}\n").into();
+        let file = crate::lookup::NoteFile::of(&dragon);
+        let rolls =
+            crate::rolls::RollSource::file(&dragon.name, crate::lookup::Folder::Builtin, file);
+        let (scroll, _) = show(&mut shell, READER, vec![dragon.clone()]);
+        for (name, link) in [("Snap", &named.1.link), ("+5", &number)] {
+            scroll_to(&mut shell, &scroll, name);
+            shell.click(name);
+            let words = rolled(&mut shell, &rolls, link);
+            assert!(words.is_some(), "{hidden}: {name} rolls {link:?}");
+        }
+        assert!(!shell.has_text(|text| text.contains("+7")), "{hidden}");
+    }
+    dragon.body = whole;
     let patrol = "Room on the road.\n\n".repeat(300);
     dragon.body = format!("{}\n\n## Patrol\n\n{patrol}", dragon.body).into();
     show(&mut shell, READER, vec![dragon]);
@@ -409,8 +442,20 @@ fn the_reader_hides_storage_and_machine_lines() {
     }
 }
 
-/// A printed die rolls itself: each damage link of a card holds the dice and the type that its
-/// words print.
+/// The words of a rule without its roll links.
+fn printed(words: &str) -> String {
+    let mut parts = words.split("](<splat-roll:");
+    let mut plain = parts.next().unwrap().to_owned();
+    for part in parts {
+        let shown = plain.rfind('[').unwrap();
+        plain.remove(shown);
+        plain.push_str(part.split_once(">)").unwrap().1);
+    }
+    plain.replace('\u{a0}', " ")
+}
+
+/// Every reader prints the whole rule after an action's name. A printed die rolls itself: each
+/// damage link holds the dice and the type that its words print.
 #[test]
 fn combat_saves_distinguish_targets_from_independent_rolls() {
     use crate::rolls::{link_label, plain};
@@ -418,25 +463,93 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     let ctx = crate::state_context::StateContext::new();
     let text = |source: &str| {
         let chips = plain::actions_of(source);
-        let chip = &chips[0].1;
-        super::combat::action_text(&ctx, chip, link_label(&chip.link))
+        let (chip, source) = (&chips[0].1, plain::numbered(source).1);
+        super::stat_block::action_text(&ctx, source, chip, link_label(&chip.link))
     };
+    // The name and the bonus roll one attack, in each style of the note.
+    for style in ["", "*", "**", "_", "__", "***"] {
+        let bite = format!(
+            "Bite. Melee Attack Roll: {style}+5{style}, reach 5 ft. Hit: 7 (2d4 + 2) Piercing damage."
+        );
+        let RollLink::D20 { what, bonus, .. } = &plain::actions_of(&bite)[0].1.link else {
+            panic!("{style}: the name rolls no attack");
+        };
+        assert_eq!((what, *bonus), (&D20::Attack, 5), "{style}");
+        let words = text(&bite);
+        let (_, number) = words.split_once("[+5](<").expect(&words);
+        let number = RollLink::from_destination(number.split_once(">)").unwrap().0);
+        let number = number.expect("a roll");
+        assert_eq!(number, RollLink::d20(*what, *bonus, "Bite"), "{style}");
+    }
     let breath = text("Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.");
     assert!(breath.contains("Saving Throw: DC 12."), "{breath}");
     assert!(breath.contains("[17\u{a0}(5d6)]"), "{breath}");
-    let claw = text(
-        "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. Constitution Saving Throw: DC 10. Failure: The target is Paralyzed.",
+    let save = plain::actions_of(
+        "Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.",
     );
-    assert!(claw.contains("[+4]"), "{claw}");
-    assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
+    let hint = plain::roll_tiles(&ctx, &[(None, save[0].1.clone())])[0]
+        .tip
+        .join(" ");
+    assert_eq!(
+        hint, "Roll 5d6 fire: Fire Breath damage.",
+        "no target saves here"
+    );
+    let claw = "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. Constitution Saving Throw: DC 10. Failure: The target is Paralyzed.";
+    let read = text(claw);
+    assert!(read.contains("[+4]") && !read.contains("target]"), "{read}");
+    crate::rolls::set_run_row(&ctx, Some(Default::default()));
+    let fight = text(claw);
+    assert!(fight.contains("DC 10 ([Choose a target]"), "{fight}");
+    crate::rolls::set_run_row(&ctx, None);
+    // The words of the note stay as they are, and a link holds no roll.
+    for (source, shown) in [
+        (
+            "2. **Gaze.** *Wisdom Saving Throw:* DC 13. See [[./ice_wolf|the wolf]] and [a 7 (2d6) roll](dice_2.md).",
+            "*Wisdom Saving Throw:* DC 13. See [[./ice_wolf|the wolf]] and [a 7 (2d6) roll](dice_2.md).",
+        ),
+        (
+            "**Bite. Melee Attack Roll:** +5, reach 5 ft. A * marks the spot.",
+            "**Melee Attack Roll:** [+5]",
+        ),
+        (
+            "***Bite* (Recharge 6).** _Hit:_ 3 `1d6_a` Cold damage. *Strength Saving Throw:* DC 9.",
+            "_Hit:_",
+        ),
+    ] {
+        let words = text(source);
+        assert!(words.starts_with(shown), "{source}: {words}");
+    }
+    // Bold or italic words in a damage are one roll with it. A note link behind stays a link.
+    for (hit, shown) in [
+        ("**7** (2d4 + 2)", "Hit: [7 (2d4 + 2)]("),
+        ("*7 (2d4 + 2)*", "Hit: *[7 (2d4 + 2)]("),
+        ("7 (**2d4 + 2**)", "Hit: [7 (2d4 + 2)]("),
+        ("**7 (2d4** + 2)", "Hit: [7 (2d4 + 2)]("),
+    ] {
+        let after = " Piercing damage. See **the [[./ice_wolf|wolf]]**.";
+        let words = text(&format!("Bite. Hit: {hit}{after}")).replace('\u{a0}', " ");
+        assert!(
+            words.starts_with(shown) && words.ends_with(after),
+            "{hit}: {words}"
+        );
+        assert_eq!(words.matches("](<splat-roll:").count(), 1, "{words}");
+    }
     let two = "Bite. Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Piercing damage. A wet target takes 3 (1d6) Cold damage plus 2 (1d4) Acid damage.".to_owned();
     let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
     let creatures = index.items.iter().map(|item| &item.entry);
     let creatures = creatures.filter(|entry| entry.kind == "creature");
     let mut damage = 0;
     for body in creatures.map(|entry| entry.body.to_string()).chain([two]) {
-        for (_, chip) in plain::actions_of(&body).iter() {
-            let words = super::combat::action_text(&ctx, chip, link_label(&chip.link));
+        for (at, chip) in plain::actions_of(&body).iter() {
+            let source = body.split("\n\n").nth(*at).unwrap().trim();
+            let source = plain::numbered(source).1;
+            let words = super::stat_block::action_text(&ctx, source, chip, link_label(&chip.link));
+            let whole = printed(&words);
+            assert!(source.replace('\u{a0}', " ").ends_with(&whole), "{whole}");
+            let title = crate::design::reader::run_in_title(&chip.text).unwrap();
+            let before = &source[..source.len() - whole.len()];
+            let before = before.replace(['*', '_'], "");
+            assert_eq!(before.trim(), format!("{title}."));
             for (at, _) in words.match_indices("](<splat-roll:") {
                 let shown = &words[words[..at].rfind('[').unwrap() + 1..at];
                 let (link, after) = words[at + 3..].split_once(">)").unwrap();
