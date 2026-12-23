@@ -554,9 +554,10 @@ fn roster(
         }
     }
     let expanded = root.app.encounters.open.expanded.clone();
-    let count = lines.len();
     let empty = lines.iter().all(|line| line.party);
-    for (at, line) in lines.into_iter().enumerate() {
+    let rows = lines.iter().enumerate();
+    let heroes = rows.clone().filter(|(_, line)| line.party);
+    for (at, line) in heroes.chain(rows.filter(|(_, line)| !line.party)) {
         let quiet = line.gone.is_none() && line.fault.is_none() && line.changed.is_none();
         if line.party && !open && quiet && expanded.as_ref() != Some(&line.key) {
             continue;
@@ -564,14 +565,7 @@ fn roster(
         if !line.party {
             column = column.children(heading.take());
         }
-        column = column.child(row::row(
-            root,
-            Table::Roster,
-            &line,
-            (at, count),
-            window,
-            cx,
-        ));
+        column = column.child(row::row(root, Table::Roster, line, at, window, cx));
     }
     if empty {
         let words = "Add a creature from the search or choose a saved group.";
@@ -950,7 +944,7 @@ fn members(
     let file = active.map(|active| (active.path.clone(), path));
     column = column.children(unread_rows(&id.to_string(), &faults, file.as_ref()));
     for (at, line) in lines.iter().enumerate() {
-        column = column.child(row::row(root, table, line, (at, lines.len()), window, cx));
+        column = column.child(row::row(root, table, line, at, window, cx));
     }
     let placeholder = "When they arrive, what they want. Markdown is fine.";
     let editor = notes(root, key, "Group notes", placeholder, window, cx);

@@ -221,6 +221,8 @@ fn a_side_key_takes_precedence_over_another_sides_label() {
     desk.page.set_hostility(Table::Roster, "Watch", true);
     desk.page.set_hostility(Table::Roster, "watch", false);
     desk.page.set_side(&key, "watch");
+    let other = desk.keys()[1].clone();
+    desk.page.set_side(&other, "cultists of Varra");
     desk.saves();
     desk.read();
     desk.open(ARENA);
@@ -230,6 +232,7 @@ fn a_side_key_takes_precedence_over_another_sides_label() {
         "the exact key survives a save and a read"
     );
     assert_eq!(desk.page.hostility(Table::Roster, &row.side), Some(false));
+    assert_eq!(desk.page.row(&other).unwrap().side, "cultists of Varra");
 }
 
 #[test]
@@ -1343,6 +1346,20 @@ fn undo_puts_back_only_what_its_act_left() {
         desk.page.open.row_acts.is_empty(),
         "an edit ends the result"
     );
+    desk.page.set_count(&scout, &Err("-".into()));
+    assert_eq!(desk.page.change_one(&scout), None);
+    assert_eq!(desk.page.typed(&scout, "count"), Some("-"));
+    desk.page.set_count(&scout, &Ok(4));
+    let made = desk.page.change_one(&scout).expect("one of four");
+    assert_eq!(desk.keys(), [scout.clone(), made, guard.clone()]);
+    desk.page.set_initiative_group(&guard, "A");
+    assert_eq!(desk.undo("Undo split Scout"), None);
+    assert_eq!(desk.page.row(&scout).unwrap().number(), 4);
+    assert_eq!(
+        desk.page.row(&guard).unwrap().extra["initiative_group"],
+        "A"
+    );
+    desk.page.set_initiative_group(&guard, "");
     desk.page.set_count(&scout, &Ok(1));
     assert_eq!(desk.draft().rows, start);
 
