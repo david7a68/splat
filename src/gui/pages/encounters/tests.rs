@@ -3271,7 +3271,7 @@ fn list_formats_group() {
         crate::gui::pages::run::tests_open::open_saved(shell, crate::fixtures::RUN);
         shell.click("Add to fight");
         shell.press("escape");
-        shell.type_in("Find a group", "Bridge guards");
+        shell.type_in("Find a creature or a group", "Bridge guards");
         shell.expect_contains("HP lots");
         list_capture(shell, size, "08-group-in-arrivals");
         shell.press("escape");

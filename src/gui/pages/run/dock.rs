@@ -21,9 +21,9 @@ pub(super) fn render(
     let index = run.page.selected;
     let p = &run.rows()[index];
     let title = p.shown_name();
-    let compact = run.page.hide_panel;
-    let elsewhere = !compact && panel != Panel::Reference;
-    let narrow = compact || width < px(404.0);
+    let beside = run.page.hide_panel;
+    let elsewhere = !beside && panel != Panel::Reference;
+    let narrow = width < px(404.0);
     let empty = run.amount().trim().is_empty();
     let id = gpui::ElementId::Name(format!("run-amount-{}-{}", run.id(), p.key).into());
     let field = kit::TextField::new(id, run.amount().to_owned())
@@ -104,26 +104,13 @@ pub(super) fn render(
         cx,
     )
     .name("Replace temporary HP");
-    let name = |ty| {
-        let line = kit::text::one_line(ty, c.accent, title.clone());
-        let line = super::cut("run-panel-title", line, title.clone());
-        kit::target(line.flex_1(), format!("Selected: {title}"))
-    };
+    let name = kit::text::one_line(Type::Title, c.accent, title.clone());
+    let name = super::cut("run-panel-title", name, title.clone());
+    let name = kit::target(name.flex_1(), format!("Selected: {title}"));
     let first = kit::h_flex()
         .gap(theme::XS)
         .min_h(Density::Glance.control())
         .flex_wrap()
-        .when(compact, |row| {
-            let hp = splat_party::party_bar::known;
-            let health = format!("{} HP", crate::design::fraction(hp(p.hp()), hp(p.max_hp)));
-            row.child(
-                kit::v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(name(Type::Strong))
-                    .child(kit::text::one_line(Type::Small, c.text, health)),
-            )
-        })
         .child(amount)
         .child(damage)
         .child(kit::gap(px(0.0)).w(theme::XS))
@@ -134,14 +121,11 @@ pub(super) fn render(
     } else {
         selected_line(run, narrow, cx).into_any_element()
     };
-    let hint = (compact || panel != Panel::Reference)
+    let hint = (beside || panel != Panel::Reference)
         .then(|| amount_feedback(run, panel, cx))
         .flatten();
     let controls = kit::v_flex().w_full().flex_none().gap(theme::XS);
     let verdict = elsewhere.then(|| verdict(run)).flatten();
-    if compact {
-        return controls.child(first).child(second).children(hint);
-    }
     let side = crate::design::reader::human_label(&p.side);
     let actor = run.panel_row();
     let kind = crate::library::creature::stat_identity(&p.definition);
@@ -152,7 +136,7 @@ pub(super) fn render(
     } else {
         format!("{side} · {kind}")
     };
-    let correcting = run.page.panel == Panel::Record;
+    let correcting = !beside && run.page.panel == Panel::Record;
     let correct = kit::Button::quiet("run-edit", "Edit")
         .density(Density::Read)
         .selected(correcting)
@@ -169,10 +153,10 @@ pub(super) fn render(
     let life = super::roster::life(run, index, theme::RUN_REGULAR, None);
     let heading = kit::h_flex()
         .gap(theme::S)
-        .child(name(Type::Title))
+        .child(name)
         .child(life)
         .child(correct);
-    let line = kit::text::one_line(Type::Small, c.muted, identity.clone()).italic();
+    let under = head_line(run, index, actor == index, identity, cx);
     controls
         .child(
             kit::v_flex()
@@ -181,12 +165,41 @@ pub(super) fn render(
                 .relative()
                 .map(kit::selected_look)
                 .child(heading)
-                .child(super::cut("run-identity", line, identity)),
+                .child(under),
         )
         .child(first)
         .child(second)
         .children(verdict)
         .children(hint)
+}
+
+/// The line under the name keeps one height, so that the next creature moves nothing: the death saves,
+/// else who acts, else the DM's note, else what the creature is.
+fn head_line(
+    run: &Run,
+    index: usize,
+    acts: bool,
+    identity: String,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let c = colors();
+    let p = &run.rows()[index];
+    let line = kit::h_flex().h(Density::Read.control()).min_w_0();
+    if p.shows_death_saves() {
+        return line.child(super::correct::death_saves_line(run, index, cx));
+    }
+    let note = p.note_line().filter(|_| acts);
+    if let Some(note) = note {
+        let words = format!("{} {note}", icons::NOTE);
+        let words = kit::text::one_line(Type::Small, c.text, words);
+        let words = super::cut("run-head-note", words, p.notes.trim().to_owned());
+        let open = on_run(cx, move |run| run.inspect_record(index, RowFocus::Note));
+        let words = words.flex_1().cursor_pointer().on_click(open);
+        let name = format!("Note on {}: {note}", p.shown_name());
+        return line.child(kit::named_target(words, gpui::Role::Button, name));
+    }
+    let words = kit::text::one_line(Type::Small, c.muted, identity.clone()).italic();
+    line.child(super::cut("run-identity", words, identity))
 }
 
 /// The largest words of the panel: the DM reads them from a metre away.

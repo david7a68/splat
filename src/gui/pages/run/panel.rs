@@ -102,7 +102,8 @@ pub(super) fn render(
     if setup && !matches!(panel, Panel::Groups | Panel::Log) {
         body = body.children(sync_block(run, cx));
     }
-    if !fight && panel != Panel::Record && p.shows_death_saves() {
+    // In the fight they stand in the head.
+    if !live && !fight && panel != Panel::Record && p.shows_death_saves() {
         body = body.child(correct::death_saves(run, index, cx));
     }
     if live
@@ -401,6 +402,9 @@ fn linked_sheet(
     kit::tabs::scope(kit::v_flex(), "run-sheet-pages")
         .gap(theme::XS)
         .w_full()
+        // First, so that they keep their place from one hero to the next.
+        .child(tabs)
+        .children((page != 2).then(kit::rule))
         .children(super::stat_block::changes(p, false))
         .child(
             kit::flex_row()
@@ -409,8 +413,6 @@ fn linked_sheet(
                 .children(art)
                 .child(facts),
         )
-        .child(tabs)
-        .children((page != 2).then(kit::rule))
         .child(page_body(root, record, page, Some(row), cx))
         .into_any_element()
 }
@@ -615,13 +617,6 @@ pub(super) fn compact_actions(
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
         .flex_none();
-    if run.rows()[run.page.selected].shows_death_saves() {
-        let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
-            .density(Density::Read)
-            .on_click(on_run(cx, |run| run.page.wants_side_closed = true));
-        room -= saves.width(window) + theme::XS;
-        line = line.child(kit::button::toolbar(saves));
-    }
     let more = |count| {
         let words = format!("+{}", crate::design::count(count, "action", "actions"));
         kit::Button::secondary("run-compact-more", words)

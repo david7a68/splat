@@ -186,6 +186,15 @@ impl Facts {
         }
     }
 
+    /// A rule whose text the card gets apart.
+    pub fn for_rule(name: String) -> Self {
+        Self {
+            name,
+            kind: "Condition".into(),
+            ..Self::default()
+        }
+    }
+
     pub fn facts(&self) -> &[(String, String)] {
         self.spell
             .as_ref()

@@ -267,6 +267,8 @@ impl SplatRoot {
                                 .unwrap_or(false));
             if took {
                 cx.stop_propagation();
+            } else {
+                kit::link_card::key_pressed(window, cx);
             }
         });
         let activation = cx.observe_window_activation(window, |root, window, cx| {
@@ -740,7 +742,8 @@ impl SplatRoot {
     }
 
     fn page_field_beside_panel(&self, window: &Window, cx: &App) -> bool {
-        self.focus.contains_focused(window, cx)
+        (self.focus.contains_focused(window, cx)
+            || pages::run::beside_has_keyboard(self, window, cx))
             && kit::field::typing(window)
             && (self.notes_beside() || self.lookup_beside())
     }
@@ -1036,11 +1039,13 @@ impl Render for SplatRoot {
         self.pages.save = pages::save::Focus::read(self, window, cx);
         let page = self.page_area(window, cx);
         let side = side.zip(column).map(|(side, column)| {
-            let side = div()
+            let head = pages::run::beside(self, column.width(room, cx), window, cx);
+            let side = v_flex()
                 .size_full()
                 .border_l(theme::HAIRLINE_WIDTH)
                 .border_color(c.hairline)
-                .child(side);
+                .children(head)
+                .child(div().flex_1().min_h_0().child(side));
             column.render(room, side, window, cx)
         });
         let row = flex_row().flex_1().min_h_0().max_w(room);

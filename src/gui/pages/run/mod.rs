@@ -33,6 +33,7 @@ use gpui::{
 
 pub(crate) use header::turn_reminder;
 pub(crate) use keys::{KeySource, key_listener};
+pub(crate) use live::{beside, beside_has_keyboard};
 pub(crate) use strip::{back_label, render_strip, strip_height};
 
 fn review(root: &mut SplatRoot, find: impl FnOnce(&mut Run) -> Option<usize>) {
@@ -69,6 +70,7 @@ pub struct State {
     log: std::cell::RefCell<log::Shown>,
     roster_room: f32,
     side_open: bool,
+    beside_focus: Option<gpui::FocusHandle>,
     begin_focus: Option<gpui::FocusHandle>,
     conditions_focus: Vec<gpui::FocusHandle>,
 }

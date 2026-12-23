@@ -117,7 +117,7 @@ pub fn hp_word(by: HpBy) -> &'static str {
 pub fn tag_words(typed: &str) -> Result<String, String> {
     let tag = typed.split_whitespace().collect::<Vec<_>>().join(" ");
     if tag.chars().count() > TAG_LIMIT {
-        return Err(format!("A tag has at most {TAG_LIMIT} characters."));
+        return Err(format!("A short note has at most {TAG_LIMIT} characters."));
     }
     Ok(tag)
 }

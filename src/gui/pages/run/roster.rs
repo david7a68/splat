@@ -324,6 +324,9 @@ pub(super) fn life(
 /// A room for states that keeps only the marks of HP and concentration beside the conditions.
 const NARROW: Pixels = px(152.0);
 
+/// A note shows its first words in the row. The card has the rest.
+const NOTE_LETTERS: usize = 28;
+
 type Press = Box<dyn Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>)>;
 
 #[derive(Default)]
@@ -337,6 +340,8 @@ struct Part {
     color: Hsla,
     press: Option<(String, Press)>,
     gives: bool,
+    /// The press opens the rule's card here.
+    card: Option<ElementId>,
     joined: bool,
 }
 
@@ -536,9 +541,26 @@ impl States {
             )
         });
         let conditions = shown.into_iter().map(|shown| condition_parts(p, shown));
+        let mut conditions = Vec::from_iter(conditions);
+        if let Some(note) = p.note_line() {
+            let words = match note.char_indices().nth(NOTE_LETTERS) {
+                Some((end, _)) => format!("{}…", note[..end].trim_end()),
+                None => note,
+            };
+            let part = Part {
+                gives: true,
+                ..part(words, c.text).icon(icons::NOTE)
+            };
+            conditions.push(vec![part.act(
+                format!("Read the note on {who}"),
+                |run, index| {
+                    run.inspect_record(index, RowFocus::Note);
+                },
+            )]);
+        }
         Self {
             first,
-            conditions: conditions.collect(),
+            conditions,
             last,
         }
     }
@@ -709,9 +731,15 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
     let title = part(words.clone(), color);
     let title = if official.any(|(_, official)| official.eq_ignore_ascii_case(base)) {
         let rule = name.clone();
-        title.press(format!("Rule: {name}"), move |root, index, window, cx| {
-            read_rule(root, index, &rule, window, cx);
-        })
+        let card = named(format!("run-rule-{}-{base}", p.key));
+        let at = card.clone();
+        let title = title.press(format!("Rule: {name}"), move |root, index, window, cx| {
+            show_rule(root, index, &rule, card.clone(), window, cx);
+        });
+        Part {
+            card: Some(at),
+            ..title
+        }
     } else {
         title.act(words, Run::conditions_for)
     };
@@ -770,6 +798,7 @@ fn draw_states(
     scale: RunScale,
     live: bool,
     line_height: Pixels,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let size = px(scale.condition);
@@ -791,6 +820,8 @@ fn draw_states(
             .line_height(line_height)
             .when(part.gives, |el| el.min_w_0().truncate())
             .when(!part.gives, |el| el.flex_none());
+        let card = part.card.as_ref();
+        let card = card.and_then(|id| kit::link_card::pinned(id, window, cx));
         let Some((name, press)) = part.press.filter(|_| live) else {
             line = line.child(kit::target(element, words));
             continue;
@@ -800,10 +831,35 @@ fn draw_states(
             .min_w(theme::MIN_TARGET)
             .cursor_pointer()
             .on_click(alone(on_row(cx, p, press)))
+            .children(card)
             .with_tooltip(name.clone());
         line = line.child(kit::named_target(element, gpui::Role::Button, name));
     }
     line
+}
+
+/// The rule as a small card at the row. The fight keeps the keyboard and its places.
+fn show_rule(
+    root: &mut SplatRoot,
+    index: usize,
+    name: &str,
+    at: ElementId,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some(run) = root.app.encounters.run_mut() else {
+        return;
+    };
+    let content = run.content.as_deref();
+    let Some((title, text)) = content.and_then(|content| content.condition_text(name)) else {
+        return run.conditions_for(index);
+    };
+    let rule = kit::link_card::Subject::Rule {
+        name: title,
+        text,
+        more: format!("The menu of the row opens it in Lookup: Read {name}."),
+    };
+    kit::link_card::pin(at, rule, window, cx);
 }
 
 fn read_rule(
@@ -1130,7 +1186,7 @@ fn row(
     } else {
         UNDER
     };
-    let states = has_states.then(|| draw_states(p, parts, scale, live, line, cx));
+    let states = has_states.then(|| draw_states(p, parts, scale, live, line, window, cx));
     let result = result.map(|words| badge(run, index, words));
     let states = if stacked {
         kit::v_flex().children(states).children(result)
@@ -1297,8 +1353,13 @@ fn row_menu(
         .item(kit::MenuItem::new("Edit").on_click(on_row(|run, index| {
             run.inspect_record(index, RowFocus::CorrectTotal);
         })))
-        .item(kit::MenuItem::new("Tag").on_click(on_row(|run, index| {
-            run.inspect_record(index, RowFocus::Tag);
+        .item(
+            kit::MenuItem::new("Short note").on_click(on_row(|run, index| {
+                run.inspect_record(index, RowFocus::Tag);
+            })),
+        )
+        .item(kit::MenuItem::new("Note").on_click(on_row(|run, index| {
+            run.inspect_record(index, RowFocus::Note);
         })))
         .item(
             kit::MenuItem::new(mark)

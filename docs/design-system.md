@@ -2657,7 +2657,7 @@ is armed the column says `HIT` and gives the chance to hit.
 **States** (`roster::States`). First come the HP word and what waits for the DM: a missing initiative, a
 conflict, a due save and a number. Then death saves and concentration, the effects, and the plain conditions.
 When space is short, the HP word goes first, because the number says it, and so does `Concentrating` beside a
-due save. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first condition can
+due save. The DM's note comes after the conditions, with its icon and its first words. Then the other words become short (`Conc.`, `DC 12`, `Apply 8`). The name of the first condition can
 be cut to a few letters, and the level of Exhaustion always stays. No icon stands without its word or its
 number: what does not fit counts in `2 more` (`+2` in a narrow room). What waits for the DM has its room before
 that count and before the result of a roll. When there is no room for the result too, the hint has it. Last come
@@ -2666,7 +2666,8 @@ The accessible name holds every word. Each part has its own press:
 
 | Part | Press |
 | --- | --- |
-| A condition with a rule | Opens the rule in Lookup |
+| A condition with a rule | Shows the rule as a card at the row (`link_card::pin`). The keyboard stays, and the next key or press ends the card. `Read Prone` in the row's menu opens it in Lookup |
+| The note, `Grappled by the chain` | Opens the note in Edit |
 | Another effect, `2 more`, a count of rounds | Opens Conditions. A count that hides something that waits opens the row's menu |
 | `time is up` | Removes the effect |
 | A count of uses | Spends one; at 0 opens the row's menu |
@@ -2682,7 +2683,7 @@ selects its row. A roll's result goes under the states when the row is 52 px or 
 
 **Row menu.** The button, a right-click and Shift+F10 open one menu. The key first brings the row into view. The
 menu starts with what the armed action, a question, a reroll, a defence, a due save, a number not applied or a
-counter offers for this row, each under a heading. Then `Conditions`, `Edit`, `Tag`, concentration, the row's
+counter offers for this row, each under a heading. Then `Conditions`, `Edit`, `Short note`, `Note`, concentration, the row's
 turns, `Read <condition>` and `Remove from fight`.
 
 - **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
@@ -2701,7 +2702,7 @@ turns, `Read <condition>` and `Remove from fight`.
   back without HP (`Add to fight`) comes back absent, so that `Edit` has a row.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
-`Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
+`Here` and the menu on one line. The second line gives the short note, side, HP, AC, PP and states, and `Shared roll`
 when several present rows have one roll. Keep every slot when it is empty, so no field moves.
 
 - Enter in a field saves the total and goes to the next missing one. `Roll NPCs` (Ctrl+R) uses the campaign's
@@ -2712,7 +2713,7 @@ when several present rows have one roll. Keep every slot when it is empty, so no
   of the tie is blocked. After a move the keyboard goes to `Start round 1`, except on an arrow that was pressed by
   key and can go on. The ready line names who goes first and each tie of different rolls
   (`Same total: Guard 1 before Guard 3`), and its hint lists the whole turn order.
-- The row menu has `Edit`, `Heal`, `Tag`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
+- The row menu has `Edit`, `Heal`, `Short note`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
   `For every Cinder Wolf` chooses `Roll initiative` or `Initiative score (11)`, and `Average HP (33)` or
   `Rolled HP (4d8 + 4)`, as one step for all rows of that stat block.
 - `Heal` opens Edit with the keyboard in the field. It is for a heal before combat, up to the maximum, as one
@@ -2769,10 +2770,15 @@ changed file, a failed save, a refusal, the numbers that are not applied, a shee
 Setup's HP messages. One `Dismiss` ends all that can be dismissed. A refusal and the file fault behind it are
 one message.
 
-**The card** pins the selected participant's name, HP, side and `Edit` at the top, then Amount, then
-Conditions, Concentrate and Effect. The sheet or stat block scrolls between these and the dice. While an action
-is armed, the panel stays on the actor. When the target is another row, the identity line says
-`Action by <name>`.
+**The card** pins the selected participant's name, HP and `Edit` at the top, then Amount, then Conditions,
+Concentrate and Effect. The sheet or stat block scrolls between these and the dice. The head has one height for
+every creature, so the next turn moves no control. Its second line (`dock::head_line`) has the death saves of a
+hero who is down, else `Action by <name>`, else the DM's note, else the side and the kind. A press on the note
+opens its field, and the hint has the whole note. The tabs of a hero's sheet come before the portrait and the sync
+state. While an action is armed, the panel stays on the actor.
+
+**Notes.** Edit has both under `Notes`. The short note stands after the name everywhere (`Guard 1 · Red base`).
+The note is a list of lines that the DM adds to.
 
 **One subject.** Amount, Conditions, Edit and Effect are always about the creature that the panel names.
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
@@ -2823,11 +2829,12 @@ Amount takes no letter.
 - The live total opens in place from the initiative number, or in Edit. One draft belongs to both. A wrong
   total stays with `Enter a whole number.`, and the last valid total stays in the order. When the row that has
   the turn gets a new total, it moves at the end of its turn.
-- Death saves show at 0 HP for a player, and for another row when a count is recorded. `Roll` records the die
-  only. The DM sets the counts.
+- Death saves show at 0 HP for a player, and for another row when a count is recorded. In the fight they are in the
+  head of the card. `Roll` records the die only. The DM sets the counts.
 
-With Lookup or Notes in the panel's place, the actions and Amount go below the roster. The actions that fit are
-buttons, and the rest go in `+2 actions`. Ctrl+Shift+D opens Dice there.
+Lookup or Notes in the panel's place has the head of the card above it (`live::beside`): the name, Amount and its
+buttons keep their place. The actions follow in one line. Those that fit are buttons, and the rest go in
+`+2 actions`. Ctrl+Shift+D opens Dice there.
 
 **Changes from the encounter.** `Changed` on the row counts the changes. The card lists each with its printed
 value. Add by hand what Splat cannot apply; attack and damage changes are `in Splat’s rolls`. AC, maximum HP and
@@ -2951,20 +2958,22 @@ In the other readers a press previews the roll, a save rolls its damage only, an
 
 ### Arrivals
 
-`Add to fight` (Ctrl+G) opens one scroll column in Setup and in the fight: a creature, the party members who are
-not in the fight, and the encounter groups. An addition writes the run file first, and a refused write keeps the
+`Add to fight` (Ctrl+G) opens one scroll column in Setup and in the fight: one search for creatures and groups, the
+party members who are not in the fight, and the encounter groups. An addition writes the run file first, and a refused write keeps the
 roster and the typed words.
 
-- **A creature.** `Find or name a creature` lists every creature of the campaign, and `Make up “words”` adds one
-  that has no file. Then Count, HP, AC, Initiative and Side show, with the stat block's values as hints. The
+- **The search.** `Find a creature or a group` starts with the groups of this encounter, the groups of tonight's plan
+  and the creatures that fight now (`Another Cinder Wolf`). For typed words it gives those groups first, then every
+  creature of the campaign, then the other groups. `Make up “words”` adds a creature that has no file, and
+  `New group` opens the editor.
+- **A creature.** Its Count, HP, AC, Initiative and Side show, with the stat block's values as hints. The
   keyboard goes to HP. `Reset to defaults` clears the edits. The reason for a blocked Add stands above the
   button and keeps its line. A made-up creature needs HP.
 - **The party.** `Party not in the fight` offers Add for a member who has no row and `Mark present` for one who
   is absent. A member joins with the HP that the session carries. A blank total rolls for a new member and puts
   an absent one last.
-- **Groups.** Show the groups of this encounter, then tonight's plan, then those the DM found with
-  `Find a group`. That search covers every group on offer, makes a new one, and shows a folder when two groups
-  share a name. Each group has a handle to drag to the roster, its side and count, `Fight after: XP 450 · Low`,
+- **Groups.** Show the groups of this encounter, then tonight's plan, then those the DM found. The search shows a
+  folder when two groups share a name. Each group has a handle to drag to the roster, its side and count, `Fight after: XP 450 · Low`,
   its members, the total and Add.
 
 The total's hint says what a blank field does: `Side` joins the side's initiative, `Roll` rolls it and `Total`

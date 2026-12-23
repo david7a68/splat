@@ -501,14 +501,14 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
         C::Tag(_, typed) => {
             let tag = start::tag_words(&typed)?;
             if tag == p.tag {
-                return Err("The row already has this tag.".into());
+                return Err("The row already has this short note.".into());
             }
             p.tag = tag;
             let tag = match p.tag.as_str() {
                 "" => " removed".into(),
                 tag => format!(": “{tag}”"),
             };
-            (StepWords::on("tag", format!(" on {}", p.name)), tag)
+            (StepWords::on("short note", format!(" on {}", p.name)), tag)
         }
         C::Health(_, hp, max) => {
             p.set_health(hp, max).map_err(|reason| match max {

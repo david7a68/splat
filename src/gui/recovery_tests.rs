@@ -213,7 +213,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     let mut shell = Shell::new(NAME, Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.click_through(&["Ember Cultist", "Edit"]);
-    shell.type_in("DM note", NOTE);
+    shell.type_in("Note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
             run.state().participants[run.page.selected].key.clone(),

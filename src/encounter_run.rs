@@ -470,7 +470,7 @@ impl Run {
             let waits = !self.waits_for(Some(&p.key)).is_empty();
             for (_, what, panel, field) in [
                 (waits, "amount", Panel::Reference, None),
-                (typed(Field::Note), "DM note", Panel::Record, note),
+                (typed(Field::Note), "note", Panel::Record, note),
                 (typed(Field::Effect), "effect", Panel::Conditions, effect),
                 (rest, "rest", Panel::Record, None),
             ]
@@ -2513,7 +2513,7 @@ mod tests {
             ),
             (
                 &|run| typed(run, Field::Note, "Fled"),
-                "Save or clear the DM note for Guard 2 first.",
+                "Save or clear the note for Guard 2 first.",
             ),
             (
                 &|run| typed(run, Field::Effect, "Bless"),

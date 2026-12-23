@@ -225,6 +225,13 @@ impl Participant {
         }
     }
 
+    /// The DM's notes on it as one line.
+    pub fn note_line(&self) -> Option<String> {
+        let lines = self.notes.lines().map(str::trim);
+        let lines = Vec::from_iter(lines.filter(|line| !line.is_empty()));
+        (!lines.is_empty()).then(|| lines.join(" · "))
+    }
+
     pub fn named_stat_block(&self) -> bool {
         self.npc_identity()
             || self.changes.as_ref().is_some_and(|changes| {

@@ -344,7 +344,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
     let mut menu = kit::MenuButton::icon(row_menu_id(&p.key), more)
         .item(kit::MenuItem::new("Edit").on_click(correct(None, cx)))
         .item(kit::MenuItem::new("Heal").on_click(correct(Some(RowFocus::Heal), cx)))
-        .item(kit::MenuItem::new("Tag").on_click(correct(Some(RowFocus::Tag), cx)));
+        .item(kit::MenuItem::new("Short note").on_click(correct(Some(RowFocus::Tag), cx)));
     if p.npc {
         use start::{HpBy, InitiativeBy};
         let with = |words: &str, value: Option<String>| match value {
@@ -402,7 +402,7 @@ fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
     let p = &run.rows()[index];
     let mut parts = Vec::new();
     let mut also = |on: bool, words: String| parts.extend(on.then_some((words, c.muted)));
-    also(!p.tag.is_empty(), format!("Tag: {}", p.tag));
+    also(!p.tag.is_empty(), format!("Note: {}", p.tag));
     let known = ["party", "enemies"].contains(&p.side.as_str());
     also(known, crate::design::reader::human_label(&p.side));
     let hp = splat_party::combat_sync::fraction(number(p.hp()), number(p.max_hp));

@@ -1027,6 +1027,18 @@ impl ContentIndex {
         self.titled(&wanted).next()
     }
 
+    /// The name and the text of a condition's rule, without the heading that repeats the name.
+    pub fn condition_text(&self, condition: &str) -> Option<(String, String)> {
+        let entry = &self.items.get(self.condition_rule(condition)?)?.entry;
+        let body = entry.shown_body();
+        let body = body.trim();
+        let text = match body.strip_prefix('#') {
+            Some(_) => body.split_once('\n').map_or("", |(_, text)| text.trim()),
+            None => body,
+        };
+        Some((entry.name.clone(), text.to_owned()))
+    }
+
     pub fn npc_tables(&self) -> crate::npc_generator::Tables {
         crate::npc_generator::Tables::read(self.bodies_of(Item::in_world))
     }
