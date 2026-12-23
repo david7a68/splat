@@ -785,7 +785,6 @@ fn until(entry: &Entry) -> Option<&str> {
 
 pub fn ago(date: &str) -> Option<u64> {
     let date = date.trim().to_lowercase();
-    let date = date.strip_prefix("about ").unwrap_or(&date);
     timeline::read_duration(date.strip_suffix(" ago")?.trim())
 }
 
