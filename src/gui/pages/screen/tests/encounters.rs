@@ -6,6 +6,7 @@ use crate::gui::pages::sessions::with_plan;
 
 const SHRINE: &str = "Shrine of Cinders";
 const TILE: &str = "fights-and-groups";
+const OUTCOME: &str = "The cult fled through the crypt with the bell and two captives";
 
 /// Tonight's session with a plan of two fights (each planned twice) and two groups, then each
 /// fight played once to its end.
@@ -26,7 +27,7 @@ fn tonight(name: &str, window: (f32, f32)) -> Shell {
         });
         shell.update_and_notify(|root| {
             let run = root.app.encounters.run_mut().unwrap();
-            run.apply(Command::End("Party won".into())).unwrap();
+            run.apply(Command::End(OUTCOME.into())).unwrap();
         });
         shell.update_and_notify(|root| {
             let campaign = root.app.campaigns.active_campaign().unwrap();
@@ -91,7 +92,8 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         format!("Read group: {GROUP_RIVALS}"),
     ];
     assert_eq!(rows(&mut shell), planned, "in the plan's order");
-    shell.expect_tile_text(TILE, "Party won · Round 1", "the last fight's result");
+    let result = format!("{OUTCOME} · Round 1");
+    shell.expect_tile_text(TILE, &result, "the last fight's result");
     for act in ["Continue fight", "Start fight"] {
         shell.expect_unclipped(&format!("{act} for {SHRINE}"));
     }
@@ -138,11 +140,9 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         page.back();
     });
     shell.settle();
-    shell.expect_tile_text(
-        TILE,
-        "Draft · 5 party · 4 × Ember Cultist",
-        "the roster Start uses",
-    );
+    let why = "the roster that Start uses";
+    shell.expect_tile_text(TILE, "Draft · XP 800 · Low (", why);
+    shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", why);
     shell.press("alt-4 down down down tab tab enter");
     let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");
@@ -156,6 +156,34 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     shell.press("alt-4 down tab tab enter");
     assert_eq!(shell.page(), Page::Screen, "a blocked fight starts nothing");
     assert!(footer_words(&mut shell).contains(&blocked), "and says why");
+    // While the tile has the room, no second line is cut: not beside a blocked button with its
+    // icon, and not a long outcome.
+    let tall = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "fights-and-groups", "col": 0, "row": 0, "cols": 4, "rows": 12, "tabs": [
+            { "id": "view", "kind": "encounters" }] } ] } ] }"#;
+    write_screen(&mut shell, tall);
+    shell.press("alt-1");
+    let mut taken = Vec::new();
+    for width in (1200..=1920).step_by(40) {
+        shell.resize(width as f32, 800.);
+        let tile = tile_box(&mut shell, TILE);
+        let texts = shell.texts().into_iter();
+        let second =
+            |(text, at): &(String, _)| tile.contains(&Bounds::center(at)) && text.contains(" · ");
+        let lines: Vec<_> = texts.filter(second).collect();
+        assert_eq!(lines.len(), planned.len(), "{lines:?}");
+        for (text, at) in lines {
+            let whole = shell
+                .update(|_, window, _| crate::gui::kit::measure::width(window, Type::Small, &text));
+            let two = at.size.height >= Type::Small.line_px() * 2.;
+            assert!(two || whole <= at.size.width, "{width}: {text} in {at:?}");
+            taken.push(two);
+        }
+        if width == 1200 {
+            shell.capture("screen-encounters__02-two-lines__1200x800");
+        }
+    }
+    assert!(taken.contains(&true) && taken.contains(&false));
 
     // With no line left: the empty state.
     change_note_outside(&mut shell, |_, file| {

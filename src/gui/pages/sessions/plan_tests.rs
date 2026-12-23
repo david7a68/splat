@@ -493,15 +493,22 @@ fn plan_add_reveals_its_row() {
     shell.expect_unclipped("Undo add Shrine of Cinders");
     shell.click_through(&["Add a group", "Goblin Wave"]);
     shell.expect_unclipped("More actions for Goblin Wave");
-    assert!(shell.has_text(|words| words.starts_with("5 party · ")));
+    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low (")));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
-    shell.expect_contains("Draft · 5 party · 4 × Ember Cultist · XP 800");
+    let row = |shell: &mut Shell, start: &str, end: &str| {
+        shell.has_text(|words| words.starts_with(start) && words.ends_with(end))
+    };
+    assert!(row(
+        &mut shell,
+        "Draft · XP 800 · Low (",
+        ") · 4 × Ember Cultist"
+    ));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
-    assert!(shell.has_text(|words| words.starts_with("5 party · 2 × Ember Cultist · XP 400")));
+    assert!(row(&mut shell, "XP 400 · Low (", ") · 2 × Ember Cultist"));
     let page = note_handle(&mut shell);
     let page = shell.inspect(|cx| page.scroll(cx).bounds());
     let rules = probe::find_all("Plan row rule");
@@ -2061,7 +2068,7 @@ fn planner_and_play_keep_different_places() {
                 let tiles = &app.screen.screen().unwrap().grids[0].tiles;
                 let mut found = tiles
                     .iter()
-                    .filter(|tile| tile.title().words() == "Current section");
+                    .filter(|tile| tile.title() == "Current section");
                 found.next().map(|tile| tile.place)
             })
         };

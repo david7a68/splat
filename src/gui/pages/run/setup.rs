@@ -54,7 +54,7 @@ pub(super) fn render(
         &run.roster_faults,
         run.roster_source.as_ref(),
     );
-    let rows = rows(run, cx);
+    let rows = rows(run, window, cx);
     let list = kit::v_flex().flex_1().min_h_0();
     let list = arrivals::drop_zone(list, "run-setup-drop", cx)
         .child(kit::scroll_column("run-setup-rows", rows));
@@ -155,7 +155,7 @@ fn top(
         .children(close)
 }
 
-fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn rows(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let people = run.rows();
     let slots = roster::INITIATIVE_FIELD + kit::IconButton::SIZE * 3.0 + PLACE + HERE;
     let name = div()
@@ -163,7 +163,7 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .min_w_0()
         .pl(theme::S)
         .overflow_hidden()
-        .child(kit::label("PARTICIPANTS", people.len()));
+        .child(kit::label("PARTICIPANTS", run.state().order.len()));
     let initiative = kit::text(Type::Label, colors().muted, "INITIATIVE");
     let labels = kit::flex_row()
         .h(px(28.0))
@@ -194,7 +194,7 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         let together = key
             .and_then(|key| shared.get(key))
             .is_some_and(|count| *count > 1);
-        column = column.child(row(run, index, place, together, cx));
+        column = column.child(row(run, index, place, together, window, cx));
     }
     column
 }
@@ -204,6 +204,7 @@ fn row(
     index: usize,
     (place, rank): (Option<usize>, Option<usize>),
     shared_roll: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let p = &run.rows()[index];
@@ -237,7 +238,11 @@ fn row(
         .child(kit::body_text(name.clone()).text_size(Type::Name.size_px()))
         .on_click(select(cx));
     let label = kit::target(kit::target(label, row_name), name.clone());
-    let label = kit::focus::stop(label, id("row"), None, kit::focus::Ring::Border);
+    let focus = kit::focus::own_stop(&id("row"), window, cx);
+    if run.page.focus == Some(FocusTarget::Roster) && run.key_row() == index {
+        window.focus(&focus, cx);
+    }
+    let label = kit::focus::stop(label, id("row"), Some(focus), kit::focus::Ring::Border);
     let mut line = kit::flex_row().flex_wrap().items_center().gap_x(theme::XS);
     for (at, (words, color)) in detail.into_iter().enumerate() {
         line = line
@@ -370,6 +375,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
     menu.item(item(-1).heading_before("Initiative roll"))
         .item(item(0))
         .item(item(1))
+        .item(roster::remove_item().on_click(on_command(cx, Command::Remove(index))))
 }
 
 fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
@@ -382,7 +388,10 @@ fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
     also(known, crate::design::reader::human_label(&p.side));
     let hp = splat_party::combat_sync::fraction(number(p.hp()), number(p.max_hp));
     also(true, format!("HP {hp}"));
-    also(p.temporary_hp > 0, format!("+{} temp", p.temporary_hp));
+    also(
+        p.temporary_hp > 0,
+        crate::design::temp_hp_text(p.temporary_hp),
+    );
     also(true, format!("AC {}", number(p.armor_class)));
     let perception = roster::perception(p);
     also(perception.is_some(), format!("PP {}", number(perception)));

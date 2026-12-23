@@ -293,7 +293,7 @@ fn comparisons(record: &EntitySnapshot, hp: Option<i64>, max: Option<i64>, temp:
     let row = kit::wrapping_row()
         .gap_x(S)
         .child(kit::hp::readout(hp, max))
-        .children((temp > 0).then(|| kit::hp::temp(temp)))
+        .children((temp > 0).then(|| kit::hp::temp(temp, true)))
         .child(kit::secondary_text(ac))
         .child(kit::secondary_text(format!(
             "PP {pp} · Ins {insight} · DC {dc}"

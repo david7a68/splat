@@ -19,11 +19,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Continue fight**. During a fight, **Add to fight now** adds a group at once
   and keeps the DM screen open. **Undo** takes the group out again.
 - On a **Party** tile, the cup and bed icons beside a player take a short rest
-  or a long rest for that player. **Rest party** and the same icons under the rows
+  or a long rest for that player. **Short rest** and **Long rest** under the rows
   take one for the whole party. Right-click a player, or press Shift+F10 on
   them, for the same rests when a small tile has no room for the icons.
   Close the fight first. A rest for one player needs a connected sheet. When
-  the tile says **Splat only**, a party rest adds a Timeline event immediately.
+  the hint says **Splat only**, a party rest adds a Timeline event immediately.
   With connected sheets, check the list before you send the rest to D&D Beyond.
   Undo removes only the Timeline event and its starting HP rule.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
