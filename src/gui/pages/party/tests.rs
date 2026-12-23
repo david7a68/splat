@@ -894,6 +894,8 @@ fn a_new_character_form_stands_still() {
         assert_eq!(form(shell), place, "a Save that needs a value");
         shell.capture_step("party-new-form__layout");
         shell.click("Discard");
+        assert_eq!(form(shell), place, "Discard empties the form");
+        shell.click("Cancel");
         expect_form_closed(shell);
     });
 }

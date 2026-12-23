@@ -3615,7 +3615,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The search and the rule for an action compare `plain_words`: no capitals, a line break as a space, and no
   punctuation or bracket around a word. A number, its sign and dice stay whole.
 - The run shows the same pages under the same names in its panel (`page_body`), with the row's live values and
-  its own rolls. The panel is narrow, so each group of **Stat block** has a tab there, and `Correct` changes HP. See
+  its own rolls. The panel is narrow, so Actions, Spells and Traits each have a tab there. See
   [Header and selected participant](#header-and-selected-participant).
 
 ### Characters made by hand
