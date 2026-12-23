@@ -2,7 +2,9 @@
 use super::attack::Stage;
 use super::command::same_roll;
 use super::rolling::Share;
-use super::{Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
+use super::{
+    Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, State,
+};
 use crate::combat_sync::{CombatSync, SyncState};
 use crate::design::{self, Status, colors, icons};
 use crate::encounter_settings::Grouping;
@@ -111,7 +113,6 @@ impl Run {
 
     pub(super) fn try_command(&mut self, command: Command) -> bool {
         use Command as C;
-        let turn = matches!(command, C::Begin | C::Next | C::Continue);
         let keeps_keyboard = matches!(
             command,
             C::Initiative(..) | C::Health(..) | C::Bonus(..) | C::RollNpcs(_)
@@ -127,7 +128,9 @@ impl Run {
         if let Some(key) = noted {
             self.take_typed(&key, Field::Note);
             self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
-        } else if turn || (self.page.lookup_open && !keeps_keyboard) {
+        } else if self.steps.last().is_some_and(|step| step.starts_turn)
+            || (self.page.lookup_open && !keeps_keyboard)
+        {
             self.follow_with_keyboard();
         }
         true
@@ -159,8 +162,19 @@ impl Run {
         }
     }
 
+    /// Where the keyboard goes when a row leaves in `next`: its row, else the next one of the
+    /// list that stays, else the one before. None: no row leaves.
+    pub(super) fn keyboard_in(&self, next: &State) -> Option<usize> {
+        let order = self.state.listed();
+        order.iter().find(|row| !next.has(**row))?;
+        let at = order.iter().position(|row| *row == self.key_row());
+        let (before, after) = order.split_at(at.unwrap_or_default());
+        let mut near = after.iter().chain(before.iter().rev());
+        near.find(|row| next.has(**row)).copied()
+    }
+
     fn beside_in_order(&self, row: usize, delta: isize) -> Option<usize> {
-        let order = &self.state.order;
+        let order = self.state.listed();
         let at = order.iter().position(|i| *i == row)?;
         Some(order[at.saturating_add_signed(delta).min(order.len() - 1)])
     }
@@ -183,7 +197,7 @@ impl Run {
     }
 
     /// What the DM types for the one target of a save is what it loses.
-    fn typed_for_one(&self) -> bool {
+    pub(super) fn typed_for_one(&self) -> bool {
         self.amount_typed() && self.save_caster().is_some() && self.page.also.is_empty()
     }
 
@@ -344,8 +358,41 @@ impl Run {
         }
     }
 
-    pub fn toggle_presence(&mut self, index: usize) {
-        self.run_command(Command::Presence(index, !self.rows()[index].present));
+    /// What Alt+A and the row menu do about the turns of the row: words, a hint and the act.
+    pub fn turns_action(&self, row: usize) -> (&'static str, &'static str, Command) {
+        let p = &self.rows()[row];
+        let dead = self.state.phase == Phase::Running && p.hp() == Some(0) && !p.of_party();
+        match (p.present, dead, p.out_at_zero) {
+            (false, ..) => (
+                "Mark present",
+                "Give this participant turns again",
+                Command::Presence(row, true),
+            ),
+            (true, false, _) => (
+                "Mark absent",
+                "Skip this participant’s turns until marked present",
+                Command::Presence(row, false),
+            ),
+            (true, true, true) => (
+                "Keep its turns",
+                "It acts at 0 HP",
+                Command::Turns(row, true),
+            ),
+            (true, true, false) => (
+                "Skip its turns",
+                "It leaves the turn order while it is at 0 HP",
+                Command::Turns(row, false),
+            ),
+        }
+    }
+
+    pub fn toggle_turns(&mut self, row: usize) {
+        let (.., command) = self.turns_action(row);
+        self.run_command(command);
+    }
+
+    pub fn remove_row(&mut self, row: usize) {
+        self.run_command(Command::Remove(row));
     }
 
     pub fn toggle_concentration(&mut self, index: usize) {
@@ -370,8 +417,8 @@ impl Run {
     }
 
     pub fn targets(&self) -> Vec<usize> {
-        let order = self.state.order.iter().copied();
-        order.filter(|index| self.is_target(*index)).collect()
+        let rows = self.state.listed().into_iter();
+        rows.filter(|index| self.is_target(*index)).collect()
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
@@ -648,7 +695,7 @@ impl Run {
             .iter()
             .filter_map(super::Condition::reminder)
             .collect();
-        for other in self.rows().iter().filter(|o| o.key != p.key) {
+        for (_, other) in self.state.here().filter(|(_, o)| o.key != p.key) {
             let on_turn = |c: &&super::Condition| {
                 c.clock().and_then(|clock| clock.by.as_deref()) == Some(&p.key)
             };
@@ -656,6 +703,7 @@ impl Run {
             let theirs = theirs.filter_map(super::Condition::reminder);
             reminders.extend(theirs.map(|words| format!("{}: {words}", other.shown_name())));
         }
+        reminders.splice(0..0, self.state.said.iter().cloned());
         if reminders.is_empty() {
             return None;
         }
@@ -664,8 +712,16 @@ impl Run {
         Some((whole, reminders.len().to_string(), full))
     }
 
+    /// The row of a creature in the fight. One that left has none, so nothing can act for it.
     pub fn row_of(&self, key: &str) -> Option<usize> {
-        self.rows().iter().position(|p| p.key == key)
+        let row = self.rows().iter().position(|p| p.key == key);
+        self.existing(row)
+    }
+
+    /// The name of a creature, also of one that left: its effect on another row still names it.
+    pub fn name_even_if_gone(&self, key: &str) -> Option<String> {
+        let mut rows = self.rows().iter();
+        rows.find(|p| p.key == key).map(Participant::shown_name)
     }
 
     pub fn setup_tie_directions_at(
@@ -743,17 +799,6 @@ pub fn ordinal(place: usize) -> String {
 }
 
 pub const CONFLICT_ADVICE: &str = "Choose which values to keep, or close and choose next time.";
-
-pub fn presence_action(present: bool) -> (&'static str, &'static str) {
-    if present {
-        (
-            "Mark absent",
-            "Skip this participant’s turns until marked present",
-        )
-    } else {
-        ("Mark present", "Give this participant turns again")
-    }
-}
 
 pub fn concentration_mark() -> (String, crate::design::Color) {
     (

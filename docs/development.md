@@ -341,9 +341,16 @@ take `Fn(&ClickEvent, &mut Window, &mut App)`, which `cx.listener` makes.
 
 `devenv shell -- gui-test` runs the GPUI page tests (`cargo test --locked --package splat --lib
 -- gui::`). Each test window starts with Splat's own fonts and a CPU atlas for layout and
-paint. The first pixel read attaches Mesa's Vulkan renderer (an Intel or AMD GPU when there
-is one, otherwise the software rasterizer). GPUI clears the old tile references and repaints
-the window with the new atlas. The window keeps its renderer for later reads.
+paint. The first pixel read attaches Mesa's software Vulkan renderer (lavapipe) on Linux.
+GPUI clears the old tile references and repaints the window with the new atlas.
+The window keeps its renderer for later reads.
+
+The Linux development shell uses the same pinned renderer for `gui-test`, `devenv test`
+and `cargo test`. By default it sets `LP_NUM_THREADS=2` and ignores GPUI overrides
+for the device, font contrast and gamma. The app and the interactive kit gallery use
+the machine's GPU when available. To let tests use the GPU with software fallback, run
+`devenv shell -- env SPLAT_GUI_GPU=1 gui-test library_search_layout`.
+
 The harness writes captures to `artifacts/screenshots/gpui/`, which git ignores. No test compares the pictures: look
 at the captures your change can affect. `gui-test <filter> [-- <test args>]` runs a subset, for
 example `devenv shell -- gui-test gui::pages::run -- --nocapture`. To check several pages
@@ -482,7 +489,11 @@ An intentional horizontal scroll can cut a label, and a covered control can stil
 layout. Wrapped text, table cells, vertical text clipping and overlapping controls need
 visual inspection. The tool also runs this check when making sheets or comparing runs.
 
-For a comparison, use the same tests, machine and renderer. Start with fresh folders.
+For a comparison, use the same tests and renderer. With the default renderer you can
+compare captures from different Linux machines on the same pinned dependencies.
+Use the same temporary root (normally `/tmp`) on each machine. Some pages, such as
+the archive preview, show absolute paths. For GPU runs, compare on the same machine.
+Start with fresh folders.
 The first capture of a test process starts `captures.jsonl` in the capture directory.
 The tool uses this list to exclude old PNGs. Without a list it reads all PNGs in the
 folder. A run with no captures leaves the previous list in place. Keep each run in its
@@ -544,7 +555,8 @@ fn library_browse() {
 
 - `Shell::new(name, Seed)` builds the fixture of that seed (`fixtures::World`). Use
   `Shell::with_size(name, seed, size(px(w), px(h)))` for another window size: a window cannot change
-  size after it opens. Use `Shell::over(app, tempdir, size)` for a `Splat` that you built.
+  size after it opens. For custom setup, use `open_fixture(name, seed)` to get the folder
+  and world, then use `Shell::over(app, tempdir, size)` for the `Splat` that you built.
 - When a window closes, the test's next window with the same name and seed gets the files that
   the first one started from, at the same paths. That is faster than a new build. Use the same
   name for each size, and `Seed::Empty` for a control that reads no campaign.
@@ -625,6 +637,9 @@ fn library_browse() {
 ### Captures and repeat runs
 
 - Name captures `<scenario>__<step>__<w>x<h>`.
+- On Linux the harness names the fixture folder from the test name and the order
+  in which it opens windows. A second copy of the same test waits for the first
+  to finish. Two windows open at the same time get separate folders.
 - A shell's ids and dice come from a hash of its name (`first_uuid` in `src/gui/harness.rs`), so a run
   repeats. Renaming a shell gives it new ids and dice. App code that makes a new identity on the screen
   thread takes it from `crate::hermetic::new_uuid`, which follows that seed.

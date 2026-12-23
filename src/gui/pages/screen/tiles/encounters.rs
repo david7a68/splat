@@ -1,32 +1,36 @@
 //! The plan's fights and groups that are still to come.
+use super::super::listed_fight;
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
-use crate::encounter_run::{RunGroup, RunTarget, Standing};
+use crate::encounter_run::{Run, RunGroup, RunTarget, Standing};
+use crate::encounters::ListAction;
 use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
 use crate::sessions::page::{Plan, PlanAct, Rows, What, fight_words};
 use crate::timeline::{Book, FightStatus};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{IntoElement, ParentElement, Styled, div, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 const NOTHING_LEFT: &str = "No upcoming fights or groups.";
-const NAME_LEAST: f32 = 96.0;
 
 pub(super) fn view(room: &mut Room) -> View {
     let index = room.root.app.lookup.index();
-    let played = room.root.app.sessions.gv_played();
-    let found = played.and_then(|played| {
-        with_plan(room.root, |sessions, _, book, plan| {
-            let index = index.as_deref();
-            let rows = sessions.plan_rows(played, book, plan.files(), index);
-            let coming = rows.map(|rows| coming(&rows, book, plan, index));
-            (coming, plan.blocked.map(str::to_owned))
-        })
+    let shown = match super::section::shown_session(room) {
+        Ok(shown) => shown,
+        Err(none) => return none,
+    };
+    let found = with_plan(room.root, |sessions, _, book, plan| {
+        let index = index.as_deref();
+        let rows = sessions.plan_rows(shown, book, plan.files(), index);
+        let coming = rows.map(|rows| coming(&rows, book, plan, index));
+        // A fight that ended goes on by the Timeline.
+        let unsettled = book.conflict().then_some(Run::UNSETTLED);
+        (coming, plan.blocked.or(unsettled).map(str::to_owned))
     });
     let Some((coming, blocked)) = found else {
-        return super::section::no_session(room);
+        return View::empty(NOTHING_LEFT, None);
     };
     let coming = match coming {
         Ok(coming) => coming,
@@ -41,20 +45,50 @@ pub(super) fn view(room: &mut Room) -> View {
     }
     let run = room.root.app.encounters.run();
     let run = run.map(|run| (run.id(), crate::gui::pages::run::back_label(run)));
-    let button = kit::Button::quiet("measure", "Continue fight").density(Density::Read);
-    let beside = px(NAME_LEAST) + S * 3.0 + button.width(room.window);
-    let below = room.narrow() || room.content_width() < beside;
+    let buttons = coming
+        .iter()
+        .map(|row| button(room, row, blocked.as_deref(), run));
+    let buttons = Vec::from_iter(buttons);
+    let below = room.narrow();
     let under = if below {
         Density::Read.control()
     } else {
         px(0.)
     };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let items = |_: &Room| coming.iter().map(|row| (row.key.clone(), height)).collect();
+    let more = |(row, button): (&Coming, &Control)| {
+        let beside = if below {
+            px(0.)
+        } else {
+            button.width(room.window)
+        };
+        let words = row.second().unwrap_or_default();
+        let words = kit::measure::width(room.window, Type::Small, &words);
+        words > room.content_width() - beside - S * 4.0
+    };
+    // A long second line takes one line more while the tile has the room for each of them.
+    let mut two = Vec::from_iter(coming.iter().zip(&buttons).map(more));
+    let lines = two.iter().filter(|two| **two).count() as f32;
+    if height * coming.len() as f32 + Type::Small.line_px() * lines > room.body_height {
+        two.fill(false);
+    }
+    let height = |at: usize| {
+        height
+            + if two[at] {
+                Type::Small.line_px()
+            } else {
+                px(0.)
+            }
+    };
+    let items = |_: &Room| {
+        let rows = coming.iter().enumerate();
+        rows.map(|(at, row)| (row.key.clone(), height(at)))
+            .collect()
+    };
     View::body(
         room.rows(None, items, None, |room, at, controls| RowContent {
             below,
-            ..row(room, &coming[at], blocked.as_deref(), run, controls)
+            ..row(room, &coming[at], buttons[at].clone(), two[at], controls)
         }),
     )
 }
@@ -64,6 +98,19 @@ struct Coming {
     key: String,
     name: String,
     what: ComingWhat,
+}
+
+impl Coming {
+    /// The second line, which can need more room than one line.
+    fn second(&self) -> Option<String> {
+        match &self.what {
+            ComingWhat::Continue(words, ..) | ComingWhat::Fight(_, words, ..) => {
+                Some(words.clone())
+            }
+            ComingWhat::Group(group, _) => Some(format!("Group · {}", group.summary())),
+            ComingWhat::Many(_) => None,
+        }
+    }
 }
 
 enum ComingWhat {
@@ -179,15 +226,14 @@ impl Act {
     }
 
     fn press(self, root: &mut SplatRoot) -> Result<(), String> {
-        let ask = |root: &mut SplatRoot, act| {
-            root.app.plan_act(act);
-            Ok(())
-        };
         match self {
-            Self::Continue(run) => ask(root, PlanAct::ContinueFight(run)),
-            Self::Resume(run) => ask(root, PlanAct::Resume(run)),
-            Self::Start(path) => ask(root, PlanAct::StartFight(path)),
-            Self::Back(_) => ask(root, PlanAct::BackToRun),
+            Self::Continue(run) => listed_fight(root, ListAction::ContinueFight(run)),
+            Self::Resume(run) => listed_fight(root, ListAction::Resume(run)),
+            Self::Start(path) => listed_fight(root, ListAction::Run(path)),
+            Self::Back(_) => {
+                root.app.plan_act(PlanAct::BackToRun);
+                Ok(())
+            }
             Self::Join(shown, group) => match root.app.encounters.run_mut() {
                 Some(run) if run.id() == shown => run.join_from_plan(group),
                 Some(_) => Ok(()),
@@ -208,17 +254,15 @@ fn edit_group(root: &mut SplatRoot, id: Uuid) -> Result<(), String> {
     if let Some(why) = blocked.flatten() {
         return Err(why);
     }
-    if root.app.sessions.gv_open_played().is_some() {
-        let session = root.app.sessions.gv_selected();
-        match root.app.encounters.open_group_in_plan(id, session) {
-            PlanOpen::Opened => root.app.sessions.gv_group_opened(),
-            PlanOpen::Failed => {
-                root.app.page = crate::Page::Encounters;
-                return Ok(());
-            }
+    root.app.sessions.gv_go_to_shown()?;
+    let session = root.app.sessions.gv_selected();
+    root.app.page = match root.app.encounters.open_group_in_plan(id, session) {
+        PlanOpen::Opened => {
+            root.app.sessions.gv_group_opened();
+            crate::Page::Sessions
         }
-    }
-    root.app.page = crate::Page::Sessions;
+        PlanOpen::Failed => crate::Page::Encounters,
+    };
     Ok(())
 }
 
@@ -234,40 +278,81 @@ fn read(root: &mut SplatRoot, id: Option<Uuid>) {
 
 fn open_plan(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
-    if sessions.gv_open_played().is_some() && !sessions.gv_locked() && !sessions.agenda_open() {
+    if sessions.gv_go_to_shown().is_ok() && !sessions.gv_locked() && !sessions.agenda_open() {
         sessions.toggle_agenda();
+    }
+}
+
+fn press(act: Act, held: Option<String>) -> RowAct {
+    Rc::new(move |root, _, _| {
+        let done = match &held {
+            Some(why) => Err(why.clone()),
+            None => act.clone().press(root),
+        };
+        super::super::taken(root, done);
+    })
+}
+
+/// The button of a row. A blocked one has an icon and says why.
+fn button(
+    room: &Room,
+    row: &Coming,
+    blocked: Option<&str>,
+    run: Option<(Uuid, &'static str)>,
+) -> Control {
+    let act = Act::of(row, run);
+    let encounters = &room.root.app.encounters;
+    let held = match (&row.what, &act) {
+        (ComingWhat::Fight(id, ..), Act::Start(_)) => encounters.fight_blocked(*id, None),
+        (ComingWhat::Fight(id, ..), Act::Resume(target)) => {
+            encounters.fight_blocked(*id, Some(target))
+        }
+        (_, Act::Continue(_)) => blocked.map(str::to_owned),
+        _ => None,
+    };
+    let word = act.word();
+    Control {
+        icon: held.as_ref().map(|_| icons::READ_ONLY),
+        hint: held.as_ref().map(|why| format!("{word} · {why}")),
+        ..Control::new(word, format!("{word} for {}", row.name), press(act, held))
     }
 }
 
 fn row(
     room: &Room,
     row: &Coming,
-    blocked: Option<&str>,
-    run: Option<(Uuid, &'static str)>,
+    button: Control,
+    two: bool,
     controls: &RowControls,
 ) -> RowContent {
     let c = colors();
-    let small = |ink, words: String| kit::text::one_line(Type::Small, ink, words);
+    let long = |strong: Vec<std::ops::Range<usize>>| {
+        let line = kit::text::with_strong(row.second().unwrap_or_default(), strong).w_full();
+        match two {
+            true => line.line_clamp(2).text_ellipsis(),
+            false => line.truncate(),
+        }
+    };
     let name = row.name.clone();
     let many = |paths: &[String]| format!("{} files match:", paths.len());
     let (link, second, accessible) = match &row.what {
-        ComingWhat::Continue(state, _, encounter) => {
+        ComingWhat::Continue(_, _, encounter) => {
             let verb = encounter.map_or("Open Session", |_| "Read last fight");
-            let second = small(c.text, state.clone()).into_any_element();
+            let second = long(Vec::new()).text_color(c.text).into_any_element();
             (*encounter, second, format!("{verb}: {name}"))
         }
-        ComingWhat::Fight(id, words, strong, _) => {
+        ComingWhat::Fight(id, _, strong, _) => {
             let read = format!("Read encounter: {name}");
-            (Some(*id), strong_line(words.clone(), strong.clone()), read)
+            (Some(*id), long(strong.clone()).into_any_element(), read)
         }
         ComingWhat::Group(group, _) => {
-            let second = small(c.muted, format!("Group · {}", group.summary()));
             let read = format!("Read group: {name}");
-            (Some(group.id), second.into_any_element(), read)
+            (Some(group.id), long(Vec::new()).into_any_element(), read)
         }
         ComingWhat::Many(paths) => {
             let icon = kit::icon(icons::WARN, Type::Small, c.result.warning);
-            let words = div().flex_1().min_w_0().child(small(c.muted, many(paths)));
+            let words = kit::text::one_line(Type::Small, c.muted, many(paths));
+            let words = div().flex_1().min_w_0().child(words);
             let second = kit::h_flex()
                 .gap(XS)
                 .w_full()
@@ -293,27 +378,6 @@ fn row(
     let title = div().w_full().min_w_0().overflow_hidden().child(title);
     let content = kit::v_flex().w_full().min_w_0().child(title).child(second);
 
-    let act = Act::of(row, run);
-    let held = match (&row.what, &act) {
-        (ComingWhat::Fight(id, ..), Act::Start(_)) => {
-            room.root.app.encounters.fight_blocked(*id, None)
-        }
-        (ComingWhat::Fight(id, ..), Act::Resume(target)) => {
-            room.root.app.encounters.fight_blocked(*id, Some(target))
-        }
-        (_, Act::Continue(_)) => blocked.map(str::to_owned),
-        _ => None,
-    };
-    let word = act.word();
-    let press = |act: Act, held: Option<String>| -> RowAct {
-        Rc::new(move |root, _, _| {
-            let done = match &held {
-                Some(why) => Err(why.clone()),
-                None => act.clone().press(root),
-            };
-            super::super::taken(root, done);
-        })
-    };
     let menu = match &row.what {
         ComingWhat::Group(group, true) => {
             let edit = Act::Group(group.id);
@@ -325,20 +389,10 @@ fn row(
         ComingWhat::Many(paths) => Some(format!("{}\n{}", many(paths), paths.join("\n"))),
         _ => None,
     };
-    let button = Control {
-        icon: held.as_ref().map(|_| icons::READ_ONLY),
-        hint: held.as_ref().map(|why| format!("{word} · {why}")),
-        ..Control::new(word, format!("{word} for {name}"), press(act, held))
-    };
     RowContent {
         hover,
         button: Some(button),
         menu,
         ..RowContent::new(accessible, content, open)
     }
-}
-
-fn strong_line(words: String, strong: Vec<std::ops::Range<usize>>) -> AnyElement {
-    let line = kit::text::with_strong(words, strong).w_full();
-    line.truncate().into_any_element()
 }

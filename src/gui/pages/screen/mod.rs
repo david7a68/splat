@@ -1,9 +1,14 @@
 //! The DM screen page: tiles on a grid of 12 columns, the band under them, and their keys.
-use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
+use crate::encounter_run::RunTarget;
+use crate::encounters::{Encounters, ListAction};
+use crate::gui::pages::sessions::planner;
+use crate::gui::theme::{self, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
+use crate::persistence::Campaign;
 use crate::rests::AskedIn;
 use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
-use crate::screen::{Title, View, resolved::Resolved};
+use crate::screen::{View, resolved::Resolved};
+use crate::world::StartFight;
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
@@ -25,6 +30,7 @@ pub(crate) use tiles::party::shows_rest;
 mod viewport;
 pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
+pub(crate) use tiles::current::show_section;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 
 #[cfg(test)]
@@ -52,7 +58,6 @@ pub(crate) struct Loaded {
     tiles: HashMap<TileKey, TileState>,
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
-    rehearsing: bool,
     resume: Option<settings::Field>,
 }
 
@@ -80,6 +85,8 @@ pub struct State {
     pub(crate) form: Option<settings::Form>,
     pub(crate) arrange: arrange::State,
     pub(crate) offered: tiles::Offered,
+    /// The section of play in this frame. It is the name of its tile.
+    section: Option<String>,
     pub(crate) composing: Option<tiles::Composing>,
 }
 
@@ -99,7 +106,7 @@ impl State {
     pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
         let tiles = &mut self.loaded().tiles;
         tiles.entry(key.clone()).or_insert_with(|| TileState {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             tabs: Default::default(),
         })
     }
@@ -191,26 +198,16 @@ fn follow(root: &mut SplatRoot) {
     }
 }
 
-pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
-    let played = root.app.sessions.played_session() != crate::sessions::page::Played::No;
-    let state = &mut root.pages.screen;
-    if played {
-        state.loaded().rehearsing = false;
-    }
-    let grid = played || state.arranging || state.loaded().rehearsing;
+pub(crate) fn view(root: &SplatRoot) -> Option<View> {
     let campaign = root.app.campaigns.active_id();
-    root.app.screen.view(campaign, grid, &root.app.screen_kept)
+    root.app.screen.view(campaign, &root.app.screen_kept)
 }
 
-fn shown(root: &mut SplatRoot) -> Option<ShownGrid> {
-    match view(root) {
-        Some(View::Grid(shown)) => Some(shown),
-        _ => None,
+fn shown(root: &SplatRoot) -> Option<ShownGrid> {
+    match view(root)? {
+        View::Grid(shown) => Some(shown),
+        View::Fault(_) => None,
     }
-}
-
-fn rehearsing(root: &SplatRoot) -> bool {
-    (root.pages.screen.loaded.as_ref()).is_some_and(|loaded| loaded.rehearsing)
 }
 
 fn acts_on(root: &mut SplatRoot, grid: &str, arranging: bool) -> bool {
@@ -349,15 +346,23 @@ fn pinned_entry(
 }
 
 /// A pin keeps its old name for when the entry is gone. While it is there, its name shows.
-fn live_title(root: &SplatRoot, kind: &Kind) -> Title {
+fn live_title(root: &SplatRoot, kind: &Kind) -> String {
     match pinned_entry(root, kind) {
-        Some((index, at)) => Title::Words(index.items[at].entry.name.clone()),
+        Some((index, at)) => index.items[at].entry.name.clone(),
         None => kind.title(),
     }
 }
 
+/// The name on the tile: the Current section tile has the name of the section it shows.
+fn shown_name(root: &SplatRoot, kind: &Kind) -> String {
+    let section = root.pages.screen.section.as_ref();
+    let section = section.filter(|_| *kind == Kind::CurrentScene);
+    section.cloned().unwrap_or_else(|| live_title(root, kind))
+}
+
 fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
     match kind {
+        Kind::CurrentScene => root.pages.screen.section.as_ref().map(|_| kind.title()),
         Kind::Section(section) => Some(match &section.target {
             screen::Target::Note(path) => path.clone(),
             screen::Target::ThisSession => "This session".to_owned(),
@@ -383,9 +388,7 @@ fn number_repeats(names: &mut [String]) {
 }
 
 fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
-    let titles = tabs
-        .iter()
-        .map(|tab| live_title(root, &tab.kind).to_string());
+    let titles = tabs.iter().map(|tab| shown_name(root, &tab.kind));
     let titles: Vec<_> = titles.collect();
     let named = tabs.iter().zip(&titles).map(|(tab, title)| {
         let source = source_name(root, &tab.kind);
@@ -404,7 +407,7 @@ fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
     names.into_iter().zip(details).collect()
 }
 
-type Titles = HashMap<String, Title>;
+type Titles = HashMap<String, String>;
 
 fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
     let tiles = grid.reading_order();
@@ -417,14 +420,14 @@ fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
         let title = shown.unwrap_or_else(|| tile.title());
         match tile.tabs.len() {
             0 | 1 => title,
-            count => Title::Words(format!("{title} +{}", count - 1)),
+            count => format!("{title} +{}", count - 1),
         }
     });
     let titles: Vec<_> = titles.collect();
-    let repeats = |title: &Title| titles.iter().filter(|t| t.words() == title.words()).count() > 1;
+    let repeats = |title: &String| titles.iter().filter(|other| *other == title).count() > 1;
     let numbered = titles.iter().enumerate().map(|(at, title)| {
         let title = match repeats(title) {
-            true => Title::Words(format!("Tile {} · {title}", at + 1)),
+            true => format!("Tile {} · {title}", at + 1),
             false => title.clone(),
         };
         (tiles[at].id.clone(), title)
@@ -549,17 +552,16 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let view = view(root);
-    let empty = matches!(view, Some(View::NotPlayed));
+    let campaign = view.is_some();
     let drawn = matches!(view, Some(View::Grid(_)));
     let (body, band) = match view {
         None => (div().into_any_element(), None),
-        Some(View::NotPlayed) => (not_played(root, cx), None),
         Some(View::Fault(fault)) => {
             // A form that waits has the keyboard again when the file reads again.
             if let Some(form) = &mut root.pages.screen.form {
                 form.focus = true;
             }
-            (unreadable(root, &fault, cx), None)
+            (unreadable(root, &fault, window, cx), None)
         }
         Some(View::Grid(shown)) => {
             let form = &mut root.pages.screen.form;
@@ -586,27 +588,19 @@ pub(crate) fn render(
     let dialog = drawn.then(|| settings::dialog(root, window, cx)).flatten();
     let top = if drawn && root.pages.screen.arranging {
         arrange::guidance(root, cx)
-    } else if rehearsing(root) {
-        let choices = kit::Button::secondary("screen-choices", "Session choices")
-            .density(Density::Read)
-            .on_click(cx.listener(|root, _, window, cx| {
-                root.pages.screen.loaded().rehearsing = false;
-                tiles_hidden(root);
-                root.place_lookup(window, cx);
-                cx.notify();
-            }));
-        let words = kit::secondary_text("Viewing the grid before play");
-        let row = kit::h_flex().gap(S).flex_none().child(choices).child(words);
-        Some(row.into_any_element())
     } else {
-        play_bar(root, empty, cx)
+        campaign.then(|| play_bar(root, window, cx))
     };
     let temporary = root.app.screen.temporary();
     let temporary = root.app.screen.screen().err().filter(|_| temporary);
     let temporary = temporary.map(|fault| {
         let words = "Using the built-in screen. Layout changes are off.";
-        let message = kit::Message::new(kit::Tone::Warning, words);
-        with_folder(root, message.detail(kit::secondary_text(words_of(fault))))
+        let message = kit::Message::new(kit::Tone::Warning, words)
+            .detail(kit::secondary_text(words_of(fault)));
+        match folder_link(root) {
+            Some(link) => message.action(link),
+            None => message,
+        }
     });
     page_scope()
         .surface_in(div().id("screen-page"), "DmScreen")
@@ -637,155 +631,134 @@ fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
     })
 }
 
-/// The play controls. Their room stays when they go, so no target moves under the pointer.
-/// With no grid, the page itself offers to resume.
-fn play_bar(root: &mut SplatRoot, empty: bool, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+/// The bar over the grid. Arrange takes its height, so no tile moves when it begins.
+fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let page = root.page_width(window, cx);
+    let bar = planner::play_bar(root, page, cx);
     let height = root.pages.screen.play_height.clone();
-    if !empty && let Some(bar) = super::sessions::planner::play_bar(root, cx) {
-        let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
-        let bar = div().relative().flex_none().child(bar);
-        return Some(bar.child(measure.absolute().size_full()).into_any_element());
-    }
-    let name = crate::Page::Screen.name();
-    if height.get() > px(0.) {
-        let title = kit::text(Type::Title, colors().text, name);
-        let row = kit::h_flex().flex_none().h(height.get()).child(title);
-        return Some(row.into_any_element());
-    }
-    empty.then(|| kit::page_header(name, None, Vec::new()).into_any_element())
+    let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
+    let bar = div().relative().flex_none().child(bar);
+    bar.child(measure.absolute().size_full()).into_any_element()
 }
 
-pub(super) fn resume_button(
-    root: &SplatRoot,
-    primary: bool,
-    cx: &mut Context<SplatRoot>,
-) -> Option<kit::Button> {
-    let run = root.app.encounters.paused_run()?;
-    let count = root.app.encounters.paused_run_count();
-    let id = if primary {
-        "screen-resume"
-    } else {
-        "play-resume"
+/// The one way from this page to a fight. The session that the page shows goes in play with it,
+/// and the page that opens says so. A refusal changes nothing.
+fn start_fight(
+    root: &mut SplatRoot,
+    open: impl FnOnce(&mut Encounters, &Campaign),
+) -> Result<(), String> {
+    let Some((session, started)) = root.app.fight_on_screen(open)? else {
+        return Ok(());
     };
-    if count > 1 {
-        let button = kit::Button::primary_when(primary, id, format!("Paused fights ({count})"));
-        let button = button.icon(icons::RUN).hint("Choose a fight in Encounters");
-        let open = cx.listener(|root, _, _, cx| root.show_page(crate::Page::Encounters, cx));
-        return Some(button.on_click(open));
-    }
-    let target = run.target();
-    let resume = crate::encounters::RESUME_FIGHT;
-    let label = format!("{resume} · {}", run.encounter);
-    let button = kit::Button::primary_when(primary, id, label)
-        .name(resume)
-        .fit()
-        .icon(icons::RUN)
-        .hint(format!("Resume “{}”", run.encounter))
-        .blocked(root.app.encounters.fight_blocked(run.source, Some(&target)))
-        .on_click(kit::clicked(cx, move |root| {
-            root.app
-                .plan_act(crate::sessions::page::PlanAct::Resume(target.clone()));
-        }));
-    Some(button)
+    planner::began(root, session);
+    let page = match root.app.page {
+        crate::Page::Screen => crate::Page::Run,
+        page => page,
+    };
+    root.pages.screen.pinned = Some(Pinned {
+        from: (page, root.app.screen.revision()),
+        chose: Some(started),
+    });
+    Ok(())
 }
 
-fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let fault = root.app.screen.screen().err().cloned();
-    let waits = fault.is_some().then_some(ARRANGE_WAITS);
-    let locked = root.app.sessions.gv_locked();
-    let (last, waits_for, offer) = match super::sessions::planner::resume_offer(root, true, cx) {
-        Some((words, blocked, [resume, end])) => (Some(words), blocked, vec![resume, end]),
-        None => (None, None, Vec::new()),
-    };
-    let prepared = root.app.sessions.gv_opens_with();
-    let prepared = prepared.filter(|_| last.is_none()).and_then(|id| {
-        let note = root.app.sessions.gv_note_of(id)?;
-        Some((id, note.label(), note.date.clone()))
-    });
-    let resume = match last {
-        Some(_) => None,
-        None => resume_button(root, prepared.is_none(), cx),
-    };
-    let first = resume.is_none() && prepared.is_none() && last.is_none();
-    let title = match last {
-        Some(_) => "The last session is still in play",
-        None => "No session is being played",
-    };
-    let rule = match (last, &prepared, &resume) {
-        (Some(last), ..) => last,
-        (None, Some((_, name, date)), Some(_)) => format!(
-            "“{name}” is dated {date}. A fight resumed here records events in this session."
-        ),
-        (None, Some((_, name, date)), None) => {
-            format!("“{name}” is dated {date}. Play it now or start a new session.")
+fn listed_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
+    start_fight(root, |page, active| page.list_act(act, active))
+}
+
+/// A fight that nobody planned, from a reader on any page.
+pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
+    if root.app.page != crate::Page::Screen {
+        return root.app.start_fight_with(fight);
+    }
+    let started = start_fight(root, |page, active| page.start_fight_with(fight, active));
+    taken(root, started);
+}
+
+/// The paused fight, or the list of them: its words, why it waits, and what a press does.
+pub(super) struct Paused {
+    pub(super) words: String,
+    pub(super) blocked: Option<String>,
+    pub(super) target: Option<RunTarget>,
+}
+
+impl Paused {
+    pub(super) fn of(root: &SplatRoot) -> Option<Self> {
+        let run = root.app.encounters.paused_run()?;
+        let count = root.app.encounters.paused_run_count();
+        if count > 1 {
+            return Some(Self {
+                words: format!("Paused fights ({count})"),
+                blocked: None,
+                target: None,
+            });
         }
-        (None, None, Some(_)) => {
-            format!("{NOT_PLAYED_RULE} A fight resumed here has no session for its events.")
-        }
-        (None, None, None) => NOT_PLAYED_RULE.to_owned(),
-    };
-    let play = prepared.map(|(id, name, _)| {
-        kit::Button::primary("screen-play", format!("Play session · {name}"))
-            .fit()
-            .icon(icons::RUN)
-            .name(format!("Play {name}"))
-            .hint("Play without changing the session date")
-            .blocked(locked.then_some("Choose what to keep on the Session page first."))
-            .on_click(cx.listener(move |root, _, _, cx| {
-                super::sessions::planner::play_prepared(root, id, cx);
-            }))
-    });
-    let new = kit::Button::primary_when(first, "screen-new-session", "New session")
-        .opens_form()
-        .icon(icons::ADD)
-        .blocked(locked.then_some("Other sessions wait until you choose what to keep."))
-        .on_click(cx.listener(|root, _, _, cx| {
-            root.app.sessions.gv_start_new_session();
-            root.show_page(crate::Page::Sessions, cx);
-        }));
-    let grid = kit::Button::secondary("screen-view-grid", "View grid")
-        .blocked(waits)
-        .on_click(cx.listener(|root, _, window, cx| {
-            root.pages.screen.loaded().rehearsing = true;
-            root.place_lookup(window, cx);
-            cx.notify();
-        }));
-    let arrange = kit::Button::secondary("screen-empty-state-arrange", "Arrange")
-        .track(&arrange::button_focus(root, cx))
-        .name("Arrange the DM screen")
-        .blocked(waits)
-        .on_click(cx.listener(|root, _, window, cx| arrange::set(root, true, window, cx)));
-    let steps = offer.into_iter().chain(play).chain(resume);
-    let steps = steps.chain([new, grid, arrange]);
-    let steps = kit::empty::steps(steps.collect::<Vec<_>>());
-    let steps = kit::v_flex()
-        .gap(S)
-        .child(steps)
-        .children(waits_for.or(waits).map(kit::secondary_text));
-    let page = crate::Page::Screen;
-    let empty = super::page_empty(page, icons::SCREEN, title, Some(&rule), steps);
-    let fault = fault.map(|fault| fault_message(root, &fault));
-    let fault = fault.map(|fault| div().pt(L).max_w(theme::READER_MEASURE).child(fault));
-    let page = kit::v_flex().size_full().child(empty);
-    page.children(fault).into_any_element()
+        let target = run.target();
+        let resume = crate::encounters::RESUME_FIGHT;
+        Some(Self {
+            words: format!("{resume} · {}", run.encounter),
+            blocked: root.app.encounters.fight_blocked(run.source, Some(&target)),
+            target: Some(target),
+        })
+    }
+
+    pub(super) fn press(
+        target: Option<RunTarget>,
+        cx: &Context<SplatRoot>,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |root, _, _, cx| match &target {
+            Some(target) => {
+                let started = listed_fight(root, ListAction::Resume(target.clone()));
+                taken(root, started);
+                cx.notify();
+            }
+            None => root.show_page(crate::Page::Encounters, cx),
+        })
+    }
+
+    pub(super) fn button(self, cx: &Context<SplatRoot>) -> kit::Button {
+        let button = kit::Button::secondary("play-resume", self.words.clone()).icon(icons::RUN);
+        let button = match self.target {
+            Some(_) => button
+                .name(crate::encounters::RESUME_FIGHT)
+                .fit()
+                .hint(self.words),
+            None => button.hint("Choose a fight in Encounters"),
+        };
+        button
+            .blocked(self.blocked)
+            .on_click(Self::press(self.target, cx))
+    }
 }
 
 const ARRANGE_WAITS: &str = "Fix DM screen.json to arrange tiles.";
-pub(crate) const NOT_PLAYED_RULE: &str =
-    "Choose Play on the Session page, start round 1, resume a fight or start recording.";
+const OPEN_FOLDER: &str = "screen-open-folder";
 
 fn unreadable(
     root: &SplatRoot,
     fault: &screen::Unreadable,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let next = match fault.line {
+        Some(_) => "Fix the line in an editor. Splat reads the file again when it changes.",
+        None => "Splat reads the file again when it changes.",
+    };
+    let mut message = kit::Message::new(kit::Tone::Error, fault.headline())
+        .detail(kit::secondary_text(words_of(fault)))
+        .detail(kit::body_text(next));
+    if let Some(link) = folder_link(root) {
+        let focus = kit::focus::own_stop(&OPEN_FOLDER.into(), window, cx);
+        kit::pane_step::home(focus.clone(), window, cx);
+        message = message.action(link.keyboard(focus, None, None));
+    }
     let temporary = kit::Button::secondary("screen-temporary", "Use the built-in screen for now")
         .on_click(kit::clicked(cx, |root| root.app.screen.use_temporary()));
-    let message = fault_message(root, fault).action(temporary);
-    let header = kit::page_header(crate::Page::Screen.name(), None, Vec::new());
-    let page = kit::v_flex().size_full().child(header);
-    let message = div().max_w(theme::READER_MEASURE).child(message);
-    page.child(message).into_any_element()
+    div()
+        .pt(S)
+        .max_w(theme::READER_MEASURE)
+        .child(message.action(temporary))
+        .into_any_element()
 }
 
 fn words_of(fault: &screen::Unreadable) -> String {
@@ -795,26 +768,11 @@ fn words_of(fault: &screen::Unreadable) -> String {
     }
 }
 
-fn fault_message(root: &SplatRoot, fault: &screen::Unreadable) -> kit::Message {
-    let next = match fault.line {
-        Some(_) => "Fix the line in an editor. Splat reads the file again when it changes.",
-        None => "Splat reads the file again when it changes.",
-    };
-    let message = kit::Message::new(kit::Tone::Error, fault.headline())
-        .detail(kit::secondary_text(words_of(fault)))
-        .detail(kit::body_text(next));
-    with_folder(root, message)
-}
-
-fn with_folder(root: &SplatRoot, message: kit::Message) -> kit::Message {
-    let folder = root.app.screen.root();
-    let folder = folder.and_then(|at| Some((at, crate::gui::kit::file::file_url(at)?)));
-    let Some((folder, url)) = folder else {
-        return message;
-    };
-    let link = kit::Link::new("screen-open-folder", "Open the folder");
-    let link = link.hint(folder.display().to_string());
-    message.action(link.on_click(move |_, _, cx| cx.open_url(&url)))
+fn folder_link(root: &SplatRoot) -> Option<kit::Link> {
+    let folder = root.app.screen.root()?;
+    let url = kit::file::file_url(folder)?;
+    let link = kit::Link::new(OPEN_FOLDER, "Open the folder").hint(folder.display().to_string());
+    Some(link.on_click(move |_, _, cx| cx.open_url(&url)))
 }
 
 fn page_scope() -> kit::PaneStop {
@@ -952,6 +910,10 @@ fn grid(
     let row_height = fit_rows(root, &shown.grid, window, cx).px();
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
+    if let Some((first, _)) = order.first() {
+        let focus = root.pages.screen.tile(first, cx).focus.clone();
+        kit::pane_step::home(focus, window, cx);
+    }
     let mut headings = HashMap::new();
     for (key, tile) in &order {
         if let Some(Kind::Section(section)) = selected(root, key, tile).map(|tab| &tab.kind) {
@@ -983,6 +945,8 @@ fn grid(
     let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();
     let titles = arranging.then(|| std::rc::Rc::new(destinations(root, &shown.grid)));
+    let section = (!arranging).then(|| planner::section_name(root)).flatten();
+    root.pages.screen.section = section;
     let mut tiles = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
         let revealed = reveal.as_ref() == Some(&tile.id);

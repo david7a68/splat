@@ -291,6 +291,7 @@ pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surfac
         .on_action(cx.listener(|root, &Press(key), window, cx| press(root, key, window, cx)))
         .on_action(cx.listener(|root, &OpenPage(page), window, cx| {
             if !root.modal_open(window, cx) {
+                let page = root.asked(page);
                 root.show_page(page, cx);
                 window.focus(&root.focus, cx);
             }

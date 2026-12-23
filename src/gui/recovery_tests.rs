@@ -48,7 +48,8 @@ fn keep_a_conflict_until_next_time() {
 #[test]
 fn close_rechecks_a_hidden_package_draft() {
     let mut shell = Shell::new("hidden-package-at-close", Seed::Campaign);
-    shell.click_through(&["Library", "Manage packages…"]);
+    shell.click("Library");
+    super::pages::library::tests::manage_packages(&mut shell);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
     shell.update_and_notify(|root| root.checkpoint());

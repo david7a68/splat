@@ -11,6 +11,8 @@ pub(super) struct Step {
     pub spells: Vec<u64>,
     /// The numbers that this step applied. Undo gives them back.
     pub numbers: dock::Applied,
+    /// A turn starts with this act. Its creature can be the one that had the turn before it.
+    pub starts_turn: bool,
     pub file: Option<Arc<[u8]>>,
     /// The rows that the act changed or added.
     pub rows: BTreeMap<usize, [Option<Participant>; 2]>,
@@ -20,7 +22,8 @@ pub(super) struct Step {
     pub rest: [State; 2],
 }
 
-fn turn(state: &State) -> (Phase, u64, Option<usize>) {
+/// Whose turn it is, and in which round.
+pub(super) fn turn(state: &State) -> (Phase, u64, Option<usize>) {
     let row = (state.phase != Phase::Setup).then(|| state.order[state.cursor]);
     (state.phase.clone(), state.round, row)
 }
@@ -50,9 +53,12 @@ impl Step {
     }
 
     /// Whether the act changed whose turn it is, the order of the turns, or what they come from:
-    /// a total or who is present.
+    /// a total, who is present or who takes turns.
     pub fn turns(&self) -> bool {
-        let place = |row: &Option<Participant>| row.as_ref().map(|p| (p.initiative, p.present));
+        let place = |row: &Option<Participant>| {
+            let place = |p: &Participant| (p.initiative, p.present, p.takes_turns());
+            row.as_ref().map(place)
+        };
         let mut rows = self.rows.values();
         self.turned()
             || self.rest[0].order != self.rest[1].order
@@ -92,7 +98,7 @@ impl Step {
                 }
             )*};
         }
-        put!(sides random loot last_change);
+        put!(count said sides random loot last_change);
         let (at, lines) = &self.log;
         let gone = if forward { 0 } else { lines.len() };
         let new = lines.iter().filter(|_| forward).cloned();

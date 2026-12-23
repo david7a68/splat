@@ -339,9 +339,14 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     let Some(turn) = state.participants.get(whose).filter(|p| p.present) else {
         return Ok(Vec::new());
     };
-    let whose = turn.key.clone();
+    let (whose, acts) = (turn.key.clone(), turn.takes_turns());
     let mut lines = Vec::new();
-    for p in &mut state.participants {
+    // Time stands still for a removed creature. One that is out rolls no recharge and gets no uses
+    // back.
+    let order = &state.order;
+    let rows = state.participants.iter_mut().enumerate();
+    let rows = rows.filter(|(row, p)| order.contains(row) && (acts || p.key != whose));
+    for (_, p) in rows {
         let (key, name) = (p.key.clone(), p.shown_name());
         for condition in &mut p.conditions {
             if let Condition::Effect(effect) = condition
@@ -362,30 +367,31 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     Ok(lines)
 }
 
-pub fn passed(state: &super::State, from: Option<i64>, wrapped: bool, to: usize) -> Vec<String> {
-    let Some(to) = state.participants.get(to) else {
-        return Vec::new();
-    };
-    let (from, to) = (from.unwrap_or(i64::MIN), to.initiative.unwrap_or(i64::MIN));
-    let crossed = |count: i64| {
-        if wrapped {
-            from >= count || to < count
-        } else {
-            from >= count && to < count
-        }
-    };
-    state
-        .participants
-        .iter()
-        .flat_map(|p| &p.conditions)
-        .filter(|condition| {
-            matches!(condition.time(), Some(Time::AtCount { at_count }) if crossed(at_count))
+/// The reminders at the counts that the round passes, from the highest. Each span has its first
+/// count, and the total where the next turn starts: that creature goes before a reminder at it.
+pub fn passed(state: &super::State, spans: &[(i64, i64)]) -> Vec<String> {
+    let acts = state.participants.iter().filter(|p| p.takes_turns());
+    let timed = acts.flat_map(|p| &p.conditions);
+    let mut timed: Vec<_> = timed
+        .filter_map(|condition| match condition.time() {
+            Some(Time::AtCount { at_count }) => Some((at_count, condition)),
+            _ => None,
         })
-        .map(|condition| format!("{}.", condition.words()))
-        .collect()
+        .collect();
+    timed.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+    let own = |(from, to): &(i64, i64)| {
+        let passed = timed
+            .iter()
+            .filter(|(count, _)| from >= count && to < count);
+        Vec::from_iter(passed.map(|(_, condition)| condition.words()))
+    };
+    spans.iter().flat_map(own).collect()
 }
 
+/// The counters of the words that the reader shows. A counter says its paragraph there, and the
+/// reader finds it by that number.
 pub fn from_stat_block(body: &str) -> Vec<Condition> {
+    let body = &*splat_content::content::uses::without_comments(body);
     let counter = |name: &str, time, from| {
         let own = Clock {
             by: None,

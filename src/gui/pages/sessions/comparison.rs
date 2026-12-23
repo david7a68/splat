@@ -2,11 +2,13 @@
 //! the reference does not change the session. Open switches to that note for editing.
 use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
+use crate::sessions::Note;
 use crate::sessions::page::{Comparison, ListModel};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     Styled, div,
 };
+use splat_content_ui::note_template::Date;
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -15,6 +17,9 @@ use std::{
 use uuid::Uuid;
 
 type Owner = (Option<Uuid>, Uuid);
+
+/// The session picker names the months from this count of sessions on.
+const MONTHS_FROM: usize = 12;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -87,10 +92,7 @@ impl kit::PickerSource<SplatRoot> for Choices {
                         Some(Detail::Words(format!("{hit} · {path}").into()))
                     }
                     (Some(hit), None) => Some(Detail::Words(hit.into())),
-                    (None, Some(path)) => Some(Detail::Path(path.into())),
-                    (None, None) => {
-                        (!note.date.is_empty()).then(|| Detail::Words(note.date.clone().into()))
-                    }
+                    (None, path) => path.map(|path| Detail::Path(path.into())),
                 };
                 Some(kit::PickerRow {
                     key: note.id,
@@ -99,6 +101,31 @@ impl kit::PickerSource<SplatRoot> for Choices {
                 })
             })
             .collect()
+    }
+
+    fn sides(&self, root: &SplatRoot, found: &ListModel, row: usize) -> kit::picker::Sides {
+        let sessions = &root.app.sessions;
+        let note = |row: usize| sessions.gv_notes().get(*found.rows.get(row)?);
+        let Some(own) = note(row) else {
+            return kit::picker::Sides::default();
+        };
+        let month = |note: &Note| Date::parse(&note.date).map(Date::month);
+        // The count of all sessions decides, so that a search moves no row to the side.
+        let months = self.skip.is_none() && sessions.gv_notes().len() >= MONTHS_FROM;
+        let group = months.then(|| {
+            let above = row.checked_sub(1).and_then(note).map(month);
+            let own = month(own);
+            let starts = above.as_ref() != Some(&own);
+            let label = starts.then(|| own.unwrap_or_else(|| "No date".to_owned()));
+            label.unwrap_or_default().into()
+        });
+        let stage = sessions.row_stage(own.id, &root.app.timeline);
+        let stage = stage.map(|stage| stage.word().into());
+        let date = (!own.date.is_empty()).then(|| own.date.clone().into());
+        kit::picker::Sides {
+            group,
+            facts: stage.into_iter().chain(date).collect(),
+        }
     }
 
     fn position(&self, root: &SplatRoot, found: &ListModel, key: &Uuid) -> Option<usize> {
@@ -170,7 +197,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let note = &sessions.gv_notes()[place];
     let title = kit::Picker::new("comparison-session", "Comparison session", source, cx)
         .chosen(note.label(), Some(note.id))
-        .choices_width(crate::gui::theme::READER_MEASURE)
+        .wide_rows(crate::gui::theme::READER_MEASURE)
         .search_name("Find a session to compare")
         .shortcut("Ctrl+Shift+P")
         .one_line()

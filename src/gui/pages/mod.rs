@@ -113,14 +113,6 @@ fn claim_new(page: Page, window: &Window, cx: &mut Context<SplatRoot>) {
     let (words, open): (_, fn(&mut SplatRoot)) = match page {
         Page::Sessions => ("New session or template", sessions::new_item),
         Page::Encounters => ("New encounter or group", encounters::new_item),
-        Page::World => ("New note or add a note to the canvas", |root| {
-            if root.app.world_page.view() == crate::world::page::View::Canvases {
-                canvas::add_note(root);
-            } else if let Some(index) = root.app.lookup.index() {
-                root.app.world_page.press_new("note", Some(&index));
-            }
-        }),
-        Page::Library => ("New entry", library::new_item),
         Page::Timeline => ("Choose an event to add", timeline::new_item),
         Page::Party => (party::NEW_CHARACTER, party::new_item),
         _ => return,

@@ -200,6 +200,9 @@ fn change_words(before: &Participant, now: &Participant) -> String {
     if saves(before) != saves(now) {
         parts.push(format!("death saves {} → {}", saves(before), saves(now)));
     }
+    if before.concentrates() && !now.concentrates() {
+        parts.push("concentration ends".to_owned());
+    }
     let id = |c: &Condition| recognized_condition(c.name());
     let official = |p: &Participant, other: &Participant| {
         let on_other = |c: &Condition| other.conditions.iter().any(|o| id(o) == id(c));
@@ -493,14 +496,23 @@ impl Run {
     }
 
     pub fn linked_participants(&self) -> Vec<usize> {
-        let rows = self.rows().iter().enumerate();
+        let rows = self.state.here();
         rows.filter(|(_, p)| remote_identity(p).is_some())
             .map(|(index, _)| index)
             .collect()
     }
 
+    /// The sheet of this row has not got a change. After a read the live sync says so. Before one,
+    /// also after a restart, the run file does.
+    pub(super) fn sheet_waits(&self, row: usize) -> bool {
+        let sync = self.syncs.get(&row);
+        let by_file = self.keep_party_synced && !sync.is_some_and(CombatSync::ready);
+        sync.is_some_and(CombatSync::pending_work)
+            || (by_file && self.unsent_players().any(|(at, _)| at == row))
+    }
+
     pub(super) fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
-        self.rows().iter().enumerate().filter(|(_, p)| {
+        self.state.here().filter(|(_, p)| {
             remote_identity(p).is_some()
                 && !if p.combat_values.is_empty() {
                     differences(&SheetShadow::of(p), &p.started)

@@ -28,6 +28,7 @@ pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
 use splat_content::recovery::Editor;
+use splat_content_ui::copy_dialog::Copied;
 use splat_content_ui::library::facts::Sort;
 pub use splat_content_ui::library::*;
 use std::{
@@ -41,6 +42,8 @@ use uuid::Uuid;
 
 pub const EDITOR_MAX_WIDTH: f32 = 720.0;
 use design::CHANGED_ON_DISK as CHANGED_FILE_FIRST;
+const COPY_KEPT: &str = "copy draft";
+const WIDENED: &str = "Splat changed the list to everything on this computer, to show";
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
 
 /// What an act of the Library can reach.
@@ -87,7 +90,10 @@ enum Wanted {
         file: EntryFile,
         find: Option<(SharedText, ReaderMatch)>,
     },
-    Edit(Uuid),
+    Edit {
+        campaign: Option<Uuid>,
+        id: Uuid,
+    },
     Repair(PathBuf),
 }
 
@@ -152,6 +158,8 @@ pub struct Library {
 
     pub form: Form,
     pub new_entry: NewEntry,
+    /// The path that the form will write, and whether a file is there.
+    new_file: Option<(PathBuf, bool)>,
     pub package: Packages,
     pub focus_new_name: bool,
     pub focus_package: Option<PackageFocus>,
@@ -173,6 +181,14 @@ pub enum Focus {
     Body,
     Line(usize),
     ArmorClass,
+}
+
+fn not_there(file: &EntryFile) -> String {
+    format!(
+        "Library cannot find this entry in {}. {}, then try again.",
+        file.path,
+        crate::design::RELOAD
+    )
 }
 
 fn entry_file(note: &Note) -> Option<EntryFile> {
@@ -223,10 +239,17 @@ impl Library {
         self.content_changed.lookup = Changed::Everything;
     }
 
-    /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one.
-    fn made(&mut self, object: String, made: Made, words: String, label: String) {
+    /// Keep the result of new notes. Their Undo deletes them again, unless a roster uses one, and
+    /// opens the `original` of a copy that is open.
+    fn made(
+        &mut self,
+        object: String,
+        made: Made,
+        (words, label): (String, String),
+        original: Option<EntryFile>,
+    ) {
         self.leave(&object);
-        self.acts.done(object, words, label, move |desk: &mut World| {
+        self.acts.done(object.clone(), words, label, move |desk: &mut World| {
             let files = made.act().files();
             let changing: Vec<_> = files.iter().map(|file| file.path.as_path()).collect();
             let new = files.iter().filter(|file| file.before.is_none());
@@ -246,19 +269,49 @@ impl Library {
                 return Err(format!("The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."));
             }
             made.undo(campaigns)?;
+            library.wanted = None;
             made.folders().for_each(|folder| library.wrote(folder));
+            let open = library.open_file().map(|file| entry::file_object(&file));
+            let original = original.as_ref().filter(|_| open.as_ref() == Some(&object));
+            if let Some(at) = original.and_then(|original| library.entry_at(original)) {
+                library.open_beside_search(at);
+            }
             Ok(())
         });
     }
 
-    pub fn copy_made(&mut self, made: Made, name: String, destination: String) {
-        let object = made.file().map_or_else(|| name.clone(), entry::file_object);
-        self.made(
-            object,
-            made,
-            format!("Copied “{name}” to {destination}."),
-            format!("Undo copy {name} to {destination}"),
-        );
+    /// Keep the result of a copy. The copy goes to the editor, with the original one press away. The
+    /// editor stays as it is for a copy in another campaign and beside an unsaved draft.
+    pub fn copy_made(&mut self, copied: Copied, campaign: Option<Uuid>) {
+        self.follow_campaign(campaign);
+        let object = entry::file_object(&copied.path);
+        let label = format!("Undo copy {} to {}", copied.name, copied.place);
+        let original = copied.original.clone();
+        self.made(object, copied.made, (copied.words, label), original);
+        if !copied.opens || self.dirty() {
+            return;
+        }
+        if let Some(original) = copied.original {
+            self.acts
+                .offer("Show the original", move |desk: &mut World| {
+                    let (library, _) = desk.library();
+                    match library.entry_at(&original) {
+                        Some(at) => library.open_beside_search(at),
+                        None => library.acts.refuse(not_there(&original)),
+                    }
+                });
+        }
+        self.edit_copy(copied.id, campaign);
+    }
+
+    pub fn copy_opened(&mut self) {
+        self.acts.changed(COPY_KEPT);
+    }
+
+    /// The copy dialog closed: its changed fields wait for the next copy of the entry.
+    pub fn copy_kept(&mut self, name: &str) {
+        let words = format!("Your copy of “{name}” is not made yet. Copy to… goes on with it.");
+        self.acts.say(COPY_KEPT, words);
     }
 
     pub fn report_error(&mut self, error: String) {
@@ -296,6 +349,16 @@ impl Library {
         }));
     }
 
+    fn follow_campaign(&mut self, id: Option<Uuid>) {
+        if self.campaign != id {
+            self.campaign = id;
+            self.acts.campaign(id);
+            if !self.dirty() {
+                self.set_loaded(None);
+            }
+        }
+    }
+
     /// The frame starts: take a finished load, start one that waits, and open what was asked for.
     pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
         if self.ctx.is_none() {
@@ -303,13 +366,7 @@ impl Library {
         }
         let key = load_key(campaigns);
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
-        if self.campaign != key.0 {
-            self.campaign = key.0;
-            self.acts.campaign(key.0);
-            if !self.dirty() {
-                self.set_loaded(None);
-            }
-        }
+        self.follow_campaign(key.0);
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -324,8 +381,7 @@ impl Library {
                         Ok(Ok(loaded)) => self.accept(loaded, campaigns),
                         Ok(Err(error)) => self.load_error = Some(error),
                         Err(_) => {
-                            self.load_error =
-                                Some("Library loading stopped. Reload to retry.".into());
+                            self.load_error = Some("Library loading stopped.".into());
                         }
                     }
                 }
@@ -340,6 +396,7 @@ impl Library {
         if self.pending.is_none() && !self.stale && !changed {
             self.open_wanted(campaigns.active_id());
         }
+        self.look_at_new_file(campaigns);
         self.acts
             .open(format!("{:?} {:?}", self.form, self.open_file()));
         self.find_rows();
@@ -351,6 +408,7 @@ impl Library {
         self.found = None;
         self.repairs = None;
         self.link_choices = None;
+        self.new_file = None;
         // A large catalogue takes a while to free.
         if old.is_some() {
             std::thread::spawn(move || drop(old));
@@ -386,7 +444,7 @@ impl Library {
             return;
         };
         let just_saved = self.just_saved;
-        self.show(at, by);
+        self.show_again(at, by);
         self.just_saved = just_saved;
         if self.open_note().map(|note| &note.text) != text.as_ref()
             && let Some(file) = self.open_file()
@@ -405,6 +463,17 @@ impl Library {
 
     fn file_at(&self, owner: OwnerKey, path: &str) -> Option<usize> {
         self.loaded.as_ref()?.file(owner, path)
+    }
+
+    /// The entry of `file`, while the file is there and has the same id.
+    fn entry_at(&self, file: &EntryFile) -> Option<usize> {
+        let owner = match file.folder {
+            crate::lookup::Folder::Builtin => OwnerKey::Builtin,
+            crate::lookup::Folder::Package(id) => OwnerKey::Package(id),
+            crate::lookup::Folder::Campaign => OwnerKey::Campaign(self.campaign?),
+        };
+        let at = self.file_at(owner, &file.path)?;
+        (self.note(at)?.entry.as_ref()?.id == file.id).then_some(at)
     }
 
     pub fn selected(&self) -> Option<usize> {
@@ -472,7 +541,16 @@ impl Library {
         })
     }
 
+    /// Show an entry. One that waits for a load does not open over it, unless the list shows this one
+    /// by itself.
     fn show(&mut self, at: usize, by: OpenedBy) {
+        if by != OpenedBy::Preview {
+            self.wanted = None;
+        }
+        self.show_again(at, by);
+    }
+
+    fn show_again(&mut self, at: usize, by: OpenedBy) {
         let Some(note) = self.note(at).cloned() else {
             return;
         };
@@ -495,34 +573,31 @@ impl Library {
     }
 
     /// A press on a row. An unsaved draft stays, and the entry opens beside it.
-    pub fn press(&mut self, at: usize) {
+    /// False when the draft of another entry holds the page, and Lookup cannot show this one.
+    pub fn press(&mut self, at: usize) -> bool {
         if self.dirty() {
-            self.peek_at(at);
-        } else {
-            self.form = Form::Closed;
-            self.reveal = None;
-            self.show(at, OpenedBy::Dm);
+            return self.peek_at(at) || self.open == Some(at);
         }
+        self.form = Form::Closed;
+        self.reveal = None;
+        self.show(at, OpenedBy::Dm);
+        true
     }
 
-    fn peek_at(&mut self, at: usize) {
-        let Some(note) = self.note(at) else { return };
-        match entry_file(note) {
-            Some(file) => self.peek = Some(Peek::File(file)),
-            None => {
-                let why = format!(
-                    "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
-                    note.path
-                );
-                self.acts.refuse(why);
-            }
-        }
-    }
-
-    pub fn peek_open(&mut self) {
-        if let Some(at) = self.open {
-            self.peek_at(at);
-        }
+    fn peek_at(&mut self, at: usize) -> bool {
+        let Some(note) = self.note(at) else {
+            return false;
+        };
+        let Some(file) = entry_file(note) else {
+            let why = format!(
+                "Save or discard the open draft to inspect {}. Lookup cannot read this file.",
+                note.path
+            );
+            self.acts.refuse(why);
+            return false;
+        };
+        self.peek = Some(Peek::File(file));
+        true
     }
 
     pub fn peek_id(&self) -> Option<Uuid> {
@@ -542,27 +617,56 @@ impl Library {
             return;
         };
         let note = &loaded.notes[at];
-        if !note.is_manifest() && !loaded.in_scope(at, self.view.scope) {
-            let words = format!(
-                "The list now has everything on this computer, to show {}.",
-                note.name()
-            );
-            self.view.scope = Scope::All;
-            self.acts.say("scope", words);
-        }
+        let name = note.name().to_owned();
+        let widens = !note.is_manifest() && !loaded.in_scope(at, self.view.scope);
         self.view.search.clear();
         self.form = Form::Closed;
         self.show(at, OpenedBy::Link);
+        if widens {
+            self.view.scope = Scope::All;
+            // The result of the entry has its name, and must stay in view with its Undo.
+            let file = self.open_file().map(|file| entry::file_object(&file));
+            let words = format!("{WIDENED} it.");
+            if !file.is_some_and(|file| self.acts.add_words(&file, &words)) {
+                self.acts.say("scope", format!("{WIDENED} {name}."));
+            }
+        }
         self.follow_section(at);
         self.reveal = Some(Reveal::Row);
     }
 
+    /// Open an entry from elsewhere. The words and the filter of a search stay, and so does a draft.
+    fn open_beside_search(&mut self, at: usize) {
+        let searched = self.view.searching() || !self.view.filter().is_empty();
+        if self.dirty() {
+            self.peek_at(at);
+        } else if searched && self.note(at).is_some_and(|note| !note.is_manifest()) {
+            self.form = Form::Closed;
+            self.show(at, OpenedBy::Link);
+            self.reveal = Some(Reveal::Row);
+        } else {
+            self.open_entry(at);
+        }
+    }
+
+    /// Open an entry that Splat just made, from New entry or from Copy, to write in it.
+    fn open_to_edit(&mut self, at: usize) {
+        self.open_beside_search(at);
+        self.show_source();
+    }
+
+    /// The list goes to the section of an entry. A filter that this section kept and that hides the
+    /// entry is cleared.
     fn follow_section(&mut self, at: usize) {
-        let Some(note) = self.note(at) else { return };
+        let Some(loaded) = &self.loaded else { return };
+        let note = &loaded.notes[at];
         self.view.section = match note.is_manifest() {
             true => Section::All,
             false => note.section(),
         };
+        if !note.is_manifest() && !loaded.index().passes(at, &self.view.filter()) {
+            self.view.set_filter(Default::default());
+        }
     }
 
     pub fn read_from_lookup(
@@ -603,8 +707,8 @@ impl Library {
         }
     }
 
-    pub fn edit_copy(&mut self, id: Uuid) {
-        self.wanted = Some(Wanted::Edit(id));
+    pub fn edit_copy(&mut self, id: Uuid, campaign: Option<Uuid>) {
+        self.wanted = Some(Wanted::Edit { campaign, id });
     }
 
     /// Open a file at the line to repair. `link` names the link that leads nowhere.
@@ -626,18 +730,8 @@ impl Library {
                 campaign: asked, ..
             }) if dirty || asked != campaign => {}
             Some(Wanted::Read { file, find, .. }) => {
-                let owner = match file.folder {
-                    crate::lookup::Folder::Builtin => Some(OwnerKey::Builtin),
-                    crate::lookup::Folder::Package(id) => Some(OwnerKey::Package(id)),
-                    crate::lookup::Folder::Campaign => campaign.map(OwnerKey::Campaign),
-                };
-                let id = |at: &usize| loaded.notes[*at].entry.as_ref().map(|entry| entry.id);
-                let at = owner.and_then(|owner| loaded.file(owner, &file.path));
-                let Some(at) = at.filter(|at| id(at) == Some(file.id)) else {
-                    return self.acts.refuse(format!(
-                        "Library cannot find this entry in {}. Reload and try again.",
-                        file.path
-                    ));
+                let Some(at) = self.entry_at(&file) else {
+                    return self.acts.refuse(not_there(&file));
                 };
                 let note = &loaded.notes[at];
                 let same = |body: &SharedText| {
@@ -646,26 +740,20 @@ impl Library {
                 self.lookup_match = find
                     .filter(|(body, _)| same(body))
                     .map(|(_, found)| (note.file(), found));
-                let searched = self.view.searching() || !self.view.filter().is_empty();
-                if searched && !note.is_manifest() {
-                    self.form = Form::Closed;
-                    self.show(at, OpenedBy::Link);
-                    self.reveal = Some(Reveal::Row);
-                } else {
-                    self.open_entry(at);
-                }
+                self.open_beside_search(at);
             }
-            Some(Wanted::Edit(_)) if dirty => self
+            Some(Wanted::Edit {
+                campaign: asked, ..
+            }) if asked != campaign => {}
+            Some(Wanted::Edit { .. }) if dirty => self
                 .acts
                 .refuse("Save or discard your changes before editing the note."),
-            Some(Wanted::Edit(id)) => match loaded.only_entry(id) {
-                Some(at) => {
-                    self.open_entry(at);
-                    self.set_source(true);
-                }
-                None => self
-                    .acts
-                    .refuse("Library cannot find the note. Reload and check its file."),
+            Some(Wanted::Edit { id, .. }) => match loaded.only_entry(id) {
+                Some(at) => self.open_to_edit(at),
+                None => self.acts.refuse(format!(
+                    "Library cannot find the note. {}, then check its file.",
+                    crate::design::RELOAD
+                )),
             },
             Some(Wanted::Repair(path)) => {
                 let here = |note: &Note| {

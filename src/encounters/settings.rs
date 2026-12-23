@@ -35,6 +35,7 @@ pub struct InspirationChoices {
 pub struct RunForm {
     pub grouping: Grouping,
     pub roster_ties: bool,
+    pub dead_leave: bool,
     pub inspiration: Option<InspirationChoices>,
     pub inspiration_unset: bool,
     pub house_rules: Vec<(Uuid, String, bool)>,
@@ -120,6 +121,7 @@ impl Edits {
 
 const GROUPING: &str = "grouping";
 const TIES: &str = "roster_ties";
+const DEAD: &str = "dead_keep_turns";
 const INSPIRATION: &str = "inspiration";
 const PARTY: &str = "party";
 
@@ -128,6 +130,7 @@ fn rule(rules: &Rules, field: &str) -> Value {
     let value = match field {
         GROUPING => serde_yaml_ng::to_value(rules.initiative.grouping),
         TIES => Ok(rules.initiative.roster_ties.into()),
+        DEAD => Ok(rules.initiative.dead_keep_turns.into()),
         INSPIRATION => serde_yaml_ng::to_value(rules.inspiration_choice),
         PARTY => serde_yaml_ng::to_value(rules.weigh_for),
         id => Ok(rules.in_play.iter().any(|on| on.to_string() == id).into()),
@@ -156,6 +159,7 @@ impl RulesDraft {
             match field.as_str() {
                 GROUPING => put(&mut rules.initiative.grouping, &edit.now),
                 TIES => put(&mut rules.initiative.roster_ties, &edit.now),
+                DEAD => put(&mut rules.initiative.dead_keep_turns, &edit.now),
                 INSPIRATION => put(&mut rules.inspiration_choice, &edit.now),
                 PARTY => put(&mut rules.weigh_for, &edit.now),
                 id => {
@@ -389,6 +393,7 @@ impl Encounters {
         Some(RunForm {
             grouping: now.initiative.grouping,
             roster_ties: now.initiative.roster_ties,
+            dead_leave: !now.initiative.dead_keep_turns,
             inspiration_unset: rules.len() > 1 && now.inspiration().is_none(),
             inspiration: (rules.len() > 1).then(|| InspirationChoices {
                 rules: named.collect(),
@@ -419,6 +424,10 @@ impl Encounters {
 
     pub fn set_roster_ties(&mut self, on: bool) {
         self.set_rule(TIES, on);
+    }
+
+    pub fn set_dead_leave(&mut self, on: bool) {
+        self.set_rule(DEAD, !on);
     }
 
     pub fn set_inspiration(&mut self, id: Uuid) {

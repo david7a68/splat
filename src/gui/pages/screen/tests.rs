@@ -4,6 +4,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 mod arrange;
+mod current;
 mod drafts;
 mod encounters;
 mod entries;
@@ -24,6 +25,7 @@ use crate::gui::kit::NoteHandle;
 use crate::gui::pages::sessions::tests::{change_note_outside, load_note_from_disk, session_file};
 use crate::gui::theme::{MIN_TARGET, Type, TypeFace, XS};
 use crate::screen::{Kind, View};
+use crate::sessions::page::play::Resume;
 use gpui::{Bounds, Modifiers, Pixels, px};
 use std::fs;
 use std::ops::Range;
@@ -139,11 +141,15 @@ fn synced_session(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf) {
 
 /// A session in play whose note has a long log.
 fn harbour(shell: &mut Shell) {
-    crate::gui::pages::sessions::tests::new_session_on_page(shell, "The harbour");
-    let log = "The ferryman saw the bell tower fall, but the road is clear. ".repeat(20);
-    let note = format!("## At the pier\n\nThe tide is turning.\n\n## What happened\n\n{log}\n");
-    shell.update_app(|app| app.sessions.gv_note_set(&note));
+    planned_harbour(shell, "The harbour", "At the pier");
     shell.click("Play session");
+}
+
+fn planned_harbour(shell: &mut Shell, title: &str, scene: &str) {
+    crate::gui::pages::sessions::tests::new_session_on_page(shell, title);
+    let log = "The ferryman saw the bell tower fall, but the road is clear. ".repeat(20);
+    let note = format!("## {scene}\n\nThe tide is turning.\n\n## What happened\n\n{log}\n");
+    shell.update_app(|app| app.sessions.gv_note_set(&note));
 }
 
 impl Shell {
@@ -294,6 +300,14 @@ fn painted_in(shell: &mut Shell, title: &str) -> String {
     words_in_box(shell, tile)
 }
 
+/// The session in play and the one that waits, also when their files are gone.
+fn play_places(shell: &mut Shell) -> [Option<Resume>; 2] {
+    shell.read_app(|app| {
+        let places = [app.sessions.live_place(), app.sessions.resume_offer()];
+        places.map(|place| place.cloned())
+    })
+}
+
 fn footer_words(shell: &mut Shell) -> String {
     let footer = shell.expect_bounds("DM screen results", "the page's results");
     words_in_box(shell, footer)
@@ -360,6 +374,19 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
         let tile = tiles.find(|(_, state)| state.focus.contains_focused(window, cx));
         tile.map(|(key, _)| key.tile.clone())
     })
+}
+
+/// Tab from the tile of the key `tile` to its control `name`.
+fn tab_to(shell: &mut Shell, tile: &str, name: &str) {
+    shell.press(tile);
+    for _ in 0..8 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
+        if focused.is_some() && focused == shell.bounds(name) {
+            return;
+        }
+    }
+    panic!("Tab does not reach {name:?}");
 }
 
 /// Whether tile `id` itself has the keyboard, not a row or a control in it.

@@ -10,6 +10,7 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::NoteFile;
 use crate::lookup::card::Destination;
 use crate::screen::{Kind, Section, TabKey, Target, Tile, TileKey};
+use crate::sessions::page::{NOTE_WAITS, play::OnScreen};
 use crate::sessions::{HeadingKey, Headings};
 use crate::world::texts::{Place, TextState};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
@@ -93,13 +94,13 @@ impl NoteDraft {
 
 /// A reader follows the exact file: a sync copy can share its id.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum NoteId {
+pub(super) enum NoteId {
     Draft(NoteDraft),
     Read(NoteFile),
 }
 
 #[derive(PartialEq)]
-enum Reading {
+pub(super) enum Reading {
     Pin(NoteId, String),
     /// Two live headings can share one name, so the scene keeps its place in the outline.
     Live(planner::Scene),
@@ -183,7 +184,8 @@ pub(crate) fn editor_of(
 
 struct Source {
     note: NoteId,
-    editable: bool,
+    /// Why the tile does not write in the note.
+    read_only: Option<&'static str>,
     name: Option<String>,
     words: Words,
     notice: Option<(kit::Tone, String)>,
@@ -199,7 +201,7 @@ impl Source {
     fn of(draft: NoteDraft, name: Option<String>, words: Snapshot) -> Self {
         Self {
             note: NoteId::Draft(draft),
-            editable: true,
+            read_only: None,
             name,
             words: Words::Live(words),
             notice: None,
@@ -209,7 +211,14 @@ impl Source {
 
     fn draft(&self) -> Option<NoteDraft> {
         match self.note {
-            NoteId::Draft(draft) if self.editable => Some(draft),
+            NoteId::Draft(draft) if self.read_only.is_none() => Some(draft),
+            _ => None,
+        }
+    }
+
+    fn session(&self) -> Option<Uuid> {
+        match self.note {
+            NoteId::Draft(NoteDraft::Session(session)) => Some(session),
             _ => None,
         }
     }
@@ -240,8 +249,8 @@ impl Source {
 
 #[derive(Clone, PartialEq)]
 enum Stop {
+    NoSession,
     NoNote,
-    Blocked,
     NotOpened(String, std::path::PathBuf),
     WorldConflict(NoteFile, String),
     NoFile(String),
@@ -251,8 +260,8 @@ enum Stop {
 impl Stop {
     fn words(&self) -> String {
         match self {
-            Self::NoNote => "No session note is being played.".to_owned(),
-            Self::Blocked => "The note open in Session has unsaved changes.".to_owned(),
+            Self::NoSession => planner::NO_SESSION.to_owned(),
+            Self::NoNote => planner::NO_NOTE.to_owned(),
             Self::NotOpened(label, _) => format!("“{label}” could not be opened."),
             Self::WorldConflict(_, name) => format!("“{name}” changed on disk."),
             Self::NoFile(path) => format!("No note at “{path}”."),
@@ -272,6 +281,41 @@ fn writing(
     (heading == &section.heading && handle.focused(window, cx)).then_some(*draft)
 }
 
+const PLAY_FIRST: &str = "Play this session to write here.";
+const LOOKUP_ONLY: &str = "This section is read-only. Open the note in Lookup.";
+
+/// The session whose note the tiles read, and why they cannot write in it. Only play opens the
+/// note: to open it changes Prep's selection and ends its Undo.
+fn session_here(root: &mut SplatRoot) -> Option<(Uuid, Option<&'static str>)> {
+    let arranging = root.pages.screen.arranging;
+    let sessions = &mut root.app.sessions;
+    Some(match sessions.on_screen() {
+        OnScreen::Nothing => return None,
+        OnScreen::Next(next) => (next, Some(PLAY_FIRST)),
+        OnScreen::Playing(playing) if arranging => (playing, None),
+        OnScreen::Playing(playing) => match sessions.gv_open_played() {
+            // An input method keeps the note that its text began in.
+            Some(open) => (open, None),
+            None => (playing, Some(NOTE_WAITS)),
+        },
+    })
+}
+
+/// The note of the session on the screen.
+fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
+    let (session, read_only) = session_here(root).ok_or(Stop::NoSession)?;
+    let sessions = &mut root.app.sessions;
+    // The words of an open draft in conflict show too, with the way to the choice.
+    let open = sessions.gv_selected() == Some(session);
+    let draft = sessions.gv_note_snapshot().filter(|_| open);
+    let words = draft.or_else(|| sessions.gv_shown_snapshot(session));
+    let words = words.ok_or_else(|| not_opened(root, session))?;
+    Ok(Source {
+        read_only,
+        ..Source::of(NoteDraft::Session(session), None, words)
+    })
+}
+
 /// The one note source of a target, for the tile and its settings: the open draft of the file,
 /// else the index's words. A conflict stops it, but not under the DM's hands (`writing`).
 fn source(
@@ -279,33 +323,8 @@ fn source(
     target: &Target,
     writing: Option<NoteDraft>,
 ) -> Result<Source, Stop> {
-    use crate::sessions::page::Played;
     let path = match target {
-        Target::ThisSession if root.pages.screen.arranging => {
-            // Opening the note here would change Prep's selection and end its Undo.
-            let session = root.app.sessions.gv_explicit_play().ok_or(Stop::NoNote)?;
-            if root.app.sessions.gv_selected() == Some(session) {
-                return session_source(root, session, None);
-            }
-            let words = root.app.sessions.gv_played_snapshot(session);
-            let words = words.ok_or_else(|| not_opened(root, session))?;
-            return Ok(Source {
-                editable: false,
-                ..Source::of(NoteDraft::Session(session), None, words)
-            });
-        }
-        Target::ThisSession => {
-            if let Some(session) = root.app.sessions.gv_open_played() {
-                return session_source(root, session, None);
-            }
-            return Err(match root.app.sessions.played_session() {
-                Played::Session(id) if root.app.sessions.gv_selected() == Some(id) => {
-                    not_opened(root, id)
-                }
-                Played::Session(_) => Stop::Blocked,
-                _ => Stop::NoNote,
-            });
-        }
+        Target::ThisSession => return this_session(root),
         Target::Note(path) => path,
     };
     let no_file = || Stop::NoFile(path.clone());
@@ -323,7 +342,9 @@ fn source(
             (Some(index), Some(at)) => index.items[at].entry.name.clone(),
             _ => label,
         };
-        return session_source(root, session, Some(name));
+        let words = root.app.sessions.gv_note_snapshot();
+        let words = words.ok_or_else(|| not_opened(root, session))?;
+        return Ok(Source::of(NoteDraft::Session(session), Some(name), words));
     }
     let (Some(index), Some(at)) = (index, at) else {
         return Err(no_file());
@@ -343,7 +364,7 @@ fn source(
     };
     let mut source = Source {
         note: NoteId::Read(file.clone()),
-        editable,
+        read_only: (!editable).then_some(LOOKUP_ONLY),
         name: Some(name.clone()),
         words: Words::Indexed(index, at),
         notice: None,
@@ -388,16 +409,6 @@ fn not_opened(root: &mut SplatRoot, session: Uuid) -> Stop {
     note.map_or(Stop::NoNote, |note| {
         Stop::NotOpened(note.label(), note.path.clone())
     })
-}
-
-fn session_source(
-    root: &mut SplatRoot,
-    session: Uuid,
-    name: Option<String>,
-) -> Result<Source, Stop> {
-    let words = root.app.sessions.gv_note_snapshot();
-    let words = words.ok_or_else(|| not_opened(root, session))?;
-    Ok(Source::of(NoteDraft::Session(session), name, words))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -530,7 +541,7 @@ fn scroll_for(room: &mut Room, now: Reading) -> gpui::ScrollHandle {
     state.body.clone()
 }
 
-fn reader(
+pub(super) fn reader(
     room: &mut Room,
     reading: Reading,
     text: kit::TileProse,
@@ -552,65 +563,53 @@ fn reader(
     text.find(&room.state().find).section(body, &scroll, open)
 }
 
-fn tick_scene(
+/// The error says why the note does not change. Words that changed under the press draw again
+/// first, and the DM presses again.
+pub(super) fn tick_scene(
     root: &mut SplatRoot,
     session: Uuid,
     revision: BodyRevision,
     act: kit::markdown::TaskAct,
     cx: &mut Context<SplatRoot>,
-) -> Option<()> {
-    let sessions = &mut root.app.sessions;
-    let seen = sessions.gv_played_snapshot(session)?;
-    let open = sessions.gv_open_played() == Some(session) && !sessions.gv_conflict();
-    if seen.revision != revision || !open {
-        return None;
+) -> Result<(), &'static str> {
+    let seen = root.app.sessions.gv_shown_snapshot(session);
+    if let Some((_, Some(why))) = session_here(root) {
+        return Err(why);
     }
+    let sessions = &root.app.sessions;
+    let open = sessions.gv_selected() == Some(session) && !sessions.gv_conflict();
+    let seen = seen.filter(|seen| open && seen.revision == revision);
     // Opening the note for this edit makes a new revision of the same words.
-    let now = sessions.gv_note_snapshot()?;
-    if now.revision != revision && now.words != seen.words {
-        return None;
-    }
+    let now = sessions.gv_note_snapshot().zip(seen);
+    let now = now.filter(|(now, seen)| now.revision == revision || now.words == seen.words);
+    let Some((now, _)) = now else {
+        return Ok(());
+    };
     let edit = Edit::task(act.at(), !act.done());
-    let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx)?;
-    if answer.now.revision != now.revision {
-        root.app
-            .sessions
-            .ticked_scene(session, act.at(), &now, &answer.now);
+    let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx);
+    if let Some(answer) = answer.filter(|answer| answer.now.revision != now.revision) {
+        let sessions = &mut root.app.sessions;
+        sessions.ticked_scene(session, act.at(), &now, &answer.now);
     }
-    Some(())
+    Ok(())
 }
 
-pub(super) fn current_scene(room: &mut Room) -> View {
-    let section = match planner::live_section(room.root, room.cx) {
-        Ok(section) => section,
-        Err(planner::LiveIssue::NoSession) => return no_session(room),
-        Err(planner::LiveIssue::Note(words)) => return View::empty(words, open_session(room)),
-        Err(planner::LiveIssue::Choice(words)) => return View::empty(words, None),
-    };
-    if room.arranging {
-        return View::body(Body::Content(room.preview(&section.words[section.body])));
-    }
-    let (session, revision) = (section.scene.session, section.revision);
-    let mut prose = kit::TileProse::new(room.id(&format!("scene-{session}")), section.words);
-    if let Some(note) = room.root.app.sessions.gv_note_of(session)
-        && let Some(file) = sessions::note::document(&room.root.app.campaigns, &note.path)
-    {
-        prose = prose.note(note.label(), file);
-    }
-    let tick = room.on(move |root, act: &kit::markdown::TaskAct, _, cx| {
-        tick_scene(root, session, revision, *act, cx);
+/// A press on a task in a tile that reads: `act` changes the note, or says why it cannot.
+pub(super) fn on_task(
+    room: &Room,
+    prose: kit::TileProse,
+    act: impl Fn(
+        &mut SplatRoot,
+        kit::markdown::TaskAct,
+        &mut Context<SplatRoot>,
+    ) -> Result<(), &'static str>
+    + 'static,
+) -> kit::TileProse {
+    let press = room.on(move |root, task: &kit::markdown::TaskAct, _, cx| {
+        let done = act(root, *task, cx).map_err(str::to_owned);
+        super::super::taken(root, done);
     });
-    let prose = prose.on_task_press(move |act, window, cx| tick(&act, window, cx));
-    let text = reader(room, Reading::Live(section.scene), prose, section.body);
-    let title = kit::text::one_line(Type::Strong, theme::colors().text, section.label.clone());
-    let name = format!("Current scene · {}", section.label);
-    let header = kit::h_flex().gap(theme::S);
-    let header = header.child(kit::target(title.min_w_0().flex_1(), name));
-    let mut column = kit::v_flex().gap(theme::XS).child(header).child(text);
-    if let Some(reminder) = section.reminder {
-        column = column.child(kit::rule()).child(reminder);
-    }
-    View::body(Body::Content(column.into_any_element()))
+    prose.on_task_press(move |task, window, cx| press(&task, window, cx))
 }
 
 pub(super) fn view(room: &mut Room, section: &Section) -> View {
@@ -624,7 +623,7 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
         }
     };
     let (found, text) = found(room.root, &room.key, &heading, &source, room.cx);
-    let draft = source.draft();
+    let (draft, session) = (source.draft(), source.session());
     let of = draft.map(|draft| (draft, heading.clone()));
     let editor = kept_editor(room.root, &room.key)
         .filter(|(now, _)| Some(now) == of.as_ref())
@@ -658,16 +657,28 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
         }
         (Found::Words(range), ..) => {
             let mut prose = kit::TileProse::new(room.id("text"), text);
-            if let (NoteId::Read(file), Some(name)) = (&source.note, &source.name) {
-                prose = prose.note(name.clone(), file.clone());
+            let app = &mut room.root.app;
+            let named = match (&source.note, &source.name) {
+                (NoteId::Read(file), Some(name)) => Some((name.clone(), file.clone())),
+                _ => session.and_then(|session| {
+                    let note = app.sessions.gv_note_of(session)?;
+                    let file = sessions::note::document(&app.campaigns, &note.path)?;
+                    Some((note.label(), file))
+                }),
+            };
+            if let Some((name, file)) = named {
+                prose = prose.note(name, file);
+            }
+            if let Some(why) = source.read_only {
+                prose = on_task(room, prose, move |_, _, _| Err(why));
             }
             let reading = Reading::Pin(source.note, heading);
             View::body(Body::Content(reader(room, reading, prose, range)))
         }
         (Found::Repeated, ..) => {
-            let action = match draft {
-                Some(NoteDraft::Session(_)) => open_session(room),
-                _ => show_file(room, &section.target),
+            let action = match session {
+                Some(_) => open_session(room),
+                None => show_file(room, &section.target),
             };
             View::empty(REPEATED, action).warned(REPEATED)
         }
@@ -676,6 +687,9 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             format!("Nothing under “{}” yet.", section.heading),
             open_link(room, section, "write-here", "Write here"),
         ),
+        (Found::Empty { .. }, ..) if session.is_some() => {
+            View::empty(format!("Nothing under “{}” yet.", section.heading), None)
+        }
         (Found::Empty { .. }, ..) => View::empty(
             format!("Nothing under “{}”. Read-only.", section.heading),
             change_section(room),
@@ -685,7 +699,8 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
         return view;
     }
     if populated && source.conflict.is_none() {
-        view.actions.insert(0, open_note(room, section, draft));
+        let place = (session, source.read_only.is_some());
+        view.actions.insert(0, open_note(room, section, place));
     }
     if let Some(stop) = source.conflict {
         let words = stop.words();
@@ -696,7 +711,8 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
         let message = kit::Message::new(tone, words.clone()).small();
         view = view.under(words, message);
     }
-    if let Some(NoteDraft::Session(session)) = draft
+    if let Some(session) = session
+        && room.root.app.sessions.gv_selected() == Some(session)
         && room.root.app.sessions.gv_conflict()
         && let Some(note) = room.root.app.sessions.gv_note_of(session)
     {
@@ -755,19 +771,33 @@ fn open_link(
     Some(link.into_any_element())
 }
 
-fn open_note(room: &Room, section: &Section, draft: Option<NoteDraft>) -> AnyElement {
-    let tip = match draft {
-        None => "Read-only section. Open the note in Lookup.",
-        Some(NoteDraft::Session(_)) => "Open the note in Session",
-        Some(_) => "Open the note in Lookup",
+fn open_note(
+    room: &Room,
+    section: &Section,
+    (session, read_only): (Option<Uuid>, bool),
+) -> AnyElement {
+    let tip = match session {
+        Some(_) => "Open the note in Session",
+        None if read_only => "Read-only section. Open the note in Lookup.",
+        None => "Open the note in Lookup",
     };
     let (from, section) = (room.key.clone(), section.clone());
     let press = room.on(move |root, _, window, cx| {
-        if let Some((NoteDraft::Session(_), _, found)) = draft_found(root, &from, &section, cx) {
-            if let Found::Words(range) = found {
-                root.app.sessions.gv_show_in_note(range.start);
+        let session = source(root, &section.target, None).ok();
+        let session = session.and_then(|source| Some((source.session()?, source)));
+        if let Some((session, source)) = session {
+            let (found, _) = found(root, &from, &section.heading, &source, cx);
+            let sessions = &mut root.app.sessions;
+            let opened = sessions.gv_go_to_note(session);
+            if let (Ok(()), Found::Words(Range { start, .. }) | Found::Empty { at: start, .. }) =
+                (opened, found)
+            {
+                sessions.gv_write_under(start);
             }
-            root.show_page(crate::Page::Sessions, cx);
+            let opened = opened.map_err(str::to_owned);
+            if super::super::taken(root, opened).is_some() {
+                root.show_page(crate::Page::Sessions, cx);
+            }
         } else if let Target::Note(path) = &section.target
             && let Some(index) = root.app.lookup.index()
             && let Some(at) = index.at_path(path)
@@ -911,12 +941,22 @@ fn keyboard_to_tile(room: &mut Room) {
     }
 }
 
-pub(super) fn no_session(room: &Room) -> View {
-    View::empty(Stop::NoNote.words(), open_session(room))
+/// The session on the screen when it has a note, else what a tile says.
+pub(super) fn shown_session(room: &mut Room) -> Result<Uuid, View> {
+    let sessions = &mut room.root.app.sessions;
+    let session = sessions.on_screen().session();
+    let noted = session.filter(|session| sessions.gv_note_of(*session).is_some());
+    noted.ok_or_else(|| {
+        let stop = session.map_or(Stop::NoSession, |_| Stop::NoNote);
+        stopped(room, stop)
+    })
 }
 
 pub(super) fn open_session(room: &Room) -> Option<AnyElement> {
-    room.page_link("Open Session", crate::Page::Sessions)
+    let open = room.link("open-page", "Open Session", |root, _, cx| {
+        planner::show_session(root, cx);
+    });
+    (!room.arranging).then(|| open.into_any_element())
 }
 
 /// A saved path can differ in case or extension, so the link uses the file the index found.
@@ -948,7 +988,7 @@ fn stopped(room: &mut Room, stop: Stop) -> View {
     let words = stop.words();
     let column = kit::v_flex().items_start();
     let action = match stop {
-        Stop::NoNote | Stop::Blocked => return View::empty(words, open_session(room)),
+        Stop::NoSession | Stop::NoNote => return View::empty(words, open_session(room)),
         Stop::Unreadable(_) => return View::missing(words, None),
         Stop::WorldConflict(file, _) => {
             let from = room.key.clone();
@@ -1104,8 +1144,7 @@ pub(super) fn key(
         return false;
     }
     let now = source(root, &section.target, None);
-    if matches!(now, Ok(now) if !now.editable) {
-        let why = "This section is read-only. Open the note in Lookup.";
+    if let Ok(Some(why)) = now.map(|now| now.read_only) {
         root.app.screen.acts.refuse(why);
         cx.notify();
     } else {

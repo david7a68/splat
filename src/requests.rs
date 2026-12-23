@@ -5,7 +5,7 @@ use crate::{
     persistence::Campaign,
     state_context::Slot,
     world::{
-        MadeNote, SceneSession, StartFight,
+        MadeNote, SceneSession,
         reader::{AddToFight, Join},
     },
 };
@@ -31,7 +31,6 @@ pub enum Ask {
     Rule(Uuid),
     /// A participant of the run, by its place.
     Arrival(usize),
-    StartFight(StartFight),
     AddToFight(AddToFight),
     Join(Join),
     SceneLog(SceneLog),

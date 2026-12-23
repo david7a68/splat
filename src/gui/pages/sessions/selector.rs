@@ -37,10 +37,13 @@ pub(super) fn render(
     let entity = cx.weak_entity();
     let menu = kit::MenuButton::new(
         MENU,
-        kit::Button::quiet("left-panel-view", label(selected))
-            .density(theme::Density::Read)
-            .name("Left panel view")
-            .icon_after(icons::DOWN),
+        kit::Button::quiet(
+            "left-panel-view",
+            if visible { label(selected) } else { "Panel" },
+        )
+        .density(theme::Density::Read)
+        .name("Left panel view")
+        .icon_after(icons::DOWN),
     )
     .items_when_open(move || {
         use Panel::*;
@@ -52,7 +55,7 @@ pub(super) fn render(
                     cx.notify();
                 });
             });
-            if selected == panel {
+            if visible && selected == panel {
                 item.checked(true)
             } else {
                 item.icon(icon)

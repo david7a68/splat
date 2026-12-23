@@ -35,12 +35,7 @@ pub(super) fn conditions(
         .on_key_down(super::keys::listener(cx, move |root, event, window, cx| {
             grid_keys(root, columns, event, window, cx);
         }));
-    let name_of = |key: &str| {
-        let mut people = run.rows().iter();
-        people
-            .find(|other| other.key == key)
-            .map(Participant::shown_name)
-    };
+    let name_of = |key: &str| run.name_even_if_gone(key);
     for (at, (_, name)) in CONDITIONS.iter().enumerate() {
         let (condition, command) = view::condition_toggle(p, index, name);
         let selected = condition.is_some();
@@ -246,7 +241,7 @@ pub(super) fn render(
     }
     column = column
         .child(kit::help(
-            "You resolve conditions, Concentration, death saves and recovery. Zero HP does not remove a turn.",
+            "At 0 HP concentration ends. You resolve conditions, death saves and recovery.",
         ))
         .child(kit::group_heading("Initiative", 0, false));
     column = if setup {

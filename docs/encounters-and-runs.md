@@ -103,9 +103,11 @@ join, repair the group before copying it.
    its own from the stat block's dice). Other creatures in the same group keep
    their values. **Roll NPCs** keeps a score. Each choice is
    one step with Undo, and the run keeps it.
-4. Select **Start round 1**. Select **Next turn** to advance. Participants at
-   zero HP stay in the order until you mark them absent. Absent participants
-   keep their initiative and state when they return.
+4. Select **Start round 1**. Select **Next turn** to advance. A monster at
+   0 HP leaves the turn order and goes to the end of the list. If it still
+   acts, choose **Keep its turns** in its row menu. Heroes and NPCs on the
+   party's side keep their turns at 0 HP. A healed monster takes its turns
+   again. Absent participants keep their initiative and state when they return.
 
 To match a miniature, give a row a short tag: **Tag** in the row
 menu, or the **Tag** field in **Correct**. The roster shows the
@@ -145,7 +147,16 @@ Moving the current participant takes effect after **Next turn**.
   type the full amount before halving. Check each row, then select **Apply**
   or press Enter. Undo restores the targets, rolls and amounts.
 - Right-click a participant or press Shift+F10 to open the row menu. Use
-  **Mark absent** to skip their turns and **Mark present** to resume them.
+  **Mark absent** to skip their turns and **Mark present** to resume them. If it
+  is their turn, the turn goes to the next participant.
+- To take a creature out of the fight, choose **Remove from fight** in the row
+  menu, or press Delete with the keyboard on the row. In a fight, use Tab to go
+  from the amount to the list. The row goes, and the Log keeps its lines. Undo
+  brings it back with its conditions and effects. If a note, a D&D Beyond
+  change or, in a fight, a number still waits for the creature, Splat says what
+  to finish first. Loot that you rolled for the creature stays in the rewards.
+  The last creature that can take a turn stays: end the fight, or mark another
+  one present.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Correct** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death
@@ -157,7 +168,8 @@ Moving the current participant takes effect after **Next turn**.
   to count on another participant's turn, such as the caster's; that turn's
   reminders name it. `Dodge until the start of its next turn` lasts one turn.
   `Lair action at 20` reminds you when the turn passes initiative 20, once a
-  round. A participant with no initiative counts as last.
+  round. The reminder stays beside the turn until the next turn starts. A
+  participant with no initiative counts as last.
   `on its turn` repeats a reminder. You choose when to remove the effect.
 - A creature's stat block gives its counters when it joins the run: its
   legendary actions, which come back at the start of its turn; each
@@ -170,6 +182,7 @@ Moving the current participant takes effect after **Next turn**.
   order: the row shows the oldest DC, and its menu says how many more are due.
   A failed save ends the rest. The saves stay when you close and reopen the
   fight.
+- A fall to 0 HP ends concentration, and no save is due.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell that needs concentration starts it
@@ -214,7 +227,8 @@ Dice rolls again, even when Amount still contains a number.
 | C | Conditions, with the keyboard there. Type the first letters, such as `pr`. Enter changes one and closes, Space keeps them open |
 | Alt+C | Mark or clear concentration on the keyboard's row |
 | Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
-| Alt+A | Mark the keyboard's row absent or present |
+| Alt+A | Mark the keyboard's row absent or present. For a monster at 0 HP: skip or keep its turns |
+| Delete | Remove the keyboard's row from the fight, when the keyboard is in the list |
 | E | Effect |
 | I or M | Make the attack a hit or a miss. Its damage goes with it |
 | Ctrl+1 to 9 | Arm an action for one use. On a linked sheet, Tab to any attack and press Enter or Space. |
@@ -324,6 +338,9 @@ For NPC initiative, choose identical NPC groups, individual rolls, one
 group per side, or the encounter's initiative groups. **Roll NPC initiative**
 uses the campaign's choice and leaves player totals in place. Use the arrow
 beside it to change the rule for one roll.
+
+Clear **Monsters at 0 HP leave the turn order** if dead monsters keep their
+turns in your campaign. A fight uses the choice that was saved when it started.
 
 ## D&D Beyond combat sync
 

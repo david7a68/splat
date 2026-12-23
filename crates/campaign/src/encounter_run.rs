@@ -22,7 +22,10 @@ use uuid::Uuid;
 pub const MAX_PARTICIPANTS: usize = 2000;
 
 pub const NOBODY_PRESENT: &str =
-    "No participants are present. Mark one present or end the encounter.";
+    "Nobody is present. Choose Mark present in a row menu, or end the fight.";
+pub const NOBODY_ACTS: &str =
+    "Everyone present is at 0 HP. Choose Keep its turns in a row menu, or end the fight.";
+pub const NOBODY_ELSE: &str = "The fight needs another participant that can take a turn.";
 
 const TURN: &str = "’s turn.";
 
@@ -47,6 +50,9 @@ impl Grouping {
 pub struct Initiative {
     pub grouping: Grouping,
     pub roster_ties: bool,
+    /// Monsters at 0 HP keep their turns. By default they leave the turn order.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub dead_keep_turns: bool,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,7 +86,7 @@ pub struct Participant {
     pub definition: Arc<Entry>,
     pub initial: Mapping,
     pub max_hp: Option<i64>,
-    /// Only `set_hp` changes it, so that HP from 0 clears the death saves.
+    /// Only `set_hp` changes it.
     hp: Option<i64>,
     pub temporary_hp: i64,
     pub armor_class: Option<i64>,
@@ -89,6 +95,10 @@ pub struct Participant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_roll: Option<String>,
     pub present: bool,
+    /// At 0 HP it takes no turns. The campaign's rule sets this when the fight starts or the
+    /// creature joins, and the DM can change it for one row.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub out_at_zero: bool,
     pub conditions: Vec<Condition>,
     concentration: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -157,6 +167,24 @@ impl Participant {
         was != *now
     }
 
+    /// The one answer to who gets a turn.
+    pub fn takes_turns(&self) -> bool {
+        self.present && !(self.out_at_zero && self.hp == Some(0))
+    }
+
+    /// Heroes and those who fight on their side. At 0 HP they roll death saves.
+    pub fn of_party(&self) -> bool {
+        self.side == "party" || is_player(self)
+    }
+
+    fn leaves_at_zero(&self, rule: &Initiative) -> bool {
+        !rule.dead_keep_turns && !self.of_party()
+    }
+
+    pub fn follow_rule(&mut self, rule: &Initiative) {
+        self.out_at_zero = self.leaves_at_zero(rule);
+    }
+
     pub fn concentrates(&self) -> bool {
         self.concentration
     }
@@ -220,8 +248,7 @@ impl Participant {
         })
     }
     pub fn shows_death_saves(&self) -> bool {
-        self.hp == Some(0)
-            && (self.side == "party" || is_player(self) || self.successes > 0 || self.failures > 0)
+        self.hp == Some(0) && (self.of_party() || self.successes > 0 || self.failures > 0)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -319,6 +346,7 @@ impl Participant {
             initiative: None,
             shared_roll: None,
             present,
+            out_at_zero: false,
             conditions: conditions.clone(),
             concentration: false,
             conc_saves: Vec::new(),
@@ -390,10 +418,15 @@ impl Participant {
         Ok(())
     }
 
+    /// HP from 0 clears the death saves. HP 0 ends concentration.
     pub fn set_hp(&mut self, hp: Option<i64>) {
         if self.hp == Some(0) && hp.is_some_and(|hp| hp > 0) {
             self.successes = 0;
             self.failures = 0;
+        }
+        // The DM can mark it again for a creature that is at 0 HP.
+        if hp == Some(0) && self.hp != Some(0) {
+            self.mark_concentration(false);
         }
         self.hp = hp;
     }
@@ -484,9 +517,19 @@ pub struct State {
     pub participants: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Sides::is_empty")]
     pub sides: Sides,
+    /// The rows that are in the fight, in turn order. A removed creature has no place here. It
+    /// stays in `participants`, absent, so the other rows keep their numbers.
     pub order: Vec<usize>,
     pub cursor: usize,
     pub round: u64,
+    /// The initiative count that the round reached: the total at which the last turn started, or
+    /// `i64::MIN` for no total. It only falls in a round, whatever the DM does to the totals. None
+    /// in Setup. A file from before this field gets it when it is read (`SavedRun::reopen`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+    /// The reminders at a count that the start of this turn said. The next turn replaces them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<String>,
     pub phase: Phase,
     pub log: Vec<String>,
     pub last_change: Option<String>,
@@ -550,68 +593,172 @@ impl State {
         self.need("valid HP", |p| !p.fit_for_combat())
     }
 
-    pub fn nobody_present(&self) -> bool {
-        !self.participants.iter().any(|p| p.present)
+    /// Whether the row is in the fight. `participants` also holds the removed ones.
+    pub fn has(&self, row: usize) -> bool {
+        self.order.contains(&row)
     }
 
-    pub fn not_ready(&self) -> Option<String> {
-        if self.nobody_present() {
+    /// The creatures in the fight, as the file lists them.
+    pub fn here(&self) -> impl Iterator<Item = (usize, &Participant)> {
+        let placed: BTreeSet<usize> = self.order.iter().copied().collect();
+        let rows = self.participants.iter().enumerate();
+        rows.filter(move |(row, _)| placed.contains(row))
+    }
+
+    /// A creature that dies on its own turn keeps that turn until the DM goes on.
+    pub fn sits_out(&self, row: usize) -> bool {
+        let p = &self.participants[row];
+        let turn = self.phase == Phase::Running && self.order.get(self.cursor) == Some(&row);
+        self.phase != Phase::Setup && !p.takes_turns() && !(turn && p.present)
+    }
+
+    /// The rows as every list shows them: in Setup as the file has them, then in the order of the
+    /// turns, with those that sit out last.
+    pub fn listed(&self) -> Vec<usize> {
+        let mut rows = self.order.clone();
+        if self.phase == Phase::Setup {
+            rows.sort_unstable();
+        }
+        rows.sort_by_key(|row| self.sits_out(*row));
+        rows
+    }
+
+    /// Why no turn can start.
+    pub fn no_turns(&self) -> Option<&'static str> {
+        let some = |takes: fn(&Participant) -> bool| self.participants.iter().any(takes);
+        if some(Participant::takes_turns) {
+            None
+        } else if some(|p| p.present) {
+            Some(NOBODY_ACTS)
+        } else {
+            Some(NOBODY_PRESENT)
+        }
+    }
+
+    pub fn not_ready(&self, rule: &Initiative) -> Option<String> {
+        if self.no_turns() == Some(NOBODY_PRESENT) {
             return Some("Mark at least one participant present.".into());
         }
         let unplaced = |p: &Participant| p.present && p.initiative.is_none();
+        let all_dead = || "Everyone present is at 0 HP. Heal one before you start.".into();
         self.unfit_for_combat()
             .or_else(|| self.need("initiative", unplaced))
+            .or_else(|| self.first_turn(rule).is_none().then(all_dead))
     }
 
-    pub fn begin(&mut self, roster_ties: bool) -> Result<String, String> {
+    /// The place in the order that has the first turn of round 1.
+    pub fn first_turn(&self, rule: &Initiative) -> Option<usize> {
+        let mut rows = self.order.iter().map(|row| &self.participants[*row]);
+        rows.position(|p| p.present && !(p.hp == Some(0) && p.leaves_at_zero(rule)))
+    }
+
+    pub fn begin(&mut self, rule: &Initiative) -> Result<String, String> {
         if self.phase != Phase::Setup {
             return Err("Combat has already started.".into());
         }
-        if let Some(reason) = self.not_ready() {
+        if let Some(reason) = self.not_ready(rule) {
             return Err(reason);
         }
-        self.sort_initiative(roster_ties);
-        self.cursor = self
-            .order
-            .iter()
-            .position(|i| self.participants[*i].present)
-            .ok_or("Mark at least one participant present.")?;
+        for p in &mut self.participants {
+            p.follow_rule(rule);
+        }
+        self.sort_initiative(rule.roster_ties);
+        self.cursor = self.first_turn(rule).ok_or(NOBODY_ACTS)?;
         self.round = 1;
         self.phase = Phase::Running;
-        Ok(format!(
-            "Round 1: {}{TURN}",
-            self.participants[self.order[self.cursor]].shown_name()
-        ))
+        let first = self.total(self.order[self.cursor]);
+        self.count = Some(first);
+        self.said = effect::passed(self, &[(i64::MAX, first)]);
+        Ok(self.turn_line(Vec::new()))
+    }
+
+    fn total(&self, row: usize) -> i64 {
+        self.participants[row].initiative.unwrap_or(i64::MIN)
+    }
+
+    fn turn_line(&self, rolls: Vec<String>) -> String {
+        let name = self.participants[self.order[self.cursor]].shown_name();
+        let turn = format!("Round {}: {name}{TURN}", self.round);
+        let said = self.said.iter().map(|words| format!("{words}."));
+        Vec::from_iter([turn].into_iter().chain(said).chain(rolls)).join(" ")
     }
 
     pub fn next_turn(&mut self, roster_ties: bool) -> Result<String, String> {
         if self.phase != Phase::Running {
             return Err("Begin combat first.".into());
         }
-        if self.nobody_present() {
-            return Err(NOBODY_PRESENT.into());
-        }
+        let next = self.turn_after(roster_ties);
+        self.start(next.ok_or_else(|| self.no_turns().unwrap_or(NOBODY_PRESENT))?)
+    }
+
+    fn start(&mut self, next: NextTurn) -> Result<String, String> {
         let ending = self.order[self.cursor];
-        let (from, round) = (self.participants[ending].initiative, self.round);
-        self.end_turn(roster_ties)?;
-        let starting = self.order[self.cursor];
-        let ended = effect::turn(self, effect::Edge::End, ending)?;
+        let from = self.count.unwrap_or(self.total(ending));
+        let starting = next.row;
+        let to = self.total(starting);
+        if next.new_round {
+            self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
+            self.count = Some(to);
+        } else {
+            self.count = Some(from.min(to));
+        }
+        self.order = next.order;
+        self.point_at(starting);
+        use effect::Edge::{End, Start};
+        let mut ended = effect::turn(self, End, ending)?;
+        // What counts on a dead creature's turn still counts when its place passes.
+        for row in next.passed {
+            ended.extend(effect::turn(self, Start, row)?);
+            ended.extend(effect::turn(self, End, row)?);
+        }
         self.log.extend(ended.into_iter().map(|(line, _)| line));
-        let mut said = effect::passed(self, from, self.round != round, starting);
-        for (line, rolled) in effect::turn(self, effect::Edge::Start, starting)? {
-            let lines = if rolled { &mut said } else { &mut self.log };
+        self.said = match next.new_round {
+            true => effect::passed(self, &[(from, i64::MIN), (i64::MAX, to)]),
+            false => effect::passed(self, &[(from, to)]),
+        };
+        let mut rolls = Vec::new();
+        for (line, rolled) in effect::turn(self, Start, starting)? {
+            let lines = if rolled { &mut rolls } else { &mut self.log };
             lines.push(line);
         }
-        let mut words = format!(
-            "Round {}: {}{TURN}",
-            self.round,
-            self.participants[starting].shown_name()
-        );
-        for line in said {
-            words.push(' ');
-            words.push_str(&line);
+        Ok(self.turn_line(rolls))
+    }
+
+    /// A creature that is not here never has the turn while another one can act.
+    pub fn pass_turn_on(&mut self, roster_ties: bool) -> Result<Option<String>, String> {
+        let gone = self.phase == Phase::Running
+            && !self.participants[self.order[self.cursor]].present
+            && self.no_turns().is_none();
+        gone.then(|| self.next_turn(roster_ties)).transpose()
+    }
+
+    /// Take a creature out of the fight. Returns the turn that starts, if it had the turn. The
+    /// last one that can take a turn stays, whoever has the turn.
+    pub fn remove(&mut self, row: usize, roster_ties: bool) -> Result<Option<String>, String> {
+        let current = self.order[self.cursor];
+        let running = self.phase == Phase::Running;
+        let needs_turn = running && (current == row || self.no_turns().is_none());
+        self.participants[row].present = false;
+        if self.order == [row] || (needs_turn && self.no_turns().is_some()) {
+            return Err(NOBODY_ELSE.into());
         }
-        Ok(words)
+        if current == row
+            && running
+            && let Some(mut next) = self.turn_after(roster_ties)
+        {
+            // It is out of the fight before the next turn starts.
+            next.order.retain(|other| *other != row);
+            return self.start(next).map(Some);
+        }
+        self.order.retain(|other| *other != row);
+        self.point_at(current);
+        Ok(None)
+    }
+
+    /// Puts the cursor on the row. One that is not in the order leaves it on the first.
+    fn point_at(&mut self, row: usize) {
+        let place = self.order.iter().position(|other| *other == row);
+        self.cursor = place.unwrap_or(0);
     }
 
     pub fn end(&mut self, outcome: String) -> Result<String, String> {
@@ -645,7 +792,7 @@ impl State {
 
     pub fn sort_initiative(&mut self, roster_ties: bool) {
         if roster_ties {
-            self.order = (0..self.participants.len()).collect();
+            self.order.sort_unstable();
         }
         let rows = &self.participants;
         let total = |i: &usize| std::cmp::Reverse(rows[*i].initiative);
@@ -668,50 +815,74 @@ impl State {
             .then(|| self.order[self.cursor])
     }
 
-    /// The rows that still act in this round, after the turn of the current one.
-    pub fn acts_later(&self, roster_ties: bool) -> BTreeSet<usize> {
-        let later = self.order.iter().skip(self.cursor + 1);
-        let again = self.moves_after_turn().filter(|moved| {
-            let mut next = self.clone();
-            next.place(*moved, roster_ties, None) > self.cursor
-        });
-        later.copied().chain(again).collect()
+    /// The order when this turn ends, and the place where the round goes on. The current creature
+    /// moves to its new total then, and can act again.
+    fn rest_of_round(&self, roster_ties: bool) -> (Vec<usize>, usize) {
+        let Some(moved) = self.moves_after_turn() else {
+            return (self.order.clone(), self.cursor + 1);
+        };
+        let (order, place) = self.placed(moved, roster_ties, None);
+        (order, self.cursor + usize::from(place <= self.cursor))
     }
 
-    fn place(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) -> usize {
-        self.order.retain(|i| *i != index);
-        let mut rows = self.order.iter();
+    /// The rows that still act in this round, after the turn of the current one.
+    pub fn acts_later(&self, roster_ties: bool) -> BTreeSet<usize> {
+        let (order, from) = self.rest_of_round(roster_ties);
+        order.into_iter().skip(from).collect()
+    }
+
+    /// The one answer to who has the next turn. It can be the current creature.
+    pub fn turn_after(&self, roster_ties: bool) -> Option<NextTurn> {
+        let (order, from) = self.rest_of_round(roster_ties);
+        let mut passed = Vec::new();
+        for at in (from..order.len()).chain(0..from) {
+            let row = order[at];
+            if self.participants[row].takes_turns() {
+                return Some(NextTurn {
+                    row,
+                    new_round: at < from,
+                    order,
+                    passed,
+                });
+            }
+            passed.push(row);
+        }
+        None
+    }
+
+    /// The order with the row at its total, and its place there.
+    fn placed(&self, row: usize, ties: bool, waiting: Option<usize>) -> (Vec<usize>, usize) {
+        let mut order = self.order.clone();
+        order.retain(|i| *i != row);
+        let mut rows = order.iter();
         let place = rows
-            .position(|i| Some(*i) != waiting && self.goes_before(index, *i, roster_ties))
-            .unwrap_or(self.order.len());
-        self.order.insert(place, index);
-        place
+            .position(|i| Some(*i) != waiting && self.goes_before(row, *i, ties))
+            .unwrap_or(order.len());
+        order.insert(place, row);
+        (order, place)
+    }
+    /// A row that is not in the fight comes into it.
+    pub fn enter(&mut self, row: usize, roster_ties: bool, waiting: Option<usize>) {
+        self.order.push(row);
+        if self.phase == Phase::Running {
+            self.take_place_in_order(row, roster_ties, waiting);
+        }
     }
     pub fn take_place_in_order(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) {
         let current = self.order[self.cursor];
-        self.place(index, roster_ties, waiting);
-        if let Some(cursor) = self.order.iter().position(|i| *i == current) {
-            self.cursor = cursor;
-        }
+        self.order = self.placed(index, roster_ties, waiting).0;
+        self.point_at(current);
     }
-    pub fn end_turn(&mut self, roster_ties: bool) -> Result<(), String> {
-        let mut from = self.cursor + 1;
-        if let Some(moved) = self.moves_after_turn()
-            && self.place(moved, roster_ties, None) > self.cursor
-        {
-            from = self.cursor;
-        }
-        let present = |i: &usize| self.participants[*i].present;
-        let mut later = self.order.iter().skip(from);
-        self.cursor = match later.position(present) {
-            Some(at) => from + at,
-            None => {
-                self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
-                self.order.iter().position(present).ok_or(NOBODY_PRESENT)?
-            }
-        };
-        Ok(())
-    }
+}
+
+/// A turn that did not start yet.
+pub struct NextTurn {
+    pub row: usize,
+    new_round: bool,
+    /// The order when it starts.
+    order: Vec<usize>,
+    /// The rows that cannot take their turn.
+    passed: Vec<usize>,
 }
 
 pub fn roll_initiative(random: &mut Random, bonus: i64, mode: i8) -> Result<(i64, i64), String> {
@@ -759,7 +930,7 @@ pub struct SavedRun {
 
 impl SavedRun {
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved: Self =
+        let mut saved: Self =
             serde_json::from_slice(bytes).map_err(|error| format!("Invalid saved run: {error}"))?;
         let other = campaign.is_some_and(|campaign| saved.campaign != campaign);
         if saved.version != 1 || other || saved.id.is_nil() {
@@ -768,17 +939,23 @@ impl SavedRun {
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
         }
+        let state = &mut saved.state;
+        if state.phase != Phase::Setup && state.count.is_none() {
+            state.count = Some(state.total(state.order[state.cursor]));
+        }
         Ok(saved)
     }
 }
 fn valid_state(state: &State) -> bool {
     let count = state.participants.len();
     let order: BTreeSet<_> = state.order.iter().copied().collect();
+    let removed = |(row, p): (usize, &Participant)| order.contains(&row) || !p.present;
     count > 0
         && count <= MAX_PARTICIPANTS
-        && state.order.len() == count
-        && order == (0..count).collect()
-        && state.cursor < count
+        && state.order.len() == order.len()
+        && order.last().is_some_and(|last| *last < count)
+        && state.participants.iter().enumerate().all(removed)
+        && state.cursor < state.order.len()
         && state.participants.iter().all(|p| {
             p.temporary_hp >= 0
                 && p.successes <= 3
@@ -913,10 +1090,9 @@ pub fn saved_summary(run: &SavedRun) -> FightSummary {
         ended: matches!(state.phase, Phase::Ended { .. }),
         end_reason: state.phase.outcome_words(),
         rows: state
-            .order
-            .iter()
-            .filter_map(|index| state.participants.get(*index))
-            .map(FightRow::from)
+            .listed()
+            .into_iter()
+            .map(|row| FightRow::from(&state.participants[row]))
             .collect(),
         log: state.log.iter().rev().cloned().collect(),
     }

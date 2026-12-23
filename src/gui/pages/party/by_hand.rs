@@ -12,9 +12,8 @@ pub(super) fn add(root: &mut SplatRoot) {
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    let save = root.app.party.by_hand.save_state();
-    if !root.pages.party.reviewing && save.is_some_and(|save| save.can_save()) {
-        root.app.party.save_character();
+    if !root.pages.party.reviewing {
+        root.app.party.by_hand.save();
         cx.notify();
     }
 }
@@ -25,13 +24,17 @@ fn named(part: &str, key: &str) -> ElementId {
 
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let draft = root.app.party.by_hand.form.clone()?;
-    let save = root.app.party.by_hand.save_state()?;
+    let save = root.app.party.by_hand.bar_state()?;
     let new = draft.of.is_none();
-    let key = draft.key();
+    let place = match root.app.party.by_hand.opened_new() {
+        true => "new".to_owned(),
+        false => draft.key(),
+    };
     let focus_name = std::mem::take(&mut root.pages.party.focus_name) && new;
     let bar = kit::SaveBar::new("party-hand", "Save character", &save)
         .key(root.pages.save.on_page())
-        .on_save(kit::clicked(cx, |root| root.app.party.save_character()))
+        .steady(true)
+        .on_save(kit::clicked(cx, |root| root.app.party.by_hand.save()))
         .on_discard(kit::clicked(cx, |root| root.app.party.by_hand.discard()));
     let bar = if new {
         bar.on_cancel(kit::clicked(cx, |root| root.app.party.by_hand.cancel()))
@@ -68,21 +71,26 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         .error
         .clone()
         .map(|error| kit::Message::new(kit::Tone::Error, error));
-    let fields = fields(&draft, disk, focus_name, cx);
+    let fields = fields(&draft, &place, disk, focus_name, cx);
     let column = kit::v_flex()
         .gap(XS)
         .child(kit::target(heading(root, &draft, cx), "party-hand-heading"))
         .child(bar);
-    let column = kit::PaneStop::new(named("form", &key))
+    let column = kit::PaneStop::new(named("form", &place))
         .surface(column)
         .children(error)
         .children(conflict)
         .child(div().flex_1().min_h_0().child(kit::scroll_column(
-            named("scroll", &key),
+            named("scroll", &place),
             kit::v_flex().pt(S).child(fields),
         )))
         .size_full()
         .max_w(theme::READER_MEASURE);
+    if new {
+        let leave = kit::on_act(cx, |root| root.app.party.by_hand.cancel());
+        let form = kit::pane_step::form(Default::default(), leave);
+        return Some(form.size_full().child(column).into_any_element());
+    }
     Some(column.into_any_element())
 }
 
@@ -122,21 +130,22 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
 
 fn fields(
     draft: &Draft,
+    place: &str,
     disk: Option<&Form>,
     focus_name: bool,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
-    let key = draft.key();
     let text = |field: Field, width: Option<Pixels>| {
         let mine = draft.form.value(field);
-        let id = named(field.label(), &key);
+        let id = named(field.label(), place);
         let mut input = kit::TextField::new(id, mine.clone())
             .name(field.label())
             .focus(focus_name && field == Field::Name)
             .disabled(draft.locked.is_some() && matches!(field, Field::Level | Field::Class))
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 root.app.party.by_hand.edit(field, words);
-            }));
+            }))
+            .on_enter(kit::on_act(cx, |root| root.app.party.by_hand.save()));
         if let Some(width) = width {
             input = input.width(width);
         }

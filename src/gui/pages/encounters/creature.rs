@@ -90,8 +90,15 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
     if let Some(error) = &form.error {
         pane = pane.footer(kit::Message::new(kit::Tone::Error, error.clone()));
     }
-    kit::v_flex()
-        .key_context(super::super::save::scope(SaveTarget::Creature))
+    let leave = kit::on_act(cx, |root| {
+        let page = &mut root.app.encounters;
+        if page.creature_dirty() {
+            page.acts.refuse(crate::design::Unsaved::Creature.reason());
+        } else {
+            page.close_creature();
+        }
+    });
+    kit::pane_step::form(super::super::save::scope(SaveTarget::Creature), leave)
         .size_full()
         .gap(XS)
         .child(title)

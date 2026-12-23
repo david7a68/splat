@@ -67,7 +67,7 @@ pub use forms::{CloseWork, Form, FormField};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::ListModel;
-pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
+pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent};
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
@@ -75,9 +75,9 @@ pub use plan::{
     fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
-pub(in crate::sessions) use recap::written_prose;
 pub use recap::{Comparison, LastTimeView};
 use recap::{excerpt_source, recorded_events, words_to_read};
+pub(in crate::sessions) use recap::{plain_words, written_prose};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,
@@ -98,7 +98,6 @@ pub enum View {
 enum Agenda {
     #[default]
     Closed,
-    FocusAdd,
     Open,
 }
 
@@ -242,7 +241,8 @@ pub struct Sessions {
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
-    reopened_run: Option<play::ReopenedRun>,
+    /// The fight that a restart interrupted. It keeps its session until the DM chooses play.
+    interrupted: Option<play::Interrupted>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,
 
@@ -271,7 +271,6 @@ pub struct Sessions {
     rewards: rewards::Rewards,
     reads: plan::Reads,
     add_names: Option<Arc<plan::AddNames>>,
-    plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
@@ -303,8 +302,11 @@ impl Sessions {
     }
 
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
-        if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
+        if self.campaign.as_ref().map(Campaign::place) != active.map(Campaign::place) {
             self.open_campaign(active);
+        } else if self.campaign.as_ref() != active {
+            // Only its name or its link is another.
+            self.campaign = active.cloned();
         }
         self.acts.open(self.page_shown());
         self.link_book(book);
@@ -578,6 +580,19 @@ impl Sessions {
         self.notes.get(at)
     }
 
+    /// The name of a session. Splat keeps it for the one in play, or that waits, when its file is
+    /// gone.
+    pub fn gv_name_of(&self, id: Uuid) -> Option<String> {
+        let place = self.place().filter(|place| place.session == id);
+        self.label_of(id)
+            .or_else(|| place.map(|place| place.label.clone()))
+    }
+
+    /// The campaign has no session, and none that is gone is open: each place offers the first one.
+    pub fn gv_none_yet(&self) -> bool {
+        self.notes.is_empty() && self.selected.is_none()
+    }
+
     pub fn gv_selected(&self) -> Option<Uuid> {
         self.selected
     }
@@ -828,14 +843,6 @@ impl Sessions {
         self.scenes.open.is_some()
     }
 
-    pub fn gv_take_plan_focus(&mut self) -> bool {
-        let focus = self.agenda == Agenda::FocusAdd;
-        if focus {
-            self.agenda = Agenda::Open;
-        }
-        focus
-    }
-
     pub fn gv_group_opened(&mut self) {
         self.group_session = self.selected;
         self.show_group_plan();
@@ -1062,7 +1069,7 @@ mod tests {
         let fought = note("2025-10-04", "");
         let by_hand = note("2025-10-05", "");
         let undated = note("", "They crossed.");
-        let someday = note("someday", "They crossed.");
+        let someday = note("22 Dec", "They crossed.");
         let broken = note("2026-01-01", "They crossed.");
         let tonight = note("2026-01-01", "They crossed.");
         let [today, later, newest] =
@@ -1096,7 +1103,27 @@ mod tests {
             assert_eq!(sessions.stage(session, &book), expected, "{note}");
             let question = sessions.play_question(session, &book);
             assert_eq!(question.is_some(), asks, "{note}");
+            // Only a planned session takes the next such day.
+            sessions.selected = Some(session);
+            sessions.gv_edit_details();
+            sessions.gv_form_set(FormField::Date, "22 dec");
+            let day = sessions.form_day(sessions.form.as_ref().unwrap(), &book);
+            let next = expected == Some(Planned);
+            let day = day.map(|day| day.words());
+            let expected = ["Monday 22 December 2025", "Tuesday 22 December 2026"];
+            assert_eq!(day.as_deref(), Some(expected[usize::from(next)]), "{note}");
+            sessions.form = None;
         }
+        // Splat guesses no year for a date that stands in the file.
+        sessions.select(Some(someday));
+        sessions.gv_edit_details();
+        sessions.gv_form_set(FormField::Title, "River");
+        let file = path(&mut sessions, someday);
+        let before = fs::read(&file).unwrap();
+        sessions.gv_form_create(&book);
+        assert_eq!(fs::read(&file).unwrap(), before);
+        assert!(sessions.form_ready().is_err());
+        sessions.form = None;
         // The fight that the DM recorded goes to another session, and back.
         let fought = |sessions: &Sessions, book: &Book| {
             [by_hand, newest].map(|id| sessions.stage(id, book) == Some(Played))
@@ -1333,8 +1360,19 @@ mod tests {
             poll(&mut sessions);
             splat_campaign::file_batch::fail_read(None);
             assert_eq!(read(), written);
+            // An editor saves the same words with other line endings, and Sessions reads them.
+            let converted = written.replace('\n', "\r\n");
+            fs::write(&path, &converted).unwrap();
+            sessions.last_check = None;
+            poll(&mut sessions);
+            poll(&mut sessions);
+            let shown = open(&mut sessions, &|_| ());
+            assert_eq!(shown.file_text(), Some(&*converted));
             let again = undo(&mut sessions, &overwrite);
-            assert_eq!(again, None, "an unreadable file keeps the Undo");
+            assert_eq!(
+                again, None,
+                "an unreadable file and other line endings keep the Undo"
+            );
             sessions.flush();
             assert_eq!(read(), theirs);
             assert_eq!(words(&mut sessions), mine);

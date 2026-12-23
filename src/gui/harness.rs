@@ -28,6 +28,8 @@ mod fixture;
 mod profile;
 mod renderer;
 
+pub(crate) use fixture::open as open_fixture;
+
 /// Measurements of one populated state. Compare equal heights to isolate width and vice versa.
 #[derive(Debug)]
 #[must_use = "compare what the DM can see or do across window sizes"]
@@ -310,7 +312,7 @@ impl Shell {
         let started = profile::start();
         crate::hermetic::closed::repeatable_uuids(first_uuid(name));
         crate::hermetic::closed::clear_next_folder();
-        let (home, world) = fixture::open(name, seed);
+        let (home, world) = open_fixture(name, seed);
         let app = world.app();
         let fixture = profile::micros(started);
         let mut shell = Self::over(app, home, window);
@@ -523,6 +525,26 @@ impl Shell {
             }
             let reads = self.read_app(background_reads);
             if reads.iter().all(|(busy, _)| !busy) {
+                if matches!(frames, Settle::Input { .. }) {
+                    self.read_root_window(|root, window, cx| {
+                        // Previews can be drawings with no controls. The page itself
+                        // accepts fight keys and, after a blank press, words for Notes.
+                        if root.pages.reader.preview.is_some() {
+                            return;
+                        }
+                        let page = root.app.page;
+                        let focus = window.focused(cx).expect("Input left no keyboard focus");
+                        assert!(
+                            focus.is_rendered(window)
+                                && (focus != root.focus
+                                    || page == crate::Page::Run
+                                    || super::pages::sessions::note::page_text(root, window)
+                                        .is_some()),
+                            "Input left no control with the keyboard on {page:?}, {:?}",
+                            window.context_stack()
+                        );
+                    });
+                }
                 return;
             }
             assert!(pass < 10, "background reads did not settle");
@@ -936,6 +958,107 @@ impl Shell {
         kit::probe::unique_text(matches)
     }
 
+    /// Asks Find for words that a reader draws. The first match is the current one.
+    pub(crate) fn finds(&mut self, find: &kit::find::FindHandle, words: &str) -> bool {
+        self.in_window(|window, cx| find.excerpt(&typed(words), 0, window, cx));
+        self.settle();
+        find.current().is_some()
+    }
+
+    /// The box of the match that is marked as the current one, from its first word to its last.
+    pub(crate) fn current_match(&mut self) -> Option<Bounds<Pixels>> {
+        self.own_frame();
+        let parts = kit::probe::find_all("Current match").into_iter();
+        parts.reduce(|all, part| all.union(&part))
+    }
+
+    /// What is wrong with the marks of the current match. They are over all of `words`: each text
+    /// has one, from the start of the first text to the end of the last one.
+    pub(crate) fn marks_miss(&mut self, words: &str) -> Option<String> {
+        let mut texts = self.texts();
+        let mut marks = kit::probe::find_all("Current match");
+        texts.retain(|(_, at)| marks.iter().any(|mark| mark.intersects(at)));
+        let place = |at: &Bounds<Pixels>| (at.top().as_f32() as i32, at.left().as_f32() as i32);
+        texts.sort_by_key(|(_, at)| place(at));
+        marks.sort_by_key(place);
+        let shown: Vec<_> = texts.iter().map(|(text, _)| typed(text)).collect();
+        let (shown, words) = (shown.join(" ").to_lowercase(), typed(words).to_lowercase());
+        if shown != words {
+            // The words can be in a longer text.
+            return (!shown.contains(&words)).then(|| format!("the marks are over {shown:?}"));
+        }
+        // A line of text is at least 14 px high, and the frame of a label is up to 4 px higher.
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(5.);
+        let ((lead, first), (_, last)) = (texts.first()?, texts.last()?);
+        let (from, to) = (marks.first()?, marks.last()?);
+        let icon = lead.starts_with(|letter| ('\u{e000}'..='\u{f8ff}').contains(&letter));
+        let starts = icon || near(from.left(), first.left());
+        let starts = starts && near(from.top(), first.top());
+        // The last text has its mark to its last letter. Its box can have more room than words.
+        let label = &texts.last()?.0;
+        use super::theme::{Type, TypeFace as _};
+        let sizes = [
+            Type::Display,
+            Type::Title,
+            Type::Section,
+            Type::Heading,
+            Type::Body,
+            Type::Strong,
+            Type::Name,
+            Type::Small,
+            Type::Group,
+            Type::Label,
+            Type::Numeral,
+            Type::NumeralLarge,
+            Type::Round,
+            Type::Prose,
+            Type::ProseCompact,
+            Type::ProseStrong,
+            Type::ProseItalic,
+            Type::StatLabel,
+            Type::Stat,
+            Type::Mono,
+        ];
+        let widths = self.in_window(|window, _| {
+            let sizes = sizes
+                .iter()
+                .filter(|size| size.line_px() <= last.size.height);
+            let widths = sizes.map(|size| kit::measure::width(window, *size, label));
+            widths.collect::<Vec<_>>()
+        });
+        // A title is as high as two small lines. Its words fit in one.
+        let title = self.in_window(|window, _| kit::measure::width(window, Type::Display, label));
+        let line = to.size.height < px(30.) || title <= last.size.width + px(5.);
+        let one_line = line && (texts.len() > 1 || !icon);
+        let ends = !one_line || widths.iter().any(|width| near(to.size.width, *width));
+        let ends = ends && near(to.bottom(), last.bottom());
+        (texts.len() != marks.len() || !starts || !ends)
+            .then(|| format!("the marks {marks:?} are not over {texts:?}"))
+    }
+
+    /// The texts that Find does not have, or whose match is not whole in view and marked.
+    pub(crate) fn not_found(
+        &mut self,
+        find: &kit::find::FindHandle,
+        scroll: &gpui::ScrollHandle,
+        texts: &std::collections::BTreeSet<String>,
+    ) -> Vec<String> {
+        let mut lost = Vec::new();
+        for words in texts {
+            if !self.finds(find, words) {
+                lost.push(format!("no match: {words}"));
+                continue;
+            }
+            let (view, at) = (scroll.bounds(), self.current_match());
+            if !at.is_some_and(|at| at.intersect(&view) == at) {
+                lost.push(format!("{at:?} is not in {view:?}: {words}"));
+            }
+            let missed = self.marks_miss(words);
+            lost.extend(missed.map(|missed| format!("{words}: {missed}")));
+        }
+        lost
+    }
+
     pub(crate) fn expect_text(&mut self, query: Query<'_>) -> Bounds<Pixels> {
         self.own_frame();
         query.text()
@@ -1054,6 +1177,20 @@ impl Shell {
         self.own_frame();
         let window = Bounds::new(Default::default(), self.size());
         kit::probe::whole_targets(&format!("id:{id_prefix}"), window)
+    }
+
+    /// The jump must show the control and give it the keyboard, even after a pointer press.
+    #[track_caller]
+    pub(crate) fn expect_focus<'a>(&mut self, name: impl Into<Query<'a>>) {
+        self.settle();
+        self.own_frame();
+        let name = name.into();
+        let target = name.bounds("the control");
+        let focused = kit::probe::focused();
+        assert!(
+            focused.is_some_and(|(bounds, view)| bounds == target && bounds.intersect(&view) == bounds),
+            "{name:?} must have focus in view, got {focused:?} for {target:?}"
+        );
     }
 
     /// The whole control is in view. This never scrolls.
@@ -1463,12 +1600,12 @@ impl Shell {
         let edge = point(bounds.left(), bounds.center().y);
         assert!(
             self.has_ink(picture, edge, color),
-            "no focus color at the edge of {target} ({bounds:?})"
+            "this color is not at the edge of {target} ({bounds:?})"
         );
     }
 
     /// Whether `picture` of this window has `color` at `at`, give or take 8 of 255.
-    fn has_ink(
+    pub(crate) fn has_ink(
         &mut self,
         picture: &image::RgbaImage,
         at: Point<Pixels>,
@@ -1567,6 +1704,14 @@ impl Shell {
         assert_ne!(self.index_generation(), old, "a new index landed");
     }
 
+    pub(crate) fn resize(&mut self, width: f32, height: f32) {
+        self.in_window(|window, cx| {
+            window.resize(gpui::size(px(width), px(height)));
+            window.bounds_changed(cx);
+        });
+        self.settle();
+    }
+
     pub(crate) fn size(&mut self) -> Size<Pixels> {
         self.read_window(|window, _| window.viewport_size())
     }
@@ -1581,12 +1726,19 @@ pub(crate) fn drew_frame() {
     FRAMES.set(FRAMES.get() + 1);
 }
 
+/// The words as the DM types them: no icon, no hair space, and a plain space.
+fn typed(shown: &str) -> String {
+    let drawn = |letter: &char| matches!(letter, '\u{200a}' | '\u{e000}'..='\u{f8ff}');
+    let words: String = shown.chars().filter(|letter| !drawn(letter)).collect();
+    words.replace('\u{a0}', " ").trim().to_owned()
+}
+
 type Wait = fn(&mut crate::Splat);
 
 /// The reads on other threads that `settle` waits for, whether each is in flight, and how to
 /// block until the next frame can take its result. A new read whose result changes what a page
 /// shows goes here.
-fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
+fn background_reads(app: &crate::Splat) -> [(bool, Wait); 8] {
     let packages = app.page == crate::Page::Campaign
         && app.campaign_tab() == crate::CampaignTab::Packages
         && app.campaign_content.reading_packages(&app.campaigns);
@@ -1596,6 +1748,9 @@ fn background_reads(app: &crate::Splat) -> [(bool, Wait); 7] {
     [
         (app.campaigns.checking_folder(), |app| {
             app.campaigns.wait_for_folder()
+        }),
+        (app.campaigns.reading_names(), |app| {
+            app.campaigns.wait_for_names()
         }),
         (packages, |app| app.campaign_content.wait_for_packages()),
         (library, |app| app.library.wait_for_load()),

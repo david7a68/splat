@@ -46,10 +46,10 @@ pub(super) fn render(
     let line = f32::from(width - theme::S - theme::SCROLL_BAR_WIDTH);
     let line = line.min(theme::RUN_LARGE.max_width);
     let height = f32::from(size.height);
-    let order = &run.state().order;
-    let plan = roster::Plan::new(run, order, line, height - 160.0, window);
+    let order = run.state().listed();
+    let plan = roster::Plan::new(run, &order, line, height - 160.0, window);
     let handle = root.pages.run.final_scroll.clone();
-    let rows = plan.rows(root, run, order, &handle, height, false, window, cx);
+    let rows = plan.rows(root, run, &order, &handle, height, false, window, cx);
     let state = kit::v_flex()
         .max_w(px(theme::RUN_LARGE.max_width))
         .child(kit::text::group_label("Final state", 0))

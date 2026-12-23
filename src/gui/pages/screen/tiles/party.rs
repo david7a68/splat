@@ -7,7 +7,7 @@ use crate::rests::{AskedIn, Rest, Who};
 use crate::screen::{Kind, TabKey};
 use gpui::{AnyElement, Context, ElementId, ParentElement, Pixels, Window, div, prelude::*, px};
 use kit::WithTooltip as _;
-use splat_party::party_bar::{Glance, Measured, Names, Source, Step, steps};
+use splat_party::party_bar::{Glance, LEAST, Measured, Names, STEPS, Source, Step, fullest};
 use std::rc::Rc;
 
 const PORTRAIT: f32 = 24.0;
@@ -53,7 +53,16 @@ impl Columns {
 
 fn state_width(row: &Measured, words: bool) -> f32 {
     let word = if words { row.full_word } else { row.icon_word };
-    row.temp.map_or(0.0, |width| XS_F + width) + word.map_or(0.0, |width| S_F + width)
+    let temp = row.temp(words);
+    temp.map_or(0.0, |width| XS_F + width) + word.map_or(0.0, |width| S_F + width)
+}
+
+/// What one row leaves out, because it has no room for it.
+#[derive(Clone, Copy)]
+struct Cut {
+    /// The initial takes the place of the first name.
+    name: bool,
+    temp: bool,
 }
 
 struct Layout {
@@ -61,57 +70,99 @@ struct Layout {
     table: Option<Columns>,
     lines: f32,
     names_fit: bool,
-    /// The players whose first name is too wide.
-    short: Vec<bool>,
+    cuts: Vec<Cut>,
     rests: Option<Pixels>,
 }
 
 impl Layout {
+    fn height(&self, players: usize) -> Pixels {
+        Density::Scan.row() * self.lines * players as f32
+    }
+
+    /// `height` leaves room for the foot, which goes when `body` shows every player without it.
     fn new(
-        glances: &[Glance],
         rows: &[Measured],
-        (width, height): (Pixels, Pixels),
+        (width, height, body): (Pixels, Pixels, Pixels),
         rests: Option<f32>,
-        window: &Window,
     ) -> Self {
-        let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
-        let most = rows.iter().map(|row| row.stats.len()).max().unwrap_or(0);
-        let conditions = glances.iter().map(|glance| glance.conditions.len());
-        let conditions = conditions.max().unwrap_or(0);
-        let reserve = match conditions {
-            0 => 0.0,
-            count => S_F + small(&count_words(count)),
+        let counted = |row: &Measured| {
+            if row.count > 0.0 {
+                S_F + row.count
+            } else {
+                0.0
+            }
         };
-        let mut steps = steps(most);
-        let bare = steps.iter().position(|step| step.shown == 0);
-        if let Some(at) = bare.filter(|_| conditions > 0) {
-            let step = Step {
-                shown: 1,
-                portrait: false,
-                names: Names::First,
-                state_word: false,
-            };
-            steps.insert(at, step);
-        }
+        let reserve = rows.iter().map(counted).fold(0.0, f32::max);
         let whole = f32::from(width) - S_F * 2.0 + XS_F * 2.0;
-        let least = if conditions > 0 {
+        let least = if reserve > 0.0 {
             S_F + CONDITIONS_LEAST
         } else {
             0.0
         };
-        let full = Columns::of(rows, steps[0]).width(steps[0]) + least;
+        let table = |step: Step| Columns::of(rows, step).width(step);
+        let full = table(STEPS[0]) + least;
         let rests = rests.filter(|rests| full <= whole - rests);
         let room = whole - rests.unwrap_or_default();
         let count = rows.len() as f32;
         let lines = |lines: f32| Density::Scan.row() * lines * count <= height;
-        let mut fitting = steps.into_iter().filter_map(|step| {
-            let columns = Columns::of(rows, step);
-            (columns.width(step) + reserve <= room).then_some((step, columns))
+        let line = room - XS_F * 2.0;
+        let detail = lines(3.0);
+        let stats = |row: &Measured, step: Step| {
+            let stats = row.stats.iter().take(step.shown);
+            stats.map(|width| width + S_F).sum::<f32>()
+        };
+        // The values and the count follow the name. With three lines they have their own, where the
+        // first one has no gap before it.
+        let shared = |width: f32, own: f32| if detail { own } else { width };
+        let fits = |step: Step| {
+            rows.iter().all(|row| {
+                let name = match step.names {
+                    Names::First => row.first,
+                    Names::Initial => row.initial,
+                };
+                let name = shared(name.unwrap_or_default(), -S_F);
+                name + stats(row, step) + counted(row) <= line
+            })
+        };
+        // The HP has a line of its own. There the word of the state goes, then the temporary HP.
+        let long = |row: &Measured, word: bool| row.hp + state_width(row, word) > line;
+        let wrapped = Step {
+            portrait: false,
+            state_word: !rows.iter().any(|row| long(row, true)),
+            ..fullest(fits).unwrap_or(LEAST)
+        };
+        let beside = |row: &Measured| shared(stats(row, wrapped) + counted(row), 0.0);
+        let cuts = rows.iter().map(|row| Cut {
+            name: row.first.unwrap_or_default() + beside(row) > line,
+            temp: long(row, wrapped.state_word),
         });
-        let table = fitting
-            .next()
-            .filter(|(step, _)| step.names == Names::First || !lines(2.0));
-        if let Some((step, columns)) = table {
+        let cuts = Vec::from_iter(cuts);
+        let table_cuts = |step: Step| {
+            let initials = step.names == Names::Initial;
+            let cuts = rows.iter().map(|row| Cut {
+                name: initials && row.initial < row.first,
+                temp: false,
+            });
+            Vec::from_iter(cuts)
+        };
+        // First the form that shows passive Perception wins, then the one that shows every player,
+        // the one with more whole names and the one with more values. One line for each player is
+        // calmer, so the table wins an equal answer.
+        let values = |step: Step| {
+            rows.iter()
+                .map(|row| row.stats.len().min(step.shown))
+                .sum::<usize>()
+        };
+        let shows = |step: Step, lines: f32, cuts: &[Cut]| {
+            let every = Density::Scan.row() * lines * count <= body;
+            let whole = cuts.iter().filter(|cut| !cut.name).count();
+            (values(step) > 0, every, whole, values(step))
+        };
+        let wins =
+            |step: &Step| shows(*step, 1.0, &table_cuts(*step)) >= shows(wrapped, 2.0, &cuts);
+        let step = fullest(|step| table(step) + reserve <= room);
+        if let Some(step) = step.filter(wins) {
+            let columns = Columns::of(rows, step);
             let words = rows.iter().filter(|row| row.conditions > 0.0);
             let words = words.map(|row| S_F + row.conditions);
             let used = columns.width(step);
@@ -122,35 +173,18 @@ impl Layout {
                 table: Some(columns),
                 lines: 1.0,
                 names_fit,
-                short: Vec::new(),
+                cuts: table_cuts(step),
                 rests,
             };
         }
-        let line = room - XS_F * 2.0;
-        let detail = most > 0 && lines(3.0);
-        let used = |row: &Measured, shown: usize| {
-            let name = row.first.filter(|first| *first <= line).or(row.initial);
-            let name = name.filter(|_| !detail).unwrap_or_default();
-            let stats = row.stats.iter().take(shown).map(|width| width + S_F);
-            name + stats.sum::<f32>() + reserve
-        };
-        let fits = |shown: &usize| rows.iter().all(|row| used(row, *shown) <= line);
-        let shown = (1..=most).rev().find(fits).unwrap_or(0);
-        let state_word = rows
-            .iter()
-            .all(|row| row.hp + state_width(row, true) <= line);
-        let stats = rows.iter().map(|row| used(row, shown)).fold(0.0, f32::max);
+        let used = rows.iter().map(|row| stats(row, wrapped));
+        let used = used.fold(0.0, f32::max);
         Self {
-            step: Step {
-                shown,
-                portrait: false,
-                names: Names::First,
-                state_word,
-            },
+            step: wrapped,
             table: None,
             lines: if detail { 3.0 } else { 2.0 },
-            names_fit: detail && line - stats + reserve >= CONDITIONS_LEAST,
-            short: rows.iter().map(|row| row.first > Some(line)).collect(),
+            names_fit: detail && line - used >= CONDITIONS_LEAST,
+            cuts,
             rests: None,
         }
     }
@@ -176,22 +210,21 @@ pub(super) fn view(room: &mut Room) -> View {
         f32::from(button.density(Density::Read).width(window)) + XS_F
     });
     let buttons = buttons.iter().sum::<f32>();
-    let labels: &[&str] = match on_sheets {
-        true => &["Rest party"],
-        false => &["Rest party in Splat only", "Rest in Splat", "Local rest"],
-    };
-    let label = labels.iter().copied().find(|label| {
-        kit::measure::width(window, Type::Small, label) + XS + px(buttons) <= room.width
-    });
-    let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
-    let size = (room.content_width(), room.body_height - foot_height);
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
-    let layout = Layout::new(&glances, &measured, size, rests.then_some(buttons), window);
-    let height = Density::Scan.row() * layout.lines;
-    let all = height * glances.len() as f32;
-    // Without the foot, every player can show.
-    let label = label.filter(|_| all <= size.1 || all > room.body_height);
-    let foot = label.map(|label| foot(room, label));
+    let foot_height = Density::Read.control() + S;
+    let body = room.body_height;
+    let above = body - foot_height;
+    let [with_foot, without] = [above, body].map(|height| {
+        let size = (room.content_width(), height, body);
+        Layout::new(&measured, size, rests.then_some(buttons))
+    });
+    // The players come first, then passive Perception: the menus of the tile and of each row have
+    // the rests too.
+    let kept = with_foot.step.shown > 0 || without.step.shown == 0;
+    let kept = kept && with_foot.height(glances.len()) <= above;
+    let foot = if kept { foot(room) } else { None };
+    let layout = if foot.is_some() { with_foot } else { without };
+    let height = layout.height(1);
     let items = |_: &Room| {
         let glances = glances.iter();
         glances.map(|glance| (glance.id.clone(), height)).collect()
@@ -240,30 +273,47 @@ pub(crate) fn rest_menu(
     menu
 }
 
-fn foot(room: &mut Room, label: &'static str) -> AnyElement {
+/// Under the last player. A tile too narrow for the words has the rests in its menus only.
+fn foot(room: &mut Room) -> Option<AnyElement> {
     let blocked = room.root.app.tile_rest_blocker(&Who::Party);
+    let on_sheets = room.root.app.rest_on_sheets(&Who::Party);
     let buttons = Rest::BOTH.map(|rest| {
         let act = ask(rest, Who::Party, &room.key);
         let part = match rest {
             Rest::Short => "party-short",
             Rest::Long => "party-long",
         };
-        let name = party_label(room.root, rest);
-        kit::Button::quiet(room.id(part), "")
+        let whole = party_label(room.root, rest);
+        let (words, hint) = match on_sheets {
+            true => (format!("{}…", rest.title()), whole.clone()),
+            false => (rest.title().to_owned(), format!("{whole} · Splat only")),
+        };
+        kit::Button::quiet(room.id(part), words)
             .icon(rest.icon())
-            .name(name.clone())
-            .hint(name)
+            .name(whole)
+            .hint(hint)
             .density(Density::Read)
             .blocked(blocked.clone())
             .on_click(room.on(move |root, _, window, cx| act(root, window, cx)))
     });
-    let label = kit::text(Type::Small, theme::colors().muted, label);
-    let line = kit::h_flex().gap(XS).child(div().mr(XS).child(label));
-    line.children(buttons).into_any_element()
+    let widths = buttons.iter().map(|button| button.width(room.window) + S);
+    let fits = widths.fold(px(0.), |sum, width| sum + width) <= room.width;
+    fits.then(|| kit::button::flush_line(buttons).into_any_element())
+}
+
+/// Whether a tile of this size shows each player.
+pub(in super::super) fn fits(
+    root: &mut SplatRoot,
+    (width, height): (Pixels, Pixels),
+    window: &Window,
+) -> bool {
+    let (glances, measured) = party::measured(root, window);
+    let size = (width - theme::SCROLL_BAR_WIDTH, height, height);
+    Layout::new(&measured, size, None).height(glances.len()) <= height
 }
 
 fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
-    if root.pages.screen.arranging || super::super::rehearsing(root) {
+    if root.pages.screen.arranging {
         return Vec::new();
     }
     let Some(shown) = super::super::shown(root) else {
@@ -305,18 +355,28 @@ pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
 
 fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool) -> RowContent {
     let (root, key) = (&mut *room.root, &room.key);
-    let mut step = layout.step;
-    if layout.short.get(at) == Some(&true) {
-        step.names = Names::Initial;
-    }
-    let parts = bar::parts(glance, step, &root.app.party, room.window);
+    let cut = layout.cuts[at];
+    let step = Step {
+        names: if cut.name {
+            Names::Initial
+        } else {
+            Names::First
+        },
+        ..layout.step
+    };
+    let mut parts = bar::parts(glance, step, &root.app.party, room.window);
+    parts.temp = parts.temp.filter(|_| !cut.temp);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let conditions = (!glance.conditions.is_empty()).then(|| {
         let words = glance.condition_words();
         let color = theme::colors().participant.condition;
         let drawn = match layout.names_fit {
             true => kit::text::one_line(Type::Small, color, words.clone()),
-            false => kit::text(Type::Small, color, count_words(glance.conditions.len())),
+            false => kit::text(
+                Type::Small,
+                color,
+                bar::count_words(glance.conditions.len()),
+            ),
         };
         kit::target(drawn, format!("conditions {words}")).into_any_element()
     });
@@ -357,7 +417,9 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
         ruled: rest == Rest::BOTH[0],
         ..Control::new(party_label(root, rest), "", ask(rest, Who::Party, key))
     });
-    let open: RowAct = Rc::new(move |root, _, cx| party::open_member(root, member.clone(), cx));
+    let open: RowAct = Rc::new(move |root, _, cx| {
+        party::open_member(root, member.clone(), cx);
+    });
     RowContent {
         hover: Some(hover),
         asides: asides.unwrap_or_default(),
@@ -442,10 +504,6 @@ fn wrapped(
     column.child(first).child(hp).into_any_element()
 }
 
-fn count_words(count: usize) -> String {
-    format!("{count} cond.")
-}
-
 fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyElement> {
     let color = theme::colors().muted;
     let fits = |words: &str| kit::measure::width(window, Type::Small, words) <= room;
@@ -465,7 +523,7 @@ fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyEl
         (None, None) if fits(source.short) => (source.short.to_owned(), plain(source.short.into())),
         _ => return None,
     };
-    let status = div().id("screen-party-source").ml(S).child(label);
+    let status = div().id("screen-party-source").child(label);
     let status = status.with_tooltip(source.word.clone());
     Some(kit::target(status, words).into_any_element())
 }

@@ -347,6 +347,9 @@ impl Press {
     pub fn keyboard(&mut self, window: &mut Window, cx: &mut App) -> (gpui::FocusHandle, bool) {
         let own = || super::focus::own_handle(&self.id, window, cx);
         let keyboard = self.keyboard.get_or_insert_with(own).clone();
+        if super::pane_step::requested(&self.id, window, cx) {
+            super::focus::jump(&keyboard, window, cx);
+        }
         let shown = super::link_card::keyboard_on(&keyboard, window);
         (keyboard.tab_stop(true), shown)
     }
@@ -486,6 +489,10 @@ impl RenderOnce for Button {
                 })
                 .active(move |s| s.bg(pressed));
         }
+        #[cfg(test)]
+        if self.kind == Kind::Secondary {
+            button = target(button, format!("framed:{}", self.label));
+        }
         let (name, hint) = (&self.press.name, &mut self.press.hint);
         if self.glyph {
             hint.get_or_insert_with(|| name.clone());
@@ -526,6 +533,16 @@ pub fn create_actions(
     create: Button,
     destination: Result<String, String>,
 ) -> gpui::Div {
+    create_or(cancel, create, destination, None)
+}
+
+/// `instead` is what the DM can do while Create waits. It follows the reason.
+pub fn create_or(
+    cancel: impl MessageAction,
+    create: Button,
+    destination: Result<String, String>,
+    instead: Option<Button>,
+) -> gpui::Div {
     use super::WithTooltip as _;
     let words = match &destination {
         Ok(path) => format!("Will create {path}"),
@@ -540,6 +557,7 @@ pub fn create_actions(
     super::v_flex()
         .gap(S)
         .child(line.with_tooltip(words))
+        .children(instead.map(|instead| self::line([instead])))
         .child(form_actions(cancel, create))
 }
 

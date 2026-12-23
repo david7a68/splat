@@ -151,7 +151,20 @@ pub fn order_notes(
 
 pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+    each_note_path(folder, &mut |found| paths.extend(found));
+    paths
+}
+
+/// Gives each note file of a session folder, and each folder in it that cannot be read.
+pub fn each_note_path(
+    folder: &Path,
+    found: &mut dyn FnMut(Result<PathBuf, (PathBuf, std::io::Error)>),
+) {
+    let files = match fs::read_dir(folder) {
+        Ok(files) => files,
+        Err(error) => return found(Err((folder.to_owned(), error))),
+    };
+    for file in files.flatten() {
         let path = file.path();
         let name = file.file_name();
         if name.to_string_lossy().starts_with('.') || name == TEMPLATES || name == RECORDINGS {
@@ -159,12 +172,11 @@ pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
         }
         let kind = file.file_type();
         if kind.as_ref().is_ok_and(|kind| kind.is_dir()) {
-            paths.extend(note_paths(&path));
+            each_note_path(&path, found);
         } else if kind.is_ok_and(|kind| kind.is_file()) && splat::content::is_note_file(&path) {
-            paths.push(path);
+            found(Ok(path));
         }
     }
-    paths
 }
 
 pub const NOTE_PATHS: &str = splat_campaign::file_batch::owned::NOTE_PATHS;
@@ -176,9 +188,11 @@ pub fn known_notes(folder: &Path) -> BTreeMap<Uuid, PathBuf> {
         .unwrap_or_default()
 }
 
+pub(crate) const FORBIDDEN_IN_FILE: &str = r##"/\:*?"<>|#^[]"##;
+
 pub fn file_safe(text: &str) -> String {
     text.chars()
-        .filter(|&c| !r##"/\:*?"<>|#^[]"##.contains(c))
+        .filter(|&c| !FORBIDDEN_IN_FILE.contains(c))
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()

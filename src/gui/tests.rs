@@ -266,8 +266,34 @@ fn the_rail_and_the_tabs_change_the_page() {
             shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)),
             "{word} gives its page the keyboard"
         );
+        if page == Page::Encounters {
+            let at = |shell: &mut Shell| {
+                shell.read(|root| root.pages.encounters.list.keys.active(usize::MAX).unwrap())
+            };
+            let before = at(&mut shell);
+            shell.press("up");
+            assert!(at(&mut shell) < before);
+            shell.press("down");
+            assert_eq!(at(&mut shell), before);
+            shell.expect_unclipped("Keyboard row");
+            shell.capture("gpui-rail__02-encounter-keys__1200x800");
+            shell.press("enter");
+            assert_eq!(
+                shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+                Some("Shrine of Cinders")
+            );
+            shell.click("Back to encounters");
+        }
         shell.press("ctrl-,");
         assert_eq!(shell.page(), Page::Settings);
+        if at == 0 {
+            shell.press("right");
+            assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
+            shell.press("ctrl-alt-4 ctrl-,");
+            shell.expect_focus("Recording and processing");
+            shell.press("left");
+            assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
+        }
         shell.press(&format!("ctrl-alt-{}", at + 1));
         assert_eq!(shell.page(), page, "keys follow rail order");
     }
@@ -289,9 +315,18 @@ fn the_rail_and_the_tabs_change_the_page() {
     shell.expect_words("Sample row 1");
     shell.click_through(&["Scrolling speed", "8×"]);
     let eight = crate::touchpad::TouchpadSpeed::Eight;
-    assert!(shell.read_app(|app| app.touchpad_speed) == eight);
+    for via in ["rail", "ctrl-,", "alt-left", "back"] {
+        shell.click("Timeline");
+        match via {
+            "rail" => shell.click("Settings"),
+            "back" => shell.click("id:nav-back"),
+            key => shell.press(key),
+        }
+        shell.expect_focus("Scrolling speed");
+        assert!(shell.read_app(|app| app.touchpad_speed) == eight);
+    }
     // The speed is a choice in the page, not a row of tabs.
-    shell.press("tab ctrl-shift-tab");
+    shell.press("ctrl-shift-tab");
     assert!(tab(&mut shell) == SettingsTab::Recording);
     shell.click("Campaigns and account");
     shell.press("tab ctrl-tab ctrl-tab");
@@ -336,7 +371,8 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.block_campaign_drafts();
         super::pages::sessions::tests::new_session_on_page(&mut shell, "The crossing");
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
-        shell.click_through(&["Record this session", "Start recording", "New session"]);
+        shell.click_through(&["Record this session", "Start recording"]);
+        shell.press("ctrl-n");
         shell.type_in("Session title", "Bridge night");
         shell.update_app(|app| {
             let silent = crate::recording::Health::Silent;
@@ -346,7 +382,7 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.type_in("Name", "Taryn");
         shell.click("Library");
         super::pages::library::tests::loaded(&mut shell);
-        shell.click("Manage packages…");
+        super::pages::library::tests::manage_packages(&mut shell);
         shell.type_in("Package folder", "Sources/Weather");
         shell.press("escape");
         shell.update_and_notify(|root| {
@@ -529,11 +565,19 @@ fn the_global_keys_open_and_close_panels() {
     let kept = form(&mut shell) == crate::library::Form::Entry;
     assert!(kept && !shell.lookup_open(), "Escape beside a form");
     shell.click("Session");
+    let templates = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_templates_shown());
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("ctrl-n");
     assert!(shell.read_app(|app| app.sessions.gv_new_template_open()));
+    shell.press("escape");
+    assert!(templates(&mut shell), "the first Escape closes the form");
+    shell.press("escape");
+    assert!(
+        !templates(&mut shell),
+        "the next one goes back to the notes"
+    );
     shell.click("Encounters");
     shell.press("ctrl-n");
     shell.type_text("Ambush");
@@ -581,18 +625,123 @@ fn the_global_keys_open_and_close_panels() {
     }));
 }
 
+/// A side panel makes a list narrower. The first row keeps its place, and so does the DM's eye.
+#[test]
+fn a_side_panel_moves_no_list() {
+    use crate::library::{Scope, Section};
+    use crate::world::page::Layout;
+    use splat_content::content::creature_filter::{Facet, Filter};
+    let first = |shell: &mut Shell, id: &str| {
+        let mut top = px(f32::MAX);
+        shell.settle();
+        kit::probe::for_each_target(|name, bounds| {
+            if name.starts_with(id) {
+                top = top.min(bounds.top());
+            }
+        });
+        assert!(top < px(f32::MAX), "no row with {id}");
+        top
+    };
+    let filter = |facet: Facet, value: &str| {
+        let mut filter = Filter::default();
+        filter.toggle(facet, value);
+        filter
+    };
+    let rows = super::harness::layouts("gpui-list", Seed::Campaign, |shell| {
+        let hill = shell.world_entry("Locations/Bell Hill.md", "location", "");
+        for name in ["Aldith", "Borin", "Corvane"] {
+            let fields = "splat_type: npc\nsplat_in: '[[Bell Hill]]'";
+            shell.flat_note(&format!("NPCs/{name}.md"), fields, "Guards the pier.\n");
+        }
+        shell.flat_note("Bells.md", "splat_type: storyline", "Who rings them?\n");
+        shell.reload_index(Some(hill));
+        shell.show_page(Page::World);
+        shell.update_and_notify(|root| root.app.world_page.press_note(hill));
+        let moves = |shell: &mut Shell, id: &str, state: &str| {
+            let alone = first(shell, id);
+            let slug = state.to_lowercase().replace(' ', "-");
+            shell.capture_layout(&format!("gpui-list-{slug}-alone"));
+            shell.press("ctrl-k");
+            assert!(shell.lookup_open());
+            let beside = first(shell, id);
+            shell.capture_layout(&format!("gpui-list-{slug}-beside"));
+            shell.press("escape");
+            assert!(!shell.lookup_open());
+            let after = first(shell, id);
+            let stays = beside == alone && after == alone;
+            (!stays).then(|| format!("{state}: {alone}, beside Lookup {beside}, then {after}"))
+        };
+        let mut moved = Vec::new();
+        for (state, layout, words, part) in [
+            ("World places", Layout::Places, "", Filter::default()),
+            ("World search", Layout::Types, "Aldith", Filter::default()),
+            (
+                "World filter",
+                Layout::Places,
+                "",
+                filter(Facet::WorldType, "NPC"),
+            ),
+            ("World stories", Layout::Storylines, "", Filter::default()),
+            (
+                "World directory",
+                Layout::Directory(None),
+                "",
+                Filter::default(),
+            ),
+        ] {
+            shell.update_and_notify(|root| {
+                root.app.world_page.show_list(layout);
+                root.app.world_page.at.search = words.into();
+                root.app.world_page.set_filter(part.clone());
+            });
+            moved.extend(moves(shell, "id:world-note-", state));
+        }
+        shell.show_page(Page::Library);
+        let package = shell.read_app(|app| app.campaigns.modules()[0].id);
+        for (state, scope, section, words) in [
+            ("Library all kinds", Scope::Uses, Section::All, ""),
+            ("Library creatures", Scope::Uses, Section::Creatures, ""),
+            ("Library rules", Scope::Uses, Section::Rules, ""),
+            ("Library package", Scope::Package(package), Section::All, ""),
+            ("Library search", Scope::Uses, Section::Items, "dragon"),
+            ("Library close names", Scope::Uses, Section::All, "goblni"),
+        ] {
+            shell.update_and_notify(|root| {
+                root.app.library.choose_scope(scope);
+                root.app.library.choose_section(section);
+                root.app.library.set_search(words);
+            });
+            moved.extend(moves(shell, "id:library-row-", state));
+        }
+        shell.update_and_notify(|root| {
+            root.app.library.set_search("");
+            root.app.library.choose_section(Section::Creatures);
+            root.app.library.set_filter(filter(Facet::Challenge, "5"));
+        });
+        moved.extend(moves(shell, "id:library-row-", "Library filter"));
+        assert_eq!(moved, Vec::<String>::new());
+        shell.click("Remove filter Challenge: 5");
+        shell.whole_rows("library-row-")
+    });
+    assert!(rows.narrow > rows.minimum && rows.tall > rows.desktop);
+}
+
 /// One line, at one place and of one height, on each page and beside a side panel.
 #[test]
 fn the_pages_share_one_header() {
     let place = Cell::new(None);
     let starts = RefCell::new(HashMap::new());
-    // `first` are the first words of the content.
+    // `first` are the first words of the content, or the `id:` of its first control.
     let header = |shell: &mut Shell, page: &str, first: &str| {
         let header = shell.expect_unclipped("Page header");
         let rule = shell.expect_unclipped("Page header rule");
         let here = (header.top(), rule.top(), rule.bottom(), header.bottom());
         assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
-        let start = shell.expect_text(first.into()).top();
+        let start = match first.starts_with("id:") {
+            true => shell.expect_unclipped(first),
+            false => shell.expect_text(first.into()),
+        };
+        let start = start.top();
         assert!(start >= header.bottom(), "{page}: {start} in {header:?}");
         let mut starts = starts.borrow_mut();
         assert_eq!(*starts.entry(page.to_owned()).or_insert(start), start);
@@ -606,10 +755,17 @@ fn the_pages_share_one_header() {
             for (page, first) in [
                 (Page::Timeline, "Nothing on the timeline yet"),
                 (Page::Settings, "Campaigns"),
+                (Page::World, "No world notes yet"),
+                (Page::Library, "id:library-search"),
                 (Page::Campaign, "No changes"),
             ] {
                 shell.show_page(page);
                 header(shell, page.name(), first);
+                if page == Page::Library {
+                    let line = shell.expect_unclipped("Page header");
+                    let scope = shell.expect_unclipped("id:library-scope");
+                    assert!(line.contains(&scope.origin) && line.contains(&scope.bottom_right()));
+                }
                 if lookup {
                     let slug = page.name().to_lowercase();
                     shell.capture_layout(&format!("gpui-header-{slug}"));
@@ -841,6 +997,13 @@ fn the_switcher_lists_and_changes_the_campaign() {
         name.right() <= open.left(),
         "a long name clears its actions"
     );
+    // Another campaign gets a name outside: the failed switch still shows.
+    let last = shell.read_app(|app| app.campaigns.all().last().unwrap().path.clone());
+    let manifest = last.join("Campaign.md");
+    let words = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, words.replace("Campaign 08", "Renamed outside")).unwrap();
+    shell.focus_window_again();
+    assert!(shell.read_app(|app| app.campaigns.all().last().unwrap().name == "Renamed outside"));
     shell.click("Switch failed");
     shell.expect_contains("Settings changed outside this window");
     shell.click(undo);
@@ -902,7 +1065,11 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(locked(&mut shell));
     shell.click("Library");
     shell.open_draft("Scene draft");
-    shell.click_through(&["id:plan-scene-cancel", "Templates"]);
+    shell.click_through(&[
+        "id:plan-scene-cancel",
+        "id:session-actions-button",
+        "Templates",
+    ]);
     assert!(!locked(&mut shell));
     shell.type_in("New template", "Winter");
     assert!(!locked(&mut shell), "a short name holds nothing");
@@ -911,7 +1078,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.type_in("Name", "Taryn");
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
-    shell.click("Manage packages…");
+    super::pages::library::tests::manage_packages(&mut shell);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
     shell.capture("gpui-switcher__03-two-drafts__960x1080");
@@ -944,9 +1111,9 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.click("Session");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     assert!(!shell.read_app(|app| app.sessions.gv_new_template_open()));
+    assert!(shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)));
 
     // A sync can make the last save before a switch fail: the campaign and both texts stay.
-    shell.click("id:templates-back");
     super::pages::sessions::tests::new_session(&mut shell, "Camp");
     let path = super::pages::sessions::tests::session_file(&mut shell);
     shell.update_app(|app| {
@@ -1073,7 +1240,7 @@ fn the_kit_parts_work() {
     for keys in ["tab", "shift-tab"] {
         shell.press(keys);
         assert!(focused(&mut shell) != start);
-        shell.press(&format!("{keys} {keys}"));
+        shell.press(&format!("{keys} {keys} {keys}"));
         assert!(focused(&mut shell) == start, "{keys} goes round");
     }
     shell.click("Start fight");
@@ -1299,11 +1466,33 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(shell.encounter_dirty() && shell.library_dirty());
     shell.press("escape ctrl-s");
     assert!(!shell.encounter_dirty() && shell.library_dirty());
-    // A rail item keeps the keyboard, and Ctrl+S saves the page it opened.
+    // Ctrl+S saves the page chosen in the rail.
     shell.click("Library");
     shell.press("ctrl-s");
     super::pages::library::tests::loaded(&mut shell);
     assert!(!shell.library_dirty());
+
+    use super::pages::sessions::tests::{Corner, page_blank, play_new_session, session_file};
+    shell.update_app(play_new_session);
+    shell.click("Encounters");
+    shell.click_through(&["id:roster-menu:actor_wolf_1-button", "Move up"]);
+    assert!(shell.encounter_dirty());
+    shell.press("ctrl-j ctrl-end");
+    shell.type_text("The ford.");
+    let path = session_file(&mut shell);
+    let saved = || {
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("The ford.")
+    };
+    assert!(!saved());
+    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    shell.click_at(blank);
+    shell.press("ctrl-s");
+    assert!(
+        saved() && shell.encounter_dirty(),
+        "only the pinned note saves"
+    );
 }
 
 /// A menu follows the item under the keyboard by its key, and goes with its trigger or item.
@@ -1424,19 +1613,28 @@ fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
 #[test]
 fn dialogs() {
     let mut shell = Shell::new("dialogs", Seed::Campaign);
+    let long = "The Long and Weary Watch over the Drowned Ford of the Emberfall Marches";
+    let watch = crate::library::note_text(long, "rule", None);
+    std::fs::write(shell.campaign().path.join("Watch.md"), &watch).unwrap();
     shell.block_campaign_drafts();
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
     shell.click("Creatures");
     shell.click_starting("Aboleth ·");
-    let open_copy = |shell: &mut Shell| {
-        shell.click("Copy to…");
+    let planned = |shell: &mut Shell| {
         shell.wait_until("the copy plan", |root| {
             let dialog = root.app.copy_dialog.as_ref();
             dialog.is_some_and(|dialog| dialog.plan().is_some())
         });
     };
+    let open_copy = |shell: &mut Shell| {
+        shell.click("Copy to…");
+        planned(shell);
+    };
     open_copy(&mut shell);
+    let saved =
+        |shell: &mut Shell| crate::unsaved::tests::checkpoint(shell, "library-copy").is_some();
+    assert!(!saved(&mut shell), "a dialog with no change is no draft");
     // The backdrop takes a press over the splitter under it.
     let list = shell.expect_bounds("column library_entries", "the list");
     shell.click_at(point(list.right(), list.bottom() - px(4.)));
@@ -1463,7 +1661,40 @@ fn dialogs() {
     assert_eq!(destination(&mut shell).unwrap(), first);
     shell.press("escape");
     assert!(destination(&mut shell).is_none());
-    open_copy(&mut shell);
+    shell.expect_focus("Copy to…");
+    // A button that waits is drawn without its border.
+    let places =
+        |shell: &mut Shell| ["Cancel", "Copy"].map(|name| shell.expect_unclipped(name).center());
+    shell.click_through(&["Copy to…", "Clear changes"]);
+    shell.press("escape");
+    shell.click("Copy to…");
+    let check = shell.update(|root, _, cx| {
+        cx.notify();
+        root.app.copy_dialog.as_mut().unwrap().hold()
+    });
+    shell.expect_words("Checking content dependencies…");
+    let checking = places(&mut shell);
+    drop(check);
+    shell.update_and_notify(|_| ());
+    shell.expect_words("Content loading stopped.");
+    assert_eq!(places(&mut shell), checking, "a check that stopped");
+    shell.click("Try again");
+    shell.wait_until("the copy plan", |root| {
+        root.app.copy_dialog.as_ref().unwrap().plan().is_some()
+    });
+    let drafts = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let names = root.unsaved_work().into_iter().map(|work| work.name);
+            names
+                .filter(|name| name.starts_with("Copy"))
+                .collect::<Vec<_>>()
+        })
+    };
+    let unchanged = places(&mut shell);
+    assert_eq!(checking, unchanged, "the check of the entry moves nothing");
+    let none = Vec::<String>::new();
+    assert_eq!(drafts(&mut shell), none);
+    assert!(!saved(&mut shell));
     shell.click("Copy name");
     shell.press("ctrl-f ctrl-a");
     shell.type_text("Watch Aboleth");
@@ -1471,15 +1702,62 @@ fn dialogs() {
         let dialog = root.app.copy_dialog.as_ref().unwrap();
         dialog.name == "Watch Aboleth" && dialog.plan().is_some()
     });
+    assert_eq!(drafts(&mut shell), ["Copy · Watch Aboleth"]);
+    assert!(saved(&mut shell));
+    let clear = shell.expect_unclipped("Clear changes");
+    assert_eq!(places(&mut shell), unchanged, "a name without the warning");
+    shell.press("ctrl-a backspace");
+    shell.expect_words("Enter a note name without path separators or line breaks.");
+    assert_eq!(places(&mut shell), unchanged, "a refused name");
+    let taken = shell.campaign().path.join("Creatures/Taken.md");
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, "Words of the DM.").unwrap();
+    super::pages::library::tests::expect_a_taken_name(&mut shell, |shell| shell.type_text("Taken"));
+    shell.capture("dialogs__03a-copy-taken__1200x800");
+    std::fs::remove_file(&taken).unwrap();
+    shell.press("ctrl-a");
+    shell.type_text("Watch Aboleth");
+    assert!(clear.right() < unchanged[0].x);
     shell.capture("dialogs__03-copy-renamed__1200x800");
+    shell.click("Clear changes");
+    let undo = shell.expect_unclipped("Undo clear");
+    assert_eq!(undo.left(), clear.left());
+    assert_eq!(places(&mut shell), unchanged, "a cleared form");
+    assert_eq!(drafts(&mut shell), none);
+    assert!(!saved(&mut shell), "a cleared form is no draft");
+    shell.press("enter");
+    shell.expect_unclipped("Clear changes");
+    shell.click("Copy name");
     let before = shell.read_app(|app| app.library.total());
     shell.press("enter");
     super::pages::library::tests::loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.library.total()), before + 1);
-    shell.click("Edit the copy");
-    shell.wait_until("the copy opens", |root| {
-        root.app.copy_dialog.is_none() && !root.app.library.loading()
+    assert!(shell.read_app(|app| app.copy_dialog.is_none()));
+    assert_eq!(
+        shell
+            .read_app(|app| app.library.open_name().map(str::to_owned))
+            .as_deref(),
+        Some("Watch Aboleth")
+    );
+
+    // The warning has two lines for a long name too.
+    let id = splat::content::Entry::parse("Watch.md", &watch).unwrap().id;
+    shell.update_and_notify(|root| {
+        root.app.library.open_link_to(id, "Watch.md", None);
     });
+    shell.click("Copy to…");
+    shell.click_through(&["Destination", "Campaign · The Emberfall Marches"]);
+    planned(&mut shell);
+    shell.click("Copy name");
+    let warned = |shell: &mut Shell| shell.has_text(|text| text.starts_with("Another entry has"));
+    assert!(warned(&mut shell));
+    let before = places(&mut shell);
+    shell.capture("dialogs__04-copy-long-name__1200x800");
+    shell.press("end backspace");
+    assert!(!warned(&mut shell));
+    assert_eq!(places(&mut shell), before, "a long name");
+    shell.click("Clear changes");
+    shell.press("escape");
 
     draft_ash_rule(&mut shell, " Draft ruling.");
     let file = shell.read_app(|app| app.library.open_file().unwrap());
@@ -1565,11 +1843,29 @@ fn nav_state() {
     shell.wait_until("the party is read", |root| {
         !root.app.party.reader.members.is_empty() && !root.app.party.reader.loading()
     });
-    shell.click_through(&["id:party-member-9100002", "Equipment"]);
-    let party = |root: &super::SplatRoot| {
-        let member = root.app.party.reader.selected.clone();
-        (member, root.pages.party.page)
+    let member = |root: &super::SplatRoot| root.app.party.current().map(|now| now.to_string());
+    // Beside Lookup the list shows. Back brings back the list, or the sheet that the DM opened.
+    let second = "id:party-member-9100002";
+    // Between the two the DM opens another member, so a step has something to put back.
+    shell.press("ctrl-k");
+    let first = shell.read(member);
+    shell.update_app(|app| app.sessions.party_bar = Some(true));
+    let back = |shell: &mut Shell, steps: usize| {
+        (0..steps).for_each(|_| shell.click("Go back"));
+        assert_eq!(shell.page(), Page::Party);
+        (shell.read(member), shell.has_target("Back to the party"))
     };
+    shell.click("Session");
+    shell.click_starting("Iselle Marrowind · HP ");
+    assert_eq!(back(&mut shell, 2), (first.clone(), false), "the list");
+    shell.expect_unclipped(second);
+    shell.click_through(&[second, "Session"]);
+    shell.click_starting("Brannoch Vale · HP ");
+    let opened = (Some("9100002".to_owned()), true);
+    assert_eq!(back(&mut shell, 2), opened, "the sheet");
+    shell.press("ctrl-k escape");
+    shell.click_through(&[second, "Equipment"]);
+    let party = |root: &super::SplatRoot| (member(root), root.pages.party.page);
     let before = shell.read(party);
     shell.click("Encounters");
     let paused = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
@@ -1585,6 +1881,25 @@ fn nav_state() {
     assert_eq!(shell.read(party), before);
     shell.click("Encounters");
     assert!(shell.encounter_editor_open());
+    // The place of a member who left the party takes no step, with the list or with the sheet.
+    shell.press("ctrl-k");
+    for id in ["9100002", "9100003"] {
+        shell.click_through(&["Settings", "Party"]);
+        if id == "9100002" {
+            shell.click("Back to the party");
+        } else {
+            shell.click(&format!("id:party-member-{id}"));
+        }
+        assert_eq!(shell.read(member).as_deref(), Some(id));
+        shell.click("Library");
+        shell.update_app(|app| {
+            let mut left = app.party.reader.members.clone();
+            left.retain(|member| member.id != id);
+            app.party.reader.simulate_roster(left);
+        });
+        shell.click("Go back");
+        assert_eq!(shell.page(), Page::Settings, "{id} left the party");
+    }
 }
 
 /// A list shows the same row at the same place after a visit, a sync and another campaign.
@@ -1621,7 +1936,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     (1..=30).for_each(|number| write_place(&format!("Place {number}")));
     shell.reload_index(None);
     shell.click("Session");
-    shell.press("ctrl-\\");
+    shell.choose_menu("Left panel view", "All sessions");
     let session = shell.update_app(|app| {
         let list = app.sessions.gv_list();
         let first = app.sessions.gv_list_id(&list, 0).expect("a session");

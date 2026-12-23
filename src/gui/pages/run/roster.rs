@@ -213,17 +213,43 @@ pub(super) fn perception(p: &Participant) -> Option<i64> {
     })
 }
 
-pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
+/// In a column of a set width, the temporary HP gives up its word before the last change is cut.
+pub(super) fn life(
+    run: &Run,
+    index: usize,
+    scale: RunScale,
+    column: Option<(Pixels, &Window)>,
+) -> gpui::Div {
     let c = colors();
     let p = &run.rows()[index];
     let current = run.current() == Some(index);
     let state = hp_state(p.hp(), p.max_hp);
-    let hp_type = if current || kit::hp::emphasize(state) {
-        Type::NumeralLarge
+    let out = run.state().sits_out(index);
+    let (hp_type, hp_color) = if out {
+        (Type::Numeral, c.participant.absent)
+    } else if current || kit::hp::emphasize(state) {
+        (Type::NumeralLarge, kit::hp::current_color(state))
     } else {
-        Type::Numeral
+        (Type::Numeral, kit::hp::current_color(state))
     };
     let bar = kit::hp::bar(p.hp(), p.max_hp, p.temporary_hp, px(scale.hp * 3.1));
+    let (hp, max) = (
+        number(p.hp()),
+        crate::design::fraction("", number(p.max_hp)),
+    );
+    let change = run.hp_change(index);
+    let change = change.map(|change| (change < 0, crate::design::signed(change)));
+    let column = column.filter(|_| p.temporary_hp > 0);
+    let whole = column.is_none_or(|(room, window)| {
+        let width = |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
+        let temp = kit::hp::temp_words(p.temporary_hp, true);
+        let temp = theme::XS + kit::measure::width(window, Type::Small, &temp);
+        let change = change.as_ref().map_or(px(0.), |(_, words)| {
+            theme::S + width(Type::Numeral, scale.hp * 0.8, words)
+        });
+        let hp = width(hp_type, scale.hp, &hp) + width(Type::Numeral, scale.hp_max, &max);
+        hp + temp + change <= room
+    });
     kit::v_flex()
         .flex_none()
         .child(
@@ -234,8 +260,8 @@ pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
                         .ty(hp_type)
                         .text_size(px(scale.hp))
                         .line_height(px(scale.hp))
-                        .text_color(kit::hp::current_color(state))
-                        .child(number(p.hp())),
+                        .text_color(hp_color)
+                        .child(hp),
                 )
                 .child(
                     div()
@@ -243,17 +269,16 @@ pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
                         .text_size(px(scale.hp_max))
                         .line_height(px(scale.hp))
                         .text_color(c.muted)
-                        .child(crate::design::fraction("", number(p.max_hp))),
+                        .child(max),
                 )
                 .when(p.temporary_hp > 0, |line| {
-                    line.child(kit::hp::temp(p.temporary_hp).ml(theme::XS))
+                    line.child(kit::hp::temp(p.temporary_hp, whole).ml(theme::XS))
                 })
-                .children(run.hp_change(index).map(|change| {
-                    let color = match change < 0 {
+                .children(change.map(|(lost, words)| {
+                    let color = match lost {
                         true => c.result.error,
                         false => c.result.success,
                     };
-                    let words = crate::design::signed(change);
                     let text = kit::text(Type::Numeral, color, words.clone())
                         .text_size(px(scale.hp * 0.8))
                         .line_height(px(scale.hp))
@@ -344,11 +369,15 @@ impl States {
         let sync = sync.map(|status| part(status.word.to_string(), status.color).icon(status.icon));
         let mut first = Vec::new();
         let mut last = Vec::new();
+        let out = run.state().sits_out(index);
         if !p.present {
             first.push(part("Absent", c.muted).icon(icons::ABSENT));
         } else {
             let hp = hp_word(p.hp(), p.max_hp);
-            first.extend(hp.map(|(icon, word, color)| part(word, theme::color(color)).icon(icon)));
+            first.extend(hp.map(|(icon, word, color)| {
+                let color = if out { c.muted } else { theme::color(color) };
+                part(word, color).icon(icon)
+            }));
             if p.initiative.is_none() {
                 let name = format!("No initiative for {who}");
                 first.push(part("No initiative", c.accent).act(name, Run::open_initiative));
@@ -419,6 +448,17 @@ impl States {
                 ..part(format!("Save needed: {words}"), c.result.warning)
             };
             first.push(part.menu(format!("Decide {words} to {who}"), p));
+        }
+        if p.shows_death_saves() && (p.successes, p.failures) != (0, 0) {
+            let count = |icon, count: u8, words| Part {
+                short: Some(count.to_string()),
+                ..part(format!("{count} {words}"), c.hp.zero).icon(icon)
+            };
+            first.push(count(icons::CLOSE, p.failures, "failed"));
+            first.push(Part {
+                joined: true,
+                ..count(icons::OK, p.successes, "saved")
+            });
         }
         let turn = run.current() == Some(index);
         let mut shown: Vec<&Condition> = p.conditions.iter().collect();
@@ -816,8 +856,9 @@ fn identity(
         .min(plan.height - 4.0)
         .max(16.0)
         .min(plan.picture));
+    let out = run.state().sits_out(index);
     let picture =
-        kit::portrait(art.as_deref(), &p.name, size).when(!p.present, |circle| circle.opacity(0.5));
+        kit::portrait(art.as_deref(), &p.name, size).when(out, |circle| circle.opacity(0.5));
     let side = div()
         .w(px(plan.scale.name * 0.7))
         .child(side_mark(&p.side, plan.scale.name * 0.55));
@@ -864,10 +905,10 @@ fn row(
         c.turn.current
     } else if selected {
         c.accent
-    } else if p.present {
-        c.text
-    } else {
+    } else if run.state().sits_out(index) {
         c.participant.absent
+    } else {
+        c.text
     };
     let words = measure::fit_name_at(
         window,
@@ -905,12 +946,12 @@ fn row(
         .child(name)
         .child(cell(plan.ac, number(p.armor_class)))
         .when(plan.perception > 0.0, |row| row.child(known))
-        .child(
-            div()
-                .w(px(plan.hp))
-                .flex_none()
-                .child(life(run, index, scale)),
-        );
+        .child(div().w(px(plan.hp)).flex_none().child(life(
+            run,
+            index,
+            scale,
+            Some((px(plan.hp), window)),
+        )));
 
     let result = row_result(run, index);
     let stacked = plan.beside && plan.height >= 52.0;
@@ -1040,6 +1081,14 @@ fn row(
         .into_any_element()
 }
 
+pub(super) fn remove_item() -> kit::MenuItem {
+    kit::MenuItem::new("Remove from fight")
+        .removal()
+        .rule_before()
+        .key("Delete")
+        .detail("The Log keeps its lines")
+}
+
 pub(super) fn row_menu_id(key: &str) -> ElementId {
     named(format!("run-row-menu-{key}"))
 }
@@ -1077,7 +1126,7 @@ fn row_menu(
     if asked {
         return Some(menu.on_row().into_any_element());
     }
-    let (presence, hint) = view::presence_action(p.present);
+    let (turns, hint, _) = run.turns_action(index);
     let mark = if p.concentrates() {
         "Clear concentration"
     } else {
@@ -1103,10 +1152,10 @@ fn row_menu(
                 .on_click(on_row(Run::toggle_concentration)),
         )
         .item(
-            kit::MenuItem::new(presence)
+            kit::MenuItem::new(turns)
                 .key("Alt+A")
                 .detail(hint)
-                .on_click(on_row(Run::toggle_presence)),
+                .on_click(on_row(Run::toggle_turns)),
         );
     for condition in &p.conditions {
         let name = condition.name().to_owned();
@@ -1119,5 +1168,6 @@ fn row_menu(
         });
         menu = menu.item(item.on_click(read));
     }
+    menu = menu.item(remove_item().on_click(on_row(Run::remove_row)));
     Some(menu.on_row().into_any_element())
 }

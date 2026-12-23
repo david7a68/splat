@@ -349,8 +349,8 @@ A session with a record of its play: words under What happened, a recording, a f
 ended since Splat opened. A past date alone is no record.
 
 **DM screen**:
-The page the DM keeps open at the table: tiles on a grid, each showing part of the session being played or the
-campaign. Always the full term, never "screen" alone, which means the monitor.
+The page the DM keeps open at the table: tiles on a grid, each showing part of one session or the campaign. The
+session is the one being played, else the one that play would start or resume. Always the full term, never "screen" alone, which means the monitor.
 _Avoid_: Dashboard, board.
 
 **Tile**:

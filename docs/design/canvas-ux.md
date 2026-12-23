@@ -45,7 +45,9 @@ Switching canvases returns to the last view of each one during this visit.
 4. **Draw arrow** on Mara starts “Arrow from Mara”. Choose the target
    card or use **Target**. Press A on a title to open the target picker
    directly. Keep the board still. Type a label such as “Goes home?” and press
-   Enter. Escape or **Cancel** drops the arrow. Only **Add arrow** commits it.
+   Enter. Escape or **Cancel** drops the arrow. **Add arrow** saves it.
+   Or drag from an edge dot to another card to save an arrow without a label.
+   Drop on empty space to choose or create the note at that end.
    Show outgoing arrows by label and destination on the source, with
    **Remove arrow** for each.
 5. **Insert link** on a card writes into the visible session draft in one
@@ -64,7 +66,7 @@ Switching canvases returns to the last view of each one during this visit.
 | --- | --- |
 | The sample pair of cards spans 970 px. Compare usually stops growing at 640 px. | Let Canvas grow beyond that width. Keep the draft visible so an insertion always has a clear destination. |
 | At 960 × 640, Lookup can leave about 220 px for the canvas. Long tab names push actions away. | Collapse overflowing names to a current-canvas picker. Keep Add note and the new canvas button in reach. Use named compact buttons. Let the DM scroll to any part of the card. |
-| Choosing a distant target by keyboard lost the source card. | **Cards** becomes **Target** while drawing. Open it automatically on keyboard activation. Return focus to the source after adding or removing an arrow. |
+| Choosing a distant target by keyboard lost the source card. | **Find a card** becomes **Target** while drawing. Open it automatically on keyboard activation. Return focus to the source after adding or removing an arrow. |
 | Two arrows cross. Mara’s Place and Home base now have the same value. | Let the DM remove an arrow from its source without aiming at a line. Keep Undo for the Place change separate. |
 | Returning to Session 18 with Ctrl+J can jump to Session 17 in play. | Bind the action to the visible draft. Recheck that session on press and return directly to its editor. |
 

@@ -30,6 +30,26 @@ impl Stage {
     }
 }
 
+/// The session that the DM screen shows. The bar and each tile read this one answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnScreen {
+    /// It is in play, and the tiles write in its note. The note can be missing.
+    Playing(Uuid),
+    /// It is not in play. The tiles read its note.
+    Next(Uuid),
+    /// The campaign has no session.
+    Nothing,
+}
+
+impl OnScreen {
+    pub fn session(self) -> Option<Uuid> {
+        match self {
+            Self::Playing(id) | Self::Next(id) => Some(id),
+            Self::Nothing => None,
+        }
+    }
+}
+
 /// What `Play session` asks before play starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlayQuestion {
@@ -41,6 +61,10 @@ pub enum PlayQuestion {
 
 /// The result of End play. It ends when play starts again.
 const PLAY: &str = "play";
+pub(super) const NO_FILE: &str = "Splat cannot find this note.";
+
+/// The session that goes in play with a fight, checked by `play_with_fight`.
+pub struct FightPlays(Resume);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
@@ -62,6 +86,7 @@ impl Sessions {
     }
 
     pub(super) fn choose(&mut self, choice: Option<Resume>) {
+        self.interrupted = None;
         let target = match &choice {
             None => EventTarget::Latest,
             Some(place) => EventTarget::Playing(place.session),
@@ -106,20 +131,21 @@ impl Sessions {
         if self.explicit_play() == Some(session) {
             return;
         }
-        let section = self
-            .resume_offer()
-            .filter(|place| place.session == session)
-            .and_then(|place| place.section.clone());
-        self.choose(Some(Resume {
+        self.choose(Some(self.start_of(session, label)));
+    }
+
+    /// Play of a session goes on where it waits.
+    fn start_of(&self, session: Uuid, label: String) -> Resume {
+        let waits = self.resume_offer().filter(|place| place.session == session);
+        Resume {
             session,
             label,
-            section,
-        }));
+            section: waits.and_then(|place| place.section.clone()),
+        }
     }
 
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
-        let reopened = self.reopened_run.take();
-        if self.running.is_none() {
+        let Some(run) = self.running else {
             if matches!(
                 self.events_to,
                 EventTarget::Interrupted(_) | EventTarget::Unassigned
@@ -127,12 +153,13 @@ impl Sessions {
                 self.target(EventTarget::Latest);
             }
             return;
+        };
+        if self.events_to != EventTarget::Latest {
+            return;
         }
-        if let Some(run) = reopened {
-            let owner = match run {
-                ReopenedRun::Saved(session) => session,
-                ReopenedRun::FromEvent(id) => book.run_session(id),
-            };
+        // Also when the DM takes its end back.
+        if let Some(of) = self.interrupted.as_ref().filter(|of| of.run == run) {
+            let owner = of.owner.unwrap_or_else(|| book.run_session(run));
             if let Some(id) = owner
                 && self.resume_offer().is_none_or(|place| place.session != id)
             {
@@ -144,14 +171,12 @@ impl Sessions {
                 }));
             }
             self.target(EventTarget::Interrupted(owner));
-        } else if self.events_to == EventTarget::Latest {
-            if let Some(id) = self.current()
-                && let Some(label) = self.label_of(id)
-            {
-                self.play_for_activity(id, label);
-            } else {
-                self.target(EventTarget::Unassigned);
-            }
+        } else if let Some(id) = self.current()
+            && let Some(label) = self.label_of(id)
+        {
+            self.play_for_activity(id, label);
+        } else {
+            self.target(EventTarget::Unassigned);
         }
     }
 
@@ -206,9 +231,19 @@ impl Sessions {
         play.or(form).or_else(|| self.latest_destination())
     }
 
-    pub fn gv_opens_with(&mut self) -> Option<Uuid> {
+    pub fn on_screen(&mut self) -> OnScreen {
         self.note_places();
-        self.opens_with()
+        match self.explicit_play() {
+            Some(id) => OnScreen::Playing(id),
+            None => self.opens_with().map_or(OnScreen::Nothing, OnScreen::Next),
+        }
+    }
+
+    /// The session of today, or the newest, while the play of another one waits.
+    pub fn gv_instead(&mut self) -> Option<Uuid> {
+        self.note_places();
+        self.resume_offer()?;
+        self.latest_destination()
     }
 
     pub fn keep_section(&mut self, session: Uuid, section: Section) {
@@ -231,6 +266,11 @@ impl Sessions {
         }
         let at = self.place_of(id).filter(|_| written.is_some())?;
         (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
+    }
+
+    /// The word of a row. Most rows of a long list were played: only the others say it.
+    pub fn row_stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
+        self.stage(id, book).filter(|stage| *stage != Stage::Played)
     }
 
     /// `None`: the note has no date that Splat can read.
@@ -261,8 +301,13 @@ impl Sessions {
         if self.gv_locked() || self.draft_held() {
             return Some("Finish editing the open note first.");
         }
+        self.note_blocked(session)
+    }
+
+    /// Why Splat cannot tell which file is the note of this session.
+    fn note_blocked(&mut self, session: Uuid) -> Option<&'static str> {
         let Some(note) = self.gv_note_of(session) else {
-            return Some("Splat cannot find this note.");
+            return Some(NO_FILE);
         };
         if !note.also.is_empty() {
             return Some("Two files claim this session. Choose one on the Session page first.");
@@ -284,6 +329,40 @@ impl Sessions {
         self.notes_open = notes;
         self.fresh_focus_in_panel();
         resumed
+    }
+
+    /// `Play session` on the DM screen.
+    pub fn play_shown(&mut self, session: Uuid) -> Result<(), String> {
+        self.play_at(&Resume {
+            session,
+            label: String::new(),
+            section: None,
+        })
+    }
+
+    /// A fight on the DM screen takes the session of the screen in play with it. This only asks:
+    /// the error says why neither starts, and `None` that no play starts. Play needs no open note
+    /// here, so words that wait in another note do not stop the fight.
+    pub fn play_with_fight(&mut self) -> Result<Option<FightPlays>, String> {
+        let OnScreen::Next(id) = self.on_screen() else {
+            return Ok(None);
+        };
+        // An open form keeps the folder unread, and a sync can change it at any time.
+        self.refresh();
+        let blocked = self.play_blocked(Some(id));
+        let blocked = blocked.or_else(|| self.note_blocked(id));
+        let ready = blocked.map_or_else(|| self.label_of(id).ok_or(NO_FILE), Err);
+        let label = ready.map_err(|why| format!("The fight did not start. {why}"))?;
+        Ok(Some(FightPlays(self.start_of(id, label))))
+    }
+
+    /// The fight is open, and nothing can stop its session now. The answer is that session, and
+    /// the words that play started.
+    pub fn fight_plays(&mut self, FightPlays(place): FightPlays) -> (Uuid, String) {
+        let started = format!("Play of “{}” started.", place.label);
+        let session = place.session;
+        self.choose(Some(place));
+        (session, started)
     }
 
     fn play_at(&mut self, place: &Resume) -> Result<(), String> {
@@ -355,12 +434,16 @@ impl Sessions {
         }
     }
 
-    pub fn restore_run(&mut self, id: Uuid, (saved, session): (Uuid, Option<Uuid>)) {
-        self.reopened_run = Some(if saved == id {
-            ReopenedRun::Saved(session)
-        } else {
-            ReopenedRun::FromEvent(id)
-        });
+    pub fn restore_run(&mut self, run: Uuid, (saved, session): (Uuid, Option<Uuid>)) {
+        let owner = (saved == run).then_some(session);
+        self.interrupted = Some(Interrupted { run, owner });
+    }
+
+    /// The interrupted fight goes on in a copy of its file, which has its own id.
+    pub fn adopt_run_file(&mut self, previous: Uuid, current: Uuid) {
+        if let Some(of) = self.interrupted.as_mut().filter(|of| of.run == previous) {
+            of.run = current;
+        }
     }
 
     pub fn run_destination(&self) -> Option<Uuid> {
@@ -371,7 +454,8 @@ impl Sessions {
     }
 }
 
-pub(super) enum ReopenedRun {
-    Saved(Option<Uuid>),
-    FromEvent(Uuid),
+pub(super) struct Interrupted {
+    run: Uuid,
+    /// The session that it was in, or none. Not known: the event of the fight says it.
+    owner: Option<Option<Uuid>>,
 }

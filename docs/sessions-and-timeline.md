@@ -6,7 +6,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 - Choose **Play session** on the Session page. Starting or resuming a fight and
   starting a recording also start play. Opening History leaves play alone.
-- The **DM screen** shows the party, scene and notes together. Splat keeps
+- The **DM screen** shows the party, scene and notes together. Before play it
+  shows the next session to read, and **Play session** in its bar lets you
+  write in the same tiles. Splat keeps
   saved grids and tiles in `DM screen.json` in the campaign folder
   ([Obsidian file layouts](obsidian-file-layouts.md#dm-screen)).
 - Select a player, or press Enter on the party tile, to open the sheet on
@@ -17,11 +19,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Continue fight**. During a fight, **Add to fight now** adds a group at once
   and keeps the DM screen open. **Undo** takes the group out again.
 - On a **Party** tile, the cup and bed icons beside a player take a short rest
-  or a long rest for that player. **Rest party** and the same icons under the rows
+  or a long rest for that player. **Short rest** and **Long rest** under the rows
   take one for the whole party. Right-click a player, or press Shift+F10 on
   them, for the same rests when a small tile has no room for the icons.
   Close the fight first. A rest for one player needs a connected sheet. When
-  the tile says **Splat only**, a party rest adds a Timeline event immediately.
+  the hint says **Splat only**, a party rest adds a Timeline event immediately.
   With connected sheets, check the list before you send the rest to D&D Beyond.
   Undo removes only the Timeline event and its starting HP rule.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
@@ -46,21 +48,23 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 - Open **Session** to write in the draft. Select its title or press
   **Ctrl+Shift+O** to find another note by number, date, title or text.
-- To change the title or number, select the pencil beside the title.
-  To change the date, select it above the draft or choose **Edit date…**
-  from the session's menu in the header. Enter a date as YYYY-MM-DD. Use Up or Down
-  to change the date by one day. Select **Save session**, press Ctrl+S or press
-  Enter to apply all three fields. Escape keeps the draft for later.
-  **Cancel** discards the edit, with Undo.
-- Select **New** to start a draft. With the **Standard session** template, you can
+- To change the title or number, choose **Rename…** from the menu at the end of
+  the header. To change the date, select it beside the title. Enter a date as
+  YYYY-MM-DD, `today`, or a day and a month such as `3 January`. Splat shows the
+  full date under the fields. Use Up or Down to change the date by one day. Select **Save
+  session**, press Ctrl+S or press Enter to apply all three fields. Escape keeps
+  the draft for later. **Cancel** discards the edit, with Undo.
+- Press **Ctrl+N**, or choose **New session…** from the menu at the end of the
+  header, to start a draft. With the **Standard session** template, you can
   start typing under **Plan for tonight** straight away.
 - Use the menu at the top left to choose **Compare**, **Editor**, **Outline**,
-  **Canvas**, **Recordings** or **All sessions**. The button beside the menu hides or
-  shows the panel. You can also press `Ctrl+Shift+\`. Use `Ctrl+\` to open or
-  close **All sessions** directly. The list stays open when you select a
-  note. Drag the divider to set the width. Canvas keeps its own width. The panel stays
-  beside the draft even in a narrow window. Use **Left** or **Right** on
-  the divider to resize it. Double-click it or press **Home** to reset it.
+  **Canvas**, **Recordings** or **All sessions**. The button beside the menu
+  hides or shows the panel. You can also press `Ctrl+Shift+\`. Press `Ctrl+\` to
+  open **All sessions** and type at once to search it. Press it again to close
+  the list and go on in the note. The list stays open when you select a note.
+  Drag the divider to set the width. Canvas keeps its own width. The panel stays
+  beside the draft even in a narrow window. Use **Left** or **Right** on the
+  divider to resize it. Double-click it or press **Home** to reset it.
 - Choose **Canvas** to arrange notes beside the draft. It shares your
   [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
   type a name and press Enter. **Add note** finds a note by its name or text.
@@ -107,9 +111,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   link elsewhere in the note is not planned. If the note has none, Splat adds
   `Plan for tonight` when you add a fight or a scene, and says so. Tick, change and
   move the scenes in the note.
-- Select **Events** above the draft to see the session’s events and planned fights. It stays open
-  when you change sessions. With an event open, choose **More note space**
-  to make room for writing, or **More event space** to restore the split.
+- Select **Events** above the draft, or press `Ctrl+Shift+E`, to see the session’s events and
+  planned fights. It stays open when you change sessions. The events and the note are one page:
+  scroll down to write. The line that you type stays where it is when an event comes or goes.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,
@@ -143,6 +147,10 @@ Play continues between fights and after you stop recording. Select **End play**
 on the Session page or in the play bar to finish. If Splat closes during play, it opens
 that session again. Choose **Resume session** to go on or **End play** to finish.
 **Play session** asks first when you already played a session with a past date.
+
+On the DM screen, the **Current section** tile shows one section of the session’s note, with its name as the
+title. Go to the next or the previous section with the buttons in the title, or press **Ctrl+Shift+Page Down**
+and **Ctrl+Shift+Page Up** from any tile. Select **Sections** to choose one. **Enter** on the tile opens the note there.
 
 ### Starting HP and rests
 
@@ -297,13 +305,13 @@ last note. If another file now occupies the same path, Splat leaves it alone
 and tells you why it cannot restore the note. On a disk without a Trash,
 Splat always asks first. Deletion there is permanent.
 
-The built-in **Standard session** template has a `Secrets and clues` section under
-the plan, for what the players may find out tonight. **Carry over** does not
-bring it forward: choose again in each prep which secrets stay. Its words are
-never the next session's **Last time**, and never go to the service that
-processes a recording.
-**Page Up** and **Page Down** scroll the note. Open **Templates** from the page header
-and use **Sessions** to return.
+The built-in **Standard session** template has a `Secrets and clues` section
+under the plan, for what the players may find out tonight. **Carry over** does
+not bring it forward: choose again in each prep which secrets stay. Its words
+are never the next session's **Last time**, and never go to the service that
+processes a recording. **Page Up** and **Page Down** scroll the note. Open
+**Templates** from the menu at the end of the header. Press Escape or select
+**Sessions** to return.
 
 Press **Ctrl+J** to write at the end of **What happened** in the current
 session. If the heading is missing, you start at the end of the note. On

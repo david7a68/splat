@@ -1,17 +1,21 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
+use super::super::screen::Paused;
 use super::plan::action;
-use crate::gui::kit::list::TreeRow;
-use crate::gui::kit::{RowIds, note_outline::HeadingOrder};
+use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
 use crate::gui::{
-    SplatRoot, icons, kit,
+    SplatRoot, icons,
+    kit::{self, WithTooltip as _},
     theme::{self, Density, L, S, Type, XS, colors},
 };
 use crate::sessions::{
-    self, HeadingKey, SharedHeadings,
-    page::play::{PlayQuestion, Resume, Section},
+    self, Heading, HeadingKey, SharedHeadings,
+    page::play::{OnScreen, PlayQuestion, Resume, Section},
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Pixels, SharedString,
+    Styled, Window, div, px,
+};
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use std::{ops::Range, rc::Rc, sync::Arc};
 use uuid::Uuid;
@@ -31,12 +35,12 @@ pub(crate) struct State {
     chosen: Option<Scene>,
     /// The section in play. It stays after End play, for the next Play of its session.
     live: Option<Scene>,
+    /// The section that the DM took on the DM screen before play. Play starts with it.
+    preview: Option<Scene>,
     prep: Option<Uuid>,
     outline: kit::KeyList,
     model: Option<Rc<Outline>>,
     pub(crate) notes_origin: Option<gpui::FocusHandle>,
-    /// The session whose `Play session` on the DM screen has a question. Its page opens it.
-    asks_to_play: Option<Uuid>,
     error: Option<String>,
 }
 
@@ -58,7 +62,8 @@ impl State {
         if let Some(old) = &old
             && let Some(steps) = history::path(note, old.note.revision, None)
         {
-            for scene in [&mut self.chosen, &mut self.live].into_iter().flatten() {
+            let scenes = [&mut self.chosen, &mut self.live, &mut self.preview];
+            for scene in scenes.into_iter().flatten() {
                 let Some(at) = old.find(Some(scene)) else {
                     continue;
                 };
@@ -74,6 +79,28 @@ impl State {
         }
         self.model.insert(model).clone()
     }
+
+    /// The section that the DM screen shows: the one that the DM took there, else the place of the
+    /// last play, else the section that is open in Prep, else the first one.
+    fn shown_section(&self, sessions: &sessions::page::Sessions, model: &Outline) -> Option<Scene> {
+        let of = |scene: &&Scene| scene.session == model.session;
+        let playing = sessions.live_place();
+        let place = playing.or(sessions.resume_offer());
+        let place = place.filter(|place| place.session == model.session);
+        let section = place.and_then(|place| place.section.as_ref());
+        // Play that came back to its own section (Undo of End play) does not take a later look.
+        let begun = playing.is_some() && section.is_some();
+        let preview = self.preview.as_ref().filter(|_| !begun);
+        let taken = preview.filter(of).or(self.live.as_ref().filter(of));
+        if let Some(taken) = taken {
+            return Some(taken.clone());
+        }
+        if let Some(section) = section {
+            return Some(model.resumed_scene(section));
+        }
+        let any = !model.headings.as_slice().is_empty();
+        any.then(|| model.scene(model.find(self.chosen.as_ref()).unwrap_or(0)))
+    }
 }
 
 enum Line {
@@ -82,13 +109,38 @@ enum Line {
 }
 
 /// The outline belongs to the editor revision. Only visible links need a lookup.
-struct Outline {
+pub(crate) struct Outline {
     session: Uuid,
     note: Snapshot,
     headings: SharedHeadings,
     order: HeadingOrder,
+    beside: Vec<Beside>,
     rows: Vec<Line>,
     index: Rc<kit::RowIndex>,
+}
+
+/// The nearest sections before and after a whole one, of the same or a higher level.
+#[derive(Clone, Copy, Default)]
+struct Beside {
+    before: Option<usize>,
+    after: Option<usize>,
+}
+
+fn beside(headings: &[Heading]) -> Vec<Beside> {
+    let mut beside = vec![Beside::default(); headings.len()];
+    // The sections that hold this place, the outermost first.
+    let mut open: Vec<usize> = Vec::new();
+    for (at, heading) in headings.iter().enumerate() {
+        while let Some(ended) = open.pop_if(|open| headings[*open].level > heading.level) {
+            beside[ended].after = Some(at);
+        }
+        beside[at].before = open.last().copied();
+        if let Some(ended) = open.pop_if(|open| headings[*open].level == heading.level) {
+            beside[ended].after = Some(at);
+        }
+        open.push(at);
+    }
+    beside
 }
 
 impl Outline {
@@ -112,6 +164,7 @@ impl Outline {
             session,
             note: note.clone(),
             order: HeadingOrder::new(&headings),
+            beside: beside(headings.as_slice()),
             index: Rc::new(kit::RowIndex::new(keys)),
             headings,
             rows,
@@ -120,7 +173,7 @@ impl Outline {
 
     fn section(&self, at: usize) -> &str {
         let start = self.headings.as_slice()[at].lines.start;
-        self.note.words[start..self.headings.section_end(at)].trim_end()
+        self.note.words[start..self.body(at).end].trim_end()
     }
 
     fn twins(&self, at: usize) -> &[usize] {
@@ -146,8 +199,24 @@ impl Outline {
         }
     }
 
-    fn label(&self, at: usize) -> String {
+    pub(crate) fn label(&self, at: usize) -> String {
         self.order.label(at, &self.headings.as_slice()[at])
+    }
+
+    pub(crate) fn labels(&self) -> impl Iterator<Item = String> {
+        (0..self.headings.as_slice().len()).map(|at| self.label(at))
+    }
+
+    pub(crate) fn revision(&self) -> BodyRevision {
+        self.note.revision
+    }
+
+    /// The words under the heading at `at`, with the sections in it.
+    fn body(&self, at: usize) -> Range<usize> {
+        let headings = self.headings.as_slice();
+        let after = self.beside[at].after;
+        let end = after.map_or(self.note.words.len(), |next| headings[next].lines.start);
+        headings[at].lines.end..end
     }
 
     fn find(&self, scene: Option<&Scene>) -> Option<usize> {
@@ -191,12 +260,24 @@ impl Outline {
     /// The section beside the one at `at`, on the same level and under the same heading.
     fn sibling(&self, at: usize, up: bool) -> Option<usize> {
         let headings = self.headings.as_slice();
-        let level = headings[at].level;
-        let beside = match up {
-            true => (0..at).rev().find(|other| headings[*other].level <= level),
-            false => self.headings.starting_at(self.headings.section_end(at)),
-        };
-        beside.filter(|other| headings[*other].level == level)
+        let same = |other: &usize| headings[*other].level == headings[at].level;
+        let Beside { before, after } = self.beside[at];
+        if up { before } else { after }.filter(same)
+    }
+
+    /// Where a step on the DM screen goes from the section at `at`, or why it goes nowhere.
+    pub(crate) fn step(&self, at: usize, step: Step) -> Result<usize, &'static str> {
+        let Beside { before, after } = self.beside[at];
+        match step {
+            Step::Previous => before.ok_or("This is the first section."),
+            // The title of the note comes before its sections, so the way on is into it.
+            Step::Next => {
+                let headings = self.headings.as_slice();
+                let into = at == 0 && headings[at].level == 1 && headings.len() > 1;
+                let next = into.then_some(1).or(after);
+                next.ok_or("This is the last section.")
+            }
+        }
     }
 }
 
@@ -320,25 +401,11 @@ pub(super) fn jump_to_heading(
     cx.notify();
 }
 
-/// The empty DM screen names a prepared session. Never follow a later change of destination.
-pub(crate) fn play_prepared(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_opens_with() != Some(id) {
-        return;
-    }
-    let sessions = &mut root.app.sessions;
-    if sessions.play_question(id, &root.app.timeline).is_some() {
-        sessions.open(id);
-        root.pages.sessions.planner.asks_to_play = Some(id);
-    } else {
-        sessions.select(Some(id));
-        go(root, id, true, cx);
-    }
-    if root.app.sessions.gv_explicit_play() != Some(id) {
-        root.show_page(crate::Page::Sessions, cx);
-    }
-}
-
 fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
+    if root.app.page == crate::Page::Screen {
+        let played = root.app.sessions.play_shown(id);
+        return started(root, id, played, cx);
+    }
     let sessions = &mut root.app.sessions;
     if sessions.gv_selected() != Some(id) {
         return;
@@ -349,9 +416,33 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
     }
     if show {
         // Show in play explicitly replaces even this session's last section.
-        root.pages.sessions.planner.live = None;
+        let state = &mut root.pages.sessions.planner;
+        (state.live, state.preview) = (None, None);
     }
     enter_screen(root, id, cx);
+}
+
+/// Play started where the DM is. A refusal shows with the session that it names: on its page, or
+/// in the Notes panel.
+fn started(
+    root: &mut SplatRoot,
+    id: Uuid,
+    played: Result<(), String>,
+    cx: &mut Context<SplatRoot>,
+) {
+    cx.notify();
+    match played {
+        Ok(()) => {
+            root.pages.sessions.planner.prep = Some(id);
+            began(root, id);
+        }
+        Err(why) => {
+            root.app.sessions.acts.refuse(why);
+            if !root.app.sessions.notes_open {
+                root.show_page(crate::Page::Sessions, cx);
+            }
+        }
+    }
 }
 
 pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
@@ -369,23 +460,25 @@ pub(super) fn play_controls(
     root: &mut SplatRoot,
     id: Uuid,
     words_only: bool,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Vec<kit::title::Action> {
-    let icon = |button: kit::Button| match words_only {
-        true => button.compact(),
-        false => button.icon(icons::RUN),
+) -> Vec<Action> {
+    // Of these acts, the one that the DM came to do has the frame.
+    let main = |words: &'static str| {
+        let button = kit::Button::secondary("session-play", words).density(Density::Read);
+        match words_only {
+            true => button.compact(),
+            false => button.icon(icons::RUN),
+        }
     };
     let sessions = &mut root.app.sessions;
     let playing = sessions.gv_explicit_play();
     if let Some(offer) = sessions.resume_offer().filter(|offer| offer.session == id) {
         let offer = offer.clone();
         let blocked = sessions.resume_blocked(id);
-        let resume = action("session-play", RESUME).blocked(blocked);
-        let resume = resume_button(resume, offer, true, cx);
+        let resume = resume_button(main(RESUME).blocked(blocked), offer, true, cx);
         return vec![
             end_button("session-end-play", root, cx).into(),
-            icon(resume).into(),
+            resume.into(),
         ];
     }
     let locked = sessions.gv_locked();
@@ -393,27 +486,21 @@ pub(super) fn play_controls(
     let press = cx.listener(move |root, _: &gpui::ClickEvent, _, cx| go(root, id, false, cx));
     if playing.is_some() {
         let back = match words_only {
-            true => action("session-play", "Return")
-                .name("Return to play")
-                .hint("Return to play"),
-            false => action("session-play", "Return to play"),
+            true => main("Return").name("Return to play").hint("Return to play"),
+            false => main("Return to play"),
         };
-        let back = icon(back).blocked(locked).on_click(press).into();
+        let back = back.blocked(locked).on_click(press).into();
         let end = playing == Some(id);
         let end = end.then(|| end_button("session-end-play", root, cx).into());
         return end.into_iter().chain([back]).collect();
     }
     let blocked = locked.or_else(|| sessions.play_blocked(Some(id)));
-    let play = action("session-play", "Play session").hint("Start play on the DM screen");
-    let play = icon(play).blocked(blocked);
+    let play = main("Play session").hint("Start play on the DM screen");
+    let play = play.blocked(blocked);
     let asks = root.app.sessions.play_question(id, &root.app.timeline);
-    let opens = root.pages.sessions.planner.asks_to_play.take() == Some(id);
     let Some(asks) = asks else {
         return vec![play.on_click(press).into()];
     };
-    if opens && blocked.is_none() {
-        kit::menu::open_popup(PLAY_POPUP, window, cx);
-    }
     let question = question(root, id, asks, cx);
     vec![kit::MenuButton::popover(PLAY_POPUP, play, question).into()]
 }
@@ -447,7 +534,7 @@ fn question(
         PlayQuestion::PlayedOn(date) => {
             let words = format!("This session was played. Its date is {date}.");
             let new = kit::Button::secondary("play-question-new", "New session").opens_form();
-            let new = new.on_click(close(|root, _, _| root.app.sessions.gv_start_new_session()));
+            let new = new.on_click(close(|root, _, cx| start_new(root, cx)));
             (words, new, "Play again")
         }
     };
@@ -562,7 +649,10 @@ fn outline_actions(
     }
     if show {
         let show = kit::Button::secondary("outline-show", "Show in play").density(Density::Read);
-        actions.push(show.on_click(cx.listener(move |root, _, _, cx| go(root, id, true, cx))));
+        actions.push(show.on_click(cx.listener(move |root, _, window, cx| {
+            go(root, id, true, cx);
+            super::super::screen::show_section(root, window, cx);
+        })));
     }
     actions
 }
@@ -593,7 +683,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         move |root, row, window, cx| {
             let base = acted.note.revision;
             if drawn_note(root, base).is_none() {
-                return;
+                return false;
             }
             match &acted.rows[row] {
                 Line::Heading(at) => {
@@ -609,15 +699,11 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                     cx.notify();
                 }
             }
+            true
         },
     )
+    .start_at(at.map(|at| format!("heading-{at}")))
     .indexed(move |_| index.clone());
-    if keys.active(root).is_none()
-        && let Some(at) = at
-        && let Some(row) = model.index.row_of(&format!("heading-{at}"))
-    {
-        keys.set_active(root, row);
-    }
     // Keep Link and the other actions near a short outline. A longer one
     // scrolls in the room left above the actions.
     let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));
@@ -693,7 +779,7 @@ pub(super) fn follow_play(root: &mut SplatRoot) {
         state.live = None;
     }
     if sessions.gv_selected() == Some(id)
-        && let Some(note) = sessions.gv_played_snapshot(id)
+        && let Some(note) = sessions.gv_shown_snapshot(id)
     {
         follow_section(state, sessions, &note, id);
     }
@@ -707,14 +793,8 @@ fn follow_section(
     id: Uuid,
 ) -> (Rc<Outline>, Option<usize>) {
     let model = state.outline(id, note);
-    if state.live.as_ref().is_none_or(|live| live.session != id)
-        && !model.headings.as_slice().is_empty()
-    {
-        let place = sessions.live_place();
-        let section = place.and_then(|place| place.section.as_ref());
-        let chosen = || model.scene(model.find(state.chosen.as_ref()).unwrap_or(0));
-        state.live = Some(section.map_or_else(chosen, |section| model.resumed_scene(section)));
-    }
+    state.live = state.shown_section(sessions, &model);
+    state.preview = None;
     let at = model.find(state.live.as_ref());
     if let Some(at) = at {
         let section = Section {
@@ -726,29 +806,30 @@ fn follow_section(
     (model, at)
 }
 
-fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
-    cx.notify();
-    let sessions = &mut root.app.sessions;
-    if let Err(why) = sessions.resume_play(offer) {
-        sessions.acts.refuse(why);
-        // The Session page and the Notes panel show the reason.
-        if !sessions.notes_open {
-            root.show_page(crate::Page::Sessions, cx);
-        }
-        return;
+/// The DM started play from the DM screen, so it starts at the section that the screen shows. The
+/// place is saved here: a fight can close Splat before that screen draws again.
+pub(crate) fn began(root: &mut SplatRoot, session: Uuid) {
+    let (state, sessions) = (&mut root.pages.sessions.planner, &mut root.app.sessions);
+    let look = state.preview.take_if(|look| look.session == session);
+    state.live = look.or(state.live.take());
+    if let Some(note) = sessions.gv_shown_snapshot(session) {
+        follow_section(state, sessions, &note, session);
     }
-    let state = &mut root.pages.sessions.planner;
-    let section = offer.section.as_ref().zip(sessions.gv_note_snapshot());
-    state.live =
-        section.map(|(section, note)| state.outline(offer.session, &note).resumed_scene(section));
-    state.prep = Some(offer.session);
-    root.app.lookup.close();
+}
+
+fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
+    let played = root.app.sessions.resume_play(offer);
+    let resumed = played.is_ok();
+    started(root, offer.session, played, cx);
+    if resumed && root.app.page != crate::Page::Screen {
+        root.app.lookup.close();
+    }
 }
 
 /// The words of an offer to resume, and the name of its session as it is now.
 fn last_played(root: &mut SplatRoot, offer: &Resume) -> (String, String) {
-    let note = root.app.sessions.gv_note_of(offer.session);
-    let label = note.map_or_else(|| offer.label.clone(), sessions::Note::label);
+    let name = root.app.sessions.gv_name_of(offer.session);
+    let label = name.unwrap_or_else(|| offer.label.clone());
     // The title of the note is its first section.
     let section = offer
         .section
@@ -770,6 +851,7 @@ fn resume_button(
     button.on_click(cx.listener(move |root, _, window, cx| {
         kit::menu::close_open_popup(window, cx);
         resume(root, &offer, cx);
+        let opens = opens && root.app.page != crate::Page::Screen;
         if opens && root.app.sessions.gv_explicit_play() == Some(offer.session) {
             enter_screen(root, offer.session, cx);
         }
@@ -780,109 +862,151 @@ fn end_button(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> ki
     action(id, "End play")
         .hint("End play of the session and open its note")
         .blocked(root.app.sessions.play_lock())
-        .on_click(cx.listener(|root, _, _, cx| {
-            if root.app.sessions.gv_end_play() {
-                root.show_page(crate::Page::Sessions, cx);
-            }
-        }))
+        .on_click(cx.listener(|root, _, _, cx| end_play(root, cx)))
 }
 
-/// The offer to go on with the session that was in play: its words, the reason that it must
-/// wait, and its buttons. `main`: it is the main act of the page.
-pub(crate) fn resume_offer(
-    root: &mut SplatRoot,
-    main: bool,
-    cx: &mut Context<SplatRoot>,
-) -> Option<(String, Option<&'static str>, [kit::Button; 2])> {
-    let offer = root.app.sessions.resume_offer()?.clone();
-    let blocked = root.app.sessions.resume_blocked(offer.session);
-    let (words, _) = last_played(root, &offer);
-    let resume = kit::Button::primary_when(main, "resume-session", RESUME).blocked(blocked);
-    let resume = resume_button(resume, offer, false, cx);
-    let density = if main { Density::Scan } else { Density::Read };
-    let buttons = [resume, end_button("play-end", root, cx)];
-    Some((
-        words,
-        blocked,
-        buttons.map(|button| button.density(density)),
-    ))
+fn end_play(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    if root.app.sessions.gv_end_play() {
+        root.show_page(crate::Page::Sessions, cx);
+    }
 }
 
-/// The offer in a place that would show the note.
+/// The offer to go on with the session that was in play, in a place that would show its note.
 pub(super) fn resume_message(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::Message> {
-    let (words, blocked, buttons) = resume_offer(root, false, cx)?;
+    let offer = root.app.sessions.resume_offer()?.clone();
+    let blocked = root.app.sessions.resume_blocked(offer.session);
+    let (words, _) = last_played(root, &offer);
     let words = [Some(&*words), blocked].into_iter().flatten();
     let words = words.collect::<Vec<_>>().join(" ");
-    let message = kit::Message::new(kit::Tone::Info, words);
-    Some(buttons.into_iter().fold(message, kit::Message::action))
+    let resume = kit::Button::secondary("resume-session", RESUME).blocked(blocked);
+    let resume = resume_button(resume, offer, false, cx).density(Density::Read);
+    let message = kit::Message::new(kit::Tone::Info, words).action(resume);
+    Some(message.action(end_button("play-end", root, cx)))
 }
 
-fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let (words, blocked, buttons) = resume_offer(root, false, cx)?;
-    let prompt = kit::h_flex()
-        .gap(S)
-        .child(kit::text::one_line(Type::Body, colors().text, words).min_w_0())
-        .children(buttons);
-    Some(play_line(prompt, blocked))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Previous,
+    Next,
 }
 
-/// The offer and the active play controls share one line above the grid.
-fn play_line(bar: gpui::Div, blocked: Option<&'static str>) -> AnyElement {
-    kit::v_flex()
-        .flex_none()
-        .pb(S)
-        .child(bar)
-        .children(blocked.map(kit::secondary_text))
-        .child(kit::rule())
-        .into_any_element()
+/// What the DM does with the section on the DM screen.
+#[derive(Clone, Copy)]
+pub(crate) enum SectionAct {
+    Step(Step),
+    /// A heading of the list, by its place in the note.
+    Take(usize),
+    /// The Session page, at the section. With no section it has the note, or what repairs it.
+    Open,
 }
 
-/// The play bar owns the selection. File problems need the Session page.
+/// Why the DM screen shows no section. A problem of the file needs the Session page.
 pub(crate) enum LiveIssue {
     NoSession,
     Note(&'static str),
-    Choice(&'static str),
+    /// The section went, or its name is repeated. The note has others.
+    Lost(Rc<Outline>),
 }
 
-/// The menu and every Current section tab read the same live choice. A suspended
-/// or conflicted draft must never stand in for the session in play.
-fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), LiveIssue> {
+impl LiveIssue {
+    pub(crate) fn words(&self) -> &'static str {
+        match self {
+            Self::NoSession => NO_SESSION,
+            Self::Note(words) => words,
+            Self::Lost(_) => {
+                "The last section is missing or its name is repeated. Choose a section."
+            }
+        }
+    }
+}
+
+/// The section on the DM screen. The tile, its name, the keys and each act read this one answer. A
+/// conflicted draft must never stand in for the session on the screen.
+fn live_at(root: &mut SplatRoot) -> Result<(Rc<Outline>, usize), LiveIssue> {
     let sessions = &mut root.app.sessions;
-    let Some(id) = sessions.gv_explicit_play() else {
-        return Err(if sessions.live_place().is_some() {
-            LiveIssue::Note("The session note is missing")
-        } else if sessions.resume_offer().is_some() {
-            LiveIssue::Choice("Choose Resume session in the play bar")
-        } else {
-            LiveIssue::NoSession
-        });
-    };
+    let on = sessions.on_screen();
+    let id = on.session().ok_or(LiveIssue::NoSession)?;
     let open = sessions.gv_selected() == Some(id);
-    let Some(note) = sessions.gv_played_snapshot(id) else {
+    let Some(note) = sessions.gv_shown_snapshot(id) else {
         return Err(LiveIssue::Note(match open && sessions.gv_conflict() {
+            _ if sessions.gv_note_of(id).is_none() => NO_NOTE,
             true => "The session note changed on disk",
             false => "The session note could not be opened",
         }));
     };
     let state = &mut root.pages.sessions.planner;
-    if !open {
-        return Ok(follow_section(state, sessions, &note, id));
+    let (model, at) = if on == OnScreen::Playing(id) && !open {
+        follow_section(state, sessions, &note, id)
+    } else {
+        let model = state.outline(id, &note);
+        let at = model.find(state.shown_section(sessions, &model).as_ref());
+        (model, at)
+    };
+    match at {
+        Some(at) => Ok((model, at)),
+        None if model.headings.as_slice().is_empty() => {
+            Err(LiveIssue::Note("Add a section to the session note"))
+        }
+        None => Err(LiveIssue::Lost(model)),
     }
-    let model = state.outline(id, &note);
-    let at = model.find(state.live.as_ref());
-    Ok((model, at))
 }
 
-pub(crate) fn has_current_section(root: &mut SplatRoot) -> bool {
-    matches!(live_outline(root), Ok((_, Some(_))))
+/// The name of the section on the DM screen.
+pub(crate) fn section_name(root: &mut SplatRoot) -> Option<String> {
+    let (model, at) = live_at(root).ok()?;
+    Some(model.label(at))
+}
+
+/// The one way from the section on the DM screen to another one, or to its note. A refusal moves
+/// nothing and says why. `list`: the words that the open list of the act was drawn from.
+pub(crate) fn section_act(
+    root: &mut SplatRoot,
+    act: SectionAct,
+    list: Option<BodyRevision>,
+    cx: &mut Context<SplatRoot>,
+) -> Result<(), &'static str> {
+    let live = live_at(root);
+    if let (Ok((model, _)) | Err(LiveIssue::Lost(model)), Some(drawn)) = (&live, list)
+        && model.note.revision != drawn
+    {
+        return Err("The note changed. Open the list again.");
+    }
+    let (model, to) = match (live, act) {
+        (Ok((model, at)), SectionAct::Open) => {
+            let sessions = &mut root.app.sessions;
+            sessions.gv_go_to_note(model.session)?;
+            sessions.gv_write_under(model.body(at).start);
+            root.show_page(crate::Page::Sessions, cx);
+            return Ok(());
+        }
+        (Err(_), SectionAct::Open) => {
+            show_session(root, cx);
+            return Ok(());
+        }
+        (Ok((model, _)) | Err(LiveIssue::Lost(model)), SectionAct::Take(to)) => (model, to),
+        (Ok((model, at)), SectionAct::Step(step)) => {
+            let to = model.step(at, step)?;
+            (model, to)
+        }
+        (Err(issue), _) => return Err(issue.words()),
+    };
+    let took = Some(model.scene(to));
+    let playing = root.app.sessions.live_place().is_some();
+    let state = &mut root.pages.sessions.planner;
+    match playing {
+        true => state.live = took,
+        false => state.preview = took,
+    }
+    Ok(())
 }
 
 /// The reader keeps the whole source so Markdown references outside the section resolve.
 pub(crate) struct LiveSection {
-    pub(crate) label: String,
+    pub(crate) outline: Rc<Outline>,
+    pub(crate) at: usize,
     pub(crate) revision: BodyRevision,
     pub(crate) scene: Scene,
     pub(crate) words: Arc<str>,
@@ -894,11 +1018,7 @@ pub(crate) fn live_section(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> Result<LiveSection, LiveIssue> {
-    let (model, at) = live_outline(root)?;
-    let at = at.ok_or(match model.headings.as_slice().is_empty() {
-        true => LiveIssue::Note("Add a section to the session note"),
-        false => LiveIssue::Choice("Choose a section in the play bar"),
-    })?;
+    let (model, at) = live_at(root)?;
     let revision = model.note.revision;
     let note = root.app.sessions.gv_note_of(model.session);
     let from = note.and_then(|note| super::note::document(&root.app.campaigns, &note.path));
@@ -908,109 +1028,196 @@ pub(crate) fn live_section(
         reminders.live(&index, revision, scene, from, words, cx)
     });
     Ok(LiveSection {
-        label: model.label(at),
         revision,
         scene: model.scene(at),
         words: model.note.words.clone(),
-        body: model.headings.as_slice()[at].lines.end..model.headings.section_end(at),
+        body: model.body(at),
         reminder,
+        outline: model,
+        at,
     })
 }
 
-/// The menu of the sections, which moves play to the one that the DM takes.
-fn section_menu(
-    model: Rc<Outline>,
-    at: Option<usize>,
-    (title, label): (String, &str),
-    cx: &Context<SplatRoot>,
-) -> kit::MenuButton {
-    let trigger = kit::Button::secondary("play-current", title)
-        .icon(icons::DOWN)
-        .hint(format!("Choose a section in {label}"))
-        .density(Density::Read)
-        .fit();
-    let host = cx.weak_entity();
-    kit::MenuButton::new("play-scenes", trigger).items_when_open(move || {
-        let take = |to: usize| {
-            let (host, model) = (host.clone(), model.clone());
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                let taken = host.update(cx, |root, cx| {
-                    let now = root.app.sessions.gv_played_snapshot(model.session);
-                    if now.is_some_and(|now| now.revision == model.note.revision) {
-                        root.pages.sessions.planner.live = Some(model.scene(to));
-                        cx.notify();
-                    }
-                });
-                taken.ok();
-            }
-        };
-        let sections = 0..model.headings.as_slice().len();
-        let item = |to| {
-            kit::MenuItem::keyed(format!("live-{to}"), model.label(to))
-                .checked(at == Some(to))
-                .on_click(take(to))
-        };
-        sections.map(item).collect()
-    })
-}
+/// The page width at which the bar has room for each of its acts.
+const WIDE_BAR: Pixels = px(1000.);
+/// Under this width, beside a panel, the bar leaves out the date of the session.
+const DATED_BAR: Pixels = px(640.);
 
-pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let Some(place) = root.app.sessions.live_place().cloned() else {
-        return resume_prompt(root, cx);
+/// The bar over the grid: the session that the DM screen shows, and how to start, resume or end
+/// its play. It is one line in each state, so no tile moves when play starts: the names give way,
+/// and a narrow bar has the lesser acts in its menu.
+pub(crate) fn play_bar(
+    root: &mut SplatRoot,
+    page: Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let compact = page < WIDE_BAR;
+    let on = root.app.sessions.on_screen();
+    let Some(id) = on.session() else {
+        let words = kit::text::one_line(Type::Strong, colors().text, NO_SESSION);
+        let actions = resume_fight(root, cx).into_iter();
+        let actions = actions.chain([new_session(root, cx).into()]).collect();
+        let bar = kit::h_flex().min_h(Density::Read.control()).child(words);
+        return play_line(bar.child(at_end(actions)), None, cx);
     };
-    let missing = || format!("{} · Note missing", place.label);
-    let note = root.app.sessions.gv_note_of(place.session);
-    let label = note.map_or_else(missing, sessions::Note::label);
+    let playing = on == OnScreen::Playing(id);
+    let sessions = &mut root.app.sessions;
+    let date = sessions.gv_note_of(id).map(|note| note.date.clone());
+    let mut label = sessions
+        .gv_name_of(id)
+        .unwrap_or_else(|| "Session".to_owned());
+    if date.is_none() {
+        label.push_str(" · Note missing");
+    }
     let prep = action("play-prep", "Prep")
         .icon(icons::HISTORY_BACK)
-        .on_click(cx.listener(|root, _, _, cx| {
+        .on_click(cx.listener(move |root, _, _, cx| {
             let sessions = &mut root.app.sessions;
-            let prep = root.pages.sessions.planner.prep;
+            let prep = root.pages.sessions.planner.prep.filter(|_| playing);
+            let prep = prep.or((!playing).then_some(id));
             if let Some(prep) = prep.filter(|prep| sessions.gv_note_of(*prep).is_some()) {
                 sessions.select(Some(prep));
             }
             root.show_page(crate::Page::Sessions, cx);
         }));
-    let mut bar = kit::button::inset_toolbar(prep).flex_wrap();
-    let current = live_outline(root).ok();
-    let title = current
-        .as_ref()
-        .and_then(|(model, at)| Some(model.label((*at)?)));
-    if title.as_deref() != Some(label.as_str()) {
-        let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
-        bar = bar.child(words.max_w(theme::LIST_MEASURE));
+    let mut bar = kit::button::inset_toolbar(prep);
+    let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
+    let words = words.id("play-session").min_w_0();
+    bar = bar.child(words.with_tooltip(label));
+    let mut actions = Vec::new();
+    if !compact {
+        let notes = action("play-notes", "Notes")
+            .key("Ctrl+J")
+            .selected(root.app.sessions.notes_open)
+            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
+        actions.push(notes.into());
+        actions.extend(resume_fight(root, cx));
     }
-    if let Some((model, at)) = current {
-        if root.pages.sessions.planner.live.is_some() && at.is_none() {
-            let why = "The last section is missing or its name is repeated.";
-            bar = bar.child(kit::secondary_text(why));
-        }
-        if !model.headings.as_slice().is_empty() {
-            let title = title.unwrap_or_else(|| "Choose section".to_owned());
-            let menu = section_menu(model, at, (title, &label), cx);
-            bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
-        }
+    let mut blocked = None;
+    if playing {
+        let stop = root.app.sessions.recording().then(|| {
+            kit::Button::secondary("play-stop", "Stop recording")
+                .icon(icons::STOP_RECORDING)
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.stop_recording(&root.ctx)
+                }))
+        });
+        actions.extend(stop.map(Action::from));
+        actions.push(end_button("play-end", root, cx).into());
+    } else {
+        let waits = root.app.sessions.resume_offer().is_some();
+        let stage = root.app.sessions.stage(id, &root.app.timeline);
+        let stands = match (waits, stage) {
+            (true, _) => Some("Last played".to_owned()),
+            (false, Some(stage)) if page < DATED_BAR => Some(stage.word().to_owned()),
+            (false, Some(stage)) => Some([stage.word(), &date.unwrap_or_default()].join(" · ")),
+            (false, None) => date,
+        };
+        bar = bar.children(stands.map(|words| kit::secondary_text(words).flex_none()));
+        blocked = root.app.sessions.resume_blocked(id);
+        // The act that starts play is the last one.
+        let mut controls = play_controls(root, id, false, cx);
+        let first = controls.len() - 1;
+        actions.extend(controls.drain(if compact { first.. } else { 0.. }));
     }
-    let notes = action("play-notes", "Notes")
-        .key("Ctrl+J")
-        .selected(root.app.sessions.notes_open)
-        .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
-    let resume = super::super::screen::resume_button(root, false, cx);
-    let resume = resume.map(|button| button.density(Density::Read));
-    let stop = root.app.sessions.recording().then(|| {
-        kit::Button::secondary("play-stop", "Stop recording")
-            .icon(icons::STOP_RECORDING)
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.stop_recording(&root.ctx)
-            }))
+    if compact || !playing {
+        actions.push(more_menu(root, playing, compact, cx).into());
+    }
+    play_line(bar.child(at_end(actions)), blocked, cx)
+}
+
+pub(crate) const NO_SESSION: &str = "No session yet";
+pub(crate) const NO_NOTE: &str = "The session note is missing";
+
+fn at_end(actions: Vec<Action>) -> gpui::Div {
+    kit::title::action_group(actions).gap(S).ml_auto()
+}
+
+/// Under the bar: why play cannot start, with the way to the page that repairs it.
+fn play_line(bar: gpui::Div, blocked: Option<&'static str>, cx: &Context<SplatRoot>) -> AnyElement {
+    let blocked = blocked.map(|why| {
+        let open = kit::Link::new("play-repair", "Open Session")
+            .on_click(cx.listener(|root, _, _, cx| show_session(root, cx)));
+        let line = kit::wrapping_row().gap_x(S);
+        line.child(kit::secondary_text(why)).child(open.small())
     });
-    // End play stays with the other live controls when a long section warning wraps.
-    let end = end_button("play-end", root, cx);
-    let actions = [Some(notes), resume, stop, Some(end)];
-    let actions = kit::button::inline_line(actions.into_iter().flatten())
-        .ml_auto()
-        .max_w_full()
-        .justify_end();
-    Some(play_line(bar.child(actions), None))
+    kit::v_flex()
+        .flex_none()
+        .pb(S)
+        .child(bar)
+        .children(blocked)
+        .child(kit::rule())
+        .into_any_element()
+}
+
+/// The Session page, at the note of the session on the DM screen.
+pub(crate) fn show_session(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    // While another note waits for a choice, that page has the choice.
+    let _ = root.app.sessions.gv_go_to_shown();
+    root.show_page(crate::Page::Sessions, cx);
+}
+
+/// The most of a bar that the name of a fight takes. Its hint has the whole name.
+const FIGHT_WIDTH: Pixels = px(240.);
+
+fn resume_fight(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Action> {
+    let button = Paused::of(root)?.button(cx).density(Density::Read);
+    Some(div().max_w(FIGHT_WIDTH).child(button).into())
+}
+
+fn new_session(root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::Button {
+    let locked = root.app.sessions.gv_locked();
+    kit::Button::secondary("screen-new-session", "New session")
+        .opens_form()
+        .icon(icons::ADD)
+        .density(Density::Read)
+        .blocked(locked.then_some(OTHERS_WAIT))
+        .on_click(cx.listener(|root, _, _, cx| start_new(root, cx)))
+}
+
+fn start_new(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    root.app.sessions.gv_start_new_session();
+    root.show_page(crate::Page::Sessions, cx);
+}
+
+const OTHERS_WAIT: &str = "Other sessions wait until you choose what to keep.";
+
+/// What the bar has no room for, or what the DM needs less.
+fn more_menu(
+    root: &mut SplatRoot,
+    playing: bool,
+    compact: bool,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let mut menu = kit::MenuButton::more("play-more", "play-more-button", "this session");
+    if !playing {
+        let locked = root.app.sessions.gv_locked().then_some(OTHERS_WAIT);
+        let new = kit::MenuItem::new("New session…").blocked(locked);
+        menu = menu.item(new.on_click(cx.listener(|root, _, _, cx| start_new(root, cx))));
+    }
+    let instead = root.app.sessions.gv_instead();
+    if let Some((id, label)) = instead.and_then(|id| {
+        let note = root.app.sessions.gv_note_of(id)?;
+        Some((id, note.label()))
+    }) {
+        let blocked = root.app.sessions.resume_blocked(id);
+        let play = kit::MenuItem::new(format!("Play “{label}” instead")).blocked(blocked);
+        menu = menu.item(play.on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx))));
+    }
+    if compact {
+        if root.app.sessions.resume_offer().is_some() {
+            let end = kit::MenuItem::new("End play").blocked(root.app.sessions.play_lock());
+            menu = menu.item(end.on_click(cx.listener(|root, _, _, cx| end_play(root, cx))));
+        }
+        if let Some(paused) = Paused::of(root) {
+            let item = kit::MenuItem::new(paused.words).blocked(paused.blocked);
+            menu = menu.item(item.on_click(Paused::press(paused.target, cx)));
+        }
+        let notes = kit::MenuItem::new("Notes").key("Ctrl+J");
+        menu = menu.item(notes.on_click(cx.listener(|root, _, window, cx| {
+            root.notes_key(window, cx);
+        })));
+    }
+    menu
 }

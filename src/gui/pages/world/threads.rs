@@ -25,9 +25,21 @@ pub(crate) struct Fields {
     drafts: BTreeMap<Key, String>,
     pub(crate) acts: Acts<Fields>,
     focus: bool,
+    origin: kit::pane_step::Detour<Option<Key>>,
 }
 
 impl Fields {
+    pub(super) fn show(
+        &mut self,
+        key: Option<Key>,
+        page: &gpui::FocusHandle,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        let open = key.is_some_and(|key| self.drafts.contains_key(&key));
+        self.origin.show(key, open, page, window, cx);
+    }
+
     /// Closes the draft. Words that the DM typed leave an Undo.
     fn close(&mut self, key: Key, name: &str, untouched: bool) {
         let Some(words) = self.drafts.remove(&key).filter(|_| !untouched) else {
@@ -244,7 +256,8 @@ pub(super) fn render(
                 },
             ))
         };
-        return Some(column.child(kit::button::line([button])).into_any_element());
+        let add = kit::button::flush_line([button]);
+        return Some(column.child(add).into_any_element());
     };
     let focus = std::mem::take(&mut fields.focus);
     let untouched = words.trim().is_empty() || words.trim() == link;
@@ -257,7 +270,8 @@ pub(super) fn render(
     let save = kit::Button::secondary("world-thread-save", "Save thread")
         .on_click(act(cx, move |root, _, index, _, _| add(root, index, key)));
     let editor = format!("world-thread-{campaign}-{id}-{}", key.2);
-    let field = kit::TextField::new(gpui::ElementId::Name(editor.into()), words)
+    let editor = host.id(gpui::ElementId::Name(editor.into()));
+    let field = kit::TextField::new(editor, words)
         .name("Thread")
         .placeholder("Link the people involved")
         .focus(focus)
@@ -268,18 +282,18 @@ pub(super) fn render(
         }))
         .on_enter(on_key(cx, move |root, _, index, _, _| {
             add(root, index, key)
-        }))
-        .on_escape(on_key(cx, move |root, _, _, window, cx| {
-            if untouched {
-                root.pages.world.threads.close(key, "", true);
-            }
-            window.focus(&root.focus, cx);
         }));
-    let field = gpui::div()
+    let leave = on_key(cx, move |root, _, _, window, cx| {
+        if untouched {
+            root.pages.world.threads.close(key, "", true);
+        }
+        window.focus(&root.focus, cx);
+    });
+    let form = kit::pane_step::form(Default::default(), leave)
         .on_action(act::<crate::gui::Save>(cx, move |root, _, index, _, _| {
             add(root, index, key)
         }))
         .child(field);
     let actions = kit::button::form_actions(discard, save);
-    Some(column.child(field).child(actions).into_any_element())
+    Some(column.child(form.child(actions)).into_any_element())
 }

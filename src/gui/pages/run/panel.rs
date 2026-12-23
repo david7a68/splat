@@ -91,7 +91,14 @@ pub(super) fn render(
         top = top.child(setup_top(run, panel, index, inner, window, cx));
     }
 
-    let mut body = kit::v_flex().w_full().gap(theme::XS);
+    let mut body = match panel {
+        Panel::Groups | Panel::Record | Panel::Conditions => {
+            kit::pane_step::form(Default::default(), super::on_run_plain(cx, leave))
+        }
+        _ => kit::v_flex(),
+    }
+    .w_full()
+    .gap(theme::XS);
     if setup && !matches!(panel, Panel::Groups | Panel::Log) {
         body = body.children(sync_block(run, cx));
     }
@@ -218,15 +225,21 @@ fn close(title: &str, cx: &mut Context<SplatRoot>) -> kit::IconButton {
         icons::CLOSE,
         format!("Close {title}"),
     )
-    .on_click(on_run(cx, |run| match run.page.panel {
+    .on_click(on_run(cx, leave))
+}
+
+pub(super) fn leave(run: &mut Run) {
+    match run.page.panel {
         Panel::Groups => run.close_arrivals(),
         panel => {
             if panel == Panel::Record {
                 run.follow_with_keyboard();
+            } else if panel == Panel::Conditions {
+                run.page.focus = Some(crate::encounter_run::FocusTarget::Amount);
             }
             run.page.show(Panel::Reference);
         }
-    }))
+    }
 }
 
 pub(super) fn heading(panel: Panel, title: String, cx: &mut Context<SplatRoot>) -> gpui::Div {
@@ -522,7 +535,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
                 .density(Density::Read)
                 .hint("Choose who gets this damage. Enter applies it.");
             let mut menu = kit::MenuButton::new("run-transfer-menu", button);
-            for &index in &run.state().order {
+            for index in run.state().listed() {
                 let p = &run.rows()[index];
                 let (key, name) = (p.key.clone(), p.shown_name());
                 let item = kit::MenuItem::keyed(key.clone(), name.clone())

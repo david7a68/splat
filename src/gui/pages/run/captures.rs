@@ -8,11 +8,12 @@ use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::kit::{self, probe};
-use crate::gui::theme;
+use crate::gui::{icons, theme};
 use crate::rolls::Mode;
 use gpui::{point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
+use splat_campaign::encounter_run::NOBODY_ACTS;
 use splat_campaign::file_batch::outside;
 use std::sync::Arc;
 
@@ -313,9 +314,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     shell.expect_contains("→ 40 ft · add by hand");
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
-    shell.click(
-        Query::child("run-stat-block-actor_rival", "action-text-4", "+4").role(gpui::Role::Link),
-    );
+    shell.click(Query::child("run-stat-block-actor_rival", "prose-9", "+4").role(gpui::Role::Link));
     assert_eq!(shell.read_run(|run| run.card_roll().unwrap().flat), 4);
     shell.click_starting("Scorching Sickle");
     shell.click(HERO);
@@ -503,7 +502,7 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     assert_eq!(selected(&mut shell), "Copy 50");
     give(&mut shell, "Copy 50", "Petrified");
     shell.press("ctrl-k escape");
-    shell.press("shift-f10 end enter");
+    shell.press("shift-f10 end up enter");
     assert!(shell.lookup_open());
     shell.press("tab end");
     let read = shell.update(|root, _, _| {
@@ -770,6 +769,48 @@ fn fight_layouts() {
         if shell.lookup_open() {
             shell.press("ctrl-k escape escape");
         }
+
+        // A hero who is down keeps the place and the colours. A dead monster goes to the end when
+        // its turn is over.
+        enter(shell, HERO, "=0");
+        let down = index(shell, HERO);
+        play(shell, Command::DeathSaves(down, 1, 2));
+        enter(shell, OTHER, "99");
+        assert_eq!(turn(shell).as_deref(), Some(OTHER));
+        // With nobody else who acts, it keeps the heading, and the reason stands where `Next` was.
+        let others = on_run(shell, |run| {
+            let order = run.state().order.clone();
+            let others = order.into_iter().filter(|row| Some(*row) != run.current());
+            let others = Vec::from_iter(others);
+            for row in &others {
+                run.run_command(Command::Presence(*row, false));
+            }
+            others.len()
+        });
+        whole(shell, &[NOBODY_ACTS]);
+        shell.capture_step("fight-phases__11a-nobody-acts");
+        on_run(shell, |run| (0..others).for_each(|_| run.undo()));
+        shell.press("ctrl-enter");
+        let last = shell.read_run(|run| run.state().listed().pop());
+        assert_eq!(last, Some(index(shell, OTHER)));
+        select(shell, OTHER);
+        whole(shell, &["Name of Cinder Wolf 2"]);
+        shell.capture_step("fight-phases__11-dead");
+        // The row of the hero counts the death saves, also beside a number that waits.
+        select(shell, HERO);
+        let counts = [(icons::CLOSE, "2 failed"), (icons::OK, "1 saved")];
+        let counts = counts.map(|(mark, words)| {
+            let long = format!("{mark} {words}");
+            let short = long.rsplit_once(' ').unwrap().0.to_owned();
+            let shown = if shell.has_target(&long) { long } else { short };
+            shell.expect_unclipped(&shown)
+        });
+        assert!(counts[0].right() <= counts[1].left());
+        select(shell, OTHER);
+        shell.right_click(OTHER);
+        whole(shell, &["Keep its turns", "Remove from fight"]);
+        shell.capture_step("fight-phases__12-dead-menu");
+        shell.press("escape");
 
         // One press reaches the outcome; the result keeps the roster and its Undo.
         shell.click("End fight…");

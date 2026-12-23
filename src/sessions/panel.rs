@@ -148,9 +148,11 @@ impl Sessions {
     }
 
     pub fn toggle_agenda(&mut self) {
+        // An act that changed the rows while they were hidden asked for one of them. That is over.
+        self.scenes.reveal = None;
         self.agenda = match self.agenda {
-            Agenda::Closed => Agenda::FocusAdd,
-            Agenda::FocusAdd | Agenda::Open => Agenda::Closed,
+            Agenda::Closed => Agenda::Open,
+            Agenda::Open => Agenda::Closed,
         };
     }
 
@@ -167,7 +169,7 @@ impl Sessions {
         if self.resume_offer().is_some() {
             return NotesPanel::Waits;
         }
-        if self.selected.is_none() && self.notes.is_empty() {
+        if self.gv_none_yet() {
             return NotesPanel::NoSession;
         }
         if self.selected.is_none() || self.notes_session() != self.selected {

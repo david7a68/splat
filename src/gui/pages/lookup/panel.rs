@@ -68,6 +68,7 @@ pub(crate) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages.lookup.room = width;
     let owns_keys = super::has_keyboard(root, window, cx);
     let form = root.app.page == crate::Page::Screen && root.pages.screen.form.is_some();
     let lookup = &mut root.app.lookup;
@@ -196,7 +197,7 @@ pub(crate) fn view(
     }
     column = column.child(kit::rule());
     if open_line {
-        column = column.children(open_action(&root.app.lookup, true, cx));
+        column = column.children(open_action(&root.app, true, cx));
     }
     column = column.children(super::super::screen::placement::section_pins(root, cx));
     if let Some(npc) = root.app.lookup.generated() {
@@ -240,7 +241,7 @@ fn title_line(
 ) -> (gpui::Div, bool) {
     let lookup = &root.app.lookup;
     let session = root.app.page == crate::Page::Sessions;
-    let open_line = lookup.open_action_label().is_some_and(|words| {
+    let open_line = opens(&root.app).is_some_and(|(words, _)| {
         let buttons = if session { 4.0 } else { 3.0 };
         let title = kit::measure::width(window, Type::Heading, "Lookup");
         let buttons = (Density::Read.control() + XS) * buttons;
@@ -249,7 +250,7 @@ fn title_line(
     let open = if open_line {
         None
     } else {
-        open_action(lookup, false, cx)
+        open_action(&root.app, false, cx)
     };
     let history = [Step::Back, Step::Forward].map(|step| {
         history_button(step, false, owns_keys, lookup.can_step(step)).on_click(
@@ -348,16 +349,37 @@ fn search_line(
         .into_any_element()
 }
 
+/// The party member whose note Lookup shows.
+fn member(app: &crate::Splat) -> Option<String> {
+    let shown = matches!(app.lookup.showing(), Showing::Entry(_));
+    let note = app.lookup.current_id().filter(|_| shown)?;
+    Some(app.party.member_of(note)?.1)
+}
+
+/// The page that has what the reader shows, as the words of its button, and why it cannot open.
+pub(crate) fn opens(app: &crate::Splat) -> Option<(&'static str, Option<String>)> {
+    if member(app).is_some() {
+        return Some(("Open in Party", None));
+    }
+    Some((app.lookup.open_action_label()?, app.lookup.open_reason()))
+}
+
 pub(crate) fn open_action(
-    lookup: &Lookup,
+    app: &crate::Splat,
     own_line: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let words = lookup.open_action_label()?;
+    let (words, blocked) = opens(app)?;
     let action = Button::quiet("lookup-open", words)
         .density(Density::Read)
-        .blocked(lookup.open_reason())
-        .on_click(kit::clicked(cx, move |root| {
+        .blocked(blocked)
+        .on_click(cx.listener(move |root, _, _, cx| {
+            cx.notify();
+            if let Some(id) = member(&root.app) {
+                root.app.lookup.close();
+                crate::gui::pages::party::open_member(root, id, cx);
+                return;
+            }
             let state = &root.pages.lookup;
             let written = state.written.as_ref();
             let written = written.filter(|view| view.key.1 == root.app.lookup.here.seen.passage);
@@ -545,6 +567,7 @@ fn recent(
             root.app.lookup.open_recent(&places[row]);
             super::focus_reader(root, window, cx);
             cx.notify();
+            true
         },
     )
     .indexed(move |_| index.clone());
@@ -612,10 +635,12 @@ fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Ke
         page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
         move |root: &mut SplatRoot, row, window, cx| {
-            if root.app.lookup.open_result(shown, row) {
+            let opened = root.app.lookup.open_result(shown, row);
+            if opened {
                 super::focus_reader(root, window, cx);
                 cx.notify();
             }
+            opened
         },
     )
     .opens_as_it_moves(

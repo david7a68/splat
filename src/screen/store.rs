@@ -101,7 +101,6 @@ impl TabKey {
 }
 
 pub enum View {
-    NotPlayed,
     Fault(Unreadable),
     Grid(ShownGrid),
 }
@@ -427,12 +426,9 @@ impl DmScreen {
         self.follow.go_to_its_wake()
     }
 
-    pub fn view(&self, campaign: Option<Uuid>, grid: bool, kept: &Kept) -> Option<View> {
+    pub fn view(&self, campaign: Option<Uuid>, kept: &Kept) -> Option<View> {
         let campaign = campaign?;
         self.root.as_ref()?;
-        if !grid {
-            return Some(View::NotPlayed);
-        }
         match self.displayed() {
             Ok(screen) => {
                 let shown = self.preview(campaign, kept.shown(campaign, screen));

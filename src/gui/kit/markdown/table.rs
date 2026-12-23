@@ -197,8 +197,8 @@ fn sum(widths: &[Pixels]) -> Pixels {
     widths.iter().fold(px(0.0), |all, width| all + *width)
 }
 
-/// Fit the columns to `available`. An open table keeps its `previous` widths while the DM types,
-/// except where a new word would be cut off.
+/// Fit the columns to `available`. A column of an open table grows with the words that the DM types
+/// while there is room, and does not shrink from its `previous` width.
 pub(super) fn lay_out(
     table: &Table,
     available: Pixels,
@@ -236,7 +236,18 @@ pub(super) fn lay_out(
     let (total, floors) = (sum(&natural), sum(&floor));
     let mut widths: Vec<Pixels> = if let Some(held) = previous {
         let held = held.iter().zip(&floor);
-        held.map(|(width, floor)| (*width).max(*floor)).collect()
+        let held: Vec<_> = held.map(|(held, floor)| (*held).max(*floor)).collect();
+        let wants = held.iter().zip(&natural);
+        let wants = wants.map(|(held, natural)| (*natural - *held).max(px(0.0)));
+        let (spare, wanted) = (
+            (room - sum(&held)).max(px(0.0)),
+            sum(&wants.clone().collect::<Vec<_>>()),
+        );
+        let share = (spare / wanted.max(px(1.0))).min(1.0);
+        held.iter()
+            .zip(wants)
+            .map(|(held, more)| *held + more * share)
+            .collect()
     } else if total <= room {
         natural
     } else {
@@ -446,7 +457,7 @@ pub(super) fn draw(
         line.py(XS)
             .border_b(HAIRLINE_WIDTH)
             .border_color(c.hairline)
-            .when(matched(row), |line| line.bg(c.selected))
+            .children(matched(row).then(|| draw.grounds.under(c.selected, Pixels::ZERO)))
     };
     let rows = 0..table.rows.len();
     // The scroll bar has its own room below the last row.

@@ -18,6 +18,7 @@ pub(super) const PANE: &str = "PartyInventory";
 
 #[derive(Default)]
 pub(crate) struct State {
+    campaign: Option<uuid::Uuid>,
     /// On screen: true in the place of the sheet, false beside it.
     pub(super) shown: Option<bool>,
     pub(super) keys: kit::KeyList,
@@ -30,9 +31,13 @@ pub(crate) struct State {
 
 pub(super) fn poll(root: &mut SplatRoot) {
     let state = &mut root.pages.party.inventory;
-    if !root.app.party.reader.inventory.open {
-        *state = State::default();
-    } else if root.app.page != crate::Page::Party {
+    let reader = &root.app.party.reader;
+    if state.campaign != reader.local_scope() {
+        *state = State {
+            campaign: reader.local_scope(),
+            ..State::default()
+        };
+    } else if !reader.inventory.open || root.app.page != crate::Page::Party {
         (state.shown, state.focus, state.hovered) = (None, false, None);
     }
 }
@@ -205,17 +210,15 @@ pub(super) fn pane(
             )
             .no_menus();
     }
-    let mut pane = kit::v_flex()
-        .key_context(PANE)
+    let leave = kit::on_window_act(cx, |root, window, cx| {
+        escape(root, window, cx);
+    });
+    let mut pane = kit::pane_step::form(gpui::KeyContext::parse(PANE).unwrap(), leave)
         .size_full()
         .max_w(LIST_MEASURE)
         .gap(S)
-        .child(header(root, &keys, title, wide, blocked, cx));
+        .child(header(root, &keys, title, blocked, cx));
     let inv = &root.app.party.reader.inventory;
-    if let Some(bag) = inv.catalog_bag() {
-        let words = format!("Adding to {}", bag.name);
-        pane = pane.child(kit::text::one_line(Type::Small, colors().muted, words));
-    }
     if let Some(status) = blocked.filter(|_| inv.error.is_none()) {
         pane = pane.child(kit::secondary_text(status));
     }
@@ -244,7 +247,6 @@ fn header(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
     title: &'static str,
-    wide: bool,
     blocked: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
@@ -282,12 +284,29 @@ fn header(
             .focus_selected(std::mem::take(&mut root.pages.party.inventory.focus));
         div().flex_1().min_w_0().child(keys.field(field, cx))
     };
-    let heading = kit::text(Type::Title, colors().text, title).flex_none();
-    kit::wrapping_row()
-        .gap(S)
-        .child(kit::button::flush_line([action]).w(px(120.0)).flex_none())
-        .children(wide.then_some(heading))
-        .child(search)
+    let inv = &root.app.party.reader.inventory;
+    let bag = inv.catalog_bag();
+    let detail = match bag.map(|bag| format!("Adding to {}", bag.name)) {
+        None if !adding => stock_count(inv),
+        bag => bag,
+    };
+    let c = colors();
+    let detail = detail.map(|words| kit::text::one_line(Type::Small, c.muted, words).min_w_0());
+    let title = kit::text(Type::Title, c.text, title).flex_none();
+    let title = kit::h_flex().gap(S).child(title).children(detail);
+    let act = kit::h_flex().gap(S).child(search).child(action);
+    kit::v_flex().gap(XS).child(title).child(act)
+}
+
+fn stock_count(inv: &Inventory) -> Option<String> {
+    let bags = inv.containers();
+    let stacks = inv.count().filter(|n| *n > 0)? - bags;
+    let words = [
+        crate::design::count(stacks, "stack", "stacks"),
+        crate::design::count(bags, "container", "containers"),
+    ];
+    let words = words.into_iter().filter(|words| !words.is_empty());
+    Some(words.collect::<Vec<_>>().join(" · "))
 }
 
 fn rows(
@@ -386,7 +405,12 @@ fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
 }
 
 /// Enter shows the facts of any stack. A click leaves a row with a count or a + to its controls.
-fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context<SplatRoot>) {
+fn choose(
+    root: &mut SplatRoot,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
     let reader = &mut root.app.party.reader;
     let free = reader.inventory_blocked().is_none();
     let inv = &mut reader.inventory;
@@ -399,6 +423,7 @@ fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context
         StockAct::Details.run(&item, root);
     }
     cx.notify();
+    true
 }
 
 fn stock_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {

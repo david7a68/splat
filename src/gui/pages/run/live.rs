@@ -34,7 +34,7 @@ pub(super) fn render(
     if run.page.focus == Some(FocusTarget::Roster) {
         window.focus(&focus, cx);
     }
-    let order = run.state().order.clone();
+    let order = run.state().listed();
     let chrome = if compact { 330.0 } else { 220.0 };
     let guess = f32::from(window.viewport_size().height) - chrome;
     let plan = roster::Plan::new(run, &order, f32::from(width), guess, window);

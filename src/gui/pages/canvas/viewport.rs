@@ -2,17 +2,17 @@
 mod arrows;
 mod geometry;
 
-use super::{AutoPan, Mode, Placement};
-use crate::canvas::{Board, Card, Content, Edge};
+use super::{AutoPan, Mode, Placement, Site};
+use crate::canvas::{Board, Card, Content, Edge, Side};
 use crate::design::memo::Revision;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
-    AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
-    Window, div, point, px,
+    AnyElement, AppContext, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, point, px,
 };
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -34,7 +34,7 @@ pub(super) struct State {
     keyboard: Option<Focus>,
     grab: Point<Pixels>,
     motion: Option<Motion>,
-    /// A drop or a return of focus shows no hint until the pointer leaves.
+    /// A drop on a title shows no hint until the pointer leaves.
     quiet: Option<String>,
     menu_at: Point<Pixels>,
     hand: Rc<Cell<Option<Hand>>>,
@@ -77,17 +77,93 @@ struct Drag {
     id: String,
 }
 
+#[derive(Clone)]
+pub(super) struct Pull {
+    source: Drag,
+    side: Side,
+}
+
+impl Pull {
+    pub(super) fn start(&self) -> (&str, Side) {
+        (&self.source.id, self.side)
+    }
+
+    pub(super) fn check(&self, root: &mut SplatRoot) -> Result<(), String> {
+        let state = &mut root.pages.canvas;
+        state.refresh(true);
+        if !super::at_revision(root, self.source.revision) || root.pages.canvas.read_error.is_some()
+        {
+            return Err("The canvas changed on disk. Draw the arrow again.".into());
+        }
+        Ok(())
+    }
+
+    fn search(&self, root: &mut SplatRoot, at: Option<(i32, i32)>) {
+        root.pages.canvas.select(Some(self.source.id.clone()));
+        let site = match at {
+            Some(at) => Site { at, pan: None },
+            None => root
+                .pages
+                .canvas
+                .tab_mut()
+                .unwrap()
+                .suggest(Point::default()),
+        };
+        super::search(
+            root,
+            Placement::Add {
+                site,
+                from: Some(self.clone()),
+            },
+        );
+    }
+
+    pub(super) fn connect(&self, root: &mut SplatRoot, to: &str) -> bool {
+        if self.source.id == to {
+            super::error(root, "Choose another card for this arrow.".into());
+            return false;
+        }
+        root.pages
+            .canvas
+            .change(|board| board.connect_from(&self.source.id, to, "", Some(self.side)))
+            .is_some()
+    }
+}
+
 struct Motion {
     drag: Drag,
     via: Via,
 }
 
+impl Motion {
+    fn title(&self) -> Option<&Rc<Cell<Bounds<Pixels>>>> {
+        match &self.via {
+            Via::Pointer { title, .. } => Some(title),
+            Via::Keys(..) => None,
+        }
+    }
+}
+
 enum Via {
-    Pointer { _scroll: gpui::Task<()> },
+    Pointer {
+        _scroll: gpui::Task<()>,
+        title: Rc<Cell<Bounds<Pixels>>>,
+        side: Option<Side>,
+    },
     Keys(gpui::FocusHandle, String, (i32, i32)),
 }
 
 impl State {
+    fn pull(&self) -> Option<(&Drag, Side)> {
+        let motion = self.motion.as_ref()?;
+        match motion.via {
+            Via::Pointer {
+                side: Some(side), ..
+            } => Some((&motion.drag, side)),
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn examined(&self) -> usize {
         self.layout.as_ref().unwrap().examined.get()
@@ -107,7 +183,7 @@ impl State {
         board: &Board,
         selected: Option<&str>,
         shifted: Point<Pixels>,
-    ) -> Placement {
+    ) -> Site {
         let Some(layout) = &self.layout else {
             let x = board
                 .cards()
@@ -115,7 +191,7 @@ impl State {
                 .map(|card| card.x.saturating_add(card.width).saturating_add(GAP))
                 .max()
                 .unwrap_or(0);
-            return Placement::Add {
+            return Site {
                 at: (x, 0),
                 pan: Some(AutoPan {
                     by: Point::default(),
@@ -130,7 +206,7 @@ impl State {
             - (point(px(at.0 as f32), px(at.1 as f32)) * layout.scale
                 + layout.origin(&self.scroll));
         self.pan(shift);
-        Placement::Add {
+        Site {
             at,
             pan: Some(AutoPan {
                 by: shift + shifted,
@@ -211,6 +287,12 @@ impl State {
 
     pub(super) fn focus_board(&mut self) {
         self.keyboard = Some(Focus::Board);
+    }
+
+    pub(super) fn take_board_focus(&mut self) -> bool {
+        self.keyboard
+            .take_if(|f| matches!(f, Focus::Board))
+            .is_some()
     }
 
     pub(super) fn restored(&mut self, id: String) {
@@ -387,7 +469,7 @@ pub(crate) fn zoom_key(
     let held = key.modifiers;
     if !super::shown(root)
         || super::board(root).is_none()
-        || cx.has_active_drag()
+        || (cx.has_active_drag() && root.pages.canvas.viewport().pull().is_none())
         || kit::field::typing(window)
         || root.modal_open(window, cx)
     {
@@ -594,11 +676,14 @@ fn header(
     let state = root.pages.canvas.viewport();
     let asked = |focus: &mut Focus| matches!(focus, Focus::Card(card) if card == id);
     if state.keyboard.take_if(asked).is_some() {
-        state.quiet = Some(id.clone());
         window.focus(&focus, cx);
     }
-    let moving = state.motion.as_ref().map(|motion| &motion.drag.id);
-    let still = moving == Some(id) || state.quiet.as_ref() == Some(id);
+    let moving = state.motion.as_ref().filter(|motion| motion.drag.id == *id);
+    let still = moving.is_some() || state.quiet.as_ref() == Some(id);
+    let track = moving
+        .and_then(Motion::title)
+        .cloned()
+        .map(|title| kit::on_prepaint(move |bounds, _, _| title.set(bounds)));
     let owner = super::Subject::current(root, id);
     let copied = root.pages.canvas.copied.as_ref();
     let copied = copied.and_then(kit::Copied::owner);
@@ -610,18 +695,6 @@ fn header(
     let words = match connecting && drawn.chosen {
         true => format!("Arrow from {title}"),
         false => title.clone(),
-    };
-    let hint = if connecting {
-        Some(format!("Draw arrow to {title}"))
-    } else {
-        let enter = match drawn.note {
-            None => "opens Reconnect",
-            Some(_) if drawn.compact => "opens in World",
-            Some(_) => "edits",
-        };
-        (!still).then(|| format!(
-            "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter {enter}. Right-click or Shift+F10 for more."
-        ))
     };
     let pressed = focus.clone();
     let drag = Drag {
@@ -638,6 +711,9 @@ fn header(
         }
     });
     let small = drawn.rect.size.width < px(160.);
+    let ty = if small { Type::Small } else { Type::Strong };
+    let room = Rc::new(Cell::new(px(0.)));
+    let measured = room.clone();
     let handle = kit::h_flex()
         .id(target)
         .flex_1()
@@ -652,20 +728,32 @@ fn header(
         .cursor_pointer()
         .children((!small).then(|| kit::icon(grip, Type::Body, c.muted)))
         .child(
-            kit::text::one_line(
-                if small { Type::Small } else { Type::Strong },
-                c.text,
-                words,
-            )
-            .min_w_0(),
+            kit::text::one_line(ty, c.text, words)
+                .min_w_0()
+                .flex_1()
+                .relative()
+                .child(kit::on_prepaint(move |bounds, _, _| {
+                    measured.set(bounds.size.width)
+                })),
         )
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
         .on_key_down(card_keys(drag.clone(), cx))
+        .children(track)
         .on_hover(hover);
-    let handle = match hint {
-        Some(hint) => handle.with_tooltip(hint),
-        None => handle,
+    let handle = if connecting {
+        handle.with_tooltip(format!("Draw arrow to {title}"))
+    } else if still {
+        handle
+    } else {
+        let hint = title.clone();
+        handle.tooltip(move |window, cx| {
+            if kit::measure::width(window, ty, &hint) > room.get() {
+                kit::tooltip::tip(hint.clone().into())(window, cx)
+            } else {
+                cx.new(|_| gpui::EmptyView).into()
+            }
+        })
     };
     let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {title}"));
     let mut handle = kit::focus::tab_stop(handle, &focus, kit::focus::Ring::Border, window, cx);
@@ -768,39 +856,49 @@ fn draggable(
         let state = root.pages.canvas.viewport();
         state.grab = state.point(event.position) - at;
     });
-    let moved = cx.listener(|root, drag: &Drag, window, cx| {
-        let revision = drag.revision;
-        let timer = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(25))
-                    .await;
-                let step =
-                    |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
-                        if !cx.has_active_drag() || !super::at_revision(root, revision) {
-                            return false;
-                        }
-                        root.pages
-                            .canvas
-                            .viewport()
-                            .edge(window.mouse_position(), cx);
-                        true
-                    };
-                if !this.update_in(cx, step).unwrap_or(false) {
-                    break;
-                }
-            }
-        });
-        root.pages.canvas.viewport().motion = Some(Motion {
-            drag: drag.clone(),
-            via: Via::Pointer { _scroll: timer },
-        });
-    });
     kit::drag::in_place(
         frame.on_mouse_down(MouseButton::Left, press).cursor_grab(),
         drag,
-        moved,
+        cx.listener(|root, drag, window, cx| begin(root, drag, None, window, cx)),
     )
+}
+
+fn begin(
+    root: &mut SplatRoot,
+    drag: &Drag,
+    side: Option<Side>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let revision = drag.revision;
+    let timer = cx.spawn_in(window, async move |this, cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(25))
+                .await;
+            let step = |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+                if !cx.has_active_drag() || !super::at_revision(root, revision) {
+                    return false;
+                }
+                root.pages
+                    .canvas
+                    .viewport()
+                    .edge(window.mouse_position(), cx);
+                true
+            };
+            if !this.update_in(cx, step).unwrap_or(false) {
+                break;
+            }
+        }
+    });
+    root.pages.canvas.viewport().motion = Some(Motion {
+        drag: drag.clone(),
+        via: Via::Pointer {
+            _scroll: timer,
+            title: Default::default(),
+            side,
+        },
+    });
 }
 
 fn press_card(root: &mut SplatRoot, id: &str, window: &mut Window, cx: &mut gpui::App) {
@@ -855,6 +953,33 @@ fn with_menu(
         let actions = note_actions(root, drawn, revision, cx)
             .into_iter()
             .map(|(item, _)| item);
+        let scroll = &root.pages.canvas.tab().unwrap().view.scroll;
+        let view = Bounds::new(Point::default() - scroll.offset(), layout.room);
+        let r = layout.rect(drawn.card);
+        let (_, side) = [
+            (r.left() - view.left(), Side::Left),
+            (r.top() - view.top(), Side::Top),
+            (view.bottom() - r.bottom(), Side::Bottom),
+            (view.right() - r.right(), Side::Right),
+        ]
+        .into_iter()
+        .max_by_key(|(room, _)| *room)
+        .unwrap();
+        let pull = Pull {
+            source: Drag {
+                revision,
+                id: id.clone(),
+            },
+            side,
+        };
+        let linked =
+            kit::MenuItem::new("Add linked note…").on_click(kit::clicked(cx, move |root| {
+                if let Err(why) = pull.check(root) {
+                    return super::error(root, why);
+                }
+                pull.search(root, None);
+            }));
+        let actions = actions.chain([linked]);
         let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
             .into_iter()
@@ -1216,7 +1341,12 @@ fn background(
         let free = matches!(state.mode, Mode::Browse) || state.adding();
         let point = state.viewport().point(window.mouse_position());
         if event.click_count() == 2 && free && current {
-            super::search(root, Placement::Add { at:layout.position(point), pan:None });
+            let from = match &state.mode {
+                Mode::Search(placement) => placement.pull().cloned(),
+                _ => None,
+            };
+            let site = Site { at: layout.position(point), pan: None };
+            super::search(root, Placement::Add { site, from });
             cx.notify();
         } else if matches!(state.mode, Mode::Browse) {
             state.select(None);
@@ -1295,13 +1425,18 @@ pub(super) fn render(
         Via::Keys(title, ..) => !title.is_focused(window),
         Via::Pointer { .. } => !cx.has_active_drag(),
     });
-    let moving = state.motion.as_ref().map(|motion| {
-        let to = match motion.via {
-            Via::Keys(.., to) => to,
-            Via::Pointer { .. } => state.destination(window),
-        };
-        (motion.drag.clone(), to)
-    });
+    let pulling = state.pull().map(|(drag, side)| (drag.clone(), side));
+    let moving = state
+        .motion
+        .as_ref()
+        .filter(|_| pulling.is_none())
+        .map(|motion| {
+            let to = match motion.via {
+                Via::Keys(.., to) => to,
+                Via::Pointer { .. } => state.destination(window),
+            };
+            (motion.drag.clone(), to)
+        });
     let proposal = root.pages.canvas.proposal();
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return div().into_any_element();
@@ -1334,7 +1469,10 @@ pub(super) fn render(
             .as_ref()
             .is_some_and(|layout| !layout.picker(view(), Some(at)).1)
     {
-        root.pages.canvas.mode = Mode::Search(tab.suggest(by));
+        let next = tab.suggest(by);
+        if let Mode::Search(Placement::Add { site, .. }) = &mut root.pages.canvas.mode {
+            *site = next;
+        }
     }
     let view = view();
     let tab = root.pages.canvas.tab().expect("the open canvas");
@@ -1357,7 +1495,7 @@ pub(super) fn render(
     let slide = moving
         .as_ref()
         .and_then(|(drag, to)| Slide::new(root, drag, *to));
-    let cards = layout.visible(board, view, front, slide);
+    let cards = Rc::new(layout.visible(board, view, front, slide));
     let lines = arrows::visible(
         root,
         &layout,
@@ -1367,11 +1505,46 @@ pub(super) fn render(
         tab.view.point(window.mouse_position()),
         window,
     );
-    let source = super::selected(root)
-        .filter(|_| super::connect_mode(root))
-        .and_then(|id| board.card(id))
-        .map(|card| layout.rect(card));
+    let pulling = pulling.filter(|(drag, _)| drag.revision == layout.revision);
+    let source = pulling
+        .as_ref()
+        .map(|(drag, side)| (drag.id.as_str(), Some(*side)))
+        .or_else(|| {
+            super::selected(root)
+                .filter(|_| super::connect_mode(root))
+                .map(|id| (id, None))
+        })
+        .and_then(|(id, side)| Some((layout.rect(board.card(id)?), side)));
+    let marked = pulling.as_ref().and_then(|(drag, _)| {
+        let at = tab.view.point(window.mouse_position());
+        let target = arrows::card_at(&layout, &cards, at)?;
+        if drag.id == target.id || !view.contains(&at) {
+            return None;
+        }
+        let rect = layout.rect(target);
+        Some(
+            div()
+                .absolute()
+                .left(rect.left())
+                .top(rect.top())
+                .w(rect.size.width)
+                .h(rect.size.height)
+                .rounded(theme::RADIUS_LAYER)
+                .border(theme::FOCUS_WIDTH)
+                .border_color(colors().accent)
+                .bg(colors().accent.alpha(0.1)),
+        )
+    });
     let bar = arrows::bar(root, &lines, &cards, &layout, view, window, cx);
+    let handles = arrows::handles(
+        root,
+        &layout,
+        &cards,
+        bar.as_ref().map(|(_, r)| *r),
+        &lines,
+        window,
+        cx,
+    );
     let mut labels = Vec::new();
     let mut targets = BTreeMap::<String, Vec<AnyElement>>::new();
     if matches!(root.pages.canvas.mode, Mode::Browse) {
@@ -1388,7 +1561,7 @@ pub(super) fn render(
     if room.width == Pixels::ZERO {
         state.reveal = request.clone();
     }
-    let mut arrows = Some(arrows::paint(lines.clone(), source));
+    let mut arrows = Some(arrows::paint(lines.clone(), source.is_some()));
     let start = "Double-click here or choose Add note to start.";
     let selection = match hand.get() {
         Some(Hand::Box(start)) => {
@@ -1417,7 +1590,18 @@ pub(super) fn render(
         .min_w(layout.extent.width)
         .min_h(layout.extent.height)
         .child(background(hand, layout.clone(), lines, cx))
-        .children(empty.then(|| kit::secondary_text(start).m(theme::L)));
+        .children(empty.then(|| {
+            kit::v_flex()
+                .absolute()
+                .left(view.left())
+                .top(view.top())
+                .w(room.width)
+                .h(room.height)
+                .items_center()
+                .justify_center()
+                .p(theme::L)
+                .child(kit::body_text(start))
+        }));
     let is_group = |card: &&Card| matches!(card.content, Content::Group { .. });
     for groups in [true, false] {
         if !groups {
@@ -1432,7 +1616,10 @@ pub(super) fn render(
     }
     plane = plane
         .children(targets.into_values().flatten())
+        .children(handles)
         .children(labels)
+        .children(marked)
+        .children(source.map(arrows::preview))
         .children(selection);
     let help = "Alt+wheel pans vertically. Alt+Shift+wheel pans horizontally.";
     let plane = kit::scroll::plane("canvas-scroll", &scroll, &gesture, true, help, S, plane);
@@ -1455,13 +1642,20 @@ pub(super) fn render(
             if super::chosen(root, &drag.id) {
                 let state = root.pages.canvas.viewport();
                 state.resume(&drag.id);
-                state.quiet = Some(drag.id.clone());
+                state.quiet = state
+                    .motion
+                    .as_ref()
+                    .and_then(Motion::title)
+                    .filter(|title| title.get().contains(&window.mouse_position()))
+                    .map(|_| drag.id.clone());
             }
             cx.notify();
         }),
     );
+    let drop = arrows::landing(drop, layout.clone(), cards, super::connect_mode(root), cx);
     let focus = kit::focus::own_handle(&"canvas-area".into(), window, cx);
     root.pages.canvas.board_focus = Some(focus.clone());
+    kit::pane_step::home(focus.clone(), window, cx);
     let state = root.pages.canvas.viewport();
     match state.keyboard.take() {
         Some(Focus::Board | Focus::Arrow(_) | Focus::ArrowMenu(..)) => window.focus(&focus, cx),
@@ -1482,12 +1676,13 @@ pub(super) fn render(
     }
     let board_focus = focus.clone();
     // Listen before the plane and its nested scroll areas take the wheel.
+    let pulling = pulling.is_some();
     let gesture =
-        |root: &mut SplatRoot, at, factor, window: &Window, cx: &mut Context<SplatRoot>| {
+        move |root: &mut SplatRoot, at, factor, window: &Window, cx: &mut Context<SplatRoot>| {
             if !root.modal_open(window, cx)
                 && root.pages.canvas.viewport().scroll.bounds().contains(&at)
             {
-                if !cx.has_active_drag() {
+                if !cx.has_active_drag() || pulling {
                     zoom(root, Zoom::By(factor), Some(at), window);
                     cx.notify();
                 }
@@ -1559,7 +1754,7 @@ pub(super) fn render(
         .child(plane)
         .child(settle)
         .child(drop)
-        .children(bar)
+        .children(bar.map(|(bar, _)| bar))
         .children(floating(root, &layout, view, window, cx));
     let area = kit::focus::tab_stop(area, &focus, kit::focus::Ring::Edge, window, cx);
     kit::target(area, "Canvas area").into_any_element()
@@ -1579,7 +1774,7 @@ fn floating(
     };
     if let Mode::Search(placement) = &root.pages.canvas.mode {
         let position = match placement {
-            Placement::Add { at, .. } => Some(*at),
+            Placement::Add { site, .. } => Some(site.at),
             Placement::Reconnect(_) => None,
         };
         let (rect, over) = layout.picker(view, position);

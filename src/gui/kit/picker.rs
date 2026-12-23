@@ -3,7 +3,9 @@ use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListCommand, Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::{Density, FOCUS_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, ICON_SLOT, MIN_TARGET, S, Type, XS, colors,
+};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -20,6 +22,7 @@ pub fn open(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
 pub const PAGE: usize = 8;
 
 const MIN_WIDTH: Pixels = px(240.0);
+const GROUP_WIDTH: Pixels = px(64.0);
 
 pub trait PickerSource<V>: 'static {
     type Key: Clone + PartialEq + std::fmt::Debug + 'static;
@@ -77,9 +80,24 @@ pub trait PickerSource<V>: 'static {
         range: Range<usize>,
     ) -> Vec<PickerRow<Self::Key>>;
 
+    /// What stands at the two sides of a row of `Picker::wide_rows`.
+    fn sides(&self, _: &V, _: &Self::Matches, _row: usize) -> Sides {
+        Sides::default()
+    }
+
     fn position(&self, view: &V, matches: &Self::Matches, key: &Self::Key) -> Option<usize>;
 }
 
+#[derive(Default)]
+pub struct Sides {
+    /// The label in the left column where a group of rows starts, and no words on its other rows.
+    /// It is a column and not a heading line, so that no row moves while the search changes.
+    pub group: Option<SharedString>,
+    /// Short facts at the right edge, the last one in a column of its own.
+    pub facts: Vec<SharedString>,
+}
+
+#[derive(Clone)]
 pub struct PickerRow<K> {
     pub key: K,
     pub words: SharedString,
@@ -87,6 +105,14 @@ pub struct PickerRow<K> {
 }
 
 impl<K> PickerRow<K> {
+    /// Include the suffix in the searchable and accessible name.
+    pub fn title(&self) -> String {
+        match &self.detail {
+            Some(Detail::Suffix(end, _)) => format!("{} {end}", self.words),
+            _ => self.words.to_string(),
+        }
+    }
+
     pub fn choice(
         row: ChoiceRow<K>,
         place_label: Option<&str>,
@@ -223,17 +249,20 @@ where
 pub enum Detail {
     Words(SharedString),
     Path(SharedString),
+    /// The suffix distinguishes equal titles. Keep it visible when the title is cut.
+    Suffix(SharedString, Option<SharedString>),
 }
 
 impl Detail {
-    fn shown(&self, words: &str) -> SharedString {
-        match self {
+    fn shown(&self, words: &str) -> Option<SharedString> {
+        Some(match self {
+            Self::Suffix(_, words) => words.clone()?,
             Self::Words(detail) => detail.clone(),
             Self::Path(path) => match crate::design::layout::picker_folder(path, words) {
                 Some(folder) => SharedString::from(folder.to_owned()),
                 None => path.clone(),
             },
-        }
+        })
     }
 }
 
@@ -254,6 +283,16 @@ pub enum Answer {
 type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &str, &mut Window, &mut Context<V>) -> Answer>;
 type Alternate<V> = Rc<dyn Fn(&mut V, &str, &mut Window, &mut Context<V>)>;
 
+/// What a row holds. With the density it gives the height of the row, see `Choices::row_height`.
+#[derive(Clone, Copy, PartialEq)]
+enum RowForm {
+    Line,
+    /// One line with its sides, and as many rows as the window has room for.
+    Wide,
+    TwoLines,
+    Command,
+}
+
 /// What a list of choices offers, and what a choice does.
 struct Choices<V: 'static, S: PickerSource<V>> {
     id: ElementId,
@@ -266,8 +305,8 @@ struct Choices<V: 'static, S: PickerSource<V>> {
     alternate: Option<(SharedString, Alternate<V>)>,
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
-    row_height: Pixels,
-    stacked: bool,
+    density: Density,
+    form: RowForm,
     popup: bool,
 }
 
@@ -284,15 +323,18 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
             alternate: None,
             start: None,
             on_pick: None,
-            row_height: Density::Read.control(),
-            stacked: false,
+            density: Density::Read,
+            form: RowForm::Line,
             popup: false,
         }
     }
 
-    fn stack(&mut self) {
-        self.stacked = true;
-        self.row_height = Density::Glance.row();
+    fn row_height(&self) -> Pixels {
+        match self.form {
+            RowForm::Line | RowForm::Wide => self.density.control(),
+            RowForm::TwoLines => Density::Glance.row(),
+            RowForm::Command => MIN_TARGET,
+        }
     }
 }
 
@@ -341,7 +383,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     properties! { in choices: clear(text), removal(reason), create(text), }
 
     properties! { in frame:
-        placeholder(impl Into<SharedString>), blocked(reason), shortcut(text), one_line,
+        placeholder(impl Into<SharedString>), blocked(reason), shortcut(text), one_line, focus(bool),
         width(Pixels),
     }
 
@@ -356,7 +398,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 
     pub fn density(mut self, density: Density) -> Self {
         self.frame.density = density;
-        self.choices.row_height = density.control();
+        self.choices.density = density;
         self
     }
 
@@ -368,7 +410,20 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     properties! {
         search_name(impl Into<SharedString>),
         initial_search(impl Into<SharedString>),
-        choices_width(Pixels),
+    }
+
+    /// Choices of two lines.
+    pub fn choices_width(mut self, width: Pixels) -> Self {
+        self.choices_width = Some(width);
+        self.choices.form = RowForm::TwoLines;
+        self
+    }
+
+    /// Choices of one line with their `sides`, as many as the free height gives.
+    pub fn wide_rows(mut self, width: Pixels) -> Self {
+        self.choices_width = Some(width);
+        self.choices.form = RowForm::Wide;
+        self
     }
 
     pub fn on_pick(
@@ -636,7 +691,6 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             return open_from(column, &id, true, reason, window, cx);
         }
         let width = self.choices_width.map_or(MIN_WIDTH, |width| {
-            choices.stack();
             width.min(window.viewport_size().width - S * 4.)
         });
         choices.popup = true;
@@ -658,10 +712,12 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         let line = line.map(super::menu::blocked_reason);
         let content = v_flex()
             .min_w(width)
-            .child(div().py(XS).child(field))
+            .child(div().flex_none().py(XS).child(field))
             .children(line)
             .children(list);
-        open_from(column, &id, true, content, window, cx)
+        // The list gives way inside the frame, so that the search stays in view.
+        let fit = move |tallest: Pixels| content.max_h(tallest - XS * 2. - HAIRLINE_WIDTH * 2.);
+        super::menu::open_fitting(column, &id, true, fit, window, cx)
     }
 }
 
@@ -694,8 +750,8 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             let view = choices.view.read(cx);
             let changed = state.refresh(choices, view);
             let count = state.layout.count();
+            let page = state.list.page(choices.row_height(), PAGE);
             let before = state.list.active(count);
-            let page = PAGE - usize::from(state.layout.removal);
             let mut command = state.list.key(keystroke, count, page, from_field);
             // A tie waits for the DM: Enter goes to the first match, and the next Enter takes it.
             if choices.popup
@@ -809,15 +865,22 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 }
             })
         };
+        let sides = |row: usize| match (layout.slot(row)?, &state.found) {
+            (Slot::Row(at), Some(found)) if choices.form == RowForm::Wide => {
+                Some(choices.source.sides(view, &found.matches, at))
+            }
+            _ => None,
+        };
         range
             .filter_map(|row| {
                 if layout.heading() == Some(row) {
                     let words = super::secondary_text(part?.1).truncate();
-                    let line = flex_row().h(choices.row_height).items_center().px(S);
+                    let line = flex_row().h(choices.row_height()).items_center().px(S);
                     return Some(line.child(words).into_any_element());
                 }
                 let (drawn, icon) = made(row)?;
-                Some(self.row(drawn, icon, active == Some(row)))
+                let sides = sides(row).unwrap_or_default();
+                Some(self.row(drawn, sides, icon, active == Some(row)))
             })
             .collect()
     }
@@ -825,32 +888,47 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     fn row(
         &self,
         row: PickerRow<Active<S::Key>>,
+        sides: Sides,
         icon: Option<&'static str>,
         active: bool,
     ) -> AnyElement {
         let c = colors();
+        let mut name = row.title();
         let (choice, words) = (row.key, row.words);
         let id = match &choice {
             Active::Row(key) => format!("row:{key:?}"),
             fixed => format!("{fixed:?}").to_lowercase(),
         };
         let checked = self.choices.start.as_ref() == Some(&choice);
-        let detail = row.detail.map(|detail| {
-            let shown = detail.shown(&words);
+        let mut title = super::text::one_line(Type::Body, c.text, words.clone());
+        if let Some(Detail::Suffix(end, _)) = &row.detail {
+            title = flex_row()
+                .items_baseline()
+                .min_w_0()
+                .gap(XS)
+                .child(title.min_w_0())
+                .child(
+                    super::text::path_line(Type::Body, c.text, end.clone())
+                        .flex_none()
+                        .max_w(gpui::relative(0.75)),
+                );
+        }
+        let detail = row.detail.and_then(|detail| {
+            let shown = detail.shown(&words)?;
             let line = match detail {
-                Detail::Words(_) => super::text::one_line(Type::Small, c.muted, shown.clone()),
+                Detail::Words(_) | Detail::Suffix(..) => {
+                    super::text::one_line(Type::Small, c.muted, shown.clone())
+                }
                 Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
             };
-            (shown, line.min_w_0())
+            Some((shown, line.min_w_0()))
         });
-        let name = match &detail {
-            Some((shown, _)) => format!("{words} · {shown}"),
-            None => words.to_string(),
-        };
+        for fact in detail.iter().map(|(shown, _)| shown).chain(&sides.facts) {
+            name.push_str(&format!(" · {fact}"));
+        }
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
-        let title = super::text::one_line(Type::Body, c.text, words);
-        let layout = if self.choices.stacked {
+        let layout = if self.choices.form == RowForm::TwoLines {
             v_flex().child(title)
         } else {
             let title = title.when(detail.is_some(), |title| {
@@ -862,18 +940,26 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let item = Row::new(child(&self.choices.id, &id), name.clone())
             .raised()
             .listed(super::list::Listed::by_hand())
-            .height(self.choices.row_height)
+            .height(self.choices.row_height())
             .selected(active)
             .on_click(move |_, window, cx| {
                 press.choose(choice.clone(), window, cx);
             })
+            .children(sides.group.map(|group| {
+                let group = super::secondary_text(group).whitespace_nowrap();
+                group.flex_none().w(GROUP_WIDTH)
+            }))
             .child(div().w(ICON_SLOT - S).flex_none().children(mark))
             .child(
                 layout
                     .flex_1()
                     .min_w_0()
                     .children(detail.map(|(_, line)| line)),
-            );
+            )
+            .children(sides.facts.into_iter().map(|fact| {
+                let fact = super::secondary_text(fact).whitespace_nowrap();
+                fact.flex_none().pl(S)
+            }));
         if checked {
             target(item, format!("{name} (checked)")).into_any_element()
         } else {
@@ -994,11 +1080,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     }
 
     pub fn stacked(self) -> Self {
-        self.with(Choices::stack)
+        self.with(|choices| choices.form = RowForm::TwoLines)
     }
 
     pub fn compact(self) -> Self {
-        self.with(|choices| choices.row_height = MIN_TARGET)
+        self.with(|choices| choices.form = RowForm::Command)
     }
 
     pub fn wrap_arrows(self, cx: &mut App) -> Self {
@@ -1079,18 +1165,20 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             return refused;
         }
         let layout = self.state.read(cx).layout;
-        let (listed, row_height) = (layout.listed(), self.choices.row_height);
+        let (listed, row_height) = (layout.listed(), self.choices.row_height());
         let removal = layout.removal.then(|| {
             let row = self.rows(listed..count, cx);
             let row = div().px(FOCUS_WIDTH).h(row_height).children(row);
             v_flex()
+                .flex_none()
                 .when(listed > 0, |part| part.child(super::rule()))
                 .child(row)
         });
         let (rows, keys, enter) = (self.clone(), self.clone(), self.state.clone());
-        let page = match self.choices.popup {
-            true => PAGE,
-            false => (Density::Read.control() * PAGE as f32 / row_height) as usize,
+        let page = match (self.choices.popup, self.choices.form) {
+            (true, RowForm::Wide) => usize::MAX,
+            (true, _) => PAGE,
+            _ => (Density::Read.control() * PAGE as f32 / row_height) as usize,
         };
         let handler = move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
             keys.on_key(&event.keystroke, false, window, cx);
@@ -1111,7 +1199,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 )
             })
         });
-        let column = v_flex().children(refused).children(list);
+        let column = v_flex().min_h_0().children(refused).children(list);
         Some(column.children(removal).into_any_element())
     }
 }

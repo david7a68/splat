@@ -181,6 +181,21 @@ fn a_tab_strip_scrolls_and_keeps_the_shown_tab_whole() {
     shell.capture("screen-entries-narrow__02-search__960x1080");
     shell.click("Cancel");
     assert!(tile_has_keyboard(&mut shell, "pins"));
+
+    // In the narrowest strip a tab with a count is whole too.
+    let rolls = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "pins", "col": 0, "row": 0, "cols": 3, "rows": 4, "tabs": [
+            { "id": "log", "kind": "section", "heading": "What happened" },
+            { "id": "rolls", "kind": "rolls" } ] } ] } ] }"#;
+    write_screen(&mut shell, rolls);
+    shell.press("alt-1 ctrl-tab ctrl-j");
+    shell.expect_unclipped("Close Notes");
+    shell.click("Arrange");
+    let strip = shell.expect_bounds("tabs pins", "the strip");
+    let tab = shell.expect_bounds("tab Rolls", "the shown tab");
+    assert!(tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5));
+    let drawn = shell.text_bounds(|text| text == "Rolls").expect("Rolls");
+    assert!(tab.contains(&drawn.center()), "{drawn:?} in {tab:?}");
 }
 
 #[test]
@@ -283,14 +298,11 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     shell.expect_index();
     let pins = pins_of(&mut shell, &["Setting", "Verori"]);
     show(&mut shell, &pins, 6, 8);
-    shell.click("View grid");
     let link = link_at(&mut shell);
     shell.click_at(link);
     shell.expect_entry("Verori", "a link works before play");
     let play = shell.update_app(|app| app.sessions.gv_explicit_play());
     assert_eq!(play, None, "and starts no session");
-    shell.click("Session choices");
-
     playing(&mut shell);
     let file = shell.screen_file();
     let held = file.read().unwrap();
@@ -404,4 +416,36 @@ fn rolls_in_a_pin_follow_the_file() {
         2,
         "the pin and Lookup show one result of one file"
     );
+    // A pinned member has the numbers of the party, also while the DM arranges the grid.
+    let iselle = pin_of(&mut shell, "Iselle Marrowind");
+    show(&mut shell, std::slice::from_ref(&iselle), 6, 12);
+    let from = "HP from the open fight · Sheet last read 3 h ago";
+    shell.expect_tile_text("pins", from, "the source of the numbers");
+    let checks = |name: &str| name.starts_with("pin-") && name.ends_with("-ability-strength");
+    let checks = crate::gui::kit::probe::unique_name(checks).expect("the member's checks");
+    let row = shell.expect_bounds(&*checks, "the checks of the member");
+    assert!(row.size.height < px(40.0), "the name has room: {row:?}");
+    shell.capture("screen-preview__01-pinned-member__1920x1080");
+    shell.click("Arrange");
+    shell.expect_tile_text("pins", " · from the open fight", "the arranged tile");
+    shell.capture("screen-preview__02-arranged-member__1920x1080");
+    shell.press("escape");
+    shell.click("Open in Party");
+    assert_eq!(shell.page(), crate::Page::Party);
+    let shown = shell.read_app(|app| app.party.selected_sheet().map(str::to_owned));
+    assert_eq!(shown.as_deref(), Some("9100002"));
+
+    // The same member in two tiles: a fold belongs to its own tile.
+    let mut two: serde_json::Value =
+        serde_json::from_str(&entries_screen(&[iselle], 6, 12)).unwrap();
+    let tiles = two["grids"][0]["tiles"].as_array_mut().unwrap();
+    let (own, other) = (tiles[0].clone(), &mut tiles[1]);
+    (other["tabs"], other["rows"]) = (own["tabs"].clone(), own["rows"].clone());
+    shell.show_page(crate::Page::Screen);
+    write_screen(&mut shell, &two.to_string());
+    shell.expect_index();
+    shell.click(in_table("pins", "Fire Bolt"));
+    shell.expect_unclipped(in_table("pins", "Close Fire Bolt"));
+    let open = crate::gui::kit::probe::find_all("Close Fire Bolt");
+    assert_eq!(open.len(), 1, "the other tile keeps it closed");
 }

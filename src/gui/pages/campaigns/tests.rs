@@ -131,6 +131,29 @@ fn relabel_entry(shell: &mut Shell, path: &std::path::Path, from: &str, to: &str
 }
 
 #[test]
+fn returning_to_packages_shows_the_open_package() {
+    let mut shell = Shell::sized("package-return", Seed::Campaign, 1200., 640.);
+    for n in 0..14 {
+        let name = format!("Extra {n}");
+        let book =
+            crate::library::create_module(&shell.home().join(&name), &name, &format!("extra{n}"))
+                .unwrap();
+        shell.update_app(|app| app.campaigns.register_module(book).unwrap());
+    }
+    shell.click("Campaign");
+    let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
+    let name = format!("id:content-package-{first}");
+    shell.click(&name);
+    let inside = shell.expect_unclipped(&name).center();
+    shell.press("end");
+    let down = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-800.)));
+    shell.scroll(inside, down, Default::default());
+    shell.press("tab shift-tab");
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&shell.expect_unclipped(&name).center()));
+}
+
+#[test]
 fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");
     shell.block_campaign_drafts();
@@ -421,7 +444,15 @@ fn campaign_tab_layouts() {
             assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
             shell.capture_layout("campaign-package-changes");
             shell.expect_unclipped("Apply 4,500 changes");
-            (list.size, shell.expect_unclipped("Changes to review").size)
+            let changes = shell.expect_unclipped("Changes to review").size;
+            shell.click("Rules and runs");
+            run_settings_read(shell);
+            shell.capture_layout("campaign-rules-and-runs");
+            let rule = shell.expect_unclipped("Monsters at 0 HP leave the turn order");
+            let fallback = shell.expect_unclipped("Use a fallback party");
+            let beside = fallback.left() > rule.right();
+            assert_eq!(beside, shell.size().width >= gpui::px(1200.0));
+            (list.size, changes)
         },
     );
     let changes = entries.map(|(_, changes)| changes.height);
@@ -545,8 +576,9 @@ fn rules_and_runs_discard_and_undo() {
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::RunSettings));
     run_settings_read(&mut shell);
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
-    let ties = |shell: &mut Shell| {
-        shell.read_app(|app| app.encounters.run_form().expect("the form").roster_ties)
+    let rules = |shell: &mut Shell| {
+        let form = shell.read_app(|app| app.encounters.run_form().expect("the form"));
+        [form.roster_ties, form.dead_leave]
     };
     let folder = |shell: &mut Shell| {
         shell.read_app(|app| {
@@ -556,14 +588,19 @@ fn rules_and_runs_discard_and_undo() {
                 .to_owned()
         })
     };
-    let saved_ties = ties(&mut shell);
-    shell.click("Break initiative ties in roster order");
-    assert_eq!(ties(&mut shell), !saved_ties);
+    let saved_rules = rules(&mut shell);
+    let changed = saved_rules.map(|rule| !rule);
+    let both = [
+        "Break initiative ties in roster order",
+        "Monsters at 0 HP leave the turn order",
+    ];
+    shell.click_through(&both);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Discard");
-    assert_eq!(ties(&mut shell), saved_ties);
+    assert_eq!(rules(&mut shell), saved_rules);
     shell.capture("campaign-rules__02-discarded__1200x800");
     shell.click("Undo discard of Run settings");
-    assert_eq!(ties(&mut shell), !saved_ties);
+    assert_eq!(rules(&mut shell), changed);
     // A sync writes Campaign.md under the draft. The command that the refusal names helps.
     let manifest = shell.campaign().path.join("Campaign.md");
     let synced = std::fs::read_to_string(&manifest).unwrap() + "\nFrom the laptop.\n";
@@ -574,14 +611,14 @@ fn rules_and_runs_discard_and_undo() {
     shell.expect_contains("Splat did not read the list of campaigns.");
     shell.click("Campaign");
     run_settings_read(&mut shell);
-    assert_eq!(ties(&mut shell), !saved_ties, "the draft stays");
+    assert_eq!(rules(&mut shell), changed, "the draft stays");
     shell.click("Save run settings");
     let saved = std::fs::read_to_string(&manifest).unwrap();
     assert!(saved.contains("From the laptop.") && saved != synced);
-    shell.click("Break initiative ties in roster order");
+    shell.click_through(&both);
     shell.click("Save run settings");
     run_settings_read(&mut shell);
-    shell.click("Break initiative ties in roster order");
+    shell.click_through(&both);
     shell.click("Link and folder");
     let saved = folder(&mut shell);
     let id = shell.campaign().id;
@@ -626,12 +663,12 @@ fn rules_and_runs_discard_and_undo() {
         crate::sessions::folder_setting(&campaign).unwrap(),
         shell.read(|root| root.app.sessions.folder_text().to_owned())
     );
-    assert_eq!(ties(&mut shell), !saved_ties);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Rules and runs");
     shell.click("Save run settings");
     run_settings_read(&mut shell);
     assert!(!shell.read(|root| root.app.encounters.settings_unsaved()));
-    assert_eq!(ties(&mut shell), !saved_ties);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Link and folder");
     for (field, value) in [
         ("encounter_folder", "Combat/Encounters"),
@@ -1004,6 +1041,17 @@ fn data_integrity() {
     assert!(!shell.has_target("New session"));
     assert!(!shell.has_text(|words| words.contains("1 session")));
     shell.capture("data-integrity__07-session-folder-gone__1200x800");
+    shell.click("id:session-actions-button");
+    let why = |shell: &mut Shell| {
+        let texts = shell.texts().into_iter();
+        let why = texts.filter(|(words, _)| words == "The session folder is not available.");
+        why.count()
+    };
+    assert_eq!(why(&mut shell), 2, "a new session and Templates wait");
+    shell.press("escape");
+    assert_eq!(why(&mut shell), 0);
+    shell.press("ctrl-n");
+    assert_eq!(why(&mut shell), 1, "the key says the same");
     shell.click("Edit session folder");
     shell.expect_unclipped("Session folder");
     let before = shell.read_app(|app| app.sessions.folder_text().to_owned());

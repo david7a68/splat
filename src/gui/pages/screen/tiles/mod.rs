@@ -3,9 +3,10 @@
 use super::tests::rows;
 use super::tile::{Body, Room, View};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::{Kind, Section, TabKey, Target, Why};
+use crate::screen::{Kind, TabKey, Why};
 use gpui::{Context, IntoElement, Window};
 
+pub(super) mod current;
 mod due;
 mod encounters;
 pub(super) mod entries;
@@ -26,6 +27,7 @@ pub(super) use section::{composing_in, save_key};
 pub(crate) struct Kept {
     rolls: splat_party::party_sync::live_rolls::Reading,
     pub(crate) section: section::Kept,
+    sections: Option<current::List>,
 }
 
 pub(super) fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
@@ -43,19 +45,7 @@ fn trackers_fault(root: &SplatRoot) -> Option<View> {
     ))
 }
 
-fn waits_for_play(root: &SplatRoot, kind: &Kind) -> bool {
-    let reads = match kind {
-        Kind::Entry(_) | Kind::Lookup => true,
-        Kind::Section(Section { target, .. }) => *target != Target::ThisSession,
-        _ => false,
-    };
-    super::rehearsing(root) && !reads
-}
-
 pub(super) fn view(room: &mut Room, kind: &Kind) -> View {
-    if !room.arranging && waits_for_play(room.root, kind) {
-        return View::empty("Play a session to use this tile.", None);
-    }
     match kind {
         Kind::Party => party::view(room),
         Kind::Encounters => encounters::view(room),
@@ -63,7 +53,7 @@ pub(super) fn view(room: &mut Room, kind: &Kind) -> View {
         Kind::QuickActions(actions) => quick::view(room, actions),
         Kind::Due => due::view(room),
         Kind::Rolls => rolls(room),
-        Kind::CurrentScene => section::current_scene(room),
+        Kind::CurrentScene => current::view(room),
         Kind::Section(section) => section::view(room, section),
         Kind::Lookup => lookup::view(room),
         Kind::Entry(pin) => entries::view(room, pin),
@@ -117,7 +107,7 @@ pub(super) fn key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    if waits_for_play(root, kind) || matches!(kind, Kind::Lookup) {
+    if matches!(kind, Kind::Lookup) {
         return false;
     }
     let lists = matches!(kind, Kind::Party | Kind::Encounters | Kind::Due);
@@ -141,6 +131,7 @@ pub(super) fn key(
             root.show_page(page, cx);
             true
         }
+        Kind::CurrentScene => current::key(root, key, own, cx),
         Kind::QuickActions(actions) => quick::key(root, held, actions, key),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
         _ => false,

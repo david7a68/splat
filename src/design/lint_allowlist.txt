@@ -68,14 +68,12 @@ src/gui/pages/run/live.rs page-focus 3
 src/gui/pages/run/mod.rs page-focus 2
 src/gui/pages/screen/arrange.rs page-focus 1
 src/gui/pages/screen/band.rs page-focus 2
-src/gui/pages/screen/mod.rs page-focus 1
+src/gui/pages/screen/mod.rs page-focus 2
 src/gui/pages/screen/tile.rs page-focus 2
-src/gui/pages/sessions/plan.rs page-focus 2
 src/gui/pages/world/reader.rs page-focus 3
 
 # Keys that a text field or an open form gives, and the field's own editing keys.
 src/gui/kit/markdown_source.rs key-by-hand 4
-src/gui/pages/sessions/form.rs key-by-hand 1
 
 # Fixed sets built with a method, and data that stays small: house rules and session templates,
 # the sides of a fight, containers, campaigns and packages, a recording's parts, audio inputs.

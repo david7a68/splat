@@ -35,9 +35,14 @@ pub(super) struct WaitingWords {
     words: String,
 }
 
+pub const NOTE_WAITS: &str =
+    "The note open in Session has unsaved changes. Choose what to keep first.";
+
 pub(super) enum NoteLine {
     Play,
     Created(BodyRevision),
+    /// The start of the section after one with no words.
+    Before(splat_content_ui::note_editor::history::Place),
 }
 
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
@@ -106,6 +111,14 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
+    /// The open form takes the keyboard, else the note.
+    pub fn gv_focus_words(&mut self) {
+        match self.form {
+            Some(_) => self.focus_form = Some(FormField::Title),
+            None => self.refocus_note = true,
+        }
+    }
+
     pub fn gv_note_outline(&self) -> Option<(Snapshot, usize)> {
         let body = &self.draft.as_ref()?.body;
         Some((body.snapshot(), body.word_count()))
@@ -115,6 +128,24 @@ impl Sessions {
         self.show_added(at);
         if self.caret_to_show.is_some() {
             self.refocus_note = true;
+        }
+    }
+
+    /// The keyboard goes to the first word under the heading whose line ends at `from`. With no
+    /// word it goes to a line for them, as the outline does. It never stands in another heading.
+    pub fn gv_write_under(&mut self, from: usize) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let (note, headings) = (draft.body.as_str(), draft.body.headings());
+        let mut after = headings.iter().map(|heading| heading.lines.start);
+        let next = after.find(|start| *start >= from).unwrap_or(note.len());
+        let Some(words) = note.get(from..next) else {
+            return;
+        };
+        match words.find(|one: char| !one.is_whitespace()) {
+            Some(first) => self.gv_show_in_note(from + first),
+            None => self.focus_notes = draft.body.place_now(next..next).map(NoteLine::Before),
         }
     }
 
@@ -183,14 +214,15 @@ impl Sessions {
         );
     }
 
-    pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {
-        if self.gv_explicit_play() != Some(played) {
+    /// The words of the session on the DM screen. Reading them opens no note.
+    pub fn gv_shown_snapshot(&mut self, shown: Uuid) -> Option<Snapshot> {
+        if self.on_screen().session() != Some(shown) {
             return None;
         }
-        if self.session_draft(played).is_some() {
+        if self.session_draft(shown).is_some() {
             return self.gv_note_snapshot().filter(|_| !self.gv_conflict());
         }
-        self.read_snapshot(played)
+        self.read_snapshot(shown)
     }
 
     pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {
@@ -213,6 +245,22 @@ impl Sessions {
             self.select(Some(played));
         }
         (self.selected == Some(played) && self.draft.is_some()).then_some(played)
+    }
+
+    /// Go from the DM screen to a session's note, in place of what the Session page showed. A form
+    /// with words stays a draft. The page of a session whose file is gone says so. The error says
+    /// why the page still has another note.
+    pub fn gv_go_to_note(&mut self, session: Uuid) -> Result<(), &'static str> {
+        if !self.draft_held() {
+            self.open(session);
+        }
+        let here = self.selected == Some(session);
+        here.then_some(()).ok_or(NOTE_WAITS)
+    }
+
+    pub fn gv_go_to_shown(&mut self) -> Result<(), &'static str> {
+        let shown = self.on_screen().session();
+        self.gv_go_to_note(shown.ok_or(super::play::NO_FILE)?)
     }
 
     pub fn gv_composing(&mut self, session: Option<Uuid>) {
@@ -249,6 +297,9 @@ impl Sessions {
                     self.gv_selected_note()?,
                     self.campaign_name(),
                 )
+            }
+            NoteLine::Before(next) => {
+                crate::sessions::fresh_line_at(body.as_str(), body.read(&next)?.start)
             }
         };
         self.caret_to_show = None;
