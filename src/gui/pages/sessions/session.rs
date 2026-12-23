@@ -37,10 +37,9 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, super::Columns) {
-    let note = root.app.sessions.gv_selected_note();
-    let Some(date) = note.map(|note| note.date.clone()) else {
+    if root.app.sessions.gv_selected_note().is_none() {
         return (gone(root, window, cx), super::Columns::single(width));
-    };
+    }
     let lookup = root.side_width(window, cx).unwrap_or_default();
     let whole = width + lookup - root.lookup_width(window, cx);
     let reader = READER_MEASURE + (S + theme::HAIRLINE_WIDTH) * 2.;
@@ -97,6 +96,23 @@ pub(super) fn render(
             }))
             .into_any_element()
     };
+    let carry = last.as_ref().and_then(|last| last.carry.as_ref());
+    let carry = matches!(carry, Some(Ok(_)));
+    // `Last time` shares the line of Events while its words fit after the buttons there.
+    let before = L * if aside { 12. } else { 23. };
+    let shares = available - before >= theme::PANEL_MIN_WIDTH;
+    let room = if shares { available - before } else { edge };
+    let fault = root.app.sessions.details_fault();
+    let mut last = match fault {
+        // Under the fields, in the place of `Last time`: nothing moves.
+        Some(why) => {
+            let why = kit::text::one_line(Type::Small, colors().result.warning, why);
+            let line = kit::h_flex().min_h(Density::Read.control());
+            Some(line.flex_1().min_w_0().child(why).into_any_element())
+        }
+        None => last.map(|last| last_time(root, last, room, cx)),
+    };
+    let recordings = recordings_button(root, cx);
     let toolbar = kit::wrapping_row()
         .gap_x(S)
         .gap_y(XS)
@@ -108,8 +124,9 @@ pub(super) fn render(
                 .min_w((offset - S).max(px(0.)))
                 .child(super::selector::render(root, panel, shown, cx)),
         )
-        .child(div().pr(S).child(events))
-        .child(super::form::metadata(root, date, cx));
+        .child(events)
+        .children(recordings)
+        .children(last.take_if(|_| shares));
     let top = kit::v_flex().flex_none().w_full().child(toolbar);
     let content_width = if stacked { edge } else { left_width - S };
     let plan_width = if beside { READER_MEASURE } else { edge };
@@ -117,9 +134,6 @@ pub(super) fn render(
         first: if aside { content_width } else { plan_width },
         draft: start..width,
     };
-    let carry = last.as_ref().and_then(|last| last.carry.as_ref());
-    let carry = matches!(carry, Some(Ok(_)));
-    let last = last.map(|last| last_time(root, last, edge, cx));
     let mut body = kit::flex_row().size_full().gap(L);
     let mut upper = None;
     if shown {
@@ -173,7 +187,7 @@ pub(super) fn render(
     let draft = kit::v_flex()
         .size_full()
         .gap(XS)
-        .children(last)
+        .children(last.map(|line| kit::flex_row().flex_none().child(line)))
         .child(writing)
         .child(note_tools(root, NoteView::Page, window, cx));
     let draft = kit::Pane::new("session-draft")
@@ -185,6 +199,19 @@ pub(super) fn render(
     let footer = messages(root, cx);
     let pane = kit::Pane::editor("session", top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
+}
+
+fn recordings_button(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Button> {
+    let count = root.app.sessions.recordings.len();
+    let words = crate::design::count(count, "recording", "recordings");
+    let button = kit::Button::quiet("open-recordings", words)
+        .hint("Open recordings")
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.reading = None;
+            root.app.sessions.gv_choose_panel(Panel::Recordings)
+        }));
+    (count > 0).then_some(button)
 }
 
 fn left_editor(
@@ -323,13 +350,13 @@ pub(super) fn record_control(
                 true => "Stop",
                 false => "Stop recording",
             };
-            let button = kit::Button::secondary("session-stop-recording", words)
+            let button = kit::Button::quiet("session-stop-recording", words)
                 .when(narrow_page, |button| button.compact())
                 .icon(icons::STOP_RECORDING);
             Some(button.name(name.clone()).hint(name).on_click(stop))
         } else {
             live.recorder.restarting().then(|| {
-                kit::Button::secondary("session-cancel-restart", "Cancel restart").on_click(stop)
+                kit::Button::quiet("session-cancel-restart", "Cancel restart").on_click(stop)
             })
         };
         let line = kit::h_flex().gap(S).min_w_0();
@@ -348,7 +375,7 @@ pub(super) fn record_control(
         link.on_click(kit::clicked(cx, open_settings))
     });
     let content = div().children(question.flatten());
-    let button = kit::Button::secondary("session-record", "Record")
+    let button = kit::Button::quiet("session-record", "Record")
         .icon(icons::RECORD)
         .name("Record this session")
         .blocked(blocked);
@@ -558,9 +585,13 @@ fn last_time(
             });
             cx.notify();
         }));
-        let row = kit::h_flex().gap(XS).child(button);
-        let row = row.when(!narrow, Styled::flex_none);
-        row.children(parts.map(|parts| kit::secondary_text(parts).min_w_0()))
+        // The button's hint names the parts too.
+        let parts = parts.filter(|_| !narrow).map(kit::secondary_text);
+        kit::h_flex()
+            .flex_none()
+            .gap(XS)
+            .child(button)
+            .children(parts)
     });
     let preview = (!narrow && !last.preview.is_empty()).then(|| {
         kit::text::one_line(Type::Small, colors().muted, format!("— {}", last.preview))
@@ -575,11 +606,11 @@ fn last_time(
         .child(kit::secondary_text("Last time:").flex_none())
         .child(link)
         .children(preview);
-    let line = match narrow {
+    let line = match width < theme::PANEL_MIN_WIDTH {
         true => kit::v_flex(),
-        false => kit::h_flex().gap_x(L),
+        false => kit::h_flex().gap_x(if narrow { S } else { L }),
     };
-    let line = line.flex_none().w_full();
+    let line = line.flex_1().min_w_0();
     line.child(words).children(carry).into_any_element()
 }
 

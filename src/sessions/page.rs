@@ -75,9 +75,9 @@ pub use plan::{
     fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
-pub(in crate::sessions) use recap::written_prose;
 pub use recap::{Comparison, LastTimeView};
 use recap::{excerpt_source, recorded_events, words_to_read};
+pub(in crate::sessions) use recap::{plain_words, written_prose};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,

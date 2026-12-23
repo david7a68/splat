@@ -3,6 +3,7 @@
 //! can skip the history. A page that is loading is no place.
 use crate::design::memo::Revision;
 use crate::history::{Step, Trail};
+use crate::sessions::page::View;
 use crate::{EncounterSection, Page, PageTab, Splat};
 use uuid::Uuid;
 
@@ -34,6 +35,7 @@ enum Item {
     Page(Page),
     World(Box<crate::world::page::Place>),
     Session(Uuid),
+    Templates,
     /// The open event, independent of the list cursor.
     Event(String),
     /// A character the DM opened, never the roster's default preview.
@@ -53,7 +55,7 @@ impl Item {
             Self::Page(page) => *page,
             Self::Tab(tab) => tab.page(),
             Self::World(_) => Page::World,
-            Self::Session(_) => Page::Sessions,
+            Self::Session(_) | Self::Templates => Page::Sessions,
             Self::Event(_) => Page::Timeline,
             Self::Sheet(_) | Self::Inventory => Page::Party,
             Self::Ledger(_) | Self::Group(_) | Self::Encounter(_) => Page::Encounters,
@@ -65,7 +67,8 @@ impl Item {
     /// Opening the first item replaces the empty visit, except for two destinations of their own.
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Inventory, Self::Page(_)) | (Self::Page(_), Self::Inventory) => false,
+            (Self::Inventory | Self::Templates, Self::Page(_))
+            | (Self::Page(_), Self::Inventory | Self::Templates) => false,
             (Self::Page(a), Self::Page(b)) => a == b,
             (Self::Page(page), item) | (item, Self::Page(page)) => {
                 *page != Page::Encounters && *page == item.page()
@@ -239,6 +242,7 @@ impl Place {
             Item::Page(_) => name(""),
             Item::Tab(tab) => name(tab.label()),
             Item::Ledger(tab) => name(tab.label()),
+            Item::Templates => name("Templates"),
             Item::Inventory => {
                 app.settings.login()?;
                 app.campaigns.active_campaign()?.dndbeyond_campaign_id?;
@@ -361,6 +365,7 @@ impl Splat {
         };
         let item = match page {
             Page::World => self.world_page.place().map(Box::new).map(Item::World),
+            Page::Sessions if self.sessions.gv_templates_shown() => Some(Item::Templates),
             Page::Sessions => self.sessions.gv_selected().map(Item::Session),
             Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),
             Page::Settings => Some(Item::Tab(PageTab::Settings(self.settings_tab))),
@@ -423,6 +428,10 @@ impl Splat {
                     true
                 }
                 Page::Encounters => self.encounters.return_to(None),
+                Page::Sessions => {
+                    self.sessions.gv_show_notes();
+                    true
+                }
                 _ => true,
             },
             Item::World(at) => {
@@ -431,7 +440,12 @@ impl Splat {
                 }
                 true
             }
+            Item::Templates => {
+                self.sessions.view = View::Templates;
+                true
+            }
             Item::Session(id) => {
+                self.sessions.gv_show_notes();
                 self.sessions.select(Some(*id));
                 self.sessions.gv_selected() == Some(*id)
             }

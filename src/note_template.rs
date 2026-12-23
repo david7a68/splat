@@ -52,6 +52,11 @@ impl Date {
         (date.to_string() == words).then_some(Self(date))
     }
 
+    /// The month and the year, such as `Dec 2026`.
+    pub fn month(self) -> String {
+        self.0.strftime("%b %Y").to_string()
+    }
+
     pub fn stepped(self, forward: bool) -> String {
         let next = if forward {
             self.0.tomorrow()

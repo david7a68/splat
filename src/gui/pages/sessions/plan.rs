@@ -191,7 +191,7 @@ pub(super) fn render(
     });
     let shares = placement == Placement::Above && root.app.sessions.gv_event_open();
     let share = shares.then(|| {
-        let label = ["More note space", "More event space"][usize::from(more)];
+        let label = ["Shorter list", "Taller list"][usize::from(more)];
         action("plan-share", label).on_click(kit::clicked(cx, move |root| {
             root.pages.sessions.plan.more_note = !more;
         }))

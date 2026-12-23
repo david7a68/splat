@@ -683,7 +683,7 @@ fn plan_scene_field() {
     shell.click_through(&["Add a scene", "Rest", "Plan short rest"]);
     assert!(note_words(shell).contains("- [ ] Short rest"));
     assert_eq!(words(shell).as_deref(), Some("Meet the ferryman"));
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
     shell.click_through(&["Keep editing", field]);

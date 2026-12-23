@@ -371,13 +371,24 @@ pub(super) fn open_from(
     container: Div,
     id: &ElementId,
     match_width: bool,
-    content: impl IntoElement,
+    content: impl IntoElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    open_fitting(container, id, match_width, |_| content, window, cx)
+}
+
+/// `content` gets the height that the layer can use.
+pub(super) fn open_fitting<E: IntoElement>(
+    container: Div,
+    id: &ElementId,
+    match_width: bool,
+    content: impl FnOnce(gpui::Pixels) -> E + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
     use gpui_component::{FocusTrapElement, scroll::ScrollableElement as _};
     let layer = id.clone();
-    let content = content.into_any_element();
     let focused = window.focused(cx);
     let popup = state(window, cx);
     let scroll = popup.scroll.clone();
@@ -411,7 +422,7 @@ pub(super) fn open_from(
             .occlude()
             .role(gpui::Role::Menu)
             .child(asks.0)
-            .child(body.child(content))
+            .child(body.child(content(tallest)))
             .child(asks.1)
             .when(bar, |frame| {
                 let bar = div()
@@ -438,7 +449,7 @@ pub(super) fn open_from(
 
 pub fn layer_for(
     id: &ElementId,
-    content: impl IntoElement,
+    content: impl IntoElement + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -979,13 +990,6 @@ pub(super) struct ChoiceFrame {
     pub one_line: bool,
     pub shortcut: Option<SharedString>,
     pub ty: Type,
-}
-
-pub fn title_width(window: &Window, words: &str) -> Pixels {
-    super::measure::width(window, Type::Title, words)
-        + S
-        + super::measure::icon_width(window, Type::Body, icons::DOWN)
-        + HAIRLINE_WIDTH * 2.
 }
 
 impl ChoiceFrame {

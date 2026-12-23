@@ -258,6 +258,7 @@ impl KeyList {
         let list = frame(&id, &name, gpui::Role::ListBox, handler)
             .rounded(RADIUS_CONTROL)
             .h(Self::height_for_rows(row_height, count.min(page)))
+            .min_h_0()
             .child(uniform_column(id.clone(), &self.scroll, count, rows));
         let list = super::target(list, name);
         let keys = ElementId::from((id, "keys"));

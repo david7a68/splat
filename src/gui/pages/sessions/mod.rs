@@ -51,6 +51,8 @@ pub struct State {
     pub(crate) focus_template: bool,
     pub(super) plan: plan::State,
     pub(super) list_keys: crate::gui::kit::KeyList,
+    /// The list opened from the keyboard: its search takes it, with the open session in view.
+    list_opens: bool,
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
@@ -136,6 +138,30 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     )
 }
 
+/// Ctrl+\\ and Ctrl+Shift+\\, also from Templates. The keyboard goes to the search of the list that
+/// opens, and from a list that closes to the note.
+pub(crate) fn pane_key(root: &mut SplatRoot, list: bool, window: &Window) {
+    root.app.sessions.gv_show_notes();
+    let busy = busy(root);
+    let sessions = &mut root.app.sessions;
+    if !sessions.panel_available() {
+        if let Some(why) = busy {
+            sessions.acts.refuse(why);
+        }
+        return;
+    }
+    let was_open = sessions.list_open();
+    match list {
+        true => sessions.toggle_list(),
+        false => sessions.gv_toggle_panel(),
+    }
+    let opens = list && !was_open;
+    if opens || was_open && list::has_keyboard(window) {
+        sessions.gv_focus_note(!opens);
+    }
+    root.pages.sessions.list_opens = opens;
+}
+
 pub(super) fn new_item(root: &mut SplatRoot) {
     let sessions = &mut root.app.sessions;
     if sessions.folder_missing() {
@@ -160,6 +186,17 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
             kit::key_list::ORDER_KEYS,
         ),
     ]
+}
+
+/// Escape leaves Templates for the note.
+pub(crate) fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> bool {
+    let sessions = &mut root.app.sessions;
+    let leaves = sessions.gv_templates_shown() && !sessions.gv_new_template_open();
+    if leaves {
+        sessions.gv_show_notes();
+        cx.notify();
+    }
+    leaves
 }
 
 pub(crate) fn poll(root: &mut SplatRoot) {
@@ -317,11 +354,12 @@ pub(crate) fn render(
     };
     let live = root.app.sessions.recording();
     let header = header::render(root, &columns, width, folder_missing, window, cx);
-    let column = if kit::menu::is_open(&header::PICKER.into(), window, cx)
-        || kit::menu::is_open(&selector::MENU.into(), window, cx)
-    {
+    let column = if kit::menu::is_open(&selector::MENU.into(), window, cx) {
         px(0.)..columns.first
-    } else if live || header::menu_open(root, window, cx) {
+    } else if live
+        || header::menu_open(root, window, cx)
+        || kit::menu::is_open(&header::PICKER.into(), window, cx)
+    {
         px(0.)..width
     } else {
         columns.draft

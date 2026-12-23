@@ -99,11 +99,16 @@ pub(super) fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
 }
 
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
+    let shown = plain_words(&recap_prose(body, processed)?);
+    (!shown.is_empty()).then_some(shown)
+}
+
+/// The words that a reader of the Markdown sees.
+pub(in crate::sessions) fn plain_words(markdown: &str) -> String {
     use pulldown_cmark::{Event, TagEnd};
 
-    let words = recap_prose(body, processed)?;
     let mut shown = String::new();
-    for (event, _) in splat::content::note_events(&words) {
+    for (event, _) in splat::content::note_events(markdown) {
         match event {
             Event::Text(text) | Event::Code(text) => shown.push_str(&text),
             Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item)
@@ -114,8 +119,7 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
             _ => {}
         }
     }
-    let shown = shown.trim();
-    (!shown.is_empty()).then(|| shown.to_owned())
+    shown.trim().to_owned()
 }
 
 fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {

@@ -304,7 +304,9 @@ fn add_the_first_campaign() {
     shell.click(&format!("id:campaign-edit-{}", added.id));
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
     shell.click("id:campaign-details-cancel");
-    crate::gui::pages::sessions::tests::new_session(&mut shell, "Winter court");
+    shell.click("New session");
+    shell.type_text("Winter court");
+    shell.click("Create session");
     let session = shell.read_app(|app| app.sessions.gv_selected().unwrap());
     shell.click_through(&["Settings", "Continue session"]);
     assert_eq!(

@@ -1,11 +1,11 @@
 //! Create a note or edit its header in place. Enter submits the fields. Escape keeps the draft.
-use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::{FormField, Panel};
+use crate::gui::{SplatRoot, kit, theme};
+use crate::sessions::page::FormField;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
     Window, actions, div, prelude::FluentBuilder,
 };
-use theme::{FORM_WIDTH, L, M, S, Type};
+use theme::{Density, FORM_WIDTH, L, M, S, Type, XS};
 
 actions!(session_form, [LeaveForm]);
 
@@ -78,56 +78,11 @@ pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
         }))
 }
 
-pub(super) fn metadata(
-    root: &mut SplatRoot,
-    date: String,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let sessions = &mut root.app.sessions;
-    if let Some(id) = sessions
-        .gv_selected()
-        .filter(|_| sessions.gv_editing_details())
-    {
-        let focus = sessions
-            .focus_form
-            .take_if(|field| *field == FormField::Date);
-        let words = sessions.form.as_ref().map(|form| form.date.clone());
-        let words = words.unwrap_or_default();
-        let date = input(&id.to_string(), FormField::Date, "Date", words, cx)
-            .placeholder("YYYY-MM-DD")
-            .focus_selected(focus.is_some());
-        return controls(cx).w(L * 8.).child(date).into_any_element();
-    }
-    let date = kit::Button::quiet("session-date", date)
-        .density(theme::Density::Read)
-        .icon_after(icons::DAY)
-        .name("Edit date")
-        .hint("Edit date")
-        .blocked(super::locked(root))
-        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date()));
-    let count = root.app.sessions.recordings.len();
-    let recordings = (count > 0).then(|| {
-        let words = crate::design::count(count, "recording", "recordings");
-        kit::Button::quiet("open-recordings", words)
-            .hint("Open recordings")
-            .density(theme::Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.reading = None;
-                root.app.sessions.gv_choose_panel(Panel::Recordings)
-            }))
-    });
-    let row = kit::button::line(std::iter::once(date).chain(recordings))
-        .flex_1()
-        .min_w_0();
-    row.into_any_element()
-}
-
 pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let owns_save = owns_save(root);
     let sessions = &mut root.app.sessions;
-    let title_focus = sessions
-        .focus_form
-        .take_if(|field| *field == FormField::Title);
+    let wanted = sessions.focus_form.take();
+    let title_focus = wanted == Some(FormField::Title);
     let ready = sessions.form_ready();
     let details = sessions.gv_editing_details();
     let Some(form) = &sessions.form else {
@@ -140,8 +95,11 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let words = form.title.clone();
     let title = input(&key, FormField::Title, "Session title", words, cx)
         .text_type(Type::Heading)
-        .focus_selected(title_focus.is_some() && old)
-        .focus(title_focus.is_some() && !old);
+        .focus_selected(title_focus && old)
+        .focus(title_focus && !old);
+    let date = input(&key, FormField::Date, "Date", form.date.clone(), cx)
+        .placeholder("YYYY-MM-DD")
+        .focus_selected(wanted == Some(FormField::Date));
     let discards = !old && form.changed();
     let cancel = if discards { "Discard draft" } else { "Cancel" };
     let cancel = kit::Button::quiet("session-cancel", cancel)
@@ -167,7 +125,6 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         let place = place.and_then(|place| place.ok_or(no_folder));
         kit::button::create_actions(cancel, commit, place).flex_none()
     };
-    let kept = reason.map(|why| kit::secondary_text(why).pt(theme::XS));
     let error = form.error.clone();
     let error = error.map(|words| {
         div()
@@ -175,25 +132,24 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .child(kit::Message::new(kit::Tone::Error, words))
     });
     if details {
-        let line = kit::h_flex()
+        let title = title.placeholder("Title (optional)");
+        let fields = kit::h_flex()
+            .flex_1()
+            .min_w(L * 18.)
+            .min_h(Density::Glance.control())
             .gap(S)
             .child(kit::secondary_text("#"))
             .child(div().flex_none().w(L * 4.).child(number))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(title.placeholder("Title (optional)")),
-            );
+            .child(div().min_w_0().flex_1().child(title))
+            .child(div().flex_none().w(L * 7.).child(date));
+        let line = kit::wrapping_row().gap_x(S).gap_y(XS);
         return controls(cx)
-            .w(FORM_WIDTH)
+            .w(FORM_WIDTH + L * 8.)
             .max_w_full()
-            .child(line.child(buttons))
-            .children(kept)
+            .child(line.child(fields).child(buttons))
             .children(error)
             .into_any_element();
     }
-    let date = input(&key, FormField::Date, "Date", form.date.clone(), cx);
     let number = kit::field("Number", None, None, number).w(L * 6.0).pb(S);
     let date = kit::field("Date (YYYY-MM-DD)", None, None, date)
         .w(L * 9.0)

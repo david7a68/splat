@@ -370,7 +370,11 @@ impl SessionFolder {
         std::iter::once(&note.path)
             .chain(&note.also)
             .find_map(|path| {
-                let (_, line) = matching_line(self.lookup_body(path)?, needle)?;
+                let body = self.lookup_body(path)?;
+                let (at, _) = matching_line(body, needle)?;
+                let start = body[..at].rfind('\n').map_or(0, |end| end + 1);
+                let words = super::page::plain_words(body[start..].lines().next()?);
+                let line = matching_line(&words, needle).map_or(words, |(_, line)| line);
                 Some(match path == &note.path {
                     true => line,
                     false => format!("{} · {line}", super::path_name(path)),

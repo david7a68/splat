@@ -1270,7 +1270,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     new_session_on_page(&mut shell, "Night");
     shell.choose_menu("Left panel view", "Canvas");
     let before = scale(&mut shell);
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("ctrl--");
     if scale(&mut shell) != before {
         faults.push(("Templates", false, "hidden canvas zoomed"));

@@ -106,6 +106,10 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
+    pub fn gv_focus_note(&mut self, takes: bool) {
+        self.refocus_note = takes;
+    }
+
     pub fn gv_note_outline(&self) -> Option<(Snapshot, usize)> {
         let body = &self.draft.as_ref()?.body;
         Some((body.snapshot(), body.word_count()))

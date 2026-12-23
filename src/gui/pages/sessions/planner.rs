@@ -372,20 +372,23 @@ pub(super) fn play_controls(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<kit::title::Action> {
-    let icon = |button: kit::Button| match words_only {
-        true => button.compact(),
-        false => button.icon(icons::RUN),
+    // The act that the DM came to do has the only frame.
+    let main = |words: &'static str| {
+        let button = kit::Button::secondary("session-play", words);
+        match words_only {
+            true => button.compact(),
+            false => button.icon(icons::RUN),
+        }
     };
     let sessions = &mut root.app.sessions;
     let playing = sessions.gv_explicit_play();
     if let Some(offer) = sessions.resume_offer().filter(|offer| offer.session == id) {
         let offer = offer.clone();
         let blocked = sessions.resume_blocked(id);
-        let resume = action("session-play", RESUME).blocked(blocked);
-        let resume = resume_button(resume, offer, true, cx);
+        let resume = resume_button(main(RESUME).blocked(blocked), offer, true, cx);
         return vec![
             end_button("session-end-play", root, cx).into(),
-            icon(resume).into(),
+            resume.into(),
         ];
     }
     let locked = sessions.gv_locked();
@@ -393,19 +396,17 @@ pub(super) fn play_controls(
     let press = cx.listener(move |root, _: &gpui::ClickEvent, _, cx| go(root, id, false, cx));
     if playing.is_some() {
         let back = match words_only {
-            true => action("session-play", "Return")
-                .name("Return to play")
-                .hint("Return to play"),
-            false => action("session-play", "Return to play"),
+            true => main("Return").name("Return to play").hint("Return to play"),
+            false => main("Return to play"),
         };
-        let back = icon(back).blocked(locked).on_click(press).into();
+        let back = back.blocked(locked).on_click(press).into();
         let end = playing == Some(id);
         let end = end.then(|| end_button("session-end-play", root, cx).into());
         return end.into_iter().chain([back]).collect();
     }
     let blocked = locked.or_else(|| sessions.play_blocked(Some(id)));
-    let play = action("session-play", "Play session").hint("Start play on the DM screen");
-    let play = icon(play).blocked(blocked);
+    let play = main("Play session").hint("Start play on the DM screen");
+    let play = play.blocked(blocked);
     let asks = root.app.sessions.play_question(id, &root.app.timeline);
     let opens = root.pages.sessions.planner.asks_to_play.take() == Some(id);
     let Some(asks) = asks else {

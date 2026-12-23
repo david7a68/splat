@@ -113,12 +113,18 @@ fn the_page_with_no_session_in_play() {
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
 
     // It was played, and its date is past: both Play buttons ask, whatever the page shows.
-    shell.click_through(&["Templates", "DM screen", play]);
+    shell.click_through(&["id:session-actions-button", "Templates", "DM screen", play]);
     shell.expect_contains("Its date is 2025-12-24.");
     shell.capture("play-state__asks__960x1080");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
     shell.press("escape");
-    shell.click_through(&["Rename session", "Play session", "id:play-question-new"]);
+    shell.click_through(&[
+        "id:session-actions-button",
+        "Rename…",
+        "DM screen",
+        play,
+        "id:play-question-new",
+    ]);
     shell.type_in("Session title", "Storm");
     shell.click("Create session");
     let storm = shell.selected_session();
