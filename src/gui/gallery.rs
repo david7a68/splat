@@ -49,6 +49,7 @@ impl Host for super::SplatRoot {
 #[derive(Default)]
 pub(crate) struct Gallery {
     page: usize,
+    return_to_controls: bool,
     layouts: layouts::Samples,
     receipt: Option<gpui::SharedString>,
     pub name: String,
@@ -273,8 +274,9 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
     }
     let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
-        controls(root.gallery(), window, cx)
+        controls(root.gallery_mut(), window, cx)
     } else {
+        root.gallery_mut().return_to_controls = true;
         layouts::editor(root, cx)
     };
     kit::tabs::scope(v_flex().size_full(), "g-pages")
@@ -287,11 +289,21 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .child(div().flex_1().min_h_0().child(body))
 }
 
-fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
+fn controls<V: Host>(
+    gallery: &mut Gallery,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let row = || wrapping_row().gap(theme::S);
 
+    let start = kit::focus::own_stop(&"g-primary".into(), window, cx);
+    if std::mem::take(&mut gallery.return_to_controls) {
+        kit::focus::restore_if_visible(&start, window, cx);
+    }
     let buttons = kit::button::inline_line([
-        kit::Button::primary("g-primary", "Start fight").on_click(press(cx, "Start fight")),
+        kit::Button::primary("g-primary", "Start fight")
+            .track(&start)
+            .on_click(press(cx, "Start fight")),
         kit::Button::secondary("g-key", "Save")
             .key("Ctrl+S")
             .on_click(press(cx, "Save")),
