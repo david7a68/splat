@@ -311,6 +311,10 @@ fn controls<V: Host>(
         kit::Button::secondary("g-key", "Save")
             .key("Ctrl+S")
             .on_click(press(cx, "Save")),
+        kit::Button::secondary("g-effect", "Enter room")
+            .suffix(Some("+10"))
+            .hint("Elapsed race time +10")
+            .on_click(press(cx, "Enter room")),
         kit::Button::primary("g-blocked", "Connect")
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),

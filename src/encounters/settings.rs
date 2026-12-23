@@ -602,6 +602,33 @@ impl Encounters {
 
     // House rules.
 
+    pub fn pending_house_rules(&self) -> Option<String> {
+        let edits = &self.settings.rules.edits.0;
+        if edits.is_empty() {
+            return None;
+        }
+        let rules = &self.snapshot.as_ref()?.options.rules;
+        let switches = rules
+            .house_rules
+            .iter()
+            .filter_map(|(id, name)| {
+                let edit = edits.get(&id.to_string())?;
+                let change = if edit.now == Value::Bool(true) {
+                    "on"
+                } else {
+                    "off"
+                };
+                Some(format!("“{name}” is switched {change} but not saved."))
+            })
+            .collect::<Vec<_>>();
+        (!switches.is_empty()).then(|| {
+            format!(
+                "{} Choose Save run settings to apply the changes.",
+                switches.join(" ")
+            )
+        })
+    }
+
     pub fn house_rule_notes(&self) -> Option<usize> {
         Some(self.snapshot.as_ref()?.options.rules.house_rules.len())
     }

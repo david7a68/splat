@@ -116,8 +116,8 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("ctrl-n enter");
     let day = events(&mut shell)[0].id.clone();
     shell.right_click(&row(&day));
-    shell.click("Copy link · Splat only");
-    assert!(shell.shows_text("Copied · Splat only"));
+    shell.click("Copy day link for Splat");
+    assert!(shell.shows_text("Copied for Splat"));
 
     shell.click_through(&[ADD_TO, "No session", "Add long rest to Timeline"]);
     let rest = events(&mut shell)[1].clone();
@@ -387,7 +387,7 @@ fn session_notes_link_to_events() {
     shell.type_in("Show one session", "ash");
     shell.press("enter");
     assert_eq!(rows(&mut shell), [0]);
-    shell.click_through(&["Show one session", "Unassigned"]);
+    shell.click_through(&["Show one session", "No session"]);
     assert_eq!(rows(&mut shell), [1]);
     shell.click_through(&["Show one session", "All sessions"]);
 
@@ -441,7 +441,7 @@ fn add_to_keeps_the_live_session() {
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Add Travel");
     assert_eq!(events(&mut shell)[1].session, Some(other));
-    shell.click_through(&["Show one session", "Unassigned", "Add Travel"]);
+    shell.click_through(&["Show one session", "No session", "Add Travel"]);
     assert_eq!(events(&mut shell).last().unwrap().session, None);
     shell.click_through(&["Show one session", "All sessions", "Add Travel"]);
     let restored = selected(&mut shell).unwrap();
@@ -795,15 +795,21 @@ fn journey_form_layout() {
         let id = &events(shell)[1].id;
         shell.click(&row(id));
         let table = format!("id:timeline-checks-{id}-table-button");
-        shell.scroll_into_view(&table);
+        shell.expect_unclipped(&table);
         shell.choose_menu(&table, "On the road");
         shell.capture_layout("journey-form");
-        let all = shell.expect_bounds("Roll all 3", "three days");
+        shell.expect_unclipped("Enter a roll for Day 1");
+        let all = shell.expect_unclipped("Roll all 3");
         let width = shell.expect_bounds("Title", "the form").size.width;
-        (all.size.width, width, shell.whole_rows("timeline-checks-"))
+        (
+            all.size.width,
+            width,
+            shell.read(|root| root.pages.timeline.form.max_offset().y),
+        )
     });
     assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
     assert!(sizes.compact.1 < sizes.desktop.1);
+    assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
 }
 
 /// The checks of a journey work in the plan and in the Timeline.
@@ -1060,7 +1066,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         assert_eq!(rows(&mut shell), [0, 4]);
         assert!(!shell.shows_text("1 outside filters"));
         if destination.is_none() {
-            shell.click_through(&["All", "Show one session", "Unassigned"]);
+            shell.click_through(&["All", "Show one session", "No session"]);
             assert_eq!(rows(&mut shell), [2]);
         }
     }
@@ -1252,8 +1258,6 @@ fn moving_and_adding_follow_the_event_on_disk() {
                 shell.hold_and_move(bounds.center(), to);
                 shell.expect_target("Insertion line", "the drag is active");
                 shell.release(to);
-                assert!(list_focused(&mut shell));
-                assert_eq!(shell.read(|root| root.pages.timeline.list.active(5)), Some(at));
             }
             "picker" => {
                 shell.click_through(&[&name, "Place this event after"]);

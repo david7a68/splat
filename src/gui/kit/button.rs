@@ -39,6 +39,7 @@ pub struct Button {
     reserve_label: Option<SharedString>,
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
+    suffix: Option<SharedString>,
     key: Option<(SharedString, bool)>,
     selected: Option<bool>,
     expanded: Option<bool>,
@@ -67,6 +68,7 @@ impl Button {
             reserve_label: None,
             icon: None,
             icon_after: None,
+            suffix: None,
             key: None,
             selected: None,
             expanded: None,
@@ -150,7 +152,7 @@ impl Button {
 
     properties! { icon_after(&'static str), icon(&'static str), }
     properties! { in press: name(impl Into<SharedString>), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
-    properties! { reserve_label(text), selected(bool), fit, full_width, compact, small, }
+    properties! { suffix(reason), reserve_label(text), selected(bool), fit, full_width, compact, small, }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -247,6 +249,10 @@ impl Button {
         let words = words
             .flatten()
             .map(|words| width(window, self.font(), words));
+        let suffix = self
+            .suffix
+            .as_ref()
+            .map(|words| S + width(window, Type::Small, words));
         let key = self.key.as_ref();
         let key = key.map(|(key, _)| S + width(window, Type::Small, key));
         let after = self.icon_after;
@@ -254,7 +260,7 @@ impl Button {
         let icon = self.icon.map(|_| ICON_SLOT);
         let edged = self.reserve_label.is_some() || self.outside_border();
         let edges = edged.then_some(HAIRLINE_WIDTH * 2.);
-        let around = [key, after, icon, edges].into_iter().flatten();
+        let around = [suffix, key, after, icon, edges].into_iter().flatten();
         let sides = self.padding() * if self.start == Start::Flush { 1. } else { 2. };
         let whole = words.fold(px(0.), Pixels::max) + sides;
         around.fold(whole, |sum, part| sum + part).max(self.height)
@@ -456,7 +462,8 @@ impl RenderOnce for Button {
             button.child(words.child(label))
         };
         button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
-        if let Some((key, visible)) = self.key.take() {
+        let suffix = self.suffix.take().map(|words| (words, true));
+        for (key, visible) in suffix.into_iter().chain(self.key.take()) {
             let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {

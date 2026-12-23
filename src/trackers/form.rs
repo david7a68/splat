@@ -2,6 +2,7 @@
 #[path = "form/note.rs"]
 mod note;
 
+use super::view::reminder;
 use super::{
     Amount, Definition, Does, RuleSource, Rules, Start, validate_day_mark, validate_definition,
 };
@@ -157,10 +158,6 @@ impl Forms {
             },
         );
     }
-}
-
-fn reminder(name: &str, at: i64) -> String {
-    format!("{name} reached {at}.")
 }
 
 impl Form {

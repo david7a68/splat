@@ -284,6 +284,16 @@ fn the_first_house_rule() {
     shell.expect_no_target(MAKE_HOUSE_RULE, "there is a note to turn on");
     shell.click(RULES_ROUTE);
     assert_eq!(shell.page(), crate::Page::Campaign);
+    shell.click("House rules");
+    let pending = "“House rules” is switched on but not saved.";
+    shell.expect_contains(pending);
+    assert!(!shell.read_app(|app| app.trackers.in_play()));
+    shell.capture("trackers__pending-rule__1200x800");
+    shell.click_through(&[RULES_ROUTE, "Save run settings"]);
+    shell.expect_unclipped("Good deed");
+    shell.click("House rules");
+    shell.expect_contains("“House rules” is switched off but not saved.");
+    shell.expect_unclipped("Good deed");
 }
 
 #[test]
@@ -1119,6 +1129,16 @@ fn tracker_panel_layout() {
             race_in_play(shell);
             shell.press("ctrl-t");
             shell.capture_step("trackers__teams");
+            let take = shell.expect_bounds("Take seal: Old Guard", "the team action");
+            let value = shell.expect_bounds("Set value: Seals · Old Guard", "the team value");
+            let next = shell.expect_bounds("Take seal: Keyring", "the next team");
+            assert_eq!(take.center().y, value.center().y);
+            if shell.read(|root| root.pages.trackers.hold.scroll.bounds().size.width) >= px(400.) {
+                assert!(
+                    next.top() - take.top() < take.size.height * 2.,
+                    "{take:?} {next:?}"
+                );
+            }
             shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();

@@ -352,7 +352,9 @@ fn render_body(
             .py(S)
     });
     let drafts = form::drafts(root, window, cx);
+    let mut pending = root.app.encounters.pending_house_rules();
     let body = if let Some((title, words, button)) = setup(root, cx) {
+        let words = pending.take().unwrap_or_else(|| words.to_owned());
         let (state, id) = (&root.pages.trackers, ElementId::from("trackers-setup"));
         if state.resume.get() {
             state.last.replace(Some(id.clone()));
@@ -365,12 +367,18 @@ fn render_body(
     } else {
         body(root, window, cx)
     };
+    let pending = pending.map(|words| {
+        kit::Message::new(Tone::Info, words)
+            .small()
+            .action(rules_button(cx))
+    });
     let hold = &root.pages.trackers.hold;
     let (spare, view) = (hold.spare(), hold.scroll.bounds().size);
     let content = div()
         .px(sides)
         .pt(spare.max(px(0.0)))
         .pb(S)
+        .children(pending)
         .children(drafts)
         .child(body);
     let content = content.when(spare < px(0.0), |all| all.min_h(view.height - spare));
@@ -460,12 +468,14 @@ fn setup(
             form::new(cx),
         ));
     }
-    let button = kit::Button::secondary("trackers-rules", RULES_ROUTE)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.open_campaign(crate::CampaignTab::RunSettings)
-        }));
     let words = "Turn one on to see its trackers here.";
-    Some(("No house rules in play", words, button))
+    Some(("No house rules in play", words, rules_button(cx)))
+}
+
+fn rules_button(cx: &Context<SplatRoot>) -> kit::Button {
+    kit::Button::secondary("trackers-rules", RULES_ROUTE).on_click(kit::clicked(cx, |root| {
+        root.app.open_campaign(crate::CampaignTab::RunSettings)
+    }))
 }
 
 fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
@@ -553,7 +563,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .collect();
     let first = paused.is_none();
     if !due.is_empty() {
-        let heading = kit::group_heading("Due", due.len(), first);
+        let heading = kit::group_heading("Now due", due.len(), first);
         column = column.child(heading.when(first, |heading| heading.pt(S)));
     }
     for (at, row) in due.iter().enumerate() {
@@ -918,34 +928,41 @@ impl View<'_> {
             let name = title(&def.name).flex_1().min_w_0();
             block = block.child(row().child(name).children(history.take()));
         }
-        let indent = if grouped { L } else { px(0.0) };
         for line in lines {
             let value = self.value(key, def, *line, window, cx);
-            let line_row = row()
-                .pl(indent)
-                .child(title(line.unwrap_or(&def.name)).flex_1().min_w_0())
-                .child(value)
-                .child(match history.take() {
-                    Some(history) => history,
-                    None => div().flex_none().w(Density::Read.control()),
-                });
+            let actions = kit::wrapping_row()
+                .gap_x(S)
+                .gap_y(XS)
+                .children(self.actions(key, def, *line, window, cx));
+            let name = title(line.unwrap_or(&def.name)).min_w_0();
+            let line_row = if grouped {
+                let controls = kit::h_flex()
+                    .max_w_full()
+                    .gap(S)
+                    .child(actions.min_w_0())
+                    .child(value);
+                kit::wrapping_row()
+                    .pl(L)
+                    .gap_x(S)
+                    .gap_y(XS)
+                    .pb(XS)
+                    .child(name.flex_grow(1.0))
+                    .child(controls)
+            } else {
+                let heading = row()
+                    .child(name.flex_1())
+                    .child(value)
+                    .children(history.take());
+                kit::v_flex()
+                    .child(heading)
+                    .children((!def.quick.is_empty()).then(|| actions.items_start().pb(XS)))
+            };
             let problem = self.asking.filter(|ask| {
                 matches!(&ask.asked, Asked::Value(at) if at.tracker == key && at.line.as_deref() == *line)
             }).and_then(Asking::warning);
             block = block
                 .child(line_row)
                 .children(problem.map(|why| warning(why.to_owned())));
-            if !def.quick.is_empty() {
-                block = block.child(
-                    kit::wrapping_row()
-                        .items_start()
-                        .pl(indent)
-                        .pb(XS)
-                        .gap_x(S)
-                        .gap_y(XS)
-                        .children(self.actions(key, def, *line, window, cx)),
-                );
-            }
         }
         block
     }
@@ -1046,7 +1063,10 @@ impl View<'_> {
                 );
             }
             let focus = self.state.stop(&id, window, cx);
+            let hint = format!("{label} · {}", action.effects);
             let button = kit::Button::secondary(id, label)
+                .suffix(action.suffix)
+                .hint(hint)
                 .track(&focus)
                 .name(reference.button_words(action.asks))
                 .density(Density::Read)
@@ -1054,9 +1074,10 @@ impl View<'_> {
                     root.pages.trackers.hold.pressed.set(true);
                     root.app.trackers.press_quick(&reference, &HERE)
                 }));
-            let button = match action.effects {
-                Some(words) => button.hint(words),
-                None => button,
+            let button = if line.is_empty() {
+                button
+            } else {
+                button.compact()
             };
             quick_button(button, width)
         };

@@ -117,11 +117,9 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             continue;
         };
         let reserved = action.asks.then(|| measure::amount_slot(window, &words));
-        let mut hint = format!("{words} ({})", n + 1);
-        if let Some(effect) = &action.effects {
-            hint = format!("{hint} · {effect}");
-        }
+        let hint = format!("{words} ({}) · {}", n + 1, action.effects);
         let button = kit::Button::secondary(id, words)
+            .suffix(action.suffix.clone())
             .key_when((n + 1).to_string(), holds && !paused)
             .density(Density::Read);
         let button = match room.content_width() < button.width(window) {
@@ -198,7 +196,11 @@ pub(crate) fn form(
     let boxes = root.app.trackers.quick_actions.iter().map(|action| {
         let words = action.reference.button_words(action.asks);
         let words = format!("{words} · {}", action.tracker);
-        (action.reference.clone(), words, action.effects.clone())
+        (
+            action.reference.clone(),
+            words,
+            Some(action.effects.clone()),
+        )
     });
     let gone = chosen
         .iter()
