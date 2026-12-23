@@ -505,19 +505,17 @@ impl Board {
         if name.is_empty() {
             return Err("Type a canvas name.".into());
         }
-        let safe = crate::session_notes::file_safe(name);
-        let mut allowed = safe.chars();
         if let Some(c) = name
             .chars()
-            .find(|&c| c.is_control() || allowed.next() != Some(c))
+            .find(|&c| crate::session_notes::FORBIDDEN_IN_FILE.contains(c))
         {
-            return Err(if c.is_whitespace() {
-                "Use one space between words.".into()
-            } else if c.is_control() {
-                "A control character cannot be in a name.".into()
-            } else {
-                format!("{c} cannot be in a name.")
-            });
+            return Err(format!("{c} cannot be in a name."));
+        }
+        if crate::session_notes::file_safe(name) != name {
+            return Err("Use one space between words.".into());
+        }
+        if name.chars().any(char::is_control) {
+            return Err("A control character cannot be in a name.".into());
         }
         Ok(name)
     }

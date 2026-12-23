@@ -1,10 +1,12 @@
 //! The controls above a canvas, its short forms and its results.
 use super::{Field, Form, Mode, Subject, board, properties, selected, title};
+use crate::canvas::{Card, Content};
 use crate::design::memo::Revision;
 use crate::gui::theme::{Density, FORM_WIDTH, S, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use splat_content::matching::choices::ChoiceList;
+use std::collections::HashMap;
 
 pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
@@ -17,6 +19,37 @@ pub(super) struct Cards {
     rows: Vec<(String, String, Option<String>)>,
 }
 
+fn list_names(root: &SplatRoot, cards: &[Card]) -> Vec<String> {
+    let mut groups = HashMap::<String, Vec<usize>>::new();
+    for (at, card) in cards.iter().enumerate() {
+        let title = super::card_title(&root.app, card);
+        let name = match (&card.content, title.trim()) {
+            (Content::Group { .. }, "") => "Unnamed group",
+            (Content::Text(words), _) if words.trim().is_empty() => "Empty card",
+            (_, "") => "Empty card",
+            (_, name) => name,
+        };
+        groups.entry(name.to_owned()).or_default().push(at);
+    }
+    let mut names = vec![String::new(); cards.len()];
+    for group in groups.values_mut() {
+        group.sort_by_key(|&at| (cards[at].y, cards[at].x));
+    }
+    for (name, group) in &groups {
+        if let [at] = group[..] {
+            names[at] = name.clone();
+        } else {
+            let numbers = (1..)
+                .map(|n| format!("{name} {n}"))
+                .filter(|s| !groups.contains_key(s));
+            for (&at, numbered) in group.iter().zip(numbers) {
+                names[at] = numbered;
+            }
+        }
+    }
+    names
+}
+
 fn index_cards(root: &mut SplatRoot) {
     let Some(board) = board(root) else { return };
     let generation = root.app.lookup.index().map(|index| index.generation());
@@ -25,9 +58,8 @@ fn index_cards(root: &mut SplatRoot) {
         return;
     }
     let mut rows = Vec::with_capacity(board.cards().len());
-    let choices = ChoiceList::new(board.cards().iter().map(|card| {
-        let name = title(root, &card.id);
-        // The World title already names the folder for notes that share a name.
+    let names = list_names(root, board.cards());
+    let choices = ChoiceList::new(board.cards().iter().zip(names).map(|(card, name)| {
         let kind = super::note::card_type(root, &card.id);
         let words = format!(
             "{name}\n{}\n{}",
@@ -59,22 +91,27 @@ fn tabs(
     let Some(current) = state.active.current.clone() else {
         return div().into_any_element();
     };
+    let count = state.names.len();
+    let chosen = state.name_choices.place(&current).unwrap_or(0);
     // Even empty tabs need their two insets. Bound the work before measuring words.
-    if S * 2. * state.names.len() as f32 <= width {
-        let chosen = state.names.iter().position(|name| *name == current);
-        let names = state.names.clone();
-        let choices = names.clone().into_iter().map(|name| (name.clone(), name));
-        let tabs = kit::Segmented::keyed(TABS, choices, chosen.unwrap_or(0))
-            .small()
-            .on_select(cx.listener(move |root, at: &usize, _, cx| {
-                root.pages.canvas.load(names[*at].clone());
-                cx.notify();
-            }));
-        if tabs.width(window) <= width {
-            return tabs.into_any_element();
+    let tabs = (S * 2. * count as f32 <= width)
+        .then(|| kit::Segmented::new(TABS, state.names.iter().cloned(), chosen).small())
+        .filter(|tabs| tabs.width(window) <= width);
+    let collapsed = tabs.is_none();
+    let revision = state.name_choices.revision();
+    let select = kit::on_edit(cx, move |root: &mut SplatRoot, at: &usize| {
+        let state = &mut root.pages.canvas;
+        if state.name_choices.revision() == revision {
+            state.load(state.names[*at].clone());
+            if collapsed {
+                state.viewport().focus_board();
+            }
         }
-        tabs.in_menu(window, cx);
+    });
+    if let Some(tabs) = tabs {
+        return tabs.on_select(select).into_any_element();
     }
+    kit::tabs::menu_row(TABS, count, chosen, select, window, cx);
     let choices = kit::picker::Indexed::new(names);
     kit::Picker::new("canvas-switch", "Choose canvas", choices, cx)
         .chosen(current.clone(), Some(current))
@@ -141,7 +178,7 @@ fn submit(root: &mut SplatRoot) {
     match root.pages.canvas.submit() {
         Ok(Some(note)) => super::from_world(root, &note),
         Ok(None) => {}
-        Err(why) => super::error(root, why),
+        Err(why) => *root.pages.canvas.form_error() = Some(why),
     }
 }
 
@@ -179,9 +216,10 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         .focus(focus)
         .focus_selected(focus)
         .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
-            if let Some(form) = root.pages.canvas.form_mut() {
+            let state = &mut root.pages.canvas;
+            if let Some(form) = state.form_mut() {
                 words.clone_into(&mut form.words);
-                root.pages.canvas.error = None;
+                *state.form_error() = None;
             }
         }))
         .on_enter(kit::on_act(cx, submit))
@@ -190,8 +228,8 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     let ok = kit::Button::primary("canvas-submit", commit).compact();
     let ok = ok.on_click(kit::clicked(cx, submit));
     let form = kit::v_flex().gap(XS).flex_none();
-    let form = if naming(root) {
-        let error = root.pages.canvas.error.clone().map(Into::into);
+    let form = if let Mode::Form(name) = &root.pages.canvas.mode {
+        let error = name.name_error.clone().map(Into::into);
         let input = div().w_full().max_w(px(240.)).child(input);
         form.max_w(FORM_WIDTH)
             .child(kit::field(heading, None, error, input).pb_0())
@@ -520,10 +558,6 @@ fn destination(
     Some(row.child(picker).child(cancel).into_any_element())
 }
 
-fn naming(root: &SplatRoot) -> bool {
-    matches!(root.pages.canvas.mode, Mode::Form(_))
-}
-
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
@@ -533,7 +567,7 @@ pub(super) fn render(
     if let Some(destination) = destination(root, width, window, cx) {
         return destination;
     }
-    if naming(root)
+    if matches!(root.pages.canvas.mode, Mode::Form(_))
         && let Some(form) = form(root, cx)
     {
         return form;
@@ -615,10 +649,7 @@ pub(super) fn render(
 
 pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let state = &root.pages.canvas;
-    let faults = state
-        .read_error
-        .iter()
-        .chain(state.error.iter().filter(|_| !naming(root)));
+    let faults = [&state.read_error, &state.error].into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
     let warning = state.tab().and_then(|tab| tab.board.warning());
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));

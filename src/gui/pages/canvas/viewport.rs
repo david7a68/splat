@@ -34,7 +34,7 @@ pub(super) struct State {
     keyboard: Option<Focus>,
     grab: Point<Pixels>,
     motion: Option<Motion>,
-    /// A drop or a return of focus shows no hint until the pointer leaves.
+    /// A drop on a title shows no hint until the pointer leaves.
     quiet: Option<String>,
     menu_at: Point<Pixels>,
     hand: Rc<Cell<Option<Hand>>>,
@@ -594,7 +594,6 @@ fn header(
     let state = root.pages.canvas.viewport();
     let asked = |focus: &mut Focus| matches!(focus, Focus::Card(card) if card == id);
     if state.keyboard.take_if(asked).is_some() {
-        state.quiet = Some(id.clone());
         window.focus(&focus, cx);
     }
     let moving = state.motion.as_ref().map(|motion| &motion.drag.id);

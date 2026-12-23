@@ -138,6 +138,7 @@ fn canvas_layout() {
             let before = mentions(shell);
             hover(shell, reach.center());
             assert_eq!(mentions(shell), before, "an uncut title needs no hint");
+            assert!(!shell.has_text(|words| words.contains("Drag or use arrows")));
             shell.capture_step("world-canvas-29__title");
             shell.click("Card Fallow Reach");
             shell.expect_unclipped("Set place");
@@ -683,6 +684,37 @@ fn obsidian_canvas_layout() {
                 shell.press("escape");
                 shell.release(end);
                 shell.press("escape");
+                let imported = read(shell, BOARD);
+                doc["nodes"] = json!([
+                    {"id":"here","type":"file","file":"Setting.md","x":0,"y":0,"width":260,"height":180},
+                    {"id":"group","type":"group","x":300,"y":0,"width":180,"height":180},
+                    {"id":"empty","type":"text","text":" ","x":500,"y":0,"width":160,"height":120},
+                    {"id":"right","type":"text","text":"Clues\nTwo","x":300,"y":200,"width":180,"height":100},
+                    {"id":"left","type":"text","text":"Clues\nOne","x":0,"y":200,"width":180,"height":100}
+                ]);
+                doc["edges"] = json!([]);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                for arrow in [false, true] {
+                    if arrow {
+                        shell.click("Card Setting");
+                        shell.press("a");
+                    } else {
+                        shell.click("Find a card");
+                    }
+                    for name in ["Unnamed group", "Empty card", "Clues 1", "Clues 2"] {
+                        shell.expect_words(name);
+                    }
+                    if arrow {
+                        shell.press("escape escape");
+                    } else {
+                        shell.capture("world-canvas-obsidian__names__960x640");
+                        shell.click("Clues 2");
+                        assert_eq!(selected(shell).as_deref(), Some("right"));
+                    }
+                }
+                write(shell, BOARD, &imported);
+                shell.focus_window_again();
             }
             board(shell).add("Tiny.md", None, 60000, 0, 60, 60).unwrap();
             shell.focus_window_again();
@@ -1582,6 +1614,15 @@ fn the_pointer_moves_a_card_and_the_view() {
         before + delta,
         "room above and left on a small board"
     );
+    board(&mut shell)
+        .add("East.md", None, 360, 0, 276, 280)
+        .unwrap();
+    shell.focus_window_again();
+    shell.click("Card East.md");
+    shell.press("ctrl-alt-left");
+    let at = shell.expect_unclipped(&*card).center();
+    hover(&mut shell, at);
+    assert_eq!(titles(&mut shell), 2, "first hover after a keyboard jump");
 
     let mut shell = world("world-canvas-pan", 1200., 800.);
     let quay = shell.expect_unclipped("Card Old quay");
@@ -1996,6 +2037,28 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
         marker,
         "a selection keeps a narrow board still"
     );
+    for i in 1..=16 {
+        Board::create(&shell.campaign().path, &format!("Night {i}")).unwrap();
+    }
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    shell.expect_unclipped("Choose canvas");
+    shell.click("Card Mara Venn");
+    let pane = |shell: &mut Shell| {
+        shell.in_window(|window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+    };
+    let canvas = pane(&mut shell).unwrap();
+    shell.press("f6");
+    assert_ne!(
+        pane(&mut shell).unwrap(),
+        canvas,
+        "the action bar allows F6"
+    );
+    shell.press("shift-f6");
+    assert_eq!(pane(&mut shell).unwrap(), canvas);
+    shell.press("ctrl-tab");
+    shell.expect_unclipped("More actions for Night 1");
+    shell.press("ctrl-shift-tab");
+    shell.expect_unclipped("More actions for Low water");
     shell.click("World");
     let width = quay(&mut shell).size.width;
     shell.click("Zoom out");
@@ -2138,6 +2201,9 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click("Card Mara Venn");
     shell.choose_menu("More actions for Low water", "Rename canvas…");
     shell.replace_in("Canvas name", "High?water/");
+    shell.press("enter");
+    shell.expect_contains("? cannot be in a name.");
+    shell.replace_in("Canvas name", "Heist ?");
     shell.press("enter");
     shell.expect_contains("? cannot be in a name.");
     shell.replace_in("Canvas name", "High water");
@@ -2431,6 +2497,25 @@ fn an_outside_change_of_the_canvas_shows() {
     shell.release(end);
     assert_eq!(read(&mut shell, BOARD), changed);
     shell.expect_contains("The canvas changed on disk. The cards stay where they were.");
+    shell.click("Card Mara Venn");
+    shell.choose_menu("More actions for Low water", "Rename canvas…");
+    shell.replace_in("Canvas name", "Bad/name");
+    shell.press("enter");
+    let start = shell.expect_unclipped("Card Mara Venn").center();
+    let end = start + point(px(30.), px(10.));
+    shell.hold_and_move(start, end);
+    write(&mut shell, BOARD, &original);
+    shell.update_and_notify(|root| root.pages.canvas.follow.go_to_its_wake());
+    shell.release(end);
+    let refusal = shell
+        .text_bounds(|s| s.contains("The canvas changed on disk"))
+        .unwrap();
+    assert!(refusal.top() >= shell.expect_unclipped("Canvas area").bottom());
+    shell.expect_contains("/ cannot be in a name.");
+    shell.replace_in("Canvas name", "Low tide");
+    shell.expect_contains("The canvas changed on disk");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Cancel");
     write(&mut shell, BOARD, "{");
     shell.focus_window_again();
     shell.expect_contains("Cannot read");

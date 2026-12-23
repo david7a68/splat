@@ -211,6 +211,7 @@ struct Form {
     words: String,
     was: String,
     focus: bool,
+    name_error: Option<String>,
 }
 
 impl Form {
@@ -301,6 +302,7 @@ impl State {
             words: was.clone(),
             was,
             focus: true,
+            name_error: None,
         };
         if form.field.arrow().is_some() {
             self.resume_label(Some(form));
@@ -314,6 +316,13 @@ impl State {
             Mode::Form(ref mut form) => Some(form),
             Mode::Label => self.tab_mut()?.labels.last_mut(),
             _ => None,
+        }
+    }
+
+    fn form_error(&mut self) -> &mut Option<String> {
+        match &mut self.mode {
+            Mode::Form(form) => &mut form.name_error,
+            _ => &mut self.error,
         }
     }
 
