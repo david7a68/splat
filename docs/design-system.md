@@ -2788,7 +2788,7 @@ gives the draft more.
 
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. **Scene** opens a field
 at the end of the plan; Enter writes `- [ ] <words>`, and unfinished words stay with their session. **Rest**
-offers a reminder in the plan, an event on the Timeline, or a rest in play. **More to add** puts a Day, Travel
+offers a reminder in the plan, an event on the Timeline, or a rest in play. **More to add** offers **Start Day N**, Travel
 or a Major event on the Timeline. The words **In play** name where a rest goes: Splat only, or also D&D Beyond.
 
 **Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
@@ -2866,9 +2866,11 @@ rest asks if it counts for starting HP in its session. A fight that went on over
 Below stand the fight's result from the run, the notes that mention the event, and fields in the file that Splat
 does not know.
 
-**Clock.** Each event starts when the one before it ends. A Day starts a new day. The clock skips events before
-the first Day and offers to add or move a Day there. A day number in the file that no longer fits shows a
-warning on its row.
+**Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
+list, form and plan show a time of day once a length gives one. **Start Day N** names the day at the end of
+the chosen session. When a length ends at midnight, the heading marks that day. Press again to start the next
+one. The clock skips events before the first day and offers to add or move a day there. Day numbers in the
+file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
 tables**. The form and the plan row show one line for each check: `Day 3`, or `Day 3, 08:00`. The DM rolls it,

@@ -269,33 +269,91 @@ pub fn read_duration(text: &str) -> Option<u64> {
         .then(|| minutes.round() as u64)
 }
 
+/// A day heading sets the day. Only elapsed time sets a time of day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moment {
+    Day(u64),
+    At(u64),
+}
+
+impl Moment {
+    pub fn start_day(now: Option<Self>) -> Self {
+        Self::Day(match now {
+            None => 1,
+            Some(Self::Day(day)) => day + 1,
+            Some(Self::At(minute)) => minute.div_ceil(DAY) + 1,
+        })
+    }
+
+    pub fn after(self, minutes: u64) -> Self {
+        match minutes {
+            0 => self,
+            _ => Self::At(self.minute() + minutes),
+        }
+    }
+
+    pub fn minute(self) -> u64 {
+        match self {
+            Self::Day(day) => (day - 1) * DAY,
+            Self::At(minute) => minute,
+        }
+    }
+
+    pub fn time(self) -> Option<String> {
+        match self {
+            Self::Day(_) => None,
+            Self::At(minute) => Some(time_of_day(minute)),
+        }
+    }
+
+    pub fn words(self) -> String {
+        match self {
+            Self::Day(day) => format!("Day {day}"),
+            Self::At(minute) => clock_words(minute),
+        }
+    }
+}
+
+/// Walk the story once. A fight inside a journey can start before the story's current time.
+pub fn moments(events: &[Event]) -> impl Iterator<Item = (Option<Moment>, Option<Moment>)> {
+    let mut now = None;
+    let mut journeys = HashMap::new();
+    events.iter().map(move |event| {
+        if event.kind == Kind::Day {
+            now = Some(Moment::start_day(now));
+        }
+        if event.kind == Kind::Travel {
+            journeys.entry(event.id.as_str()).or_insert((event, now));
+        }
+        let journey = event
+            .within
+            .as_ref()
+            .and_then(|within| journeys.get(within.journey.as_str()));
+        let start = if let Some(&(road, start)) = journey
+            && let Some(offset) = inside_journey(road, event)
+        {
+            start.map(|start| start.after(offset))
+        } else {
+            now
+        };
+        let end = start.map(|start| start.after(event.minutes()));
+        if end.map(Moment::minute) > now.map(Moment::minute) {
+            now = end;
+        }
+        (start, now)
+    })
+}
+
 pub fn clock(events: &[Event]) -> Vec<Option<u64>> {
     clock_and_now(events).0
 }
 
 pub fn clock_and_now(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
+    let mut starts = Vec::with_capacity(events.len());
     let mut now = None;
-    let mut starts: Vec<Option<u64>> = Vec::with_capacity(events.len());
-    let mut journeys = HashMap::new();
-    for event in events {
-        if event.kind == Kind::Travel {
-            journeys.entry(event.id.as_str()).or_insert(starts.len());
-        }
-        let journey = event.within.as_ref();
-        let journey = journey.and_then(|within| journeys.get(within.journey.as_str()));
-        if let Some((at, offset)) =
-            journey.and_then(|&at| Some((at, inside_journey(&events[at], event)?)))
-        {
-            let start = starts[at].map(|start| start + offset);
-            starts.push(start);
-            now = now.max(start.map(|start| start + event.minutes()));
-            continue;
-        }
-        if event.kind == Kind::Day {
-            now = Some(now.map_or(0, |minute: u64| minute + (DAY - minute % DAY)));
-        }
-        starts.push(now);
-        now = now.map(|minute| minute + event.minutes());
+    for (start, current) in moments(events) {
+        starts.push(start.map(Moment::minute));
+        now = current.map(Moment::minute);
     }
     (starts, now)
 }

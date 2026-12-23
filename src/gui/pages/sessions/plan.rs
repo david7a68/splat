@@ -350,7 +350,11 @@ fn add_strip(
     let more = kit::IconButton::overflow("plan-add-more-button", "More to add");
     let mut more = kit::MenuButton::icon("plan-add-more", more);
     for kind in [Kind::Day, Kind::Travel, Kind::Event] {
-        let item = kit::MenuItem::new(kind.word())
+        let label = match kind {
+            Kind::Day => root.app.timeline.start_day_label(session),
+            _ => kind.word().to_owned(),
+        };
+        let item = kit::MenuItem::new(label)
             .icon(crate::timeline::kind_icon(kind))
             .blocked(blocked)
             .on_click(add(kind));
@@ -1264,7 +1268,7 @@ fn travel_block(
     let tables = tables.map(|index| index.loot_sources().tables.clone());
     let tables = tables.unwrap_or_default();
     let book = &root.app.timeline;
-    let (event, start) = (&book.events()[at], book.shape().starts[at]);
+    let (event, start) = (&book.events()[at], book.shape().times[at]);
     let (key, length) = (event.id.clone(), event.duration.clone());
     let help = travel::span(start, &length).or_else(|| {
         let unread = crate::timeline::read_duration(&length).is_none();

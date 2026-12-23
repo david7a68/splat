@@ -1,5 +1,5 @@
 //! The encounter checks of a journey: its table, its rolls, and a fight that one of them gives.
-use super::{Book, Check, DAY, Event, HOUR, Kind, Within, clock_words, covers, read_duration};
+use super::{Book, Check, DAY, Event, HOUR, Kind, Moment, Within, covers, read_duration};
 use crate::design;
 use crate::roll_table::{Per, Table};
 use splat::dice::Random;
@@ -156,11 +156,11 @@ pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
     Ok((0..count).map(|at| at * every).collect())
 }
 
-fn name(start: Option<u64>, at: u64, per: &Per) -> String {
-    let minute = start.unwrap_or(0) + at * HOUR;
+fn name(start: Option<Moment>, at: u64, per: &Per) -> String {
+    let moment = start.unwrap_or(Moment::Day(1)).after(at * HOUR);
     match per {
-        Per::Day | Per::NotRead(_) => format!("Day {}", minute / DAY + 1),
-        Per::Watch | Per::Hours(_) => clock_words(minute),
+        Per::Day | Per::NotRead(_) => format!("Day {}", moment.minute() / DAY + 1),
+        Per::Watch | Per::Hours(_) => moment.words(),
     }
 }
 
@@ -240,7 +240,7 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
 
 pub struct View<'a> {
     pub event: &'a Event,
-    pub start: Option<u64>,
+    pub start: Option<Moment>,
     pub tables: &'a [Table],
     /// Whether the plan has an encounter; `None` for a name that is no encounter.
     pub planned: &'a dyn Fn(&str) -> Option<bool>,
@@ -392,10 +392,10 @@ pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
     known.take(MOST_OFFERS).collect()
 }
 
-pub fn span(start: Option<u64>, length: &str) -> Option<String> {
+pub fn span(start: Option<Moment>, length: &str) -> Option<String> {
     let start = start?;
-    let end = start + read_duration(length.trim()).filter(|minutes| *minutes > 0)?;
-    Some(format!("{} to {}", clock_words(start), clock_words(end)))
+    let end = start.after(read_duration(length.trim()).filter(|minutes| *minutes > 0)?);
+    Some(format!("{} to {}", start.words(), end.words()))
 }
 
 #[cfg(test)]
@@ -490,7 +490,7 @@ mod tests {
         ] {
             assert_eq!(offsets(length, every), checks, "{length}");
         }
-        let start = Some(2 * DAY + 8 * HOUR);
+        let start = Some(Moment::At(2 * DAY + 8 * HOUR));
         assert_eq!(name(start, 24, &Per::Day), "Day 4");
         assert_eq!(name(start, 8, &Per::Watch), "Day 3, 16:00");
         let span = span(start, "2 days");
@@ -566,7 +566,7 @@ mod tests {
         let planned = |name: &str| (name == "Wolf Pack").then_some(false);
         let view = View {
             event: &book.events()[0],
-            start: Some(0),
+            start: Some(Moment::Day(1)),
             tables: &tables,
             planned: &planned,
         };

@@ -120,8 +120,12 @@ fn plan_scenes_and_their_fold() {
             );
             continue;
         }
-        for _ in 0..4 {
-            shell.click_through(&["id:plan-add-more-button", "Day"]);
+        for day in 1..=4 {
+            shell.click("id:plan-add-more-button");
+            if day == 1 {
+                shell.capture("session-plan-scenes__07-start-day__960x640");
+            }
+            shell.click(&format!("Start Day {day}"));
         }
         shell.expect_unclipped("2 scenes");
         // A new fight comes into view, and the scenes stay folded.
