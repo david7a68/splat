@@ -2,6 +2,7 @@
 //! to one caret stop, and a pair keeps two marks together when an edit crosses one of them.
 use super::{comments, floor_boundary, line_start, parse, replaced_text};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
+use std::collections::HashMap;
 use std::ops::Range;
 
 pub(super) fn copy_except(
@@ -570,7 +571,9 @@ impl Marks {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         let mut inlines: Vec<Pair> = Vec::new();
-        let (mut quoted_to, mut items, mut broke) = (0, 0_usize, false);
+        let (mut items, mut broke) = (0_usize, false);
+        // The end of the quote marks on each line, by the start of the line.
+        let mut quoted: HashMap<usize, usize> = HashMap::new();
         let mut texts = Vec::new();
         let mut table = false;
         let events = parse(words);
@@ -666,20 +669,19 @@ impl Marks {
                         marks.prefixes.push(range.start..range.end - rest.len());
                     }
                 }
-                Event::Start(Tag::BlockQuote(_)) if range.start >= quoted_to => {
-                    quoted_to = range.end;
-                    let mut at = range.start;
-                    for line in raw.split_inclusive('\n') {
-                        let mut tail = line;
-                        while let Some(more) =
-                            tail.trim_start_matches([' ', '\t']).strip_prefix('>')
-                        {
-                            tail = more.strip_prefix([' ', '\t']).unwrap_or(more);
+                // A quote has one `>` on each of its lines, after those of the quotes around it.
+                Event::Start(Tag::BlockQuote(_)) => {
+                    let mut line = line_start(words, range.start);
+                    for text in words[line..range.end].split_inclusive('\n') {
+                        let end = line + text.len();
+                        let from = quoted.get(&line).map_or(line, |to| *to).max(range.start);
+                        let rest = words[from..end].trim_start_matches([' ', '\t']);
+                        if let Some(rest) = rest.strip_prefix('>') {
+                            let rest = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
+                            marks.prefixes.push(from..end - rest.len());
+                            quoted.insert(line, end - rest.len());
                         }
-                        if line.len() != tail.len() {
-                            marks.prefixes.push(at..at + line.len() - tail.len());
-                        }
-                        at += line.len();
+                        line = end;
                     }
                 }
                 Event::Start(
@@ -790,7 +792,7 @@ mod tests {
             // A `>` or a `#` that the parser reads as text is a word.
             ("- Roll\n      >= 10", "\n", "", "- Roll>= 10"),
             ("Roll\n    >= 10", "\n", "", "Roll    >= 10"),
-            ("> Roll\n>      >= 10", "\n", "", "> Roll>= 10"),
+            ("> Roll\n>      >= 10", "\n", "", "> Roll     >= 10"),
             (
                 "> ```\n> a\n> > b\n> ```",
                 "a\n",
@@ -798,6 +800,11 @@ mod tests {
                 "> ```\n> c> b\n> ```",
             ),
             ("Roll\n\n#gate\n---", "\n\n", " ", "Roll #gate\n---"),
+            ("> `5\n>     >= 9`", "\n", "", "> `5    >= 9`"),
+            // Each quote has one mark on a line, and none on a line that leaves it out.
+            ("> > one\n> > two", "\n", "", "> > onetwo"),
+            ("> > one\n> two", "\n", "", "> > onetwo"),
+            ("- > one\n  > two", "\n", "", "- > onetwo"),
             ("one\n## two", "one\n", "", "## two"),
             ("```\na\n> b\n```", "a\n", "c", "```\nc> b\n```"),
             ("**Mara Ash**", "Mara", "", " **Ash**"),

@@ -356,6 +356,19 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         // A `>` that is text is a word, and it stays.
         ("- Roll‸\n      >= 10 wins", "delete", "- Roll‸>= 10 wins"),
         ("Roll‸\n    >= 10 wins", "delete", "Roll‸    >= 10 wins"),
+        (
+            "> Hit if `1d20 + 5‸\n>     >= 15` to hit.",
+            "delete",
+            "> Hit if `1d20 + 5‸    >= 15` to hit.",
+        ),
+        (
+            "> Hit if `1d20 + 5\n> ‸    >= 15` to hit.",
+            "backspace",
+            "> Hit if `1d20 + 5‸    >= 15` to hit.",
+        ),
+        ("> > ash\n> ‸oak", "backspace", "> > ash‸oak"),
+        ("- > ash\n  > ‸oak", "backspace", "- > ash‸oak"),
+        ("- > ash‸\n  > oak", "enter", "- > ash\n  > ‸\n  > oak"),
         ("- ash\n\t+ birch‸", "enter", "- ash\n\t+ birch\n\t+ ‸"),
         ("- > ‸", "enter", "- ‸"),
         ("> a‸\n> b", "enter", "> a\n> ‸\n> b"),
