@@ -1,5 +1,6 @@
 //! The selected participant's fixed controls, and the free dice.
 use super::{named, on_run, on_run_plain, on_value, run_field};
+use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
 use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -8,7 +9,7 @@ use gpui::{
     Styled, Window, div, prelude::*, px,
 };
 use kit::WithTooltip as _;
-use theme::{Density, Type, colors};
+use theme::{Density, Type, TypeFace, colors};
 
 pub(super) fn render(
     run: &Run,
@@ -21,6 +22,7 @@ pub(super) fn render(
     let p = &run.rows()[index];
     let title = p.shown_name();
     let compact = run.page.hide_panel;
+    let elsewhere = !compact && panel != Panel::Reference;
     let narrow = compact || width < px(404.0);
     let empty = run.amount().trim().is_empty();
     let id = gpui::ElementId::Name(format!("run-amount-{}-{}", run.id(), p.key).into());
@@ -53,21 +55,37 @@ pub(super) fn render(
     let button = |id, words: &'static str, hint: &'static str, press, cx: &Context<SplatRoot>| {
         kit::Button::secondary(id, words)
             .density(Density::Glance)
+            .when(narrow, kit::Button::compact)
             .hint(hint)
             .blocked(empty.then_some("Type an amount first."))
             .on_click(on_run(cx, move |run| run.use_amount(press)))
     };
+    // The main button is what Enter does, and Enter goes on in each state.
     let saves = run.save_caster().is_some();
-    let damage = button(
-        "run-damage",
-        if saves { "Apply" } else { "Damage" },
-        "Apply damage. Temporary HP absorbs it first.",
-        Some(Act::Damage),
-        cx,
-    )
-    .when(!narrow, |button| {
-        button.key_when("Enter", enter == Some(Act::Damage))
-    });
+    let player = run.player(run.panel_row());
+    let (words, hint, goes_on) = match run.enter_does() {
+        Some(Enter::Pass) => ("Go on", "The attack deals nothing.", true),
+        Some(Enter::Target(_)) if saves || player => ("Target", "Make this row a target.", true),
+        Some(Enter::Target(_)) => ("Attack", "Roll against this row.", true),
+        // `Roll damage` shows the key itself where the action's controls stand.
+        Some(Enter::RollDamage) if elsewhere => ("Roll damage", "One roll for all targets.", true),
+        _ => (
+            if saves { "Apply" } else { "Damage" },
+            "Apply damage. Temporary HP absorbs it first.",
+            false,
+        ),
+    };
+    let damage = kit::Button::secondary("run-damage", words)
+        .reserve_label("Damage")
+        .density(Density::Glance)
+        .hint(hint)
+        .blocked((empty && !goes_on).then_some("Type an amount first."))
+        .when(narrow, kit::Button::compact)
+        .key_when("Enter", goes_on || enter == Some(Act::Damage))
+        .on_click(on_run(cx, move |run| match goes_on {
+            true => run.enter(),
+            false => run.use_amount(Some(Act::Damage)),
+        }));
     let heal = button(
         "run-heal",
         "Heal",
@@ -121,13 +139,14 @@ pub(super) fn render(
         .then(|| amount_feedback(run, panel, cx))
         .flatten();
     let controls = kit::v_flex().w_full().flex_none().gap(theme::XS);
+    let verdict = elsewhere.then(|| verdict(run)).flatten();
     if compact {
         return controls.child(first).child(second).children(hint);
     }
     let side = crate::design::reader::human_label(&p.side);
     let actor = run.panel_row();
     let kind = crate::library::creature::stat_identity(&p.definition);
-    let identity = if actor != index && run.armed().is_some() {
+    let identity = if actor != index {
         format!("Action by {}", run.rows()[actor].shown_name())
     } else if kind.is_empty() {
         side
@@ -148,7 +167,7 @@ pub(super) fn render(
                 run.page.wants_side_closed = true;
             }
         }));
-    let life = super::roster::life(p, theme::RUN_REGULAR, run.current() == Some(index));
+    let life = super::roster::life(run, index, theme::RUN_REGULAR);
     let heading = kit::h_flex()
         .gap(theme::S)
         .child(name(Type::Title))
@@ -167,7 +186,52 @@ pub(super) fn render(
         )
         .child(first)
         .child(second)
+        .children(verdict)
         .children(hint)
+}
+
+/// The largest words of the panel: the DM reads them from a metre away.
+pub(super) fn verdict(run: &Run) -> Option<AnyElement> {
+    let c = colors();
+    let strike = run.strike()?;
+    let mut words: Vec<_> = strike.words().into_iter().map(str::to_owned).collect();
+    let color = match strike.hit {
+        Some(true) => c.result.success,
+        Some(false) => c.muted,
+        None => c.text,
+    };
+    let large = kit::text(Type::Display, color, words.first()?.clone());
+    let total = words.get(1).cloned();
+    let typed = || strike.typed().then(|| "type the damage".to_owned());
+    let damage = run.pending_words().or_else(typed);
+    words.extend(damage.clone());
+    let line = kit::flex_row()
+        .id("run-verdict")
+        .flex_wrap()
+        .items_baseline()
+        .gap_x(theme::S)
+        .min_h(Type::Small.line_px() * 2.0)
+        .child(large)
+        .children(total.map(|total| kit::text(Type::Title, c.text, total)))
+        .children(damage.map(|damage| kit::text(Type::Title, c.accent, damage)))
+        .with_tooltip(strike.detail.clone());
+    Some(kit::named_target(line, gpui::Role::Status, words.join(" · ")).into_any_element())
+}
+
+/// One press gives the other verdict.
+pub(super) fn overrule(run: &Run, cx: &Context<SplatRoot>) -> Option<kit::Button> {
+    let strike = run.strike().filter(|strike| !strike.words().is_empty())?;
+    let hits = strike.hit != Some(false);
+    let (words, key) = match hits {
+        true => ("Make it a miss", "M"),
+        false => ("Make it a hit", "I"),
+    };
+    let button = kit::Button::secondary("run-overrule", words)
+        .density(Density::Read)
+        .hint(format!("Your ruling ({key}). The damage goes with it."))
+        .when(!run.page.lookup_open, |button| button.key(key))
+        .on_click(on_run(cx, move |run| run.make_it(!hits)));
+    Some(button)
 }
 
 pub(super) fn amount_feedback(
@@ -180,17 +244,17 @@ pub(super) fn amount_feedback(
         let status = kit::Status::new(icons::WARN, reason.to_owned(), warning);
         return Some(kit::target(kit::status(&status), reason.to_owned()).into_any_element());
     }
-    if let Some(damage) = run.hit_offer() {
-        let words = format!("{damage} damage if it hits");
-        let button = kit::Button::secondary("run-hit-offer", words)
+    if let Some(button) = overrule(run, cx).filter(|_| !run.page.hide_panel) {
+        return Some(kit::h_flex().child(button).into_any_element());
+    }
+    if let Some((words, number)) = run.again() {
+        let button = kit::Button::secondary("run-again", words)
             .density(Density::Read)
-            .hint("Put the damage in Amount if it hits.")
-            .when(!run.page.lookup_open, |button| button.key("I"));
-        return Some(
-            button
-                .on_click(on_run(cx, Run::take_hit_offer))
-                .into_any_element(),
-        );
+            .fit()
+            .hint("Attack once more, at the same target or another one.")
+            .when_some(number, |button, at| button.key(format!("Ctrl+{at}")))
+            .on_click(on_run(cx, Run::repeat));
+        return Some(kit::h_flex().child(button).into_any_element());
     }
     if let Some(action) = run.waiting_action() {
         let button = kit::Button::secondary("run-resume-action", action);

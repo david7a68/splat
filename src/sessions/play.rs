@@ -1,15 +1,46 @@
-//! The event destination during play and the choice left for a later visit.
+//! The session in play: where its events go, and the place that a restart leaves for the DM.
 //! A saved place never starts play. Only the DM can accept it.
-use super::{EventTarget, FolderFault, Sessions};
+use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
 use serde::{Deserialize, Serialize};
+use splat_content_ui::note_draft::Refused;
+use splat_content_ui::note_template::Date;
 use uuid::Uuid;
 
+/// The form in the UI state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionPlace {
-    AddTo(Option<Uuid>),
-    Resume(Resume),
+pub struct SessionPlace {
+    pub resume: Resume,
 }
+
+/// Where a session stands, for its title and its row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Planned,
+    InPlay,
+    Played,
+}
+
+impl Stage {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Planned => "Planned",
+            Self::InPlay => "In play",
+            Self::Played => "Played",
+        }
+    }
+}
+
+/// What `Play session` asks before play starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayQuestion {
+    /// The play of another session has not ended.
+    Waits(Resume),
+    /// It was played, and its date is past.
+    PlayedOn(String),
+}
+
+/// The result of End play. It ends when play starts again.
+const PLAY: &str = "play";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
@@ -25,41 +56,42 @@ pub struct Section {
 }
 
 impl Sessions {
-    fn place(&self) -> Option<&SessionPlace> {
-        self.places.get(&self.campaign.as_ref()?.id)
+    pub(super) fn place(&self) -> Option<&Resume> {
+        let place = self.places.get(&self.campaign.as_ref()?.id)?;
+        Some(&place.resume)
     }
 
-    pub(super) fn after_play(&self) -> EventTarget {
-        match self.place() {
-            Some(SessionPlace::AddTo(session)) => EventTarget::Chosen(*session),
-            _ => EventTarget::Latest,
-        }
-    }
-
-    pub(super) fn choose(&mut self, choice: Option<SessionPlace>) {
+    pub(super) fn choose(&mut self, choice: Option<Resume>) {
         let target = match &choice {
             None => EventTarget::Latest,
-            Some(SessionPlace::AddTo(session)) => EventTarget::Chosen(*session),
-            Some(SessionPlace::Resume(place)) => EventTarget::Playing(place.session),
+            Some(place) => EventTarget::Playing(place.session),
         };
         self.remember(choice);
         self.target(target);
     }
 
-    fn remember(&mut self, choice: Option<SessionPlace>) {
-        if let Some(campaign) = &self.campaign {
-            if let Some(choice) = choice {
-                self.places.insert(campaign.id, choice);
-            } else {
-                self.places.remove(&campaign.id);
+    /// The one place where a session goes in play or out of it.
+    pub(super) fn remember(&mut self, choice: Option<Resume>) {
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
+        let next = choice.as_ref().map(|place| place.session);
+        let last = match choice {
+            Some(resume) => {
+                self.acts.changed(PLAY);
+                self.deleted_play = None;
+                self.places.insert(campaign.id, SessionPlace { resume })
             }
-        }
+            None => self.places.remove(&campaign.id),
+        };
+        let last = last.map(|place| place.resume.session);
+        self.ended.extend(last.filter(|last| Some(*last) != next));
     }
 
     pub(super) fn target(&mut self, target: EventTarget) {
         self.events_to = target;
         self.next_event = None;
-        if self.notes_open && self.current() != self.selected {
+        if self.notes_open && self.notes_session() != self.selected {
             self.notes_open = false;
         }
     }
@@ -78,11 +110,11 @@ impl Sessions {
             .resume_offer()
             .filter(|place| place.session == session)
             .and_then(|place| place.section.clone());
-        self.choose(Some(SessionPlace::Resume(Resume {
+        self.choose(Some(Resume {
             session,
             label,
             section,
-        })));
+        }));
     }
 
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
@@ -92,7 +124,7 @@ impl Sessions {
                 self.events_to,
                 EventTarget::Interrupted(_) | EventTarget::Unassigned
             ) {
-                self.target(self.after_play());
+                self.target(EventTarget::Latest);
             }
             return;
         }
@@ -105,14 +137,14 @@ impl Sessions {
                 && self.resume_offer().is_none_or(|place| place.session != id)
             {
                 let label = self.label_of(id).unwrap_or_else(|| "Session".into());
-                self.remember(Some(SessionPlace::Resume(Resume {
+                self.remember(Some(Resume {
                     session: id,
                     label,
                     section: None,
-                })));
+                }));
             }
             self.target(EventTarget::Interrupted(owner));
-        } else if matches!(self.events_to, EventTarget::Latest | EventTarget::Chosen(_)) {
+        } else if self.events_to == EventTarget::Latest {
             if let Some(id) = self.current()
                 && let Some(label) = self.label_of(id)
             {
@@ -145,51 +177,81 @@ impl Sessions {
         let Some(label) = self.label_of(session) else {
             return false;
         };
-        self.choose(Some(SessionPlace::Resume(Resume {
+        self.choose(Some(Resume {
             session,
             label,
             section,
-        })));
+        }));
         true
     }
 
     pub fn live_place(&self) -> Option<&Resume> {
-        match self.place()? {
-            SessionPlace::Resume(place) if self.explicit_play() == Some(place.session) => {
-                Some(place)
-            }
-            _ => None,
-        }
+        self.place()
+            .filter(|place| self.explicit_play() == Some(place.session))
     }
 
     pub fn resume_offer(&self) -> Option<&Resume> {
-        match self.place()? {
-            SessionPlace::Resume(place) if self.explicit_play().is_none() => Some(place),
-            _ => None,
-        }
+        self.place().filter(|_| self.explicit_play().is_none())
+    }
+
+    /// The session that the Session page, the DM screen and the Notes panel show until the DM opens
+    /// one: play, also when it waits and its file is gone, then the form that the last run left
+    /// open, then the session of today or the newest.
+    pub(super) fn opens_with(&self) -> Option<Uuid> {
+        let here = |id: &Uuid| self.place_of(*id).is_some();
+        let play = self.place().map(|place| place.session);
+        let play = play.filter(|id| self.explicit_play().is_none() || here(id));
+        let form = self.form.as_ref().filter(|form| form.recovered);
+        let form = form.and_then(Form::owner).filter(here);
+        play.or(form).or_else(|| self.latest_destination())
+    }
+
+    pub fn gv_opens_with(&mut self) -> Option<Uuid> {
+        self.note_places();
+        self.opens_with()
     }
 
     pub fn keep_section(&mut self, session: Uuid, section: Section) {
         if self.explicit_play() == Some(session)
             && let Some(campaign) = &self.campaign
-            && let Some(SessionPlace::Resume(place)) = self.places.get_mut(&campaign.id)
+            && let Some(place) = self.places.get_mut(&campaign.id)
         {
-            place.section = Some(section);
+            place.resume.section = Some(section);
         }
     }
 
-    pub fn dismiss_resume(&mut self, offer: &Resume) {
-        if self.resume_offer() != Some(offer) {
-            return;
+    /// `None`: Splat has no record of its play, and it is not one of the sessions to come.
+    pub fn stage(&self, id: Uuid, book: &Book) -> Option<Stage> {
+        if self.place().is_some_and(|place| place.session == id) {
+            return Some(Stage::InPlay);
         }
-        let next = self
-            .latest_destination()
-            .is_none()
-            .then_some(SessionPlace::AddTo(None));
-        self.remember(next);
-        if self.events_to == EventTarget::Latest {
-            self.target(self.after_play());
+        let written = self.folder_read.was_played(id);
+        if book.shape().fought(id) || self.ended.contains(&id) || written == Some(true) {
+            return Some(Stage::Played);
         }
+        let at = self.place_of(id).filter(|_| written.is_some())?;
+        (at == 0 || self.past_date(at) == Some(false)).then_some(Stage::Planned)
+    }
+
+    /// `None`: the note has no date that Splat can read.
+    fn past_date(&self, at: usize) -> Option<bool> {
+        let date = &self.notes[at].date;
+        Date::parse(date).map(|_| *date < crate::hermetic::today())
+    }
+
+    /// The date of a session that was played, when it is not in play and the date is past.
+    pub fn played_on(&self, id: Uuid, book: &Book) -> Option<&str> {
+        let at = self.place_of(id)?;
+        let asks = self.past_date(at) == Some(true) && self.stage(id, book) == Some(Stage::Played);
+        asks.then_some(&self.notes[at].date)
+    }
+
+    pub fn play_question(&self, id: Uuid, book: &Book) -> Option<PlayQuestion> {
+        if let Some(offer) = self.resume_offer().filter(|offer| offer.session != id) {
+            return Some(PlayQuestion::Waits(offer.clone()));
+        }
+        let date = self.played_on(id, book)?;
+        Some(PlayQuestion::PlayedOn(date.to_owned()))
     }
 
     pub fn resume_blocked(&mut self, session: Uuid) -> Option<&'static str> {
@@ -211,38 +273,74 @@ impl Sessions {
         .then_some("Splat cannot read this note. Check the Session page.")
     }
 
-    pub fn resume_play(&mut self, offer: &Resume) -> bool {
+    /// Why play did not go on, for the page to say.
+    pub fn resume_play(&mut self, offer: &Resume) -> Result<(), String> {
         if self.resume_offer() != Some(offer) {
-            return false;
+            return Err("This play ended or moved to another session.".to_owned());
         }
-        let id = offer.session;
-        if self.form.is_some() {
-            self.refresh();
-        } else {
-            self.scan_folder();
+        // Resume in the Notes panel goes on in that panel.
+        let notes = self.notes_open;
+        let resumed = self.play_at(offer);
+        self.notes_open = notes;
+        self.fresh_focus_in_panel();
+        resumed
+    }
+
+    fn play_at(&mut self, place: &Resume) -> Result<(), String> {
+        const NOT_OPEN: &str = "Splat could not open this session.";
+        let id = place.session;
+        // The session shows first, so that the answer stands with it. A form with words stays open.
+        self.view = View::Notes;
+        self.form.take_if(|form| !form.changed());
+        match self.form {
+            Some(_) => self.refresh(),
+            None => self.scan_folder(),
         }
-        if self.resume_blocked(id).is_some() {
-            return false;
+        if self.place_of(id).is_some() {
+            self.select(Some(id));
         }
-        self.select(Some(id));
-        self.selected == Some(id)
-            && self
-                .draft
-                .as_mut()
-                .is_some_and(|draft| draft.check_for_act(id).is_ok())
-            && self.begin_play(id, offer.section.clone())
+        if let Some(reason) = self.resume_blocked(id) {
+            return Err(reason.to_owned());
+        }
+        let draft = self.draft.as_mut().filter(|_| self.selected == Some(id));
+        let ready = draft.ok_or(NOT_OPEN)?.check_for_act(id);
+        ready.map_err(|why| match why {
+            Refused::Missing(_) => {
+                "The file of this session moved. Close its form, then resume again.".to_owned()
+            }
+            why => why.words(),
+        })?;
+        let played = self.begin_play(id, place.section.clone());
+        played.then_some(()).ok_or_else(|| NOT_OPEN.to_owned())
     }
 
     pub fn gv_start_play(&mut self, id: Uuid) -> bool {
         self.begin_play(id, None)
     }
 
+    /// Play ends, also play that waits for the DM after a restart. The session opens where it can.
+    /// The result has an Undo that plays the session again from the same place. It belongs to the
+    /// page, so each session and view shows it until play starts again.
     pub fn gv_end_play(&mut self) -> bool {
-        let free = self.play_lock().is_none();
-        if free {
-            self.choose(None);
+        if self.play_lock().is_some() {
+            return false;
         }
-        free
+        let place = self.place().cloned();
+        self.choose(None);
+        if let Some(place) = place {
+            let id = place.session;
+            let label = self.label_of(id).unwrap_or_else(|| place.label.clone());
+            if self.place_of(id).is_some() {
+                self.open(id);
+            } else if self.draft.is_none() {
+                self.select(self.opens_with());
+            }
+            let words = format!("Play of “{label}” ended.");
+            let undo = move |sessions: &mut Self| sessions.play_at(&place);
+            self.acts.done(PLAY, words, "Resume play", undo);
+            self.acts.owned_by(super::files::EACH_PAGE);
+        }
+        true
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {

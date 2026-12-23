@@ -614,8 +614,8 @@ impl SplatRoot {
             self.app.sessions.gv_save_note();
         } else if !pages::screen::save_key(self, window, cx)
             && !pages::canvas::save_key(self, window, cx)
-            && !pages::world::reader::text_save_key(self, window, cx)
-            && !pages::world::reader::lookup_save_key(self, window, cx)
+            && !pages::world::reader::save_key(self, window, cx)
+            && !pages::world::reader::lookup_save_key(self, window)
             && self.pages.save.on_page()
         {
             pages::save_key(self, cx);
@@ -638,11 +638,15 @@ impl SplatRoot {
         }
         let stack = window.context_stack();
         let note = stack.iter().find(|ctx| ctx.contains("NoteEditor"));
-        let edits = match note.map(|ctx| ctx.contains("NoteEscaped")) {
-            Some(left) => !left,
-            None => self.page_field_beside_panel(window, cx),
-        };
-        if edits {
+        let left = note.map(|ctx| ctx.contains("NoteEscaped"));
+        if left == Some(false) {
+            return false;
+        }
+        if let Some(took) = pages::world::reader::escape_key(self, window, cx) {
+            cx.notify();
+            return took;
+        }
+        if left.is_none() && self.page_field_beside_panel(window, cx) {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
@@ -999,6 +1003,7 @@ impl Render for SplatRoot {
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
         links::saved_name(self, window, cx);
         let dialogs = self.dialogs(window, cx);
+        pages::world::reader::end_draw(self, window);
         self.listeners(window_surface().id("splat-root"), window, cx)
             .flex()
             .flex_row()
@@ -1123,6 +1128,10 @@ impl SplatRoot {
     }
 }
 
+/// A mouse button is down. What a press can move waits until it is up.
+pub(crate) const PRESSED: crate::state_context::Slot<()> =
+    crate::state_context::Slot::new("pointer-pressed");
+
 /// Each press and scroll in the window, also on a raised element (a canvas card, a menu), where a listener
 /// of the surface gets none. A press can come long after the last frame. The frame clock moves to
 /// it, so a timed result that the press starts is not born old.
@@ -1137,6 +1146,7 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
         window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 down.tick_clock();
+                down.set(PRESSED, ());
                 pressed(event, window, cx);
             }
         });
@@ -1145,10 +1155,13 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
                 scrolled(event, window, cx);
             }
         });
-        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {
+        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, _| {
             if phase == gpui::DispatchPhase::Capture {
                 ctx.tick_clock();
                 ctx.set(recovery::SUBMITTED, ());
+                if ctx.take(PRESSED).is_some() {
+                    window.refresh();
+                }
             }
         });
     };

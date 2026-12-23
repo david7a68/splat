@@ -607,7 +607,9 @@ impl FindHandle {
 
     /// The matches in a line of labels. Equal lines keep them until the search changes.
     fn line(&self, words: String, window: &mut Window, cx: &mut App) -> Option<Marks> {
-        let query = self.query()?;
+        // Replace writes in the text of the note, and a label is not in it.
+        let replaces = self.state().with.is_some();
+        let query = self.query().filter(|_| !replaces)?;
         self.schedule(window, cx);
         let words = SharedString::from(words);
         let (found, nth) = {

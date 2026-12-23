@@ -487,6 +487,7 @@ mod tests {
     fn a_journey_has_a_check_at_each_whole_interval() {
         for (length, every, checks) in [
             ("2 days", 24, Ok(vec![0, 24])),
+            ("2d and 1 min", 24, Ok(vec![0, 24, 48])),
             ("2 days", 8, Ok(vec![0, 8, 16, 24, 32, 40])),
             ("36 hours", 24, Ok(vec![0, 24])),
             ("a while", 24, Ok(vec![0])),

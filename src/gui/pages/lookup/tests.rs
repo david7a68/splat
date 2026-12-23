@@ -724,10 +724,11 @@ fn npc_in_lookup() {
     shell.press("ctrl-k");
     shell.type_text("Rook Ambry");
     for name in [
-        "Change Status",
-        "Change Part of",
-        "Add to Log",
+        "Change type",
+        "Change Place",
         "Change Stat block",
+        "Add field",
+        "Add to Log",
         "File and source",
     ] {
         shell.expect_bounds(name, "a field of the NPC");
