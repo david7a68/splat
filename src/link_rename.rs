@@ -91,10 +91,20 @@ pub(crate) enum To {
 }
 
 impl To {
-    fn words(&self) -> &str {
-        match self {
-            Self::Name(_, words) | Self::Markdown(words, _) | Self::Card(words) => words,
+    /// The file that this link names, with its folder when it has one. The heading, the coding of
+    /// a destination and `.md` are not a part of it.
+    pub(crate) fn file(&self) -> Option<String> {
+        let (Self::Name(_, words) | Self::Markdown(words, _) | Self::Card(words)) = self;
+        self.file_in(words)
+    }
+
+    /// The same for these words in the place of its own.
+    fn file_in(&self, words: &str) -> Option<String> {
+        if let Self::Markdown(..) = self {
+            return Some(splat::content::links::RelativePath::of(words)?.path);
         }
+        let name = words.split('#').next().unwrap_or(words).trim();
+        Some(crate::world::files::path_and_stem(name).0.to_owned())
     }
 }
 
@@ -485,6 +495,8 @@ pub(crate) trait Returns {
     fn comes_back(&self, path: &str, link: &Seen) -> bool;
     /// This link stood in the file before the rename, and now a rename to the old name changes it.
     fn is_caught(&self, path: &str, link: &Seen) -> bool;
+    /// This link names the file of the note as the rename left it, wherever it leads now.
+    fn has_new_name(&self, path: &str, to: &To) -> bool;
 }
 
 impl Written {
@@ -527,16 +539,29 @@ impl Written {
         }
     }
 
-    /// A link that the rename wrote stays. `now` has the links in the file, and the new words of
-    /// each one that the Undo changes.
-    fn leaves(&self, now: &[Seen]) -> bool {
-        let written: HashSet<_> = self
-            .links
-            .iter()
-            .filter_map(|link| link.new.as_deref())
-            .collect();
+    /// A link with the new name of the note stays. `now` has the links in the file, and the new
+    /// words of each one that the Undo changes. A link that had the name before the rename led to
+    /// another note, so it does not count while the rename wrote none like it.
+    fn leaves(&self, now: &[Seen], links: &impl Returns) -> bool {
+        let like = |to: &To, file: Option<String>| {
+            (
+                std::mem::discriminant(to),
+                file.map(|file| file.to_lowercase()),
+            )
+        };
+        let (mut known, mut written) = (HashSet::new(), HashSet::new());
+        for link in &self.links {
+            match &link.new {
+                Some(new) => written.insert(like(&link.to, link.to.file_in(new))),
+                None => known.insert(like(&link.to, link.to.file())),
+            };
+        }
         let mut left = now.iter().filter(|link| link.new.is_none());
-        left.any(|link| written.contains(link.to.words()))
+        left.any(|link| {
+            let like = like(&link.to, link.to.file());
+            links.has_new_name(&self.path, &link.to)
+                && (written.contains(&like) || !known.contains(&like))
+        })
     }
 }
 
@@ -612,7 +637,8 @@ impl LinkEdits {
         for file in &self.written {
             let edit = edits.remove(&file.path);
             let now = seen.get(&file.path);
-            let left = now.is_some_and(|now| file.leaves(now)).then_some(stays);
+            let left = now.is_some_and(|now| file.leaves(now, links));
+            let left = left.then_some(stays);
             match file.back(edit.is_some(), left, links) {
                 Back::Exact(text) => {
                     back.kept.remove(&file.path);

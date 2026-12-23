@@ -947,7 +947,7 @@ fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, Str
     Ok(after)
 }
 
-pub(super) fn path_and_stem(path: &str) -> (&str, &str) {
+pub(crate) fn path_and_stem(path: &str) -> (&str, &str) {
     let path = path
         .rsplit_once('.')
         .filter(|(_, ext)| ext.eq_ignore_ascii_case("md"))
@@ -1078,6 +1078,23 @@ impl Returns for NoteLinks<'_> {
             To::Card(file) => return file == self.from,
         };
         follows != Ok(None)
+    }
+
+    fn has_new_name(&self, path: &str, to: &To) -> bool {
+        let Some(name) = to.file() else {
+            return false;
+        };
+        let (own_path, own_stem) = path_and_stem(self.from);
+        if !name.contains('/') {
+            return same_name(&name, own_stem);
+        }
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let link = RelativePath {
+            path: name,
+            section: String::new(),
+        };
+        let placed = link.placed(folder);
+        same_name(&link.path, own_path) || placed.is_some_and(|name| same_name(&name, own_path))
     }
 }
 

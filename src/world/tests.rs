@@ -1813,6 +1813,10 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
         Again,
         /// A place got the new name too, so the short link leads to two notes.
         Twice,
+        /// A sync brought a note with the new name to the folder of the file.
+        Synced(&'static str),
+        /// That note was there before the rename.
+        Beside(&'static str),
     }
     use Since::*;
     let earlier = Some("Before the rename, it had a link with the new name too.");
@@ -1956,6 +1960,40 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
             "[[Rook]] by [[Places/Rook]].\n",
             left,
         ),
+        // A link of the rename in other words is the same link.
+        (
+            note,
+            "[guard](Hob.md) and [[NPCs/Hob#Log|his log]].\n",
+            Synced("[guard](Rook.md#Log) and [[NPCs/Rook#Log|his log]].\n"),
+            false,
+            "[guard](Rook.md#Log) and [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        (
+            note,
+            "[guard](Hob.md) and [[NPCs/Hob#Log|his log]].\n",
+            Synced("[guard](<Rook.md#Log>) and [[NPCs/Rook#Log|his log]].\n"),
+            false,
+            "[guard](<Rook.md#Log>) and [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        (
+            note,
+            "[[Hob]] and [[NPCs/Hob#Log|his log]].\n",
+            Synced("[[rook#Log]] and [[NPCs/Rook#Log|his log]].\n"),
+            false,
+            "[[rook#Log]] and [[NPCs/Hob#Log|his log]].\n",
+            left,
+        ),
+        // The rename knew that this link leads to the other note.
+        (
+            note,
+            "[[Hob]]. [later](Rook.md)\n",
+            Beside("[[NPCs/Rook]]. [later](Rook.md) Rain.\n"),
+            false,
+            "[[NPCs/Hob]]. [later](Rook.md) Rain.\n",
+            None,
+        ),
         (note, "[[Hob]].\n", Gone, false, "", None),
         (
             note,
@@ -1982,12 +2020,21 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
             (quay, "Wet.\n"),
             (path, before),
         ]);
+        let other = "Routes/Rook.md";
+        if let Beside(_) = since {
+            desk.put(other, "Another Rook.\n");
+            desk.load();
+        }
         desk.rename(HOB, "Rook", false).unwrap();
         assert_ne!(desk.read(path), before, "the rename wrote {case}");
         let rename = desk.files.acts.newest_first().next().unwrap().id;
         match since {
             Nothing => {}
-            Words(words) => desk.put(path, words),
+            Words(words) | Beside(words) => desk.put(path, words),
+            Synced(words) => {
+                desk.put(path, words);
+                desk.put(other, "Another Rook.\n");
+            }
             Gone => fs::remove_file(desk.dir.path().join(path)).unwrap(),
             Again => {
                 desk.load();
@@ -2031,7 +2078,11 @@ fn an_undo_of_a_rename_gives_each_file_one_answer() {
                         Go::Item(at, _) => desk.index.items[at].entry.path.clone(),
                         _ => String::new(),
                     };
-                    assert_eq!(leads("Rook"), "Places/Rook.md", "{case}");
+                    let other = match desk.exists(other) {
+                        true => other,
+                        false => "Places/Rook.md",
+                    };
+                    assert_eq!(leads("Rook"), other, "{case}");
                     assert_eq!(leads("NPCs/Hob#Log"), HOB, "{case}");
                 }
                 let said = said.unwrap_or_default();
