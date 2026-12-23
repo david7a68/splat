@@ -64,6 +64,25 @@ impl Written {
         let lines = lines.lines().map(world::lines::plain);
         lines.collect::<Vec<_>>().join("\n")
     }
+
+    /// The lines of its visible words that have one of the terms, each with its number, its start
+    /// and the place of the match in it. The line of its facts says some words already, as the place
+    /// of an event. A result shows the first of these lines, and the reader goes there.
+    pub fn found_lines<'a>(
+        &'a self,
+        visible: &'a str,
+        terms: &'a [String],
+    ) -> impl Iterator<Item = (usize, usize, &'a str, std::ops::Range<usize>)> {
+        let mut end = 0;
+        let lines = visible.split_inclusive('\n').enumerate();
+        lines.filter_map(move |(number, line)| {
+            let start = end;
+            end += line.len();
+            let line = line.trim_end_matches('\n');
+            let hit = matching::first_found(line, terms).filter(|_| !self.says(line))?;
+            Some((number, start, line, hit))
+        })
+    }
 }
 
 pub(crate) fn next_made() -> u64 {

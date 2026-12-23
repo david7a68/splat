@@ -249,6 +249,23 @@ impl Matches {
         self.hits.get(row).map(words).unwrap_or_default()
     }
 
+    /// The words that the line under the title of a row shows, and that its reader goes to: what the
+    /// title does not say.
+    pub fn line_words(&self, row: usize) -> Vec<String> {
+        let words = |hit: &Hit| match *hit {
+            Hit::Entry(at) => {
+                let name = &self.source.index.items[at].lower;
+                self.entries.words_beside(number(at), name)
+            }
+            Hit::Heading(..) => Vec::new(),
+            Hit::Written(at) => {
+                let title = self.source.written.notes[at].title.to_lowercase();
+                self.notes.words_beside(number(at), &title)
+            }
+        };
+        self.hits.get(row).map(words).unwrap_or_default()
+    }
+
     pub fn excerpt(&self, row: usize) -> Option<Excerpt> {
         let index = &self.source.index;
         let read = || match *self.hits.get(row)? {
@@ -256,12 +273,10 @@ impl Matches {
             Hit::Heading(..) => None,
             Hit::Written(at) => {
                 let note = &self.source.written.notes[at];
-                let terms = self
-                    .notes
-                    .words_beside(number(at), &note.title.to_lowercase());
-                let words = note.visible_words();
-                let lines = words.lines().filter(|line| !note.says(line));
-                Some((matching::match_line(lines, &terms)?, None))
+                let (words, terms) = (note.visible_words(), self.line_words(row));
+                let (.., line, hit) = note.found_lines(&words, &terms).next()?;
+                let shown = matching::cut_around(line, hit.start, matching::MATCH_LINE_WIDTH);
+                Some((shown.trim().to_owned(), None))
             }
         };
         let mut lines = self.lines.borrow_mut();

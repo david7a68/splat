@@ -83,13 +83,14 @@ pub const SEARCHES: &[Search] = &[
     row("the who", "LKW", &["The Who"]),
     row("The Raven", "LK", &["The Raven", "Raven", "Raven"]),
     row("raven", "LK", &["Raven", "Raven", "The Raven"]),
-    // A pair is a fact, or the words together. It is not two words apart.
+    // A number with its name is a fact, or the words together. It is not two words apart.
     row("cr 3", "LK", &["CR 3"]).never(STEP),
     row("cr 1/4", "LK", &["Animated Flying Sword", "Axe Beak"]).never(STEP),
     row("cr 3-5 undead", "LFK", &["Ghost", "Mummy"]),
     row("ac 14 undead", "LFK", &["Skeleton", "Wight"]).only(),
     row("level 0 fire", "LK", &["Fire Bolt"]),
     row("ledger cr 3", "LKW", &["Keeper’s ledger"]).only(),
+    row("ledger 3", "LKW", &["Keeper’s ledger"]),
     row("swim env:underdark cr:5-10", "F", &["Aboleth"]).only(),
     row("darkvision deep", "F", &["Aboleth", "Chuul"]),
     row("darkvision fire", "F", &["Adult Brass Dragon"]).never(&["Aboleth"]),

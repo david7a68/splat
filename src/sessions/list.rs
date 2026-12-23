@@ -1,6 +1,6 @@
 //! The list of sessions: its search, its order and the state of each row.
 use super::*;
-use splat_content::matching::name_rank;
+use splat_content::matching::name_fit;
 use std::{cell::OnceCell, collections::HashMap, collections::HashSet, rc::Rc};
 
 type Twins = Arc<HashSet<Uuid>>;
@@ -11,6 +11,8 @@ pub(super) type Key = (design::memo::Revision, u64, String);
 #[derive(Default)]
 pub struct ListModel {
     pub rows: Vec<usize>,
+    /// The row of each session that the words find. A frame asks for the row of the open session.
+    row_at: HashMap<usize, usize>,
     words: String,
     excerpts: Vec<OnceCell<Option<String>>>,
     twins: Twins,
@@ -20,22 +22,38 @@ impl ListModel {
     pub fn row_of(&self, place: usize) -> Option<usize> {
         match self.words.is_empty() {
             true => self.rows.binary_search(&place).ok(),
-            false => self.rows.iter().position(|at| *at == place),
+            false => self.row_at.get(&place).copied(),
+        }
+    }
+
+    pub fn without(mut self, place: usize) -> Self {
+        if let Some(row) = self.row_of(place) {
+            self.rows.remove(row);
+            self.excerpts.truncate(self.rows.len());
+            self.number_rows();
+        }
+        self
+    }
+
+    fn number_rows(&mut self) {
+        if !self.words.is_empty() {
+            self.row_at = self.rows.iter().copied().zip(0..).collect();
         }
     }
 }
 
 /// How well a session fits the words, the best first: its number, its title, its date, its text.
+/// The start of a word comes before a part of one: `lan` opens `The Lantern`, and not `Island`.
 fn rank(note: &Note, words: &str) -> u8 {
     let number = words.strip_prefix("session").unwrap_or(words);
     if number.trim_start_matches([' ', '#']).parse() == Ok(note.number) {
         return 0;
     }
     let names = [&note.title, &note.label()].map(|name| name.trim().to_lowercase());
-    let tiers = names.iter().filter_map(|name| name_rank(name, words));
+    let fits = names.iter().filter_map(|name| name_fit(name, words));
     let all_in = |text: &str| splat_content::matching::words(words).all(|word| text.contains(word));
-    match tiers.min() {
-        Some(tier) => 1 + tier,
+    match fits.min() {
+        Some((fit, _)) => 1 + fit,
         None if all_in(&names[1]) => 5,
         None if all_in(&format!("{} {}", names[1], note.date)) => 6,
         None => 7,
@@ -66,12 +84,15 @@ impl Sessions {
             rows.sort_by_cached_key(|&at| (rank(&self.notes[at], words), at));
             rows
         });
-        ListModel {
+        let mut list = ListModel {
             excerpts: vec![OnceCell::new(); found.as_ref().map_or(0, Vec::len)],
             rows: found.unwrap_or_else(|| (0..self.notes.len()).collect()),
+            row_at: HashMap::new(),
             words: words.to_owned(),
             twins,
-        }
+        };
+        list.number_rows();
+        list
     }
 
     pub(super) fn next_in_list(&mut self, id: Uuid) -> Option<Uuid> {

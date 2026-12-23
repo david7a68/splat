@@ -1103,7 +1103,7 @@ impl Lookup {
         }
         let row = self.here.highlight?;
         let line = matches.excerpt(row)?.0;
-        let hit = matching::first_found(&line, &matches.terms(row))?;
+        let hit = matching::first_found(&line, &matches.line_words(row))?;
         Some(ReaderMatch {
             words: line[hit].to_owned(),
             occurrence: 0,
@@ -1207,12 +1207,27 @@ impl Lookup {
         }
     }
 
-    /// The words of the search to mark in the open entry or note.
+    /// The words of the search to find in the open session note or event. The reader goes to the
+    /// line that the row shows. All the words count when the title has them all, or without a row.
     pub fn found_words(&self) -> Vec<String> {
-        let row = self.matches().zip(self.here.highlight);
-        let index = || Some(self.index.as_ref()?.search_words(&self.here.query));
-        let words = row.map(|(found, row)| found.terms(row));
-        words.or_else(index).unwrap_or_default()
+        let all = || Some(self.index.as_ref()?.search_words(&self.here.query));
+        let shown = self.found_row().map(|(found, row)| {
+            let shown = found.line_words(row);
+            if shown.is_empty() {
+                found.terms(row)
+            } else {
+                shown
+            }
+        });
+        shown.or_else(all).unwrap_or_default()
+    }
+
+    fn found_row(&self) -> Option<(&Matches, usize)> {
+        self.matches().zip(self.here.highlight)
+    }
+
+    pub fn has_found_row(&self) -> bool {
+        self.found_row().is_some()
     }
 
     fn hit(&self, row: usize) -> Option<(&Matches, Hit)> {

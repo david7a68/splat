@@ -514,6 +514,22 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
         assert_eq!(titles(&mut lookup, words)[..3], nights, "{words}");
     }
 
+    // A word and a number stand apart, and the row shows the line that has all the words.
+    let coins = "Silver coins lay on the road.\n\nFog.\n\nThe silver key opened the gate.";
+    lookup.set_written(vec![
+        written(9, "Session 9: Island", "Reeds."),
+        written(3, "Session 3: The Lantern", coins),
+    ]);
+    assert_eq!(
+        titles(&mut lookup, "lantern 3")[0],
+        "Session 3: The Lantern"
+    );
+    lookup.set_query("silver key");
+    let mut rows = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
+    let row = rows.find(|row| row.title.starts_with("Session 3"));
+    let key = "The silver key opened the gate.";
+    assert_eq!(row.unwrap().line.as_deref(), Some(key));
+
     // Each kind of the results has the count that its press then shows.
     let fair = Written {
         place: WrittenIn::Event("fair".into()),
@@ -532,7 +548,107 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     }
 }
 
-/// The word index never changes what is found. Each query is read against every note too.
+/// The text of one entry, with the words that all the entries have.
+struct Alone<'a>(&'a matching::SearchIndex, &'a matching::fts::Vocabulary);
+
+impl matching::shelf::Texts for Alone<'_> {
+    fn holding(
+        &self,
+        forms: &[matching::shelf::Form],
+        of: Option<&matching::shelf::RoaringBitmap>,
+    ) -> matching::shelf::RoaringBitmap {
+        self.0.holding(forms, of)
+    }
+
+    fn vocabulary(&self, read: &mut dyn FnMut(&matching::fts::Vocabulary)) {
+        read(self.1);
+    }
+}
+
+/// The line and the text of each entry that a search reads.
+fn read_alone(index: &ContentIndex) -> Vec<(usize, [String; 2])> {
+    let items = index.items.iter().enumerate();
+    let items = items.filter(|(_, item)| item.searched());
+    let read = items.map(|(at, item)| {
+        let own = item.is_note() || item.in_world();
+        let prose = || crate::body_search::prose(&item.entry).to_lowercase();
+        let text = if own {
+            item.lower_body.clone()
+        } else {
+            prose()
+        };
+        let mut line = Vec::new();
+        shelf_words(item, index.facets[at].as_ref(), &mut |words| {
+            line.push(words.to_owned());
+        });
+        (at, [line.join("\n"), text])
+    });
+    read.collect()
+}
+
+/// The same search with each entry in an index of its own, so no other entry can change its answer.
+fn found_alone(index: &ContentIndex, texts: &[(usize, [String; 2])], query: &str) -> Vec<usize> {
+    use matching::asked::{Part, stem};
+    let asked = Asked::read(query);
+    let known: BTreeSet<&str> = texts
+        .iter()
+        .flat_map(|(_, texts)| texts.iter().flat_map(|text| matching::words(text)))
+        .collect();
+    // How many letters only one of the words has. One change makes two of them at most.
+    let apart = |a: &str, b: &str| {
+        let mut rest: Vec<_> = b.chars().collect();
+        let new = a.chars().filter(|c| {
+            let same = rest.iter().position(|other| other == c);
+            same.map(|at| rest.swap_remove(at)).is_none()
+        });
+        new.count() + rest.len()
+    };
+    let parts = asked.parts.iter().map(|part| match part {
+        Part::Word(words) | Part::Together(words) | Part::Number(.., words) => {
+            let changes = match words.chars().count() {
+                0..=3 => 0,
+                4..=7 => 2,
+                _ => 4,
+            };
+            let near = |known: &&&str| changes > 0 && apart(known, words) <= changes;
+            let near = known.iter().filter(near).map(|near| stem(near));
+            let stems: HashSet<_> = near.chain([stem(words)]).collect();
+            let forms = known.iter().filter(|known| stems.contains(stem(known)));
+            forms.copied().chain([&**words]).collect::<Vec<_>>()
+        }
+    });
+    let parts: Vec<_> = parts.collect();
+    let mut words = matching::fts::Vocabulary::default();
+    words.add(parts.iter().flatten().copied());
+    let one = |text: &str| matching::SearchIndex::new(1, |_, add| add(text));
+    let read = texts.iter().filter(|(_, texts)| {
+        let has = |word: &&str| texts.iter().any(|text| text.contains(word));
+        parts.iter().all(|part| part.iter().any(has))
+    });
+    let read = read.map(|(at, [line, text])| {
+        let shelf = Shelf {
+            lines: one(line),
+            ..Default::default()
+        };
+        let text = one(text);
+        let answer = shelf.look(asked.clone(), &Alone(&text, &words), None);
+        (*at, shelf, text, answer)
+    });
+    let read: Vec<_> = read.collect();
+    let none = read.iter().all(|(.., answer)| answer.typed.is_empty());
+    let found = read
+        .into_iter()
+        .filter_map(|(at, shelf, text, mut answer)| {
+            shelf.look_close(&mut answer, &Alone(&text, &words), None, none);
+            let item = &index.items[at];
+            let rank = |_| shelf.rank(&answer, 0, item.entry.kind == "creature");
+            Some((answer.found().next().map(rank)?, item.origin, at))
+        });
+    index.first(found.collect(), usize::MAX)
+}
+
+/// The word index never changes what is found, or its order. Each query is read against every entry
+/// alone too, and against the words of the notes without an index.
 #[test]
 fn the_indexed_search_finds_what_reading_every_item_finds() {
     let all: Vec<_> =
@@ -569,7 +685,19 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
         found.retain(|&at| index.items[at].is_private());
         found
     };
-    let queries = "wolf|olf|wolf harbor|the|(old|river-|x-ray|æther|zzzz|12|fi";
+    let texts = read_alone(&index);
+    let faults = "smuglers|wintr wolf|potoin of healng|cafe|spells";
+    for query in faults.split('|') {
+        let (found, every) = (index.search(query), found_alone(&index, &texts, query));
+        assert_eq!(
+            names(&index, found.clone()),
+            names(&index, every.clone()),
+            "{query}"
+        );
+        assert_eq!(found, every, "{query}");
+        assert!(!every.is_empty(), "{query}");
+    }
+    let queries = "wolf|olf|wolf harbor|the|(old|river-|x-ray|æther|zzzz|12|harbor 12|fi";
     let mut queries: Vec<_> = queries.split('|').map(str::to_owned).collect();
     queries.extend((0..12).map(|_| pick(2).to_lowercase()));
     let mut found_some = 0;
@@ -607,6 +735,13 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
             "{query}"
         );
         found_some += usize::from(!every.is_empty());
+        let (found, every) = (index.search(&query), found_alone(&index, &texts, &query));
+        assert_eq!(
+            names(&index, found.clone()),
+            names(&index, every.clone()),
+            "{query}"
+        );
+        assert_eq!(found, every, "{query}");
     }
     assert!(found_some > 15, "{found_some} searches find a note");
     for (fault, right) in [

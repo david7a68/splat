@@ -1608,6 +1608,11 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         own > 0 && ranked == 0,
         "facts alone give no rank: {own} {ranked}"
     );
+    // A kind alone reads the list of the kind, and not all the notes.
+    let read = crate::matching::POSTINGS_READ.get();
+    let (spells, ..) = found("type:spells", &Filter::default(), Section::All);
+    let read = crate::matching::POSTINGS_READ.get() - read;
+    assert!(spells > 100 && read <= spells, "{spells} {read}");
     // The index follows a save.
     bench.library.choose_section(Section::All);
     find(&mut bench, "");
