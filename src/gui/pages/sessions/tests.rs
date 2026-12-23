@@ -1379,6 +1379,7 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
         } else {
             assert!(note_words(&mut shell).contains("Fog. "), "{way}");
             shell.press("ctrl-z");
+            assert!(!note_words(&mut shell).contains("Fog. "), "{way}");
         }
         if way == "alt-left" {
             shell.press("alt-right");
@@ -1398,16 +1399,18 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     ];
     shell.update_app(|app| app.sessions.flush());
     let before = note_words(&mut shell);
+    let to_templates = |shell: &mut Shell| {
+        let opens = (0..4).any(|_| {
+            shell.press("alt-left");
+            templates(shell)
+        });
+        assert!(opens, "Templates is a step of the history");
+    };
     let go_on = |shell: &mut Shell| {
         for (away, back, letter) in ways {
-            if away == "World" {
-                shell.press("ctrl-alt-5");
-            } else {
-                let opens = (0..4).any(|_| {
-                    shell.press("alt-left");
-                    templates(shell)
-                });
-                assert!(opens, "before {back}");
+            match away {
+                "World" => shell.press("ctrl-alt-5"),
+                _ => to_templates(shell),
             }
             change_note_outside(shell, |_, file| format!("{file}Gulls.\n"));
             match back.starts_with("id:") {
@@ -1437,8 +1440,15 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
             .scene_field()
             .map(|(_, words)| words.to_owned())
     };
+    // A list that opens in the same move has the keyboard, and the scene waits with its words.
+    to_templates(&mut shell);
+    shell.press("ctrl-\\");
+    shell.type_text("fog");
+    let search = shell.read_app(|app| app.sessions.list_search.clone());
+    assert_eq!(search, "fog");
     assert_eq!(shell.read_app(scene).as_deref(), Some("Amabcdef"));
     assert_eq!(note_words(&mut shell), before + &"Gulls.\n".repeat(18));
+    shell.press("escape");
     shell.click("id:plan-scene-cancel");
     // Forward gives the keyboard back to the field and to the text that had it.
     shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
@@ -1715,6 +1725,8 @@ fn the_list_finds_and_opens_sessions() {
     write(82, 82, "Session 82.md", "The ferry man waits.");
     let rain = "雨".repeat(200);
     write(83, 83, "Session 83.md", &format!("{rain}水車"));
+    let twice = "Ferry man or ferry-man?";
+    write(84, 84, "Session 84.md", twice);
     shell.refresh_sessions();
     shell.click(&row(81, "…and Reeds."));
     let (note, words) = (note_handle(&mut shell), note_words(&mut shell));
@@ -1737,6 +1749,14 @@ fn the_list_finds_and_opens_sessions() {
         }
     }
     shell.capture("session-list__02-no-word-break__1200x800");
+    // The first mark of the row is the place that the row opens at.
+    shell.replace_in(field, "ferry-man");
+    let marked = crate::matching::marks(twice, &["ferry-man".to_owned()]);
+    assert_eq!(marked, [0..5, 6..9, 13..22]);
+    shell.click(&row(84, twice));
+    let (note, words) = (note_handle(&mut shell), note_words(&mut shell));
+    let caret = shell.inspect(|cx| note.caret(cx));
+    assert_eq!(caret, words.find(twice).unwrap() + marked[0].start);
     shell.replace_in(field, "nothing here");
     shell.expect_words("No sessions match. Try fewer words.");
     shell.press("escape");
@@ -2402,28 +2422,51 @@ fn a_recorder_that_stops_says_why() {
     new_session_on_page(&mut shell, "Camp");
     shell.click_through(&["Record", "Start recording"]);
     shell.choose_menu("Left panel view", "Recordings");
-    recorder_health(&mut shell, Health::Stopped("device busy".to_owned()));
-    let retry = shell.target_starting("Record again:");
-    // The details form has the header, and the question has its place there too.
-    shell.click_through(&["id:session-actions-button", "Rename…", &retry]);
-    shell.expect_unclipped("Start recording");
-    shell.capture("recording__07-again-during-rename__960x640");
-    shell.click("Not now");
-    shell.expect_no_target("Record this session", "the form has the header again");
-    shell.click_through(&["Cancel", &retry, "Not now"]);
-    shell.click_through(&["id:session-actions-button", "Rename…"]);
-    for end in ["Not now", "escape", "enter"] {
-        shell.click(&retry);
-        assert!(!is_recording(&mut shell), "it asks each time");
-        match end {
-            "Not now" => shell.click(end),
-            _ => shell.press(end),
+    for rename in [false, true] {
+        recorder_health(&mut shell, Health::Stopped("device busy".to_owned()));
+        let retry = shell.target_starting("Record again:");
+        if rename {
+            // The details form has the header, and the question has its place there too.
+            shell.click_through(&["id:session-actions-button", "Rename…", &retry]);
+            shell.expect_unclipped("Start recording");
+            shell.capture("recording__07-again-during-rename__960x640");
+            shell.click("Not now");
+            shell.expect_no_target("Record this session", "the form has the header again");
         }
+        for end in ["Not now", "escape", "enter"] {
+            shell.click(&retry);
+            assert!(!is_recording(&mut shell), "it asks each time");
+            match end {
+                "Not now" => shell.click(end),
+                _ => shell.press(end),
+            }
+        }
+        assert!(is_recording(&mut shell), "each question starts at its act");
+        shell.expect_no_target(&retry, "the later recording settled it");
     }
-    assert!(is_recording(&mut shell), "each question starts at its act");
     shell.click_through(&["Cancel", "Stop recording"]);
-    shell.expect_no_target(&retry, "the later recording settled it");
     assert!(shell.has_text(|text| text.starts_with("Reason: ") && text.contains("device busy")));
+    // The question that opens on the way back has the keyboard, not a half-typed scene behind it.
+    let note = note_words(&mut shell);
+    shell.click_through(&["Events", "Add a scene"]);
+    shell.type_text("Meet");
+    shell.update_app(|app| app.processing.simulate_input("table.mic"));
+    shell.click_through(&["Record", "Change input"]);
+    shell.press("enter");
+    shell.click("Desk microphone");
+    shell.press("ctrl-s");
+    shell.click("id:nav-Session");
+    shell.expect_unclipped("Start recording");
+    shell.press("enter");
+    assert!(is_recording(&mut shell), "Enter answers the question");
+    let scene = shell.read_app(|app| {
+        app.sessions
+            .scene_field()
+            .map(|(_, words)| words.to_owned())
+    });
+    assert_eq!(scene.as_deref(), Some("Meet"));
+    assert_eq!(note_words(&mut shell), note);
+    shell.click("Stop recording");
     shell.update_and_notify(|root| root.app.processing.simulate_no_recorder());
     shell.click("Recording settings");
     shell.expect_contains("No recorder found.");

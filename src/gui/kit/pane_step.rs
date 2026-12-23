@@ -87,7 +87,9 @@ impl Origin {
         let old = self.focus.upgrade();
         if !old.is_some_and(|focus| focus.is_rendered(window)) && page.is_focused(window) {
             let wanted = super::field::wanted(window, cx);
-            *wanted = wanted.take().or(self.field);
+            *wanted = wanted
+                .take()
+                .or(self.field.map(|field| (field, page.clone())));
         }
         window.defer(cx, move |window, cx| {
             *super::field::wanted(window, cx) = None;

@@ -85,8 +85,12 @@ impl<M: InputModeKind> FieldState<M> {
 #[derive(Default)]
 pub(super) struct Names {
     now: Option<(WeakFocusHandle, GlobalElementId)>,
-    wanted: Option<GlobalElementId>,
+    wanted: Option<Wanted>,
 }
+
+/// The field that takes the keyboard when this frame draws it, while `holder` still has it. When
+/// another control has it, such as a search or a question that opens, the wish ends.
+type Wanted = (GlobalElementId, FocusHandle);
 
 /// The name of the field that has the keyboard with `focus`.
 pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<GlobalElementId> {
@@ -94,8 +98,7 @@ pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<
     (now == focus).then(|| name.clone())
 }
 
-/// The name of the field that takes the keyboard when this frame draws it.
-pub(super) fn wanted<'a>(window: &Window, cx: &'a mut App) -> &'a mut Option<GlobalElementId> {
+pub(super) fn wanted<'a>(window: &Window, cx: &'a mut App) -> &'a mut Option<Wanted> {
     &mut super::layer::of(window, cx).fields.wanted
 }
 
@@ -107,16 +110,18 @@ fn keyboard<M: InputModeKind>(
     window: &mut Window,
     cx: &mut App,
 ) -> FocusHandle {
-    let name = window.with_global_id(id.clone(), |name, _| name.clone());
-    let wanted = wanted(window, cx).take_if(|wanted| *wanted == name);
-    if asks || wanted.is_some() {
-        input.update(cx, |input, cx| input.focus(window, cx));
-    }
-    let keyboard = input.read(cx).focus_handle(cx);
-    if keyboard.is_focused(window) {
-        super::layer::of(window, cx).fields.now = Some((keyboard.downgrade(), name));
-    }
-    keyboard
+    window.with_global_id(id.clone(), |name, window| {
+        let wanted = wanted(window, cx).take_if(|(wanted, _)| wanted == name);
+        if asks || wanted.is_some_and(|(_, holder)| holder.is_focused(window)) {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        let keyboard = input.read(cx).focus_handle(cx);
+        if keyboard.is_focused(window) {
+            let now = (keyboard.downgrade(), name.clone());
+            super::layer::of(window, cx).fields.now = Some(now);
+        }
+        keyboard
+    })
 }
 
 #[derive(IntoElement)]

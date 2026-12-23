@@ -157,19 +157,13 @@ pub fn match_line<S: AsRef<str>>(
 }
 
 /// The places `terms` are in `words`, in order; marks that touch or overlap are one. The index
-/// finds `ferry man` for `ferry-man`, so a term that is not there as typed marks its words.
+/// finds `ferry man` for `ferry-man`, so a term without a space marks its words too.
 pub fn marks(words: &str, terms: &[String]) -> Vec<Range<usize>> {
     let places = |term: &str| find_ignoring_case(words, 0..words.len(), term);
-    let parts = |term| self::words(term).filter(|part| part.len() > 1);
-    let mut found: Vec<Range<usize>> = terms
-        .iter()
-        .flat_map(|term| match places(term) {
-            none if none.is_empty() && !term.contains(' ') => {
-                parts(term).flat_map(places).collect()
-            }
-            whole => whole,
-        })
-        .collect();
+    let typed = terms.iter().map(String::as_str);
+    let parts = typed.clone().filter(|term| !term.contains(' '));
+    let parts = parts.flat_map(self::words).filter(|part| part.len() > 1);
+    let mut found: Vec<Range<usize>> = typed.chain(parts).flat_map(places).collect();
     found.sort_by_key(|mark| mark.start);
     found.dedup_by(|mark, last| {
         let joined = mark.start <= last.end;
