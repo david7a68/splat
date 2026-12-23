@@ -128,7 +128,7 @@ pub const SEARCHES: &[Search] = &[
     row("type:npc room", "KW", &[]).only(),
     // `type:` takes a kind and a creature type too.
     row("type:undead cr:3", "LFK", UNDEAD),
-    row("type:spell fireball", "LK", &FIREBALL.split_at(2).0),
+    row("type:spell fireball", "LK", FIREBALL.split_at(2).0),
     row("type:monsters ooze", "LK", &["Gray Ooze", "Black Pudding"]),
 ];
 
