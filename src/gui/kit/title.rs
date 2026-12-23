@@ -14,7 +14,7 @@ use gpui::{
 pub enum Part {
     Button(Button),
     Link(StatusLink),
-    Menu(MenuButton),
+    Menu(Box<MenuButton>),
 }
 
 impl From<Button> for Part {
@@ -31,7 +31,7 @@ impl From<StatusLink> for Part {
 
 impl From<MenuButton> for Part {
     fn from(menu: MenuButton) -> Self {
-        Self::Menu(menu)
+        Self::Menu(Box::new(menu))
     }
 }
 
@@ -39,7 +39,7 @@ impl Part {
     fn map_button(self, map: impl FnOnce(Button) -> Button) -> Self {
         match self {
             Self::Button(button) => Self::Button(map(button)),
-            Self::Menu(menu) => Self::Menu(menu.map_button(map)),
+            Self::Menu(menu) => menu.map_button(map).into(),
             link => link,
         }
     }
@@ -47,7 +47,7 @@ impl Part {
     fn new_key(self, window: &mut Window, cx: &mut App) -> Self {
         match self {
             Self::Button(button) => Self::Button(button.new_key(window, cx)),
-            Self::Menu(menu) => Self::Menu(menu.new_key(window, cx)),
+            Self::Menu(menu) => menu.new_key(window, cx).into(),
             link => link,
         }
     }
@@ -56,7 +56,7 @@ impl Part {
     fn brief(self) -> Self {
         match self {
             Self::Link(link) => Self::Link(link.brief()),
-            Self::Menu(menu) => Self::Menu(menu.brief()),
+            Self::Menu(menu) => menu.brief().into(),
             button => button,
         }
     }
