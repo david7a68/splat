@@ -647,7 +647,9 @@ impl SplatRoot {
             cx.notify();
             return took;
         }
-        if left.is_none() && self.page_field_beside_panel(window, cx) {
+        if (left.is_none() && self.page_field_beside_panel(window, cx))
+            || pages::canvas::takes_escape(self, window, cx)
+        {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
