@@ -1153,7 +1153,8 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         );
         bench.library.package.copy_not_used = false;
         bench.library.register_copied_package(&mut bench.campaigns);
-        let copied = bench.campaigns.modules().last().unwrap().id;
+        let module = bench.campaigns.modules().last().unwrap();
+        let (copied, undo) = (module.id, format!("Undo add {}", module.name));
         assert!(chosen(&bench, copied));
         let open = bench.campaigns.active_campaign();
         let all = Catalogue::load(bench.campaigns.modules(), open.as_ref()).unwrap();
@@ -1161,7 +1162,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let ash = read(&copy.join("Ash.md"));
         fs::write(copy.join("Ash.md"), "Outside.").unwrap();
         let now = bench.files();
-        assert!(bench.undo("Undo package registration").is_some());
+        assert!(bench.undo(&undo).is_some());
         assert_eq!(bench.files(), now);
         fs::write(copy.join("Ash.md"), &ash).unwrap();
         bench.frame();
@@ -1182,7 +1183,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
             assert_eq!(read(&fight), before);
         }
         fs::write(&file, read(&file) + prose).unwrap();
-        assert_eq!(bench.undo("Undo package registration"), None);
+        assert_eq!(bench.undo(&undo), None);
         assert!(!chosen(&bench, copied) && read(&file).ends_with(prose));
         fs::write(&file, &whole).unwrap();
         assert_eq!(bench.files(), files);
@@ -1201,7 +1202,7 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         bench.library.unregister(&module, &mut bench.campaigns);
         let words = &bench.library.acts.newest_first().next().unwrap().words;
         assert_eq!(words.contains("Marches chose it"), uses, "{words}");
-        assert_eq!(bench.undo("Undo unregister Test"), None);
+        assert_eq!(bench.undo("Undo remove Test"), None);
     }
 }
 

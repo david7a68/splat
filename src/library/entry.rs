@@ -89,8 +89,20 @@ pub struct Parsed {
     corrections: Vec<Correction>,
     pub entry: Result<Entry, String>,
     pub reading: Option<content::Reading>,
-    /// A creature whose Actions have no words yet.
-    pub empty_actions: bool,
+    /// What a creature does not have yet: its name, and the words before its place in the note.
+    pub gaps: Vec<(&'static str, &'static str)>,
+}
+
+pub(super) const ARMOR_CLASS: &str = "| Armor Class | ";
+
+fn gaps(entry: &Entry) -> Vec<(&'static str, &'static str)> {
+    let vitals = super::creature::empty_vitals(entry).map(|label| match label {
+        "ARMOR CLASS" => ("Armor Class", ARMOR_CLASS),
+        _ => ("Hit Points", "| Hit Points | "),
+    });
+    let actions = entry.body.trim_end().ends_with("## Actions");
+    let actions = actions.then_some(("actions", "\n## Actions\n"));
+    vitals.chain(actions).collect()
 }
 
 impl Parsed {
@@ -102,8 +114,7 @@ impl Parsed {
             revision,
             corrections: read.map(corrections).unwrap_or_default(),
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
-            empty_actions: creature
-                .is_some_and(|entry| entry.body.trim_end().ends_with("## Actions")),
+            gaps: creature.map(gaps).unwrap_or_default(),
             entry,
         }
     }
@@ -142,7 +153,7 @@ fn body_start(text: &str) -> usize {
 
 fn chosen_count(count: index::PackageCount, whole: bool) -> String {
     if whole {
-        return "Whole package, including future additions".into();
+        return "Whole package".into();
     }
     let chosen = design::chosen_count(count.chosen, count.total, "entries");
     match count.needed {
@@ -312,6 +323,17 @@ impl Library {
         }
     }
 
+    /// Open the editor at the first gap of the creature.
+    pub fn edit_gap(&mut self) {
+        let gap = self
+            .parsed()
+            .and_then(|parsed| parsed.gaps.first().copied());
+        if let Some((_, place)) = gap.filter(|_| self.disk.is_none() && self.editable()) {
+            self.set_source(true);
+            self.focus = Some(Focus::After(place));
+        }
+    }
+
     /// Where the caret goes, if it does not stay.
     pub fn caret(&self, focus: Focus) -> Option<usize> {
         let text = self.draft.as_str();
@@ -322,9 +344,8 @@ impl Library {
                 let before = text.split_inclusive('\n').take(line.saturating_sub(1));
                 Some(before.map(str::len).sum())
             }
-            Focus::ArmorClass => {
-                let cell = "| Armor Class | ";
-                let at = text.find(cell).map(|at| at + cell.len());
+            Focus::After(words) => {
+                let at = text.find(words).map(|at| at + words.len());
                 Some(at.unwrap_or_else(|| body_start(text)))
             }
         }
@@ -1117,7 +1138,7 @@ impl Library {
             "Undo separate entry".to_owned(),
             move |library, campaigns| {
                 if !key.current(campaigns) {
-                    return Err("The folder’s registration changed. Nothing was undone.".into());
+                    return Err("Your list of packages changed. Nothing was undone.".into());
                 }
                 notes.edits.undo()?;
                 library.wrote(key.root.clone());
@@ -1302,7 +1323,10 @@ impl Library {
         let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
         match self.found().and_then(|found| found.beside(at)) {
             Some(next) => {
-                self.press(next);
+                self.form = Form::Closed;
+                self.wanted = None;
+                // The DM did not choose this one, so it is not recent.
+                self.show(next, OpenedBy::Preview);
                 self.reveal = Some(Reveal::Row);
             }
             None => self.close_entry(),

@@ -156,7 +156,7 @@ impl Campaigns {
         fs::create_dir_all(parent).map_err(file_fault::on_make_folder(parent))?;
         let module = create_module(path, name, namespace)?;
         self.register_module(module.clone()).map_err(|reason| format!(
-            "Created {} but could not register it. Add this folder after fixing the problem. {reason}",
+            "Created {}, but could not add it to your packages. {reason} Then choose Add folder.",
             path.display()
         ))?;
         let choice = campaign.map(|id| self.choose_in_campaign(id, module.id, None));
@@ -197,7 +197,7 @@ pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFaul
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     checked_note_path(root, relative, || {
-        "The package folder was replaced with a symbolic link. Register the actual folder.".into()
+        "The package folder is now a symbolic link. Add the folder that it leads to.".into()
     })
 }
 
@@ -335,7 +335,7 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
         let mut note = Note::from_entry(entry.clone(), text, owner.clone());
         if entry.kind == "package" && entry.id != module.id {
             note.entry = None;
-            note.error = Some("Package details have another identity. Replace with the registered details, or restore the original id.".into());
+            note.error = Some("This file has another splat_id than the package. Put the first splat_id back, or replace the file.".into());
         }
         notes.push(note);
     }

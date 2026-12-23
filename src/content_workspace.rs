@@ -38,14 +38,21 @@ pub fn repair_problem(path: &str, text: &str) -> (Option<String>, Option<usize>)
             return (Some(problem), None);
         };
         if let Some((bracket, line)) = open_bracket(yaml) {
-            let thing = if bracket == '[' { "list" } else { "mapping" };
-            let words = format!("Line {line} opens a {thing} with {bracket} that never closes.");
+            let (thing, end) = match bracket {
+                '[' => ("list", ']'),
+                _ => ("group", '}'),
+            };
+            let words = format!(
+                "Line {line} opens a {thing} with {bracket} that never closes. Add {end} at its end."
+            );
             return (Some(words), Some(line));
         }
         let Some(line) = error.location().map(|at| at.line() + 1) else {
             return (Some(problem), None);
         };
-        let words = format!("Check the YAML on line {line}. Use a name, a colon and its value.");
+        let words = format!(
+            "Check line {line}. A property is a name, a colon and a value, as in splat_name: Goblin."
+        );
         (Some(words), Some(line))
     })
 }
@@ -340,7 +347,7 @@ impl PackageCopy {
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
             return Err(format!(
-                "Repair {} before registering this {kind}. {}",
+                "Repair {} before you add this {kind}. {}",
                 error.path, error.message
             ));
         }
@@ -646,7 +653,7 @@ impl Campaigns {
         let campaign = self.choice_campaign(owner)?;
         let module = self
             .registered_module(package)
-            .ok_or("Package is no longer registered.")?;
+            .ok_or("This package is no longer in Splat.")?;
         let mut document = CampaignDocument::load(&campaign)?;
         let before = document.text.clone();
         add_choice(&mut document, module.id, &module.name, entry)?;
@@ -1402,7 +1409,7 @@ impl Catalogue {
             entries.iter().any(|entry| entry.kind == "campaign"),
         ) else {
             self.errors.push(format!(
-                "{}: package identity or ownership does not match its registration.",
+                "{}: the splat_id in Package.md is not the one that Splat knows.",
                 module.name
             ));
             return Ok(());

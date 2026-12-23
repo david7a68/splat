@@ -124,20 +124,30 @@ impl Found {
         rows.find_map(|row| self.note(row))
     }
 
-    /// Take the row of a deleted note away. The next read of the files makes the list again.
+    /// Take the row of a deleted note away, with a heading that has no other row. The next read of
+    /// the files makes the list again.
     pub fn remove(&mut self, note: usize) {
         let Some(row) = self.row_of(note) else { return };
+        let heading = |row: usize| self.notes.get(row).is_none_or(|at| *at == HEADING);
+        let alone = row > 0 && heading(row - 1) && heading(row + 1);
+        let first = row - usize::from(alone);
+        let gone = row + 1 - first;
         let mut notes = self.notes.to_vec();
-        notes.remove(row);
+        notes.drain(first..=row);
         self.notes = notes.into();
         self.rows[note] = None;
+        self.headings.retain(|(at, ..)| !alone || *at != first);
         for later in self.rows.iter_mut().flatten() {
-            *later -= u32::from(*later as usize > row);
+            *later -= if *later as usize > row {
+                number(gone)
+            } else {
+                0
+            };
         }
         for (later, ..) in &mut self.headings {
-            *later -= usize::from(*later > row);
+            *later -= if *later > row { gone } else { 0 };
         }
-        self.typo_from -= usize::from(self.typo_from > row);
+        self.typo_from -= if self.typo_from > row { gone } else { 0 };
     }
 
     pub fn row_of(&self, note: usize) -> Option<usize> {

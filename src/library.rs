@@ -186,7 +186,8 @@ pub enum Focus {
     Kept,
     Body,
     Line(usize),
-    ArmorClass,
+    /// The first place after these words.
+    After(&'static str),
 }
 
 fn not_there(file: &EntryFile) -> String {

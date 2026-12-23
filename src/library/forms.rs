@@ -1,5 +1,5 @@
 //! The form of a new entry, and the form of the packages.
-use super::*;
+use super::{entry::ARMOR_CLASS, *};
 use crate::content_workspace::{
     CampaignDocument, Catalogue, ChoiceWrite, ContentEdits, EntryUse, OpenAt, PackageCopy,
     PackageSelection,
@@ -10,7 +10,8 @@ use std::{cell::RefCell, rc::Rc};
 const NO_NAME: &str = "Type a name first.";
 const NEW_ENTRY: &str = "new entry";
 const NEW_PACKAGE: &str = "new package";
-const REGISTRATION_CHANGED: &str = "The package registration changed. Check its folder again.";
+const REGISTRATION_CHANGED: &str =
+    "Your list of packages changed. Check the folder of this one again.";
 
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NewEntry {
@@ -386,7 +387,7 @@ impl Library {
         let at = loaded.push(Note::from_entry(entry, text, owner));
         self.open_to_edit(at);
         if creature {
-            self.focus = Some(Focus::ArmorClass);
+            self.focus = Some(Focus::After(ARMOR_CLASS));
         }
         Ok(())
     }
@@ -420,7 +421,7 @@ impl Library {
     pub fn add_blocked(&self) -> Option<&'static str> {
         self.page_locked().or_else(|| {
             if self.package.copy.is_some() {
-                return Some("Register it as a new package to add it.");
+                return Some("Add it as a new package.");
             }
             let empty = self.package.path.trim().is_empty();
             empty.then_some("Choose a folder first.")
@@ -499,7 +500,7 @@ impl Library {
                 if let Some(why) = not_chosen {
                     let (name, path) = (&module.name, root.display());
                     let words = format!(
-                        "Created and registered “{name}” in {path}. Choose it in Campaign → Packages. {why}"
+                        "Created “{name}” in {path}. Choose it in Campaign → Packages. {why}"
                     );
                     self.acts.say(package_object(module.id), words);
                 }
@@ -597,7 +598,7 @@ impl Library {
         let folder = campaign.as_ref().map(|open| open.path.clone());
         self.content_changed.folders.extend(folder);
         let object = package_object(module.id);
-        let words = format!("Registered “{}”{used}.", module.name);
+        let words = format!("Added “{}”{used}.", module.name);
         let copied = Rc::new(Copied {
             copy,
             campaign: campaigns.open_at(),
@@ -608,7 +609,7 @@ impl Library {
         self.did(
             object,
             words,
-            "Undo package registration".into(),
+            format!("Undo add {}", module.name),
             move |library, campaigns| library.undo_copy(&copied, campaigns),
         );
         if offered.campaign.is_some() {
@@ -722,8 +723,10 @@ impl Library {
         if let Err(why) = campaigns.unregister_module(module) {
             return self.acts.refuse(why);
         }
+        let loaded = self.loaded.as_ref();
+        let broken = loaded.map_or_else(Vec::new, |loaded| loaded.encounters_using(module.id));
         let mut words = format!(
-            "Unregistered “{label}”. Its files stay in {}.",
+            "Removed “{label}” from Splat. Its files stay in {}.",
             module.path.display()
         );
         if !users.is_empty() {
@@ -732,19 +735,23 @@ impl Library {
                 " {users} chose it, and cannot use its entries now."
             ));
         }
+        if !broken.is_empty() {
+            let count = design::count(broken.len(), "encounter loses", "encounters lose");
+            words.push_str(&format!(" {count} creatures: {}.", name_list(&broken)));
+        }
         self.view.scope = Scope::default();
         self.stale = true;
         let module = module.clone();
         self.acts.done(
             package_object(module.id),
             words,
-            format!("Undo unregister {label}"),
+            format!("Undo remove {label}"),
             move |desk: &mut World| {
                 let (library, campaigns) = desk.library();
                 if campaigns.registered_module(module.id).is_some()
                     || campaigns.unregistered_module(module.id) != Some(&module)
                 {
-                    return Err("The package registration changed. Nothing was undone.".into());
+                    return Err("Your list of packages changed. Nothing was undone.".into());
                 }
                 if local_module(&module.path)?.id != module.id {
                     return Err("That folder now holds a different package.".into());
