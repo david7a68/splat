@@ -578,10 +578,22 @@ fn plan_events_move_in_the_timeline() {
     shell.click("Undo move Inn");
     assert_eq!(titles(shell), "Inn Road River");
 
+    // The link follows the Undo before the first visit to Timeline.
+    shell.click(&format!("id:plan-row-{river}"));
+    shell.click(&format!("id:plan-event-timeline-{river}"));
+    assert_eq!(
+        shell.read_app(|app| app.timeline_page.selected.clone()),
+        Some(river.clone())
+    );
+    shell.press("delete");
+    assert_eq!(titles(shell), "Inn Road", "Delete takes the linked event");
+    shell.click("Undo delete River");
+    shell.click("id:nav-Session");
+
     focus_row(shell, &RowId::Event(river.clone()), 0);
     shell.press("alt-up");
     assert_eq!(titles(shell), "River Inn Road");
-    shell.click_through(&["Timeline", &format!("id:timeline-row-{inn}")]);
+    shell.click_through(&["id:nav-Timeline", &format!("id:timeline-row-{inn}")]);
     shell.type_in("Where", "South bank");
     shell.click("Undo move River");
     assert_eq!(titles(shell), "Inn Road River");

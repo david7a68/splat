@@ -1778,6 +1778,16 @@ fn words_beside_a_page_go_into_the_note() {
             |app| app.timeline_page.selected.as_ref() == Some(&app.timeline.events()[1].id)
         )
     );
+    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    shell.click("Title");
+    shell.click_at(blank);
+    shell.type_text("Night watch.");
+    shell.press("ctrl-s");
+    assert_eq!(
+        shell.read_app(|app| app.timeline.events()[1].title.clone()),
+        ""
+    );
+    assert!(review_saved_body(&mut shell).contains("Night watch."));
     shell.click("All events");
     let rest = shell.read_app(|app| app.timeline.events()[1].id.clone());
     shell.press("home down");

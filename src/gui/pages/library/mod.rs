@@ -237,7 +237,9 @@ pub(crate) fn page_keys(
                 }
             }),
         )
-        .on_action(cx.listener(dismiss))
+        .on_action(
+            cx.listener(|root, _: &crate::gui::Dismiss, window, cx| dismiss(root, window, cx)),
+        )
 }
 
 fn list_key(
@@ -274,12 +276,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     }
 }
 
-fn dismiss(
-    root: &mut SplatRoot,
-    _: &crate::gui::Dismiss,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
+fn dismiss(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let library = &mut root.app.library;
     if kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx) {
         return cx.propagate();
@@ -287,6 +284,7 @@ fn dismiss(
     if !library.dismiss_links() {
         match library.form {
             Form::Closed => return cx.propagate(),
+            Form::Packages if library.package.naming => library.package.naming = false,
             Form::Packages => library.form = Form::Closed,
             Form::Entry => library.hide_new_entry(),
         }

@@ -559,15 +559,15 @@ fn answer_editor(
         .on_change(on_words(cx, move |root, words| {
             root.app.world_page.edit_answer(id, words);
         }))
-        .on_enter(kit::on_window_act(cx, save))
-        .on_escape(kit::on_window_act(cx, move |root, window, cx| {
-            if empty {
-                discard(root, window, cx);
-            } else {
-                kit::pane_step::request(part("save").into(), window, cx);
-                cx.notify();
-            }
-        }));
+        .on_enter(kit::on_window_act(cx, save));
+    let leave = kit::on_window_act(cx, move |root, window, cx| {
+        if empty {
+            discard(root, window, cx);
+        } else {
+            kit::pane_step::request(part("save").into(), window, cx);
+            cx.notify();
+        }
+    });
     let cancel = if empty { "Cancel" } else { "Discard" };
     let cancel = kit::Button::quiet(part("cancel"), cancel)
         .name(named(cancel))
@@ -576,7 +576,7 @@ fn answer_editor(
         .name(named("Save"))
         .blocked(words.trim().is_empty().then_some("Type an answer first."))
         .on_click(cx.listener(move |root, _, window, cx| save(root, window, cx)));
-    kit::v_flex()
+    kit::pane_step::form(Default::default(), leave)
         .gap(theme::XS)
         .on_action(
             cx.listener(move |root, _: &crate::gui::Save, window, cx| save(root, window, cx)),

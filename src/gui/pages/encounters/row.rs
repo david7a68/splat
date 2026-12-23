@@ -256,17 +256,22 @@ pub(super) fn row(
         .gap(S)
         .children(stepper)
         .child(text);
-    let mut block = kit::v_flex()
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .min_h(Density::Scan.row())
-                .py(XS)
-                .child(kit::target(facts, format!("Facts of row {}", at + 1)))
-                .child(div().flex_none().child(action))
-                .child(row_menu(id("menu"), &line.name, items)),
-        )
-        .children(line.fault.clone().map(wrong));
+    let mut block = if open {
+        let leave = kit::on_act(cx, |root| root.app.encounters.open.expanded = None);
+        kit::pane_step::form(Default::default(), leave)
+    } else {
+        kit::v_flex()
+    }
+    .child(
+        kit::h_flex()
+            .gap(S)
+            .min_h(Density::Scan.row())
+            .py(XS)
+            .child(kit::target(facts, format!("Facts of row {}", at + 1)))
+            .child(div().flex_none().child(action))
+            .child(row_menu(id("menu"), &line.name, items)),
+    )
+    .children(line.fault.clone().map(wrong));
     if open {
         block = if line.gone.is_some() {
             let packages = line.gone.as_ref().is_some_and(|gone| gone.check_packages);
@@ -280,15 +285,14 @@ pub(super) fn row(
     let added = page.row_added.take_if(|added| added == key).is_some();
     let state = &mut root.pages.encounters;
     let shown = added || state.reveal.take_if(|reveal| reveal == key).is_some();
-    let block = place(block.id(id("drop")), drag, open, cx);
+    let block = place(block.id(id("drop")), drag, cx);
     kit::reveal::revealed(block, shown.then_some(Align::Least))
 }
 
-/// The row as a drop target, with the keys that move it and close its form.
+/// The row as a drop target, with the keys that move it.
 fn place(
     block: gpui::Stateful<Div>,
     row: Dragged,
-    open: bool,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let (key, table, at) = (row.key.clone(), row.table, row.at);
@@ -313,23 +317,15 @@ fn place(
                      event: &gpui::KeyDownEvent,
                      window: &mut Window,
                      cx: &mut Context<SplatRoot>| {
-        let stroke = &event.keystroke;
         if kit::menu::any_open(window, cx) {
             return;
         }
-        let escape = stroke.key == "escape" && !stroke.modifiers.modified();
-        let page = &mut root.app.encounters;
-        if open
-            && escape
-            && !kit::field::clears_on_escape(window)
-            && root.pages.encounters.other_side.is_none()
-        {
-            page.open.expanded = None;
-        } else if let Some(up) = kit::key_list::move_up(event, cx) {
-            page.move_row(&row.key, if up { &RowMove::Up } else { &RowMove::Down });
-        } else {
+        let Some(up) = kit::key_list::move_up(event, cx) else {
             return;
-        }
+        };
+        root.app
+            .encounters
+            .move_row(&row.key, if up { &RowMove::Up } else { &RowMove::Down });
         cx.stop_propagation();
         cx.notify();
     };

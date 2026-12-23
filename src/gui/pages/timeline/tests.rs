@@ -79,7 +79,7 @@ fn open(shell: &mut Shell, id: &str) {
 
 fn show_row(shell: &mut Shell, at: usize) {
     shell.update_and_notify(|root| {
-        root.app.timeline_page.scroll_to = Some(root.app.timeline.events()[at].id.clone());
+        root.app.timeline.reveal = Some(root.app.timeline.events()[at].id.clone());
     });
 }
 
@@ -134,6 +134,16 @@ fn a_later_deletion_replaces_the_hidden_lists_request() {
     shell.press("ctrl-j");
     shell.click(&row(&b));
     shell.expect_unclipped("All events");
+    shell.click("Kind of event");
+    shell.press("escape");
+    shell.expect_focus("Kind of event");
+    shell.press("escape");
+    assert!(
+        shell.notes_open(),
+        "Escape leaves event details before Notes"
+    );
+    assert_eq!(selected(&mut shell), None);
+    shell.click(&row(&b));
     shell.click_through(&["More actions for Mill", "Delete event"]);
     shell.click(&row(&a));
     shell.click("Undo delete Mill");
@@ -143,6 +153,15 @@ fn a_later_deletion_replaces_the_hidden_lists_request() {
     expect_active(&mut shell, &b);
     shell.press("delete");
     assert_eq!(ids(&mut shell), [c]);
+
+    use crate::gui::pages::sessions::tests::{Corner, page_blank};
+    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    shell.press("home enter");
+    shell.click("Title");
+    shell
+        .update(|_, window, cx| crate::gui::kit::field::compose_in_focused_field("か", window, cx));
+    shell.click_at(blank);
+    shell.expect_focus("Title");
 }
 
 #[test]
@@ -1443,7 +1462,7 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
         }
         book.events_mut()[59].kind = Kind::Travel;
         book.touch();
-        root.app.timeline_page.scroll_to = Some(book.events()[59].id.clone());
+        book.reveal = Some(book.events()[59].id.clone());
     });
     shell.click(&row(&ids[59]));
     shell.click("Days");

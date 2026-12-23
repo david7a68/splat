@@ -53,9 +53,8 @@ pub(crate) fn press_page(root: &mut SplatRoot, window: &mut Window, cx: &mut App
     let Some(text) = &mut root.pages.sessions.note.page_text else {
         return run;
     };
-    text.chosen = (run || !kit::field::typing(window) || text.note.focused(window, cx))
-        && !text.note.composing(window, cx);
-    run || text.chosen
+    text.chosen = !kit::field::composing(window) && !text.note.composing(window, cx);
+    text.chosen
 }
 
 pub(crate) fn leave_page_text(root: &mut SplatRoot) {

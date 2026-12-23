@@ -133,6 +133,18 @@ impl List {
         self.press(cx, move |root, list| act(list.state(root)))
     }
 
+    fn form(&self, cx: &Context<SplatRoot>) -> Div {
+        let list = self.clone();
+        let leave = kit::on_act(cx, move |root| {
+            if list.state(root).find_table.is_some() && list.roll(root).is_some() {
+                list.set_table_search(root, None);
+            } else {
+                list.state(root).close();
+            }
+        });
+        kit::pane_step::form(Default::default(), leave)
+    }
+
     fn edit<V: ?Sized>(
         &self,
         cx: &Context<SplatRoot>,
@@ -260,7 +272,13 @@ pub(super) fn list(
         .gap(S)
         .child(kit::text::group_label("Loot", lines.len()))
         .child(actions);
-    let mut body = kit::v_flex().gap(XS).child(title);
+    let mut body = if mode == Mode::Quick || beside {
+        kit::v_flex()
+    } else {
+        list.form(cx)
+    }
+    .gap(XS)
+    .child(title);
     if !list.in_cell {
         let help = "For loot carried by one creature, edit its roster row.";
         body = body.child(kit::help(help));
@@ -311,7 +329,7 @@ pub(super) fn picker(
         .header(header)
         .child(kit::v_flex().gap(XS).child(head).child(rows));
     let pane = pager.into_iter().fold(pane, kit::Pane::footer);
-    Some(pane.into_any_element())
+    Some(list.form(cx).size_full().child(pane).into_any_element())
 }
 
 fn with_count(line: &str, count: u32) -> String {

@@ -198,7 +198,8 @@ at the open row in the list, the document in reading mode, the first tile or the
 When a fault replaces the page content, the home is the action of the fault that changes no file.
 Clicking empty space keeps the keyboard in place. The fight’s command area takes the
 fight keys. With Notes open, choosing a page still gives that page the keyboard. Click the
-empty page area to send words to the note.
+empty page area to leave the current field and send words and Ctrl+S to the note. An input
+method keeps the keyboard while it composes text.
 
 A disclosure keeps the keyboard. Close a menu, panel or form to go back to the opener.
 In a form, Escape closes the picker first. Escape again leaves the form from any control.
@@ -910,7 +911,7 @@ A link to an object, and a row of a search result, shows a card with the object'
   Give each splitter an accessible name (`Resize Lookup column`) and show its keys on hover. A column keeps
   the page's room (`page_keeps`).
 - Lookup, Trackers and Notes use one saved splitter width. A menu or dialog takes Escape
-  first. Give the active field on the page its own Escape before closing a side panel.
+  first. Give the active field and then its form Escape before closing a side panel.
   In the reader of a note, Escape ends the edit that has the keyboard (the text, the Log line), then closes the
   form around it, then the panel. Ctrl+S saves the text there, or saves and closes the form. Both keys ask
   `keyboard` in `src/gui/pages/world/reader.rs` where the keyboard is.

@@ -1077,7 +1077,7 @@ impl Splat {
     }
 
     fn show_event(&mut self, id: &str) {
-        self.timeline_page.reveal(id, &self.timeline);
+        self.timeline_page.reveal(id, &mut self.timeline);
         self.page = Page::Timeline;
     }
 
@@ -1176,7 +1176,7 @@ impl Splat {
                 }
             }
             lookup::WrittenIn::Event(id) => {
-                let (words, book) = (self.lookup.query(), &self.timeline);
+                let (words, book) = (self.lookup.query(), &mut self.timeline);
                 self.timeline_page.open_written(&id, book, words, excerpt);
                 self.page = Page::Timeline;
             }

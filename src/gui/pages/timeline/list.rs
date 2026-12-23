@@ -170,7 +170,8 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
 /// Consume the request even when the form covers the list. The next act
 /// can then replace it in the list itself.
 pub(super) fn take_target(root: &mut SplatRoot) -> Option<usize> {
-    let id = root.app.timeline_page.scroll_to.take()?;
+    let app = &mut root.app;
+    let id = app.timeline_page.take_reveal(&mut app.timeline)?;
     let row = row_of(root, &id)?;
     keys(root).track_active(root, row);
     Some(row)

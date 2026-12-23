@@ -374,11 +374,14 @@ impl RenderOnce for TextField {
                     .on_click(move |_, window, cx| clear(window, cx)),
             )
         });
-        if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
-            frame = frame.key_context("SplatTextField OwnEscape FilledSearch");
-        } else if escape.is_some() {
-            frame = frame.key_context("SplatTextField OwnEscape");
+        let mut context = input_context(TYPING, input.read(cx).is_composing());
+        if escape.is_some() {
+            context.add("OwnEscape");
         }
+        if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
+            context.add("FilledSearch");
+        }
+        frame = frame.key_context(context);
         let words = div().flex_1().min_w_0().child(element);
         #[cfg(test)]
         let words = target(words, format!("{name} words"));
@@ -642,6 +645,7 @@ impl RenderOnce for TextEditor {
             .text_size(ty.size_px())
             .line_height(ty.line_px());
         let mut frame = frame(focused, height, set.fill)
+            .key_context(input_context(TYPING, input.read(cx).is_composing()))
             .ty(ty)
             .text_color(colors().text)
             .items_start()
@@ -948,6 +952,20 @@ pub(crate) fn compose_in_focused_field(text: &str, window: &mut Window, cx: &mut
 }
 
 const TYPING: &str = "SplatTextField";
+const COMPOSING: &str = "Composing";
+
+pub(super) fn input_context(name: &'static str, composing: bool) -> gpui::KeyContext {
+    let mut context = gpui::KeyContext::default();
+    context.add(name);
+    if composing {
+        context.add(COMPOSING);
+    }
+    context
+}
+
+pub(crate) fn composing(window: &Window) -> bool {
+    in_context(COMPOSING, window)
+}
 
 pub fn typing(window: &Window) -> bool {
     window
@@ -964,7 +982,6 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
     let probe: Option<gpui::Empty> = None;
     div()
         .children(probe)
-        .key_context(TYPING)
         .relative()
         .child(super::markdown::select::field())
         .flex()
