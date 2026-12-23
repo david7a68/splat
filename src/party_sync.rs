@@ -366,7 +366,9 @@ pub struct Reader {
     /// The sheets that came from combat sync or a rest since the pending read of the party
     /// started. What that read says about them is older.
     newer: BTreeSet<String>,
-    pub selected: Option<String>,
+    /// The sheet that every read brings and whose combat sync goes on: the current member's, and
+    /// beside a member made by hand the last one.
+    fresh: Option<String>,
     pub revision: crate::design::memo::Revised<u64>,
     pub loaded: bool,
     pub online_ids: BTreeSet<String>,
@@ -395,7 +397,7 @@ impl Reader {
         ctx: &StateContext,
         login: Option<&Login>,
         campaign: Option<(Uuid, String, PathBuf)>,
-        opened: Option<&str>,
+        current: Option<&str>,
         visible: bool,
     ) {
         let scope = campaign.map(|(local, remote, path)| Scope {
@@ -408,7 +410,7 @@ impl Reader {
             let acts = std::mem::take(&mut self.inventory.acts);
             *self = Self {
                 scope,
-                selected: opened.map(str::to_owned),
+                fresh: current.map(str::to_owned),
                 ..Self::default()
             };
             self.inventory.acts = acts;
@@ -442,6 +444,10 @@ impl Reader {
 
     pub fn loading(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub(crate) fn has_roster(&self) -> bool {
+        self.last_roster.is_some()
     }
 
     pub fn refresh_wait(&self) -> Option<String> {
@@ -604,8 +610,8 @@ impl Reader {
         self.newer.clear();
         let mut ids: BTreeSet<_> = self.replacing().cloned().collect();
         ids.extend(changed);
-        ids.extend(self.selected.clone());
-        let full = full || self.selected.is_none();
+        ids.extend(self.fresh.clone());
+        let full = full || self.fresh.is_none();
         self.by_hand = by_hand;
         let failed = self.warnings.clone();
         self.background(ctx, move |send| {
@@ -651,8 +657,8 @@ impl Reader {
     fn install_members(&mut self, members: Vec<Member>) {
         self.members = members;
         let contains = |id: &String| self.members.iter().any(|m| m.id == *id);
-        if !self.selected.as_ref().is_some_and(contains) {
-            self.selected = self.members.first().map(|m| m.id.clone());
+        if !self.fresh.as_ref().is_some_and(contains) {
+            self.fresh = self.members.first().map(|m| m.id.clone());
         }
     }
 
@@ -863,9 +869,13 @@ impl Reader {
         member.map_or(id, |member| member.name.as_str())
     }
 
-    pub fn select(&mut self, id: String) {
-        if self.selected.as_ref() != Some(&id) {
-            self.selected = Some(id);
+    pub(crate) fn fresh(&self) -> Option<&str> {
+        self.fresh.as_deref()
+    }
+
+    pub(crate) fn keep_fresh(&mut self, id: String) {
+        if self.fresh.as_ref() != Some(&id) {
+            self.fresh = Some(id);
             self.due.push(Instant::now());
         }
     }

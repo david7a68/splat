@@ -464,7 +464,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if sessions.gv_templates_shown() {
         if !sessions.gv_new_template_open() {
             sessions.gv_save_template();
-        } else if focused && sessions.gv_new_template_name().is_some() {
+        } else if focused {
             templates::create_template(root);
         }
     } else if focused && sessions.gv_form_open() {
