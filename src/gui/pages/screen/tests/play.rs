@@ -91,10 +91,53 @@ fn the_page_with_no_session_in_play() {
     let before = fs::read(&path).unwrap();
     let id = shell.selected_session();
     let played = |shell: &mut Shell| shell.update_app(|app| app.sessions.gv_explicit_play());
-    shell.click_through(&["DM screen", "Play Session 1: Harbor raid"]);
+    shell.expect_words("Planned");
+    let play = "Play Session 1: Harbor raid";
+    shell.click_through(&["DM screen", play]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    shell.click_through(&["id:play-current", "Open threads", "Prep"]);
+    shell.expect_words("In play");
+    shell.expect_unclipped("Return to play");
+    shell.capture("play-state__in-play__960x1080");
     shell.click("End play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+    shell.expect_words("Played");
+    shell.expect_words("Play of “Session 1: Harbor raid” ended.");
+    shell.capture("play-state__ended__960x1080");
+    shell.click("Resume play");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
+    shell.click("Return to play");
+    let section = shell.read_app(|app| app.sessions.live_place().unwrap().section.clone());
+    assert_eq!(section.unwrap().words, "Open threads");
+    shell.click("End play");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+
+    // It was played, and its date is past: both Play buttons ask, whatever the page shows.
+    shell.click_through(&["Templates", "DM screen", play]);
+    shell.expect_contains("Its date is 2025-12-24.");
+    shell.capture("play-state__asks__960x1080");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+    shell.press("escape");
+    shell.click_through(&["Rename session", "Play session", "id:play-question-new"]);
+    shell.type_in("Session title", "Storm");
+    shell.click("Create session");
+    let storm = shell.selected_session();
+    assert_ne!(storm, id);
+    let open = |shell: &mut Shell, id: Option<uuid::Uuid>| {
+        shell.update_and_notify(|root| root.app.sessions.open(id.unwrap()));
+    };
+    open(&mut shell, id);
+    shell.click_through(&["Play session", "Play again"]);
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    shell.click("End play");
+    shell.expect_unclipped("Resume play");
+    open(&mut shell, storm);
+    shell.click("Play session");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, storm));
+    open(&mut shell, id);
+    shell.click("Session");
+    shell.expect_words("Played");
+    shell.expect_no_target("Resume play", "another session is in play");
     shell.update_app(|app| app.sessions.flush());
     assert_eq!(
         fs::read(&path).unwrap(),

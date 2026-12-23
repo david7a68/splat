@@ -304,14 +304,12 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
 
 impl Sessions {
     pub(super) fn preparing(&self, session: Uuid, book: &Book) -> bool {
-        let shape = book.shape();
-        let mut events = shape.of_session(Some(session)).iter();
         self.current() == Some(session)
             && self
                 .live
                 .as_ref()
                 .is_none_or(|live| live.session != session)
-            && !events.any(|at| book.events()[*at].run.is_some())
+            && !book.shape().fought(session)
     }
 
     pub(super) fn carry_source(

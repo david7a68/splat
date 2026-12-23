@@ -1,6 +1,7 @@
 //! The forms for a session's details, one for each session and one for a new session. The words
 //! stay when the DM leaves a form, and come back after a close.
 use super::*;
+use crate::design::colors;
 use splat_content_ui::note_draft::{Backup, FileDraft};
 use splat_content_ui::note_template::Date;
 
@@ -13,6 +14,9 @@ pub struct Form {
     pub template: String,
     #[serde(skip)]
     pub error: Option<String>,
+    /// The last run left it open, and the DM has not left it since.
+    #[serde(skip)]
+    pub(super) recovered: bool,
     opened: [String; 4],
 }
 
@@ -45,6 +49,7 @@ impl Form {
             date,
             template,
             error: None,
+            recovered: false,
             opened: Default::default(),
         };
         form.opened = form.words().map(str::to_owned);
@@ -169,11 +174,21 @@ impl Sessions {
     }
 
     pub fn leave_form(&mut self) {
-        self.other_forms
-            .extend(self.form.take().filter(Form::changed));
+        let form = self.form.take().filter(Form::changed);
+        self.other_forms.extend(form.map(|form| Form {
+            recovered: false,
+            ..form
+        }));
     }
 
     fn resume_form(&mut self, session: Option<Uuid>) -> bool {
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|form| form.owner() != session)
+        {
+            self.leave_form();
+        }
         if self.form.is_none() {
             self.acts.changed(form_key(session));
             let mut others = self.other_forms.iter();
@@ -317,7 +332,7 @@ impl Sessions {
             && self.running.is_some()
             && self.run_destination().is_none()
             && self.resume_offer().is_none()
-            && note.date == self.today()
+            && note.date == crate::hermetic::today()
         {
             self.play_for_activity(note.id, note.label());
         } else if self.resume_offer().is_none()
@@ -366,6 +381,7 @@ impl Sessions {
         if campaign.is_none() || drafts.campaign() != campaign {
             return;
         }
+        let before = (self.selected, self.form.is_some());
         type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
         let (scenes, work) = drafts.claim::<Lines>(&self.draft_editor, DraftKind::SESSION_SCENES);
         if let Some((active, mut others)) = work {
@@ -382,7 +398,8 @@ impl Sessions {
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = work {
             self.other_forms = others;
-            if let Some(form) = active {
+            if let Some(mut form) = active {
+                form.recovered = true;
                 let owner = form.owner();
                 if let Some(id) = owner.filter(|id| self.place_of(*id).is_some()) {
                     self.select(Some(id));
@@ -393,11 +410,36 @@ impl Sessions {
         }
         self.recover_note(drafts, &folder);
         self.recover_template(drafts, &folder.join(super::super::TEMPLATES));
+        if before != (self.selected, self.form.is_some()) {
+            self.show_play_that_waits();
+        }
         let form = self.form.as_ref().filter(|form| form.changed());
         let any = form.is_some() || !self.other_forms.is_empty();
         session.changes(drafts, any, || (form, &self.other_forms));
         let lines = self.scene_drafts.backup();
         scenes.changes(drafts, lines.is_some(), || lines);
+    }
+
+    /// Play that waits shows before the recovered work. The work stays with its own session, and a
+    /// line leads to the form.
+    fn show_play_that_waits(&mut self) {
+        let Some(waits) = self.resume_offer().map(|place| place.session) else {
+            return;
+        };
+        let gone = self.place_of(waits).is_none();
+        let form = self.form.as_ref();
+        if let Some(form) = form.filter(|form| gone || form.owner() != Some(waits)) {
+            let owner = form.owner();
+            self.acts
+                .say(form_key(owner), form.close_line(&form.label()));
+            self.leave_form();
+            self.acts.owned_by(super::files::EACH_PAGE);
+            self.acts.offer("Continue editing", move |sessions| {
+                sessions.keep_editing(CloseWork::Form(owner));
+                sessions.asks.push(Ask::SessionsPage);
+            });
+        }
+        self.select(Some(waits));
     }
 
     fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
