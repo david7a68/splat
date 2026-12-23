@@ -2385,7 +2385,11 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
 `Not applied: 8 damage for Ember Cultist.` with `Apply` and `Drop`. The row's menu has both.
 
 - A new number adds a second hit, and the next turn does not wait for it. A defence, a reroll and Redo end only
-  the number that they name. Undo of `Apply` puts the number back on its row.
+  the number that they name, in Amount or on its rows. Undo of `Apply` puts the number back on its row.
+- `Run::numbers` is the only owner. Amount, an action and a badge hold the id. `Resume` puts the number back in
+  Amount when each share still waits as it left. When the DM settled a part, the rest stays on its rows.
+- Enter, the row, its menu and the footer apply a number through one function (`Run::apply_numbers`). The number
+  of a spell attack carries the spell, so its concentration starts when the damage applies.
 - A number that has no target goes to no row. The footer names it first,
   `Not applied: 9 damage with no target.`, and `Put 9 damage in Amount` gives it to the creature that the panel
   names.
@@ -2396,10 +2400,10 @@ another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it
 
 **Letters and digits.** The DM looks at the table. A digit or a sign goes to Amount from every place of the
 fight that takes no words: the roster, a button, Conditions, an empty Effect field, and Lookup or Notes outside
-their fields. A letter alone opens a part of the page or uses the number in Amount. It never changes the fight,
-so the turn has Ctrl+Enter, and Alt+letter changes the keyboard's row. Amount takes no letter.
+their fields. A letter alone opens a part of the page or changes the number in Amount. It never changes the fight,
+so the turn has Ctrl+Enter, and Alt+letter changes a row. Amount takes no letter.
 
-- Amount: Enter deals damage, Shift+Enter heals and `T` gives temporary HP. `+5` heals, `−7` deals damage, `=20`
+- Amount: Enter deals damage, Shift+Enter heals and Alt+T gives temporary HP. `+5` heals, `−7` deals damage, `=20`
   sets HP and `3+4` adds. A button that says another verb than the sign refuses. Refused words stay in the
   field, with the reason.
 - Ctrl+click or Space adds a target to the same amount. A digit goes on after a typed amount and takes the place

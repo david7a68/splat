@@ -82,7 +82,7 @@ pub(super) fn render(
     let temp = button(
         "run-temp-hp",
         "Temp HP",
-        "Replace temporary HP with this amount (T)",
+        "Replace temporary HP with this amount (Alt+T)",
         Some(Act::TempHp),
         cx,
     )

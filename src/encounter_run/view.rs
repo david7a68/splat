@@ -387,21 +387,6 @@ impl Run {
         self.share(row).of(amount)
     }
 
-    pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
-        let targets = self.targets();
-        let command = |row| {
-            let share = match act {
-                super::dock::Act::Damage => self.damage_share(row, amount),
-                _ => amount,
-            };
-            act.command(self, row, share)
-        };
-        if let [row] = targets.as_slice() {
-            return command(*row);
-        }
-        Command::Several(targets.into_iter().map(command).collect())
-    }
-
     pub fn select(&mut self, index: usize) {
         self.page.reveal_card();
         if self.targets() != [index] || self.save_caster().is_some() {

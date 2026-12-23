@@ -194,7 +194,7 @@ Dice rolls again, even when Amount still contains a number.
 | --- | --- |
 | Ctrl+Enter | Next turn |
 | Enter or Shift+Enter | Damage or heal by the typed amount; a sign or `=` decides. With an action armed and no amount, Enter uses it on the keyboard's row |
-| T | Replace temporary HP with the amount |
+| Alt+T | Replace temporary HP with the amount |
 | A | Focus the amount |
 | 0 to 9, +, −, - or = | Type an amount. A sign starts a new amount. A digit takes the place of a rolled amount. |
 | Ctrl+Z | Undo. After you type in Amount, it edits the field |
@@ -208,7 +208,7 @@ Dice rolls again, even when Amount still contains a number.
 | Escape | Leave the amount on its row, close Conditions, stop the armed action, or select the current turn |
 | C | Conditions, with the keyboard there. Type the first letters, such as `pr`. Enter changes one and closes, Space keeps them open |
 | Alt+C | Mark or clear concentration on the keyboard's row |
-| Alt+S | Cast the next concentration spell that needs no roll |
+| Alt+S | Cast the next concentration spell of the keyboard's row that needs no roll |
 | Alt+A | Mark the keyboard's row absent or present |
 | E | Effect |
 | I | Put the offered damage (**10 damage if it hits**) in Amount |

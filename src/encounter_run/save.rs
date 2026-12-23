@@ -340,7 +340,7 @@ impl Run {
         if forward {
             self.numbers.retain(|it| !there.numbers.contains(it));
             self.undone.pop();
-            let cast = there.cast.as_ref().map(rolling::Cast::applied);
+            let cast = there.cast.as_ref().map(|cast| cast.number);
             self.push_step(there);
             if let Some(applied) = cast {
                 self.end_cast(applied);

@@ -11,7 +11,7 @@ kit::key_table::actions! {
         Enter [Chord::Plain("enter")] =>
             "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it once. Shift+F10 repeats an attack from the row menu",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
-        TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
+        TempHp [Chord::Alt("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
         Undo [Chord::Ctrl("z")] => "Undo a fight step. After you type in Amount, it edits the field",
@@ -29,7 +29,7 @@ kit::key_table::actions! {
             "Conditions for the keyboard row. Move with arrows or type the first letters. Enter changes one and closes, Space keeps them open",
         Concentration [Chord::Alt("c")] => "Mark or clear concentration",
         Cast [Chord::Alt("s")] =>
-            "Cast a concentration spell that rolls nothing from the stat block; again for the next",
+            "Cast the keyboard row\u{2019}s concentration spell that rolls nothing; again for the next",
         Absent [Chord::Alt("a")] => "Mark absent or present",
         Effect [Chord::Plain("e")] => "Effect on the keyboard row",
         HitOffer [Chord::Plain("i")] => "If it hits: put the offered damage in the amount",
@@ -262,7 +262,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
         RunKey::Concentration => run.toggle_concentration(run.key_row()),
-        RunKey::Cast => return run.cast_next(),
+        RunKey::Cast => return run.cast_next(run.key_row()),
         RunKey::Absent => run.toggle_presence(run.key_row()),
         RunKey::HitOffer if run.hit_offer().is_some() => run.take_hit_offer(),
         _ => return false,

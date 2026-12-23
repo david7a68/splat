@@ -150,7 +150,7 @@ impl Run {
         self.unsaved = joins.is_none() || self.storage.is_none();
         let rolled = label.starts_with(RECHARGE_STEP);
         let started = before.phase == Phase::Running;
-        let cast_done = cast.as_ref().map(rolling::Cast::applied);
+        let cast_done = cast.as_ref().map(|cast| cast.number);
         let step = Step::between(before, next.clone());
         self.install(next);
         self.undone.clear();

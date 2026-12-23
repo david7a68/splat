@@ -350,6 +350,8 @@ pub(crate) fn continue_blocked(
 #[derive(Clone, Debug)]
 pub enum Draft {
     Row(String, Panel, Option<RowFocus>),
+    /// A number with no target.
+    Amount,
     Creature,
     Outcome,
 }
@@ -476,6 +478,9 @@ impl Run {
                 drafts.push((words, Draft::Row(p.key.clone(), panel, field)));
             }
         }
+        if self.untargeted().is_some() {
+            drafts.push(("amount with no target".to_owned(), Draft::Amount));
+        }
         if self.ad_hoc.has_input() {
             let form = &self.ad_hoc;
             let picked = form.picked.as_ref().map(|it| it.entry.name.as_str());
@@ -518,6 +523,7 @@ impl Run {
         }
         self.page.wants_side_closed = true;
         match draft {
+            Draft::Amount => self.page.show(Panel::Reference),
             Draft::Creature => self.show_arrivals(),
             Draft::Outcome if self.state.phase == Phase::Running => self.open_dialog(Dialog::End),
             Draft::Outcome => {}

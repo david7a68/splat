@@ -1,5 +1,5 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
-use super::dock::{Act, Amount, Number, OpenSave};
+use super::dock::{Amount, Number, OpenSave};
 use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::rolls::{
@@ -17,7 +17,8 @@ pub struct Armed {
     pub link: RollLink,
     pub mode: Mode,
     pub inspired: bool,
-    pub damage: Option<i64>,
+    /// The number of its last damage roll for its targets: in Amount, or waiting on them.
+    roll: Option<u64>,
     kinds: Vec<(i64, Option<String>)>,
     occurrence: Option<SpellOccurrence>,
     concentrates: bool,
@@ -168,16 +169,10 @@ impl Dock {
 #[derive(Clone, Debug)]
 pub struct Cast {
     dock: Dock,
-    number: Option<Number>,
+    /// The number that it had in Amount, or that its step dealt.
+    pub(super) number: Option<u64>,
     selected: usize,
     also: BTreeSet<usize>,
-}
-
-impl Cast {
-    /// The number that its step dealt. None: another spell took its place.
-    pub(super) fn applied(&self) -> Option<u64> {
-        self.number.as_ref().map(|number| number.id)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,18 +417,18 @@ impl Run {
         self.end_number(number);
     }
 
-    fn forget_save_damage(&mut self) {
-        let armed = self.dock.armed.as_mut();
-        if armed.and_then(|armed| armed.damage.take()).is_some() {
-            self.end_roll();
-        }
+    /// The armed save, while Amount has the damage that it rolled.
+    fn rolled_save(&self) -> Option<&Armed> {
+        let held = self.held()?.id;
+        self.armed().filter(|armed| armed.roll == Some(held))
     }
 
+    /// Its damage stays with the targets that it leaves.
     pub(super) fn leave_save(&mut self) {
         self.dock.forget_save_reroll();
-        if self.armed().is_some() {
+        if let Some(armed) = &mut self.dock.armed {
+            armed.roll = None;
             self.dock.saves.clear();
-            self.forget_save_damage();
         }
     }
 
@@ -501,7 +496,7 @@ impl Run {
         }
     }
 
-    fn concentration_command(&self, caster: usize, spell: &str) -> Option<Command> {
+    pub(super) fn concentration_command(&self, caster: usize, spell: &str) -> Option<Command> {
         let p = self.rows().get(caster)?;
         (self.state.phase == Phase::Running && p.conc_spell() != Some(spell))
             .then(|| Command::Concentrate(caster, spell.to_owned()))
@@ -518,27 +513,19 @@ impl Run {
         }
     }
 
-    fn mark_cast(&mut self) {
+    pub(super) fn mark_cast(&mut self) {
         if let Some(armed) = &mut self.dock.armed {
             armed.cast = true;
         }
     }
 
-    pub(super) fn apply_amount(&mut self, command: Command) -> Result<(), String> {
-        let attack = |armed: &&Armed| match &command {
-            Command::Damage(row, _) => armed.pending_attack(*row),
-            _ => false,
-        };
-        let Some(armed) = self.armed().filter(|_| self.amount_typed()).filter(attack) else {
-            return self.apply(command);
-        };
-        let cast = self.concentration_command(armed.actor, rolls::link_label(&armed.link));
-        self.apply(match cast {
-            Some(cast) => Command::Several(vec![cast, command]),
-            None => command,
-        })?;
-        self.mark_cast();
-        Ok(())
+    /// The armed spell that starts when its attack hits (the row), and its caster's key.
+    pub(super) fn pending_spell(&self, row: Option<usize>) -> Option<(String, String)> {
+        let armed = self.armed()?;
+        let hits = row.is_none_or(|row| armed.pending_attack(row));
+        let caster = self.rows().get(armed.actor).filter(|_| hits)?;
+        let spell = rolls::link_label(&armed.link).to_owned();
+        Some((caster.key.clone(), spell))
     }
 
     pub fn arm(
@@ -570,7 +557,7 @@ impl Run {
                 link,
                 mode,
                 inspired,
-                damage: None,
+                roll: None,
                 kinds: Vec::new(),
                 occurrence,
                 concentrates,
@@ -1202,11 +1189,11 @@ impl Run {
 
     fn save_targets_changed(&mut self) {
         self.dock.forget_save_reroll();
-        let conditional = |armed: &Armed| !dice_text::conditions(damage_of(&armed.link)).is_empty();
-        let rolled = |armed: &Armed| armed.damage.is_some() && conditional(armed);
-        if self.armed().is_some_and(rolled) {
+        let conditional =
+            |armed: &&Armed| !dice_text::conditions(damage_of(&armed.link)).is_empty();
+        if let Some(armed) = self.rolled_save().filter(conditional) {
+            self.end_number(armed.roll);
             self.dock.forget_defended();
-            self.forget_save_damage();
             for row in self.targets() {
                 self.dock.badges.remove(&row);
             }
@@ -1335,8 +1322,8 @@ impl Run {
             RollLink::SaveDc { damage, .. } => {
                 let targets = self.targets();
                 if !targets.is_empty() && !damage.is_empty() {
-                    let rolled = armed.damage.is_some();
-                    let roll = if rolled {
+                    let mut numbers = self.numbers.iter();
+                    let roll = if numbers.any(|number| Some(number.id) == armed.roll) {
                         "Reroll damage"
                     } else {
                         "Roll damage"
@@ -1389,9 +1376,7 @@ impl Run {
     }
 
     pub(super) fn has_save_amount(&self) -> bool {
-        let typed = self.amount_typed();
-        let armed = self.armed().filter(|armed| armed.saves());
-        armed.is_some_and(|armed| armed.damage.is_some() || typed)
+        self.save_caster().is_some() && self.held().is_some()
     }
 
     pub fn armed_action(&mut self, action: ArmedAction) {
@@ -1426,12 +1411,9 @@ impl Run {
 
     fn roll_save_damage(&mut self, armed: &Armed, parts: &[DamagePart]) -> Result<(), String> {
         if parts.is_empty() {
-            self.end_roll();
+            self.end_number(armed.roll);
             self.leave_amount();
             self.dock.reroll = None;
-            if let Some(armed) = &mut self.dock.armed {
-                armed.damage = None;
-            }
             for row in self.targets() {
                 self.badge(row, "No damage · see the text");
                 self.state.roll_results.remove(&row);
@@ -1455,16 +1437,15 @@ impl Run {
         let Some(rolled) = &outcome.damage else {
             return;
         };
-        self.end_roll();
         self.dock.forget_defended();
         for row in self.targets() {
             self.dock.badges.remove(&row);
             self.state.roll_results.remove(&row);
         }
+        self.end_number(self.armed().and_then(|armed| armed.roll));
+        let number = self.begin_number(rolled.total.max(0).to_string(), false);
         if let Some(armed) = &mut self.dock.armed {
-            armed.damage = Some(rolled.total.max(0));
-            armed.kinds = rolled.by_kind.clone();
-            self.begin_number(rolled.total.max(0).to_string(), false);
+            (armed.roll, armed.kinds) = (Some(number), rolled.by_kind.clone());
         }
         self.page.focus = Some(FocusTarget::Amount);
     }
@@ -1497,13 +1478,14 @@ impl Run {
     fn cast_now(&self) -> Cast {
         Cast {
             dock: Dock {
+                held: None,
                 asking: None,
                 reroll: None,
                 offer: None,
                 refused: None,
                 ..self.dock.clone()
             },
-            number: self.held().cloned(),
+            number: self.held().map(|number| number.id),
             selected: self.page.selected,
             also: self.page.also.clone(),
         }
@@ -1521,20 +1503,18 @@ impl Run {
                 && armed.concentrates
                 && rolls::link_label(&armed.link) != spell);
         (applied || replaced).then(|| {
-            let mut cast = self.cast_now();
-            if let Some(armed) = cast.dock.armed.as_mut().filter(|_| !applied) {
-                (armed.damage, cast.number) = (None, None);
-            }
-            cast
+            let cast = self.cast_now();
+            let number = cast.number.filter(|_| applied);
+            Cast { number, ..cast }
         })
     }
 
     /// Its step dealt the number `applied`. Another one in Amount waits on the targets.
     pub(super) fn end_cast(&mut self, applied: Option<u64>) {
+        self.end_number(applied);
         let Some(actor) = self.armed().map(|armed| armed.actor) else {
             return;
         };
-        self.end_number(applied);
         self.leave_amount();
         self.dock.saves.clear();
         (self.dock.armed, self.dock.asking, self.dock.offer) = (None, None, None);
@@ -1552,8 +1532,8 @@ impl Run {
         self.leave_amount();
         self.page.keyboard_row = None;
         self.dock = cast.dock;
+        self.dock.held = cast.number;
         self.page.restore_targets(cast.selected, cast.also);
-        self.numbers.extend(cast.number);
     }
 
     pub fn row_badge(&self, row: usize) -> Option<String> {
@@ -1580,11 +1560,8 @@ impl Run {
         }
         if self.has_save_amount() && self.is_target(row) {
             let amount = Amount::read(self.amount()).ok()?.damage()?;
-            let results = self.save_results(&self.amount_command(amount, Act::Damage));
-            return results
-                .into_iter()
-                .find(|(at, _)| *at == row)
-                .map(|(_, words)| words);
+            let command = Command::Damage(row, self.damage_share(row, amount));
+            return self.save_results(&command).pop().map(|(_, words)| words);
         }
         let result = self.state.roll_results.get(&row);
         result.or(badge.map(|badge| &badge.words)).cloned()
@@ -1622,15 +1599,14 @@ impl Run {
 
     fn defence(&self, row: usize) -> Option<Defended> {
         let p = self.rows().get(row)?;
-        let damaged = |armed: &&Armed| armed.damage.is_some() && self.is_target(row);
-        let Some(armed) = self.armed().filter(damaged) else {
+        let Some(armed) = self.rolled_save().filter(|_| self.is_target(row)) else {
             if self.state.roll_results.contains_key(&row) {
                 return None;
             }
             return defended(&p.definition, &self.dock.badges.get(&row)?.kinds);
         };
         let share = self.dock.shares.get(&row);
-        if self.amount_typed() || !matches!(share, Some(Share::Full | Share::Half)) {
+        if !matches!(share, Some(Share::Full | Share::Half)) {
             return None;
         }
         let mut kinds = armed.kinds.clone();
@@ -1668,8 +1644,7 @@ impl Run {
         crate::library::spells::ordered_actions(&self.rows()[row].definition, links)
     }
 
-    pub fn cast_next(&mut self) -> bool {
-        let row = self.panel_row();
+    pub fn cast_next(&mut self, row: usize) -> bool {
         let (Some(index), Some(p)) = (self.content.as_deref(), self.rows().get(row)) else {
             return false;
         };
@@ -1700,23 +1675,10 @@ impl Run {
     }
 
     pub fn resume_action(&mut self) {
-        if let Some(cast) = self.waiting.take() {
-            // Its number waits on the targets: it comes back whole, or the DM settled a part of it.
-            let id = cast.applied();
-            let waits = |number: &Number| Some(number.id) == id;
-            let left: Vec<_> = self
-                .numbers
-                .iter()
-                .filter(|it| waits(it))
-                .cloned()
-                .collect();
-            self.end_number(id);
+        if let Some(mut cast) = self.waiting.take() {
+            let number = cast.number.take();
             self.resume_cast(cast);
-            if left.len() < self.amount_shares().len() {
-                self.end_number(id);
-                self.numbers.extend(left);
-                self.forget_save_damage();
-            }
+            self.take_back(number);
             self.page.show(Panel::Reference);
             self.page.scroll = true;
         }
@@ -2152,7 +2114,7 @@ mod tests {
         let mut run = started();
         run.use_link(save("Odd Light", "2d6", OnSave::Unknown));
         run.edit_amount("9".into());
-        run.use_amount(Some(Act::Damage));
+        run.use_amount(None);
         assert_eq!(run.amount_refusal(), Some("Choose a target first."));
         let before = run.hps();
         for (row, total) in [(1, 20), (2, 18)] {
@@ -2203,23 +2165,23 @@ mod tests {
         assert_eq!(done, (Some(16), 0, None));
     }
 
-    /// What each row took and what still waits for it, by its key. A number with no target has none.
-    fn owed(run: &Run, before: &BTreeMap<String, i64>) -> BTreeMap<String, i64> {
-        let mut owed = before.clone();
+    type Owed = BTreeMap<String, i64>;
+
+    /// What each row took since `before`, and what waits for it, by its key. A number with no
+    /// target has none.
+    fn owed(run: &Run, before: &Owed) -> [Owed; 2] {
+        let mut took = before.clone();
         for p in run.rows() {
-            *owed.get_mut(&p.key).unwrap() -= p.hp().unwrap() + p.temporary_hp;
+            *took.get_mut(&p.key).unwrap() -= p.hp().unwrap() + p.temporary_hp;
         }
-        for key in before.keys().filter(|key| run.row_of(key).is_none()) {
-            owed.insert(key.clone(), 0);
-        }
-        let free = run.held().filter(|number| number.row.is_none());
-        let waits = run.waits().chain(free).cloned();
-        for number in waits.chain(run.amount_shares()) {
+        took.retain(|key, _| run.row_of(key).is_some());
+        let mut waits = Owed::new();
+        for number in run.waits().cloned().chain(run.shares_to_leave()) {
             let amount = number.words.parse::<i64>().unwrap();
-            *owed.entry(number.row.unwrap_or_default()).or_default() += amount;
+            *waits.entry(number.row.unwrap_or_default()).or_default() += amount;
         }
-        owed.retain(|_, amount| *amount != 0);
-        owed
+        took.retain(|_, amount| *amount != 0);
+        [took, waits]
     }
 
     /// Each way that a number begins, by each way that the fight goes on. The number stays whole
@@ -2259,7 +2221,7 @@ mod tests {
             }),
         ];
         // The row that takes the number, and what the DM does next.
-        let ways: [(&str, usize, Act); 16] = [
+        let ways: [(&str, usize, Act); 19] = [
             ("another row", 1, |run, _| run.select(0)),
             ("Conditions of another row", 1, |run, _| {
                 run.conditions_for(0)
@@ -2272,6 +2234,12 @@ mod tests {
             ("apply, Undo and Redo", 1, |run, _| {
                 run.enter();
                 run.undo();
+                run.redo();
+            }),
+            ("apply, Undo, Stop and Redo", 1, |run, _| {
+                run.enter();
+                run.undo();
+                run.disarm();
                 run.redo();
             }),
             ("leave, apply, Undo and Redo", 1, |run, _| {
@@ -2299,13 +2267,26 @@ mod tests {
                 run.undo();
                 run.undo();
                 assert_eq!(run.state().phase, Phase::Setup);
+                assert!(run.has_inputs(), "the close keeps this file");
                 run.page.select_setup(2);
                 run.play(Command::Begin);
             }),
             ("Stop", 1, |run, _| run.disarm()),
+            ("Escape, then Reroll damage", 1, |run, _| {
+                run.leave_amount();
+                if run.logged("4d6") == 1 {
+                    run.damage(&[1, 2, 3, 5]);
+                    assert_eq!(run.logged("4d6"), 2);
+                }
+            }),
             ("End fight", 1, |run, _| run.ask_end()),
             ("a conflict", 1, |run, _| {
                 run.put_action_aside();
+                run.resume_action();
+            }),
+            ("a part applied, then Resume", 1, |run, row| {
+                run.put_action_aside();
+                run.settle_unapplied(Some(row), true);
                 run.resume_action();
             }),
             ("Pause and read again", 1, |run, _| {
@@ -2327,25 +2308,32 @@ mod tests {
                 let life = |p: &Participant| (p.key.clone(), p.hp().unwrap() + p.temporary_hp);
                 let before = run.rows().iter().map(life).collect();
                 start(&mut run, row);
-                let number = owed(&run, &before);
-                assert_eq!(
-                    number.len(),
-                    1 + usize::from(begin == "save shares"),
-                    "{begin}"
-                );
+                let [none, number] = owed(&run, &before);
+                let rows = 1 + usize::from(begin == "save shares");
+                assert_eq!((none.len(), number.len()), (0, rows), "{begin}");
+                // An open save and a missing target let nothing apply.
+                let takes: &[usize] = match way {
+                    _ if ["open save", "no target"].contains(&begin) => &[],
+                    "a part applied, then Resume" => &[1],
+                    way if way.contains("apply") => &[1, 2],
+                    _ => &[],
+                };
+                let takes: Vec<_> = takes.iter().map(|row| run.row(*row).key.clone()).collect();
                 go_on(&mut run, row);
-                assert_eq!(owed(&run, &before), number, "{begin}, then {way}");
+                let expected = number.into_iter().partition(|(key, _)| takes.contains(key));
+                assert_eq!(
+                    owed(&run, &before),
+                    <[Owed; 2]>::from(expected),
+                    "{begin}, then {way}"
+                );
                 if way == "the row goes" {
                     continue;
                 }
                 run.leave_amount();
                 run.settle_unapplied(None, false);
                 let dealt = run.rows().iter().map(life).collect();
-                assert_eq!(
-                    owed(&run, &dealt),
-                    BTreeMap::new(),
-                    "{begin}, {way}, then Drop"
-                );
+                let nothing = [Owed::new(), Owed::new()];
+                assert_eq!(owed(&run, &dealt), nothing, "{begin}, {way}, then Drop");
             }
         }
     }
@@ -2845,7 +2833,7 @@ mod tests {
             + 1;
         let old = run.row(1).hp();
         type Case = (&'static str, fn(&mut Run), bool);
-        let acts: [Case; 5] = [
+        let acts: [Case; 6] = [
             ("Stop", |run| run.disarm(), false),
             (
                 "a refused hit",
@@ -2856,6 +2844,14 @@ mod tests {
                 false,
             ),
             ("damage", |run| run.enter(), true),
+            (
+                "damage that waited",
+                |run| {
+                    run.leave_amount();
+                    run.settle_unapplied(Some(1), true);
+                },
+                true,
+            ),
             ("hit", |run| run.choose(1, "Record hit"), true),
             ("miss", |run| run.choose(1, "Record miss"), true),
         ];

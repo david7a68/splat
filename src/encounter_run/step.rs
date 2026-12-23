@@ -9,7 +9,7 @@ pub(super) struct Step {
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
     pub cast: Option<rolling::Cast>,
-    /// The numbers that waited on their rows and that this step applied.
+    /// The numbers that this step applied. Undo gives them back.
     pub numbers: Vec<dock::Number>,
     pub file: Option<Arc<[u8]>>,
     /// The rows that the act changed or added.

@@ -199,12 +199,13 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     assert_eq!(amount(&mut shell), "=20");
     shell.press("shift-enter");
     assert_eq!(hp(&mut shell, CASTER), full - 7, "Shift+Enter only heals");
-    shell.press("ctrl-a backspace");
+    shell.press("ctrl-a backspace 8");
     // Amount takes no letter, and no letter alone runs a command of the fight.
     let now = |shell: &mut Shell| (shell.read_run(Run::step_count), turn(shell), amount(shell));
     let before = now(&mut shell);
-    shell.press("n u s x shift-a shift-c");
+    shell.press("s t u n x shift-a shift-c");
     assert_eq!(now(&mut shell), before, "a letter changed the fight");
+    shell.press("ctrl-a backspace");
 
     let undo = shell.expect_unclipped("id:run-undo");
     shell.click("id:run-undo");
@@ -253,15 +254,20 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     // Letters find a condition by its name. Space goes on, and Enter ends the visit.
     shell.press("c");
     assert_eq!(panel(&mut shell), Panel::Conditions);
+    shell.press("down space");
+    assert!(states(&mut shell, &name).contains("Deafened"));
+    let before = turn(&mut shell);
+    shell.press("n i t");
+    assert_eq!((aim(&mut shell), turn(&mut shell)), (held.clone(), before));
     shell.press("p r space p space r enter");
     let after = (
         states(&mut shell, &name),
         panel(&mut shell),
         aim(&mut shell),
     );
-    let marked = "Prone · Paralyzed · Restrained".to_owned();
+    let marked = "Deafened · Prone · Paralyzed · Restrained".to_owned();
     assert_eq!(after, (marked, Panel::Reference, held), "conditions by key");
-    let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 t"].map(|keys| {
+    let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
         shell.press(keys);
         let p = row(&mut shell, &name);
         (p.concentrates(), p.present, p.temporary_hp == 4)
@@ -1361,6 +1367,13 @@ fn effects_and_counters_act_on_their_own_row() {
     );
     shell.click("id:run-undo");
     assert_eq!(on(&mut shell), None);
+    // Alt+S casts for the keyboard's row, and the panel stays on the other one.
+    shell.click(HERO);
+    for _ in 0..shell.read_run(|run| run.rows().len()) {
+        shell.press("ctrl-down");
+    }
+    shell.press("alt-s");
+    assert_eq!(on(&mut shell).as_deref(), Some("Ashfall"));
 
     // The Log copies oldest first, and says so until the Log changes.
     shell.click("Log");
