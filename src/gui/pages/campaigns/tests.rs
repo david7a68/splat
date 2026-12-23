@@ -444,7 +444,7 @@ fn rules_and_runs_discard_and_undo() {
     shell.click("Save run settings");
     shell.expect_contains(crate::design::RELOAD);
     shell.click_through(&["Settings", "id:settings-reload"]);
-    shell.expect_contains("but not the list of campaigns.");
+    shell.expect_contains("Splat did not read the list of campaigns.");
     shell.click("Campaign");
     run_settings_read(&mut shell);
     assert_eq!(ties(&mut shell), !saved_ties, "the draft stays");
@@ -547,7 +547,7 @@ fn packages_repair_an_invalid_note() {
     let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
     shell.click(&format!("id:content-use-{marches}"));
     // Splat stays in front, as when a sync writes. The choices stay.
-    let held = "but not the list of campaigns.";
+    let held = "Splat did not read the list of campaigns.";
     assert!(shell.reload_from_disk().contains(held));
     let away = active.path.with_extension("away");
     std::fs::rename(&active.path, &away).unwrap();

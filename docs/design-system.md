@@ -3805,10 +3805,10 @@ apply](#how-settings-apply) for saving.
 The group stands under the account, above About Splat. **Scrolling speed** of a touchpad applies at once and
 is kept on this computer. Rows below it let the DM try the speed. `Reload from disk` reads the list of
 campaigns, the open campaign and the packages again. It is never blocked and drafts stay. The line under it
-says one fact: `Splat read the files again at 13:02.`, or why the notes could not be read. A bad file is
-named at its own place: the row of its campaign, the Campaign page or the Library. While something holds the
-open campaign, Splat does not read the list of campaigns. The line then says so, gives the reason and asks the
-DM to reload again. The line goes when the DM leaves the tab or opens another campaign.
+says one fact: `Splat read the files again.`, or why the notes could not be read. A bad file is named at its
+own place: the row of its campaign, the Campaign page or the Library. While something holds the open
+campaign, Splat does not read the list of campaigns. The line then says so, gives the reason and asks the DM
+to reload again. The line goes when the DM leaves the tab or opens another campaign.
 
 ## Icons
 

@@ -1515,7 +1515,7 @@ impl Shell {
         );
     }
 
-    pub(crate) const RELOADED: &str = "Splat read the files again at 19:00.";
+    pub(crate) const RELOADED: &str = "Splat read the files again.";
 
     /// Press Reload from disk in Settings. Gives the line under it.
     #[track_caller]

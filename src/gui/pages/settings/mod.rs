@@ -25,7 +25,7 @@ pub struct State {
 /// The DM asked for Reload from disk.
 struct Reload {
     campaign: Option<uuid::Uuid>,
-    /// `Splat read the files again at 13:02.`, or what it did not read.
+    /// `Splat read the files again.`, or what it did not read.
     done: String,
 }
 
@@ -214,14 +214,10 @@ pub(crate) fn render_account(
 
 fn reload(root: &mut SplatRoot) {
     let done = match root.app.reload_from_disk() {
-        Some(held) => format!(
-            "Splat read the files of the open campaign, but not the list of campaigns. \
-             {held} Then reload again."
-        ),
-        None => {
-            let minute: String = crate::hermetic::local_clock().chars().take(5).collect();
-            format!("Splat read the files again at {minute}.")
+        Some(held) => {
+            format!("Splat did not read the list of campaigns. {held} Then reload again.")
         }
+        None => "Splat read the files again.".into(),
     };
     archives::rescan(root);
     root.pages.settings.reload = Some(Reload {

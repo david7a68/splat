@@ -74,8 +74,8 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     let words = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, words.replace(&other.name, "Renamed outside")).unwrap();
     let answer = shell.reload_from_disk();
-    let held = format!("but not the list of campaigns. {reason} Then reload again.");
-    assert!(answer.ends_with(&held), "{answer}");
+    let held = format!("Splat did not read the list of campaigns. {reason} Then reload again.");
+    assert_eq!(answer, held);
     let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all()[1].name.clone());
     assert_eq!(name(&mut shell), other.name);
     shell.update(|root, _, cx| {
@@ -83,15 +83,26 @@ fn switcher_and_folder_locks_name_the_available_exit() {
         root.app.close_shown_run(&campaign);
         cx.notify();
     });
+    assert_eq!(name(&mut shell), other.name, "it waits for the press");
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     assert_eq!(name(&mut shell), "Renamed outside");
-    assert!(!shell.shows_text("Folder missing"));
+    // The row says what the reload found. The line of the last press is gone with the page.
+    const GONE: &str = "It was moved or deleted outside Splat.";
     std::fs::rename(&other.path, other.path.with_extension("away")).unwrap();
+    shell.click_through(&["Campaign", "Settings"]);
+    assert!(!shell.has_text(|words| words.ends_with(GONE)));
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
-    assert!(
-        shell.shows_text("Folder missing"),
-        "in the row of the campaign"
-    );
+    assert!(shell.has_text(|words| words.ends_with(GONE)));
+    // The open campaign: Lookup's fault stands in the line until Lookup has read the files.
+    let open = shell.campaign().path;
+    let away = open.with_extension("away");
+    std::fs::rename(&open, &away).unwrap();
+    let answer = shell.reload_from_disk();
+    assert!(answer.ends_with(GONE), "{answer}");
+    std::fs::rename(&away, &open).unwrap();
+    shell.press("ctrl-k");
+    shell.click("Try again");
+    assert_eq!(shell.reload_line(), Shell::RELOADED);
 }
 
 fn after_the_account_steps(shell: &mut Shell) {

@@ -2066,7 +2066,6 @@ fn package_about() {
     shell.expect_campaign_content();
     let broken = manifest.replace("splat_kind: package", "splat_kind: [");
     std::fs::write(&path, &broken).unwrap();
-    shell.focus_window_again();
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     shell.click("Campaign");
     shell.expect_campaign_content();
