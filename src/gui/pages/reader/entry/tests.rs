@@ -154,6 +154,9 @@ fn creature_stat_block_and_its_dice() {
             rolled(&mut shell, &dragon_rolls, link).is_some(),
             "Enter rolls {name} again"
         );
+        // The answer can cover the number of the next case, and it takes the press there.
+        shell.press("escape");
+        shell.expect_no_target("Roll result", "Escape takes the answer away");
     }
     // The name has its recharge or its uses beside it.
     scroll.set_offset(point(px(0.0), px(0.0)));
