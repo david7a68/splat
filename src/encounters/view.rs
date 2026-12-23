@@ -125,14 +125,22 @@ impl Encounters {
         })
     }
 
-    /// The sides that the open encounter names.
+    /// The sides that the open encounter and the open groups name.
     pub fn sides(&self) -> impl Iterator<Item = &str> {
         let sides = self
             .open
             .draft
             .iter()
             .flat_map(|draft| draft.more.sides.keys());
-        sides.filter_map(Value::as_str)
+        let groups = self.all_groups().flat_map(|group| {
+            let members = group
+                .rows
+                .iter()
+                .filter_map(|row| row.overrides.get("side"));
+            let members = members.filter_map(Value::as_str);
+            members.chain([group.more.side.as_str()])
+        });
+        sides.filter_map(Value::as_str).chain(groups)
     }
 
     /// `None` when the row's sheet decides its HP.

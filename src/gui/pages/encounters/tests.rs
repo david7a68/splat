@@ -1671,6 +1671,7 @@ fn a_rows_changes_are_edited_in_its_form() {
     assert!(shell.has_text(|text| text.starts_with("Changes for ")));
     shell.capture("run-overrides__03-slot-changes-open__1200x800");
     other_side(&mut shell, "id:roster-side:", "night watch");
+    other_side(&mut shell, "id:roster-side:", "Night Watch");
     shell.settle();
     let hostile = |shell: &mut Shell| {
         shell.read_app(|app| app.encounters.hostility(Table::Roster, "night watch"))
@@ -1779,7 +1780,7 @@ fn a_members_changes_and_its_replacement() {
     assert_eq!(side.as_deref(), Some("Watch"), "the member's side");
     shell.click("All members of Watch are hostile to the party");
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
-    other_side(&mut shell, "id:group-side:", "Watch");
+    other_side(&mut shell, "id:group-side:", "watch");
     let (side, id) = shell.read_app(|app| {
         let group = app.encounters.open.group.as_ref().unwrap();
         (group.more.side.clone(), group.id)

@@ -776,6 +776,7 @@ pub(super) fn side_choice(
     }
     let typed = page.typed(key, field);
     let other = typed.is_some() || root.pages.encounters.other_side.as_ref() == Some(&id);
+    let known = sides.clone();
     let options = kit::menu::side_options(sides)
         .map(|(side, words)| (Some(side), words))
         .chain([(None, "Other…".to_owned())]);
@@ -811,7 +812,10 @@ pub(super) fn side_choice(
             .to_owned();
         page.type_in(&owner, field, None);
         if take && !words.is_empty() {
-            pick(page, &owner, &words);
+            // Words that read as a side in the menu mean that side.
+            let read = |side: &str| human_label(side).to_lowercase();
+            let side = known.iter().find(|side| read(side) == read(&words));
+            pick(page, &owner, side.unwrap_or(&words));
         }
     };
     let (enter, blur, escape) = (end.clone(), end.clone(), end);
