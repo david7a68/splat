@@ -60,12 +60,33 @@ pub(crate) struct State {
 
 struct Selection {
     id: String,
-    editor: Option<note::State>,
+    mode: Selected,
+}
+
+enum Selected {
+    Cards(HashSet<String>),
+    Editing(note::State),
 }
 
 impl Selection {
     fn new(id: String) -> Self {
-        Self { id, editor: None }
+        Self {
+            id,
+            mode: Selected::Cards(HashSet::new()),
+        }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.id == id || matches!(&self.mode, Selected::Cards(ids) if ids.contains(id))
+    }
+
+    fn members(&self) -> HashSet<String> {
+        let mut ids = match &self.mode {
+            Selected::Cards(others) => others.clone(),
+            _ => HashSet::new(),
+        };
+        ids.insert(self.id.clone());
+        ids
     }
 }
 
@@ -102,9 +123,25 @@ impl Tab {
         Some(&self.selection.as_ref()?.id)
     }
 
+    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Placement {
+        self.view.suggest(
+            &self.board,
+            self.selection.as_ref().map(|s| s.id.as_str()),
+            shifted,
+        )
+    }
+
     fn selection_gone(&self) -> bool {
-        self.selected()
-            .is_some_and(|id| self.board.card(id).is_none())
+        let Some(selection) = &self.selection else {
+            return false;
+        };
+        let missing = |id: &String| !self.board.card(id).is_some_and(canvas::Card::note);
+        match &selection.mode {
+            Selected::Cards(ids) if !ids.is_empty() => {
+                missing(&selection.id) || ids.iter().any(missing)
+            }
+            _ => self.board.card(&selection.id).is_none(),
+        }
     }
 
     fn refresh(&mut self, outside: bool) -> Option<String> {
@@ -141,8 +178,18 @@ enum Mode {
 
 #[derive(Clone)]
 enum Placement {
-    Add(Option<(i32, i32)>),
+    Add {
+        at: (i32, i32),
+        /// None for an exact board point chosen by double-click.
+        pan: Option<AutoPan>,
+    },
     Reconnect(String),
+}
+
+#[derive(Clone)]
+struct AutoPan {
+    by: gpui::Point<Pixels>,
+    to: CanvasTarget,
 }
 
 struct Form {
@@ -173,7 +220,19 @@ impl State {
     }
 
     fn adding(&self) -> bool {
-        matches!(self.mode, Mode::Search(Placement::Add(_)))
+        matches!(self.mode, Mode::Search(Placement::Add { .. }))
+    }
+
+    // A deliberate pan or zoom (including either scrollbar) ends the automatic pan.
+    fn proposal(&mut self) -> Option<((i32, i32), gpui::Point<Pixels>)> {
+        let here = self.tab()?.view.place();
+        let Mode::Search(Placement::Add { at, pan: Some(pan) }) = &mut self.mode else {
+            return None;
+        };
+        if pan.to != here {
+            pan.by = Default::default();
+        }
+        Some((*at, pan.by))
     }
 
     fn search(&mut self) -> &mut actions::State {
@@ -242,12 +301,21 @@ impl State {
     }
 
     fn editor(&self) -> Option<&note::State> {
-        self.tab()?.selection.as_ref()?.editor.as_ref()
+        match &self.tab()?.selection.as_ref()?.mode {
+            Selected::Editing(editor) => Some(editor),
+            _ => None,
+        }
     }
 
     fn set_editor(&mut self, editor: Option<note::State>) {
         if let Some(card) = self.tab_mut().and_then(|tab| tab.selection.as_mut()) {
-            card.editor = editor;
+            match editor {
+                Some(editor) => card.mode = Selected::Editing(editor),
+                None if matches!(card.mode, Selected::Editing(_)) => {
+                    card.mode = Selected::Cards(HashSet::new())
+                }
+                None => {}
+            }
         }
     }
 
@@ -418,6 +486,26 @@ impl State {
         self.resume();
     }
 
+    fn mark(&mut self, mut ids: HashSet<String>, preferred: Option<&str>) {
+        let Some(tab) = self.tab_mut() else { return };
+        ids.retain(|id| tab.board.card(id).is_some_and(canvas::Card::note));
+        let first = tab
+            .board
+            .cards()
+            .iter()
+            .filter(|card| ids.contains(&card.id))
+            .max_by_key(|card| (tab.view.title_visible(card), preferred == Some(&card.id)))
+            .map(|card| card.id.as_str());
+        tab.selection = first.map(|id| {
+            ids.remove(id);
+            Selection {
+                id: id.to_owned(),
+                mode: Selected::Cards(ids),
+            }
+        });
+        self.resume();
+    }
+
     fn remove_board(&mut self) -> Result<(), String> {
         let Some(tab) = self.tab_mut() else {
             return Ok(());
@@ -528,6 +616,21 @@ fn selected(root: &SplatRoot) -> Option<&str> {
     root.pages.canvas.tab()?.selected()
 }
 
+fn selection(root: &SplatRoot) -> Option<&Selection> {
+    root.pages.canvas.tab()?.selection.as_ref()
+}
+
+fn chosen(root: &SplatRoot, id: &str) -> bool {
+    selection(root).is_some_and(|selection| selection.contains(id))
+}
+
+fn group(root: &SplatRoot, id: &str) -> HashSet<String> {
+    selection(root)
+        .filter(|selection| selection.contains(id))
+        .map(Selection::members)
+        .unwrap_or_else(|| HashSet::from([id.to_owned()]))
+}
+
 /// Never resolve a card by its title. Two files can share a name, and another note can take
 /// the old path of a renamed note.
 fn resolved(root: &SplatRoot, id: &str) -> Option<usize> {
@@ -605,6 +708,9 @@ fn error(root: &mut SplatRoot, reason: String) {
 
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
+    if let Some((_, by)) = state.proposal() {
+        state.viewport().pan(gpui::Point::default() - by);
+    }
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
     }
@@ -698,9 +804,6 @@ pub(crate) fn return_to(root: &mut SplatRoot, visit: CardVisit) {
 
 fn edit_card(root: &mut SplatRoot, id: &str, at: Option<usize>) {
     let target = connect_mode(root);
-    if editing(root, id) {
-        return;
-    }
     choose_card(root, id);
     if !target && selected(root) == Some(id) && resolved(root, id).is_some() {
         root.pages
@@ -714,9 +817,9 @@ pub(super) fn add_note(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
     if state.adding() {
         state.search().refocus();
-    } else if let Some(tab) = state.tab() {
-        let at = viewport::next_position(&tab.board, tab.view.width());
-        search(root, Placement::Add(Some(at)));
+    } else if let Some(tab) = state.tab_mut() {
+        let placement = tab.suggest(Default::default());
+        search(root, placement);
     } else if !matches!(state.mode, Mode::Form(_)) {
         state.open_form(Field::Name(None), String::new());
     }
@@ -725,7 +828,7 @@ pub(super) fn add_note(root: &mut SplatRoot) {
 fn search(root: &mut SplatRoot, placement: Placement) {
     let state = &mut root.pages.canvas;
     match &mut state.mode {
-        Mode::Search(old @ Placement::Add(_)) if matches!(placement, Placement::Add(_)) => {
+        Mode::Search(old @ Placement::Add { .. }) if matches!(placement, Placement::Add { .. }) => {
             *old = placement;
         }
         _ => {
@@ -821,7 +924,7 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     let at = index.campaign_file(campaign.id, &note.path);
     let item = at.map(|at| &index.items[at]);
     match item.filter(|item| item.entry.id == note.id && crate::world::is_world(item)) {
-        Some(item) => place_note(root, item, Placement::Add(None)),
+        Some(item) => place_note(root, item, None),
         None => {
             let why = format!("{} changed or moved. Choose the note again.", note.path);
             error(root, why);
@@ -829,16 +932,20 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     }
 }
 
-fn place_note(root: &mut SplatRoot, item: &Item, placement: Placement) {
+fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
     let entry = &item.entry;
     let typed = (entry.kind == "world").then_some(entry.id);
-    if matches!(placement, Placement::Add(_))
+    if !matches!(placement, Some(Placement::Reconnect(_)))
         && let Some(card) = board(root).and_then(|board| board.placement(&entry.path, entry.id))
     {
         let id = card.id.clone();
         root.pages.canvas.search().placed();
         return go_to(root, &id);
     }
+    let Some(tab) = root.pages.canvas.tab_mut() else {
+        return;
+    };
+    let placement = placement.unwrap_or_else(|| tab.suggest(Default::default()));
     match put(root, &entry.path, typed, placement) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
@@ -858,11 +965,9 @@ fn put(
 ) -> Result<(String, Option<canvas::Placement>), String> {
     let state = &mut root.pages.canvas;
     let tab = state.tab_mut().ok_or("Open a canvas first.")?;
-    let room = tab.view.width();
     let done = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
-        Placement::Add(at) => {
-            let (x, y) = at.unwrap_or_else(|| viewport::next_position(&tab.board, room));
+        Placement::Add { at: (x, y), .. } => {
             let (width, height) = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
             tab.board.add(file, note, x, y, width, height)
         }
@@ -1016,11 +1121,18 @@ pub(super) fn render(
             let plain = !event.keystroke.modifiers.modified();
             let mode = &root.pages.canvas.mode;
             if event.keystroke.key == "escape"
-                && plain
                 && !matches!(mode, Mode::Form(_))
                 && !cx.has_active_drag()
             {
-                if matches!(mode, Mode::Browse) {
+                if root.pages.canvas.viewport().cancel_box() {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if !plain {
+                    return;
+                }
+                if matches!(root.pages.canvas.mode, Mode::Browse) {
                     if selected(root).is_none() {
                         return;
                     }

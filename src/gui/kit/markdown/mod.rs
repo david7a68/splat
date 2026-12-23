@@ -4,7 +4,6 @@ mod draw;
 mod follow;
 pub(crate) mod found;
 mod jump;
-mod keys;
 mod parse;
 mod placed;
 mod previews;
@@ -23,7 +22,6 @@ pub(crate) use card::{CardHits, card};
 pub(crate) use found::Match;
 pub(crate) use jump::Excerpt;
 pub use jump::{Landing, PaneJump};
-pub(crate) use keys::KeyReader;
 pub use parse::SectionLook;
 pub(crate) use parse::{heading_type, relative_note};
 pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
@@ -204,6 +202,7 @@ impl View {
 struct Hole {
     range: Range<usize>,
     element: AnyElement,
+    nested: bool,
 }
 
 fn in_hole(range: &Range<usize>, at: usize) -> bool {
@@ -400,10 +399,14 @@ impl Markdown {
         self
     }
 
-    /// Draw `element` in place of the rows that start in `range`.
-    pub fn hole(mut self, range: Range<usize>, element: impl IntoElement) -> Self {
-        let element = element.into_any_element();
-        self.hole = Some(Hole { range, element });
+    /// Draw `element` in place of the rows that start in `range`. `nested`: draw its list mark one
+    /// level deeper than the words have it.
+    pub fn hole(mut self, range: Range<usize>, element: impl IntoElement, nested: bool) -> Self {
+        self.hole = Some(Hole {
+            range,
+            element: element.into_any_element(),
+            nested,
+        });
         self
     }
 
