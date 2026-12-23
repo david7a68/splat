@@ -45,6 +45,19 @@ fn on_disk(path: &Path, id: &str) -> Event {
     events.into_iter().find(|event| event.id == id).unwrap()
 }
 
+pub(crate) fn sync_story(shell: &mut Shell, outside: &[Event]) -> String {
+    let text = crate::timeline::formats::render(outside, &Default::default());
+    fs::write(file(shell), &text).unwrap();
+    shell.advance_clock(Duration::from_secs(2));
+    shell.settle();
+    assert!(
+        events(shell) == outside,
+        "the disk poll ran before the answer"
+    );
+    shell.settle();
+    text
+}
+
 fn row(id: &str) -> String {
     format!("id:timeline-row-{id}")
 }
@@ -288,6 +301,65 @@ fn a_journey_can_start_the_clock_before_existing_events() {
         ["## Day 1", "## Day 4", "## Day 5"],
         "arrival and the next day"
     );
+
+    // Each answer checks its own gap and ignores changes to the other one.
+    for (from, answer, changed, expected) in [
+        ("row", "Before the first event", 0, None),
+        ("row", "Before the first event", 2, Some(0)),
+        ("row", "Here", 2, None),
+        ("row", "Here", 0, Some(3)),
+        ("toolbar", "Here", 3, None),
+        ("toolbar", "Here", 0, Some(4)),
+        ("toolbar", "Before the first event", 0, None),
+        ("ctrl-n", "Here", 3, None),
+    ] {
+        let name = format!("day-gap-{from}-{answer}-{changed}");
+        let (mut shell, original) = long_timeline(&name, 3);
+        shell.press("ctrl-s");
+        if from == "row" {
+            shell.click(&row(&original[1]));
+            shell.press("ctrl-enter home enter");
+        } else if from == "ctrl-n" {
+            shell.press("ctrl-n home enter");
+        } else {
+            shell.click("Start Day 1");
+        }
+        shell.expect_unclipped(answer);
+        let mut outside = events(&mut shell);
+        outside.insert(changed, crate::timeline::fixture_event());
+        let text = sync_story(&mut shell, &outside);
+        shell.press(if answer == "Here" {
+            "end enter"
+        } else {
+            "enter"
+        });
+        if let Some(at) = expected {
+            shell.press("ctrl-s");
+            let mut saved =
+                crate::timeline::parse(&fs::read_to_string(file(&mut shell)).unwrap()).unwrap();
+            assert_eq!(saved.remove(at).kind, Kind::Day, "{name}");
+            assert!(saved == outside);
+        } else {
+            shell.expect_contains("The timeline changed. Nothing moved.");
+            assert!(events(&mut shell) == outside);
+            assert_eq!(fs::read_to_string(file(&mut shell)).unwrap(), text);
+        }
+    }
+
+    // The clock disappeared on disk before the next poll.
+    let day = shell.scroll_into_view(&format!("id:timeline-add-{}", Kind::Day.word()));
+    let outside = [event(&mut shell, &road)];
+    let text = crate::timeline::formats::render(&outside, &Default::default());
+    fs::write(file(&mut shell), &text).unwrap();
+    shell.pointer_batch(Vec::from(pointer::click(
+        day,
+        gpui::MouseButton::Left,
+        Default::default(),
+        1,
+    )));
+    shell.settle();
+    shell.expect_contains("The timeline changed. Check where Day 1 starts.");
+    assert!(events(&mut shell) == outside);
 }
 
 #[test]
@@ -847,6 +919,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         ("menu", false),
         ("key", false),
         ("filtered-key", true),
+        ("missing-session", false),
     ] {
         let mut shell = Shell::new(&format!("timeline-insert-{way}"), Seed::Campaign);
         new_session_on_page(&mut shell, "Harbor");
@@ -870,6 +943,11 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
                         e.record_play(watch, 1);
                     });
                 }
+            }
+            if way == "missing-session" {
+                let fight = app.timeline.events()[1].id.clone();
+                app.timeline
+                    .edit_event(&fight, |e| e.session = Some(Uuid::from_u128(72)));
             }
             app.timeline.save();
         });
@@ -895,11 +973,12 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
             _ => shell.press("ctrl-enter"),
         }
         shell.expect_unclipped(Query::menu("Travel"));
-        shell.expect_contains(if filtered {
-            "Add to Session 2"
-        } else {
-            "Add to Session 1"
-        });
+        let (caption, destination) = match (way, filtered) {
+            ("missing-session", _) => ("Add to No session", None),
+            (_, true) => ("Add to Session 2", watch),
+            _ => ("Add to Session 1", harbor),
+        };
+        shell.expect_text(Query::child("timeline-kinds", "layer", caption));
         shell.press("end up enter");
         let new = selected(&mut shell).unwrap();
         let order = ids(&mut shell);
@@ -921,23 +1000,37 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         let saved = on_disk(&file(&mut shell), &new);
         assert_eq!(
             (saved.kind, saved.session, saved.title.as_str()),
-            (Kind::Travel, if filtered { watch } else { harbor }, "X")
+            (Kind::Travel, destination, "X")
         );
         assert_eq!(current_session(&mut shell), playing);
         shell.click(&row(anchor));
         shell.press("ctrl-enter end up enter");
         assert_eq!(ids(&mut shell).len(), order.len() + 1);
-        shell.press("enter ctrl-z");
+        shell.press("enter");
+        match way {
+            "menu" => shell.click(&row(&original[4])),
+            "key" | "filtered-key" => shell.press("escape"),
+            _ => {}
+        }
+        shell.press("ctrl-z");
         assert_eq!(ids(&mut shell), order);
         assert!(list_focused(&mut shell));
-        shell.press("enter");
-        assert_eq!(selected(&mut shell), Some(new));
+        if way == "menu" {
+            assert_eq!(selected(&mut shell), Some(original[4].clone()));
+        } else {
+            shell.press("enter");
+            assert_eq!(selected(&mut shell), Some(new));
+        }
         if filtered {
             shell.click_through(&["Show one session", "All sessions"]);
         }
         shell.click("Days");
         assert_eq!(rows(&mut shell), [0, 4]);
         assert!(!shell.shows_text("1 outside filters"));
+        if destination.is_none() {
+            shell.click_through(&["All", "Show one session", "Unassigned"]);
+            assert_eq!(rows(&mut shell), [2]);
+        }
     }
 }
 
@@ -974,7 +1067,14 @@ fn moving_and_adding_follow_the_event_on_disk() {
     }
     let path = file(&mut shell);
     let mut outside = events(&mut shell);
-    for way in ["drag", "menu", "picker", "insert"] {
+    for way in [
+        "drag",
+        "menu",
+        "picker",
+        "picker-redrawn",
+        "insert",
+        "insert-redrawn",
+    ] {
         clear(&mut shell);
         let (from, to) = endpoints(&mut shell);
         match way {
@@ -983,7 +1083,7 @@ fn moving_and_adding_follow_the_event_on_disk() {
                 shell.expect_target("Insertion line", "the drag is active");
             }
             "menu" => shell.right_click(&row(&original[56])),
-            "picker" => {
+            "picker" | "picker-redrawn" => {
                 shell.click(&row(&original[56]));
                 shell.type_in("Place this event after", "Stop 54");
                 shell.press("down");
@@ -998,12 +1098,17 @@ fn moving_and_adding_follow_the_event_on_disk() {
         } else {
             outside.swap(53, 55);
         }
-        let text = crate::timeline::formats::render(&outside, &Default::default());
-        fs::write(&path, &text).unwrap();
+        let text = if way.ends_with("redrawn") {
+            sync_story(&mut shell, &outside)
+        } else {
+            let text = crate::timeline::formats::render(&outside, &Default::default());
+            fs::write(&path, &text).unwrap();
+            text
+        };
         match way {
             "drag" => shell.release(to),
             "menu" => shell.click("Move down"),
-            "picker" => shell.press("enter"),
+            "picker" | "picker-redrawn" => shell.press("enter"),
             _ => shell.press("end enter"),
         }
         shell.expect_contains("The timeline changed. Nothing moved.");

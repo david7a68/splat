@@ -1320,23 +1320,23 @@ impl Book {
     ) -> Result<String, &'static str> {
         use Insertion::*;
         let anchor = entry.after();
-        let gap = self.gap(anchor)?;
         let changed = "The timeline changed. Check where Day 1 starts.";
-        let kind = match entry {
+        let (kind, gap) = match entry {
             FirstDay(_) => return self.start_clock(session).ok_or(changed),
             DayHere(_) if !self.needs_first_day() => return Err(changed),
-            DayHere(_) => Kind::Day,
-            Here(kind, _) => kind,
+            DayHere(None) => (Kind::Day, self.events.len()),
+            DayHere(_) => (Kind::Day, self.gap(anchor)?),
+            Here(Kind::Day, _) if self.needs_first_day() => return Err(changed),
+            Here(kind, None) => return Ok(self.add(kind, session)),
+            Here(kind, _) => (kind, self.gap(anchor)?),
             FightRest(_) => {
+                let gap = self.gap(anchor)?;
                 self.events[gap - 1]
                     .run
                     .ok_or("This event is no longer a linked fight. No rest added.")?;
-                Kind::LongRest
+                (Kind::LongRest, gap)
             }
         };
-        if anchor.is_none() {
-            return Ok(self.add(kind, session));
-        }
         Ok(self.add_at(gap, Event::new(new_id(), kind, session)))
     }
 

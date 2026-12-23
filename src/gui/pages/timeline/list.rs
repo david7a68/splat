@@ -247,7 +247,7 @@ pub(crate) fn render(
         .child(list)
         .child(follow)
         .children(gaps)
-        .children(if root.pages.timeline.after.is_some() {
+        .children(if root.pages.timeline.after().is_some() {
             super::choices(root, window, cx)
         } else {
             None
@@ -400,14 +400,11 @@ fn gaps(
         return None;
     }
     let id = event_id(root, gap.checked_sub(1)?)?;
-    let anchor = super::After {
-        id,
-        order: root.app.timeline.shape(),
-    };
+    let anchor = super::Held::after(id, &root.app.timeline);
     let add = kit::IconButton::new("timeline-insert", icons::ADD, "Add event after…")
         .in_line()
         .on_click(cx.listener(move |root, _, window, cx| {
-            super::choose(root, Some(anchor.clone()), super::KINDS, window, cx);
+            super::choose(root, anchor.clone(), super::KINDS, window, cx);
         }));
     Some(
         overlay.child(
@@ -529,10 +526,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         })
         .blocked(kit::key_list::move_blocked(up, next.is_none()).or(hidden))
     };
-    let anchor = super::After {
-        id: id.to_owned(),
-        order: book.shape(),
-    };
+    let anchor = super::Held::after(id.to_owned(), book);
     let (copied, removed) = (id.to_owned(), id.to_owned());
     vec![
         kit::RowCommand::keyed(
@@ -544,7 +538,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             kit::RowAction::Alternate,
             "Add event after…",
             move |root, window, cx| {
-                super::choose(root, Some(anchor.clone()), super::KINDS, window, cx);
+                super::choose(root, anchor.clone(), super::KINDS, window, cx);
             },
         ),
         move_one(true, kit::RowAction::Earlier, "Move up"),

@@ -352,7 +352,8 @@ its final HP, **Log**, **Whole run** and **Timeline** links.
 
 **Timeline** saves events in story order in `Timeline.md` in the session folder.
 Choose **Start Day 1** to start the clock. If events already exist, choose **Before the first event**
-to count them or **Here** to leave them outside the clock. The link above the list can move Day 1
+to count them. Choose **Here** to start after the last event, or after the row where you opened
+**Add event after…**. The link above the list can move Day 1
 back to the beginning. Each day shows a time only after
 an event with a length. The button names the day it will start. After a
 one-day journey from Day 1, choose **Start Day 2** to mark the arrival.

@@ -571,9 +571,23 @@ fn plan_events_move_in_the_timeline() {
     shell.click("id:nav-Session");
     set_note(shell, &before);
 
+    shell.update_app(|app| app.timeline.save());
+    shell.click_through(&["id:plan-add-more-button", "Start Day 1"]);
+    shell.expect_unclipped("Here");
+    let mut outside = timeline_events(shell);
+    outside.push(crate::timeline::fixture_event());
+    let text = crate::gui::pages::timeline::tests::sync_story(shell, &outside);
+    shell.click("Here");
+    shell.expect_contains("The timeline changed. Nothing moved.");
+    let path = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+    assert!(timeline_events(shell) == outside);
     shell.click_through(&["id:plan-add-more-button", "Start Day 1"]);
     shell.expect_unclipped("Before the first event");
     shell.click("Here");
+    let mut saved = timeline_events(shell);
+    assert_eq!(saved.pop().unwrap().kind, crate::timeline::Kind::Day);
+    assert!(saved == outside);
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     shell.click_through(&["id:plan-add-more-button", "Major event"]);
     let timed = |shell: &mut Shell| shell.shows_text("Day 1, 08:00");

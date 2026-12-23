@@ -35,7 +35,7 @@ pub struct State {
     notes: notes::State,
     pub(crate) form: ScrollHandle,
     focus_add: bool,
-    after: Option<After>,
+    held: Option<Held>,
     gaps: list::Gaps,
     menu_focus: Option<gpui::FocusHandle>,
     /// The filters that the list showed last, and the event at its top.
@@ -144,6 +144,23 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         state.list.reset();
         state.last_list = None;
     }
+    if !kit::menu::any_open(window, cx) {
+        state.held = None;
+    } else if !kit::menu::is_open(&KINDS.into(), window, cx)
+        && !kit::menu::is_open(&FIRST_DAY.into(), window, cx)
+    {
+        let picker = app.timeline_page.selected.as_ref().filter(|id| {
+            on_page && kit::menu::is_open(&detail::part(id, "place-after"), window, cx)
+        });
+        if let Some(id) = picker {
+            state.held.get_or_insert_with(|| Held {
+                order: app.timeline.shape(),
+                source: Source::Picker(id.clone()),
+            });
+        } else {
+            state.held = None;
+        }
+    }
     if !on_page {
         return;
     }
@@ -154,9 +171,19 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
             if page.selected.is_none() {
                 page.select(Some(id));
             }
-        } else if page.selected.as_deref() == Some(&id) {
+        } else {
             let row = state.index.row_of(&id);
-            list::after_removal(root, &id, row, window, cx);
+            let active = state
+                .column
+                .as_ref()
+                .and_then(|(rows, _)| state.list.active(rows.len()));
+            let was_current = match &page.selected {
+                Some(open) => open == &id,
+                None => row.is_some() && row == active,
+            };
+            if was_current {
+                list::after_removal(root, &id, row, window, cx);
+            }
         }
     }
     let (page, encounters) = (&mut root.app.timeline_page, &mut root.app.encounters);
@@ -504,13 +531,12 @@ fn added(root: &mut SplatRoot, id: String) {
 
 fn destination_id(root: &mut SplatRoot, after: Option<&str>) -> Option<uuid::Uuid> {
     let app = &mut root.app;
-    if let Some(session) = app.timeline_page.filters.session {
-        return session.id();
-    }
-    match after.and_then(|id| app.timeline.position(id)) {
-        Some(at) => app.timeline.events()[at].session,
-        None => app.sessions.timeline_destination(),
-    }
+    let session = match (app.timeline_page.filters.session, after) {
+        (Some(session), _) => session.id(),
+        (None, Some(id)) => app.timeline.events()[app.timeline.position(id)?].session,
+        (None, None) => app.sessions.timeline_destination(),
+    };
+    session.filter(|id| app.sessions.gv_note_of(*id).is_some())
 }
 
 fn ready(root: &mut SplatRoot, gap: Option<(&Shape, Option<&str>)>) -> bool {
@@ -541,13 +567,10 @@ fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) -> 
     true
 }
 
-fn insert(root: &mut SplatRoot, entry: Insertion<'_>, order: Option<&Shape>) {
-    if ready(root, order.map(|drawn| (drawn, entry.after()))) {
-        insert_checked(root, entry);
+fn insert(root: &mut SplatRoot, entry: Insertion<'_>, gap: Option<(&Shape, Option<&str>)>) {
+    if !ready(root, gap) {
+        return;
     }
-}
-
-fn insert_checked(root: &mut SplatRoot, entry: Insertion<'_>) {
     if root.app.page == Page::Sessions {
         super::sessions::with_plan(root, |sessions, _, book, plan| {
             sessions.add_event(entry, book, plan.saved_runs);
@@ -567,9 +590,9 @@ fn clock_repair(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::D
     if book.unreadable().is_some() || first == Some(0) {
         return None;
     }
+    let order = book.shape();
     let link = if let Some(at) = first {
         let id = book.events()[at].id.clone();
-        let order = book.shape();
         kit::link("timeline-move-clock", "Move day 1 before the first event").on_click(
             kit::clicked(cx, move |root| {
                 place(root, &id, None, &order);
@@ -577,7 +600,9 @@ fn clock_repair(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::D
         )
     } else {
         kit::link("timeline-start-clock", "Add day 1 before the first event").on_click(
-            kit::clicked(cx, |root| insert(root, Insertion::FirstDay(None), None)),
+            kit::clicked(cx, move |root| {
+                insert(root, Insertion::FirstDay(None), Some((&order, None)))
+            }),
         )
     };
     Some(
@@ -589,10 +614,47 @@ fn clock_repair(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::D
     )
 }
 
+/// The order belongs to the open choice, through redraws and disk checks.
 #[derive(Clone)]
-pub(super) struct After {
-    id: String,
+pub(super) struct Held {
     order: Arc<Shape>,
+    source: Source,
+}
+
+#[derive(Clone)]
+enum Source {
+    Picker(String),
+    Row(String),
+    End(Option<String>),
+}
+
+impl State {
+    fn after(&self) -> Option<&str> {
+        self.held.as_ref().and_then(Held::row)
+    }
+}
+
+impl Held {
+    fn after(id: String, book: &timeline::Book) -> Self {
+        Self {
+            order: book.shape(),
+            source: Source::Row(id),
+        }
+    }
+
+    fn end(book: &timeline::Book) -> Self {
+        Self {
+            order: book.shape(),
+            source: Source::End(book.events().last().map(|event| event.id.clone())),
+        }
+    }
+
+    fn row(&self) -> Option<&str> {
+        match &self.source {
+            Source::Row(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 const KINDS: &str = "timeline-kinds";
@@ -600,15 +662,15 @@ const FIRST_DAY: &str = "timeline-first-day";
 
 fn choose(
     root: &mut SplatRoot,
-    after: Option<After>,
+    held: Held,
     menu: &'static str,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let Some(row) = &after {
-        list::focus_row(root, &row.id, window, cx);
+    if let Some(id) = held.row() {
+        list::focus_row(root, id, window, cx);
     }
-    root.pages.timeline.after = after;
+    root.pages.timeline.held = Some(held);
     kit::menu::open_popup(menu, window, cx);
     cx.notify();
 }
@@ -616,37 +678,31 @@ fn choose(
 pub(super) fn add_kind(
     root: &mut SplatRoot,
     kind: Kind,
-    after: Option<After>,
+    held: Option<Held>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if !ready(
-        root,
-        after
-            .as_ref()
-            .map(|row| (row.order.as_ref(), Some(row.id.as_str()))),
-    ) {
-        cx.notify();
-        return;
-    }
     if kind == Kind::Day && root.app.timeline.needs_first_day() {
-        choose(root, after, FIRST_DAY, window, cx);
+        let held = held.unwrap_or_else(|| Held::end(&root.app.timeline));
+        choose(root, held, FIRST_DAY, window, cx);
     } else {
-        insert_checked(
-            root,
-            Insertion::Here(kind, after.as_ref().map(|row| row.id.as_str())),
-        );
+        let row = held.as_ref().and_then(Held::row);
+        let gap = held
+            .as_ref()
+            .filter(|_| row.is_some())
+            .map(|held| (held.order.as_ref(), row));
+        insert(root, Insertion::Here(kind, row), gap);
         cx.notify();
     }
 }
 
-fn kinds(after: Option<After>, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem> {
+fn kinds(cx: &Context<SplatRoot>) -> Vec<kit::MenuItem> {
     Kind::ALL
         .into_iter()
         .map(|kind| {
-            let after = after.clone();
             kit::MenuItem::new(kind.word()).on_click(cx.listener(move |root, _, window, cx| {
-                add_kind(root, kind, after.clone(), window, cx);
+                let held = root.pages.timeline.held.take();
+                add_kind(root, kind, held, window, cx);
             }))
         })
         .collect()
@@ -657,21 +713,26 @@ pub(super) fn choices(
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Option<gpui::Div> {
-    let after = root.pages.timeline.after.clone();
     let menu = if kit::menu::is_open(&KINDS.into(), window, cx) {
-        kinds(after.clone(), cx)
+        kinds(cx)
             .into_iter()
             .fold(kit::LayerMenu::new(KINDS.into()), kit::LayerMenu::item)
     } else if kit::menu::is_open(&FIRST_DAY.into(), window, cx) {
         let day = |root: &mut SplatRoot, first: bool| {
-            let row = root.pages.timeline.after.clone();
-            let id = row.as_ref().map(|row| row.id.as_str());
-            let entry = if first {
-                Insertion::FirstDay(id)
-            } else {
-                Insertion::DayHere(id)
+            let Some(held) = root.pages.timeline.held.take() else {
+                return;
             };
-            insert(root, entry, row.as_ref().map(|row| row.order.as_ref()));
+            let row = held.row();
+            let (entry, after) = if first {
+                (Insertion::FirstDay(row), None)
+            } else {
+                let after = match &held.source {
+                    Source::End(last) => last.as_deref(),
+                    _ => row,
+                };
+                (Insertion::DayHere(row), after)
+            };
+            insert(root, entry, Some((&held.order, after)));
         };
         kit::LayerMenu::new(FIRST_DAY.into())
             .item(
@@ -682,13 +743,13 @@ pub(super) fn choices(
                 kit::MenuItem::new("Here").on_click(kit::clicked(cx, move |root| day(root, false))),
             )
     } else {
-        root.pages.timeline.after = None;
         return None;
     };
+    let after = root.pages.timeline.after().map(str::to_owned);
     let menu = if let Some(row) = &after
         && !root.app.timeline_page.session_choices.is_empty()
     {
-        let session = destination_id(root, Some(&row.id));
+        let session = destination_id(root, Some(row));
         let name = session_name(root, session);
         menu.top(
             div()
@@ -701,7 +762,7 @@ pub(super) fn choices(
     };
     let top = after
         .as_ref()
-        .and_then(|row| list::below(root, &row.id))
+        .and_then(|row| list::below(root, row))
         .unwrap_or_default();
     Some(menu.at(gpui::point(px(0.), top)))
 }
@@ -768,9 +829,9 @@ fn add_controls(
     const FIGHT_HELP: &str = "Saves an event. Plan fights in Session.";
     let id = |kind: Kind| ElementId::Name(format!("timeline-add-{}", kind.word()).into());
     if std::mem::take(&mut root.pages.timeline.focus_add) {
-        choose(root, None, KINDS, window, cx);
+        choose(root, Held::end(&root.app.timeline), KINDS, window, cx);
     }
-    let popup = if root.pages.timeline.after.is_none() {
+    let popup = if root.pages.timeline.after().is_none() {
         choices(root, window, cx)
     } else {
         None

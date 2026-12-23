@@ -18,7 +18,7 @@ pub(super) const SIDE_NOTES: Pixels = px(crate::design::tokens::FORM_WIDTH
     + crate::design::tokens::READER_MEASURE
     + 3. * crate::design::tokens::L);
 
-fn part(id: &str, name: &str) -> ElementId {
+pub(super) fn part(id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("timeline-event-{id}-{name}").into())
 }
 
@@ -321,7 +321,11 @@ fn kind_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> g
         .name("Add long rest after fight")
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
-            super::insert(root, super::Insertion::FightRest(&owner), Some(&order));
+            super::insert(
+                root,
+                super::Insertion::FightRest(&owner),
+                Some((&order, Some(&owner))),
+            );
         }));
     kit::button::flush_line([rest])
 }
@@ -494,19 +498,23 @@ fn after_field(root: &SplatRoot, id: &str, index: usize, cx: &mut Context<SplatR
         }
     };
     let owner = id.to_owned();
-    let order = root.app.timeline.shape();
     let source = pickers::place_after(id.to_owned());
     let key = part(id, "place-after");
     let picker = kit::Picker::new(key, "Place this event after", source, cx)
         .search_name("Find an event")
         .clear(START)
-        .chosen(words, before.clone())
+        .chosen(words, before)
         .on_pick(move |root, pick, _, cx| {
             let after = match pick {
                 kit::Pick::Row(after) => Some(after),
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
-            if after != before {
+            if let Some(super::Held {
+                order,
+                source: super::Source::Picker(id),
+            }) = root.pages.timeline.held.take()
+                && id == owner
+            {
                 super::place(root, &owner, after.as_deref(), &order);
                 cx.notify();
             }

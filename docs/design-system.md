@@ -3077,7 +3077,8 @@ shows the same line. Scroll at the edges and cancel on Escape. Insert immediatel
 the next event is hidden. Check that the same two events still surround the gap in the file. The session
 filter comes first, then the row’s session, then **Add to** for a toolbar entry. Show the destination in
 the menu. A moved event keeps its session. Keep the list in place when the new row fits. A new event opens
-at its title. Undo of an insertion returns the keyboard to the next visible row or the last one left.
+at its title. Undo of an insertion keeps another selection. If the inserted row was open or active,
+the next visible row or the last one left takes the keyboard.
 Enter in Title, How long or Where takes the keyboard to the open row, or to the
 event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
@@ -3099,7 +3100,9 @@ the file that Splat does not know come last.
 list, form and **Events** show a time of day once a length gives one. **Start Day N** names the day at the end of
 the chosen session. When a length ends at midnight, the heading marks that day. Press again to start the next
 one. If events precede the first day, offer one repair above the list. With events and no day, ask once
-where Day 1 starts, **Before the first event** by default or **Here**, on Timeline and in the plan. Day numbers in the
+where Day 1 starts, **Before the first event** by default or **Here**. **Here** means after the chosen
+row, or after the last event from the toolbar or the plan. Check the chosen gap against the order
+when the menu opened. Day numbers in the
 file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
