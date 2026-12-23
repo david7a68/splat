@@ -141,9 +141,12 @@ fn the_current_match_is_kept_by_what_it_is() {
         state.count(false);
         assert_eq!(state.current, Some(current), "a match in the row");
     }
-    // A number that the page gives is for the text that comes.
-    (state.current, state.held) = (Some(1), None);
-    state.drawing = vec![row(), other()];
+    // A number that the page gives is for the text that comes, also when the same parts are there.
+    let note = || part("note", &[4, 20, 40]);
+    state.drawing = vec![other(), note()];
     state.count(false);
-    assert_eq!(state.current, Some(1), "the number of the page");
+    (state.current, state.held) = (Some(2), None);
+    state.drawing = vec![part("other", &[0]), note()];
+    state.count(false);
+    assert_eq!(state.current, Some(2), "the number of the page");
 }
