@@ -175,7 +175,7 @@ impl Event {
     pub fn minutes(&self) -> u64 {
         match (self.kind, self.duration.trim()) {
             (Kind::Day, _) => 0,
-            (Kind::LongRest, "") => 8 * HOUR,
+            (Kind::LongRest, "") => LONG_REST,
             (Kind::ShortRest, "") => HOUR,
             (_, text) => read_duration(text).unwrap_or(0),
         }
@@ -238,32 +238,93 @@ pub enum RunState {
 
 pub const HOUR: u64 = 60;
 pub const DAY: u64 = 24 * HOUR;
+const LONG_REST: u64 = 8 * HOUR;
 const MONTH: u64 = 30 * DAY;
 const YEAR: u64 = 12 * MONTH;
 
+/// Count the whole expression or none of it. Round once, after adding the parts.
 pub fn read_duration(text: &str) -> Option<u64> {
-    let mut words = text.split_whitespace();
-    let number = match words.next()?.to_lowercase().as_str() {
-        "a" | "an" => 1.0,
-        "half" => match words.next()?.to_lowercase().as_str() {
-            "a" | "an" => 0.5,
-            _ => return None,
-        },
-        number => number.parse::<f64>().ok()?,
+    let text = text.trim();
+    let text = text
+        .strip_suffix('.')
+        .unwrap_or(text)
+        .to_ascii_lowercase()
+        .replace(',', " , ");
+    let text = text.strip_prefix('~').unwrap_or(&text);
+    let tokens: Vec<_> = text.split_whitespace().collect();
+    let mut words = match tokens.as_slice() {
+        ["about" | "around" | "roughly", rest @ ..] => rest,
+        other => other,
     };
-    let unit = match words.next()?.to_lowercase().trim_end_matches('s') {
-        "minute" => 1,
-        "hour" => HOUR,
-        "day" => DAY,
-        "week" => 7 * DAY,
-        "month" => MONTH,
-        "year" => YEAR,
-        _ => return None,
-    };
-    if words.next().is_some() {
-        return None;
+    if matches!(words, ["overnight"] | ["all", "night"]) {
+        return Some(LONG_REST);
     }
-    let minutes = number * unit as f64;
+    let mut minutes = 0.0;
+    loop {
+        let (&first, rest) = words.split_first()?;
+        words = rest;
+        let digits = first.trim_end_matches(char::is_alphabetic);
+        let mut number = match first {
+            "an" | "a" | "one" => 1.0,
+            "half" if matches!(words, ["a" | "an", ..]) => {
+                words = &words[1..];
+                0.5
+            }
+            "two" => 2.0,
+            "three" => 3.0,
+            "four" => 4.0,
+            "five" => 5.0,
+            "six" => 6.0,
+            "seven" => 7.0,
+            "eight" => 8.0,
+            "nine" => 9.0,
+            "ten" => 10.0,
+            "eleven" => 11.0,
+            "twelve" => 12.0,
+            "fifteen" => 15.0,
+            "twenty" => 20.0,
+            "thirty" => 30.0,
+            "forty" => 40.0,
+            "fifty" => 50.0,
+            "sixty" => 60.0,
+            "ninety" => 90.0,
+            _ => digits.parse::<f64>().ok()?,
+        };
+        if number < 0.0 {
+            return None;
+        }
+        // “One and a half days” and “a day and a half” have the same unit.
+        let unit = if !digits.is_empty() && digits != first {
+            &first[digits.len()..]
+        } else {
+            if let Some(rest) = words.strip_prefix(&["and", "a", "half"]) {
+                words = rest;
+                number += 0.5;
+            }
+            let (&unit, rest) = words.split_first()?;
+            words = rest;
+            unit
+        };
+        if let Some(rest) = words.strip_prefix(&["and", "a", "half"]) {
+            words = rest;
+            number += 0.5;
+        }
+        let scale = match unit {
+            "min" | "mins" | "minute" | "minutes" => 1,
+            "h" | "hr" | "hrs" | "hour" | "hours" => HOUR,
+            "d" | "day" | "days" => DAY,
+            "week" | "weeks" => 7 * DAY,
+            "month" | "months" => MONTH,
+            "year" | "years" => YEAR,
+            _ => return None,
+        };
+        minutes += number * scale as f64;
+        if words.is_empty() {
+            break;
+        }
+        words = words.strip_prefix(&[","]).unwrap_or(words);
+        words = words.strip_prefix(&["and"]).unwrap_or(words);
+    }
     (0.0..=f64::from(u32::MAX))
         .contains(&minutes)
         .then(|| minutes.round() as u64)

@@ -1443,6 +1443,7 @@ fn note_text_reads_as_obsidian_reads_it() {
 #[test]
 fn dates_and_types_read_in_words() {
     assert_eq!(ago("About 2 years ago"), Some(2 * 12 * 30 * 24 * 60));
+    assert_eq!(ago("around two days and 3h ago"), Some(51 * 60));
     assert_eq!(ago("a year ago"), ago("1 year ago"));
     assert_eq!((ago("long ago"), ago("2 years")), (None, None));
     for (fields, words, warning) in [

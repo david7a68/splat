@@ -2975,8 +2975,13 @@ the focus on its title. Enter in Title, How long or Where takes the keyboard to 
 event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
 **The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days
-number themselves. The length takes words (`4 hours`, `1 day`, `half a day`); one that the clock cannot count
-gives a warning. A place that names a World note has a link to it; else the field offers similar names. A long
+number themselves. **How long** accepts figures, number words (one through twelve, fifteen, twenty,
+thirty, forty, fifty, sixty and ninety), halves and short units (`3h`, `2 hr`, `90 min`, `1d`).
+Add parts with their own units in any order, separated by spaces, a comma or *and*.
+Ignore an opening *about*, *around*, *roughly* or `~`. *Overnight* and *all night* count as eight hours.
+Keep the words as typed. Show the counted length below the field, also in the session plan.
+If any part is unclear, count none of it and warn even before the first day.
+A place that names a World note has a link to it; else the field offers similar names. A long
 rest asks if it counts for starting HP in its session. A fight that went on over several sessions names each.
 A fight shows its result under the title. **Open the log** leads to the live fight. For a paused or
 ended fight it shows the saved log here without resuming play.
