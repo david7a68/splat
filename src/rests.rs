@@ -160,6 +160,8 @@ struct Rested {
 pub(crate) struct Said {
     pub(crate) words: Option<String>,
     pub(crate) undo: Option<(ResultOrder, String)>,
+    /// Why the last Undo took nothing back.
+    pub(crate) refused: Option<(ResultOrder, String)>,
     pub(crate) fault: Option<String>,
 }
 
@@ -218,13 +220,16 @@ impl crate::Splat {
         let sending = names(Option::is_none);
         let took = names(|answer| matches!(answer, Some(Ok(()))));
         let rest = done.rest.word();
+        let in_tile = matches!(asked_in, AskedIn::Tile { .. });
+        let newest = self.results(&done.events).next_back();
+        let refused = newest.filter(|_| in_tile);
+        let refused = refused.and_then(|act| Some((act.id, act.refused.clone()?)));
         let stand = self.standing(done);
         let mut words = Vec::new();
         let mut undo = None;
         if let Some(act) = stand.last()
-            && matches!(asked_in, AskedIn::Tile { .. })
+            && in_tile
         {
-            words.extend(act.refused.clone());
             let one = format!("“{}”", done.rest.title());
             words.push(match stand.len() {
                 1 => act.words.clone(),
@@ -261,6 +266,7 @@ impl crate::Splat {
         Said {
             words: (!words.is_empty()).then(|| words.join(" ")),
             undo,
+            refused,
             fault: (!fault.is_empty()).then_some(fault),
         }
     }
@@ -272,10 +278,14 @@ impl crate::Splat {
         }
     }
 
-    /// The events of the rest that the DM did not take back or change.
+    fn results(&self, events: &[ResultOrder]) -> impl DoubleEndedIterator<Item = &Act<Book>> {
+        events.iter().filter_map(|id| self.timeline.act(*id))
+    }
+
+    /// The events of the rest that nobody took back, changed or deleted.
     fn standing(&self, done: &Rested) -> Vec<&Act<Book>> {
-        let events = done.events.iter();
-        events.filter_map(|id| self.timeline.act(*id)).collect()
+        let results = self.results(&done.events);
+        results.filter(|act| act.stands()).collect()
     }
 
     fn rest_targets(&self, who: &Who) -> Vec<Target> {
@@ -425,8 +435,9 @@ impl crate::Splat {
                 let of = (done.campaign, done.session, done.rest);
                 of == (ask.campaign, ask.session, ask.rest) && done.who == ask.who
             };
-            let before = self.rests.done.take_if(|done| same(done));
-            events = before.map_or_else(Vec::new, |done| done.events);
+            let before = self.rests.done.as_ref().filter(|done| same(done));
+            let stand = before.map_or_else(Vec::new, |done| self.standing(done));
+            events = stand.iter().map(|act| act.id).collect();
             events.push(event);
         }
         let mut sheets = Vec::new();

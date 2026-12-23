@@ -42,6 +42,15 @@ fn count(shell: &mut Shell, kind: Event) -> usize {
     })
 }
 
+/// The long rests of the Timeline, the oldest first.
+fn long_rests(shell: &mut Shell) -> Vec<String> {
+    shell.read_app(|app| {
+        let events = app.timeline.events().iter();
+        let rests = events.filter(|event| event.kind == Event::LongRest);
+        rests.map(|event| event.id.clone()).collect()
+    })
+}
+
 /// How many times the page says `words`.
 fn said(shell: &mut Shell, words: &str) -> usize {
     painted(shell).matches(words).count()
@@ -222,20 +231,21 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click(LONG);
     let at = shell.expect_unclipped(LONG).center();
     shell.click_at_count(at, 2);
-    assert_eq!(rests(&mut shell), 1, "the second click of a double click");
-    tab_to(&mut shell, "alt-1", LONG);
+    let first = long_rests(&mut shell);
+    assert_eq!(first.len(), 1, "the second click of a double click");
+    tab_within(&mut shell, 32, "alt-1", LONG);
     shell.press("enter enter");
+    let made = long_rests(&mut shell);
+    assert!(made.starts_with(&first), "{made:?}");
     let one = "Added “Long rest” to Session 1.";
     for (left, line) in [
         (3, "Added 3 long rests to Session 1."),
         (2, "Added 2 long rests to Session 1."),
         (1, one),
     ] {
-        assert_eq!(
-            (rests(&mut shell), said(&mut shell, line)),
-            (left, 1),
-            "{line}"
-        );
+        let stay = long_rests(&mut shell);
+        assert_eq!(stay, made[..left], "each Undo takes the last one back");
+        assert_eq!(said(&mut shell, line), 1, "{line}");
         if left == 2 {
             shell.capture("screen-rest-one__05-two-rests__1920x1080");
             shell.press("ctrl-z");
@@ -253,6 +263,32 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     // The line of the long rest went, so the first press names it.
     shell.press("ctrl-z ctrl-z");
     assert_eq!(rests(&mut shell), 0);
+    // A rest that goes outside Splat has no Undo, and the next one does not count it.
+    let path = shell.update_app(|app| {
+        app.timeline.save();
+        app.timeline.path().unwrap().to_owned()
+    });
+    let without = fs::read(&path).unwrap();
+    shell.click(LONG);
+    let gone = long_rests(&mut shell);
+    shell.update_app(|app| app.timeline.save());
+    fs::write(&path, without).unwrap();
+    shell.update_and_notify(|root| {
+        root.app.timeline.read_if_changed();
+    });
+    let undo = "Undo add Long rest";
+    shell.expect_no_target(undo, "the event is gone");
+    shell.press("ctrl-z ctrl-z");
+    let why = "The event is no longer in the Timeline.";
+    let lines = |shell: &mut Shell| [why, one].map(|line| said(shell, line));
+    assert_eq!(lines(&mut shell), [1, 0], "the refusal alone");
+    shell.expect_no_target(undo, "it was refused");
+    shell.click(LONG);
+    assert_eq!(lines(&mut shell), [0, 1], "one rest is there");
+    let new = long_rests(&mut shell);
+    assert!(new.len() == 1 && new != gone, "{new:?}");
+    shell.click(undo);
+    assert_eq!((rests(&mut shell), lines(&mut shell)), (0, [0, 0]));
     playing(&mut shell);
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");

@@ -336,10 +336,9 @@ fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
 
 pub(crate) fn shows_rest(root: &mut SplatRoot, id: crate::design::ResultOrder) -> bool {
     party_tiles(root).first().is_some_and(|key| {
-        root.app
-            .rest_said(&asked_in(key))
-            .undo
-            .is_some_and(|(ticket, _)| ticket == id)
+        let said = root.app.rest_said(&asked_in(key));
+        let mut tickets = said.undo.into_iter().chain(said.refused);
+        tickets.any(|(ticket, _)| ticket == id)
     })
 }
 

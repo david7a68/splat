@@ -582,6 +582,22 @@ fn starter_grid_layout() {
             "{source:?} {title:?}"
         );
 
+        write_screen(shell, &NARROW.replace(r#""cols": 2"#, r#""cols": 3"#));
+        shell.capture_layout("screen-party-rests");
+        let players = shell.read_app(|app| {
+            let members = app.party.reader.members.iter();
+            members.map(|m| m.name.clone()).collect::<Vec<_>>()
+        });
+        for player in &players {
+            shell.expect_unclipped(&format!("{player} PP"));
+        }
+        let rows = shell.whole_rows("screen-row-press-table-5:party-view-");
+        assert_eq!((rows, players.len()), (5, 5));
+        let rests = ["Short rest", "Long rest"].map(|rest| {
+            let shown = shell.has_target(rest);
+            shown.then(|| shell.expect_unclipped(rest)).is_some()
+        });
+
         write_screen(shell, CROWDED);
         shell.press("alt-5");
         shell.capture_layout("screen-crowded");
@@ -605,7 +621,8 @@ fn starter_grid_layout() {
         let kinds = ["Due", "Party", "Rolls"];
         let kinds = kinds.map(|kind| shell.expect_bounds(Query::menu(kind), "the kind").top());
         assert!(first[1].top() < kinds[0] && kinds.is_sorted(), "{kinds:?}");
-        (scene.size.width, lookup.size.height, whole, below)
+        let (scene, lookup) = (scene.size.width, lookup.size.height);
+        (scene, lookup, whole, below, rests)
     });
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
@@ -613,6 +630,12 @@ fn starter_grid_layout() {
     assert!(
         views.minimum.3 && !views.full_4k.3,
         "the source is under the title, then beside it"
+    );
+    let rests = views.map(|view| view.4);
+    assert_eq!((rests.minimum, rests.narrow), ([false; 2], [false; 2]));
+    assert!(
+        [rests.compact, rests.desktop, rests.tall, rests.full_4k] == [[true; 2]; 4],
+        "from the default width three columns have room for both rests"
     );
     // A name is cut only in a line that has no room for all of them, and a long one gives way first.
     assert_eq!(views.minimum.2, [true, false, false]);

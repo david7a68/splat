@@ -28,6 +28,10 @@ pub(crate) fn lines(
         lines.push((words, message.action(take).into_any_element()));
     }
     let said = root.app.rest_said(asked_in);
+    if let Some((_, why)) = said.refused {
+        let message = kit::Message::new(Tone::Warning, why.clone());
+        lines.push((why, message.into_any_element()));
+    }
     if let Some(words) = said.words {
         let mut message = kit::Message::new(Tone::Success, words.clone());
         if let Some((_, undo)) = said.undo {
