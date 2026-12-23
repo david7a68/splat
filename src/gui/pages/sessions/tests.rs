@@ -1274,10 +1274,13 @@ fn resume_the_chosen_session_form() {
     shell.block_campaign_drafts();
     new_session_on_page(&mut shell, "Mill");
     let mill = shell.selected_session();
+    new_session(&mut shell, "Ford");
+    let ford = shell.selected_session();
+    // Another session takes the page, and the form of Mill keeps its words.
+    shell.open_session(mill);
     shell.click("Edit date");
     shell.replace_in("Date", "2026-05-01");
-    shell.open_session(mill);
-    new_session(&mut shell, "Ford");
+    shell.open_session(ford);
     shell.press("ctrl-n");
     shell.type_text("Tower");
     shell.press("escape");
@@ -1544,10 +1547,11 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     }));
     shell.choose_menu("Insert field", "Number");
     shell.type_text("!");
-    assert!(shell.read_app(|app| {
+    let words = shell.read_app(|app| {
         let draft = app.sessions.editor_draft(true).unwrap();
-        draft.body.as_str().contains("Rain{{number}}!")
-    }));
+        draft.body.as_str().to_owned()
+    });
+    assert!(words.contains("Rain{{number}}!"), "{words}");
     shell.capture("templates-ways__field__1200x800");
     // Another page keeps no Templates: Session is the note again.
     assert!(templates(&mut shell));

@@ -230,7 +230,9 @@ fn insert_field(
             handle.follow(&now, window, cx);
             if let Some(edit) = handle.at_caret(now.revision, words, window, cx) {
                 let sessions = &mut root.app.sessions;
-                sessions.gv_template_edit(&path, now.revision, edit);
+                if let Some(now) = sessions.gv_template_insert(&path, now.revision, edit) {
+                    handle.follow(&now, window, cx);
+                }
             }
             cx.notify();
         })))
