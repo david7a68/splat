@@ -94,15 +94,6 @@ impl Words {
         self.style(text, look, line);
         Rc::make_mut(&mut self.source).push(text.len(), source, exact);
     }
-
-    fn truncate(&mut self, len: usize) {
-        self.text.truncate(len);
-        self.looks.retain(|(range, _)| range.start < len);
-        if let Some((range, _)) = self.looks.last_mut() {
-            range.end = range.end.min(len);
-        }
-        Rc::make_mut(&mut self.source).truncate(len);
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +142,19 @@ pub(crate) struct Paragraph {
 }
 
 impl Paragraph {
+    fn truncate(&mut self, len: usize) {
+        let cut = |range: &mut Range<usize>| {
+            range.end = range.end.min(len);
+            range.start < range.end
+        };
+        self.words.text.truncate(len);
+        self.words.looks.retain_mut(|(range, _)| cut(range));
+        self.links.retain_mut(|link| cut(&mut link.range));
+        let source = Rc::make_mut(&mut self.words.source);
+        source.skip_spelling.retain_mut(cut);
+        source.truncate(len);
+    }
+
     /// Draws a list item as the first one of a list one level deeper.
     pub fn nest(&mut self) {
         self.depth += 1;
@@ -626,7 +630,7 @@ impl Reader<'_> {
             to.words.line = line;
             to.lead.iter_mut().for_each(|lead| lead.line = line);
         }
-        let words = &mut to.words;
+        let words = &to.words;
         let last = words.looks.last().map_or(0, |(range, _)| range.start);
         if plain
             && let Some(caret) = block_id_start(&words.text)
@@ -634,9 +638,7 @@ impl Reader<'_> {
         {
             let id = words.text[caret + 1..].trim_end().to_owned();
             let len = words.text[..caret].trim_end().len();
-            words.truncate(len);
-            let cut = |link: &mut Link| link.range.end = link.range.end.min(len);
-            to.links.iter_mut().for_each(cut);
+            to.truncate(len);
             self.push(Block::Anchor(id), span.clone());
         }
         let role = role.unwrap_or(self.inputs.prose());
@@ -988,7 +990,7 @@ impl Reader<'_> {
                     self.add(&rest, look, self.line(), range.end..range.end);
                     len += rest.len();
                 }
-                self.next.to.words.truncate(len);
+                self.next.to.truncate(len);
                 self.flush();
             }
             TagEnd::BlockQuote(_) => {

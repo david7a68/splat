@@ -178,7 +178,9 @@ impl<'a> Events<'a, '_> {
     }
 
     fn wiki(&mut self, range: Range<usize>, target: &str, embed: bool, pothole: bool) -> Wiki {
-        let one_line = !self.note[range.clone()].contains('\n');
+        let raw = &self.note[range.clone()];
+        let one_line = !raw.contains('\n');
+        let empty_label = raw.strip_suffix("|]]").filter(|_| pothole);
         let index = self.inputs.index.filter(|_| one_line);
         match index.map(|index| index.wiki_link(target, embed, self.inputs.from)) {
             None if one_line && self.inputs.source != Source::Tracked => {
@@ -188,6 +190,10 @@ impl<'a> Events<'a, '_> {
                 }
                 let url = format!("{NOTE_LINK}{}", WikiLink::target(target));
                 self.link(&range, url.into());
+                if let Some(prefix) = empty_label {
+                    self.text(range.start + 2..range.start + prefix.trim_end_matches('\\').len());
+                    return Wiki::Named;
+                }
                 Wiki::Link
             }
             None => {
@@ -201,7 +207,7 @@ impl<'a> Events<'a, '_> {
             }
             Some(WikiLink::Link { destination, words }) => {
                 self.link(&range, destination.into());
-                if pothole {
+                if pothole && empty_label.is_none() {
                     return Wiki::Link;
                 }
                 let at = self.note[range.clone()]

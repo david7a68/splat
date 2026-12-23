@@ -495,6 +495,27 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
     let fireball = || Lookup("Fireball".into());
     let ball = || Note("Fireball".into());
     let web = |url: &str| Url(url.into());
+    for (note, words, expected) in [
+        (
+            "Cast [[Fireball|]] ^cast",
+            "Cast Fireball",
+            vec![(5..13, ball())],
+        ),
+        ("Cast [ ](https://a.example) ^cast", "Cast", vec![]),
+    ] {
+        for blocks in [indexed(note), read(note, of(Source::Note)).blocks] {
+            let [Block::Anchor(id), Block::Paragraph(line)] = &blocks[..] else {
+                panic!("{note}: {blocks:?}");
+            };
+            assert_eq!(id, "cast");
+            assert_eq!(line.words.text, words, "{note}");
+            let links = line
+                .links
+                .iter()
+                .map(|link| (link.range.clone(), link.target.clone()));
+            assert_eq!(links.collect::<Vec<_>>(), expected, "{note}");
+        }
+    }
     for (note, expected, targets) in [
         ("Cast **Fireball**.", "Cast <Fireball>.", vec![fireball()]),
         ("Cast ***Fireball***.", "Cast <Fireball>.", vec![fireball()]),
