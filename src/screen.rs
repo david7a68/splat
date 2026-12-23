@@ -9,7 +9,9 @@ mod store;
 mod tests;
 
 pub use file::{STARTER_ROWS, Screen};
-pub use kind::{ENTRY, ENTRY_LEAST, Kind, QUICK_FULL, QUICK_MOST, Section, Target, Title, Why};
+pub use kind::{
+    ENTRY, ENTRY_LEAST, Kind, QUICK_FULL, QUICK_MOST, Section, Spec, Target, Title, Why,
+};
 pub use pins::{Found, Pin, resolve, resolve_at};
 use serde_json::{Map, Value};
 pub use settings::{Kept, RowHeight};
@@ -17,7 +19,7 @@ pub use splat_sessions_ui::resolved;
 #[cfg(test)]
 pub(crate) use store::ASKS_FOR_ITS_WAKE;
 pub(crate) use store::Follow;
-pub use store::{DmScreen, FILE, ShownGrid, TabKey, TileKey, Unreadable, View};
+pub use store::{DmScreen, FILE, New, ShownGrid, TabKey, TileKey, Unreadable, View};
 
 pub const MIN_GRID_WIDTH: f32 = 720.0;
 pub const COLUMNS: u16 = 12;
@@ -31,7 +33,7 @@ pub struct Span {
 }
 
 impl Span {
-    fn max(self, other: Self) -> Self {
+    pub fn max(self, other: Self) -> Self {
         Self {
             cols: self.cols.max(other.cols),
             rows: self.rows.max(other.rows),
@@ -76,7 +78,7 @@ impl Place {
             && other.row < self.end_row()
     }
 
-    fn holds(self, least: Span) -> bool {
+    pub fn holds(self, least: Span) -> bool {
         self.span.cols >= least.cols && self.span.rows >= least.rows
     }
 }
@@ -110,7 +112,6 @@ pub struct Tile {
 const STRIP: Span = Span { cols: 3, rows: 2 };
 
 impl Tile {
-    pub const FIRST_TAB: &str = "view";
     pub const EMPTY_TITLE: &str = "Empty tile";
     pub const EMPTY_ABOUT: &str = "A tile with no tabs. Use Add tab to fill it.";
 
@@ -121,11 +122,6 @@ impl Tile {
             tabs,
             extra: Map::new(),
         }
-    }
-
-    pub fn of(place: Place, kind: Option<Kind>) -> Self {
-        let tabs = kind.map(|kind| Tab::new(Self::FIRST_TAB, kind));
-        Self::new(new_id(), place, tabs.into_iter().collect())
     }
 
     pub fn tab(&self, id: &str) -> Option<&Tab> {
@@ -182,7 +178,7 @@ impl Tile {
     }
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     crate::hermetic::new_uuid().to_string()
 }
 
@@ -252,17 +248,6 @@ impl Grid {
     pub fn end_row(&self) -> u32 {
         let ends = self.tiles.iter().map(|tile| tile.place.end_row());
         ends.max().unwrap_or(0)
-    }
-
-    pub fn first_free(&self, span: Span) -> Place {
-        let last = self.end_row();
-        (0..=last)
-            .flat_map(|row| (0..COLUMNS).map(move |col| (row, col)))
-            .filter_map(|(row, col)| Place::new(col, row, span))
-            .find(|place| self.is_free(*place, None))
-            .unwrap_or_else(|| {
-                Place::inside(0, last.into(), span.cols.into(), span.rows.into(), span)
-            })
     }
 
     pub fn reach(&self, tile: &Tile, cols: i64, rows: i64) -> Place {

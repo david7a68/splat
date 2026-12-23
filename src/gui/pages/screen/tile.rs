@@ -171,7 +171,7 @@ fn body_least(arranging: bool) -> Pixels {
     }
 }
 
-const TITLE_LINE: Pixels = Density::Read.row();
+pub(super) const TITLE_LINE: Pixels = Density::Read.row();
 
 pub(super) fn height(saved: f32, arranging: bool) -> f32 {
     let least = TITLE_LINE + theme::UNDERLINE_WIDTH + body_least(arranging);

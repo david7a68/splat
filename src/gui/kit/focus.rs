@@ -105,7 +105,8 @@ pub fn note_focus(window: &Window, cx: &mut App) {
     seen.page_ask = None;
 }
 
-pub(super) fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
+/// The keyboard is back on `focus`: nothing scrolls to show it.
+pub fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
     super::layer::of(window, cx).focus.last = Some(focus.downgrade());
 }
 

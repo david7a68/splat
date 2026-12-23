@@ -64,6 +64,8 @@ type PickType =
 pub enum Action<'a> {
     Field(Box<TextField>),
     Choose(&'static str),
+    /// The type of a note, which a press changes: its words, and the name of the act.
+    Change(String, &'static str),
     Create {
         index: &'a Arc<ContentIndex>,
         name: &'a str,
@@ -82,7 +84,7 @@ pub fn menu_for(
     let other = (id, 1u32);
     let label = match &action {
         Action::Field(_) => "Choose note type",
-        Action::Choose(label) => *label,
+        Action::Choose(label) | Action::Change(_, label) => *label,
         Action::Create { .. } => "Create by type",
     };
     if menu::is_open(&other.into(), window, cx) {
@@ -120,10 +122,12 @@ pub fn menu_for(
             })
             .into_any_element();
     }
-    let trigger = if matches!(&action, Action::Field(_)) {
-        Button::quiet((id, 0u32), "").icon(icons::DOWN)
-    } else {
-        Button::quiet((id, 0u32), label).icon_after(icons::DOWN)
+    let trigger = match &action {
+        Action::Field(_) => Button::quiet((id, 0u32), "").icon(icons::DOWN),
+        Action::Change(words, _) => {
+            Button::value((id, 0u32), words.clone()).icon_after(icons::DOWN)
+        }
+        _ => Button::quiet((id, 0u32), label).icon_after(icons::DOWN),
     };
     let menu = MenuButton::new(id, trigger.name(label).density(Density::Read));
     let mut menu = if menu::is_open(&id.into(), window, cx) {

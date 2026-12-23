@@ -5,7 +5,9 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{DetailReveal, PlaceHelp, Session, saving};
-use crate::timeline::{Event, FightStatus, Kind, Moment, TIME_REPAIR, time_warning};
+use crate::timeline::{
+    Event, FightStatus, Kind, Moment, TIME_REPAIR, duration_words, read_duration,
+};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -49,6 +51,22 @@ pub(crate) fn event_field(
             let edit = |event: &mut Event| words.clone_into(field(event));
             root.app.timeline.edit_event(&owner, edit);
         }))
+}
+
+/// The event form and a journey in the plan both keep the DM’s words in the field.
+pub(crate) fn length_field(field: kit::TextField, words: &str, span: Option<String>) -> gpui::Div {
+    let (warning, help) = if words.trim().is_empty() {
+        (None, Some("3h, 90 min or half a day".into()))
+    } else if let Some(minutes) = read_duration(words) {
+        let mut meaning = format!("= {}", duration_words(minutes));
+        if let Some(span) = span {
+            meaning.push_str(&format!(" · {span}"));
+        }
+        (None, Some(meaning.into()))
+    } else {
+        (Some(TIME_REPAIR.into()), None)
+    };
+    field.field("How long", warning, help)
 }
 
 pub(super) fn render(
@@ -240,8 +258,7 @@ fn form(
             .placeholder(usual)
             .focus(focus)
             .on_enter(kit::on_window_act(cx, super::leave_field));
-        let help = Some("4 hours, 1 day or half a day".into());
-        let length = kit::field("How long", help, None, length);
+        let length = length_field(length, &event.duration, None);
         let align = focus.then_some(kit::reveal::Align::Top);
         let line = if event.run.is_some() {
             kit::v_flex().child(kind.pb(M)).child(length.pb(XS))
@@ -355,20 +372,16 @@ fn clock(
     let (day, id) = (event.kind == Kind::Day, event.id.clone());
     if let Some(start) = start.filter(|_| !day) {
         let starts = kit::secondary_text(format!("Starts: {}", start.words()));
-        let end = match (time_warning(event), event.minutes()) {
-            (Some(warning), _) => div()
-                .id(part(&id, "time-warning"))
-                .child(kit::text(Type::Small, colors().result.warning, warning))
-                .tooltip(kit::tooltip::tip(TIME_REPAIR.into()))
-                .into_any_element(),
-            (None, 0) => return Some(starts.pb(L)),
-            (None, minutes) => {
-                let end = start.after(minutes).words();
-                kit::secondary_text(format!("Ends: {end}")).into_any_element()
-            }
-        };
+        let minutes = event.minutes();
+        if minutes == 0 {
+            return Some(starts.pb(L));
+        }
+        let end = start.after(minutes).words();
         let line = kit::flex_row().flex_wrap().gap(S).pb(L);
-        return Some(line.child(starts).child(end));
+        return Some(
+            line.child(starts)
+                .child(kit::secondary_text(format!("Ends: {end}"))),
+        );
     }
     if day && (index == 0 || start != Some(Moment::Day(1))) {
         return None;
