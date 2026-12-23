@@ -390,11 +390,14 @@ fn log_ends(
         root.app.sessions.asks.push(Ask::SceneLog(log.clone()));
     }));
     Some(Rc::new(move |task, window, _| {
+        use kit::markdown::AtEnd;
         let mut logs = scene_logs(task.words, &task.links, &session, &index);
         if logs.is_empty() {
             return None;
         }
-        let id = format!("{editor}-log-{}-{}", task.start, task.words);
+        let to = logs.iter().map(|log| log.entry.to_string());
+        let to = to.collect::<Vec<_>>().join("-");
+        let id = format!("{editor}-log-{}-{}-{to}", task.start, task.words);
         let button = kit::Button::quiet(ElementId::Name(id.clone().into()), "Add to Log")
             .in_line()
             .name(format!("Add to Log: {}", task.words.trim_end()))
@@ -406,20 +409,21 @@ fn log_ends(
             button.icon_after(icons::DOWN)
         };
         if !task.done {
-            return Some(div().w(button.width(window)).into_any_element());
+            return Some(AtEnd::Room(button.width(window)));
         }
         let press = |to: SceneLog| {
             let log = log.clone();
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| log(&to, window, cx)
         };
         if one {
-            return Some(button.on_click(press(logs.remove(0))).into_any_element());
+            let button = button.on_click(press(logs.remove(0)));
+            return Some(AtEnd::Control(button.into_any_element()));
         }
         let menu = kit::MenuButton::new(ElementId::Name(format!("{id}-entries").into()), button);
         let menu = logs.into_iter().fold(menu, |menu, log| {
             menu.item(kit::MenuItem::new(log.name.clone()).on_click(press(log)))
         });
-        Some(menu.into_any_element())
+        Some(AtEnd::Control(menu.into_any_element()))
     }))
 }
 

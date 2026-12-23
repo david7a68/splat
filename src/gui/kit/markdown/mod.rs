@@ -26,7 +26,7 @@ pub use jump::{Landing, PaneJump};
 pub(crate) use keys::KeyReader;
 pub use parse::SectionLook;
 pub(crate) use parse::{heading_type, relative_note};
-pub(crate) use previews::{DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
+pub(crate) use previews::{AtEnd, DrawnTask, Preview, PreviewContent, Previews, TaskEnd, Visual};
 pub(crate) use roll::{ADD_TO_ROLL_TABLES, ROLL_RESULT, TABLE, YOUR_ROLL};
 #[cfg(test)]
 pub(crate) use tests::*;

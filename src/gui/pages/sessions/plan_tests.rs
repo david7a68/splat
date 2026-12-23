@@ -106,9 +106,17 @@ fn the_note_shows_its_plan() {
     let mut shell = Shell::new("session-plan-tick", Seed::Campaign);
     let shell = &mut shell;
     captain(shell);
+    let keep = shell.campaign().path.join("Locations/Ashfall Keep.md");
+    let lines = |words| (1..=60).map(move |at| format!("\n{words}, line {at}.\n"));
+    let mut words = fs::read_to_string(&keep).unwrap() + &lines("The hall").collect::<String>();
+    words += &format!("\n## Cellar\n{}", lines("The cellar").collect::<String>());
+    fs::write(&keep, words).unwrap();
+    shell.reload_index(None);
     new_session_on_page(shell, "The Crossing");
     let men = "and the men at the ford ".repeat(48);
-    let plan = format!("- [ ] Ask [[{VARRA}]] about the toll {men}\n- [ ] Pay the ferryman\n");
+    let plan = format!(
+        "- [ ] Ask [[{VARRA}]] about the toll {men}\n- [ ] Pay the ferryman\n- [ ] Take the [[Ashfall Keep#Cellar|stairs]] down\n"
+    );
     set_plan_text(shell, &plan);
     let recap = "## Recap of last time\n";
     shell.replace_in_note(recap, &format!("{recap}\nThe ropes burned.\n"));
@@ -123,6 +131,19 @@ fn the_note_shows_its_plan() {
     assert_eq!(now, next, "a tick moves no line");
     shell.click_starting("Done task: Ask");
     shell.expect_no_target(&log, "a task to do has none");
+    // Its free space is a part of the line: a press there puts the caret at the end of the words.
+    shell.click("Open task: Take the stairs down");
+    let room = shell.expect_unclipped("Add to Log: Take the stairs down");
+    shell.click("Done task: Take the stairs down");
+    let words = note_words(shell);
+    let note = shell.focus_note_at(words.find("Pay the ferryman").unwrap());
+    let line = shell.expect_unclipped("Open task: Take the stairs down");
+    shell.click_at(gpui::point(room.center().x, line.center().y));
+    let end = words.find(" down\n").unwrap() + " down".len();
+    assert_eq!(
+        shell.inspect(|cx| note.read(cx).selection.clone()),
+        end..end
+    );
     // The keyboard in a scene keeps the heading of the plan above it.
     shell.click("Events");
     let scene = note_words(shell).find("Pay the ferryman").unwrap();
@@ -131,6 +152,17 @@ fn the_note_shows_its_plan() {
     let heading = shell.expect_text("Plan for tonight".into());
     assert!(heading.bottom() <= line.top() && heading.size.height > px(0.));
     shell.click("Events");
+    // A link goes to the heading of its note.
+    shell.click("stairs");
+    shell.expect_words("Cellar");
+    let hall = |(words, at): &(String, gpui::Bounds<_>)| {
+        words.starts_with("The hall") && at.size.height > px(0.)
+    };
+    assert!(
+        !shell.texts().iter().any(hall),
+        "Lookup starts at the heading"
+    );
+    shell.click("Close Lookup");
     // A scene that links a creature starts its fight from the link.
     shell.click(VARRA);
     shell.expect_unclipped("Start fight");
@@ -196,6 +228,16 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
+    assert!(shell.has_text(|words| words.starts_with("5 party · ")));
+    let note = shell.expect_unclipped("Note text");
+    let rules = probe::find_all("Plan row rule");
+    assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
+    // The Scene field is whole under the full list.
+    shell.click("Add a scene");
+    for part in ["id:plan-scene-field", "Link a note", "id:plan-scene-add"] {
+        shell.expect_unclipped(part);
+    }
+    shell.click("id:plan-scene-cancel");
     // The fight's file leaves between the pick and Start.
     let folder = shell.campaign().path.join("Encounters");
     let path = folder.join("Shrine of Cinders.md");
@@ -255,11 +297,12 @@ fn a_saved_run_is_deleted_from_its_row() {
 }
 
 const GOBLINS: &str = "- [[Goblin Wave]]\n";
+/// Two rows of one name. The lines under them differ.
 const DAWN: &str = "- [[Shrine of Cinders]]\n  - at dawn\n";
-const DUSK: &str = "- [[Watch Detail]]\n  - at dusk\n";
+const DUSK: &str = "- [[Shrine of Cinders]]\n  - at dusk\n";
 /// Two rows of one item: they move as one.
 const BRIDGE: &str = "- [[Bridge Ambush]], then [[Rival Team]]\n";
-const MOVE_DUSK: &str = "Undo move Watch Detail";
+const MOVE_DUSK: &str = "Undo move Shrine of Cinders";
 
 fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
     let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
@@ -295,8 +338,8 @@ fn plan_rows_change_their_order() {
         nth: 0,
     };
 
-    // The focused row moves, whole, and the keyboard stays on it. Its Undo stays through a move
-    // in another note, and gives the keyboard back.
+    // Of two rows with one name the focused one moves, whole, and the keyboard stays on it. Its
+    // Undo stays through a move in another note, and gives the keyboard back.
     let handle = focus_row(shell, &dusk);
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
@@ -332,9 +375,18 @@ fn plan_rows_change_their_order() {
     let moved = order([GOBLINS, DAWN, DUSK, BRIDGE]);
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
-    assert_eq!(read(), moved.replacen(GOBLINS, "", 1));
+    let without = moved.replacen(GOBLINS, "", 1);
+    assert_eq!(read(), without);
+    // Ctrl+Z in the note, an act on the Timeline and another page leave the Undo of a removal.
+    let removed = note_words(shell);
+    shell.focus_note();
+    shell.undo_to_note(&removed, "Ctrl+Z leaves an act to its own Undo");
+    let events = shell.event_count();
+    shell.click_through(&["Rest", "Add long rest to Timeline"]);
+    shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
+    assert_eq!(read(), without);
     shell.click("Undo remove Goblin Wave");
-    assert_eq!(read(), moved);
+    assert_eq!((read(), shell.event_count()), (moved.clone(), events + 1));
 
     // An outside order with the same rows stays, and ends the Undo.
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
@@ -463,6 +515,19 @@ fn plan_events_move_in_the_timeline() {
         shell.expect_no_target("Add to notes: River", &link);
         set_note(shell, &before);
     }
+    set_note(
+        shell,
+        &format!("{before}\nWe rested [by the river](Timeline.md#^{river}).\n"),
+    );
+    shell.click("by the river");
+    let open = shell.read(|root| (root.app.page, root.app.timeline_page.selected.clone()));
+    assert_eq!(
+        open,
+        (Page::Timeline, Some(river.clone())),
+        "the link opens the event"
+    );
+    shell.click("id:nav-Session");
+    set_note(shell, &before);
 
     shell.click_through(&["id:plan-add-more-button", "Start Day 1"]);
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
@@ -1112,20 +1177,26 @@ fn log_from_play() {
     let id = shell.world_entry("NPCs/Wren.md", "npc", "");
     shell.reload_index(Some(id));
     let hidden = fs::read_to_string(&hobb).unwrap();
-    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n";
+    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n3. [x] Told [[Rowan]] about [[Unknown]] <!-- splat:check journey=t-road at=24 sum=12345678 -->\n";
     shell.replace_in_note(
         "## What happened\n",
         &format!("## What happened\n\n{tasks}"),
     );
     shell.expect_bounds("Add to Log: Saw Wren", "a nested task");
-    let met = shell.target_starting("Add to Log: Met the scout at dawn");
-    shell.click(&met);
-    shell.press("enter");
-    shell.settle();
-    let words = fs::read_to_string(&rowan).unwrap();
-    assert!(words.trim_end().ends_with(": Met at dawn"), "{words}");
+    // The line holds the DM's words, and no mark that Splat drew or keeps in the note.
+    for (task, line) in [
+        ("Met the scout at dawn", ": Met at dawn"),
+        ("Told Rowan about", ": Told about Unknown"),
+    ] {
+        let add = shell.target_starting(&*format!("Add to Log: {task}"));
+        shell.click(&add);
+        shell.press("enter");
+        shell.settle();
+        let words = fs::read_to_string(&rowan).unwrap();
+        assert!(words.trim_end().ends_with(line), "{words}");
+        shell.click("Close Lookup");
+    }
     assert_eq!(fs::read_to_string(&hobb).unwrap(), hidden);
-    shell.click("Close Lookup");
 
     // The keyboard reaches the action from the task.
     let short = format!("Add to Log: {VARRA}: Returned the key.");
@@ -1167,8 +1238,13 @@ fn a_tick_of_a_scene_is_an_edit_of_the_note() {
     shell.expect_contains("Disk is full");
     shell.expect_unclipped("Done task: Meet the ferryman");
     assert_eq!(saved(shell), before);
+    shell.press("ctrl-\\");
+    let row = format!("id:session-row-{}", shell.selected_session().unwrap());
+    let row = shell.expect_bounds(&row, "the open session");
+    assert!(row.contains(&shell.expect_bounds("Unsaved", "its mark").center()));
     fail_writes(shell, false);
     shell.click("Try to save again");
+    shell.expect_no_target("Unsaved", "the save holds the tick");
     assert_eq!(saved(shell), done);
 
     let outside = done.replace("## What happened", "## What happened\n\nObsidian");
@@ -1234,16 +1310,23 @@ fn a_scene_with_two_entries_asks_for_one() {
                     }
                     shell.press("escape");
                 }
-                // A sync puts another task in the place of the one with the open menu.
-                shell.click_at(probe::find_all(ADD)[1].center());
+                // A sync changes the task of the open menu: where a link goes, or its words.
                 let path = session_file(shell);
                 let file = path.strip_prefix(shell.campaign().path).unwrap().to_owned();
-                let words = saved(shell).replace("|Scout]]", "|Guide]]");
-                shell.synced_change_of(file.to_str().unwrap(), words.as_bytes(), |root| {
-                    let note = root.app.sessions.gv_note_snapshot();
-                    note.is_some_and(|note| note.words.contains("Guide"))
-                });
-                shell.expect_no_target("Rowan · North/Rowan.md", "the task of the menu is gone");
+                let sync = |shell: &mut Shell, from: &str, to: &str| {
+                    let words = saved(shell).replace(from, to);
+                    shell.synced_change_of(file.to_str().unwrap(), words.as_bytes(), |root| {
+                        let note = root.app.sessions.gv_note_snapshot();
+                        note.is_some_and(|note| note.words.contains(to))
+                    });
+                };
+                sync(shell, "../South/Rowan|", &format!("{VARRA}|"));
+                for (from, to) in [("../North/", "../South/"), ("|Scout", "|Guide")] {
+                    shell.click_at(probe::find_all(ADD)[1].center());
+                    shell.expect_unclipped(Query::menu("Rowan"));
+                    sync(shell, from, to);
+                    shell.expect_no_target("Rowan", "the task of the menu is gone");
+                }
             }
             editor
         },

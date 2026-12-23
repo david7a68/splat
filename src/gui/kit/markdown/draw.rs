@@ -587,9 +587,7 @@ impl Draw {
         };
         let (end, done) = visual.task_end.as_ref().zip(paragraph.task)?;
         let start = self.source[at].as_ref()?.range.start;
-        // Spaces of its length take the place of a comment's mark, so each link keeps its place.
-        let blank = " ".repeat(parse::COMMENT_MARK.len());
-        let words = &paragraph.words.text.replace(parse::COMMENT_MARK, &blank);
+        let words = &paragraph.words.written();
         let leads = |link: &parse::Link| {
             let to = follow::destination(&self.doc, &link.target, cx)?;
             Some((link.range.clone(), to))
@@ -604,8 +602,11 @@ impl Draw {
         };
         let end = end(&task, window, cx)?;
         let place = flex_row().flex_none().items_center().pl(S);
-        let place = place.h(paragraph.words.line).child(end);
-        Some(source::control(place, self.presses.as_ref()))
+        let place = place.h(paragraph.words.line);
+        Some(match end {
+            super::AtEnd::Control(end) => source::control(place.child(end), self.presses.as_ref()),
+            super::AtEnd::Room(width) => place.child(div().w(width)),
+        })
     }
 
     fn words(

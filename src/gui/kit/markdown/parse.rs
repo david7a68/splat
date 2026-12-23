@@ -70,6 +70,16 @@ impl Words {
 }
 
 impl Words {
+    /// The words that the note holds. Spaces take the place of each mark that Splat drew, such
+    /// as an icon, so each link keeps its place.
+    pub fn written(&self) -> String {
+        let mut words = self.text.clone();
+        for mark in self.source.additions() {
+            words.replace_range(mark.clone(), &" ".repeat(mark.len()));
+        }
+        words
+    }
+
     fn style(&mut self, text: &str, look: Look, line: Pixels) {
         if !text.is_empty() {
             let start = self.text.len();
