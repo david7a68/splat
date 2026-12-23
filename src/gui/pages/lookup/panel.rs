@@ -264,11 +264,9 @@ fn title_line(
     cx: &mut Context<SplatRoot>,
 ) -> (gpui::Div, bool) {
     let lookup = &root.app.lookup;
-    let session = root.app.page == crate::Page::Sessions;
     let open_line = opens(&root.app).is_some_and(|(words, _)| {
-        let buttons = if session { 4.0 } else { 3.0 };
         let title = kit::measure::width(window, Type::Heading, "Lookup");
-        let buttons = (Density::Read.control() + XS) * buttons;
+        let buttons = (Density::Read.control() + XS) * 3.0;
         open_action_width(window, words) + title + buttons + L + XS > width
     });
     let open = if open_line {
@@ -281,19 +279,6 @@ fn title_line(
             cx.listener(move |root, _, window, cx| super::press_step(root, step, window, cx)),
         )
     });
-    let keep = session.then(|| {
-        let keep = root.pages.lookup.keep_open;
-        IconButton::new("lookup-keep", icons::KEEP_OPEN, "Keep Lookup open")
-            .selected(keep)
-            .hint(if keep {
-                "Close Lookup when you change sections"
-            } else {
-                "Keep Lookup open while you change sections"
-            })
-            .on_click(kit::clicked(cx, |root| {
-                root.pages.lookup.keep_open = !root.pages.lookup.keep_open;
-            }))
-    });
     let close = IconButton::new("lookup-close", icons::CLOSE, "Close Lookup")
         .on_click(kit::clicked(cx, |root| root.app.lookup.close()));
     let line = kit::h_flex()
@@ -303,7 +288,6 @@ fn title_line(
         .children(history)
         .child(div().flex_1())
         .children(open)
-        .children(keep)
         .child(close);
     (line, open_line)
 }
@@ -403,9 +387,26 @@ fn page_of(
     Some((label, app.lookup.open_reason(label)))
 }
 
-/// Opens what the reader shows on its own page.
-fn open_shown(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+/// Opens what the reader shows on its own page. Its reader takes the keyboard, and Back shows this
+/// page with Lookup beside it again.
+fn open_shown(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.notify();
+    let panel = root.app.lookup.open;
+    open_page(root, cx);
+    if root.app.lookup.open {
+        return;
+    }
+    if panel {
+        root.places.left_lookup();
+    }
+    match root.app.page {
+        crate::Page::World => root.pages.world.jump.find.focus_reader(window, cx),
+        crate::Page::Library => root.pages.library.to_reader = true,
+        _ => {}
+    }
+}
+
+fn open_page(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if let Some(id) = member(&root.app) {
         root.app.lookup.close();
         crate::gui::pages::party::open_member(root, id, cx);
@@ -447,7 +448,7 @@ pub(crate) fn open_action(
     let action = Button::quiet("lookup-open", words)
         .density(Density::Read)
         .blocked(blocked)
-        .on_click(cx.listener(|root, _, _, cx| open_shown(root, cx)));
+        .on_click(cx.listener(|root, _, window, cx| open_shown(root, window, cx)));
     Some(if own_line {
         kit::button::flush_line([action]).into_any_element()
     } else {
@@ -812,9 +813,9 @@ fn result_commands(
     let mut commands = Vec::new();
     let opens = root.app.lookup.result_opens(at);
     if let Some((label, blocked)) = opens.and_then(|(to, id)| page_of(&root.app, to, id)) {
-        let open = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<_>| {
+        let open = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
             if root.app.lookup.preview_result(shown, at) {
-                open_shown(root, cx);
+                open_shown(root, window, cx);
             }
         };
         commands.push(kit::RowCommand::menu(label, open).blocked(blocked));

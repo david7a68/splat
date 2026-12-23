@@ -21,7 +21,7 @@ pub const PANEL_CLOSES: &str = "Press Escape to close.";
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
 pub const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
-pub const BUILT_IN_NAMES: &str = "Built-in names.";
+pub const BUILT_IN_NAMES: &str = "Names from Splat’s lists.";
 pub const USE_OWN_NAMES: &str = "Use your own names";
 
 /// A place that Back can return to, found again after a reload.
@@ -501,7 +501,7 @@ impl Lookup {
         matches!(self.place(), Place::Panel | Place::Tile)
     }
 
-    fn show(&mut self) {
+    pub fn show(&mut self) {
         self.open |= self.host == Host::Free;
         self.view = View::Lookup;
     }
@@ -1594,6 +1594,12 @@ impl Lookup {
             self.show();
             self.show_now(Showing::Generated, false);
         }
+    }
+
+    /// The card gives its place to what stood there. The NPC waits in a row with `Show`.
+    pub fn hide_generated(&mut self) {
+        self.here.npc_shown = false;
+        self.focus_search = SearchFocus::Selected;
     }
 
     fn hold(&mut self, card: GeneratedCard) {

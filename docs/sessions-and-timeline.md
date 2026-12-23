@@ -265,7 +265,8 @@ to keep just the bullet.
 **Shift+Enter** adds a plain line break.
 
 Select words and right-click them or press **Shift+F10**. The menu shows
-**Bold** (**Ctrl+B**), **Italic** (**Ctrl+I**) and **Link** (**Ctrl+K**).
+**Bold** (**Ctrl+B**), **Italic** (**Ctrl+I**), **Link** (**Ctrl+K**) and
+**Look up** (**Ctrl+Shift+K**), which searches Lookup for the words.
 You can combine bold and italic. Both also work on words selected in one
 table cell.
 Use **Link** with words on one line to search for a note. Press **F1** and

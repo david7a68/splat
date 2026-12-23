@@ -29,7 +29,6 @@ pub const DICE: &str = "\u{E1EE}"; // DICE_FIVE
 pub const DRAG: &str = "\u{EAE2}"; // DOTS_SIX_VERTICAL
 pub const EXPAND: &str = "\u{E1FE}"; // DOTS_THREE
 pub const ABSENT: &str = "\u{E224}"; // EYE_SLASH
-pub const KEEP_OPEN: &str = "\u{E220}"; // EYE
 pub const DRAFT: &str = "\u{E9C0}"; // FEATHER
 pub const DOCUMENT: &str = "\u{E23A}"; // FILE_TEXT
 pub const AREA: &str = "\u{E242}"; // FIRE

@@ -350,10 +350,16 @@ impl Menu<'_> {
         let italic = style("Italic", "Ctrl+I", format.italic);
         let link = MenuItem::new("Link").key("Ctrl+K").checked(linked);
         let link = link.blocked((!format.link).then_some(LINK_SELECTION));
-        layer
+        let layer = layer
             .item(self.command(bold, ToggleStrong))
             .item(self.command(italic, ToggleEmphasis))
-            .item(self.command(link, crate::gui::ToggleLookup))
+            .item(self.command(link, crate::gui::ToggleLookup));
+        let Some(words) = super::keys::search_words(&self.editor.model) else {
+            return layer;
+        };
+        let words = crate::matching::cut_around(&words, 0, LOOK_UP_WIDTH);
+        let look = MenuItem::keyed("look-up", format!("Look up “{words}”")).key("Ctrl+Shift+K");
+        layer.item(self.command(look, crate::gui::LookUpSelection))
     }
 
     fn spelling(&self, mut layer: LayerMenu, mark: &Mark, window: &Window, cx: &App) -> LayerMenu {
@@ -393,6 +399,9 @@ impl Menu<'_> {
             .item(self.command(all, library::SelectAll))
     }
 }
+
+/// The letters of the selected words in the menu.
+const LOOK_UP_WIDTH: usize = 28;
 
 fn ruled(item: MenuItem, rule: bool) -> MenuItem {
     if rule { item.rule_before() } else { item }

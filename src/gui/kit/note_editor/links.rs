@@ -533,6 +533,16 @@ impl Ed<'_, '_> {
         }
     }
 
+    /// Ctrl+K again: the words of the picker's field are a search of Lookup.
+    pub(super) fn links_look_up(&mut self) {
+        let list = self.s.picker.open.as_ref();
+        let list = list.and_then(|open| open.list.clone());
+        let words = list.map(|list| list.words(self.cx)).unwrap_or_default();
+        self.links_close();
+        let look = crate::gui::LookUp(words.into());
+        self.window.dispatch_action(Box::new(look), self.cx);
+    }
+
     /// Closes the picker when its words or its place are gone, else gives it the typed words.
     pub(super) fn links_check(&mut self) {
         let NoteState { model, picker, .. } = &mut *self.s;

@@ -730,6 +730,11 @@ impl Library {
         });
     }
 
+    /// The entry that another page asked for is still to come.
+    pub fn waits_to_read(&self) -> bool {
+        matches!(self.wanted, Some(Wanted::Read { .. }))
+    }
+
     pub fn cancel_lookup(&mut self) {
         if matches!(self.wanted, Some(Wanted::Read { .. })) {
             self.wanted = None;

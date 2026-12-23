@@ -648,7 +648,7 @@ fn notebook_layout() {
         When the party reached the gate, the tracks had vanished and the river had risen \
         to the first step.";
     let fixed = |shell: &mut Shell| {
-        ["Session picker", "Keep Lookup open"].map(|name| shell.expect_unclipped(name))
+        ["Session picker", "Close Lookup"].map(|name| shell.expect_unclipped(name))
     };
     let capture = |shell: &mut Shell, view: &str| {
         shell.capture_step(&format!("session-notebook__{view}"));
@@ -712,7 +712,6 @@ fn notebook_layout() {
             });
             shell.type_text("Guard");
             shell.press("enter");
-            shell.click("Keep Lookup open");
         },
         |shell| {
             use crate::gui::kit::measure;
@@ -3131,8 +3130,29 @@ fn the_note_makes_and_links_world_entries() {
     }
     // Selected words stay as the label of the new note.
     set_note(&mut shell, "Ask the smith");
-    shell.end_of_note();
-    shell.press("shift-left shift-left shift-left shift-left shift-left ctrl-k");
+    let select = |shell: &mut Shell| {
+        shell.end_of_note();
+        shell.press("shift-left shift-left shift-left shift-left shift-left");
+    };
+    // They are a search of Lookup too, by a key, by the menu and by a second Ctrl+K.
+    for way in ["ctrl-shift-k", "menu", "ctrl-k ctrl-k"] {
+        select(&mut shell);
+        if way == "menu" {
+            shell.press("shift-f10");
+            shell.capture("session-slash__02-look-up-the-words__1200x800");
+            shell.click(Query::menu("Look up “smith”"));
+        } else {
+            shell.press(way);
+        }
+        assert_eq!(shell.lookup_query(), "smith", "{way}");
+        shell.expect_no_target("Find a note", "the picker gives way");
+        assert_eq!(note_words(&mut shell), "Ask the smith");
+        shell.click("Clear");
+        shell.click("Close Lookup");
+    }
+    select(&mut shell);
+    shell.press("ctrl-k");
+    shell.expect_words("Ctrl+K again searches everything in Lookup.");
     shell.replace_in("Find a note", "Oren Vale");
     shell.press("enter");
     assert!(dir.join("Notes/Oren Vale.md").is_file());

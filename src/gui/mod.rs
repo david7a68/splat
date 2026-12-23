@@ -27,7 +27,7 @@ pub mod theme;
 mod touchpad;
 
 use crate::gui::kit::{flex_row, v_flex};
-use crate::lookup::Place;
+use crate::lookup::{Place, Showing};
 use crate::state_context::StateContext;
 use crate::ui_state::{Store, WindowPlace, WindowState};
 use crate::{CampaignTab, CloseState, Page, PageTab, SettingsTab, Splat};
@@ -40,7 +40,12 @@ use splat_content_ui::requests;
 use std::time::{Duration, Instant};
 use theme::{M, S, colors};
 
-actions!(splat, [ToggleLookup, Dismiss, Save]);
+actions!(splat, [ToggleLookup, LookUpSelection, Dismiss, Save]);
+
+/// Look these words up.
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = splat, no_json)]
+pub struct LookUp(pub gpui::SharedString);
 
 /// Show or hide the session list, else the session's side panel.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
@@ -562,6 +567,17 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// Goes to Lookup's search with the words that the DM selected. With none it is Ctrl+K.
+    fn look_up(&mut self, selected: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) {
+            return;
+        }
+        self.lookup_key(window, cx);
+        if let Some(words) = crate::lookup::search_words(selected) {
+            self.app.lookup.search_for(words);
+        }
+    }
+
     fn place_lookup(&mut self, window: &Window, cx: &App) {
         let host = pages::screen::lookup_host(self, window, cx);
         self.app.lookup.host = host;
@@ -727,6 +743,8 @@ impl SplatRoot {
         } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
             app.lookup.reader.many = None;
         } else if app.lookup.place() == Place::Tile && app.lookup.cancel_accept() {
+        } else if in_lookup && !trackers && app.lookup.showing() == Showing::Generated {
+            app.lookup.hide_generated();
         } else if in_lookup
             && !app.lookup.reader.takes_escape()
             && !kit::field::typing(window)
@@ -1035,10 +1053,13 @@ impl Render for SplatRoot {
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
         let page = self.page_area(window, cx);
+        // On a very wide window the panel ends before the window does.
+        let ends = room < window.viewport_size().width - self.rail_width(window, cx);
         let side = side.zip(column).map(|(side, column)| {
             let side = div()
                 .size_full()
                 .border_l(theme::HAIRLINE_WIDTH)
+                .when(ends, |side| side.border_r(theme::HAIRLINE_WIDTH))
                 .border_color(c.hairline)
                 .child(side);
             column.render(room, side, window, cx)
@@ -1135,6 +1156,13 @@ impl SplatRoot {
             .on_action(cx.listener(|root, file: &kit::OpenFile, _, cx| root.open_file(file, cx)))
             .on_action(cx.listener(|root, _: &ToggleLookup, window, cx| {
                 root.lookup_key(window, cx);
+            }))
+            .on_action(cx.listener(|root, words: &LookUp, window, cx| {
+                root.look_up(&words.0, window, cx);
+            }))
+            .on_action(cx.listener(|root, _: &LookUpSelection, window, cx| {
+                let words = kit::markdown::select::words(window, cx).unwrap_or_default();
+                root.look_up(&words, window, cx);
             }))
             .on_action(cx.listener(|root, pane: &ToggleSessionPane, window, cx| {
                 root.session_key(pane.list, window, cx);

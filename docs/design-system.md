@@ -1739,14 +1739,17 @@ keeps ten for each campaign, so `Recent` is there after a restart.
 **The keyboard** stays in Lookup while it is open. When the control with the keyboard goes away, what replaces it
 takes the keyboard (`pages::lookup::keeps_lost_focus`): the results after `Show all <N>`, the reader after a
 link, the name after `Generate NPC`, else the search. So no key runs a command of the page behind. Escape in
-Lookup closes Lookup first, also beside an open Library form.
+Lookup closes Lookup first, also beside an open Library form. Escape with a generated NPC on screen puts its
+card away, and the next Escape closes Lookup.
 
 **The reader.** Back and Forward put back the words that stood beside the entry, its row when those words found
 it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that matches
-several notes asks, and Back, Cancel or Escape return to its source. On Session, `Keep Lookup open` keeps the
-panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open in Party`,
+several notes asks, and Back, Cancel or Escape return to its source. The panel stays open at every
+change of page and section. The title line has `Open in World`, `Open in Library`, `Open in Party`,
 `Open this session` or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
-jump keeps the heading or the found passage. While a Library draft blocks it, say why above the entry. A session
+jump keeps the heading or the found passage and gives the keyboard to the reader of the entry. It closes the
+panel, and the way back opens it again (`places::Places::left_lookup`). On a window wider than the page and
+the widest panel, a line ends the panel. While a Library draft blocks it, say why above the entry. A session
 note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
 cannot be read are one line with `Show`.
 
@@ -2431,7 +2434,7 @@ it with `kit::npc_card`. The DM edits each field or presses its **Reroll**. **Re
 **Undo reroll** brings the previous card back with the DM's words until the next edit or roll. Show
 `Will save <path>`, or the reason that blocks **Save NPC**. Use the folder that holds most of the campaign's
 NPCs, or `NPCs/`. Name the roll tables that gave the words, and put each fault of a table beside **Open note**.
-With no such table, say `Built-in names.` and let the DM copy the marker line for a names table.
+With no such table, say `Names from Splat’s lists.` and let the DM copy the marker line for a names table.
 
 Only **Save NPC** and **Discard** end a card. Discard has an Undo. In every other case World shows
 `Unsaved NPC <name> · Show` above its pane, and the card waits through a restart. World and Lookup can each hold
@@ -3339,6 +3342,8 @@ never the files, and ranks only the best rows.
   letters after it narrow the list. An unfinished name stays with its command, also after a restart. The rail’s **Drafts saved locally** menu opens it at its place, or shows it for a copy when that place is gone.
 - **Ctrl+K** makes the selected words on one line the label of a link. In a link it opens **Choose existing**,
   which changes the target and keeps the label. Elsewhere it opens Lookup.
+- **Ctrl+Shift+K** and `Look up “<words>”` in the menu search Lookup for the selected words, in a note and in a
+  reader. In the picker of selected words, a second Ctrl+K searches Lookup for the words of its field.
 - **Generate NPC** rolls a character in a card. Its parts can be rolled again or typed. **Save NPC** (Enter in
   the name, or Ctrl+S) makes the note and the link. Escape hides the card, and a line below the note offers
   **Resume NPC**, also after a restart. **Discard** has an Undo.

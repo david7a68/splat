@@ -57,6 +57,7 @@ pub(super) enum Key {
     Cut,
     Paste,
     PastePlain,
+    LookUp,
     Fold(bool),
     Tab(bool),
 }
@@ -67,6 +68,13 @@ pub(super) const KEEPS_LEVEL: &str =
 
 /// Where Up or Down goes: the byte, the column to keep, and the table cell to open there.
 type Beside = (Option<NoteByte>, Option<Pixels>, Option<(Cell, usize)>);
+
+/// The selected words as a search of Lookup.
+pub(super) fn search_words(model: &NoteModel) -> Option<String> {
+    let view = model.display()?;
+    let selected = view.text.get(view.selection.range())?;
+    crate::lookup::search_words(selected).map(str::to_owned)
+}
 
 impl Ed<'_, '_> {
     /// `true`: the text area does not act on the key too.
@@ -199,6 +207,14 @@ impl Ed<'_, '_> {
                 {
                     self.paste_words(&text);
                 }
+                true
+            }
+            Key::LookUp => {
+                let Some(words) = search_words(&self.model) else {
+                    return false;
+                };
+                self.window
+                    .dispatch_action(Box::new(crate::gui::LookUp(words.into())), self.cx);
                 true
             }
             Key::Markdown(MarkdownKey::Enter) if cell.is_some() => {
@@ -724,6 +740,7 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::Cut>(frame, state, Key::Cut);
     let frame = take::<library::Paste>(frame, state, Key::Paste);
     let frame = take::<PastePlain>(frame, state, Key::PastePlain);
+    let frame = take::<crate::gui::LookUpSelection>(frame, state, Key::LookUp);
     let frame = tab::<library::IndentInline>(frame, state, false);
     let frame = tab::<library::OutdentInline>(frame, state, true);
     let frame = take::<library::Indent>(frame, state, Key::Markdown(MarkdownKey::Nest));
