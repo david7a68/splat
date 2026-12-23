@@ -1213,8 +1213,13 @@ fn a_session_draft_beside_the_canvas() {
         shell.click(&*format!("Insert link to {name}"));
         let line = format!("- [[{name}]]");
         crate::sessions::insert_in_plan(&mut wanted, &line).unwrap();
-        assert_eq!(note_words(&mut shell), wanted, "one line per link in tonight’s plan");
+        assert_eq!(
+            note_words(&mut shell),
+            wanted,
+            "one line per link in tonight’s plan"
+        );
     }
+    assert!(wanted.contains("- [[Mara Venn]]\n- [[Fallow Reach]]\n- [[Mara Venn]]"));
     shell.capture("session-canvas__plan-links__1920x1080");
     shell.type_text(" arrives");
     assert!(note_words(&mut shell).contains("- [[Mara Venn]] arrives"));
@@ -1465,8 +1470,14 @@ fn new_notes_start_in_their_world_template() {
             "one result before indexing"
         );
     });
+    let (file, ..) = last_card(&mut shell);
+    shell.press("escape");
+    shell.click("Card West jetty");
+    shell.press("right");
+    shell.click("Undo move card");
     shell.click("Undo create West jetty");
     assert_eq!(read(&mut shell, BOARD), before);
+    assert!(!shell.campaign().path.join(file).exists());
     // Undo the placement and its note separately. Redo cannot bring back a broken card.
     shell.type_in("Add note", "South jetty");
     shell.choose_menu("Create by type", "Location");
@@ -2597,6 +2608,25 @@ fn the_pointer_moves_a_card_and_the_view() {
     );
     shell.expect_unclipped("Find or create a note");
     shell.click_through(&["Cancel", "Add note"]);
+    shell.type_text("Beacon");
+    shell.expect_contains("Press Enter to create");
+    let other = "Notes/Coast/Beacon.md";
+    write(
+        &mut shell,
+        other,
+        &format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Beacon\n---\n",
+            stable_id(other)
+        ),
+    );
+    shell.update_then_press(|root, _, _| root.app.lookup.refresh(), "enter");
+    shell.settle();
+    assert!(
+        board(&mut shell).cards().is_empty(),
+        "wait for the new index"
+    );
+    assert!(!shell.campaign().path.join("Notes/Beacon.md").exists());
+    shell.press("ctrl-a");
     shell.type_text("Cliffs/../Lamp");
     shell.expect_contains("Use a visible file name");
     shell.press("enter");
