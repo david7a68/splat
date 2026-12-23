@@ -370,9 +370,6 @@ impl Sessions {
             self.select(self.notes.first().map(|note| note.id));
             return;
         };
-        if !note.also.is_empty() {
-            self.acts.changed(id);
-        }
         if note.path != draft.path && !self.draft_held() {
             if let Some(leaving) = self.draft.take() {
                 self.rewards.park(id, leaving);
@@ -1244,6 +1241,19 @@ mod tests {
             press(&mut sessions, DraftAct::Overwrite);
             let written = read();
             assert!(written.ends_with("Mine alone.\n"));
+            if !is_template {
+                let copy = path.with_file_name("Session 1 - Copy.md");
+                fs::copy(&path, &copy).unwrap();
+                sessions.scan_folder();
+                assert!(
+                    undo(&mut sessions, &overwrite)
+                        .unwrap()
+                        .contains("Two files")
+                );
+                assert_eq!(fs::read_to_string(&copy).unwrap(), written);
+                fs::remove_file(copy).unwrap();
+                sessions.scan_folder();
+            }
             // A recording is an object of its own: its results leave the note's Undo.
             let id = sessions.selected.unwrap();
             let tool = crate::recording::Tool::Simulated;

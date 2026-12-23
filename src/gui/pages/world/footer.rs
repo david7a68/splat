@@ -25,11 +25,10 @@ pub(crate) fn protect(root: &mut SplatRoot) {
     if app.library.dirty()
         && let Some(file) = app.library.open_file()
     {
-        drafts.push(DraftUse {
-            note: None,
-            path: crate::world::indexed_path(&campaign.path, &file),
-            words: app.library.draft_text().to_owned(),
-        });
+        drafts.push(DraftUse::file(
+            crate::world::indexed_path(&campaign.path, &file),
+            app.library.draft_text().to_owned(),
+        ));
     }
     app.world_notes.texts().set_drafts(drafts);
     app.world_page.files.npc_waits = [

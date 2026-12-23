@@ -15,6 +15,21 @@ pub fn block_id_start(line: &str) -> Option<usize> {
     .then_some(at)
 }
 
+/// The item's indented lines stay with it, including blank lines between them.
+pub fn item_end(lines: &[&str], at: usize) -> usize {
+    let mut end = at + 1;
+    for (number, line) in lines.iter().enumerate().skip(at + 1) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) {
+            break;
+        }
+        end = number + 1;
+    }
+    end
+}
+
 pub fn heading_of(line: &str) -> Option<(usize, &str)> {
     let line = line.trim_end_matches(['\n', '\r']);
     let rest = line.trim_start_matches(' ');

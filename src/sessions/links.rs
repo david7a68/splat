@@ -192,16 +192,23 @@ impl Sessions {
             .clone()
     }
 
+    pub(super) fn single_note(&mut self, session: Uuid) -> Result<&Note, ActFault> {
+        let note = self.gv_note_of(session).ok_or(ActFault::Missing)?;
+        if !note.also.is_empty() {
+            return Err(ActFault::Why(format!(
+                "Two files claim {}. Keep one copy first.",
+                note.path.display()
+            )));
+        }
+        Ok(note)
+    }
+
     pub(super) fn with_note<R>(
         &mut self,
         session: Uuid,
         act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, ActFault> {
-        let note = self.gv_note_of(session).ok_or(ActFault::Missing)?;
-        if !note.also.is_empty() {
-            return Err(ActFault::OtherNote);
-        }
-        let path = note.path.clone();
+        let path = self.single_note(session)?.path.clone();
         if let Some(draft) = self.session_draft(session) {
             return match draft.path == path {
                 true => act(draft),
@@ -300,11 +307,7 @@ impl Sessions {
 
     /// The unsaved words of the session notes and of the Timeline's events.
     pub fn draft_uses(&self, root: &Path, book: &Book) -> Vec<DraftUse> {
-        let of = |path: &Path, words: String| DraftUse {
-            note: None,
-            path: crate::world::indexed_path(root, path),
-            words,
-        };
+        let of = |path: &Path, words| DraftUse::file(crate::world::indexed_path(root, path), words);
         let drafts = self.draft.iter().chain(&self.template_draft);
         let drafts = drafts.filter(|draft| draft.unsaved());
         let mut uses: Vec<_> = drafts

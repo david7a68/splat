@@ -1,6 +1,7 @@
 //! Guarded writes of one note, and their Undo.
 use crate::file_batch::{self, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
+use crate::note_draft::headings::{heading_of, item_end};
 use crate::note_draft::not_saved_because;
 use splat_content::content::Entry;
 use std::collections::HashSet;
@@ -87,10 +88,26 @@ fn restore_part(texts: [&str; 3], body: bool) -> Option<String> {
     if before == after {
         return Some(now.to_owned());
     }
-    merge(
-        [before, after, now].map(|text| text.split_inclusive('\n').collect()),
-        body,
-    )
+    merge([before, after, now].map(items), body)
+}
+
+/// A list item or a property owns its indented lines.
+fn items(text: &str) -> Vec<&str> {
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let (mut start, mut at) = (0, 0);
+    let mut items = Vec::new();
+    while at < lines.len() {
+        let end = if lines[at].trim().is_empty() {
+            at + 1
+        } else {
+            item_end(&lines, at)
+        };
+        let bytes = lines[at..end].iter().map(|line| line.len()).sum::<usize>();
+        items.push(&text[start..start + bytes]);
+        start += bytes;
+        at = end;
+    }
+    items
 }
 
 fn edits<'a>(after: &[&str], to: &'a [&'a str]) -> Vec<(Range<usize>, &'a [&'a str])> {
@@ -131,6 +148,22 @@ fn merge([before, after, now]: [Vec<&str>; 3], refine: bool) -> Option<String> {
             at = other.end;
         }
         out.extend(after[at..range.start].iter().copied());
+        // Removing a heading must not reassign later entries to a different section.
+        if refine && let Some((next, _)) = later.peek() {
+            for i in range.clone() {
+                if let Some((level, _)) = heading_of(after[i])
+                    && old
+                        .get(i - range.start)
+                        .and_then(|line| heading_of(line))
+                        .is_none_or(|(depth, _)| depth != level)
+                    && !after[i + 1..next.start.max(i + 1)]
+                        .iter()
+                        .any(|line| heading_of(line).is_some_and(|(depth, _)| depth <= level))
+                {
+                    return None;
+                }
+            }
+        }
         if let Some((other, new)) = later.peek()
             && (other.start < range.end || *other == range)
         {
@@ -168,6 +201,11 @@ fn a_patch_keeps_other_words_and_refuses_an_unclear_place() {
     let now = "Seek  [[Bram]]\there\nToday.\n";
     let back = put_back(before, after, now).unwrap();
     assert_eq!(back, "Seek  Bram\there\nToday.\n");
+    let later = format!("{back}At dawn.\n");
+    assert_eq!(
+        put_back(now, &back, &later).unwrap(),
+        format!("{now}At dawn.\n")
+    );
     for (before, after, now) in [
         (before, after, "Meet [[Rook]]\n"),
         ("one\n", "one\none\n", "one\ntwo\none\n"),

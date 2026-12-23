@@ -87,6 +87,13 @@ pub struct Act<W: ?Sized> {
     waiting: Option<Position>,
 }
 
+impl<W: ?Sized> Act<W> {
+    /// A retry runs the same direction as the step that failed.
+    pub fn redoing(&self) -> bool {
+        !self.position.applied()
+    }
+}
+
 /// Keep the result and its step together. Call swap once after a change. Capture the object
 /// and its old and expected values. Check before writing, then exchange those values on
 /// success. Register a new store in the window's table so both keys can reach it.

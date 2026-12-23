@@ -372,10 +372,23 @@ fn plan_rows_change_their_order() {
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
     shell.expect_no_target(MOVE_DUSK, "one result for one note");
     let moved = order([GOBLINS, DAWN, DUSK, BRIDGE]);
-    shell.press("ctrl-z ctrl-z");
-    assert_eq!(read(), start);
-    shell.press("ctrl-shift-z ctrl-shift-z");
-    assert_eq!(read(), order([DAWN, GOBLINS, DUSK, BRIDGE]));
+    let goblins = RowId::Item {
+        words: GOBLINS.trim_end().into(),
+        nth: 0,
+    };
+    let both = order([DAWN, GOBLINS, DUSK, BRIDGE]);
+    for (key, file, row) in [
+        ("ctrl-z", &moved, &goblins),
+        ("ctrl-z", &start, &dusk),
+        ("ctrl-shift-z", &moved, &dusk),
+        ("ctrl-shift-z", &both, &goblins),
+    ] {
+        shell.press(key);
+        assert_eq!(&read(), file);
+        assert_eq!(note_words(shell), crate::sessions::body_of(file));
+        let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
+        assert!(shell.update(move |_, window, _| focus.is_focused(window)));
+    }
     shell.click("Undo move Goblin Wave");
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
@@ -453,7 +466,17 @@ fn plan_rows_change_their_order() {
     shell.release(to);
     assert_eq!(read(), start);
     shell.drag(from, to);
-    assert_eq!(read(), order([DAWN, BRIDGE, GOBLINS, DUSK]));
+    let dragged = order([DAWN, BRIDGE, GOBLINS, DUSK]);
+    assert_eq!(read(), dragged);
+    // An instruction added to the moved row must not pass to another row.
+    let nested = dragged.replace(GOBLINS, &format!("{GOBLINS}  - at midnight\n"));
+    fs::write(&path, &nested).unwrap();
+    check_files(shell);
+    shell.click("Undo move Goblin Wave");
+    assert_eq!(read(), nested);
+    assert_eq!(note_words(shell), crate::sessions::body_of(&nested));
+    fs::write(&path, &dragged).unwrap();
+    check_files(shell);
     shell.click("Undo move Goblin Wave");
     assert_eq!(read(), start);
 }

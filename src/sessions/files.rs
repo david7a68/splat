@@ -145,8 +145,13 @@ impl Sessions {
         let revision = self.draft_for(&key).map(|draft| draft.revision());
         self.left()
             .insert(key.clone(), (left, revision.unwrap_or_default()));
-        self.acts
-            .done(key.clone(), words, undo, move |s| s.undo_left(&key));
+        self.acts.done(key.clone(), words, undo, move |s| {
+            if let Some(id) = owner {
+                s.single_note(id)
+                    .map_err(|fault| fault.words().to_owned())?;
+            }
+            s.undo_left(&key)
+        });
         if let Some(owner) = owner {
             self.acts.owned_by(owner);
         }

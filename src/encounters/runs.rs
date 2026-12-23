@@ -627,11 +627,10 @@ impl Encounters {
             let words = std::iter::once(doc.notes.to_string())
                 .chain(doc.loot.iter().cloned())
                 .chain(rows.map(|id| id.to_string()));
-            crate::world::texts::DraftUse {
-                note: None,
-                path: doc.path.clone(),
-                words: words.collect::<Vec<_>>().join("\n"),
-            }
+            crate::world::texts::DraftUse::file(
+                doc.path.clone(),
+                words.collect::<Vec<_>>().join("\n"),
+            )
         }
         let own = self.open.draft.iter().filter(|draft| draft.dirty());
         let groups = self.all_groups().filter(|group| group.dirty());

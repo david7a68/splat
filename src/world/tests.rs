@@ -81,6 +81,14 @@ impl Desk {
         texts.set_drafts(self.reader.draft_uses());
     }
 
+    fn lookup(&self) -> Reader {
+        let mut lookup = Reader::new(self.reader.texts().clone());
+        lookup.compact = true;
+        lookup.follow_index(Some(&self.campaign()), Some(&self.index), true);
+        lookup.open_item(self.item(HOB));
+        lookup
+    }
+
     fn item(&self, path: &str) -> &Item {
         &self.index.items[self.index.at_path(path).unwrap()]
     }
@@ -285,11 +293,13 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
         let added = "From another machine.\n";
         let later = desk.read(HOB) + added;
         desk.put(HOB, &later);
-        desk.undo().unwrap();
-        assert_eq!(desk.read(HOB), back + added, "{name}");
-        let ticket = desk.reader.acts.next(false).unwrap().0;
-        design::acts::travel(&mut desk.reader, |reader| &mut reader.acts, ticket, true);
-        assert_eq!(desk.read(HOB), later, "{name}");
+        for (redo, expected) in [(false, back + added), (true, later)] {
+            let ticket = desk.reader.acts.next(redo).unwrap().0;
+            let why =
+                design::acts::travel(&mut desk.reader, |reader| &mut reader.acts, ticket, true);
+            assert_eq!(why, None, "{name}");
+            assert_eq!(desk.read(HOB), expected, "{name}");
+        }
 
         // A file that cannot be read, or is gone, is not written and not made again.
         for broken in [Some("---\nsplat_schema: 2\nsplat_id: [\n---\n"), None] {
@@ -385,8 +395,31 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
         assert_eq!(shown(&desk).as_deref(), Some("asleep"));
         desk.reader.overwrite_field(status);
         assert_eq!(desk.read(HOB), with("missing"));
+        desk.hold();
         desk.undo().unwrap();
         assert_eq!(desk.read(HOB), with("asleep"));
+    }
+
+    // A pending edit in Lookup protects that property, even after an unrelated paragraph.
+    for field in [status, InlineField::Occupation] {
+        let mut desk = Desk::hob(&[]);
+        WRITES[0].1(&mut desk);
+        let written = desk.read(HOB) + "At the gates.\n";
+        desk.put(HOB, &written);
+        desk.load();
+        let mut lookup = desk.lookup();
+        lookup.press_change(field.key());
+        lookup.set_field_text(field, "wounded");
+        desk.reader.texts().set_drafts(lookup.draft_uses());
+        if field == status {
+            assert!(desk.undo().unwrap_err().contains("Status"));
+            assert_eq!(desk.read(HOB), written);
+        } else {
+            desk.undo().unwrap();
+            assert_eq!(desk.read(HOB), hob() + "At the gates.\n");
+        }
+        lookup.save_field(field);
+        assert!(desk.read(HOB).contains("wounded"));
     }
 
     // An open field with no words of the DM takes the value of the file, also after an Undo.
@@ -762,7 +795,19 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.put(HOB, &hob().replace("\n## Log\n", ""));
     desk.reader.save_log();
     let line = "\n## Log\n\n- [[Session 1]], Day 2: Told who burned the ropes.\n";
-    assert_eq!(desk.read(HOB), hob().replace("\n## Log\n", line));
+    let first = hob().replace("\n## Log\n", line);
+    assert_eq!(desk.read(HOB), first);
+    desk.load();
+    let mut lookup = desk.lookup();
+    lookup.add_to_log();
+    lookup.set_log_words("Second entry.");
+    lookup.save_log();
+    assert!(
+        desk.undo().is_err(),
+        "the second entry still needs its heading"
+    );
+    assert_eq!(desk.read(HOB), format!("{first}- Second entry.\n"));
+    desk.put(HOB, &first);
     desk.crash();
     desk.show(HOB);
     assert!(desk.reader.log_view(desk.item(HOB), &desk.index).is_none());

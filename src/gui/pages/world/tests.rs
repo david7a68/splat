@@ -2500,9 +2500,23 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     assert_eq!(read_note(&file), saved);
     shell.click("Status");
     shell.press("enter");
-    assert!(read_note(&file).contains("Watching"));
+    let watching = read_note(&file);
+    assert!(watching.contains("Watching"));
     shell.click("Undo change to Status");
     assert_eq!(read_note(&file), saved);
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&file), watching);
+    shell.press("ctrl-z");
+    assert_eq!(read_note(&file), saved);
+    let outside = watching.replace("Watching", "Gone");
+    std::fs::write(&file, &outside).unwrap();
+    shell.press("ctrl-shift-z");
+    assert_eq!(read_note(&file), outside);
+    shell.expect_unclipped("Redo change to Status");
+    shell.capture("world-status-autosave__01-retry-redo__1200x800");
+    std::fs::write(&file, &saved).unwrap();
+    shell.click("Redo change to Status");
+    assert_eq!(read_note(&file), watching);
 }
 
 #[test]

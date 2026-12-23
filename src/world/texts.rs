@@ -94,15 +94,26 @@ pub struct TextView {
 /// Unsaved words outside the shared texts: the note that they belong to, and its file.
 pub struct DraftUse {
     pub note: Option<Uuid>,
+    pub(super) field: Option<super::InlineField>,
     pub path: String,
     pub words: String,
 }
 
 impl DraftUse {
+    pub fn file(path: String, words: String) -> Self {
+        Self {
+            note: None,
+            field: None,
+            path,
+            words,
+        }
+    }
+
     pub fn of(index: Option<&ContentIndex>, note: Option<Uuid>, words: &str) -> Self {
         let path = index.and_then(|index| Some(&index.items[index.position(note?)?].entry.path));
         Self {
             note,
+            field: None,
             path: path.cloned().unwrap_or_default(),
             words: words.to_owned(),
         }
@@ -874,6 +885,21 @@ impl Texts {
         self.commit(campaign, relative, before, draft.to_owned())
     }
 
+    fn replace(
+        campaign: &Campaign,
+        relative: &str,
+        before: &str,
+        after: &str,
+    ) -> Result<WriteUndo, String> {
+        let path = crate::library::note_path(&campaign.path, relative)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Texts has checked the open draft or the exact baseline for repair"
+        )]
+        crate::file_act::replace(Some(&campaign.path), &path, before, after)
+            .map_err(|error| error.note_words(relative))
+    }
+
     fn commit(
         &self,
         campaign: &Campaign,
@@ -883,14 +909,9 @@ impl Texts {
     ) -> Result<Written, String> {
         let mut undo = None;
         if after != before {
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "Texts has checked the open draft or the exact baseline for repair"
-            )]
-            let (_, wrote) =
-                crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;
+            splat::content::Entry::parse(relative, &after)?;
+            undo = Some(Self::replace(campaign, relative, &before, &after)?);
             self.file_written(&campaign.path.join(relative));
-            undo = WriteUndo::of(&wrote);
             self.store.borrow_mut().writes += 1;
         }
         Ok(Written {
@@ -908,7 +929,7 @@ impl Texts {
         undo: &WriteUndo,
     ) -> Result<WriteUndo, String> {
         self.save_first(campaign, note)?;
-        self.restore_note(campaign, relative, undo, || {
+        self.restore_note(campaign, relative, undo, |drafts| {
             let now = super::file_fault::read_note(&campaign.path, relative)?;
             let changed = || format!("{relative} changed. Nothing was put back.");
             if file_id(relative, &now) != Some(note) {
@@ -920,15 +941,20 @@ impl Texts {
                 return Err(changed());
             }
             if splat::content::file_id(&now).whole().is_some() {
-                splat::content::Entry::parse(relative, &back)?;
+                let restored = splat::content::Entry::parse(relative, &back)?;
+                let current = splat::content::Entry::parse(relative, &now)?;
+                let mut fields = drafts
+                    .iter()
+                    .filter(|d| d.note == Some(note))
+                    .filter_map(|d| d.field);
+                if let Some(field) = fields.find(|f| f.read(&current) != f.read(&restored)) {
+                    return Err(format!(
+                        "{relative} has unsaved changes to {}. Save them first.",
+                        field.name()
+                    ));
+                }
             }
-            let path = crate::library::note_path(&campaign.path, relative)?;
-            #[allow(
-                clippy::disallowed_methods,
-                reason = "the note and its draft were checked"
-            )]
-            crate::file_act::replace(Some(&campaign.path), &path, &now, &back)
-                .map_err(|error| error.note_words(relative))
+            Self::replace(campaign, relative, &now, &back)
         })
     }
 
@@ -938,7 +964,7 @@ impl Texts {
         relative: &str,
         undo: &WriteUndo,
     ) -> Result<(), String> {
-        self.restore_note(campaign, relative, undo, || {
+        self.restore_note(campaign, relative, undo, |_| {
             crate::file_act::restore_entry(undo, &campaign.path, relative)
         })
     }
@@ -948,7 +974,7 @@ impl Texts {
         campaign: &Campaign,
         relative: &str,
         undo: &WriteUndo,
-        write: impl FnOnce() -> Result<T, String>,
+        write: impl FnOnce(&[DraftUse]) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut store = self.store.borrow_mut();
         let path = campaign.path.join(relative);
@@ -962,7 +988,7 @@ impl Texts {
                 }
             }
         }
-        let inverse = write()?;
+        let inverse = write(&store.drafts)?;
         store.writes += 1;
         if let Some(id) = owners[1]
             && let Some(text) = store.at_path(campaign.id, id, &path)
