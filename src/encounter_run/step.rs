@@ -11,6 +11,8 @@ pub(super) struct Step {
     pub cast: Option<rolling::Cast>,
     /// The attacks and saves whose spell is cast while this step stands.
     pub spells: Vec<u64>,
+    /// The actions whose use is spent while this step stands.
+    pub uses: Vec<u64>,
     /// The numbers that this step applied. Undo gives them back.
     pub numbers: dock::Applied,
     /// A turn starts with this act. Its creature can be the one that had the turn before it.

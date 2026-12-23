@@ -725,7 +725,14 @@ impl State {
             let lines = if rolled { &mut rolls } else { &mut self.log };
             lines.push(line);
         }
-        Ok(self.turn_line(rolls))
+        let line = self.turn_line(rolls.clone());
+        // The header says them with the reminders of this turn.
+        let own = format!("{}: ", self.participants[starting].shown_name());
+        self.said.extend(rolls.iter().map(|roll| {
+            let roll = roll.strip_prefix(&own).unwrap_or(roll);
+            roll.trim_end_matches('.').to_owned()
+        }));
+        Ok(line)
     }
 
     /// A creature that is not here never has the turn while another one can act.

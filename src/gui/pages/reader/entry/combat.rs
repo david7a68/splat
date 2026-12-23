@@ -85,7 +85,7 @@ impl Reading {
             state: self.state.clone(),
             sections: Vec::new(),
             counters: counters
-                .filter(|c| matches!(c.time(), Some(Time::Uses { .. })))
+                .filter(|c| matches!(c.time(), Some(Time::Uses { .. } | Time::Recharge { .. })))
                 .cloned()
                 .collect(),
             change: Rc::new(change),
@@ -207,9 +207,6 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
     let of_source =
         |c: &&Condition| matches!(c, Condition::Effect(e) if e.from.as_deref() == Some(source));
     let condition = card.counters.iter().find(of_source)?;
-    let Some(Time::Uses { uses, left }) = condition.time() else {
-        return None;
-    };
     let name = condition.name();
     let button = |restore: bool, words: String, label: String| {
         let id = format!("counter-{source}-{restore}");
@@ -224,6 +221,27 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
             .hint(label)
             .on_click(move |_, window, cx| change(&press, window, cx))
     };
+    let row = |spend: kit::Button, restore: kit::Button| {
+        let row = kit::h_flex().gap(XS).child(spend).child(restore);
+        Some(row.into_any_element())
+    };
+    let (uses, left) = match condition.time()? {
+        Time::Uses { uses, left } => (uses, left),
+        Time::Recharge { spent, .. } => {
+            let (words, label) = match spent {
+                true => ("Spent", format!("{name} is spent")),
+                false => ("Ready", format!("Mark {name} spent")),
+            };
+            let spend = button(false, words.to_owned(), label)
+                .reserve_label("Ready")
+                .blocked(spent.then_some("It rolls at the start of the turn."));
+            let restore = button(true, String::new(), format!("Mark {name} ready"))
+                .icon(icons::REFRESH)
+                .blocked((!spent).then_some("It is ready."));
+            return row(spend, restore);
+        }
+        _ => return None,
+    };
     let pips = (0..uses.min(9)).map(|i| if i < left { "●" } else { "○" });
     let label = if left == 0 {
         format!("{name} · all {uses} spent")
@@ -236,8 +254,7 @@ fn counter(out: &Out<'_>, source: &str) -> Option<AnyElement> {
     let restore = button(true, String::new(), format!("Restore {name}"))
         .icon(icons::REFRESH)
         .blocked((left == uses).then_some("All uses available."));
-    let row = kit::h_flex().gap(XS).child(spend).child(restore);
-    Some(row.into_any_element())
+    row(spend, restore)
 }
 
 pub(super) fn paragraph(out: &mut Out<'_>, prose: &SharedString) -> bool {

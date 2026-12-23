@@ -1,6 +1,7 @@
 use super::{IconButton, TextField};
 use crate::gui::icons;
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, colors};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     SharedString, Styled, Window, px,
@@ -220,6 +221,8 @@ impl RenderOnce for Stepper {
             Accept,
             Cancel,
         }
+        // With nothing to put back, Escape is for the panel or the page around the field.
+        let puts_back = entry.read(cx).typed.is_some() || field.on_escape.is_some();
         let typing = entry.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
             if locked {
@@ -298,7 +301,9 @@ impl RenderOnce for Stepper {
             .on_change(move |words, w, c| on_change(Edit::Type(words), w, c))
             .on_enter(move |w, c| enter(Edit::Accept, w, c))
             .on_blur(move |w, c| leave(Edit::Accept, w, c))
-            .on_escape(move |w, c| cancel(Edit::Cancel, w, c));
+            .when(puts_back, |well| {
+                well.on_escape(move |w, c| cancel(Edit::Cancel, w, c))
+            });
         let controls = super::h_flex()
             .capture_action(move |_: &gpui_component::input::MoveUp, window, cx| {
                 cx.stop_propagation();

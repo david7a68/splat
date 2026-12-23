@@ -728,7 +728,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - A wrong number keeps its words in the well and says why: `Enter a whole number.`,
   `Enter a change other than zero.` or `Enter 1 to 20.` When an action needs confirmation, use
   `Stepper::review` to keep the rejected words with the proposal and block the action.
-- Escape restores the accepted number, unless the form takes Escape itself (`on_escape`).
+- Escape restores the accepted number, unless the form takes Escape itself (`on_escape`). With nothing to
+  restore, Escape goes on to the panel or the page.
 - Up and Down in the well step the value, as + and − do. The wheel and the touchpad always scroll: a
   scroll never changes a value.
 - At a limit, − or + is disabled. Its reason is an enclosing lock's, then a warning's, then the limit
@@ -2749,7 +2750,8 @@ The accessible name holds every word. Each part has its own press:
 | Another effect, `2 more`, a count of rounds | Opens Conditions. A count that hides something that waits opens the row's menu |
 | `time is up` | Removes the effect |
 | A count of uses | Spends one; at 0 opens the row's menu |
-| A recharge | Marks it spent, or rolls it |
+| A recharge | Marks it spent. A spent one that rolls at a turn opens the row's menu, and another one rolls |
+| `Failed · Saved` | Records the open save of a target |
 | `Save DC 12` | Rolls the concentration save, or opens the row's menu when there is no bonus |
 | `Apply 8 damage` | Applies the number that the DM left on the row |
 | `Save needed: 9 damage` | Opens the row's menu for the ruling: `Full`, `Half` or `Drop` |
@@ -2944,7 +2946,9 @@ Words read `Bless 9`, `Bless · last round`, `Bless · time is up`, `Legendary a
 `Fire Breath ready` and `Fire Breath spent`. On the row that has the turn, an effect of that turn comes first. A
 counter that is full does not show in the roster. The row's menu has the same moves under `Counters`.
 
-A recharge roll says its result in the footer until the next step. After damage to a row that concentrates, each
+The first roll of an action with a recharge or with uses per day spends one, as its own Undo step
+(`Run::use_of`). The card shows `Ready` or `Spent` beside the action. At the start of the turn the header's
+reminder says the roll: `Fire Breath: rolled 3, still spent`. After damage to a row that concentrates, each
 hit adds one save, saved with the run. The oldest shows first, and the menu says how many more are due. A failed
 save or the end of concentration ends them all. Another row's step ends none, and Undo of a hit takes back the
 save it added.
@@ -2978,9 +2982,10 @@ same target.
 Undo. No roll and no save result stays beside a number that it did not make.
 
 **A save.** Click each target, the caster too. A creature with a modifier rolls at once. A player or a creature
-without one shows `Save needed`, and the row's menu records the result. A made save takes half or nothing by the
+without one shows `Failed · Saved` on its row. `F` and `H` answer for the row that the action's hint names, and
+the keyboard goes to the next one. `All others failed` records the rest. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
-own share, and Enter applies them all. Damage waits while a target still needs a save.
+own share, and Enter applies them all. Damage waits while a target still needs a save, and one line names them.
 
 **Undo of the damage** gives an attack or a save back as it stood before the step: its rolls, its targets, the
 number in Amount, and a spell that has not started.

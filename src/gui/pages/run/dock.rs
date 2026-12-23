@@ -108,11 +108,11 @@ pub(super) fn render(
     let temp = button(
         "run-temp-hp",
         "Temp HP",
-        "Replace temporary HP with this amount (Alt+T)",
+        "Give this amount as temporary HP. A higher value stays (Alt+T)",
         Some(Act::TempHp),
         cx,
     )
-    .name("Replace temporary HP");
+    .name("Give temporary HP");
     let name = |ty| {
         let line = kit::text::one_line(ty, c.accent, title.clone());
         let line = super::cut("run-panel-title", line, title.clone());
@@ -250,10 +250,26 @@ pub(super) fn amount_feedback(
     panel: Panel,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if let Some(reason) = run.amount_refusal() {
+    let (open, all) = (run.open_saves().len(), run.targets().len());
+    let fail = (open > 0 && all > 1).then(|| {
+        let words = match open == all {
+            true => "All failed",
+            false => "All others failed",
+        };
+        kit::Button::secondary("run-fail-saves", words)
+            .density(Density::Read)
+            .fit()
+            .hint("Record a failed save for each target that has none.")
+            .on_click(on_run(cx, Run::fail_open_saves))
+    });
+    let refusal = run.amount_refusal().map(|reason| {
         let warning = colors().result.warning;
         let status = kit::Status::new(icons::WARN, reason.to_owned(), warning);
-        return Some(kit::target(kit::status(&status), reason.to_owned()).into_any_element());
+        kit::target(kit::status(&status), reason.to_owned())
+    });
+    if fail.is_some() || refusal.is_some() {
+        let line = kit::flex_row().flex_wrap().items_center().gap(theme::S);
+        return Some(line.children(fail).children(refusal).into_any_element());
     }
     if let Some(button) = overrule(run, cx).filter(|_| !run.page.hide_panel) {
         return Some(kit::h_flex().child(button).into_any_element());

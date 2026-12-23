@@ -345,7 +345,10 @@ fn initiative_rows(
         .on_change(on_value(cx, move |run, words: &str| {
             run.edit_total(index, words);
         }))
-        .on_enter(on_run_plain(cx, set));
+        .on_enter(on_run_plain(cx, set))
+        .when(run.typed(&p.key, Field::Total).is_some(), |field| {
+            field.on_escape(on_run_plain(cx, move |run| run.cancel_total(index)))
+        });
     let button = kit::Button::secondary("run-set-initiative", "Set initiative")
         .density(Density::Read)
         .blocked(reason)
@@ -448,12 +451,12 @@ fn typed_row(run: &Run, p: &Participant, field: Field, cx: &mut Context<SplatRoo
         }))
         .on_enter(set(cx));
     // A note can be long, so Escape leaves its words.
-    let entry = match field {
-        Field::Note => entry,
-        _ => entry.on_escape(on_run_plain(cx, move |run| {
+    let changed = field != Field::Note && run.typed(&p.key, field).is_some();
+    let entry = entry.when(changed, |entry| {
+        entry.on_escape(on_run_plain(cx, move |run| {
             run.take_typed(&left, field);
-        })),
-    };
+        }))
+    });
     let button = kit::Button::secondary(named("-button"), words)
         .density(Density::Read)
         .blocked(blocked)
