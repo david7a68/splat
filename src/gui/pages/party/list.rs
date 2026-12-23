@@ -80,6 +80,7 @@ pub(super) fn list(
     let current = root.app.party.current().map(|member| member.to_string());
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
+    kit::pane_step::home(state.keys.focus_handle(cx), window, cx);
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
     let index = state.index.of(&glances, ids);
     let count = index.len();
@@ -349,7 +350,7 @@ impl<'a> Member<'a> {
             .gap(XS)
             .flex_none()
             .child(kit::hp::readout(g.hp, g.max_hp))
-            .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
+            .children((g.temp > 0).then(|| kit::hp::temp(g.temp, room >= px(230.))));
         let named = (g.temp == 0 && room >= px(140.)) || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
             if named {

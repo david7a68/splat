@@ -346,7 +346,8 @@ pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>
                 if matches!(event, Event::Start(Tag::BlockQuote(_)))
                     && body[range.clone()].starts_with("> [!note]- Splat data")
                 {
-                    return Some(("Splat data".into(), range));
+                    // The words below the data are the note's own.
+                    return Some(("Overview".into(), range));
                 }
                 if !matches!(
                     event,

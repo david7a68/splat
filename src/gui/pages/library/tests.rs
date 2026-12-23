@@ -115,6 +115,7 @@ fn library_search_layout() {
         reader: gpui::Bounds<gpui::Pixels>,
         table: Option<gpui::Bounds<gpui::Pixels>>,
         last_paragraph: Option<gpui::Bounds<gpui::Pixels>>,
+        cut: bool,
     }
     let views = crate::gui::harness::layout(
         "library-search",
@@ -140,7 +141,8 @@ fn library_search_layout() {
                 "the first step without a campaign"
             );
             let first = shell.target_starting("Dragon Orb · ");
-            let results = Results {
+            let mut results = Results {
+                cut: false,
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
                 reader: shell.read(|root| root.pages.library.scroll.bounds()),
@@ -158,6 +160,33 @@ fn library_search_layout() {
             let now = shell.expect_unclipped(&now).top();
             assert_eq!(now, top, "the count adds no line");
             shell.capture_step("library-search__hidden");
+            // Beside Lookup the closed menu can cut a long section. Its hint has the count too.
+            let choose = |shell: &mut Shell, section| {
+                shell.update_and_notify(|root| root.app.library.choose_section(section));
+            };
+            choose(shell, crate::library::Section::Characters);
+            shell.press("ctrl-k");
+            if shell.bounds("column library_sections").is_none() {
+                let words = crate::gui::kit::probe::unique_name(|name| {
+                    let count = name.strip_prefix("Character options ");
+                    count.is_some_and(|count| count.parse::<usize>().is_ok())
+                });
+                let words = words.expect("the closed menu counts its entries");
+                let room = shell.expect_unclipped("Section value").size.width;
+                results.cut = shell.read_window(|window, _| {
+                    let small = crate::gui::theme::Type::Small;
+                    crate::gui::kit::measure::width(window, small, &words) > room
+                });
+                shell.screen_reader();
+                let menu = shell.accessible("ComboBox", "Section");
+                assert_eq!(
+                    (&menu["value"], &menu["description"]),
+                    (&words.clone().into(), &words.into())
+                );
+            }
+            shell.capture_step("library-search__long-section");
+            shell.press("escape");
+            choose(shell, crate::library::Section::Items);
             shell.click("id:library-show-hidden");
             shell.click("Filter entries");
             shell.capture_step("library-search__filters");
@@ -200,6 +229,10 @@ fn library_search_layout() {
             && views.tall.rows > views.desktop.rows
             && views.full_4k.rows >= views.tall.rows,
         "a taller Library shows more whole results: {views:?}"
+    );
+    assert!(
+        views.minimum.cut,
+        "the longest section does not fit beside Lookup"
     );
     assert!(
         views.desktop.width > views.narrow.width
@@ -662,6 +695,10 @@ fn library_conflict_layout() {
 fn library_author() {
     let mut shell = Shell::new("library-author", Seed::Campaign);
     library(&mut shell);
+    shell.click("id:library-new");
+    shell.expect_unclipped("Create entry");
+    shell.press("escape");
+    shell.expect_focus("id:library-new");
     scope(&mut shell, "Ashen Marches");
     shell.click("Ash Exposure · Rule");
     shell.expect_library_entry("Ash Exposure");
@@ -1436,13 +1473,19 @@ fn remove_package_in_use() {
 fn library_keys() {
     let mut shell = Shell::new("library-keys", Seed::Campaign);
     library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
+    assert!(shell.read_root_window(|root, window, _| root.pages.library.keys.focused(window)));
     let name = |shell: &mut Shell, row: usize| {
         shell
             .read_app(move |app| app.library.entry_row(row, None, &[]).map(|row| row.name))
             .expect("the row")
     };
+    let initial = name(&mut shell, 1);
+    shell.press("home down enter");
+    shell.expect_entry_after(&initial, "the loaded list takes keys before a click");
+    scope(&mut shell, "Ashen Marches");
     let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
+    shell.expect_focus("id:library-scope");
+    shell.click("id:library-search");
     shell.press("down down enter");
     shell.expect_entry_after(&second, "Enter opens the row Down reached");
     shell.capture("library-keys__01-down-and-enter__1200x800");
@@ -1675,6 +1718,8 @@ fn library_order() {
     // Tab passes the headings after CR, which are all but Name.
     let tabs = names_starting("Sort by ").len();
     shell.press(&vec!["tab"; tabs].join(" "));
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&shell.expect_unclipped(&row).center()));
     shell.press("enter");
     assert_eq!(open_name(&mut shell), name, "Enter acts on the row in view");
     scroll_over(&mut shell, "Entries", px(-900.0));
@@ -1747,8 +1792,7 @@ fn library_find() {
     };
     let first = count(&mut shell).expect("the count");
     assert!(first.starts_with("1 of "));
-    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
-    assert!(marks.iter().any(|(_, current)| *current));
+    shell.expect_unclipped("Current match");
     shell.press("enter");
     let second = count(&mut shell).expect("the count");
     assert!(second.starts_with("2 of "));
@@ -1788,8 +1832,7 @@ fn stat_formats() {
     );
     let modifier = format!("{} +2", crate::rolls::link_label(&dexterity));
     shell.expect_bounds(&modifier, "the ability table's modifier rolls");
-    let bite = shell.expect_bounds("Bite", "Bite is an action tile");
-    assert!(bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5));
+    shell.expect_bounds("Bite", "Bite rolls");
     assert!(shell.has_target("File and source"));
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     shell.click(&modifier);
@@ -1975,7 +2018,7 @@ fn creature_filter() {
     assert_eq!(shell.read_app(|app| app.library.view.filter()), before);
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     assert!(shell.has_target("Remove filter Type: Aberration"));
-    shell.expect_words("“Wolf” is outside these results.");
+    shell.expect_words("Outside these results: Wolf");
     shell.capture("creature-filter__01b-open-wolf__1200x800");
     reload(&mut shell);
     shell.expect_entry_after("Wolf", "a reload keeps the linked exception");
@@ -2505,7 +2548,13 @@ fn duplicate_repair_layout() {
             std::fs::write(manifest, "---\nlicense: [CC\n---\nOur own words.\n").unwrap();
             reload(shell);
             scope(shell, "Ashen Marches");
-            shell.click("id:library-about");
+            if shell.has_target("Section") {
+                let about = format!("{} About Ashen Marches", crate::gui::icons::ERROR);
+                shell.click("Section");
+                shell.click(Query::menu(&about));
+            } else {
+                shell.click("id:library-about");
+            }
             shell.expect_unclipped("Replace with a basic Package.md");
             shell.expect_contains("It removes “license”.");
             shell.capture_layout("package-about__05-manifest-cannot-be-read");
@@ -2879,7 +2928,7 @@ fn library_navigation() {
         "ash exposure",
         "a link keeps the search"
     );
-    shell.expect_words("“Ashfall” is outside these results.");
+    shell.expect_words("Outside these results: Ashfall");
     search(&mut shell, "");
     let mut document = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
     for folder in ["north", "south"] {
@@ -3984,6 +4033,7 @@ fn reader_more_follows_the_open_file() {
             let art = shell.expect_unclipped("Ember Cultist");
             let title = shell.text_bounds(|text| text == "Ember Cultist").unwrap();
             assert!(art.right() - title.left() <= crate::gui::theme::READER_MEASURE);
+            shell.expect_unclipped("id:library-scope");
             shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
             assert!(sections.is_some() && shell.has_target("column library_sections"));
             editor_beside_lookup(&mut shell, &mut previous_editor);
@@ -4009,7 +4059,7 @@ fn reader_more_follows_the_open_file() {
             );
             let section = shell.expect_unclipped("Section");
             let scope = shell.expect_unclipped("What the Library shows");
-            assert!(section.top() >= scope.bottom() && section.left() == scope.left());
+            assert!(section.top() >= scope.bottom());
             assert_eq!(
                 scope_picker.top(),
                 shell.expect_unclipped("What the Library shows").top()

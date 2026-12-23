@@ -341,9 +341,12 @@ pub fn turn(state: &mut super::State, edge: Edge, whose: usize) -> Result<Vec<St
     };
     let (whose, acts) = (turn.key.clone(), turn.takes_turns());
     let mut lines = Vec::new();
-    // One that is out rolls no recharge and gets no uses back.
-    let rows = state.participants.iter_mut();
-    for p in rows.filter(|p| acts || p.key != whose) {
+    // Time stands still for a removed creature. One that is out rolls no recharge and gets no uses
+    // back.
+    let order = &state.order;
+    let rows = state.participants.iter_mut().enumerate();
+    let rows = rows.filter(|(row, p)| order.contains(row) && (acts || p.key != whose));
+    for (_, p) in rows {
         let (key, name) = (p.key.clone(), p.shown_name());
         for condition in &mut p.conditions {
             if let Condition::Effect(effect) = condition
@@ -380,12 +383,15 @@ pub fn passed(state: &super::State, spans: &[(i64, i64)]) -> Vec<String> {
         let passed = timed
             .iter()
             .filter(|(count, _)| from >= count && to < count);
-        Vec::from_iter(passed.map(|(_, condition)| format!("{}.", condition.words())))
+        Vec::from_iter(passed.map(|(_, condition)| condition.words()))
     };
     spans.iter().flat_map(own).collect()
 }
 
+/// The counters of the words that the reader shows. A counter says its paragraph there, and the
+/// reader finds it by that number.
 pub fn from_stat_block(body: &str) -> Vec<Condition> {
+    let body = &*splat_content::content::uses::without_comments(body);
     let counter = |name: &str, time, from| {
         let own = Clock {
             by: None,

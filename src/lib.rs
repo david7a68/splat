@@ -670,15 +670,17 @@ impl Splat {
             .err()
     }
 
-    fn make_house_rule_note(&mut self) {
-        let Some(campaign) = self.campaigns.active_campaign() else {
-            return;
-        };
+    fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {
+        let campaign = self.campaigns.active_campaign()?;
         match self.encounters.make_house_rule_note(&campaign) {
-            Ok(_) => self.read_files_again(),
+            Ok(()) => {
+                self.read_files_again();
+                Some(self.encounters.made_rule()?.id)
+            }
             Err(error) => {
                 self.encounters.say_settings_error(error);
                 self.open_campaign(CampaignTab::RunSettings);
+                None
             }
         }
     }
@@ -717,26 +719,22 @@ impl Splat {
         }
     }
 
-    fn add_tracker_act_to_timeline(&mut self) {
-        let Some(made) = self.trackers.event_to_add() else {
-            return;
-        };
+    fn add_tracker_act_to_timeline(&mut self) -> Option<design::ResultOrder> {
+        let made = self.trackers.event_to_add()?;
         let event = self.timeline.add(timeline::Kind::Event, made.session);
         self.timeline.edit_event(&event, |added| {
             added.title.clone_from(&made.title);
             added.notes.clone_from(&made.words);
         });
         let runs = self.encounters.saved_runs();
-        let Some(ticket) = self
+        let ticket = self
             .timeline
-            .record_added(&event, Some("the Timeline"), &runs)
-        else {
-            return;
-        };
+            .record_added(&event, Some("the Timeline"), &runs)?;
         self.trackers.event_added(made, event.clone(), ticket);
         self.timeline.acts.offer("Show event", move |book| {
             book.asks.push(Ask::Event(event.clone()));
         });
+        Some(ticket)
     }
 
     fn search_lookup(&mut self) {
@@ -834,16 +832,15 @@ impl Splat {
         }
     }
 
-    fn sheet_preview(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
-        let record = self.party.sheet(self.party.selected_sheet()?)?;
-        rolls::RollSource::sheet_preview(ctx, record)
+    fn selected_record(&self) -> Option<&character::EntitySnapshot> {
+        self.party.sheet(self.party.selected_sheet()?)
     }
 
     fn rail_roll(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
         self.rail_preview.as_ref()?;
         self.number_preview()
             .cloned()
-            .or_else(|| self.sheet_preview(ctx))
+            .or_else(|| rolls::RollSource::sheet_preview(ctx, self.selected_record()?))
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
@@ -864,7 +861,10 @@ impl Splat {
                 run.roll_link(ask);
                 None
             }
-            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
+            None => {
+                let selected = self.selected_record().map(|r| r.definition.splat_id);
+                rolls::preview(ctx, &ask, selected).map(|result| (campaign, result))
+            }
         };
     }
 
@@ -1088,7 +1088,7 @@ impl Splat {
     }
 
     fn show_event(&mut self, id: &str) {
-        self.timeline_page.reveal(id, &self.timeline);
+        self.timeline_page.reveal(id, &mut self.timeline);
         self.page = Page::Timeline;
     }
 
@@ -1187,7 +1187,7 @@ impl Splat {
                 }
             }
             lookup::WrittenIn::Event(id) => {
-                let (words, book) = (self.lookup.query(), &self.timeline);
+                let (words, book) = (self.lookup.query(), &mut self.timeline);
                 self.timeline_page.open_written(&id, book, words, excerpt);
                 self.page = Page::Timeline;
             }
@@ -1503,8 +1503,6 @@ impl Splat {
         if left == Page::Sessions {
             // The note can have changed there, so an old caret could be inside a line.
             self.sessions.fresh_focus_in_panel();
-        } else if self.page != Page::Sessions {
-            self.sessions.return_focus_to_note();
         }
         Some(left)
     }

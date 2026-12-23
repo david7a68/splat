@@ -2,7 +2,6 @@
 use super::*;
 use crate::encounter_run::Command;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
-use crate::gui::pages::trackers::tests::expect_focus;
 use crate::lookup::Place;
 
 #[test]
@@ -384,9 +383,21 @@ fn keys_move_between_tiles_and_grids() {
     ] {
         shell.press("f6");
         assert_eq!(pane(&mut shell).as_deref(), Some(want));
+        if want == "screen-tile-table-party-pane" {
+            assert!(tile_has_keyboard(&mut shell, "party"));
+        }
     }
     shell.press("shift-f6 shift-f6");
-    shell.expect_tile_focus("fight", "Shift+F6 goes back");
+    assert!(tile_has_keyboard(&mut shell, "fight"), "Shift+F6 goes back");
+    for key in ["shift-f10", "menu"] {
+        shell.press(key);
+        shell.expect_unclipped("Remove tab");
+        shell.press("escape");
+        assert!(
+            tile_has_keyboard(&mut shell, "fight"),
+            "{key} returns to its tile"
+        );
+    }
     for alt in [true, false] {
         hold_alt(&mut shell, alt);
         assert_eq!(
@@ -431,20 +442,20 @@ fn keys_move_between_tiles_and_grids() {
     shell.press("alt-1 shift-f6");
     assert_eq!(pane(&mut shell).as_deref(), Some("screen-page"));
     let more = "More actions for this session";
-    expect_focus(&mut shell, "Prep");
+    shell.expect_focus("Prep");
     for name in ["id:play-current", "Play session", more] {
         shell.press("tab");
-        expect_focus(&mut shell, name);
+        shell.expect_focus(name);
     }
     shell.press("enter escape");
-    expect_focus(&mut shell, more);
+    shell.expect_focus(more);
     shell.press("enter end enter");
     assert!(shell.notes_open(), "Notes is the last act of the menu");
     shell.press("ctrl-j");
     assert!(!shell.notes_open());
-    expect_focus(&mut shell, more);
+    shell.expect_focus(more);
     shell.press("shift-tab shift-tab enter end enter");
-    expect_focus(&mut shell, "id:play-current");
+    shell.expect_focus("id:play-current");
     shell.press("tab enter");
     let now = (shell.page(), shell.explicit_play());
     assert_eq!(now, (Page::Screen, session), "Enter plays the session");
@@ -493,6 +504,24 @@ fn a_narrow_room_pans_and_shows_the_focused_tile() {
     assert!(handle.offset().x < px(0.0), "Alt+Page Down pans");
 }
 
+/// Tiles at their least size beside a tile with more tabs than its line has room for.
+pub(super) const CROWDED: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 2, "rows": 2, "tabs": [{ "id": "view", "kind": "party" }] },
+  { "id": "fight", "col": 2, "row": 0, "cols": 2, "rows": 1, "tabs": [{ "id": "view", "kind": "run" }] },
+  { "id": "quick", "col": 2, "row": 1, "cols": 2, "rows": 1, "tabs": [{ "id": "view", "kind": "quick-actions" }] },
+  { "id": "plan", "col": 0, "row": 2, "cols": 4, "rows": 3, "tabs": [{ "id": "view", "kind": "encounters" }] },
+  { "id": "notes", "col": 4, "row": 0, "cols": 4, "rows": 5, "tabs": [
+    { "id": "clues", "kind": "section", "heading": "Secrets and clues" },
+    { "id": "threads", "kind": "section", "heading": "Open threads" },
+    { "id": "rolls", "kind": "rolls" } ] },
+  { "id": "log", "col": 8, "row": 0, "cols": 4, "rows": 5, "tabs": [
+    { "id": "log", "kind": "section", "heading": "What happened" },
+    { "id": "gate", "kind": "section", "heading": "The battle at the eastern gate" } ] } ] } ] }"#;
+
+/// The Party tile with room below its title for the words that say where the HP is from.
+const NARROW: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+  { "id": "party", "col": 0, "row": 0, "cols": 2, "rows": 5, "tabs": [{ "id": "view", "kind": "party" }] } ] } ] }"#;
+
 /// The six sizes of the starter grid, which has every place a table starts with. No tile moves
 /// when play starts.
 #[test]
@@ -505,6 +534,7 @@ fn starter_grid_layout() {
         };
         let title = "The long night at the harbour of the Burning Shrine";
         planned_harbour(shell, title, "At the pier below the old lighthouse");
+        shell.update_app(|app| app.sessions.add_to_plan("Shrine of Cinders"));
         shell.click("DM screen");
         for name in ["Prep", "Play session", "More actions for this session"] {
             shell.expect_unclipped(name);
@@ -544,11 +574,55 @@ fn starter_grid_layout() {
         }
         let last = row_press(shell, "table", "party", 4);
         shell.expect_unclipped(&last);
-        (scene.size.width, lookup.size.height)
+
+        write_screen(shell, NARROW);
+        shell.capture_layout("screen-party-source");
+        let title = shell.expect_unclipped("tab Party");
+        let source = shell.text_bounds(|text| text.ends_with(" ago"));
+        let source = source.expect("where the HP is from");
+        let below = source.top() >= title.bottom();
+        assert!(
+            !below || source.left() == title.left(),
+            "{source:?} {title:?}"
+        );
+
+        write_screen(shell, CROWDED);
+        shell.press("alt-5");
+        shell.capture_layout("screen-crowded");
+        let party = words_in(shell, "party");
+        let source = party.contains(" ago") || shell.has_target("Short rest");
+        let all = shell.whole_rows("screen-row-press-table-5:party-view-") == 5;
+        assert!(all || !source, "players first: {party}");
+        let whole = ["Rolls", "Open threads", "The battle at the eastern gate"].map(|name| {
+            let at = shell.unique_text(|text, _| text == name);
+            let drawn = at.expect("the name of the tab").1.size.width;
+            shell.update(|_, window, _| {
+                let whole = crate::gui::kit::measure::width(window, Type::Group, name);
+                drawn >= whole - px(1.)
+            })
+        });
+        click_in(shell, "notes", "Add tab");
+        shell.capture_layout("screen-add-tab");
+        let first = ["Entry", "Section"].map(|kind| shell.expect_unclipped(Query::menu(kind)));
+        assert!(first[0].top() < first[1].top());
+        // Of the other kinds, the ones that this grid does not have come first.
+        let kinds = ["Due", "Party", "Rolls"];
+        let kinds = kinds.map(|kind| shell.expect_bounds(Query::menu(kind), "the kind").top());
+        assert!(first[1].top() < kinds[0] && kinds.is_sorted(), "{kinds:?}");
+        (scene.size.width, lookup.size.height, whole, below)
     });
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
     assert!(views.tall.0 < views.full_4k.0);
+    assert!(
+        views.minimum.3 && !views.full_4k.3,
+        "the source is under the title, then beside it"
+    );
+    // A name is cut only in a line that has no room for all of them, and a long one gives way first.
+    assert_eq!(views.minimum.2, [true, false, false]);
+    assert_eq!(views.compact.2, [true, true, false]);
+    assert_eq!(views.desktop.2, [true; 3]);
+    assert_eq!(views.full_4k.2, [true; 3]);
 }
 
 #[test]

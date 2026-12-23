@@ -98,7 +98,7 @@ impl Step {
                 }
             )*};
         }
-        put!(count sides random loot last_change);
+        put!(count said sides random loot last_change);
         let (at, lines) = &self.log;
         let gone = if forward { 0 } else { lines.len() };
         let new = lines.iter().filter(|_| forward).cloned();

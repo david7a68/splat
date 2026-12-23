@@ -9,6 +9,7 @@ pub(in crate::gui::pages) mod visits;
 
 use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
+use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::card::Destination;
@@ -19,7 +20,7 @@ use crate::world::reader::LogView;
 use crate::world::texts::{Place, TextState, TextView};
 use crate::world::{InlineField, Nav, Passage, Reader, edit, stories};
 pub(crate) use choices::{creation_place, new_place_choices, place_choices};
-pub(super) use connections::{connections, needs_column};
+pub(super) use connections::{CONNECTIONS_WIDTH, connections, connections_width};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
     px,
@@ -262,12 +263,6 @@ impl Jump {
         let key = (self.campaign, id, self.passage);
         let limit = crate::places::KEPT + 1;
         recent_mut(&mut self.visits, key, limit, Default::default)
-    }
-
-    /// The control behind a Log line or a field that just closed.
-    pub(crate) fn back(&self, window: &Window) -> Option<gpui::FocusHandle> {
-        let log = || self.log_origin.back(window);
-        self.form_origin.back(window).or_else(log)
     }
 
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
@@ -534,15 +529,11 @@ pub(crate) fn render_reader(
         handle.is_some_and(|handle| handle.contains_focused(window, cx))
     };
     let (log_focused, text_focused) = (within(&jump.log, cx), within(&jump.text, cx));
-    let wide = jump.connections.as_ref().is_some_and(|view| view.wide);
     let beside = host == Host::World && root.pages.world.separate_connections;
     let mut column = kit::v_flex()
         .w_full()
         .relative()
         .pb(theme::L)
-        .when(beside && !wide, |column| {
-            column.max_w(theme::READER_MEASURE).ml_auto()
-        })
         .children(link_choices(root, host, index, cx))
         .child(kit::markdown::select::entry(
             host.id(("world-entry", id.as_u128() as u64)),
@@ -626,6 +617,15 @@ fn entry_text(
         own,
     );
     let links = index.clone();
+    let member = (host == Host::Lookup).then(|| {
+        let place = party::sheet::Host::Reader {
+            key: "lookup".into(),
+            find: root.pages.lookup.jump.find.clone(),
+            open: std::rc::Rc::new(follow_destination(host, cx)),
+        };
+        let room = root.pages.lookup.room - theme::SCROLL_BAR_WIDTH;
+        party::shown_member(root, id, &place, room, cx)
+    });
     let jump = host.jump(root);
     let view = EntryView::new(
         host.id(("world-entry", id.as_u128() as u64)),
@@ -647,16 +647,17 @@ fn entry_text(
         },
         links,
     );
-    view.when_some(text, |view, text| match host {
-        Host::World => view.editor(text),
-        Host::Lookup => view.text(text),
-    })
-    .related(related)
-    .on_note(follow_destination(host, cx))
-    .jump_in(&jump.scroll(id))
-    .lands(jump.asked.landing())
-    .find(&jump.find)
-    .into_any_element()
+    view.member(member.flatten())
+        .when_some(text, |view, text| match host {
+            Host::World => view.editor(text),
+            Host::Lookup => view.text(text),
+        })
+        .related(related)
+        .on_note(follow_destination(host, cx))
+        .jump_in(&jump.scroll(id))
+        .lands(jump.asked.landing())
+        .find(&jump.find)
+        .into_any_element()
 }
 
 fn plain_text(
@@ -878,9 +879,6 @@ fn text_editor(
     let editor_id = host.id(("world-text", id.as_u128() as u64));
     let editor = kit::NoteEditor::new(editor_id, now.clone(), links)
         .handle(&handle)
-        .when(host == Host::Lookup, |editor| {
-            editor.prose_width(theme::READER_MEASURE)
-        })
         .name("Text")
         .document(file)
         .file(std::path::Path::new(&item.entry.path))
@@ -1104,9 +1102,12 @@ fn title_line(
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
     let menu = super::files::title_menu(root, host, item, campaign, cx);
-    let head_words = if host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world"
-    {
-        entry::lookup_head(item, &facts.title, cx)
+    let object = host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world";
+    let member = object.then(|| party::member_line(root, id)).flatten();
+    // Another object opens in Library at the same match, and its title is not the same there.
+    let find = (!object || member.is_some()).then(|| host.jump(root).find.clone());
+    let head_words = if object {
+        entry::lookup_head(item, &facts.title, member, cx)
     } else {
         // A note that the DM can change has its type in the line of its values.
         let changes = edit::editable_text(item, index);
@@ -1124,12 +1125,15 @@ fn title_line(
         .gap(theme::XS)
         .child(row.children(actions))
         .children(menu.map(|menu| div().flex_none().child(menu)));
-    let title = kit::measure::width(window, theme::Type::Display, &facts.title);
+    let title = entry::title_width(&facts.title, &item.entry, window, cx);
     let head = div().flex_grow(1.0).flex_basis(title).min_w_0();
     kit::wrapping_row()
         .items_start()
         .gap_x(theme::M)
-        .child(head.max_w(width).child(head_words))
+        .child(
+            head.max_w(width)
+                .child(kit::find::searched(find.as_ref(), head_words)),
+        )
         .child(row)
         .into_any_element()
 }
@@ -1185,8 +1189,7 @@ fn log_field(
                 reader.set_log_words(words);
             }
         }))
-        .on_enter(enter)
-        .on_escape(escape);
+        .on_enter(enter);
     let add = if reminder { "Log and clear" } else { "Add" };
     let add = kit::Button::secondary(host.id("world-log-add"), add)
         .density(read)
@@ -1203,7 +1206,10 @@ fn log_field(
     let reminder = view.reminder;
     let reminder = reminder.map(|words| kit::secondary_text(format!("DM only · {words}")).w_full());
     let focus = focus_of(&mut host.jump(root).log, cx);
-    kit::wrapping_row()
+    kit::pane_step::form(Default::default(), escape)
+        .flex_row()
+        .flex_wrap()
+        .items_center()
         .gap(theme::S)
         .pt(theme::S)
         .max_w(theme::READER_MEASURE)

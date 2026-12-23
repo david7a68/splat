@@ -57,6 +57,9 @@ pub(super) struct Frame {
     pub ty: Type,
     pub line: Pixels,
     pub hole: Option<Range<usize>>,
+    /// The least height of the open text.
+    pub room: Option<Pixels>,
+    pub writing: Option<usize>,
     pub tables: table::Editor,
     pub headings: HeadingFolds,
 }
@@ -72,9 +75,10 @@ pub struct NoteState {
     pub(super) skip_spelling: Vec<Range<usize>>,
     shown_links: Vec<(Range<usize>, LinkTarget)>,
     prose: Type,
-    pub(super) rules: Rc<Vec<usize>>,
     pub(super) words: SharedString,
     pub(super) reveal: Option<Reveal>,
+    /// The text ends a page that this column scrolls (`NoteEditor::above`).
+    pub(super) page: Option<super::page::Page>,
     pub(super) edits: Vec<Edit>,
     pub(super) host: Host,
     pub(super) cache: Option<BodyRevision>,
@@ -90,6 +94,8 @@ pub struct NoteState {
     pub(super) goal: Option<Goal>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) probe: SourceProbe,
+    /// The empty line that waits for words. The last frame before a press gives it.
+    writing: Option<Stamped<NoteByte>>,
     pub(super) scroll: ScrollHandle,
     pub(super) origin: Point<Pixels>,
     pub(super) drop_area: Bounds<Pixels>,
@@ -100,7 +106,7 @@ pub struct NoteState {
     pub(super) folded: super::folds::Kept,
     pub(super) escape_armed: bool,
     fitted: Option<Type>,
-    refit: bool,
+    pub(super) refit: bool,
     _subscriptions: [Subscription; 5],
 }
 
@@ -211,9 +217,9 @@ impl NoteState {
             skip_spelling: Vec::new(),
             shown_links: Vec::new(),
             prose: Type::Prose,
-            rules: Rc::default(),
             words: SharedString::default(),
             reveal: None,
+            page: None,
             edits: Vec::new(),
             host: Host::default(),
             cache: None,
@@ -228,6 +234,7 @@ impl NoteState {
             goal: None,
             painted: None,
             probe: SourceProbe::default(),
+            writing: None,
             scroll: ScrollHandle::new(),
             origin: Point::default(),
             drop_area: Default::default(),
@@ -283,7 +290,7 @@ impl NoteState {
             (Some(_), _) => Type::Stat,
             (_, Some(BlockKind::Heading(level))) => {
                 let level = pulldown_cmark::HeadingLevel::try_from(level as usize);
-                level.map_or(Type::Prose, |level| heading_type(level, false))
+                level.map_or(Type::Prose, heading_type)
             }
             (_, Some(BlockKind::Table)) => Type::Mono,
             (_, Some(BlockKind::Code)) => return (Type::Mono, Type::Prose.line_px()),
@@ -359,33 +366,10 @@ impl NoteState {
         self.passage = Some((target(&self.model), bytes, until));
     }
 
-    pub(super) fn paint_passage(&self, window: &mut Window, cx: &App) {
-        let Some((kept, bytes, until)) = &self.passage else {
-            return;
-        };
-        if cx.background_executor().now() >= *until || *kept != target(&self.model) {
-            return;
-        }
-        let color = colors().found_current;
-        let open =
-            |input: &found::Input| input.range.start < bytes.end && bytes.start < input.range.end;
-        let Some(mut input) = self.find_input().filter(open) else {
-            for bounds in self.probe.tint(self.model.source(), bytes.clone(), window) {
-                window.paint_quad(gpui::fill(bounds, color));
-            }
-            return;
-        };
-        input.cell = None;
-        let range = bytes.start.max(input.range.start)..bytes.end.min(input.range.end);
-        let hit = found::Match {
-            block: 0,
-            anchor: range.start,
-            place: found::Place::Source(range),
-            source: None,
-        };
-        input.tint(&[hit], window.content_mask().bounds, cx, |_, bounds| {
-            window.paint_quad(gpui::fill(bounds, color));
-        });
+    pub(super) fn passage(&self, cx: &App) -> Option<Range<usize>> {
+        let (kept, bytes, until) = self.passage.as_ref()?;
+        let shows = cx.background_executor().now() < *until && *kept == target(&self.model);
+        shows.then(|| bytes.clone())
     }
 
     pub(super) fn owns_keys(&self, window: &Window, cx: &App) -> bool {
@@ -402,7 +386,7 @@ impl NoteState {
         self.input.read(cx).range_to_bounds(&(at..at))
     }
 
-    fn top_of(&self, at: usize, cx: &App) -> Option<Pixels> {
+    pub(super) fn top_of(&self, at: usize, cx: &App) -> Option<Pixels> {
         let open = self.bounds_at(at, cx).map(|line| line.top());
         open.or_else(|| self.probe.row_top(at))
     }
@@ -419,8 +403,19 @@ impl NoteState {
             Some(Reveal::Nearest) => return self.reveal,
             None => {}
         }
+        let line = self.line_in_view(kept, cx);
+        line.map(|(at, top)| Reveal::Keep(at, top))
+    }
+
+    /// The first line in view that `kept` leaves whole: where it is then, and how far it is below
+    /// the column's top. A note at its top has none.
+    pub(super) fn line_in_view(
+        &self,
+        kept: impl Fn(Range<usize>) -> Range<usize>,
+        cx: &App,
+    ) -> Option<(usize, Pixels)> {
         let (column, source) = (self.scroll.bounds(), self.model.source());
-        let (input, area) = (self.input.read(cx), self.input.read(cx).input_bounds());
+        let (input, open) = (self.input.read(cx), self.open_heights(cx));
         if self.origin.y >= column.top() {
             return None;
         }
@@ -428,7 +423,7 @@ impl NoteState {
         let mut rows = rows.take_while(|y| *y < column.bottom());
         rows.find_map(|y| {
             let place = point(column.center().x, y);
-            let at = if self.hole().is_some() && area.top() <= y && y < area.bottom() {
+            let at = if open.as_ref().is_some_and(|open| open.contains(&y)) {
                 self.source_byte(input.index_for_mouse_position(place).0)?
             } else {
                 self.now(self.probe.at(place)?)?.get()
@@ -437,7 +432,7 @@ impl NoteState {
             let line = start..source[at..].find('\n').map_or(source.len(), |end| at + end);
             let top = self.top_of(start, cx)? - column.top();
             let now = kept(line.clone());
-            (!line.is_empty() && now.len() == line.len()).then_some(Reveal::Keep(now.start, top))
+            (!line.is_empty() && now.len() == line.len()).then_some((now.start, top))
         })
     }
 
@@ -451,32 +446,6 @@ impl NoteState {
         self.caret_line(cx).filter(|caret| {
             !self.selecting() && caret.bottom() > column.top() && caret.top() < column.bottom()
         })
-    }
-
-    /// After a paint, brings the caret into the column's view. `true`: the column moved.
-    pub(super) fn after_paint(&mut self, cx: &App) -> bool {
-        let reveal = self.reveal.take().unwrap_or(Reveal::Nearest);
-        if self.refit {
-            self.reveal = Some(reveal);
-        }
-        let (column, offset) = (self.scroll.bounds(), self.scroll.offset());
-        let line = Type::Prose.line_px();
-        let caret = self.caret_line(cx).filter(|_| !self.model.holding());
-        let caret = caret.map(|caret| (caret.top() - line, caret.bottom() + line));
-        let y = match (reveal, caret) {
-            (Reveal::Keep(at, top), _) => match self.top_of(at, cx) {
-                Some(now) => offset.y + column.top() + top - now,
-                None => return false,
-            },
-            (_, Some((top, _))) if top < column.top() => offset.y + column.top() - top,
-            (_, Some((_, bottom))) if bottom > column.bottom() => {
-                offset.y - (bottom - column.bottom())
-            }
-            _ => return false,
-        };
-        let y = y.clamp(-self.scroll.max_offset().y, px(0.));
-        self.scroll.set_offset(point(offset.x, y));
-        y != offset.y
     }
 
     /// The words beside the caret, and where they go in the editor's content.
@@ -765,14 +734,10 @@ impl Ed<'_, '_> {
                 .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
             state.shown_links.retain_mut(|(range, _)| project(range));
-            for rule in &mut style.rules {
-                *rule = map.shown(*rule);
-            }
         }
         state.skip_spelling = style.skip_spelling;
         state.styled = text;
         state.prose = style.prose;
-        state.rules = Rc::new(style.rules);
         self.area(|input, _, cx| input.set_decorations(style.decorations, cx));
     }
 
@@ -876,6 +841,9 @@ impl Ed<'_, '_> {
         if let Some(scroll) = &given.scroll {
             self.scroll = scroll.clone();
         }
+        let page = given.above.is_some();
+        self.page = page.then(|| self.page.take().unwrap_or_default());
+        self.s.page_scrolled(self.window, self.cx);
         if !self.cx.has_active_drag() {
             self.held_drop = None;
         }
@@ -890,8 +858,16 @@ impl Ed<'_, '_> {
         });
         let headings = self.keep_folds(&given.snapshot);
         self.marks = Default::default();
+        // The rows keep their heights while the pointer is held, so a drag selects what it points at.
+        if !self.selecting() {
+            let line = self.model.writing_line();
+            self.writing = line.map(|line| self.model.stamp(line));
+        }
         let model = &self.model;
-        self.painted = Some(model.stamp((model.seat(), model.selection())));
+        let writing = self.writing.and_then(|line| model.carry(&line));
+        let now = model.stamp((model.seat(), model.selection()));
+        let last = self.s.painted.replace(now);
+        let same = last.is_some_and(|last| self.model.read(&last).is_some());
         let (hole, (ty, line)) = (self.hole(), self.seat_type());
         // The text area counts its rows in the font of its last layout: fit it once more after a
         // frame in a new font.
@@ -906,6 +882,12 @@ impl Ed<'_, '_> {
         let (state, drawn) = (self.cx.entity(), self.model.stamp(()));
         let active = self.model.active_cell();
         let rows = self.input.read(self.cx).display_map().display_row_count();
+        // Blocks that open together are the lines of one text. The text takes the height that the
+        // blocks have, so nothing below it moves.
+        let several = same && active.is_none() && self.model.seat_kind().is_none();
+        let room = hole.as_ref().filter(|_| several);
+        let room = room.and_then(|hole| self.probe.apart(hole));
+        let line = room.map_or(line, |room| (room / rows as f32).clamp(ty.size_px(), line));
         let tables = table::Editor {
             owner: (state.entity_id(), self.model.revision()),
             active,
@@ -919,6 +901,8 @@ impl Ed<'_, '_> {
             ty,
             line,
             hole,
+            room,
+            writing: writing.map(NoteByte::get),
             tables,
             headings,
         }

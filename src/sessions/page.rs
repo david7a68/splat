@@ -98,7 +98,6 @@ pub enum View {
 enum Agenda {
     #[default]
     Closed,
-    FocusAdd,
     Open,
 }
 
@@ -271,7 +270,6 @@ pub struct Sessions {
     rewards: rewards::Rewards,
     reads: plan::Reads,
     add_names: Option<Arc<plan::AddNames>>,
-    plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
@@ -842,14 +840,6 @@ impl Sessions {
 
     pub fn gv_event_open(&self) -> bool {
         self.scenes.open.is_some()
-    }
-
-    pub fn gv_take_plan_focus(&mut self) -> bool {
-        let focus = self.agenda == Agenda::FocusAdd;
-        if focus {
-            self.agenda = Agenda::Open;
-        }
-        focus
     }
 
     pub fn gv_group_opened(&mut self) {

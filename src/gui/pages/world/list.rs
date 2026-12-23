@@ -9,8 +9,8 @@ use crate::world::Passage;
 use crate::world::page::{GroupKey, Layout, ListRow, Scope, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
-    prelude::*, px,
+    ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window,
+    div, prelude::*, px,
 };
 use splat::content::creature_filter::Filter;
 use std::cell::RefCell;
@@ -42,11 +42,19 @@ enum Flat {
 }
 
 impl Flat {
+    fn check_id(title: &str) -> String {
+        format!("check:{title}")
+    }
+
+    fn file_id(path: &str) -> String {
+        format!("file:{path}")
+    }
+
     fn id(&self) -> Option<SharedString> {
         match self {
-            Self::Check(_, title, _) => Some(check_id(title)),
+            Self::Check(_, title, _) => Some(Self::check_id(title).into()),
             Self::Note { id, .. } => Some(id.to_string().into()),
-            Self::File { path, .. } => Some(file_id(path)),
+            Self::File { path, .. } => Some(Self::file_id(path).into()),
             _ => None,
         }
     }
@@ -128,14 +136,6 @@ impl kit::RowIds for Rows {
     }
 }
 
-fn check_id(title: &str) -> SharedString {
-    format!("check:{title}").into()
-}
-
-fn file_id(path: &str) -> SharedString {
-    format!("file:{path}").into()
-}
-
 #[derive(PartialEq)]
 struct Key {
     layout: Layout,
@@ -151,7 +151,7 @@ pub(super) struct ListCache {
     key: Option<Key>,
     rows: Rc<Rows>,
     state: ListState,
-    keys: kit::KeyList,
+    pub(super) keys: kit::KeyList,
 }
 
 impl ListCache {
@@ -333,6 +333,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.world.list.keys.focus_handle(cx), window, cx);
     let reveal = root.app.world_page.take_reveal(index);
     let page = &root.app.world_page;
     let (layout, search, filter) = (
@@ -364,19 +365,14 @@ pub(super) fn render(
     root.pages
         .lists
         .measured(&place, &state, changed, rows.all.iter().map(Flat::key));
-    if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
-        let keys = keys(count);
-        if keys.active(root).is_some() {
-            keys.set_active(root, at);
-        } else {
-            state.scroll_to_reveal_item(at);
-        }
-    }
     if query_changed {
         root.pages.world.list.keys.reset();
     }
     let searching = !search.trim().is_empty();
-    if searching && (query_changed || changed && root.pages.world.list.keys.suggested()) {
+    if let Some(at) = reveal.and_then(|id| rows.row_of(&id.to_string())) {
+        keys(count).track_active(root, at);
+        state.scroll_to_reveal_item(at);
+    } else if searching && (query_changed || changed && root.pages.world.list.keys.suggested()) {
         if query_changed {
             state.scroll_to(gpui::ListOffset {
                 item_ix: 0,
@@ -416,25 +412,31 @@ pub(super) fn render(
         let show = kit::Link::new("world-show-in-list", "Show in list")
             .on_click(kit::clicked(cx, |root| root.app.world_page.show_in_list()));
         filter_bar.below(
-            kit::wrapping_row()
+            kit::flex_row()
+                .min_w_0()
+                .items_center()
                 .gap(theme::XS)
                 .when(filter.is_empty(), |row| {
-                    row.child(kit::secondary_text("Outside these results"))
+                    let words = "Outside these results";
+                    row.child(kit::text::one_line(
+                        theme::Type::Small,
+                        theme::colors().muted,
+                        words,
+                    ))
                 })
-                .child(show),
+                .child(div().flex_none().child(show)),
         )
     } else {
-        filter_bar
+        filter_bar.below(div())
     };
-    let check = || {
-        page.check_rows()
-            .into_iter()
-            .find(|row| row.0 == page.view())
-    };
-    let open = match page.open_repair() {
-        Some(repair) => Some(file_id(&repair.path)),
-        None => open.map_or_else(|| Some(check_id(check()?.1)), |id| Some(id.into())),
-    };
+    let open = open.or_else(|| {
+        if let Some(repair) = page.open_repair() {
+            return Some(Flat::file_id(&repair.path));
+        }
+        let checks = &root.pages.world.list.key.as_ref()?.checks;
+        let (_, title, _) = checks.iter().find(|(view, ..)| *view == page.view())?;
+        Some(Flat::check_id(title))
+    });
     let mut keys = keys(count).start_at(open);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
@@ -443,7 +445,10 @@ pub(super) fn render(
             }
         });
     }
-    let tools = tools(root, index, cx);
+    let room = width - kit::ListDetail::LIST_GUTTER;
+    let beside = kit::FilterBar::room_beside(room, window);
+    let (tools, fits) = tools(root, index, beside, window, cx);
+    let filter_bar = filter_bar.beside(tools).keeps_room(fits);
     let field = kit::TextField::new("world-search", search)
         .search()
         .clearable("world-search-clear", "Clear world search")
@@ -452,14 +457,7 @@ pub(super) fn render(
         .on_change(on_words(cx, |root, words| {
             words.clone_into(&mut root.app.world_page.at.search);
         }));
-    let (search, filter_bar) = filters::world(
-        field,
-        filter_bar,
-        &keys,
-        width - kit::ListDetail::LIST_GUTTER,
-        window,
-        cx,
-    );
+    let (search, filter_bar) = filters::world(field, filter_bar, &keys, room, window, cx);
     let create = root.app.world_page.search_name(index).map(|name| {
         let name = name.to_owned();
         let label = format!("Create “{name}”…");
@@ -476,7 +474,7 @@ pub(super) fn render(
     });
     let widened = root.app.world_page.widened.as_ref().map(|name| {
         let words = format!("Filter widened to show {name}.");
-        kit::secondary_text(words).pb(theme::XS)
+        kit::text::one_line(theme::Type::Small, theme::colors().muted, words).pb(theme::XS)
     });
     let entity = cx.entity().downgrade();
     let row_width = Rc::new(std::cell::Cell::new(gpui::Pixels::ZERO));
@@ -510,35 +508,43 @@ pub(super) fn render(
             measured.set(kit::KeyList::menu_row_width(bounds.size.width));
         }))
         .child(div().pb(theme::XS).child(search))
-        .child(div().pb(theme::XS).child(filter_bar.beside(tools)))
+        .child(div().pb(theme::XS).child(filter_bar))
         .children(create)
         .children(widened)
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
 }
 
-/// The choices of one layout: its groups, its place, or journal and reminders.
-fn tools(root: &SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The choices of one layout: its groups, its place, or journal and reminders. They get smaller when
+/// `room` is too small, and then the Filter button does not keep the room of its count.
+fn tools(
+    root: &SplatRoot,
+    index: &ContentIndex,
+    room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> (AnyElement, bool) {
     let show = |button: kit::Button, layout, cx: &mut Context<SplatRoot>| {
         button.on_click(kit::clicked(cx, move |root| {
             root.app.world_page.show_list(layout);
         }))
     };
+    let small = |choices: kit::Segmented| {
+        let (choices, fits) = choices.small().fit(room, window);
+        (choices.into_any_element(), fits)
+    };
     let page = &root.app.world_page;
     match page.at.layout {
-        layout @ (Layout::Storylines | Layout::Reminders) => kit::Segmented::new(
-            "world-stories",
-            ["Journal", "Reminders"],
-            usize::from(layout == Layout::Reminders),
-        )
-        .small()
-        .on_select(kit::on_edit(cx, |root, at: &usize| {
-            if let Some(index) = root.app.lookup.index() {
-                let layout = [Layout::Storylines, Layout::Reminders][*at];
-                root.app.world_page.show_stories(layout, &index);
-            }
-        }))
-        .into_any_element(),
+        layout @ (Layout::Storylines | Layout::Reminders) => {
+            let chosen = usize::from(layout == Layout::Reminders);
+            let choices = kit::Segmented::new("world-stories", ["Journal", "Reminders"], chosen);
+            small(choices.on_select(kit::on_edit(cx, |root, at: &usize| {
+                if let Some(index) = root.app.lookup.index() {
+                    let layout = [Layout::Storylines, Layout::Reminders][*at];
+                    root.app.world_page.show_stories(layout, &index);
+                }
+            })))
+        }
         Layout::Directory(Some(scope)) => {
             let place = index.position(scope.place);
             let place = place.map_or_else(|| "Missing place".into(), |at| index.shown_name(at));
@@ -546,7 +552,7 @@ fn tools(root: &SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) ->
                 nested: !scope.nested,
                 ..scope
             };
-            kit::wrapping_row()
+            let line = kit::wrapping_row()
                 .gap(theme::XS)
                 .child(kit::secondary_text(place))
                 .child(show(
@@ -560,30 +566,28 @@ fn tools(root: &SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) ->
                             let layout = Layout::Directory(Some(nested));
                             root.app.world_page.show_list(layout);
                         })),
-                )
-                .into_any_element()
+                );
+            (line.into_any_element(), true)
         }
         Layout::Directory(None) => {
-            let place = page.selected().filter(|&id| index.has_contents(id));
-            let here = place.map(|place| {
-                let nested = false;
-                let layout = Layout::Directory(Some(Scope { place, nested }));
-                let here = kit::Button::quiet("world-here", "Only here");
-                kit::button::line([show(here, layout, cx)])
-            });
-            kit::wrapping_row().children(here).into_any_element()
+            let Some(place) = page.selected().filter(|&id| index.has_contents(id)) else {
+                return (div().into_any_element(), true);
+            };
+            let nested = false;
+            let layout = Layout::Directory(Some(Scope { place, nested }));
+            let here = kit::Button::quiet("world-here", "Only here");
+            let fits = here.width(window) <= room;
+            let line = kit::button::line([show(here, layout, cx)]);
+            (line.into_any_element(), fits)
         }
-        layout => kit::Segmented::new(
-            "world-group",
-            ["Places", "Types"],
-            usize::from(layout == Layout::Types),
-        )
-        .small()
-        .on_select(kit::on_edit(cx, |root, at: &usize| {
-            let layout = [Layout::Places, Layout::Types][*at];
-            root.app.world_page.show_list(layout);
-        }))
-        .into_any_element(),
+        layout => {
+            let chosen = usize::from(layout == Layout::Types);
+            let choices = kit::Segmented::new("world-group", ["Places", "Types"], chosen);
+            small(choices.on_select(kit::on_edit(cx, |root, at: &usize| {
+                let layout = [Layout::Places, Layout::Types][*at];
+                root.app.world_page.show_list(layout);
+            })))
+        }
     }
 }
 
