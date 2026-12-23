@@ -1401,13 +1401,13 @@ pub(super) fn render(
         }
         _ => None,
     };
-    // Keep the current offset when a result changes the viewport height.
+    // Leave room for the full offset when layout snaps the plane to pixels.
     let mut plane = div()
         .absolute()
         .top_0()
         .left_0()
-        .right(-view.origin.x)
-        .bottom(-view.origin.y)
+        .right(-view.origin.x.ceil())
+        .bottom(-view.origin.y.ceil())
         .min_w(layout.extent.width)
         .min_h(layout.extent.height)
         .child(background(hand, layout.clone(), cx))
