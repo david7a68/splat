@@ -557,12 +557,62 @@ fn keep_outside(ranges: &mut Vec<Range<usize>>, mut protected: Vec<Range<usize>>
     });
 }
 
-/// The column after the start of a line. A tab goes to the next column of four.
-fn column(line: &str) -> usize {
-    line.chars().fold(
-        0,
-        |at, ch| if ch == '\t' { (at / 4 + 1) * 4 } else { at + 1 },
-    )
+/// The marks of the `quotes` on their lines: each `>` before the words of a line, with the blank after
+/// it. The parser says where the words start. It gives each part of `over_lines` (code, a comment, a
+/// link) as one, so it reads them once more as letters: each line of them is a text of its own then.
+fn quote_marks(
+    words: &str,
+    quotes: Vec<Range<usize>>,
+    over_lines: Vec<Range<usize>>,
+) -> Vec<Range<usize>> {
+    const BLANK: [char; 2] = [' ', '\t'];
+    let mut plain = words.to_owned();
+    for part in over_lines {
+        let letters = words[part.clone()].chars().flat_map(|c| match c {
+            ' ' | '\t' | '\n' | '>' => std::iter::repeat_n(c, 1),
+            _ => std::iter::repeat_n('x', c.len_utf8()),
+        });
+        plain.replace_range(part, &letters.collect::<String>());
+    }
+    // By the start of a line: where its words start, and the end of its last mark.
+    let (mut starts, mut ends) = (HashMap::new(), HashMap::new());
+    for (event, range) in parse(&plain) {
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => {
+                let mark = range.end - plain[range].trim_start().len();
+                ends.insert(line_start(words, mark), mark + 1);
+            }
+            Event::Start(Tag::List(_) | Tag::Item | Tag::Paragraph)
+            | Event::End(_)
+            | Event::SoftBreak
+            | Event::HardBreak => {}
+            _ => {
+                let start = starts.entry(line_start(words, range.start));
+                let start = start.or_insert(range.start);
+                *start = range.start.min(*start);
+            }
+        }
+    }
+    let mut marks = Vec::new();
+    for quote in quotes {
+        let mut line = line_start(words, quote.start);
+        for text in words[line..quote.end].split_inclusive('\n') {
+            let bare = line + text.len() - text.trim_start_matches([' ', '\t', '>']).len();
+            let last = ends.get(&line).copied().unwrap_or(bare).max(bare);
+            let start = starts.get(&line).copied().unwrap_or(last);
+            let mut from = line;
+            for (at, _) in words[line..start].match_indices('>') {
+                let at = line + at;
+                // The mark of an item can stand between the marks of two quotes.
+                let blank = words[from..at].trim_start_matches(BLANK).is_empty();
+                let to = at + 1 + usize::from(words[at + 1..start].starts_with(BLANK));
+                marks.push(if blank { from } else { at }..to);
+                from = to;
+            }
+            line += text.len();
+        }
+    }
+    marks
 }
 
 #[derive(Default)]
@@ -579,10 +629,8 @@ impl Marks {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         let mut inlines: Vec<Pair> = Vec::new();
-        // The items and quotes around: for an item, where its words start after the quote marks.
-        let (mut around, mut broke) = (Vec::<Option<usize>>::new(), false);
-        // The end of the quote marks on each line, by the start of the line.
-        let mut quoted: HashMap<usize, usize> = HashMap::new();
+        let (mut items, mut broke) = (0_usize, false);
+        let (mut depth, mut quotes, mut over_lines) = (0_usize, Vec::new(), Vec::new());
         let mut texts = Vec::new();
         let mut table = false;
         let events = parse(words);
@@ -644,6 +692,23 @@ impl Marks {
                 *inner = inner.start.min(range.start)..range.end;
             }
             let raw = &words[range.clone()];
+            match event {
+                Event::Start(Tag::BlockQuote(_)) => {
+                    if depth == 0 {
+                        quotes.push(range.clone());
+                    }
+                    depth += 1;
+                }
+                Event::End(TagEnd::BlockQuote(_)) => depth -= 1,
+                Event::Code(_)
+                | Event::InlineHtml(_)
+                | Event::Start(Tag::Link { .. } | Tag::Image { .. })
+                    if depth > 0 && raw.contains('\n') =>
+                {
+                    over_lines.push(range.clone());
+                }
+                _ => {}
+            }
             if let Event::Text(_) | Event::Code(_) | Event::Html(_) | Event::InlineHtml(_) = event {
                 texts.push(range.start);
             }
@@ -656,7 +721,7 @@ impl Marks {
                 &mut broke,
                 matches!(event, Event::SoftBreak | Event::HardBreak),
             );
-            if around.iter().any(Option::is_some) && (block || after_break) {
+            if items > 0 && (block || after_break) {
                 let line = line_start(words, range.start);
                 let before = &words[line..range.start];
                 // The parser starts an escaped letter after its escape.
@@ -669,55 +734,13 @@ impl Marks {
                 }
             }
             match event {
-                Event::Start(Tag::Item) => {
-                    let own = raw.trim_start_matches([' ', '\t', '\n', '>']);
-                    let start = range.end - own.len();
-                    let line = line_start(words, start);
-                    let from = quoted.get(&line).map_or(line, |&to| to.min(start));
-                    let mark = own.find([' ', '\t', '\n']).unwrap_or(own.len());
-                    let rest = own[mark..].trim_start_matches([' ', '\t']);
-                    let column = |at: usize| column(&words[line..at]);
-                    let mark = column(start + mark);
-                    let gap = column(range.end - rest.len()) - mark;
-                    let gap = if gap > 4 || rest.is_empty() || rest.starts_with('\n') {
-                        1
-                    } else {
-                        gap
-                    };
-                    around.push(Some(mark + gap - column(from)));
-                }
-                Event::End(TagEnd::Item | TagEnd::BlockQuote(_)) => _ = around.pop(),
+                Event::Start(Tag::Item) => items += 1,
+                Event::End(TagEnd::Item) => items = items.saturating_sub(1),
                 Event::Start(Tag::Heading { .. }) => {
                     let lead = raw.len() - raw.trim_start_matches('#').len();
                     let rest = raw[lead..].trim_start_matches([' ', '\t']);
                     if lead > 0 {
                         marks.prefixes.push(range.start..range.end - rest.len());
-                    }
-                }
-                // A quote has one `>` on each of its lines, after those of the quotes around it.
-                Event::Start(Tag::BlockQuote(_)) => {
-                    let mut line = line_start(words, range.start);
-                    let indent = around.last().copied().flatten().unwrap_or(0);
-                    around.push(None);
-                    for text in words[line..range.end].split_inclusive('\n') {
-                        let end = line + text.len();
-                        let from = match quoted.get(&line) {
-                            // The mark of an item can stand between the marks of two quotes.
-                            Some(&to) if words[to..range.start.max(to)].trim().is_empty() => to,
-                            _ => line.max(range.start),
-                        };
-                        let rest = words[from..end].trim_start_matches([' ', '\t']);
-                        let blanks =
-                            column(&words[line..end - rest.len()]) - column(&words[line..from]);
-                        // After more blanks than the item around it has and three, it is a letter.
-                        if blanks <= indent + 3
-                            && let Some(rest) = rest.strip_prefix('>')
-                        {
-                            let rest = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
-                            marks.prefixes.push(from..end - rest.len());
-                            quoted.insert(line, end - rest.len());
-                        }
-                        line = end;
                     }
                 }
                 Event::Start(
@@ -791,6 +814,11 @@ impl Marks {
             let first = texts.get(texts.partition_point(|at| *at < mark.start));
             mark.end = first.map_or(mark.end, |first| mark.end.min(*first));
         }
+        if !quotes.is_empty() {
+            marks
+                .prefixes
+                .extend(quote_marks(words, quotes, over_lines));
+        }
         marks.prefixes.retain(|mark| !mark.is_empty());
         if let Some(c) = comments {
             marks.comments.extend(
@@ -831,6 +859,10 @@ mod tests {
                 "- a\n\n   > `5      >= 1`",
             ),
             ("- a\n\n   > `5\n     > 1`", "5\n", "5", "- a\n\n   > `51`"),
+            ("> - > `5\n    >= 1`", "5\n", "5", "> - > `5    >= 1`"),
+            ("> > `5\n>\t  >= 1`", "5\n", "5", "> > `5  >= 1`"),
+            ("> Ash\n\t> Elm", "\n", "", "> AshElm"),
+            ("> [a\n>    > b](c)", "a\n", "a", "> [ab](c)"),
             ("one\n## **two**", "\n", " ", "one **two**"),
             ("> a\n> ## %%no%%[b](c)", "\n", " ", "> a %%no%%[b](c)"),
             ("> one\n> two", "one\n", "start\n", "> start\n> two"),

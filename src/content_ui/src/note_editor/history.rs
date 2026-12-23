@@ -58,9 +58,12 @@ fn parts(text: &str, filler: fn(char) -> bool) -> Vec<&str> {
 
 /// The ranges where two texts differ, by their parts.
 fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2]> {
+    fn cut(part: &str, filler: fn(char) -> bool) -> (&str, &str) {
+        part.split_at(part.trim_end_matches(filler).len())
+    }
     let (a, b) = (parts(old, filler), parts(new, filler));
     let keys = [&a, &b].map(|parts| {
-        let keys = parts.iter().map(|part| part.trim_end_matches(filler));
+        let keys = parts.iter().map(|part| cut(part, filler).0);
         keys.collect::<Vec<_>>()
     });
     let deadline = Some(Instant::now() + Duration::from_millis(100));
@@ -68,10 +71,9 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
     let ops = similar::capture_diff_slices_deadline(myers, &keys[0], &keys[1], deadline);
     let (mut was, mut now) = (0..0, 0..0);
     let mut hunks: Vec<[Range<usize>; 2]> = Vec::new();
-    let mut step = |old: &[&str], new: &[&str]| {
-        let len = |parts: &[&str]| parts.iter().map(|part| part.len()).sum::<usize>();
-        was = was.end..was.end + len(old);
-        now = now.end..now.end + len(new);
+    let mut step = |old: &str, new: &str| {
+        was = was.end..was.end + old.len();
+        now = now.end..now.end + new.len();
         match hunks.last_mut() {
             _ if old == new => {}
             Some([before, after]) if before.end == was.start && after.end == now.start => {
@@ -83,10 +85,14 @@ fn hunks(old: &str, new: &str, filler: fn(char) -> bool) -> Vec<[Range<usize>; 2
     for op in ops {
         let (old, new) = (&a[op.old_range()], &b[op.new_range()]);
         if op.tag() == similar::DiffTag::Equal {
-            let pairs = old.chunks(1).zip(new.chunks(1));
-            pairs.for_each(|(old, new)| step(old, new));
+            for (old, new) in old.iter().zip(new) {
+                // The same words stay, also with another filler after them.
+                let ((word, old), (_, new)) = (cut(old, filler), cut(new, filler));
+                step(word, word);
+                step(old, new);
+            }
         } else {
-            step(old, new);
+            step(&old.concat(), &new.concat());
         }
     }
     hunks

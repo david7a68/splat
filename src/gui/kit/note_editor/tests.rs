@@ -412,6 +412,8 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ),
         ("Ash\n\n## ‸Oak", "backspace backspace", "Ash\n‸Oak"),
         ("- ## **‸Oak** elm", "backspace", "- ‸**Oak** elm"),
+        ("Ash\n\n- **‸Oak**", "backspace", "Ash\n\n‸**Oak**"),
+        ("Ash\n\n- ‸**Oak**", "backspace", "Ash\n\n‸**Oak**"),
         // A link in a heading stays as it is.
         (
             "## ‸See [Gate](gate.md)",
@@ -461,6 +463,15 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("Raven‸  \n\nLark", "ctrl-delete", "Raven‸\n\nLark"),
         ("Old «words»", "delete", "Old ‸"),
     ]);
+    // A press before the first letter of a closed item is at its mark too.
+    bench.set("Ash‸\n\n- **Oak**");
+    let oak = bench.of("Oak");
+    let oak = bench.at(oak);
+    bench.click_at(oak);
+    bench.press("backspace");
+    bench.expect_words("Ash\n\n**Oak**");
+    bench.press("ctrl-z");
+    bench.expect_words("Ash\n\n- **Oak**");
     // Letters typed before a key are a step of their own, and Redo goes forward again.
     bench.set("- Count‸");
     bench.type_text(" oaks");

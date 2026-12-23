@@ -2453,6 +2453,28 @@ fn two_editors_share_one_draft() {
     shell.capture("session-two-editors__1920x1080");
     shell.click_through(&["Hide left panel", "Show left panel"]);
     assert_eq!(shell.inspect(|cx| left.caret(cx)), edited.len());
+    // A key in one editor changes the marks of several lines. The caret of the other stays in its
+    // word, `E‸lm`.
+    let quote = "> Ash\n>\n> Elm\n>\n> Fir";
+    let plain = "Ash\n\nElm\n\nFir";
+    for (words, to_elm, from, key, after) in [(
+        quote,
+        "ctrl-home down down right right right",
+        "> ",
+        "backspace",
+        plain,
+    )] {
+        set_note(&mut shell, words);
+        shell.click("Left note text");
+        shell.press(to_elm);
+        shell.focus_note_at(from.len());
+        for (key, words) in [(key, after), ("ctrl-z", words), ("ctrl-y", after)] {
+            shell.press(key);
+            shell.expect_note(words, key);
+            let at = shell.inspect(|cx| left.caret(cx));
+            assert!(words[at..].starts_with("lm"), "{key}: {:?}", &words[at..]);
+        }
+    }
 }
 
 fn tab_to(shell: &mut Shell, target: &str) {
