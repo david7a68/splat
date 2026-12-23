@@ -28,6 +28,8 @@ mod fixture;
 mod profile;
 mod renderer;
 
+pub(crate) use fixture::open as open_fixture;
+
 /// Measurements of one populated state. Compare equal heights to isolate width and vice versa.
 #[derive(Debug)]
 #[must_use = "compare what the DM can see or do across window sizes"]
@@ -310,7 +312,7 @@ impl Shell {
         let started = profile::start();
         crate::hermetic::closed::repeatable_uuids(first_uuid(name));
         crate::hermetic::closed::clear_next_folder();
-        let (home, world) = fixture::open(name, seed);
+        let (home, world) = open_fixture(name, seed);
         let app = world.app();
         let fixture = profile::micros(started);
         let mut shell = Self::over(app, home, window);
