@@ -713,6 +713,13 @@ fn world_long_lists_layout() {
         assert!(!shell.has_target("Where is chart 13?"));
         shell.click_starting("Things to check · ");
         let missing = rows(shell, "Missing ");
+        // The views keep their place when the count comes. New stands at the end of the line.
+        let views = shell.expect_unclipped("Canvases");
+        let count = shell.text_bounds(|text| text.ends_with(" notes")).unwrap();
+        assert!(count.left() > views.right(), "{count:?} after {views:?}");
+        let end = shell.expect_unclipped("Page header").right();
+        let new = shell.expect_unclipped("id:world-new-0").right();
+        assert!((end - px(1.)..=end).contains(&new), "{new} at {end}");
         shell.capture_layout("world-suggestions");
         shell.expect_unclipped("Repair Missing 01 in Trail.md");
         shell.expect_contains("Find Missing 01.");

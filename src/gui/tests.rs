@@ -382,7 +382,7 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.type_in("Name", "Taryn");
         shell.click("Library");
         super::pages::library::tests::loaded(&mut shell);
-        shell.click("Manage packages…");
+        super::pages::library::tests::manage_packages(&mut shell);
         shell.type_in("Package folder", "Sources/Weather");
         shell.press("escape");
         shell.update_and_notify(|root| {
@@ -630,13 +630,17 @@ fn the_global_keys_open_and_close_panels() {
 fn the_pages_share_one_header() {
     let place = Cell::new(None);
     let starts = RefCell::new(HashMap::new());
-    // `first` are the first words of the content.
+    // `first` are the first words of the content, or the `id:` of its first control.
     let header = |shell: &mut Shell, page: &str, first: &str| {
         let header = shell.expect_unclipped("Page header");
         let rule = shell.expect_unclipped("Page header rule");
         let here = (header.top(), rule.top(), rule.bottom(), header.bottom());
         assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
-        let start = shell.expect_text(first.into()).top();
+        let start = match first.starts_with("id:") {
+            true => shell.expect_unclipped(first),
+            false => shell.expect_text(first.into()),
+        };
+        let start = start.top();
         assert!(start >= header.bottom(), "{page}: {start} in {header:?}");
         let mut starts = starts.borrow_mut();
         assert_eq!(*starts.entry(page.to_owned()).or_insert(start), start);
@@ -650,6 +654,8 @@ fn the_pages_share_one_header() {
             for (page, first) in [
                 (Page::Timeline, "Nothing on the timeline yet"),
                 (Page::Settings, "Campaigns"),
+                (Page::World, "No world notes yet"),
+                (Page::Library, "id:library-scope"),
                 (Page::Campaign, "No changes"),
             ] {
                 shell.show_page(page);
@@ -966,7 +972,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.type_in("Name", "Taryn");
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
-    shell.click("Manage packages…");
+    super::pages::library::tests::manage_packages(&mut shell);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
     shell.capture("gpui-switcher__03-two-drafts__960x1080");

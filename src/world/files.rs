@@ -509,10 +509,10 @@ impl Files {
         };
         let target = Target::made(made, &index)?;
         let placement = target.unused(&campaign, &index, &self.texts, None, card)?;
-        let file = &made.act.files()[0];
+        let batch::Change { path, after, .. } = &made.act.files()[0];
         let removed = batch::Change {
-            path: file.path.clone(),
-            before: Some(file.after.as_bytes().to_vec()),
+            path: path.clone(),
+            before: batch::held(path, Some(after.as_bytes())).map_err(|why| why.words(path))?,
             after: None,
         };
         batch::apply(&placement.into_iter().chain([removed]).collect::<Vec<_>>())
@@ -1011,23 +1011,24 @@ fn move_retitled(
     after: &str,
 ) -> Result<(), String> {
     writable(root, from)?;
-    move_note(root, from, to, before)?;
+    let held = move_note(root, from, to, before)?;
     if before == after {
         return Ok(());
     }
-    crate::link_rename::write(root, to, before, after)
+    crate::link_rename::write(root, to, &held, after)
         .map(drop)
-        .map_err(|reason| match move_note(root, to, from, before) {
+        .map_err(|reason| match move_note(root, to, from, before).map(drop) {
             Ok(()) => format!("{from} kept its name. {reason}"),
             Err(why) => format!("Check {from} and {to}. {reason} {why}"),
         })
 }
 
-/// Moves a file to a free path while it holds the words that Splat read.
-fn move_note(root: &Path, from: &str, to: &str, expected: &str) -> Result<(), String> {
+/// Moves a file to a free path while it holds the words that Splat read, and gives its text.
+fn move_note(root: &Path, from: &str, to: &str, expected: &str) -> Result<String, String> {
     let source = crate::library::note_path(root, from)?;
     let target = crate::library::note_path(root, to)?;
-    if read_note(root, from)? != expected {
+    let held = read_note(root, from)?;
+    if batch::Print::of(held.as_bytes()) != batch::Print::of(expected.as_bytes()) {
         return Err(batch::Refusal::Changed.words(Path::new(from)));
     }
     let exists = || batch::Refusal::Exists.words(Path::new(to));
@@ -1038,5 +1039,6 @@ fn move_note(root: &Path, from: &str, to: &str, expected: &str) -> Result<(), St
         std::io::ErrorKind::AlreadyExists => exists(),
         _ => file_fault::FileFault::write(from, &error).message(),
     };
-    batch::move_new(&source, &target).map_err(failed)
+    batch::move_new(&source, &target).map_err(failed)?;
+    Ok(held)
 }
