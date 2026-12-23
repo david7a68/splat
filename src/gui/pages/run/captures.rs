@@ -1,4 +1,5 @@
 //! Rolls and references in a fight, the page's layouts at each size, and its scale.
+use super::measure;
 use super::tests::*;
 use super::tests_open::{open_saved, start};
 use crate::Page;
@@ -9,6 +10,7 @@ use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::icons;
 use crate::gui::kit::{self, probe};
+use crate::gui::theme::{self, Type};
 use crate::rolls::Mode;
 use gpui::{Modifiers, ScrollDelta, point, px};
 use splat::content::inspiration::Inspiration;
@@ -914,7 +916,38 @@ fn fight_layouts() {
             still.bottom() - title.top() <= px(92.0) && menu.center().y == still.center().y,
             "{title:?} {still:?} {menu:?}"
         );
-        let beside = next.left() >= title.right() && title.size.height >= px(20.0);
+        let beside = next.left() >= title.right();
+        if beside {
+            let who = shell
+                .text_bounds(|words| words.ends_with("’s turn"))
+                .unwrap();
+            let words = [&who, &next].map(|at| at.center());
+            shell.update(|root, window, _| {
+                let run = root.app.encounters.run().unwrap();
+                let turn = format!("{}’s turn", run.rows()[run.current().unwrap()].shown_name());
+                let wide =
+                    |ty, size: f32, words: &str| measure::width_at(window, ty, px(size), words);
+                let (scale, small) = (theme::RUN_REGULAR, theme::RUN_COMPACT.name);
+                let sizes = [scale.hp, scale.name].into_iter();
+                let mut sizes = sizes.filter(|size| {
+                    (wide(Type::Title, *size, &turn) - who.size.width).abs() <= px(1.0)
+                });
+                let size = sizes.next().expect("the turn has one of its two sizes");
+                let line = run.next_words().unwrap();
+                assert!(
+                    next.size.width >= wide(Type::Name, small, &line) - px(1.0),
+                    "who is next keeps its size: {next:?}"
+                );
+                let base =
+                    |ty: Type, size: f32| kit::measure::baseline(window, ty) * (size / ty.size());
+                let turn = words[0].y + base(Type::Title, size);
+                let next = words[1].y + base(Type::Name, small);
+                assert!(
+                    (turn - next).abs() <= px(1.0),
+                    "one baseline: {turn:?} {next:?}"
+                );
+            });
+        }
         let due = shell.text_bounds(|words| words.ends_with("DC 10"));
         assert!(
             due.is_some_and(|at| list.contains(&at.center())),
@@ -974,7 +1007,9 @@ fn fight_layouts() {
         on_run(shell, Run::undo);
 
         // One press reaches the outcome; the result keeps the roster and its Undo.
+        shell.expect_contains("Not connected");
         shell.click("Fight menu");
+        whole(shell, &["Stop sync", "Connect D&D Beyond"]);
         shell.capture_step("fight-phases__18-fight-menu");
         shell.click("End fight…");
         whole(shell, &["Outcome", "Back to fight"]);

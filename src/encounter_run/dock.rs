@@ -116,7 +116,7 @@ pub struct Number {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     spell: Option<(String, String)>,
     /// The attack or the save that it comes from, for its line in the Log.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     from: Option<String>,
 }
 

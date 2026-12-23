@@ -1094,6 +1094,31 @@ fn the_strip_runs_the_fight_from_other_pages() {
     assert_eq!(turn(&mut shell).unwrap(), current);
 }
 
+/// The resumed fight has the id, the count of steps and the count of lines of the one before.
+#[test]
+fn the_log_of_a_resumed_fight_has_its_own_lines() {
+    let mut shell = Shell::new("run-log-resumed", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let shows = |shell: &mut Shell, name: &str| {
+        let line = format!("Add {name} on {HERO}.");
+        assert_eq!(last_log(shell), line);
+        shell.click("Log");
+        shell.expect_unclipped("Copy log");
+        shell.expect_words(&line);
+    };
+    give(&mut shell, HERO, "Deafened");
+    shows(&mut shell, "Deafened");
+    shell.click("Close Log");
+    shell.click("id:run-undo");
+    shell.click_through(&["Fight menu", "Pause fight"]);
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    open_saved(&mut shell, RUN);
+    give(&mut shell, HERO, "Blinded");
+    shows(&mut shell, "Blinded");
+    let old = format!("Add Deafened on {HERO}.");
+    assert!(!shell.visible_words().any(|words| words == old));
+}
+
 #[test]
 fn loot_and_xp_go_to_the_session_note_and_back() {
     let mut shell = Shell::new("run-loot", Seed::Loot);
@@ -1396,11 +1421,14 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
     // Undo keeps the creature, and never shows a part of a number.
-    let texts = shell.texts().into_iter().map(|(words, _)| words);
-    let undo: Vec<_> = texts.filter(|words| words.contains("Undo: ")).collect();
-    let cut =
-        |words: &String| words.starts_with("Undo: H") && words.ends_with("… on Iselle Marrowind");
-    assert!(undo.iter().any(cut), "{undo:?}");
+    shell.expect_unclipped("id:run-undo");
+    let shown = shell.target_starting("label:Undo: ");
+    let act = shown.strip_suffix("… on Iselle Marrowind");
+    assert!(
+        act.is_some_and(|act| !act.ends_with(char::is_numeric)),
+        "{shown}"
+    );
+    shell.expect_unclipped(&*shown);
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
