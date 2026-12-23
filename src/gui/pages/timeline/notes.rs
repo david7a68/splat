@@ -158,11 +158,13 @@ pub(crate) fn field(
     }
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let note_links = links::note_links(root, cx, links::Host::Event(id.to_owned()));
+    let from = document(root);
     let mut editor = kit::NoteEditor::new(key, now, note_links)
         .handle(&handle)
         .name("Notes on this event")
         .rows(rows)
-        .on_note_link(crate::gui::pages::sessions::note::follow_link(None, cx))
+        .document(from.clone())
+        .on_note_link(crate::gui::pages::sessions::note::follow_link(from, cx))
         .on_edit(move |edit, base, _, cx| {
             change(&on_edit, owner, cx, |body| {
                 Some(kit::EditAnswer {
@@ -187,6 +189,12 @@ pub(crate) fn field(
         true => field.child(kit::reveal::reveal(kit::reveal::Align::Least)),
         false => field,
     }
+}
+
+/// The file of the events. A relative link in the notes of an event leads from its folder.
+pub(super) fn document(root: &SplatRoot) -> Option<crate::lookup::NoteFile> {
+    let path = root.app.timeline.path()?;
+    crate::gui::pages::sessions::note::document(&root.app.campaigns, path)
 }
 
 pub(super) fn footer(

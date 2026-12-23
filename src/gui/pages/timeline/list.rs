@@ -595,6 +595,7 @@ fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
         };
         return Some(
             kit::markdown(key, text)
+                .document(super::notes::document(root))
                 .in_row()
                 .fields()
                 .full_width()
