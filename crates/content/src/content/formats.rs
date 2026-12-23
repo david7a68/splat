@@ -567,6 +567,8 @@ pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String
     Ok(after)
 }
 
+/// The other names of an entry. The blanks at the ends of an alias are no part of it, and a blank
+/// alias is no name.
 pub fn aliases(entry: &Entry) -> Vec<&str> {
     entry
         .fields
@@ -574,8 +576,11 @@ pub fn aliases(entry: &Entry) -> Vec<&str> {
         .and_then(|world| world.get("aliases"))
         .or_else(|| entry.fields.get("aliases"))
         .or_else(|| entry.fields.get("alias"))
-        .map(one_or_many)
-        .unwrap_or_default()
+        .into_iter()
+        .flat_map(one_or_many)
+        .map(str::trim)
+        .filter(|alias| !alias.is_empty())
+        .collect()
 }
 
 pub fn one_or_many(value: &Value) -> Vec<&str> {

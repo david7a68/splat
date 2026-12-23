@@ -2413,8 +2413,24 @@ fn world_escape_closes_a_picker() {
     let fields = "splat_type: location\naliases: [Reed Marsh]";
     shell.flat_note("Locations/Reed Bank.md", fields, "");
     shell.world_entry("Regions/Reed Marsh.md", "region", "");
+    // And two notes with one alias, also when it is written with a blank at its end.
+    for (path, kind) in [
+        ("Locations/Old Stile.md", "location"),
+        ("Regions/Low Acre.md", "region"),
+    ] {
+        let fields = format!("splat_type: {kind}\naliases: ['Fen Road ']");
+        shell.flat_note(path, &fields, "");
+    }
     shell.reload_index(Some(rook));
-    for words in ["reed", "reed marsh", "salt", "pan", "salt pan"] {
+    for words in [
+        "fen",
+        "fen road",
+        "reed",
+        "reed marsh",
+        "salt",
+        "pan",
+        "salt pan",
+    ] {
         shell.press("ctrl-a");
         shell.type_text(words);
         shell.press("enter");
@@ -2423,6 +2439,19 @@ fn world_escape_closes_a_picker() {
     shell.press("enter");
     let saved = read_note(&path);
     assert!(saved.contains("[[Locations/Salt Pan"), "{saved}");
+    // A blank alias is no name, so these two share none.
+    for (path, kind) in [
+        ("Locations/Elm.md", "location"),
+        ("Regions/Elm Field.md", "region"),
+    ] {
+        shell.flat_note(path, &format!("splat_type: {kind}\naliases: ['']"), "");
+    }
+    shell.reload_index(Some(rook));
+    shell.click("Change Place");
+    shell.type_text("elm");
+    shell.press("enter");
+    let saved = read_note(&path);
+    assert!(saved.contains("[[Locations/Elm|Elm]]"), "{saved}");
     shell.reload_index(Some(rook));
     shell.click("Change Place");
     assert!(shell.read_app(|app| app.world_page.reader.picker.is_some()));
