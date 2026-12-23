@@ -201,7 +201,38 @@ impl Snapshot {
         self.replaced || self.choices.edited()
     }
 
-    fn set(&mut self, choices: Vec<PackageSelection>) {
+    // A draft or Undo chooses entries. Their labels belong to the current file.
+    fn keep_labels(&self, choices: &mut [PackageSelection]) {
+        for choice in choices {
+            let Some(current) = self
+                .file
+                .selections
+                .iter()
+                .find(|p| p.package == choice.package)
+            else {
+                continue;
+            };
+            if let (Selection::Selected { entries: saved }, Selection::Selected { entries }) =
+                (&current.selection, &mut choice.selection)
+            {
+                let mut labels = HashMap::new();
+                for entry in saved.iter().rev() {
+                    labels
+                        .entry(entry.label())
+                        .or_insert_with(Vec::new)
+                        .push(&entry.link);
+                }
+                for entry in entries {
+                    if let Some(link) = labels.get_mut(&entry.label()).and_then(Vec::pop) {
+                        entry.link.clone_from(link);
+                    }
+                }
+            }
+        }
+    }
+
+    fn set(&mut self, mut choices: Vec<PackageSelection>) {
+        self.keep_labels(&mut choices);
         let catalogue = &self.catalogue;
         let closure = catalogue.closure(&choices, self.file.campaign.id);
         self.replaced = choices != self.file.selections;
@@ -239,36 +270,14 @@ impl Snapshot {
     }
 
     /// Put a draft on this file. `before` has the choices that the draft began with.
-    fn restore(&mut self, before: Vec<PackageSelection>, mut choices: Vec<PackageSelection>) {
+    fn restore(&mut self, before: Vec<PackageSelection>, choices: Vec<PackageSelection>) {
         let file = &self.file.selections;
-        // A draft chooses entries. Its file owns their labels, including
-        // changes made outside Splat while the draft was closed.
-        for choice in &mut choices {
-            let Some(current) = file.iter().find(|p| p.package == choice.package) else {
-                continue;
-            };
-            if let (Selection::Selected { entries: saved }, Selection::Selected { entries }) =
-                (&current.selection, &mut choice.selection)
-            {
-                let mut labels = HashMap::new();
-                for entry in saved.iter().rev() {
-                    labels
-                        .entry(entry.label())
-                        .or_insert_with(Vec::new)
-                        .push(&entry.link);
-                }
-                for entry in entries {
-                    if let Some(link) = labels.get_mut(&entry.label()).and_then(Vec::pop) {
-                        entry.link.clone_from(link);
-                    }
-                }
-            }
-        }
         self.conflict = (before != *file && choices != *file).then_some(before);
         self.set(choices);
     }
 
-    fn save(&mut self, choices: Vec<PackageSelection>) -> Result<(), String> {
+    fn save(&mut self, mut choices: Vec<PackageSelection>) -> Result<(), String> {
+        self.keep_labels(&mut choices);
         let before = mem::replace(&mut self.file.selections, choices);
         if let Err(error) = self.file.save() {
             self.file.selections = before;
