@@ -445,6 +445,7 @@ impl Reader {
             && (open == Some(note)
                 || elsewhere.any(|(other, on)| other == object && open == Some(*on))
                 || (!part.is_empty() && self.index.as_ref().is_some_and(lost)))
+            && (part != "reload" || self.texts.reloaded(campaign, note))
     }
 
     pub fn clear(&mut self) {
@@ -753,7 +754,10 @@ impl Reader {
                 object(campaign, id, "reload"),
                 "Reloaded from disk. Your previous text is kept until you type in it again.",
                 format!("Undo reload {name}"),
-                move |reader| reader.texts.undo_reload(campaign, id),
+                move |reader| {
+                    reader.texts.undo_reload(campaign, id);
+                    Ok(())
+                },
             ),
             Err(why) => self.acts.refuse(why),
         }

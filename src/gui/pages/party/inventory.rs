@@ -103,7 +103,11 @@ pub(crate) fn escape(
     true
 }
 
-pub(super) fn footer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+pub(super) fn footer(
+    root: &SplatRoot,
+    scope: &kit::UndoScope,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let inv = &root.app.party.reader.inventory;
     let shown = root.pages.party.inventory.shown.is_some();
     let error = inv.error.as_ref().filter(|_| shown);
@@ -114,6 +118,7 @@ pub(super) fn footer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElemen
         .collect();
     lines.extend(kit::acts(
         "inventory-acts",
+        scope,
         inv.acts.newest_first(),
         cx,
         |root| &mut root.app.party.reader.inventory,

@@ -71,9 +71,10 @@ pub(crate) fn render(
             editor
         }
     };
-    let footer = super::acts(root, "notes-panel-acts", cx);
+    let scope = kit::UndoScope::new("notes-panel");
+    let footer = super::acts(root, "notes-panel-acts", &scope, cx);
     let header = kit::v_flex().child(head).child(kit::rule().my(S));
-    let panel = kit::Pane::editor("notes-panel", header, body)
+    let panel = kit::Pane::editor("notes-panel", &scope, header, body)
         .inset()
         .children(text.as_ref().map(|_| {
             super::session::note_tools(root, super::NoteView::Panel, window, cx).pt(theme::XS)

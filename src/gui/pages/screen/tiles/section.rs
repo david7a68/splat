@@ -573,15 +573,7 @@ fn tick_scene(
     let edit = Edit::task(act.at(), !act.done());
     let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx)?;
     if answer.now.revision != now.revision {
-        let line = now
-            .words
-            .get(..act.at())?
-            .bytes()
-            .filter(|&c| c == b'\n')
-            .count();
-        let before = now.words.lines().nth(line)?;
-        let after = answer.now.words.lines().nth(line)?;
-        root.app.sessions.ticked_scene(session, line, before, after);
+        root.pages.screen.loaded.as_mut()?.task = Some(answer.now.revision);
     }
     Some(())
 }
@@ -611,7 +603,21 @@ pub(super) fn current_scene(room: &mut Room) -> View {
     let title = kit::text::one_line(Type::Strong, theme::colors().text, section.label.clone());
     let name = format!("Current scene · {}", section.label);
     let header = kit::h_flex().gap(theme::S);
-    let header = header.child(kit::target(title.min_w_0().flex_1(), name));
+    let mut header = header.child(kit::target(title.min_w_0().flex_1(), name));
+    let loaded = room.root.pages.screen.loaded.as_ref();
+    if loaded.and_then(|loaded| loaded.task) == Some(revision) {
+        let button = kit::Button::quiet(room.id("undo-task"), "Undo")
+            .name("Undo task")
+            .density(theme::Density::Read);
+        let undo = tile::on_act(&room.key, room.cx, move |root, _, cx| {
+            let now = root.app.sessions.gv_played_snapshot(session);
+            if now.is_some_and(|now| now.revision == revision) {
+                NoteDraft::Session(session).stepped(root, true, cx);
+            }
+        });
+        let undo = kit::Undo::new(&tile::scope(&room.key), None, button, undo);
+        header = header.child(undo.fixed_width());
+    }
     let mut column = kit::v_flex().gap(theme::XS).child(header).child(text);
     if let Some(reminder) = section.reminder {
         column = column.child(kit::rule()).child(reminder);

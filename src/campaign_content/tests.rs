@@ -10,7 +10,7 @@ impl HeldApply {
     pub fn vanish(self) {}
 
     pub fn finish(self) {
-        let done = Some(Change::Applied(Applied::of_lines(vec![])));
+        let done = Some((Applied::of_lines(vec![]), None));
         let _ = self.0.send((done, Ok(vec![])));
     }
 }
@@ -40,7 +40,7 @@ impl CampaignContent {
     pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
         self.review.campaign = Some(campaign);
         let (sender, receiver) = mpsc::channel();
-        let writing = Some(ResultOrder::step());
+        let writing = true;
         self.review.pending = Some(Check { receiver, writing });
         HeldApply(sender)
     }

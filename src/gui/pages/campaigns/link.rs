@@ -9,6 +9,10 @@ use crate::{CombatFolder, SettingsForm};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
 use gpui::{div, prelude::FluentBuilder as _};
 
+fn scope() -> kit::UndoScope {
+    kit::UndoScope::new("campaign-link")
+}
+
 /// A setting under its title, with its state and an action in the title's line.
 fn block(
     title: &str,
@@ -73,13 +77,14 @@ pub(crate) fn render(
     let folders = CombatFolder::ALL.map(|kind| folder(root, &campaign, Some(kind), lock, cx));
     let folders = kit::v_flex().children(folders);
     let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(overview, folders);
-    Pane::form("campaign-link")
+    let scope = scope();
+    Pane::form("campaign-link", &scope)
         .children(lock.map(kit::secondary_text))
         .child(groups)
         .child(kit::gap(S))
         .child(details)
         .child(kit::gap(L))
-        .messages(settings::footer(root, false, cx))
+        .messages(settings::footer(root, &scope, false, cx))
         .into_any_element()
 }
 
@@ -108,7 +113,7 @@ fn folder(
         };
         let mut lines = forms::notes(form.id(), encounters.folder_notes(k, active), cx);
         let acts = encounters.settings_results(Some(k));
-        lines.extend(forms::acts(form.id(), acts, cx));
+        lines.extend(forms::acts(form.id(), &scope(), acts, cx));
         (
             save,
             encounters.folder(k).unwrap_or_default().to_owned(),
@@ -229,6 +234,7 @@ fn session_messages(
     let mut rows: Vec<_> = standing.map(IntoElement::into_any_element).collect();
     rows.extend(kit::acts(
         "session-folder-acts",
+        &scope(),
         sessions.acts.of("folder"),
         cx,
         |root| &mut root.app.sessions,

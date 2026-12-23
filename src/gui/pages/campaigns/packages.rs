@@ -52,6 +52,7 @@ pub(crate) fn render(
         let words = kit::body_text("Select a campaign first.");
         return (words.into_any_element(), None);
     };
+    let scope = kit::UndoScope::new("campaign-content");
     let (save, loading) = (packages.save_state(), packages.loading());
     let reload = |root: &mut SplatRoot| {
         let app = &mut root.app;
@@ -108,7 +109,7 @@ pub(crate) fn render(
         .max_h(relative(limit))
         .flex_none()
         .child(faults);
-    let mut pane = Pane::form("campaign-content").fixed();
+    let mut pane = Pane::form("campaign-content", &scope).fixed();
     if let Some(save) = &save {
         let bar = kit::SaveBar::new("content", "Save selections", save)
             .key(owns_save(root) && save.can_save())
@@ -125,7 +126,7 @@ pub(crate) fn render(
         .id("campaign-content-keys")
         .key_context("CampaignPackages")
         .size_full()
-        .child(pane.messages(messages(root, cx)))
+        .child(pane.messages(messages(root, &scope, cx)))
         .into_any_element();
     let reload = save.map(|_| {
         let hint = "Read this campaign’s package choices and entries from disk again";
@@ -158,17 +159,18 @@ fn missing_folder(
 }
 
 /// The results, then the chosen packages that Splat cannot find.
-fn messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let (packages, campaigns) = (&root.app.campaign_content, &root.app.campaigns);
     let error = packages.save_error();
     let error = error.map(|words| Message::new(Tone::Error, words.to_owned()).into_any_element());
     let mut lines: Vec<_> = error.into_iter().collect();
     let acts = packages.acts.newest_first();
-    lines.extend(kit::acts("packages", acts, cx, content, |page| {
+    lines.extend(kit::acts("packages", scope, acts, cx, content, |page| {
         &mut page.acts
     }));
     lines.extend(kit::acts(
         "registration",
+        scope,
         campaigns.packages.newest_first(),
         cx,
         |root| &mut root.app.campaigns,

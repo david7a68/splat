@@ -55,6 +55,7 @@ impl Render for Browser {
         gui::begin_kit_frame(window, cx);
         kit::focus::note_focus(window, cx);
         kit::find::begin_frame(window, cx);
+        kit::undo_key::begin_frame(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
@@ -84,6 +85,12 @@ impl Render for Browser {
                     _ => {}
                 }),
             )
+            .on_key_down(cx.listener(|root, event, window, cx| {
+                if keys::is(AppKey::Undo, event, cx) {
+                    gui::press_undo(event, &root.focus, window, cx);
+                }
+            }))
             .child(super::render(self, window, cx).track_focus(&self.focus))
+            .child(kit::undo_key::end_frame(self.focus.clone()))
     }
 }

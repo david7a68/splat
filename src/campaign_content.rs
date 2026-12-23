@@ -5,7 +5,7 @@ use crate::{
         CampaignDocument, Catalogue, Closure, Dependencies, EntryRef, ModuleIndex,
         PackageSelection, Selection, WorkingChoices, repair_problem,
     },
-    design::{self, ResultOrder, Save, count, reader::human_label},
+    design::{self, Save, count, reader::human_label},
     persistence::{Campaign, Module},
     requests::LibraryRepair,
     state_context::StateContext,
@@ -436,19 +436,17 @@ pub struct Review {
 
 struct Check {
     receiver: mpsc::Receiver<Checked>,
-    writing: Option<ResultOrder>,
+    writing: bool,
 }
 
-type Checked = (Option<Change>, Result<Vec<Proposal>, String>);
-
-enum Change {
-    Applied(Applied),
-    Undone(Undone),
-}
+type Checked = (
+    Option<(Applied, Option<Undone>)>,
+    Result<Vec<Proposal>, String>,
+);
 
 enum Act {
     Apply(Vec<Proposal>),
-    Undo(ResultOrder, Applied),
+    Undo(Applied),
 }
 
 impl Review {
@@ -509,7 +507,7 @@ pub struct CampaignContent {
     snapshot: Option<Snapshot>,
     error: Option<String>,
     refresh_pending: bool,
-    undo_apply: Option<(ResultOrder, Applied)>,
+    undo_apply: Option<Applied>,
     editor: Editor,
 }
 
@@ -1061,8 +1059,8 @@ impl CampaignContent {
             };
         }
         let Some(active) = active else { return false };
-        if let Some((id, applied)) = self.undo_apply.take() {
-            self.start_check(ctx, campaigns, active, Some(Act::Undo(id, applied)));
+        if let Some(applied) = self.undo_apply.take() {
+            self.start_check(ctx, campaigns, active, Some(Act::Undo(applied)));
             return false;
         }
         let clean = self.finish_check();
@@ -1081,7 +1079,7 @@ impl CampaignContent {
             .review
             .pending
             .as_ref()
-            .is_some_and(|check| check.writing.is_some());
+            .is_some_and(|check| check.writing);
         self.undo_apply.is_some() || writing
     }
 
@@ -1117,10 +1115,7 @@ impl CampaignContent {
         act: Option<Act>,
     ) {
         let modules = campaigns.modules().to_vec();
-        let writing = act.as_ref().map(|act| match act {
-            Act::Apply(_) => ResultOrder::step(),
-            Act::Undo(id, _) => *id,
-        });
+        let writing = act.is_some();
         let receiver = ctx.background(move || {
             let destinations = || crate::content_workspace::destinations(&campaign.path, &modules);
             let records = match &campaign.dndbeyond_campaign_id {
@@ -1129,11 +1124,14 @@ impl CampaignContent {
                     .and_then(|cache| cache.load_all(campaign.id, remote)),
             };
             let done = match (act, &records) {
-                (Some(Act::Undo(_, applied)), _) => Some(Change::Undone(applied.undo())),
+                (Some(Act::Undo(applied)), _) => {
+                    let undone = applied.undo();
+                    Some((applied, Some(undone)))
+                }
                 (Some(Act::Apply(chosen)), Ok(records)) => {
                     let to = destinations();
                     let applied = campaign_package::apply(&campaign.path, &to, records, &chosen);
-                    Some(Change::Applied(applied))
+                    Some((applied, None))
                 }
                 _ => None,
             };
@@ -1156,7 +1154,6 @@ impl CampaignContent {
                 (None, Err(stopped.to_owned()))
             }),
         };
-        let ticket = check.writing;
         let review = &mut self.review;
         (review.pending, review.checked_at) = (None, Some(Instant::now()));
         (review.rows, review.failure) = match rows {
@@ -1171,19 +1168,15 @@ impl CampaignContent {
             Err(why) => (Vec::new(), Some(why)),
         };
         review.rows.sort_by_key(|change| change.blocked.is_some());
-        let clean = match (ticket, done) {
-            (Some(id), Some(Change::Applied(applied))) => self.show_applied(id, applied),
-            (Some(id), Some(Change::Undone(undone))) => self.show_undone(id, undone),
-            (Some(id), None) => {
-                self.acts.answered(id, review.failure.clone());
-                false
-            }
-            _ => false,
+        let clean = match done {
+            None => false,
+            Some((applied, None)) => self.show_applied(applied),
+            Some((applied, Some(undone))) => self.show_undone(applied, undone),
         };
         clean && self.review.failure.is_none()
     }
 
-    fn show_applied(&mut self, id: ResultOrder, applied: Applied) -> bool {
+    fn show_applied(&mut self, applied: Applied) -> bool {
         self.refresh_pending = true;
         let done = applied.done();
         let mut words = match done {
@@ -1219,15 +1212,13 @@ impl CampaignContent {
         }
         let clean = done == applied.lines().len() && applied.not_known().is_none();
         if applied.undoable() {
-            self.acts
-                .done_at(id, "apply", words, "Undo apply", move |page| {
-                    if page.review.checking() {
-                        return Err("Wait for the check to finish.".into());
-                    }
-                    page.acts.wait(id);
-                    page.undo_apply = Some((id, applied.clone()));
-                    Ok(())
-                });
+            self.acts.done("apply", words, "Undo apply", move |page| {
+                if page.review.checking() {
+                    return Err("Wait for the check to finish.".into());
+                }
+                page.undo_apply = Some(applied.clone());
+                Ok(())
+            });
         } else if applied.wrote() {
             words += " It has no Undo: a file changed at the same time.";
             self.acts.say("apply", words);
@@ -1237,7 +1228,7 @@ impl CampaignContent {
         clean
     }
 
-    fn show_undone(&mut self, id: ResultOrder, undone: Undone) -> bool {
+    fn show_undone(&mut self, applied: Applied, undone: Undone) -> bool {
         let why = match undone {
             Undone::Done { kept, faults } => {
                 self.refresh_pending = true;
@@ -1247,7 +1238,6 @@ impl CampaignContent {
                 });
                 let left: Vec<_> = kept.chain(faults).collect();
                 let words = format!("Apply undone. {}", left.join(" "));
-                self.acts.answered(id, None);
                 self.acts.say("apply", words.trim_end());
                 return left.is_empty();
             }
@@ -1261,8 +1251,8 @@ impl CampaignContent {
             ),
             Undone::Refused(why) => why,
         };
-        self.acts
-            .answered(id, Some(format!("Undo did not work: {why}")));
+        self.show_applied(applied);
+        self.acts.refuse(format!("Undo did not work: {why}"));
         false
     }
 }

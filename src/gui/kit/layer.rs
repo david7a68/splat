@@ -19,6 +19,7 @@ pub(super) struct Layers {
     pub(super) panes: super::pane_step::Drawn,
     pub(super) focus: super::focus::Seen,
     pub(super) find: super::find::Drawn,
+    pub(super) undo: super::undo_key::Drawn,
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
     pub(super) primary: Option<ElementId>,
     pub(super) spelling: super::spelling::State,
@@ -287,12 +288,6 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
 
 pub(super) fn raised_mark() -> impl IntoElement {
     super::on_paint(|_, window, cx| of(window, cx).raised = true)
-}
-
-pub(super) fn open(window: &Window, cx: &mut App) -> bool {
-    super::menu::any_open(window, cx)
-        || super::dialog::any_open(window, cx)
-        || super::find::layer_drawn(window, cx)
 }
 
 pub fn raised_drawn(window: &Window, cx: &App) -> bool {

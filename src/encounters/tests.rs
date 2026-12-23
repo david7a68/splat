@@ -1257,7 +1257,7 @@ fn a_discarded_draft_comes_back_only_over_a_clean_editor() {
         assert!(desk.undo(&label).is_some(), "{editor:?}");
         assert!(desk.alone().baseline.is_none());
         desk.page.discard();
-        // A read keeps the Undo.
+        // A read keeps the Undo, and so does a visit to another campaign.
         desk.read();
         assert_eq!(desk.undo(&label), None);
         assert_eq!(editor.words(&mut desk), "My words");
@@ -1265,6 +1265,13 @@ fn a_discarded_draft_comes_back_only_over_a_clean_editor() {
         // The removed row still has its Undo, with what was typed in it.
         assert_eq!(desk.undo("Undo remove Scout"), None, "{editor:?}");
         assert_eq!(desk.page.typed(&row, "effect"), Some("Half typed"));
+        desk.page.discard();
+        let other = Desk::new();
+        desk.page.refresh_now(&other.active, &[]);
+        assert!(desk.page.acts.is_empty() && !desk.page.editor_open());
+        desk.read();
+        assert_eq!(desk.undo(&label), None);
+        assert_eq!(editor.words(&mut desk), "My words");
         // The next change of the note ends it, also after that change was saved.
         desk.page.discard();
         desk.page.read_owned_groups();

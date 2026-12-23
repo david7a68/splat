@@ -154,7 +154,7 @@ pub(crate) fn keys(
         None => area,
     };
     match page {
-        Page::Run => run::page_keys(area, cx),
+        Page::Run => run::page_keys(root, area, cx),
         Page::Library => library::page_keys(area, cx),
         // The screen’s keys are the root’s (`screen::key_down`).
         Page::Screen

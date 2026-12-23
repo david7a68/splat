@@ -43,8 +43,7 @@ kit::key_table::actions! {
         PreviousTab [Chord::CtrlShift("tab")] => "Go to the previous tab",
         Escape [Chord::Plain("escape")] =>
             "Close the menu or dialog. Leave the active edit before closing a side panel",
-        Undo [Chord::Ctrl("z")] => "Undo typing, a fight step or the last action",
-        Redo [Chord::CtrlShift("z")] => "Redo the last step taken back",
+        Undo [Chord::Ctrl("z")] => "Undo typing or the latest action in this pane",
         Settings [Chord::Ctrl(",")] => "Open Settings",
         FullScreen [Chord::Plain("f11")] => "Enter or leave full screen",
         Quit [Chord::Ctrl("q")] =>
@@ -80,7 +79,6 @@ struct OpenPage(Page);
 const ORDERED: &[Chord] = &[
     Chord::Plain("escape"),
     Chord::Ctrl("z"),
-    Chord::CtrlShift("z"),
     Chord::Ctrl("tab"),
     Chord::CtrlShift("tab"),
 ];
@@ -96,7 +94,7 @@ pub(crate) fn is(key: AppKey, event: &gpui::KeyDownEvent, cx: &App) -> bool {
 fn bound(key: AppKey) -> Vec<Bound> {
     let (root, lookup) = (Some("SplatRoot"), Some("Lookup"));
     match key {
-        AppKey::Undo | AppKey::Redo => Vec::new(),
+        AppKey::Undo => Vec::new(),
         AppKey::Back => vec![
             (Box::new(places::Back), root),
             (Box::new(pages::lookup::Back), lookup),

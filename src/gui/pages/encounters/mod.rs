@@ -229,14 +229,21 @@ fn narrow(root: &SplatRoot) -> bool {
     room.is_some_and(|room| room < editor::NARROW)
 }
 
-fn results(id: &'static str, root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+fn results(
+    id: &'static str,
+    scope: &kit::UndoScope,
+    root: &SplatRoot,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let page = &root.app.encounters;
     let world: fn(&mut SplatRoot) -> &mut Encounters = |root| &mut root.app.encounters;
     let files = page.acts.newest_first();
-    let mut lines = kit::acts(id, files, cx, world, |page| &mut page.acts);
+    let mut lines = kit::acts(id, scope, files, cx, world, |page| &mut page.acts);
     if page.editor_open() || page.open.group.is_some() {
         let rows = page.row_results();
-        let rows = kit::acts("row-acts", rows, cx, world, |page| &mut page.open.row_acts);
+        let rows = kit::acts("row-acts", scope, rows, cx, world, |page| {
+            &mut page.open.row_acts
+        });
         lines.splice(0..0, rows);
     }
     lines

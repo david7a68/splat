@@ -26,7 +26,8 @@ pub(super) fn render(
     let app = &mut root.app;
     app.lookup.reader.compact = true;
     app.lookup.reader.open_item(item);
-    let deleted = super::super::trackers::history::results(root, id, cx);
+    let scope = root.pages.lookup.undo_scope();
+    let deleted = super::super::trackers::history::results(root, id, &scope, cx);
     let footer = results(root, Some(id), deleted, cx);
     let lock = root
         .app
@@ -88,7 +89,8 @@ pub(super) fn results(
     others: Vec<AnyElement>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let mut lines = crate::gui::pages::world::note_acts(root, Host::Lookup, open, cx);
+    let scope = root.pages.lookup.undo_scope();
+    let mut lines = crate::gui::pages::world::note_acts(root, Host::Lookup, open, &scope, cx);
     lines.extend(others);
     if root.app.page == crate::Page::Screen {
         super::super::screen::embed(root, lines);

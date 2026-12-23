@@ -167,9 +167,15 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     planner::follow_play(root);
 }
 
-fn acts(root: &SplatRoot, id: &'static str, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+fn acts(
+    root: &SplatRoot,
+    id: &'static str,
+    scope: &kit::UndoScope,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
     kit::acts(
         id,
+        scope,
         root.app.sessions.acts_here(),
         cx,
         |root| &mut root.app.sessions,
@@ -353,8 +359,9 @@ fn notes_view(
         } else {
             list::render(root, width, false, cx)
         };
-        let footer = acts(root, "session-empty-acts", cx);
-        let pane = kit::Pane::form("session-empty")
+        let scope = kit::UndoScope::new("session-empty");
+        let footer = acts(root, "session-empty-acts", &scope, cx);
+        let pane = kit::Pane::form("session-empty", &scope)
             .fixed()
             .child(div().flex_1().min_h_0().child(content))
             .messages(footer);

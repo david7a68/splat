@@ -26,11 +26,13 @@ pub(crate) fn notes(id: &str, notes: Vec<Note>, cx: &mut Context<SplatRoot>) -> 
 /// The results of a settings form.
 pub(crate) fn acts<'a>(
     id: &'static str,
+    scope: &kit::UndoScope,
     shown: impl IntoIterator<Item = &'a Act<Encounters>>,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::acts(
         id,
+        scope,
         shown,
         cx,
         |root| &mut root.app.encounters,

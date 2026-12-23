@@ -119,11 +119,12 @@ pub(super) fn made_lines(
     let editor = state.read(cx);
     let picker = &editor.picker;
     let source = picker.source.as_ref()?;
+    let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     type Act = Box<dyn Fn(&mut Window, &mut App)>;
     let undo = |part: String, label: String, act: Act| {
         let button = Button::quiet(child(part), label).density(Density::Read);
-        kit::undo_button(button, act)
+        kit::Undo::new(&scope, None, button, act)
     };
     let hide = |held: uuid::Uuid| {
         let hides = move |state: &mut NoteState| state.picker.hidden_npc = Some(held);

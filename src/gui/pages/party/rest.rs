@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, IntoElement, SharedString};
 pub(crate) fn lines(
     root: &SplatRoot,
     asked_in: &AskedIn,
-    scope: &kit::PaneStop,
+    scope: &kit::UndoScope,
     cx: &Context<SplatRoot>,
 ) -> Vec<(String, AnyElement)> {
     let id = |part: &str| SharedString::from(format!("{}-rest-{part}", scope.name()));
@@ -30,12 +30,12 @@ pub(crate) fn lines(
     let said = root.app.rest_said(asked_in);
     if let Some(words) = said.words {
         let mut message = kit::Message::new(Tone::Success, words.clone());
-        if let Some((_, undo)) = said.undo {
+        if let Some((order, undo)) = said.undo {
             let button = kit::Button::quiet(id("undo"), "Undo")
                 .name(undo.clone())
                 .hint(undo);
             let press = kit::on_act(cx, |root: &mut SplatRoot| root.app.undo_rest());
-            message = message.action(kit::undo_button(button, press));
+            message = message.action(kit::Undo::new(scope, Some(order), button, press));
         }
         lines.push((words, message.into_any_element()));
     }

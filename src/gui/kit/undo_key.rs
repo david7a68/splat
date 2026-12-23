@@ -1,373 +1,306 @@
 use super::Button;
-use crate::Page::{self, *};
-use crate::design::{Acts, ResultOrder, acts::travel};
-use crate::gui::{SplatRoot, keys, pages};
-use crate::sessions::page::{RewardRow, event_key, road_key};
-use crate::{CampaignTab, SettingsTab};
-use gpui::{App, Context, KeyDownEvent, Window};
+use crate::design::ResultOrder;
+use gpui::{
+    App, Bounds, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyContext,
+    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
+};
+use std::rc::Rc;
 
-pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'static) -> Button {
-    button
-        .icon(crate::gui::icons::UNDO)
-        .on_click(move |_, window, cx| press(window, cx))
-}
+pub const KEY: &str = "Ctrl+Z";
 
-#[derive(Clone, Copy)]
-enum Site {
-    On(Page),
-    Lookup,
-    Trackers,
-    History,
-    Board,
-    Property,
-    WorldNote,
-    LookupNote,
-    NoteFile,
-    Rows,
-    Thread,
-    CampaignForm,
-    InCampaign(CampaignTab),
-    DraftReview,
-    Fight,
-    CampaignList,
-}
-use Site::*;
+const SCOPE_ID: &str = "undo-scope";
+const CLAIM: &str = "UndoClaimed";
 
-struct Choice {
-    id: ResultOrder,
-    label: String,
-    owner: String,
-}
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UndoScope(SharedString);
 
-impl Site {
-    fn location(self, root: &mut SplatRoot, step: &Choice) -> (&'static str, bool) {
-        let (id, owner) = (step.id, step.owner.as_str());
-        let app = &root.app;
-        let session = app.sessions.gv_selected();
-        let plan = app.page == Sessions && app.sessions.agenda_open();
-        let group = app
-            .sessions
-            .gv_editing_group_here(app.encounters.group_open_in_plan());
-        let account = app.page == Settings && app.settings_tab == SettingsTab::Account;
-        let campaign = |tab| app.page == Campaign && app.campaign_tab() == tab;
-        let world = || pages::world::reading(root);
-        let lookup = || pages::lookup::reading(root);
-        match self {
-            Rows => (
-                if app.encounters.group_open_in_plan() {
-                    Sessions.name()
-                } else {
-                    Encounters.name()
-                },
-                (app.page == Encounters || plan && group)
-                    && app.encounters.row_results().any(|act| act.id == id),
-            ),
-            On(Encounters)
-                if plan
-                    && (group
-                        || app.sessions.group_session == session
-                            && app
-                                .encounters
-                                .group_discard_in_plan()
-                                .is_some_and(|act| act.id == id)) =>
-            {
-                (Sessions.name(), true)
-            }
-            On(Timeline) => (
-                Timeline.name(),
-                app.page == Timeline
-                    || (app.lookup.on_trackers() || app.page == Screen)
-                        && app.trackers.shows_event(id)
-                    || plan && !group && app.timeline.shows_act(owner, session)
-                    || app.page == Sessions && !plan && app.sessions.event_act == Some(id)
-                    || app.page == Screen && pages::screen::shows_rest(root, id),
-            ),
-            On(Sessions) => {
-                let here = (app.page == Sessions || root.notes_beside())
-                    && app.sessions.shown_owners()(owner);
-                let link = app.page == Timeline
-                    && app.timeline_page.selected.as_deref().is_some_and(|event| {
-                        owner == event_key(event)
-                            || app
-                                .sessions
-                                .acts
-                                .of(road_key(event))
-                                .is_some_and(|act| act.id == id)
-                    });
-                let app = &mut root.app;
-                let ended = app.encounters.run().filter(|run| run.ended());
-                let reward = app.page == Run
-                    && ended.is_some_and(|run| {
-                        let row = app.sessions.gv_run_rewards(&mut app.timeline, run.id());
-                        matches!(row, Ok(Some(RewardRow::Ready(row, _))) if row.undo == Some(id))
-                    });
-                let task = app.page == Screen
-                    && app
-                        .sessions
-                        .gv_explicit_play()
-                        .is_some_and(|note| owner == format!("scene-task:{note}"));
-                (Sessions.name(), here || link || reward || task)
-            }
-            On(World) => (
-                World.name(),
-                app.page == World && app.world_page.shows_act(owner),
-            ),
-            Thread => (
-                World.name(),
-                world().is_some_and(|id| owner.contains(&id.to_string())),
-            ),
-            On(Library) => (
-                Library.name(),
-                app.page == Library && app.library.shows_act(owner),
-            ),
-            On(Settings) => (
-                Settings.name(),
-                app.page == Settings && app.settings_tab == SettingsTab::Recording,
-            ),
-            On(page) => (page.name(), app.page == page),
-            Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
-            WorldNote => (
-                "World",
-                app.page == World && app.world_page.reader.shows_act(owner, world()),
-            ),
-            LookupNote => (
-                "Lookup",
-                lookup().is_some() && app.lookup.reader.shows_act(owner, lookup()),
-            ),
-            NoteFile => {
-                let files = &app.world_page.files;
-                (
-                    "World",
-                    app.page == World && files.shows_act(owner, world(), true)
-                        || lookup().is_some() && files.shows_act(owner, lookup(), false),
-                )
-            }
-            Trackers => ("Trackers", app.lookup.on_trackers() || app.page == Screen),
-            History => (
-                "Trackers",
-                [world(), lookup()]
-                    .into_iter()
-                    .flatten()
-                    .any(|note| owner.starts_with(&note.to_string())),
-            ),
-            Board => (
-                "Canvas",
-                pages::canvas::shown(root) && root.pages.canvas.shown_owners()(owner),
-            ),
-            Property => (
-                "Canvas",
-                pages::canvas::shown(root) && pages::canvas::shows_property(root, owner),
-            ),
-            Fight => (
-                Run.name(),
-                app.page == Run
-                    || app
-                        .encounters
-                        .run()
-                        .is_some_and(|run| run.strip_undo() == Some(id)),
-            ),
-            CampaignList => (Settings.name(), account),
-            CampaignForm => {
-                let c = &app.campaigns;
-                let editing = c.editing().is_some_and(|id| owner == id.to_string());
-                let local = c.form_open && !c.import_open() && owner == "local";
-                (
-                    Settings.name(),
-                    account && (editing || local)
-                        || campaign(CampaignTab::Link) && editing && c.editing_active(),
-                )
-            }
-            InCampaign(CampaignTab::RunSettings) => {
-                let tab = if crate::encounters::Encounters::rules_form(owner) {
-                    CampaignTab::RunSettings
-                } else {
-                    CampaignTab::Link
-                };
-                let made = app.lookup.on_trackers()
-                    && app.encounters.made_rule().is_some_and(|act| act.id == id);
-                (Campaign.name(), campaign(tab) || made)
-            }
-            InCampaign(tab) => (Campaign.name(), campaign(tab)),
-            DraftReview => ("Discarded drafts", false),
-        }
+impl UndoScope {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self(id.into().to_string().into())
+    }
+
+    pub fn name(&self) -> &SharedString {
+        &self.0
+    }
+
+    pub fn surface<E: InteractiveElement + ParentElement + Styled>(&self, surface: E) -> E {
+        self.surface_in(surface, "")
+    }
+
+    pub(crate) fn column(&self) -> gpui::Div {
+        self.surface(super::v_flex())
+    }
+
+    pub fn surface_in<E: InteractiveElement + ParentElement + Styled>(
+        &self,
+        surface: E,
+        own: &str,
+    ) -> E {
+        let mut context = KeyContext::default();
+        context.set(SCOPE_ID, self.0.clone());
+        context.extend(&KeyContext::parse(own).unwrap_or_default());
+        let scope = self.clone();
+        let region = super::on_paint(move |at, window, cx| {
+            drawn(window, cx, |drawn| drawn.regions.push((scope, at)));
+        });
+        surface.key_context(context).relative().child(region)
     }
 }
 
-enum Command {
-    Find(bool, Option<Choice>),
-    Take(ResultOrder, Option<String>),
-}
+pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
-impl Command {
-    fn visit<W: ?Sized>(&mut self, owner: &mut W, store: fn(&mut W) -> &mut Acts<W>) {
-        match self {
-            Self::Find(redo, found) => {
-                *found = store(owner).next(*redo).map(|(id, label, owner)| Choice {
-                    id,
-                    label: label.into(),
-                    owner: owner.into(),
-                });
-            }
-            Self::Take(id, why) => *why = travel(owner, store, *id, true),
-        }
-    }
-
-    fn fight(&mut self, run: &mut crate::encounter_run::Run) {
-        match self {
-            Self::Find(redo, found) => {
-                *found = run.next_action(*redo).map(|(id, label)| Choice {
-                    id,
-                    label: label.into(),
-                    owner: String::new(),
-                });
-            }
-            Self::Take(id, why) => *why = run.take_action(*id),
-        }
-    }
-}
-
-type Visit = fn(&mut SplatRoot, &mut Command);
-
-// One row per store. Reader occurs three times, in World, Lookup and Canvas.
-macro_rules! stores {
-    (|$r:ident, $q:ident| $($site:expr => $visit:expr,)*) => {
-        const STORES: &[(Site, Visit)] = &[$(($site, |$r, $q| $visit)),*];
-    };
-}
-
-stores! { |r, q|
-    On(Screen) => q.visit(&mut r.app.screen, |s| &mut s.acts),
-    On(Encounters) => q.visit(&mut r.app.encounters, |s| &mut s.acts),
-    Rows => q.visit(&mut r.app.encounters, |s| &mut s.open.row_acts),
-    InCampaign(CampaignTab::RunSettings) => q.visit(&mut r.app.encounters, |s| s.settings_acts()),
-    Fight => if let Some(run) = r.app.encounters.run_mut() {
-        q.fight(run)
-    },
-    On(Sessions) => q.visit(&mut r.app.sessions, |s| &mut s.acts),
-    Thread => q.visit(&mut r.app.sessions, |s| &mut s.thread_acts),
-    On(Timeline) => q.visit(&mut r.app.timeline, |s| &mut s.acts),
-    Trackers => q.visit(&mut r.app.trackers, |s| &mut s.acts),
-    History => q.visit(&mut r.app.trackers, |s| &mut s.deleted),
-    On(World) => q.visit(&mut r.app.world_page, |s| &mut s.acts),
-    WorldNote => q.visit(&mut r.app.world_page.reader, |s| &mut s.acts),
-    NoteFile => q.visit(&mut r.app.world_page.files, |s| &mut s.acts),
-    Thread => q.visit(&mut r.pages.world.threads, |s| &mut s.acts),
-    Lookup => q.visit(&mut r.app.lookup, |s| &mut s.acts),
-    LookupNote => q.visit(&mut r.app.lookup.reader, |s| &mut s.acts),
-    Board => q.visit(&mut r.pages.canvas, |s| &mut s.active.acts),
-    Property => if let Some(reader) = r.pages.canvas.property_reader() {
-        q.visit(reader, |s| &mut s.acts)
-    },
-    On(Party) => q.visit(&mut r.app.party, |s| &mut s.acts),
-    On(Party) => q.visit(&mut r.app.party.by_hand, |s| &mut s.acts),
-    On(Party) => q.visit(&mut r.app.party.reader.inventory, |s| &mut s.acts),
-    On(Library) => q.visit(&mut r.app as &mut crate::library::World, |s| &mut s.library().0.acts),
-    On(Library) => q.visit(r, |s| &mut s.pages.library.added),
-    CampaignList => q.visit(&mut r.app.campaigns, |s| &mut s.acts),
-    CampaignForm => q.visit(&mut r.app.campaigns, |s| &mut s.forms),
-    InCampaign(CampaignTab::Link) => q.visit(&mut r.app.campaigns, |s| &mut s.links),
-    InCampaign(CampaignTab::Packages) => q.visit(&mut r.app.campaigns, |s| &mut s.packages),
-    InCampaign(CampaignTab::Packages) => q.visit(&mut r.app.campaign_content, |s| &mut s.acts),
-    On(Settings) => q.visit(&mut r.app.processing, |s| &mut s.acts),
-    DraftReview => q.visit(r, |s| &mut s.draft_review.acts),
+struct Line {
+    id: ElementId,
+    scope: UndoScope,
+    order: Option<ResultOrder>,
+    press: Option<Press>,
 }
 
 #[derive(Default)]
-pub(crate) struct Keys {
-    pub held: bool,
-    armed: Option<(ResultOrder, bool)>,
-    pub notice: Option<String>,
+pub(super) struct Drawn {
+    lines: Vec<Line>,
+    regions: Vec<(UndoScope, Bounds<Pixels>)>,
+    /// The Undo that shows the key. `None` before the first frame ends.
+    labelled: Option<Option<ElementId>>,
+    pressed: Option<UndoScope>,
+    held: bool,
 }
 
-impl SplatRoot {
-    pub(crate) fn undo_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let redo = keys::is(keys::AppKey::Redo, event, cx);
-        if !redo && !keys::is(keys::AppKey::Undo, event, cx)
-            || self.app.page == Run && super::menu::any_open(window, cx)
-            || self.app.window_dialog_open()
-            || super::dialog::any_open(window, cx)
-            || super::find::bar_has_keyboard(window)
-        {
-            return;
+fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) -> R {
+    act(&mut super::layer::of(window, cx).undo)
+}
+
+pub(super) fn layer_open(window: &Window, cx: &mut App) -> bool {
+    super::menu::any_open(window, cx)
+        || super::dialog::any_open(window, cx)
+        || super::find::layer_drawn(window, cx)
+}
+
+/// The scope whose Undo the key presses: none in a field, in a layer without a scope, and
+/// where a part claims the key.
+fn keyboard(page: &FocusHandle, window: &Window, cx: &mut App) -> Option<UndoScope> {
+    let stack = window.context_stack();
+    let has = |name| stack.iter().any(|context| context.contains(name));
+    if super::dialog::any_open(window, cx)
+        || super::field::typing(window)
+        || super::find::bar_has_keyboard(window)
+        || has("Input")
+        || has(CLAIM)
+    {
+        return None;
+    }
+    if layer_open(window, cx) {
+        return super::menu::undo_scope(window, cx);
+    }
+    let scope = stack.iter().rev().find_map(scope_named).map(UndoScope);
+    scope.or_else(|| {
+        page.is_focused(window)
+            .then(|| pressed(window, cx))
+            .flatten()
+    })
+}
+
+fn newest(lines: &[Line], scope: &UndoScope) -> Option<usize> {
+    let own = lines.iter().enumerate();
+    own.filter(|(_, line)| line.scope == *scope)
+        .max_by_key(|(at, line)| (line.order, *at))
+        .map(|(at, _)| at)
+}
+
+fn chosen(page: &FocusHandle, window: &Window, cx: &mut App) -> Option<usize> {
+    // The first frame cannot ask where the keyboard is: the next one chooses.
+    if drawn(window, cx, |drawn| {
+        drawn.lines.is_empty() || drawn.labelled.is_none()
+    }) {
+        return None;
+    }
+    let scope = keyboard(page, window, cx)?;
+    drawn(window, cx, |drawn| newest(&drawn.lines, &scope))
+}
+
+pub fn begin_frame(window: &Window, cx: &mut App) {
+    drawn(window, cx, |drawn| {
+        drawn.lines.clear();
+        drawn.regions.clear();
+    });
+}
+
+pub fn end_frame(page: FocusHandle) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let id = chosen(&page, window, cx)
+                .map(|at| drawn(window, cx, |drawn| drawn.lines[at].id.clone()));
+            let moved = drawn(window, cx, |drawn| {
+                drawn.labelled.replace(id.clone()) != Some(id)
+            });
+            if moved {
+                // A refresh while drawing is lost: ask for it in the next frame's turn.
+                crate::gui::kit::refresh_next_frame(window);
+            }
+            window.on_mouse_event(|event: &gpui::MouseDownEvent, phase, window, cx| {
+                if phase.capture() && !layer_open(window, cx) {
+                    drawn(window, cx, |drawn| {
+                        drawn.pressed = drawn
+                            .regions
+                            .iter()
+                            .filter(|(_, at)| at.contains(&event.position))
+                            .min_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))
+                            .map(|(scope, _)| scope.clone());
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+fn area(at: &Bounds<Pixels>) -> f32 {
+    f32::from(at.size.width) * f32::from(at.size.height)
+}
+
+pub(crate) fn shows_key(id: &ElementId, window: &Window, cx: &App) -> bool {
+    super::layer::get(window, cx)
+        .map(|layers| &layers.undo)
+        .and_then(|drawn| drawn.labelled.as_ref())
+        .is_some_and(|labelled| labelled.as_ref() == Some(id))
+}
+
+pub(super) fn scope_named(context: &KeyContext) -> Option<SharedString> {
+    context.get(SCOPE_ID).cloned()
+}
+
+pub(super) fn pressed(window: &Window, cx: &mut App) -> Option<UndoScope> {
+    drawn(window, cx, |drawn| drawn.pressed.clone())
+}
+
+pub(crate) fn look(button: Button) -> Button {
+    button.icon(crate::gui::icons::UNDO)
+}
+
+#[derive(IntoElement)]
+pub struct Undo {
+    button: Button,
+    scope: UndoScope,
+    order: Option<ResultOrder>,
+    press: Option<Press>,
+    label: bool,
+}
+
+impl Undo {
+    pub fn new(
+        scope: &UndoScope,
+        order: Option<ResultOrder>,
+        button: Button,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            button: look(button),
+            scope: scope.clone(),
+            order,
+            press: Some(Rc::new(press)),
+            label: true,
         }
-        // GPUI passes on the key only when the field has no edit left to replay.
-        let stack = window.context_stack();
-        let in_field = super::field::typing(window) || stack.iter().any(|k| k.contains("Input"));
-        if in_field && !stack.iter().any(|k| k.contains("RunAmount")) {
-            return;
-        }
-        cx.stop_propagation();
-        if event.is_held || std::mem::replace(&mut self.undo.held, true) {
-            return;
-        }
-        super::menu::close_open_popup(window, cx);
-        let prior = self.undo.armed.take();
-        self.undo.notice = self.step(redo, prior);
-        cx.notify();
     }
 
-    fn step(&mut self, redo: bool, prior: Option<(ResultOrder, bool)>) -> Option<String> {
-        let fight = self.app.page == Run
-            && self
-                .app
-                .encounters
-                .run()
-                .is_some_and(pages::run::is_running);
-        if !fight
-            && (self.app.party.reader.inventory.writing() || self.app.campaign_content.applying())
-        {
-            return Some("The change is still being saved.".into());
+    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        if let Some(reason) = reason {
+            self.button = self.button.blocked(Some(reason));
+            self.press = None;
         }
-        let entries = STORES.iter().filter_map(|(site, visit)| {
-            if fight && !matches!(site, Fight) {
-                return None;
-            }
-            let mut command = Command::Find(redo, None);
-            visit(self, &mut command);
-            let Command::Find(_, Some(step)) = command else {
-                return None;
-            };
-            Some((step, *site, *visit))
-        });
-        let next = ResultOrder::pick(entries, redo, |e| e.0.id);
-        let verb = if redo { "redo" } else { "undo" };
-        let Some((step, site, visit)) = next else {
-            return Some(format!("Nothing more to {verb}."));
+        self
+    }
+
+    pub fn fixed_width(mut self) -> Self {
+        self.label = false;
+        self
+    }
+}
+
+impl super::message::MessageAction for Undo {
+    fn at_text_edge(mut self) -> Self {
+        self.button = self.button.at_text_edge();
+        self
+    }
+
+    fn hang(&self) -> gpui::Pixels {
+        self.button.hang()
+    }
+}
+
+impl RenderOnce for Undo {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.button.element_id().clone();
+        let mut button = self.button;
+        if self.label && shows_key(&id, window, cx) {
+            button = button.key(KEY);
+        }
+        if let Some(press) = self.press.clone() {
+            button = button.on_click(move |_, window, cx| press(window, cx));
+        }
+        let line = Line {
+            id,
+            scope: self.scope,
+            order: self.order,
+            press: self.press,
         };
-        let (where_, here) = site.location(self, &step);
-        let Choice { id, label, .. } = step;
-        if !here && prior != Some((id, redo)) {
-            self.undo.armed = Some((id, redo));
-            return Some(format!("{where_} · {label} Press again to {verb}."));
+        drawn(window, cx, |drawn| drawn.lines.push(line));
+        button
+    }
+}
+
+/// The Undo that a Ctrl+Z presses. A held key acts once: X11 sends its repeats as new presses.
+pub fn key_down(
+    event: &gpui::KeyDownEvent,
+    page: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Option<Press>> {
+    if event.is_held || drawn(window, cx, |drawn| std::mem::replace(&mut drawn.held, true)) {
+        return Some(None);
+    }
+    let at = chosen(page, window, cx)?;
+    super::menu::close_open_popup(window, cx);
+    window.refresh();
+    Some(drawn(window, cx, |drawn| drawn.lines[at].press.clone()))
+}
+
+/// A key came up, or the window is no longer active and cannot see it come up.
+pub fn release(window: &Window, cx: &mut App) {
+    drawn(window, cx, |drawn| drawn.held = false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(kept: bool, scope: &str) -> Line {
+        let mut acts = crate::design::Acts::<()>::default();
+        acts.say("", "");
+        let order = acts.newest_first().next().map(|act| act.id);
+        Line {
+            id: ElementId::Name(format!("{scope}-{order:?}").into()),
+            scope: UndoScope(scope.to_owned().into()),
+            order: order.filter(|_| kept),
+            press: None,
         }
-        match site {
-            CampaignList => {
-                if let Some(reason) = pages::settings::campaign_list::list_lock(self) {
-                    return Some(reason.into());
-                }
-                if !self.can_leave_campaign() {
-                    return None;
-                }
-            }
-            On(World) | Thread | WorldNote | NoteFile | Lookup | LookupNote | Board | Property => {
-                pages::world::protect(self)
-            }
-            Trackers => {
-                pages::trackers::keep_place(self);
-            }
-            _ => {}
-        }
-        let mut command = Command::Take(id, None);
-        visit(self, &mut command);
-        let Command::Take(_, why) = command else {
-            unreachable!()
-        };
-        // A visible owner already shows the reason beside its retry button.
-        why.filter(|_| !here)
+    }
+
+    /// The keyboard's scope gets its own newest Undo, never a newer one of another scope; an
+    /// Undo that is no kept result is older than every result.
+    #[test]
+    fn the_key_presses_the_newest_undo_of_the_keyboards_scope() {
+        let lines = [
+            line(true, "list"),
+            line(true, "detail"),
+            line(true, "list"),
+            line(false, "detail"),
+            line(true, "tile"),
+        ];
+        let pressed = |name: &str| newest(&lines, &UndoScope(name.to_owned().into()));
+        assert_eq!(pressed("list"), Some(2));
+        assert_eq!(pressed("detail"), Some(1));
+        assert_eq!(pressed("other"), None);
     }
 }

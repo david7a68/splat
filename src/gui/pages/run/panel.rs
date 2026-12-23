@@ -135,7 +135,7 @@ pub(super) fn render(
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
         Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
-        Panel::Groups => super::added(root, "run-arrivals-footer", "run", cx),
+        Panel::Groups => super::added(root, "run-arrivals-footer", "run", &super::page_scope(), cx),
         _ => Vec::new(),
     };
     let row = if fight {

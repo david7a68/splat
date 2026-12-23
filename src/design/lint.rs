@@ -208,9 +208,9 @@ const RULES: &[Rule] = &[
         within: GUI,
         except: &["src/gui/kit/undo_key.rs"],
         find: Any(&["icons :: UNDO"]),
-        fix: "Use `kit::acts` or `kit::undo_button` for Undo",
+        fix: "Draw an Undo with `kit::acts` or `kit::Undo`: one made by hand gets no Ctrl+Z",
         bad: &["fn f() { button.icon(icons::UNDO); }"],
-        good: &["fn f() { kit::undo_button(button, press); }"],
+        good: &["fn f() { kit::Undo::new(id); }"],
     },
     Rule {
         name: "hand-link",
@@ -1094,18 +1094,11 @@ fn the_shipped_code_keeps_the_design_rules() {
         })
         .collect();
     let mut problems = Vec::new();
-    let mut stores = 0;
     crate::rust_sources(&["src", "crates"], |path, text| {
         if !read(path) {
             return;
         }
         let code = tokens(text);
-        stores += code
-            .windows(3)
-            .filter(|w| {
-                matches!(w[0].text.as_str(), ":" | "::") && w[1].text == "Acts" && w[2].text == "<"
-            })
-            .count();
         for rule in RULES {
             let lines = findings(rule, path, &code);
             let limit = allowed
@@ -1122,15 +1115,6 @@ fn the_shipped_code_keeps_the_design_rules() {
             }
         }
     });
-    // The three Reader instances share one field declaration.
-    // A run's added result shares the run step's ticket and route.
-    let table = include_str!("../gui/kit/undo_key.rs");
-    let routes = table.matches("q.visit(").count() + table.matches("q.fight(").count();
-    if stores + 2 != routes {
-        problems.push(format!(
-            "Undo table has {routes} routes for {stores} stores and two more readers."
-        ));
-    }
     problems.extend(
         allowed
             .keys()

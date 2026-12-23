@@ -338,6 +338,9 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     (desk.reader).follow_index(Some(&other), Some(&index), false);
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
     assert_eq!((copy.read(HOB), desk.read(HOB)), (written.clone(), written));
+    desk.load();
+    desk.undo().unwrap();
+    assert_eq!(desk.read(HOB), first, "its campaign has the Undo again");
 }
 
 #[test]

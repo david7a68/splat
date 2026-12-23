@@ -63,6 +63,7 @@ pub(crate) fn render(
         .child(bar)
         .child(hint)
         .child(kit::rule());
+    let scope = kit::UndoScope::new("recording-settings");
     let layout = kit::FormLayout::new(root.page_width(window, cx));
     let rows = (f32::from(window.viewport_size().height) / f32::from(Type::Body.line_px()) / 4.)
         .floor() as usize;
@@ -81,7 +82,7 @@ pub(crate) fn render(
     let form = layout.with_instructions(services, instructions);
     let keys = saved_services(root, cx);
     let keys = super::revealed(root, super::Reveal::SavedKeys, keys.into_any_element());
-    let pane = Pane::form("recording-settings")
+    let pane = Pane::form("recording-settings", &scope)
         .header(header)
         .child(kit::v_flex().pr(S).child(form).child(keys));
     root.pages.settings.recording.reveal_key = false;
@@ -89,6 +90,7 @@ pub(crate) fn render(
     root.pages.settings.recording.shown = true;
     let mut footer = kit::acts(
         "recording-acts",
+        &scope,
         root.app.processing.acts.newest_first(),
         cx,
         |root| &mut root.app.processing,

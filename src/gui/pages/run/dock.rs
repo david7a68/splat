@@ -23,20 +23,21 @@ pub(super) fn render(
     let compact = run.page.hide_panel;
     let narrow = compact || width < px(404.0);
     let empty = run.amount().trim().is_empty();
-    let id = gpui::ElementId::Name(format!("run-amount-{}-{}", run.id(), p.key).into());
-    let field = kit::TextField::new(id, run.amount().to_owned())
-        .placeholder("Amount")
-        .name("Amount")
-        .tight()
-        .on_change(on_value(cx, |run, words: &str| {
-            run.edit_amount(words.to_owned());
-        }));
+    let field = kit::TextField::new(
+        ("run-amount", run.id().as_u128() as u64),
+        run.amount().to_owned(),
+    )
+    .placeholder("Amount")
+    .name("Amount")
+    .tight()
+    .on_change(on_value(cx, |run, words: &str| {
+        run.edit_amount(words.to_owned());
+    }));
     // The DM's own number goes on. A roll is one thing: a digit takes its place.
-    let field = match run.page.focus {
-        Some(FocusTarget::TypeAmount) => field.focus_typed(),
-        Some(FocusTarget::Amount) if run.amount_typed() => field.focus(true),
-        Some(FocusTarget::Amount) => field.focus_selected(true),
-        _ => field,
+    let wanted = run.page.focus == Some(FocusTarget::Amount);
+    let field = match run.amount_typed() {
+        true => field.focus(wanted),
+        false => field.focus_selected(wanted),
     };
     let amount = div()
         .id("run-amount-hint")

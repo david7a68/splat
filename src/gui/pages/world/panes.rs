@@ -68,7 +68,7 @@ fn pane(
     footer: Vec<AnyElement>,
     body: impl IntoElement,
 ) -> AnyElement {
-    let pane = kit::Pane::form(id).messages(footer);
+    let pane = kit::Pane::form(id, &super::detail_scope()).messages(footer);
     pane.child(div().w_full().pl(theme::S).child(body))
         .into_any_element()
 }
@@ -465,7 +465,7 @@ fn repair(
         .ml(theme::S)
         .mr(theme::SCROLL_BAR_WIDTH)
         .child(editor);
-    kit::Pane::form("world-repair")
+    kit::Pane::form("world-repair", &super::detail_scope())
         .fixed()
         .child(
             kit::v_flex()

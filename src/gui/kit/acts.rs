@@ -1,5 +1,5 @@
 use super::tooltip::tip;
-use super::{Button, IconButton, Message, OnClick, QuietSection, Status};
+use super::{Button, IconButton, Message, OnClick, QuietSection, Status, Undo, UndoScope};
 use crate::design::acts::{Act, Acts, undo};
 use crate::design::{NO_CHANGES, Save, SaveWord, Tone};
 use crate::gui::SplatRoot;
@@ -14,6 +14,7 @@ use gpui::{
 /// one closed section.
 pub fn acts<'a, W: ?Sized + 'static>(
     id: &'static str,
+    scope: &UndoScope,
     acts: impl IntoIterator<Item = &'a Act<W>>,
     cx: &Context<SplatRoot>,
     world: fn(&mut SplatRoot) -> &mut W,
@@ -21,6 +22,7 @@ pub fn acts<'a, W: ?Sized + 'static>(
 ) -> Vec<AnyElement> {
     guarded(
         id,
+        scope,
         acts,
         cx,
         world,
@@ -40,6 +42,7 @@ pub struct Guard {
 /// Show the current lock and check again at the press.
 pub fn guarded<'a, W: ?Sized + 'static>(
     id: &'static str,
+    scope: &UndoScope,
     acts: impl IntoIterator<Item = &'a Act<W>>,
     cx: &Context<SplatRoot>,
     world: fn(&mut SplatRoot) -> &mut W,
@@ -52,8 +55,7 @@ pub fn guarded<'a, W: ?Sized + 'static>(
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
         let refusal = Acts::is_refusal(act);
         // A refusal does not hide the result under it.
-        let first =
-            refusal || act.refused.is_some() || (std::mem::take(&mut newest) && !act.dismissed);
+        let first = refusal || (std::mem::take(&mut newest) && !act.dismissed);
         let (tone, words) = match &act.refused {
             _ if refusal => (Tone::Warning, act.words.clone()),
             Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
@@ -71,7 +73,7 @@ pub fn guarded<'a, W: ?Sized + 'static>(
                     undo(world(root), store, order);
                 }
             });
-            message = message.action(super::undo_button(button, press).blocked(blocked));
+            message = message.action(Undo::new(scope, Some(order), button, press).blocked(blocked));
         }
         for (label, run) in act.offers.clone() {
             message = message.action(

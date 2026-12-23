@@ -148,6 +148,7 @@ pub(crate) fn view(
     }
     column = column.children(kit::acts(
         "lookup-npc-result",
+        &root.pages.lookup.undo_scope(),
         lookup.acts.newest_first(),
         cx,
         |root| &mut root.app.lookup,

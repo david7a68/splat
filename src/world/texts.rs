@@ -707,14 +707,17 @@ impl Texts {
         .ok_or(NOT_OPEN)?
     }
 
-    pub fn undo_reload(&self, campaign: Uuid, id: Uuid) -> Result<(), String> {
+    pub fn reloaded(&self, campaign: Uuid, id: Uuid) -> bool {
+        self.with(campaign, id, |text| text.dropped.is_some())
+            .unwrap_or_default()
+    }
+
+    pub fn undo_reload(&self, campaign: Uuid, id: Uuid) {
         self.with(campaign, id, |text| {
-            let undo = text.dropped.take()?;
-            text.draft.undo_reload(undo);
-            Some(())
-        })
-        .flatten()
-        .ok_or_else(|| "The earlier draft is no longer available.".into())
+            if let Some(undo) = text.dropped.take() {
+                text.draft.undo_reload(undo);
+            }
+        });
     }
 
     pub fn discard(&self, campaign: Uuid, id: Uuid) -> Option<Discarded> {

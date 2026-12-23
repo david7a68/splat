@@ -31,6 +31,7 @@ struct MenuRow {
 #[derive(Default)]
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
+    undo: Option<super::UndoScope>,
     opener: Option<FocusHandle>,
     focus_in: bool,
     mode: PopupMode,
@@ -134,6 +135,10 @@ pub fn is_open(id: &ElementId, window: &Window, cx: &App) -> bool {
 
 pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).is_some()
+}
+
+pub(super) fn undo_scope(window: &Window, cx: &App) -> Option<super::UndoScope> {
+    open(window, cx)?.undo.clone()
 }
 
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
@@ -722,6 +727,7 @@ type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 pub struct MenuButton {
     id: ElementId,
     trigger: MenuTrigger,
+    undo: Option<super::UndoScope>,
     field: Option<super::TextField>,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
@@ -741,6 +747,7 @@ impl MenuButton {
         Self {
             id: id.into(),
             trigger,
+            undo: None,
             field: None,
             heading: None,
             items: Vec::new(),
@@ -810,6 +817,11 @@ impl MenuButton {
         button
     }
 
+    pub fn undo_in(mut self, scope: super::UndoScope) -> Self {
+        self.undo = Some(scope);
+        self
+    }
+
     pub fn in_field(mut self, field: super::TextField) -> Self {
         self.field = Some(field);
         self.match_width = true;
@@ -859,6 +871,7 @@ impl RenderOnce for MenuButton {
         if let Some(make) = self.popover {
             return open_from(menu, &self.id, false, make(window, cx), window, cx);
         }
+        state(window, cx).undo = self.undo;
         let mut shown = self.items;
         shown.extend(self.made.into_iter().flat_map(|make| make()));
         let shown = items(&self.id, shown, window, cx);

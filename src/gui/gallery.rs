@@ -190,18 +190,21 @@ fn undo_pane<V: Host>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let id = name.to_lowercase();
+    let scope = kit::UndoScope::new(gpui::SharedString::from(format!("g-pane-{id}")));
     let mut message = kit::Message::new(kit::Tone::Success, format!("Removed “{name}”."));
     if name == "Ash" {
         message = message.detail(kit::help("Its notes stay in the campaign folder."));
     }
-    let undo = kit::undo_button(
+    let undo = kit::Undo::new(
+        &scope,
+        None,
         kit::Button::quiet(gpui::SharedString::from(format!("g-undo-{id}")), "Undo")
             .name(word)
             .hint(word)
             .density(theme::Density::Read),
         kit::on_act(cx, move |root| root.gallery_mut().record(word)),
     );
-    let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()))
+    let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()), &scope)
         .fit()
         .child(kit::button::flush_line([kit::Button::quiet(
             gpui::ElementId::Name(format!("g-in-{id}").into()),
@@ -291,8 +294,6 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .w(px(width))
             .child(kit::field(label, None, None, control))
     };
-    // Name takes its own typing. A page that sends it a first letter from another control
-    // would use focus_typed() for that frame so the field can undo the letter too.
     let name = kit::TextField::new("g-name", gallery.name.clone())
         .name("Name")
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))
@@ -409,7 +410,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .item(kit::MenuItem::new("Roll the bite").on_click(press(cx, "Roll the bite")))
             .item(kit::MenuItem::new("Skip the bite").on_click(press(cx, "Skip the bite"))),
         );
-    let saved = kit::PaneStop::new("g-saved");
+    let saved = kit::UndoScope::new("g-saved");
     let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
     });
@@ -417,12 +418,12 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .column()
         .gap(theme::S)
         .child(
-            kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(
-                kit::undo_button(
-                    kit::Button::quiet("g-undo", "Undo").name("Undo save Bridge Ambush"),
-                    undo_save,
-                ),
-            ),
+            kit::Message::new(kit::Tone::Success, "Saved “Bridge Ambush”.").action(kit::Undo::new(
+                &saved,
+                None,
+                kit::Button::quiet("g-undo", "Undo").name("Undo save Bridge Ambush"),
+                undo_save,
+            )),
         )
         .child(
             kit::Message::new(

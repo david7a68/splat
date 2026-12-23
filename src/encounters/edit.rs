@@ -156,11 +156,6 @@ impl Encounters {
         }
     }
 
-    fn unrecorded_edit(&mut self) {
-        self.open.row_acts.end_steps();
-        self.acts.end_steps();
-    }
-
     pub(super) fn edit_row(&mut self, key: &str, edit: impl FnOnce(&mut Row)) {
         let Some(table) = self.table_of(key) else {
             return;
@@ -174,7 +169,6 @@ impl Encounters {
         let before = row.clone();
         edit(row);
         if *row != before {
-            self.unrecorded_edit();
             self.row_changed(table, key);
             self.include_sides(&Sides::default());
         }
@@ -207,26 +201,16 @@ impl Encounters {
     }
 
     pub fn type_in(&mut self, key: &str, field: &str, words: Option<String>) {
-        if self.set_typed(key, field, words) {
-            self.unrecorded_edit();
-        }
-    }
-
-    /// Store input as part of an action. Clearing submitted fields keeps the action's Undo.
-    pub fn set_typed(&mut self, key: &str, field: &str, words: Option<String>) -> bool {
         let mine =
             |typed: Uuid, rows: &[Row]| typed.to_string() == key || index(rows, key).is_some();
         let typed = match &mut self.open.draft {
             Some(draft) if mine(draft.key, &draft.rows) => &mut draft.doc.typed,
             _ => match self.open.all_groups_mut().find(|g| mine(g.key, &g.rows)) {
                 Some(group) => &mut group.typed,
-                None => return false,
+                None => return,
             },
         };
         let name = format!("{key}:{field}");
-        if typed.get(&name) == words.as_ref() {
-            return false;
-        }
         match words {
             Some(words) => typed.insert(name, words),
             None => typed.remove(&name),
@@ -234,7 +218,6 @@ impl Encounters {
         if let Some(Table::Group(id)) = self.table_of(key) {
             self.settle_group(id);
         }
-        true
     }
 
     pub fn set_count(&mut self, key: &str, count: &Result<i64, String>) {
@@ -659,7 +642,6 @@ impl Encounters {
     pub fn edit_group(&mut self, id: Uuid, edit: impl FnOnce(&mut Doc<Team>)) {
         if let Some(group) = self.group_mut(id) {
             edit(group);
-            self.unrecorded_edit();
             self.settle_group(id);
         }
     }
@@ -747,9 +729,11 @@ impl Encounters {
     pub fn set_hostility(&mut self, table: Table, side: &str, hostile: bool) {
         match table {
             Table::Group(id) => self.edit_group(id, |group| group.more.sides.set(side, hostile)),
-            Table::Roster => self.edit_encounter(|draft| {
-                sides::set(&mut draft.more.sides, side, hostile);
-            }),
+            Table::Roster => {
+                if let Some(draft) = &mut self.open.draft {
+                    sides::set(&mut draft.more.sides, side, hostile);
+                }
+            }
         }
     }
 
@@ -773,7 +757,6 @@ impl Encounters {
     pub fn edit_encounter(&mut self, edit: impl FnOnce(&mut Doc<Plan>)) {
         if let Some(draft) = &mut self.open.draft {
             edit(&mut draft.doc);
-            self.unrecorded_edit();
         }
     }
 

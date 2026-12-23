@@ -109,9 +109,10 @@ impl SplatRoot {
             .on_escape(kit::on_act(cx, close))
             .children(state.refused.then(|| kit::help(refusal)));
         let View::Reading(review, copied) = &state.view else {
-            let scope = kit::PaneStop::new("discarded-drafts");
+            let scope = kit::UndoScope::new("discarded-drafts");
             let lines = kit::acts(
                 "discarded-draft",
+                &scope,
                 state.acts.newest_first(),
                 cx,
                 |root| root,

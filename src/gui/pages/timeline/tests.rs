@@ -175,36 +175,6 @@ fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
     shell.choose_menu("Kind of event", "Short rest");
     assert_eq!(events(&mut shell)[1].minutes(), 60);
     shell.expect_unclipped("Hint for How long: 1 hour");
-    shell.click("World");
-    shell.key_down("ctrl-z");
-    shell.key_down("ctrl-z");
-    shell.key_up("ctrl-z");
-    shell.capture("undo__timeline-from-world__1200x800");
-    assert_eq!(
-        events(&mut shell)[1].minutes(),
-        60,
-        "a held key only names the change"
-    );
-    shell.press("f6 ctrl-z");
-    assert_eq!(
-        events(&mut shell)[1].minutes(),
-        60,
-        "another input cancels confirmation"
-    );
-    shell.press("ctrl-z");
-    shell.press("ctrl-shift-z");
-    assert_eq!(
-        events(&mut shell)[1].minutes(),
-        480,
-        "name the hidden Redo first"
-    );
-    shell.press("ctrl-shift-z");
-    assert_eq!(
-        events(&mut shell)[1].minutes(),
-        60,
-        "confirm each direction once"
-    );
-    shell.click("Timeline");
     shell.click("Undo change to Kind");
     assert_eq!(events(&mut shell)[1].minutes(), 480);
     shell.type_in("How long", "3 hours");
@@ -332,34 +302,6 @@ fn add_to_keeps_the_live_session() {
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Add Travel");
     assert_eq!(events(&mut shell)[1].session, Some(other));
-    shell.click("Session");
-    if !shell.read_app(|app| app.sessions.agenda_open()) {
-        shell.click("id:draft-events");
-    }
-    shell.click_through(&["Rest", "Add long rest to Timeline"]);
-    let added = events(&mut shell)
-        .into_iter()
-        .find(|e| e.kind == Kind::LongRest)
-        .unwrap();
-    shell.update_and_notify(|root| {
-        root.app.timeline.set_session(&added.id, Some(other));
-        root.app.sessions.open(other);
-    });
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    let plan = shell
-        .read_app(|app| app.sessions.agenda_open() && app.sessions.gv_selected() == Some(other));
-    let has_rest = |shell: &mut Shell| events(shell).iter().any(|e| e.id == added.id);
-    shell.press("ctrl-z");
-    assert_eq!(event(&mut shell, &added.id).session, Some(playing));
-    shell.press("ctrl-z");
-    let kept = has_rest(&mut shell);
-    shell.capture("undo__another-plan__1200x800");
-    shell.press("ctrl-z");
-    assert!(
-        added.session == Some(playing) && plan && kept && !has_rest(&mut shell),
-        "confirm another session’s plan"
-    );
-    shell.click("Timeline");
 
     shell.update_and_notify(|root| {
         let paused = root.app.encounters.paused_run().unwrap().path.clone();

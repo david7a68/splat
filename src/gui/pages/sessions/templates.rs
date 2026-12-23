@@ -114,14 +114,15 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         range.filter_map(row).collect::<Vec<_>>()
     };
     let list = keys.fill("template-list", "Templates", root, cx.processor(draw), cx);
+    let scope = kit::UndoScope::new("template-list");
     let footer = match alone {
-        true => super::acts(root, "template-list-acts", cx),
+        true => super::acts(root, "template-list-acts", &scope, cx),
         false => Vec::new(),
     };
     let back = kit::Button::quiet("templates-back", "Sessions")
         .icon(icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.app.sessions.gv_show_notes()));
-    kit::Pane::form("template-list")
+    kit::Pane::form("template-list", &scope)
         .fixed()
         .header(kit::button::inset_toolbar(back).pb(S))
         .child(div().flex_1().min_h_0().child(list))
@@ -149,9 +150,10 @@ fn editor(
 ) -> AnyElement {
     let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
+    let scope = kit::UndoScope::new("template");
     let pane = if let Some(name) = new_form {
         let owns_save = super::form::owns_save(root);
-        kit::Pane::form("template").child(new_template(name, focus, owns_save, cx))
+        kit::Pane::form("template", &scope).child(new_template(name, focus, owns_save, cx))
     } else if let Some(name) = template {
         let listed = root.app.sessions.listed_template(&name).cloned();
         let own = listed
@@ -193,11 +195,16 @@ fn editor(
             "World uses a template named for the type and replaces the default session heading. Use {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}}. Only sessions fill {{number}} and {{campaign}}."
         };
         let header = kit::v_flex().gap(S).pb(S);
-        kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)
+        kit::Pane::editor(
+            "template",
+            &scope,
+            header.child(kit::help(help)).child(line),
+            words,
+        )
     } else {
-        kit::Pane::form("template")
+        kit::Pane::form("template", &scope)
     };
-    let footer = super::acts(root, "template-acts", cx);
+    let footer = super::acts(root, "template-acts", &scope, cx);
     pane.messages(footer).into_any_element()
 }
 

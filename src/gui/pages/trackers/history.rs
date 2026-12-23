@@ -288,11 +288,17 @@ pub(crate) fn dialog(
     )
 }
 
-pub(crate) fn results(root: &SplatRoot, note: Uuid, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+pub(crate) fn results(
+    root: &SplatRoot,
+    note: Uuid,
+    scope: &kit::UndoScope,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let trackers = &root.app.trackers;
     let note = note.to_string();
     kit::acts(
         "tracker-history-acts",
+        scope,
         trackers.deleted.shown(|owner| owner.starts_with(&note)),
         cx,
         |root| &mut root.app.trackers,

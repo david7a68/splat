@@ -31,10 +31,10 @@ use uuid::Uuid;
 type Owner = (Uuid, PathBuf);
 
 #[derive(Default)]
-pub(crate) struct Workspace {
+struct Workspace {
     open: HashMap<String, Tab>,
     current: Option<String>,
-    pub(crate) acts: Acts<State>,
+    acts: Acts<State>,
     editors: super::world::reader::visits::Visits<(Revision, String, Uuid)>,
     properties: properties::State,
 }
@@ -42,7 +42,7 @@ pub(crate) struct Workspace {
 #[derive(Default)]
 pub(crate) struct State {
     owner: Option<Owner>,
-    pub(crate) active: Workspace,
+    active: Workspace,
     parked: HashMap<Owner, Workspace>,
     names: Vec<String>,
     name_choices: Revised<ChoiceList<String>>,
@@ -210,20 +210,12 @@ impl State {
         });
     }
 
-    pub(crate) fn property_reader(&mut self) -> Option<&mut crate::world::Reader> {
-        self.active.properties.reader.as_deref_mut()
-    }
-
     fn visit(&mut self, owner: Option<Owner>) {
         if self.owner == owner {
             return;
         }
         let mut parked = std::mem::take(&mut self.parked);
         if let Some(previous) = self.owner.take() {
-            self.active.acts.clear();
-            if let Some(reader) = self.property_reader() {
-                reader.acts.clear();
-            }
             parked.insert(previous, std::mem::take(&mut self.active));
         }
         let active = owner.as_ref().and_then(|owner| parked.remove(owner));
@@ -235,15 +227,6 @@ impl State {
             ..Default::default()
         };
         self.reload();
-    }
-
-    pub(crate) fn shown_owners(&self) -> impl Fn(&str) -> bool + use<> {
-        let here = self
-            .tab()
-            .filter(|tab| tab.acted == Some(tab.board.revision()));
-        let here = here.map(Tab::key);
-        let open: HashSet<_> = self.active.open.values().map(Tab::key).collect();
-        move |owner| here.as_deref() == Some(owner) || !open.contains(owner)
     }
 
     fn tab(&self) -> Option<&Tab> {
@@ -893,21 +876,7 @@ fn beside_draft(root: &SplatRoot) -> bool {
         && root.app.sessions.gv_left_panel() == (Panel::Canvas, true)
 }
 
-pub(crate) fn shows_property(root: &SplatRoot, owner: &str) -> bool {
-    let at = selected(root).and_then(|id| resolved(root, id));
-    let open = at.and_then(|at| {
-        let index = root.app.lookup.index()?;
-        let item = index.items.get(at)?;
-        crate::world::edit::editable(item, &index).then_some(item.entry.id)
-    });
-    let reader = &root.pages.canvas.active.properties.reader;
-    open.is_some()
-        && reader
-            .as_ref()
-            .is_some_and(|reader| reader.shows_act(owner, open))
-}
-
-pub(crate) fn shown(root: &SplatRoot) -> bool {
+fn shown(root: &SplatRoot) -> bool {
     beside_draft(root)
         || root.app.page == crate::Page::World
             && root.app.world_page.view() == crate::world::page::View::Canvases
@@ -927,14 +896,6 @@ pub(super) fn visit(root: &mut SplatRoot) {
 pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     let visible = shown(root);
     let state = &mut root.pages.canvas;
-    if state
-        .owner
-        .as_ref()
-        .map(|(id, _)| *id)
-        .is_some_and(|id| Some(id) != root.app.campaigns.active_id())
-    {
-        state.visit(None);
-    }
     if !visible {
         state.follow = Default::default();
         if matches!(state.mode, Mode::Form(_)) {
@@ -1002,7 +963,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     visit(root);
-    let scope = kit::PaneStop::new("campaign-canvas");
+    let scope = kit::UndoScope::new("campaign-canvas");
     let controls = controls::render(root, width, window, cx);
     let mut panel = kit::v_flex().size_full().gap(theme::XS).child(controls);
     if board(root).is_some() {
@@ -1012,7 +973,7 @@ pub(super) fn render(
         panel = panel.child(kit::secondary_text(words));
     }
     let panel = panel
-        .children(controls::footer(root, cx))
+        .children(controls::footer(root, &scope, cx))
         .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
             let plain = !event.keystroke.modifiers.modified();
             let mode = &root.pages.canvas.mode;

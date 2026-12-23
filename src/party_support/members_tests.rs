@@ -479,6 +479,10 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
     assert!(undo(&mut party, ana).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), b"Other words.\n");
     std::fs::remove_file(&file).unwrap();
+    // Another campaign has its own results. Ana's Undo waits for her campaign.
+    party.sync(None);
+    assert!(party.acts.is_empty());
+    party.sync(Some((Uuid::from_u128(1), root.path().to_path_buf())));
     assert_eq!(undo(&mut party, ana), None);
     assert_eq!(std::fs::read(&file).unwrap(), outside);
     assert_eq!(party.members().len(), 1, "Bex stays deleted");

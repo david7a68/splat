@@ -340,12 +340,8 @@ impl Encounters {
         let folder = folder.map(CombatFolder::label);
         self.settings.acts.shown(move |form| match folder {
             Some(folder) => form == folder,
-            None => Self::rules_form(form),
+            None => [RULES, HOUSE_RULE].contains(&form),
         })
-    }
-
-    pub fn rules_form(form: &str) -> bool {
-        [RULES, HOUSE_RULE].contains(&form)
     }
 
     pub fn settings_unsaved(&self) -> bool {

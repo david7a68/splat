@@ -248,7 +248,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     if empty {
         let footer = list_footer(root, None, cx);
-        let pane = kit::Pane::form("timeline-empty").fixed();
+        let pane = kit::Pane::form("timeline-empty", &list_scope()).fixed();
         return page.child(pane.messages(footer)).into_any_element();
     }
     let narrow = width < TWO_COLUMNS_FROM;
@@ -268,7 +268,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let mut footer = detail_footer(root, id, window, cx);
         footer.extend(list_footer(root, Some(id), cx));
         let form = detail::render(root, id, width, window, cx);
-        let pane = kit::Pane::form("timeline-detail-pane").fixed();
+        let pane = kit::Pane::form("timeline-detail-pane", &detail_scope()).fixed();
         return page
             .child(kit::button::inset_toolbar(back))
             .child(pane.child(form).messages(footer))
@@ -292,7 +292,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let rows = list::render(root, list_width, cx);
     let footer = list_footer(root, open.as_deref(), cx);
-    let list = kit::Pane::form("timeline-list-pane").fixed();
+    let list = kit::Pane::form("timeline-list-pane", &list_scope()).fixed();
     let list = list.child(rows).messages(footer);
     let Some(id) = open else {
         let list = div().flex_1().min_h_0().max_w(measure).child(list);
@@ -300,7 +300,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let footer = detail_footer(root, &id, window, cx);
     let form = detail::render(root, &id, side - L - HAIRLINE_WIDTH, window, cx);
-    let pane = kit::Pane::form("timeline-detail-pane").fixed();
+    let pane = kit::Pane::form("timeline-detail-pane", &detail_scope()).fixed();
     let detail = kit::v_flex()
         .size_full()
         .pl(L)
@@ -316,6 +316,14 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .child(column.render(content, detail, window, cx)),
     )
     .into_any_element()
+}
+
+fn list_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-list")
+}
+
+fn detail_scope() -> kit::UndoScope {
+    kit::UndoScope::new("timeline-detail")
 }
 
 fn file_links(message: kit::Message, id: &str, path: &std::path::Path) -> kit::Message {
@@ -361,11 +369,13 @@ pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<An
 
 pub(super) fn acts<'a>(
     id: &'static str,
+    scope: &kit::UndoScope,
     acts: impl IntoIterator<Item = &'a crate::design::acts::Act<timeline::Book>>,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     kit::acts(
         id,
+        scope,
         acts,
         cx,
         |root| &mut root.app.timeline,
@@ -378,9 +388,13 @@ fn list_footer(
     open: Option<&str>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
+    let scope = match root.app.timeline_page.narrow && open.is_some() {
+        true => detail_scope(),
+        false => list_scope(),
+    };
     let mut messages = file_messages(root, cx);
     let others = (root.app.timeline.acts).shown(|owner| open != Some(owner));
-    messages.extend(acts("timeline-acts", others, cx));
+    messages.extend(acts("timeline-acts", &scope, others, cx));
     messages
 }
 
@@ -390,8 +404,9 @@ fn detail_footer(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
+    let scope = detail_scope();
     let of_event = root.app.timeline.acts.shown(|owner| owner == id);
-    let mut footer = acts("timeline-event-acts", of_event, cx);
+    let mut footer = acts("timeline-event-acts", &scope, of_event, cx);
     let app = &mut root.app;
     let offer = app.sessions.event_link_offer(&app.timeline, id);
     footer.extend(offer.map(|offer| {
@@ -410,6 +425,7 @@ fn detail_footer(
     let planned = acts.of(crate::sessions::page::road_key(id));
     footer.extend(kit::acts(
         "timeline-link-acts",
+        &scope,
         acts.shown(|owner| owner == key).chain(planned),
         cx,
         |root| &mut root.app.sessions,

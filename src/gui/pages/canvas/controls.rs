@@ -545,7 +545,11 @@ pub(super) fn render(
     controls.child(cards).into_any_element()
 }
 
-pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+pub(super) fn footer(
+    root: &mut SplatRoot,
+    scope: &kit::UndoScope,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
     let state = &root.pages.canvas;
     let faults = [&state.read_error, &state.error].into_iter().flatten();
     let faults = faults.map(|why| (kit::Tone::Error, why.clone()));
@@ -553,23 +557,31 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
-    let acts = state.active.acts.shown(state.shown_owners());
+    let here = state.tab();
+    let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
+    let here = here.map(super::Tab::key);
+    let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
+    let acts = (state.active.acts)
+        .shown(|owner| here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner));
     lines.extend(kit::acts(
         "canvas-acts",
+        scope,
         acts,
         cx,
         |root| &mut root.pages.canvas,
         |state| &mut state.active.acts,
     ));
     if let Some(id) = selected(root).map(str::to_owned) {
-        lines.extend(properties::result(root, &id, cx));
+        lines.extend(properties::result(root, &id, scope, cx));
         let note = root
             .app
             .lookup
             .index()
             .and_then(|index| Some(index.items[super::resolved(root, &id)?].entry.id));
         let host = crate::gui::pages::world::reader::Host::World;
-        lines.extend(crate::gui::pages::world::note_acts(root, host, note, cx));
+        lines.extend(crate::gui::pages::world::note_acts(
+            root, host, note, scope, cx,
+        ));
     }
     lines
 }

@@ -48,6 +48,7 @@ pub(super) fn pane(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let scope = kit::UndoScope::new("library-reader");
     let (id, body) = if let Some(form) = forms::active(root, window, cx) {
         ("library-form", form)
     } else if let Some(file) = root.app.library.open_note().map(Note::file) {
@@ -65,7 +66,9 @@ pub(super) fn pane(
         let empty = kit::empty_state(icons::LIBRARY, "No entry open", words, None::<AnyElement>);
         ("library-empty-reader", empty.into_any_element())
     };
-    let pane = kit::Pane::form(id).child(body).messages(results(root, cx));
+    let pane = kit::Pane::form(id, &scope)
+        .child(body)
+        .messages(results(root, cx));
     div()
         .size_full()
         .max_w(measure())
@@ -704,7 +707,7 @@ fn entry(
         )
         .child(body);
     let id = named(format!("library-reader-{:?}-{}", file.0, file.1));
-    let mut pane = kit::Pane::form(id)
+    let mut pane = kit::Pane::form(id, &kit::UndoScope::new("library-reader"))
         .header(head)
         .children(link_choices(&root.app.library, index, cx))
         .child(body);

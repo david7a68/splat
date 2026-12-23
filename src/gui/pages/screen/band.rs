@@ -56,7 +56,7 @@ pub(super) fn render(
         }
         dots.into_any_element()
     } else {
-        grid_name(shown, cx)
+        grid_name(shown, false, cx)
     };
     let rolls = (!compact && !root.app.encounters.has_run())
         .then(|| crate::gui::live_rolls::latest(&root.app.party.reader, cx));
@@ -122,7 +122,11 @@ fn current_section(
     Some(button.density(Density::Read).on_click(act))
 }
 
-pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn grid_name(
+    shown: &ShownGrid,
+    arranging: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let label = shown.label().to_owned();
     if shown.grids.len() == 1 {
         return kit::text::one_line(Type::Small, colors().muted, label).into_any_element();
@@ -133,6 +137,9 @@ pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyEl
         .icon_after(icons::DOWN)
         .density(Density::Read);
     let mut menu = kit::MenuButton::new("screen-grid-picker", trigger);
+    if arranging {
+        menu = menu.undo_in(super::page_scope());
+    }
     for (at, (id, name)) in shown.grids.iter().enumerate() {
         let (id, campaign) = (id.clone(), shown.campaign);
         let item = kit::MenuItem::keyed(id.clone(), name.clone()).checked(at == shown.at);

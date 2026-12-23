@@ -186,6 +186,22 @@ fn remove_campaign_and_undo() {
     assert!(second.path.is_dir());
     assert_eq!(shell.read_app(|app| app.campaigns.all().len()), count - 1);
     assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
+    let order = |shell: &mut Shell| {
+        shell.read_app(|app| app.campaigns.all().iter().map(|c| c.id).collect::<Vec<_>>())
+    };
+    let active = |shell: &mut Shell| shell.read_app(|app| app.campaigns.active_id());
+    let first = shell.campaign();
+    let before = order(&mut shell);
+    shell.click(&format!("id:campaign-more-{}", first.id));
+    shell.click("Remove from Splat");
+    assert!(active(&mut shell).is_some_and(|id| id != first.id));
+    shell.click("1 older result");
+    shell.expect_bounds(
+        &format!("Undo remove {}", second.name),
+        "B keeps its own Undo",
+    );
+    let next = shell.campaign();
+    assert!(shell.has_text(|line| line.contains(&format!("Opened “{}”.", next.name))));
     let manifest = second.path.join("Campaign.md");
     let renamed = std::fs::read_to_string(&manifest).unwrap().replacen(
         &format!("splat_name: {}", second.name),
@@ -194,6 +210,11 @@ fn remove_campaign_and_undo() {
     );
     assert!(renamed.contains("Renamed By Hand"));
     std::fs::write(&manifest, &renamed).unwrap();
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
+    assert_eq!(order(&mut shell), before);
+    assert_eq!(active(&mut shell), Some(first.id));
+    assert!(!shell.has_target(&format!("Undo remove {}", first.name)));
     shell.click(&format!("Undo remove {}", second.name));
     assert!(shell.read_app(|app| app.campaigns.all().iter().any(|c| c.id == second.id)));
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), renamed);
@@ -206,22 +227,6 @@ fn remove_campaign_and_undo() {
     assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
     assert!(!manifest.exists());
     shell.expect_bounds("Undo remove Renamed By Hand", "a refused Undo stays");
-    let order = |shell: &mut Shell| {
-        shell.read_app(|app| app.campaigns.all().iter().map(|c| c.id).collect::<Vec<_>>())
-    };
-    let active = |shell: &mut Shell| shell.read_app(|app| app.campaigns.active_id());
-    let first = shell.campaign();
-    let before = order(&mut shell);
-    shell.click(&format!("id:campaign-more-{}", first.id));
-    shell.click("Remove from Splat");
-    assert!(active(&mut shell).is_some_and(|id| id != first.id));
-    let next = shell.campaign();
-    assert!(shell.has_text(|line| line.contains(&format!("Opened “{}”.", next.name))));
-    shell.press("ctrl-z");
-    assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
-    assert_eq!(order(&mut shell), before);
-    assert_eq!(active(&mut shell), Some(first.id));
-    assert!(!shell.has_target(&format!("Undo remove {}", first.name)));
 }
 #[test]
 fn add_the_first_campaign() {
@@ -800,6 +805,9 @@ fn campaign_copy_registered() {
         std::fs::read(copy.join("Campaign.md")).unwrap(),
         original_manifest
     );
+    shell.click("Undo discard of Campaign details");
+    assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Discarded name"));
+    shell.click("Discard");
 }
 #[test]
 fn archive_cleanup_in_the_campaign_menu() {

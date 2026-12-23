@@ -1420,12 +1420,8 @@ fn session_delete_and_undo() {
     shell.click("Add a scene");
     shell.press("ctrl-a ctrl-c escape");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Meet the ferryman"));
-    shell.press("ctrl-z");
-    assert_eq!(
-        std::fs::read(&mill.path).ok(),
-        Some(mill_bytes.clone()),
-        "the deleted session returns"
-    );
+    shell.click(undo_mill);
+    assert_eq!(read(&mill.path), mill_bytes);
     // Two files with one id: the question names both, and a stop half-way keeps its Undo.
     let copy = mill.path.with_file_name("Session 2 - Mill (copy).md");
     std::fs::write(&copy, &mill_bytes).unwrap();
