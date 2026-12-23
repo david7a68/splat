@@ -1,8 +1,8 @@
 //! The note reader of the World page and of Lookup.
 mod choices;
 mod connections;
-mod note;
 pub(super) mod images;
+mod note;
 mod relationships;
 mod sections;
 mod values;

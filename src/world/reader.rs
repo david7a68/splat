@@ -1215,7 +1215,10 @@ impl Reader {
             campaign: campaign.id,
             path: entry.path.clone(),
             undo: WriteUndo::unchanged(campaign.path.join(&entry.path), now),
-            word: format!("Created “{}”. Saved in {}.{place}", made.name, made.relative),
+            word: format!(
+                "Created “{}”. Saved in {}.{place}",
+                made.name, made.relative
+            ),
             label: format!("Undo create {}", made.name),
             created: vec![made],
         };

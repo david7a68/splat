@@ -439,7 +439,11 @@ pub(super) fn picture(
     };
     let picture = kit::markdown::image_preview(id, path.to_owned(), name.to_owned(), form);
     let picture = Some(div().flex_none().child(picture).into_any_element());
-    if place { (None, picture) } else { (picture, None) }
+    if place {
+        (None, picture)
+    } else {
+        (picture, None)
+    }
 }
 
 /// The notes that a place's name can mean, with a button that writes the whole path.

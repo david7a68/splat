@@ -30,7 +30,12 @@ pub(super) fn items(
         let mut clipboard = cx.read_from_clipboard();
         let text = clipboard.as_ref().and_then(|item| item.text());
         let images = kit::rich_paste::images(&mut clipboard, text.as_deref());
-        set(root, host, id, images.and_then(|images| images.into_iter().next()));
+        set(
+            root,
+            host,
+            id,
+            images.and_then(|images| images.into_iter().next()),
+        );
         cx.notify();
     });
     [
@@ -102,4 +107,5 @@ fn set(root: &mut SplatRoot, host: Host, id: Uuid, image: Option<NewImage>) {
 }
 
 const WAITS: &str = "Save or discard your words for the picture first.";
-const NO_IMAGE: &str = "The clipboard has no image. Copy a picture or an image file, then try again.";
+const NO_IMAGE: &str =
+    "The clipboard has no image. Copy a picture or an image file, then try again.";

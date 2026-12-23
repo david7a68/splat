@@ -37,7 +37,9 @@ pub(super) fn creation(
         }
         Host::World => {
             let world = &root.app.world_page;
-            world.place_for_new(&index, &kind, Some(source)).and_then(id)
+            world
+                .place_for_new(&index, &kind, Some(source))
+                .and_then(id)
         }
         Host::Lookup => near(source).filter(|_| world::SuggestedPlace::suits(&kind)),
     };

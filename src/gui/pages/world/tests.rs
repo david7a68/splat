@@ -5229,7 +5229,11 @@ fn a_person_and_a_place_show_their_picture() {
     for note in [isaura, quay] {
         shell.show_note(note);
         shell.settle();
-        let picture = if note == isaura { "Isaura.png" } else { "Quay.png" };
+        let picture = if note == isaura {
+            "Isaura.png"
+        } else {
+            "Quay.png"
+        };
         shell.expect_unclipped(picture);
         shell.capture_layout(if note == isaura {
             "world-face-person"
@@ -5258,7 +5262,10 @@ fn a_person_and_a_place_show_their_picture() {
     shell.expect_no_target("Lady Isaura · alive", "alive goes without saying");
     let away = shell.unique_text(|words, at| words == "missing" && at.left() < row.right());
     let away = away.expect("the status of Varra").1;
-    assert!(row.right() - away.right() < px(24.), "at the end of the row");
+    assert!(
+        row.right() - away.right() < px(24.),
+        "at the end of the row"
+    );
 }
 
 /// A relationship and a picture need no file syntax. Undo takes each back.
@@ -5303,7 +5310,10 @@ fn a_relationship_and_a_portrait_are_chosen() {
     let copy = shell.campaign().path.join("NPCs/Face.png");
     assert!(copy.exists());
     let with = read_note(&file);
-    assert!(with.contains("splat_image: ") && with.contains("Face.png"), "{with}");
+    assert!(
+        with.contains("splat_image: ") && with.contains("Face.png"),
+        "{with}"
+    );
     shell.reload_index(None);
     shell.expect_unclipped("Face.png");
     shell.click("Undo change to Portrait");
@@ -5335,7 +5345,10 @@ fn a_new_place_is_not_made_in_the_place_that_was_left() {
     shell.expect_contains("Made “Nowhere Hill” in Harbor.");
     let made = shell.campaign().path.join("Locations/Nowhere Hill.md");
     let made = read_note(&made);
-    assert!(made.contains("Harbor") && !made.contains("Low Quay"), "{made}");
+    assert!(
+        made.contains("Harbor") && !made.contains("Low Quay"),
+        "{made}"
+    );
     shell.reload_index(None);
 
     // A press on a row while a picker is open closes it and opens the row's note.
@@ -5346,5 +5359,8 @@ fn a_new_place_is_not_made_in_the_place_that_was_left() {
     assert_eq!(shell.selected_world_note(), Some(reed));
 
     shell.choose_menu("New ▾", "Storyline…");
-    assert_eq!(shell.read_app(|app| proposed_place(app).map(str::to_owned)), None);
+    assert_eq!(
+        shell.read_app(|app| proposed_place(app).map(str::to_owned)),
+        None
+    );
 }

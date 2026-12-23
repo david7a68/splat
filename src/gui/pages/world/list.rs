@@ -867,7 +867,10 @@ fn face(index: &ContentIndex, item: &crate::lookup::Item) -> gpui::AnyElement {
     }
     let icon = crate::world::type_icon(&crate::world::world_type(&item.entry));
     let icon = kit::icon(icon, theme::Type::Body, theme::colors().muted);
-    let slot = kit::h_flex().flex_none().w(theme::ICON_SLOT).justify_center();
+    let slot = kit::h_flex()
+        .flex_none()
+        .w(theme::ICON_SLOT)
+        .justify_center();
     slot.child(icon).into_any_element()
 }
 
@@ -902,7 +905,10 @@ fn note_row(
     let status = Some(words.status).filter(|status| !status.is_empty());
     let wide = |words: &str| kit::measure::width(window, theme::Type::Small, words);
     let room = room - theme::ICON_SLOT - theme::S;
-    let room = room - status.as_deref().map_or(gpui::Pixels::ZERO, |words| wide(words) + theme::S);
+    let room = room
+        - status
+            .as_deref()
+            .map_or(gpui::Pixels::ZERO, |words| wide(words) + theme::S);
     let status = status.map(|words| kit::secondary_text(words).flex_none());
     let plain = terms.is_empty() && words.kept.is_empty();
     if matches!(root.app.world_page.at.layout, Layout::Directory(_)) {
@@ -915,16 +921,17 @@ fn note_row(
             second
         };
         let facts = kit::secondary_text(facts).truncate();
-        return row.grows().child(
-            kit::list::two_lines(title, facts)
-                .py(theme::XS)
-                .children((!detail.is_empty()).then(|| line(&detail))),
-        )
-        .children(status);
+        return row
+            .grows()
+            .child(
+                kit::list::two_lines(title, facts)
+                    .py(theme::XS)
+                    .children((!detail.is_empty()).then(|| line(&detail))),
+            )
+            .children(status);
     }
-    let short = kit::measure::width(window, theme::Type::Strong, &words.name)
-        + wide(&second)
-        <= room;
+    let short =
+        kit::measure::width(window, theme::Type::Strong, &words.name) + wide(&second) <= room;
     if second.is_empty() || plain && short {
         let detail = (!second.is_empty()).then(|| line(&second));
         row.height(theme::Density::Read.row())

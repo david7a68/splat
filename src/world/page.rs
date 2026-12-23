@@ -825,7 +825,8 @@ impl WorldPage {
             Ok(npc) => {
                 let card = GeneratedCard {
                     campaign: self.campaign.unwrap_or_default(),
-                    place: self.place_for_new(index, &WorldType::NPC, self.at.note)
+                    place: self
+                        .place_for_new(index, &WorldType::NPC, self.at.note)
                         .map(Arc::new),
                     npc,
                     problems: tables.problems,

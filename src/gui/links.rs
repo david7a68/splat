@@ -1087,12 +1087,7 @@ impl CampaignLinks {
         })
     }
 
-    pub fn proposed_place(
-        &self,
-        kind: Option<&WorldType>,
-        repair: bool,
-        cx: &App,
-    ) -> Option<Uuid> {
+    pub fn proposed_place(&self, kind: Option<&WorldType>, repair: bool, cx: &App) -> Option<Uuid> {
         let (Host::World(id), _) = self.owner.as_ref()? else {
             return None;
         };

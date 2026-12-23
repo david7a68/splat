@@ -77,11 +77,11 @@ pub fn portrait(path: Option<&Path>, name: &str, size: Pixels) -> Div {
                     let side = f32::from(size) * window.scale_factor();
                     window.use_asset::<Face>(&(path.clone(), side.ceil() as u32), cx)
                 })
-                    .size(size)
-                    .rounded_full()
-                    .object_fit(ObjectFit::Cover)
-                    .with_fallback(move || centred(&failed))
-                    .with_loading(move || centred(&loading)),
+                .size(size)
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+                .with_fallback(move || centred(&failed))
+                .with_loading(move || centred(&loading)),
             )
         }
         None => disc.child(initial()),

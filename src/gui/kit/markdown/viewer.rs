@@ -301,16 +301,19 @@ impl RenderOnce for Preview {
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Viewing>);
         let shown = |fit| picture(path.clone(), fit).into_any_element();
         let (frame, shown) = match form {
-            PictureForm::Whole(side) => (
-                div().size(side).max_w_full(),
-                shown(ObjectFit::ScaleDown),
-            ),
+            PictureForm::Whole(side) => {
+                (div().size(side).max_w_full(), shown(ObjectFit::ScaleDown))
+            }
             PictureForm::Portrait(side) => (
                 div().size(side).rounded_full(),
                 kit::portrait(Some(&path), &name, side).into_any_element(),
             ),
             PictureForm::Banner(tall) => (
-                div().w_full().h(tall).rounded(RADIUS_CONTROL).overflow_hidden(),
+                div()
+                    .w_full()
+                    .h(tall)
+                    .rounded(RADIUS_CONTROL)
+                    .overflow_hidden(),
                 shown(ObjectFit::Cover),
             ),
             PictureForm::Framed => (div().size_full(), shown(ObjectFit::Contain)),

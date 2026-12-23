@@ -504,7 +504,8 @@ impl Ed<'_, '_> {
                 list.set_words(&name.words, self.cx);
             }
             let place = name.map(|name| name.place);
-            let place = place.unwrap_or_else(|| links.proposed_place(kind.as_ref(), repair, self.cx));
+            let place =
+                place.unwrap_or_else(|| links.proposed_place(kind.as_ref(), repair, self.cx));
             Rc::new(Cell::new(place))
         });
         self.picker.end();
