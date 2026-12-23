@@ -106,15 +106,16 @@ impl Layout {
             let stats = row.stats.iter().take(step.shown);
             stats.map(|width| width + S_F).sum::<f32>()
         };
-        // The values and the count follow the name. With three lines they have their own.
-        let shared = |width: f32| if detail { 0.0 } else { width };
+        // The values and the count follow the name. With three lines they have their own, where the
+        // first one has no gap before it.
+        let shared = |width: f32, own: f32| if detail { own } else { width };
         let fits = |step: Step| {
             rows.iter().all(|row| {
                 let name = match step.names {
                     Names::First => row.first,
                     Names::Initial => row.initial,
                 };
-                let name = shared(name.unwrap_or_default());
+                let name = shared(name.unwrap_or_default(), -S_F);
                 name + stats(row, step) + counted(row) <= line
             })
         };
@@ -125,18 +126,18 @@ impl Layout {
             state_word: !rows.iter().any(|row| long(row, true)),
             ..fullest(fits).unwrap_or(LEAST)
         };
-        let beside = |row: &Measured| shared(stats(row, wrapped) + counted(row));
+        let beside = |row: &Measured| shared(stats(row, wrapped) + counted(row), 0.0);
         let cuts = rows.iter().map(|row| Cut {
             name: row.first.unwrap_or_default() + beside(row) > line,
             temp: long(row, wrapped.state_word),
         });
         let cuts = Vec::from_iter(cuts);
-        let table_cut = |step: Step| Cut {
-            name: step.names == Names::Initial,
-            temp: false,
+        let table_cuts = |step: Step| {
+            let name = step.names == Names::Initial;
+            vec![Cut { name, temp: false }; rows.len()]
         };
         // First the form that shows passive Perception wins, then the one that shows every player,
-        // the one with whole names and the one with more values. One line for each player is
+        // the one with more whole names and the one with more values. One line for each player is
         // calmer, so the table wins an equal answer.
         let values = |step: Step| {
             rows.iter()
@@ -145,11 +146,11 @@ impl Layout {
         };
         let shows = |step: Step, lines: f32, cuts: &[Cut]| {
             let every = Density::Scan.row() * lines * count <= body;
-            let whole = !cuts.iter().any(|cut| cut.name);
+            let whole = cuts.iter().filter(|cut| !cut.name).count();
             (values(step) > 0, every, whole, values(step))
         };
         let wins =
-            |step: &Step| shows(*step, 1.0, &[table_cut(*step)]) >= shows(wrapped, 2.0, &cuts);
+            |step: &Step| shows(*step, 1.0, &table_cuts(*step)) >= shows(wrapped, 2.0, &cuts);
         let step = fullest(|step| table(step) + reserve <= room);
         if let Some(step) = step.filter(wins) {
             let columns = Columns::of(rows, step);
@@ -163,7 +164,7 @@ impl Layout {
                 table: Some(columns),
                 lines: 1.0,
                 names_fit,
-                cuts: vec![table_cut(step); rows.len()],
+                cuts: table_cuts(step),
                 rests,
             };
         }

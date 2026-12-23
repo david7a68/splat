@@ -3476,8 +3476,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   not fit; focus and hover name them all.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two or three lines, with the name above the HP. There each whole name that fits stays. The
-  form that shows passive Perception wins, then the one that shows every player, the one with whole names and the one
-  with more values. The table wins an equal answer. When the line with the HP is too long, the word of the
+  form that shows passive Perception wins, then the one that shows every player, the one with more whole names and the
+  one with more values. The table wins an equal answer. When the line with the HP is too long, the word of the
   state goes, then the temporary HP, which the bar below it and the hover still show. That line takes no value from
   another. So a wider tile never loses passive Perception, and it loses another value only to show every player or the
   rests.

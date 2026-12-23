@@ -1889,8 +1889,8 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     );
     // Two long names have no room beside passive Perception, on one line or on two. So two lines
     // win nothing, and the rests in the foot stay.
-    let feet = [80, 84, 104].map(|height| {
-        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 1120., 1080.);
+    let pair = |width: f32, height: u16, names: [&str; 2]| {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
         crowded_fight(&mut shell);
         shell.update_app(|app| {
             app.screen_kept.row_height = Some(height);
@@ -1898,18 +1898,33 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             reader
                 .members
                 .retain(|m| m.name.starts_with("Iselle") || m.name.starts_with("Oren"));
-            reader.members[0].name = "Chrysanthemum Vale".into();
-            reader.members[1].name = "Rumpelstiltskin Dunmoor".into();
+            for (member, name) in reader.members.iter_mut().zip(names) {
+                member.name = name.into();
+            }
             reader.glances_changed();
         });
         shell.click("DM screen");
         tile(&mut shell, 2, 2);
-        shell.capture(&format!("party-tile-long-names-{height}__1120x1080"));
+        let last = names[1].split(' ').next().unwrap();
+        shell.capture(&format!("party-tile-{last}-{height}__{width}x1080"));
         assert_eq!(shell.whole_rows("screen-row-press-table-"), 2);
-        shell.expect_unclipped("Rumpelstiltskin Dunmoor PP");
+        for name in names {
+            shell.expect_unclipped(&format!("{name} PP"));
+        }
+        shell
+    };
+    let feet = [80, 84, 104].map(|height| {
+        let names = ["Chrysanthemum Vale", "Rumpelstiltskin Dunmoor"];
+        let mut shell = pair(1120., height, names);
         shell.has_text(|text| ["Rest in Splat", "Local rest"].contains(&text))
     });
     assert_eq!(feet, [true; 3], "a higher row takes no rests away");
+    // One of the two names has room on two lines. It stays whole at each width.
+    let whole = [1080., 1150., 1200.].map(|width| {
+        let mut shell = pair(width, 104, ["Chrysanthemum Vale", "Oren Thistlewick"]);
+        shell.shows_text("Oren")
+    });
+    assert_eq!(whole, [true; 3], "a name that has room is whole");
     // Kestrel's 100/200 with 15 temporary HP is too long for the line. The values have a line of
     // their own, and the state has its room before the temporary HP.
     let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
@@ -1950,6 +1965,18 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         shell.whole_rows("screen-row-press-table-")
     });
     assert_eq!(widths, [PLAYERS.len(); 4], "the rests take no line");
+    // Beside Notes, passive Perception and the count have just the room of their line.
+    let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
+    crowded_fight(&mut shell);
+    shell.click("DM screen");
+    tile(&mut shell, 2, 6);
+    shell.click("Notes");
+    shell.capture("party-tile-beside-notes__960x1080");
+    assert_eq!(
+        shown(&mut shell),
+        1,
+        "a gap before the first value takes no room"
+    );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);
     assert_eq!(
