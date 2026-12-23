@@ -270,6 +270,10 @@ fn encounter_list() {
     for name in ["Scale group 1", "Scale group 20"] {
         assert!(!lists(&mut shell, name), "the search leaves out {name}");
     }
+    // The first match of new words is the choice. The DM's own comes back after the search.
+    shell.press("down backspace");
+    let (_, chosen) = active(&mut shell).unwrap();
+    assert_eq!(chosen, "Scale group 1");
     shell.press("escape");
     shell.type_in("Search encounters, groups and fights by name", "group");
     shell.type_text(" 147");
@@ -278,14 +282,21 @@ fn encounter_list() {
         "the search keeps the keyboard when it changes tabs again"
     );
     shell.press("escape");
+    let own = active(&mut shell).expect("the choice of the first tab");
     shell.type_in("Search encounters, groups and fights by name", "SHRINE");
     assert!(
         shell.bounds("Edit Shrine of Cinders").is_some()
             && shell.bounds("More actions for Bridge Ambush").is_none(),
         "the search keeps the rows whose names hold its words, in any case"
     );
+    assert_ne!(active(&mut shell).as_ref(), Some(&own));
     shell.press("escape");
     assert!(lists(&mut shell, "Bridge Ambush"),);
+    assert_eq!(
+        active(&mut shell),
+        Some(own),
+        "the choice from before the search"
+    );
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     ready(&mut shell);
     // Only a fight line plans a fight: a list's link in any case, a task line that starts with

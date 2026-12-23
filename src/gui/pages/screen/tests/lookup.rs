@@ -89,8 +89,8 @@ fn lookup_follows_the_grid_and_the_page() {
     assert!(!side_panel(&mut shell), "has no panel");
     shell.press("ctrl-2");
     shell.expect_lookup(Place::Panel, "the panel comes back as the DM left it");
-    shell.press("ctrl-k ctrl-k");
-    shell.expect_lookup(Place::Closed, "from inside it, Ctrl+K closes it");
+    shell.press("ctrl-k escape");
+    shell.expect_lookup(Place::Closed, "Escape closes it");
     shell.press("ctrl-1");
     shell.click("Session");
     shell.expect_lookup(Place::Closed, "no panel on another page");

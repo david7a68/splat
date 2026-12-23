@@ -219,7 +219,9 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
-            kit::menu::take_lost_focus(&root.focus, window, cx);
+            let keeps = pages::lookup::keeps_lost_focus(root, window, cx);
+            let to = keeps.unwrap_or_else(|| root.focus.clone());
+            kit::menu::take_lost_focus(&to, window, cx);
         });
         let root = cx.entity().downgrade();
         let this_window = window.window_handle();
@@ -523,27 +525,15 @@ impl SplatRoot {
         self.work_width(window, cx) - self.side_width(window, cx).unwrap_or_default() - M * 2.0
     }
 
-    /// Ctrl+K goes to an open Lookup, and closes it from inside.
-    fn toggle_lookup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Ctrl+K goes to Lookup's search from every place, in the tile on the grid or in the side
+    /// panel. It never closes Lookup, so the next words are always a search.
+    pub(crate) fn lookup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal_open(window, cx) {
             return;
         }
-        if self.app.lookup.open
-            && self.lookup_beside()
-            && !pages::lookup::has_keyboard(self, window, cx)
-        {
-            self.app.lookup.take_keyboard();
-            cx.notify();
-            return;
-        }
-        self.lookup_key(window, cx);
-    }
-
-    /// A Lookup tile on the grid shown takes the keyboard in place of the side panel.
-    pub(crate) fn lookup_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !pages::screen::lookup_take_keyboard(self, window, cx) {
             self.place_lookup(window, cx);
-            self.app.toggle_lookup();
+            self.app.search_lookup();
         }
         cx.notify();
     }
@@ -658,6 +648,7 @@ impl SplatRoot {
             cx.notify();
             return true;
         }
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let app = &mut self.app;
         if app.page == Page::Sessions && pages::sessions::editing_field(window) {
             return false;
@@ -673,7 +664,9 @@ impl SplatRoot {
         } else if place == Place::Tile && app.lookup.cancel_accept() {
         } else if place == Place::Panel
             && !edits
-            && !(app.page == Page::Library && app.library.form != crate::library::Form::Closed)
+            && (in_lookup
+                || app.page != Page::Library
+                || app.library.form == crate::library::Form::Closed)
         {
             app.lookup.close();
         } else {
@@ -1057,7 +1050,7 @@ impl SplatRoot {
             })
             .on_action(cx.listener(|root, file: &kit::OpenFile, _, cx| root.open_file(file, cx)))
             .on_action(cx.listener(|root, _: &ToggleLookup, window, cx| {
-                root.toggle_lookup(window, cx);
+                root.lookup_key(window, cx);
             }))
             .on_action(cx.listener(|root, pane: &ToggleSessionPane, window, cx| {
                 root.session_key(pane.list, window, cx);
