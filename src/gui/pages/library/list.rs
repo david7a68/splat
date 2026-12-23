@@ -368,6 +368,7 @@ impl Columns {
 fn search_field(
     root: &SplatRoot,
     keys: &kit::Keys<SplatRoot>,
+    focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
     let field = kit::TextField::search_for(
@@ -382,6 +383,7 @@ fn search_field(
         },
     )
     .tight()
+    .focus(focus)
     .clearable("library-search-clear", "Clear");
     let find = cx.listener(|root, _: &kit::find::Find, window, cx| {
         let asked = root.pages.library.find_after_open.take();
@@ -445,10 +447,15 @@ pub(super) fn entries_column(
     let count = root.app.library.found().map_or(0, |found| found.len());
     let reveal = root.app.library.take_reveal();
     let keys = entry_keys(root, count, reveal.as_ref());
+    let to_list = std::mem::take(&mut root.pages.library.to_list);
+    let to_search = to_list && root.app.library.selected_row().is_none();
+    if to_list && !to_search {
+        root.pages.library.keys.focus(window, cx);
+    }
     let mut column = kit::v_flex()
         .size_full()
         .when(compact, |column| column.child(browse_controls(root, cx)))
-        .child(search_field(root, &keys, cx));
+        .child(search_field(root, &keys, to_search, cx));
     if compact && root.app.library.about().is_some() {
         column = column.child(sections_list(root, false, window, cx));
     }

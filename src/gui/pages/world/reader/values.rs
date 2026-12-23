@@ -1,6 +1,6 @@
 //! The values of a note: what they say, their fields and pickers, and the form that adds the
 //! note to a fight.
-use super::choices::{NEEDS_TYPE, ValueChoices};
+use super::choices::ValueChoices;
 use super::{Host, Item, SplatRoot, go, on_note, relationships};
 use crate::gui::pages::world::{on_key, on_words, world};
 use crate::gui::{icons, kit, theme};
@@ -203,14 +203,9 @@ pub(super) fn values(
         }
         line.push(fact(None, menu));
     }
-    let last = line.len().saturating_sub(1);
-    let line = line.into_iter().enumerate().map(|(at, fact)| {
-        let dot = (at < last).then(|| kit::secondary_text("·").flex_none().pr(theme::XS));
-        fact.children(dot)
-    });
     let mut column = kit::v_flex()
         .max_w(theme::LIST_MEASURE)
-        .child(kit::wrapping_row().children(line));
+        .child(kit::fact::dotted_line(line));
     if !fields.is_empty() {
         let done = kit::Button::secondary(host.id("world-fields-done"), "Done")
             .density(theme::Density::Read)
@@ -449,13 +444,15 @@ fn picker_of(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let links = match crate::world::linked_value(item, index, key) {
+    let value = crate::world::linked_value(item, index, key);
+    let set = value != ValueShown::NotSet;
+    let links = match value {
         ValueShown::Groups(links) => links,
         _ => Vec::new(),
     };
     let linked = links.iter().filter_map(|(_, at)| *at);
     let linked = linked.map(|at| index.items[at].entry.id);
-    let leave_out = std::iter::once(id).chain(linked).collect();
+    let leave_out: Vec<_> = std::iter::once(id).chain(linked).collect();
     let label = crate::world::field_label(key, item);
     let search = match key {
         "in" | "connected_locations" | "territory" | "relevant_locations" => "Find a location",
@@ -464,7 +461,7 @@ fn picker_of(
         "creature" => "Find a stat block",
         _ => "Find a note",
     };
-    let choices = ValueChoices { key, leave_out };
+    let choices = ValueChoices::new(key, leave_out).creating(host);
     let mut part = kit::Picker::new(picker_id(host, key), label, choices, cx)
         .on_value(shown, button)
         .search_name(search);
@@ -472,9 +469,7 @@ fn picker_of(
         let entry = &index.items[at].entry;
         part = part.chosen(entry.name.clone(), Some(entry.id));
     }
-    if !is_link_list(key) && crate::world::linked_value(item, index, key) != ValueShown::NotSet {
-        part = part.clear("Clear value");
-    }
+    part = part.removal((set && !is_link_list(key)).then_some("Clear value"));
     if let Some(definition) = crate::world::field_creation(key) {
         let by_type = move |root: &mut SplatRoot,
                             words: &str,
@@ -495,9 +490,6 @@ fn picker_of(
         };
         let act = match pick {
             kit::Pick::Row(to) => match index.position(to) {
-                Some(to) if key != "creature" && index.items[to].entry.kind != "world" => {
-                    return kit::Answer::Refused(NEEDS_TYPE.into());
-                }
                 Some(to) => PickAct::Match(to),
                 None => return kit::Answer::Took,
             },
@@ -636,10 +628,7 @@ fn relation(
     key: InlineField,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
-    let notes = ValueChoices {
-        key: key.key(),
-        leave_out: vec![id],
-    };
+    let notes = ValueChoices::new(key.key(), [id]);
     kit::Picker::new(relation_id(host, id), "Link a note", notes, cx)
         .search_name("Find a related note")
         .placeholder("Link a note")
@@ -686,10 +675,7 @@ fn join_form(
         }
     };
     let stat_block = form.stat_block.and_then(|id| index.position(id));
-    let creatures = ValueChoices {
-        key: "creature",
-        leave_out: Vec::new(),
-    };
+    let creatures = ValueChoices::new("creature", []);
     let picker = host.id(("world-join-stat", number));
     let mut picker = kit::Picker::new(picker, "Stat block", creatures, cx)
         .placeholder("Choose a stat block")

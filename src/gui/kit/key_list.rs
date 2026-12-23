@@ -273,7 +273,8 @@ impl KeyList {
         let rows = uniform_column(id.clone(), &self.scroll, count, rows);
         let body = |frame: gpui::Stateful<Div>| {
             let height = Self::height_for_rows(row_height, count.min(page));
-            frame.rounded(RADIUS_CONTROL).h(height).child(rows)
+            let frame = frame.rounded(RADIUS_CONTROL).h(height).min_h_0();
+            frame.child(rows)
         };
         let list = frame(&id, &name, gpui::Role::ListBox, handler, body, enter);
         let list = super::target(list, name);
@@ -596,8 +597,8 @@ impl<V: 'static> Keys<V> {
         super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
     }
 
-    /// `act` answers whether the pressed row is the one that acts go to now. False: the page
-    /// refused, and they go to the open object ([`Self::start_at`]).
+    /// `act` answers whether the page took the pressed row. False: it refused, and the keyboard
+    /// goes to the row of the open object ([`Self::start_at`]), while the list shows it.
     pub fn new(
         count: usize,
         page: usize,
@@ -739,10 +740,10 @@ impl<V: 'static> Keys<V> {
 
     fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
         self.set_active(view, row);
-        if !(self.act)(view, row, window, cx) {
-            let open = self.open_row(view);
-            let id = self.start.clone().filter(|_| open.is_some());
-            (self.owner)(view).replace_results(open, id, false);
+        if !(self.act)(view, row, window, cx)
+            && let Some(open) = self.open_row(view)
+        {
+            self.set_active(view, open);
         }
     }
 

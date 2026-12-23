@@ -68,7 +68,7 @@ pub fn render(
         NavItem::new(id, page.icon(), page.name())
             .when_some(keys::page_hint(page), NavItem::hint)
             .selected(page == shown)
-            .on_click(go(cx, move |_| page))
+            .on_click(go(cx, move |root| root.asked(page)))
     });
     let nav: Vec<_> = nav.collect();
     let changes = root.app.campaign_content.review.available();

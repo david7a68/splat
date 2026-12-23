@@ -56,13 +56,20 @@ fn state_width(row: &Measured, words: bool) -> f32 {
     row.temp.map_or(0.0, |width| XS_F + width) + word.map_or(0.0, |width| S_F + width)
 }
 
+/// What one row leaves out, because it has no room for it.
+#[derive(Clone, Copy)]
+struct Cut {
+    /// The initial takes the place of the first name.
+    name: bool,
+    temp: bool,
+}
+
 struct Layout {
     step: Step,
     table: Option<Columns>,
     lines: f32,
     names_fit: bool,
-    /// The players whose whole first name has no room.
-    short: Vec<bool>,
+    cuts: Vec<Cut>,
     rests: Option<Pixels>,
 }
 
@@ -99,34 +106,55 @@ impl Layout {
             let stats = row.stats.iter().take(step.shown);
             stats.map(|width| width + S_F).sum::<f32>()
         };
-        // The values and the count follow the name. With three lines they have their own.
-        let shared = |width: f32| if detail { 0.0 } else { width };
+        // The values and the count follow the name. With three lines they have their own, where the
+        // first one has no gap before it.
+        let shared = |width: f32, own: f32| if detail { own } else { width };
         let fits = |step: Step| {
             rows.iter().all(|row| {
                 let name = match step.names {
                     Names::First => row.first,
                     Names::Initial => row.initial,
                 };
-                let name = shared(name.unwrap_or_default());
-                let hp = row.hp + state_width(row, step.state_word);
-                name + stats(row, step) + counted(row) <= line && hp <= line
+                let name = shared(name.unwrap_or_default(), -S_F);
+                name + stats(row, step) + counted(row) <= line
             })
         };
-        let wrapped = fullest(fits).unwrap_or(LEAST);
+        // The HP has a line of its own. There the word of the state goes, then the temporary HP.
+        let long = |row: &Measured, word: bool| row.hp + state_width(row, word) > line;
+        let wrapped = Step {
+            portrait: false,
+            state_word: !rows.iter().any(|row| long(row, true)),
+            ..fullest(fits).unwrap_or(LEAST)
+        };
+        let beside = |row: &Measured| shared(stats(row, wrapped) + counted(row), 0.0);
+        let cuts = rows.iter().map(|row| Cut {
+            name: row.first.unwrap_or_default() + beside(row) > line,
+            temp: long(row, wrapped.state_word),
+        });
+        let cuts = Vec::from_iter(cuts);
+        let table_cuts = |step: Step| {
+            let initials = step.names == Names::Initial;
+            let cuts = rows.iter().map(|row| Cut {
+                name: initials && row.initial < row.first,
+                temp: false,
+            });
+            Vec::from_iter(cuts)
+        };
         // First the form that shows passive Perception wins, then the one that shows every player,
-        // the one with whole names and the one with more values. One line for each player is
+        // the one with more whole names and the one with more values. One line for each player is
         // calmer, so the table wins an equal answer.
         let values = |step: Step| {
             rows.iter()
                 .map(|row| row.stats.len().min(step.shown))
                 .sum::<usize>()
         };
-        let shows = |step: Step, lines: f32| {
+        let shows = |step: Step, lines: f32, cuts: &[Cut]| {
             let every = Density::Scan.row() * lines * count <= body;
-            let whole = lines > 1.0 || step.names == Names::First;
+            let whole = cuts.iter().filter(|cut| !cut.name).count();
             (values(step) > 0, every, whole, values(step))
         };
-        let wins = |step: &Step| shows(*step, 1.0) >= shows(wrapped, 2.0);
+        let wins =
+            |step: &Step| shows(*step, 1.0, &table_cuts(*step)) >= shows(wrapped, 2.0, &cuts);
         let step = fullest(|step| table(step) + reserve <= room);
         if let Some(step) = step.filter(wins) {
             let columns = Columns::of(rows, step);
@@ -140,26 +168,18 @@ impl Layout {
                 table: Some(columns),
                 lines: 1.0,
                 names_fit,
-                short: Vec::new(),
+                cuts: table_cuts(step),
                 rests,
             };
         }
-        let step = Step {
-            portrait: false,
-            names: Names::First,
-            ..wrapped
-        };
-        let short = rows.iter().map(|row| {
-            row.first.unwrap_or_default() + shared(stats(row, step) + counted(row)) > line
-        });
-        let short = Vec::from_iter(short);
-        let used = rows.iter().map(|row| stats(row, step)).fold(0.0, f32::max);
+        let used = rows.iter().map(|row| stats(row, wrapped));
+        let used = used.fold(0.0, f32::max);
         Self {
-            step,
+            step: wrapped,
             table: None,
             lines: if detail { 3.0 } else { 2.0 },
             names_fit: detail && line - used >= CONDITIONS_LEAST,
-            short,
+            cuts,
             rests: None,
         }
     }
@@ -194,13 +214,20 @@ pub(super) fn view(room: &mut Room) -> View {
     });
     let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
     let body = room.body_height;
-    let size = (room.content_width(), body - foot_height, body);
+    let above = body - foot_height;
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
-    let layout = Layout::new(&measured, size, rests.then_some(buttons));
+    let [with_foot, without] = [above, body].map(|height| {
+        let size = (room.content_width(), height, body);
+        Layout::new(&measured, size, rests.then_some(buttons))
+    });
+    // The foot goes when it costs passive Perception, or when every player then shows.
+    let layout = match with_foot.step.shown == 0 && without.step.shown > 0 {
+        true => without,
+        false => with_foot,
+    };
     let height = Density::Scan.row() * layout.lines;
     let all = height * glances.len() as f32;
-    // Without the foot, every player can show.
-    let label = label.filter(|_| all <= size.1 || all > body);
+    let label = label.filter(|_| all <= above || all > body);
     let foot = label.map(|label| foot(room, label));
     let items = |_: &Room| {
         let glances = glances.iter();
@@ -273,7 +300,7 @@ fn foot(room: &mut Room, label: &'static str) -> AnyElement {
 }
 
 fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
-    if root.pages.screen.arranging || super::super::rehearsing(root) {
+    if root.pages.screen.arranging {
         return Vec::new();
     }
     let Some(shown) = super::super::shown(root) else {
@@ -315,11 +342,17 @@ pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
 
 fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool) -> RowContent {
     let (root, key) = (&mut *room.root, &room.key);
-    let mut step = layout.step;
-    if layout.short.get(at) == Some(&true) {
-        step.names = Names::Initial;
-    }
-    let parts = bar::parts(glance, step, &root.app.party, room.window);
+    let cut = layout.cuts[at];
+    let step = Step {
+        names: if cut.name {
+            Names::Initial
+        } else {
+            Names::First
+        },
+        ..layout.step
+    };
+    let mut parts = bar::parts(glance, step, &root.app.party, room.window);
+    parts.temp = parts.temp.filter(|_| !cut.temp);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let conditions = (!glance.conditions.is_empty()).then(|| {
         let words = glance.condition_words();
@@ -371,7 +404,9 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
         ruled: rest == Rest::BOTH[0],
         ..Control::new(party_label(root, rest), "", ask(rest, Who::Party, key))
     });
-    let open: RowAct = Rc::new(move |root, _, cx| _ = party::open_member(root, member.clone(), cx));
+    let open: RowAct = Rc::new(move |root, _, cx| {
+        party::open_member(root, member.clone(), cx);
+    });
     RowContent {
         hover: Some(hover),
         asides: asides.unwrap_or_default(),

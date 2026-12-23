@@ -531,7 +531,7 @@ pub struct ByHand {
     pub form: Option<Draft>,
     /// The member whose form a new character replaced. Cancel opens it again.
     back: Option<Uuid>,
-    /// The member that a Save or an Undo opened, until the party writes the choice.
+    /// The member whose form the DM changed, saved or got back, until the party writes the choice.
     pub(crate) chosen: Option<Uuid>,
     pub acts: Acts<ByHand>,
     portraits_for: Option<(Option<u64>, Revision)>,
@@ -694,6 +694,7 @@ impl ByHand {
         if let Some(draft) = &mut self.form {
             change(&mut draft.form);
             draft.error = None;
+            self.chosen = draft.id();
             self.acts.changed(draft.key());
         }
     }

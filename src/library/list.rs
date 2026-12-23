@@ -51,6 +51,16 @@ impl View {
         }
     }
 
+    pub(super) fn set_filter(&mut self, part: Filter) {
+        if self.searching() {
+            self.search_filter = part;
+        } else if self.section == Section::All {
+            self.all_filter = part;
+        } else if let Some((facts, _)) = self.facts() {
+            self.filter.set_part(facts, part);
+        }
+    }
+
     /// The facts that the rows show and that sort them.
     pub fn columns(&self) -> &'static [Fact] {
         let kind = self.section.filtered().filter(|_| !self.searching());
@@ -280,8 +290,9 @@ impl Library {
     }
 
     /// The DM asks for other rows. An entry that a link opened is an ordinary one now, and one that
-    /// the list opened gives way to the new best match.
+    /// the list opened gives way to the new best match. An entry that waits for a load stays closed.
     fn ask(&mut self) {
+        self.wanted = None;
         match self.opened_by {
             OpenedBy::Link => self.opened_by = OpenedBy::Dm,
             OpenedBy::Preview => self.open_best(),
@@ -330,13 +341,7 @@ impl Library {
 
     pub fn set_filter(&mut self, part: Filter) {
         self.ask();
-        if self.view.searching() {
-            self.view.search_filter = part;
-        } else if self.view.section == Section::All {
-            self.view.all_filter = part;
-        } else if let Some((facts, _)) = self.view.facts() {
-            self.view.filter.set_part(facts, part);
-        }
+        self.view.set_filter(part);
     }
 
     /// An entry that the list opened gives way to the first one of the new order.
@@ -353,6 +358,7 @@ impl Library {
         self.view.scope = Scope::Campaign;
         self.view.section = Section::All;
         self.view.search.clear();
+        self.ask();
     }
 
     /// Open a file from the menu of the files to fix.
@@ -639,7 +645,7 @@ impl Library {
             self.peek_at(at);
             return self.peek.is_some();
         }
-        self.open_entry(at);
+        self.open_beside_search(at);
         true
     }
 }

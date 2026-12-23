@@ -4,6 +4,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Query, Shell};
+use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{Bounds, Pixels, px};
 use splat_character::character::EntitySnapshot;
 
@@ -276,6 +277,28 @@ fn list_and_sheet() {
     });
     shell.wait_until("the replacement roster", sheet_ready);
     shell.expect_member(&members[0], "the remembered character left this party");
+    // With no sheet in the cache the page opens the form of a member made by hand. That is no
+    // choice of the DM, so the saved member comes back with the roster. A changed form is one.
+    shell.new_member("Ana Hand", "15", "22");
+    shell.press("ctrl-s");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id.to_string());
+    shell.click(&format!("id:party-member-{}", members[0]));
+    let all = shell.read_app(|app| app.party.reader.members.clone());
+    for (changes, open) in [(false, &members[0]), (true, &ana)] {
+        cache.save_roster(campaign, remote, &[]).unwrap();
+        shell = shell.reopen("party");
+        shell.expect_member(&ana, "the only member that Splat has");
+        shell.expect_bounds("Level", "the page opened the form");
+        if changes {
+            shell.replace_in("Level", "4");
+        }
+        let all = all.clone();
+        shell.update_app(|app| app.party.reader.simulate_roster(all));
+        if changes {
+            shell.click("Discard");
+        }
+        shell.expect_member(open, &format!("the roster comes, changes: {changes}"));
+    }
 }
 
 fn fill_party(shell: &mut Shell, count: usize) {
@@ -655,6 +678,17 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("Clear sheet search");
     shell.click_through(&["Ashfall", "Read in Lookup"]);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
+    // A press that the page refuses brings the row of the open member back into view.
+    shell.press("ctrl-k escape");
+    shell.new_member("Ana Hand", "15", "22");
+    shell.press("ctrl-s");
+    shell.replace_in("Level", "4");
+    focus_ribbon(&mut shell);
+    shell.press("home enter");
+    let ana = shell.read_app(|app| app.party.by_hand.members()[0].id.to_string());
+    shell.expect_member(&ana, "the unsaved level holds the form");
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(card(&mut shell, &ana).contains(&ring.center()));
 
     // A quiet frame and a key build the members in view and measure none.
     let costs = |count: usize| {
@@ -1437,6 +1471,26 @@ fn every_way_to_a_member_makes_it_current() {
     shell.expect_member(&ana, "the mark waits for Enter");
     shell.press("enter");
     shell.expect_member(&bex, "Enter opens the row of the keyboard");
+    // The form of a new character has no row. After a refused press the keyboard follows the
+    // pressed member, also when another name moves the rows.
+    shell.click(&format!("id:party-member-{ana}"));
+    shell.click("New character…");
+    shell.type_text("Cid Hand");
+    shell.click(&format!("id:party-member-{bex}"));
+    let typed = shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone());
+    assert_eq!(typed, "Cid Hand", "the form holds the page");
+    let path = "Characters/Ana Hand.md";
+    let note = std::fs::read_to_string(shell.campaign().path.join(path)).unwrap();
+    let renamed = note.replace("Ana Hand", "Zoe Hand");
+    shell.outside_change_of(path, renamed.as_bytes(), |root| {
+        let members = root.app.party.by_hand.members().iter();
+        members
+            .last()
+            .is_some_and(|member| member.facts.name == "Zoe Hand")
+    });
+    shell.press("shift-tab tab");
+    keyboard_on(&mut shell, &bex, "a refused press with no open row");
+    shell.click("id:party-hand-discard");
     shell.update_app(|app| app.sessions.party_bar = Some(true));
     shell.press("ctrl-k");
     let members = shell.read_app(|app| {
@@ -2202,26 +2256,134 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             tile(&mut shell, cols, 6);
             shown(&mut shell)
         });
-        // In a short tile the rows can scroll: the first player's values, and whether the last shows.
+        // In a short tile the rows can scroll: the values of the first player, and the whole rows.
         tile(&mut shell, 2, 2);
         let short = STATS.map(|stat| shell.bounds(&format!("Brannoch Vale {stat}")));
-        let last = shell.shows_text("+3");
-        ([small, tall], (short.iter().flatten().count(), last))
+        let values = short.iter().flatten().count();
+        (
+            [small, tall],
+            (
+                short[0].is_some(),
+                values,
+                shell.whole_rows("screen-row-press-table-"),
+            ),
+        )
     });
     for at in [0, 1] {
         let counts = widths.map(|(counts, _)| counts[at]);
         assert!(counts.is_sorted(), "a wider tile lost values: {counts:?}");
     }
     let short = widths.map(|(_, short)| short);
-    let kept = |wide: &[(usize, bool)]| {
-        let [(before, _), (after, every)] = wide else {
+    let kept = |wide: &[(bool, usize, usize)]| {
+        let [(pp, before, _), (still, after, rows)] = wide else {
             unreachable!()
         };
-        (*before).min(1) <= *after && (before <= after || *every)
+        pp <= still && (before <= after || *rows == PLAYERS.len())
     };
     assert!(
-        short.windows(2).all(kept) && short[3].0 > 0 && short[7].1,
+        short.windows(2).all(kept) && short[3].0 && short[7].2 == PLAYERS.len(),
         "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
+    );
+    // Two long names have no room beside passive Perception, on one line or on two. So two lines
+    // win nothing, and the rests in the foot stay.
+    let pair = |width: f32, height: u16, names: [&str; 2]| {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
+        crowded_fight(&mut shell);
+        shell.update_app(|app| {
+            app.screen_kept.row_height = Some(height);
+            let reader = &mut app.party.reader;
+            reader
+                .members
+                .retain(|m| m.name.starts_with("Iselle") || m.name.starts_with("Oren"));
+            for (member, name) in reader.members.iter_mut().zip(names) {
+                member.name = name.into();
+            }
+            reader.glances_changed();
+        });
+        shell.click("DM screen");
+        tile(&mut shell, 2, 2);
+        let last = names[1].split(' ').next().unwrap();
+        shell.capture(&format!("party-tile-{last}-{height}__{width}x1080"));
+        assert_eq!(shell.whole_rows("screen-row-press-table-"), 2);
+        for name in names {
+            shell.expect_unclipped(&format!("{name} PP"));
+        }
+        shell
+    };
+    // A first name of one letter has no shorter form.
+    let feet = ["Rumpelstiltskin Dunmoor", "R Dunmoor"].map(|last| {
+        [80, 84, 104].map(|height| {
+            let mut shell = pair(1120., height, ["Chrysanthemum Vale", last]);
+            shell.has_text(|text| ["Rest in Splat", "Local rest"].contains(&text))
+        })
+    });
+    assert_eq!(feet, [[true; 3]; 2], "a higher row takes no rests away");
+    // One of the two names has room on two lines. It stays whole at each width.
+    let whole = [1080., 1150., 1200.].map(|width| {
+        let mut shell = pair(width, 104, ["Chrysanthemum Vale", "Oren Thistlewick"]);
+        shell.shows_text("Oren")
+    });
+    assert_eq!(whole, [true; 3], "a name that has room is whole");
+    // Kestrel's 100/200 with 15 temporary HP is too long for the line. The values have a line of
+    // their own, and the state has its room before the temporary HP.
+    let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
+    crowded_fight(&mut shell);
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().expect("the run");
+        let mut all = run.state().participants.iter();
+        let kestrel = all.position(|p| p.name == "Kestrel Dunmoor").unwrap();
+        run.run_command(crate::encounter_run::Command::Health(
+            kestrel,
+            Some(100),
+            Some(200),
+        ));
+        run.run_command(crate::encounter_run::Command::TempHp(kestrel, 15));
+    });
+    shell.click("DM screen");
+    tile(&mut shell, 2, 6);
+    shell.capture("party-tile-long-hp__960x1080");
+    assert_eq!(shown(&mut shell), 1, "a long HP line takes no value");
+    shields(&mut shell);
+    // Two players named Kestrel have longer names. The rests in the foot take no line from them.
+    let widths = [960., 1040., 1120., 1200.].map(|width| {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
+        crowded_fight(&mut shell);
+        shell.update_app(|app| {
+            app.screen_kept.row_height = Some(76);
+            let reader = &mut app.party.reader;
+            reader.members[3].name = "Kestrel Thistlewick".into();
+            reader.glances_changed();
+        });
+        shell.click("DM screen");
+        tile(&mut shell, 2, 6);
+        shell.capture(&format!("party-tile-two-kestrels__{width}x1080"));
+        for (name, _) in PLAYERS {
+            let name = name.replace("Oren", "Kestrel");
+            shell.expect_unclipped(&format!("{name} PP"));
+        }
+        shell.whole_rows("screen-row-press-table-")
+    });
+    assert_eq!(widths, [PLAYERS.len(); 4], "the rests take no line");
+    // Beside Notes, passive Perception and the count have just the room of their line.
+    let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
+    crowded_fight(&mut shell);
+    shell.click("DM screen");
+    tile(&mut shell, 2, 6);
+    shell.click("Notes");
+    shell.capture("party-tile-beside-notes__960x1080");
+    assert_eq!(
+        shown(&mut shell),
+        1,
+        "a gap before the first value takes no room"
+    );
+    let pp = shell.expect_unclipped("Kestrel Dunmoor PP");
+    let count = shell.target_starting("conditions ");
+    let count = shell.expect_unclipped(&count);
+    let words = shell.text_bounds(|text| text == "1 cond.").unwrap();
+    assert!(count.contains(&words.center()), "{count:?} {words:?}");
+    assert!(
+        pp.right() <= count.left() && pp.contains(&gpui::point(pp.left(), count.center().y)),
+        "the count stands beside passive Perception: {pp:?} {count:?}"
     );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);
@@ -2341,8 +2503,15 @@ fn shared_inventory_layout() {
             let one_line = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
                 a.right() < b.left() && a.top() < b.center().y && b.center().y < a.bottom()
             };
-            assert!(one_line(&title, &count) && one_line(&search, &add));
-            assert!(title.bottom() <= search.top());
+            // The title and the words beside it are one line each, above the search.
+            let heading = |title: &_, words: &_, search: &gpui::Bounds<gpui::Pixels>| {
+                let above = |text: &gpui::Bounds<gpui::Pixels>, line: Type| {
+                    text.size.height <= line.line_px() && text.bottom() <= search.top()
+                };
+                one_line(title, words) && above(title, Type::Title) && above(words, Type::Small)
+            };
+            assert!(heading(&title, &count, &search), "{title:?} {count:?}");
+            assert!(one_line(&search, &add));
             let first = shell.expect_unclipped("id:inventory-row-10");
             let sheet = shell.expect_unclipped("party-sheet-body");
             if shell.size().width >= px(1920.) {
@@ -2363,7 +2532,8 @@ fn shared_inventory_layout() {
             shell.expect_unclipped("id:inventory-row-definition-2-1");
             let bag = shell.expect_text("Adding to Backpack #201".into());
             let search = shell.expect_unclipped("Search D&D Beyond items");
-            assert!(bag.bottom() <= search.top());
+            let title = shell.expect_text("Add item".into());
+            assert!(heading(&title, &bag, &search), "{title:?} {bag:?}");
             shell.capture_step("party-inventory-catalog__layout");
             shell.click("Back to inventory");
             count

@@ -341,6 +341,14 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// The DM asks for a page in the rail or with its key. `Session` is the note, not Templates.
+    pub(crate) fn asked(&mut self, page: Page) -> Page {
+        if page == Page::Sessions {
+            self.app.sessions.gv_show_notes();
+        }
+        page
+    }
+
     pub fn frame_logic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
@@ -595,12 +603,7 @@ impl SplatRoot {
         if self.app.page != Page::Sessions || self.modal_open(window, cx) {
             return;
         }
-        let sessions = &mut self.app.sessions;
-        match (sessions.panel_available(), list) {
-            (true, true) => sessions.toggle_list(),
-            (true, false) => sessions.gv_toggle_panel(),
-            _ => {}
-        }
+        pages::sessions::pane_key(self, list, window);
         cx.notify();
     }
 
@@ -649,7 +652,9 @@ impl SplatRoot {
         if pages::party::escape_new(self, window, cx) {
             return true;
         }
-        if left.is_none() && self.page_field_beside_panel(window, cx) {
+        if (left.is_none() && self.page_field_beside_panel(window, cx))
+            || pages::canvas::takes_escape(self, window, cx)
+        {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
@@ -700,7 +705,11 @@ impl SplatRoot {
                 cx.notify();
                 return true;
             }
-            return app.page == Page::Party && !edits && pages::party::escape(self, window, cx);
+            return match app.page {
+                Page::Party => !edits && pages::party::escape(self, window, cx),
+                Page::Sessions => pages::sessions::escape(self, cx),
+                _ => false,
+            };
         }
         cx.notify();
         true
@@ -726,7 +735,7 @@ impl SplatRoot {
             .px(M)
             .py(S);
         if keyed {
-            area = pages::keys(self, area, cx);
+            area = pages::keys(self, area, window, cx);
         }
         // Beside the Notes panel, composed text goes to the note, as typed words do.
         let text = pages::sessions::note::page_text(self).map(|text| {
@@ -749,7 +758,7 @@ impl SplatRoot {
             return (preview, false);
         }
         match self.app.content_page() {
-            None => (self.no_campaign(cx), false),
+            None => (self.no_campaign(window, cx), false),
             Some(Page::Settings) => (self.settings_page(window, cx), true),
             Some(Page::Campaign) => (self.campaign_page(window, cx), true),
             Some(_) => (pages::render_page(self, window, cx), true),
@@ -762,7 +771,7 @@ impl SplatRoot {
         cx.notify();
     }
 
-    fn no_campaign(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn no_campaign(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.app.page;
         let library = kit::Button::quiet("no-campaign-library", "Open the Library")
             .icon(icons::LIBRARY)
@@ -797,28 +806,28 @@ impl SplatRoot {
         let empty = pages::page_empty(page, icons::CAMPAIGN, title, Some(then), action);
         v_flex()
             .size_full()
-            .child(kit::page_header(page.name(), None, Vec::new()))
+            .child(kit::Header::new(page.name()).draw(self.page_width(window, cx), window, cx))
             .child(empty)
             .into_any_element()
     }
 
     fn settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.app.settings_tab;
-        let (body, reload) = match tab {
-            SettingsTab::Recording => (pages::settings::render_recording(self, window, cx), None),
-            SettingsTab::Account => (
-                pages::settings::render_account(self, window, cx),
-                pages::settings::campaign_list::reload(self, cx),
-            ),
+        let mut header = kit::Header::new("Settings");
+        let body = match tab {
+            SettingsTab::Recording => pages::settings::render_recording(self, window, cx),
+            SettingsTab::Account => {
+                if let Some(add) = pages::settings::campaign_list::add_campaign(self, cx) {
+                    header = header.main(add);
+                }
+                pages::settings::render_account(self, window, cx)
+            }
         };
-        let mut actions = vec![pages::settings::preferences(cx).into()];
-        actions.extend(reload.map(Into::into));
-        let header = kit::page_header("Settings", None, actions);
         let tabs = SettingsTab::ALL.map(PageTab::Settings);
-        tabbed(header, tabs, PageTab::Settings(tab), body, cx)
+        self.tabbed(header, tabs, PageTab::Settings(tab), body, window, cx)
     }
 
-    fn touchpad_control(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn touchpad_control(&self, cx: &Context<Self>) -> AnyElement {
         use crate::touchpad::TouchpadSpeed;
         let speed = Some(self.app.touchpad_speed);
         let name = "Scrolling speed";
@@ -829,8 +838,8 @@ impl SplatRoot {
             }));
         let rows = (1..=50).map(|n| kit::secondary_text(format!("Sample row {n}")).py(theme::XS));
         let sample = kit::scroll::scroll_column("touchpad-sample-list", v_flex().children(rows));
-        let sample = div().h(theme::CONTROL_HEIGHT * 6.0).child(sample);
-        let help = "Applies at once. Try it as you scroll. Mouse wheels keep their speed.";
+        let sample = div().h(theme::CONTROL_HEIGHT * 3.0).child(sample);
+        let help = "For a touchpad. It applies at once: try it in the list below. A mouse wheel keeps its speed.";
         v_flex()
             .child(kit::field(name, Some(help.into()), None, choice))
             .child(kit::rule())
@@ -847,25 +856,49 @@ impl SplatRoot {
                 root.app.library.show_campaign_entries();
                 root.show_page(Page::Library, cx);
             }));
-        let mut actions = vec![entries.into()];
+        let mut header = kit::Header::new("Campaign").quiet(entries);
         let tab = self.app.campaign_tab();
-        let (body, reload) = match tab {
+        let body = match tab {
             CampaignTab::Packages => {
                 let page = pages::campaigns::render_packages(self, window, cx);
-                let context = self.app.campaign_content.context();
-                actions.push(kit::secondary_text(context).into());
+                header = header
+                    .count(self.app.campaign_content.context())
+                    .main(pages::campaigns::add_package(self, cx));
                 page
             }
-            CampaignTab::RunSettings => (
-                pages::campaigns::render_run_settings(self, window, cx),
-                None,
-            ),
-            CampaignTab::Link => (pages::campaigns::render_link(self, window, cx), None),
+            CampaignTab::RunSettings => pages::campaigns::render_run_settings(self, window, cx),
+            CampaignTab::Link => pages::campaigns::render_link(self, window, cx),
         };
-        actions.extend(reload.map(Into::into));
-        let header = kit::page_header("Campaign", None, actions);
         let tabs = CampaignTab::ALL.map(PageTab::Campaign);
-        tabbed(header, tabs, PageTab::Campaign(tab), body, cx)
+        self.tabbed(header, tabs, PageTab::Campaign(tab), body, window, cx)
+    }
+
+    fn tabbed<const N: usize>(
+        &self,
+        header: kit::Header,
+        tabs: [PageTab; N],
+        shown: PageTab,
+        body: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = match shown {
+            PageTab::Campaign(_) => "campaign-tabs",
+            PageTab::Settings(_) => "settings-tabs",
+        };
+        let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
+        let row = kit::Segmented::new(id, tabs.map(PageTab::label), at).on_select(kit::on_edit(
+            cx,
+            move |root: &mut SplatRoot, at: &usize| {
+                root.app.open_tab(tabs[*at]);
+            },
+        ));
+        let header = header.tabs(row);
+        kit::tabs::scope(v_flex(), id)
+            .size_full()
+            .child(header.draw(self.page_width(window, cx), window, cx))
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
     }
 
     fn side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -898,33 +931,6 @@ impl SplatRoot {
         ];
         dialogs.into_iter().flatten().collect()
     }
-}
-
-fn tabbed<const N: usize>(
-    header: impl IntoElement,
-    tabs: [PageTab; N],
-    shown: PageTab,
-    body: AnyElement,
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
-    let id = match shown {
-        PageTab::Campaign(_) => "campaign-tabs",
-        PageTab::Settings(_) => "settings-tabs",
-    };
-    let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
-    let row = kit::Segmented::new(id, tabs.map(PageTab::label), at).on_select(kit::on_edit(
-        cx,
-        move |root: &mut SplatRoot, at: &usize| {
-            root.app.open_tab(tabs[*at]);
-        },
-    ));
-    kit::tabs::scope(v_flex(), id)
-        .size_full()
-        .child(header)
-        .child(row)
-        .child(kit::rule())
-        .child(div().flex_1().min_h_0().child(body))
-        .into_any_element()
 }
 
 fn begin_kit_frame(window: &mut Window, cx: &mut App) {

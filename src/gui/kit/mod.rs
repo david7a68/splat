@@ -87,6 +87,7 @@ pub mod measure;
 pub mod menu;
 pub mod message;
 pub mod nav;
+pub mod new_key;
 pub mod note_editor;
 pub(crate) mod note_outline;
 pub mod npc_card;
@@ -155,7 +156,7 @@ pub use text::{
     body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
     secondary_text, text,
 };
-pub use title::{page_header, page_header_with};
+pub use title::{Header, page_header, page_header_with};
 pub use tooltip::WithTooltip;
 pub use undo_key::undo_button;
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
