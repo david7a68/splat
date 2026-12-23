@@ -156,8 +156,8 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     vec![
         kit::key_table::Section::new("On the Session page", KEYS),
         kit::key_table::Section::in_mode(
-            "On a row of the plan",
-            "a row of the plan has the keyboard",
+            "On a row of Events",
+            "a row of Events has the keyboard",
             kit::key_list::ORDER_KEYS,
         ),
     ]

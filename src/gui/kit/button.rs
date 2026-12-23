@@ -3,8 +3,8 @@ use super::message::{Choices, MessageAction};
 use super::{OnClick, target, target_as, tooltip::tip};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
-    CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,
-    colors,
+    CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, MIN_TARGET, RADIUS_CONTROL, S, Type,
+    TypeExt, XS, colors,
 };
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
@@ -139,6 +139,12 @@ impl Button {
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
         self
+    }
+
+    /// It stands in a line of prose and does not make the line taller.
+    pub fn in_line(mut self) -> Self {
+        self.height = MIN_TARGET;
+        self.compact()
     }
 
     pub fn key(self, key: impl Into<SharedString>) -> Self {

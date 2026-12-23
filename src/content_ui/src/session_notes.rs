@@ -191,17 +191,16 @@ pub fn plain_links(text: &str) -> String {
     })
 }
 
-/// Replace line `at`, or take it out with `None`, only while it still holds `line`.
-pub fn change_line(body: &str, at: usize, line: &str, new: Option<&str>) -> Option<String> {
+/// Replace line `at`, only while it still holds `line`.
+pub fn change_line(body: &str, at: usize, line: &str, new: &str) -> Option<String> {
     let mut lines = body.split_inclusive('\n');
     let start: usize = lines.by_ref().take(at).map(str::len).sum();
     let old = lines.next()?;
     if old.trim_end_matches(['\n', '\r']) != line {
         return None;
     }
-    let len = new.map_or(old.len(), |_| line.len());
     let mut out = body.to_owned();
-    out.replace_range(start..start + len, new.unwrap_or_default());
+    out.replace_range(start..start + line.len(), new);
     Some(out)
 }
 
