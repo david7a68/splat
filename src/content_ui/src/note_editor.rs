@@ -1227,8 +1227,7 @@ impl NoteModel {
         let mut proposal =
             markdown_keys::propose(key, &self.source, selection, cell.map(Seat::range))?;
         proposal.edit.before = before;
-        let level = matches!(key, markdown_keys::MarkdownKey::Level(_));
-        if level {
+        if matches!(key, markdown_keys::MarkdownKey::Level(_)) {
             // The words stay: the key acts on the line of the first letter that has the mark.
             if self.makes_part(range.start) {
                 return None;
@@ -1249,12 +1248,7 @@ impl NoteModel {
         ) {
             proposal.edit = markdown_keys::numbered(&self.source, &proposal.edit)?;
         }
-        if level {
-            let edit = &mut proposal.edit;
-            let new = reader::applied(&self.source, edit);
-            let place = |at| markdown_keys::beside_marks(&self.source, &new, edit, at);
-            (edit.after, edit.before) = (before.map(place), before);
-        }
+        proposal.edit.before = before;
         Some(proposal)
     }
 
@@ -1270,6 +1264,12 @@ impl NoteModel {
         let mut proposal = self.markdown_proposal(key);
         if key == Unmark && proposal.is_none() && self.at_mark() {
             proposal = self.markdown_proposal(Level(0));
+        } else if let (Level(_), Some(proposal)) = (key, &mut proposal) {
+            // The caret and the selected words stay as they are.
+            let edit = &proposal.edit;
+            let new = reader::applied(&self.source, edit);
+            let place = |at| markdown_keys::beside_marks(&self.source, &new, edit, at);
+            proposal.edit.after = edit.before.map(place);
         }
         let caret = self.selection()?.range().is_empty();
         if matches!(key, Strong | Emphasis) && caret && !self.literal() {

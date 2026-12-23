@@ -139,10 +139,10 @@ fn keys_change_only_what_they_say() {
             "- ash\n  - ‸elm\n    - fir",
             Some("- ash\n- ‸elm\n  - fir"),
         ),
-        (Unlist, "5. ‸a\n7. b\n9. c", Some("‸a\n\n7. b\n9. c")),
+        (Level(0), "5. ‸a\n7. b\n9. c", Some("‸a\n\n7. b\n9. c")),
         // `1999.` would put the bullet outside its item.
         (
-            Unlist,
+            Level(0),
             "1. ‸History\n1998. That was the year\n3. Notes\n   - clue",
             Some("‸History\n\n1998. That was the year\n3. Notes\n   - clue"),
         ),
