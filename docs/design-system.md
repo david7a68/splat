@@ -775,7 +775,7 @@ save row in place through the first write so that it stays in reach on long form
   action wider than a whole row takes a row of its own and cuts its words there.
 - A group heading belongs to its first row and stays whole with it. It has no space above it where it
   starts its column.
-- In Trackers, keep the Due heading with the first notice. Separate notices with a hairline.
+- In Trackers, keep one Due heading under the search. Separate notices with a hairline.
 - A list item's mark (a bullet, a number, a task's box) stands in its own column. Each level is one step,
   and a wrapped line starts at the words' left edge, never under the mark.
 - A table row has fixed cell widths and a hairline, for Markdown tables and sheets. It has no stripes. Its
@@ -1592,9 +1592,11 @@ one row names it with `Show`. Name and places scroll above Save, reroll and Disc
 
 **Trackers** is a view of Lookup, never a third panel. Ctrl+T shows it, and Ctrl+T again shows what Lookup
 held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` always go to the search with its words
-selected, also from inside Lookup. Escape and Close close the panel; a tile stays open. Ctrl+K in a note edits a
-link ([Links in a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
-that control is gone, and the setup action when no tracker is in play.
+selected, also from inside Lookup. Escape closes the innermost menu or field first, then the panel.
+Close closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in a note](#links-in-a-note)).
+Ctrl+T restores the last tracker control and scroll position. When a notice is due, clear the search
+and start at the top. Focus the search when the last control is gone, and the setup action when no
+tracker is in play.
 
 `Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
 action shows all its lines, else only the lines that match. The order is `Due`, `Pinned`, `More trackers`,
@@ -1614,8 +1616,11 @@ With notes but none in play, also offer `Campaign → Rules and runs`.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.
 
-**Due notices.** A notice is due when its value reaches its mark. When the value falls back and no roll,
-`Done` or `Dismiss` names the notice, it ends (`<name> is no longer due.`), and Undo brings it back. Start
+**Due notices.** A notice is due when its value reaches its mark. While any notice is due, keep the count
+under the search. Name the first notice whose words are out of view, including one hidden by a search.
+`Show` clears the search and jumps to that notice. Keep the heading the same height as the DM scrolls.
+When the value falls back and no roll, `Done` or `Dismiss` names the notice, it ends
+(`<name> is no longer due.`), and Undo brings it back. Start
 with the notice's words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
 with its results below. Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button is blocked
@@ -1632,8 +1637,10 @@ the notice that can act.
 opens its field with the number selected, at the same width and height. A tracker with `per` has a line for
 each name, `L` under its heading. Actions stand below the line. An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists the
-effects of an action that changes more than its own line. Enter applies the number and Escape cancels. A
-wrong number stays in the field with a warning. Leaving the field closes it only when nothing was typed.
+effects of an action that changes more than its own line. Enter applies the number and Escape cancels.
+Leaving a changed value, including closing Trackers, applies it once. Leaving an unchanged value closes
+the field. An action with a typed amount waits for Enter. Keep a wrong number with its warning while the
+field is open. A refused write needs an explicit retry.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
@@ -1647,8 +1654,9 @@ waits: the DM presses again. When a later change needs the act, Undo is refused,
 `Review delete…`.
 
 **A tracker's history.** The clock icon, `History of <tracker>`, opens the house rule note in Lookup at that
-history, and Back returns to the button. Under the note's words, each tracker and day mark in play has a
-fold, `<name> history <N>`, with its start value and one row for each entry: its session where that changes,
+history. Back or Escape returns to the button in the panel or Lookup tile. Under the note's words,
+each tracker and day mark in play has a fold, `<name> history <N>`, with its start value and one row
+for each entry: its session where that changes,
 its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.
 Build only the rows in view. A deletion takes the rest of its press and the entries of a notice that it
 raised. When it takes more than its own entry, ask first: name each change and its session, then `Cancel`

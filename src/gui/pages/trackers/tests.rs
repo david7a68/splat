@@ -669,15 +669,20 @@ fn quick_actions_amounts_and_values() {
 
     // Leaving an edited value records it once. A closed panel still has global Undo.
     let field = "Set value: Crowd Favor";
-    for leave in ["tab", "click", "ctrl-t", "close", "ctrl-k"] {
+    for leave in ["tab", "click", "another", "ctrl-t", "close", "ctrl-k"] {
         press_in_view(&mut shell, field);
         shell.type_text("7");
         match leave {
             "click" => shell.click("Find a tracker"),
+            "another" => press_in_view(&mut shell, "Set value: Elapsed race time"),
             "close" => shell.click("Close Trackers panel"),
             _ => shell.press(leave),
         }
         assert_eq!(value(&mut shell, "favor", None), 7, "{leave}");
+        if leave == "another" {
+            assert_eq!(typed(&mut shell).as_deref(), Some("0"));
+            shell.press("escape");
+        }
         assert_eq!(typed(&mut shell), None);
         if shell.trackers_open() {
             shell.click("Undo: Crowd Favor change");
@@ -685,8 +690,17 @@ fn quick_actions_amounts_and_values() {
             if leave == "ctrl-k" {
                 shell.press("escape");
             }
-            // Closing Lookup returns to the note, which keeps its own text Undo.
-            shell.press("f6 ctrl-z");
+            if leave == "ctrl-t" {
+                use crate::gui::pages::sessions::tests::note_words;
+                let note = note_words(&mut shell);
+                shell.type_text("The gate");
+                assert_ne!(note_words(&mut shell), note);
+                shell.press("ctrl-z");
+                assert_eq!(note_words(&mut shell), note);
+                assert_eq!(value(&mut shell, "favor", None), 7);
+            }
+            shell.click("id:nav-Timeline");
+            shell.press("ctrl-z");
             shell.expect_contains("Trackers · Crowd Favor changed to 7. Press again to undo.");
             assert_eq!(value(&mut shell, "favor", None), 7, "{leave}");
             shell.press("ctrl-z");
@@ -697,6 +711,9 @@ fn quick_actions_amounts_and_values() {
     }
     let before = fs::read(&ledger).unwrap();
     press_in_view(&mut shell, field);
+    shell.press("tab");
+    assert_eq!(typed(&mut shell), None);
+    press_in_view(&mut shell, field);
     shell.type_text("7x");
     shell.press("tab");
     shell.expect_contains("Type a whole number");
@@ -706,6 +723,18 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, field);
     shell.type_text("8");
     shell.press("escape");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+
+    // A failed write needs an explicit retry, even after the file is repaired.
+    press_in_view(&mut shell, field);
+    shell.type_text("9");
+    fs::write(&ledger, "unreadable ledger").unwrap();
+    shell.press("tab");
+    shell.expect_contains("Nothing was recorded for Crowd Favor");
+    fs::write(&ledger, &before).unwrap();
+    shell.click("Try again");
+    assert_eq!(typed(&mut shell).as_deref(), Some("9"));
+    shell.press("ctrl-t");
     assert_eq!(fs::read(&ledger).unwrap(), before);
 }
 
@@ -727,6 +756,7 @@ fn a_notice_from_its_mark_to_done() {
     shell.expect_contains("Bell is due");
     shell.capture("trackers__hidden-bell__960x640");
     shell.press("ctrl-t ctrl-t");
+    expect_focus(&mut shell, "Cistern or Sands");
     shell.expect_unclipped("Roll Rival Track");
     shell.expect_no_target("id:trackers-show-due", "the Bell is in view");
     shell.click("Show notice");
@@ -803,6 +833,12 @@ fn a_notice_from_its_mark_to_done() {
     expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
     assert!(shell.has_text(|words| words.starts_with("Encounters: ")));
+    // A later action replaces the result. The heading still offers the hidden notice.
+    press_in_view(&mut shell, "Crowd loves it");
+    shell.expect_contains("Bell is due");
+    shell.expect_unclipped("id:trackers-show-due");
+    shell.click("id:trackers-show-due");
+    expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
 }
 
 /// The histories under the rule's note: long ones build the rows in view only, in each reader,
@@ -845,7 +881,10 @@ fn histories_in_the_readers() {
     assert!(!shell.trackers_open(), "the menu took the first Escape");
     shell.press("escape");
     expect_focus(&mut shell, "History of Seals");
-    shell.press("enter");
+    shell.press("enter ctrl-k escape");
+    assert!(!shell.lookup_open(), "Escape in the search closes Lookup");
+    shell.press("ctrl-t");
+    press_in_view(&mut shell, "History of Seals");
 
     let long = (0..600).map(|at| {
         let label = format!("Seal {at:04}");
@@ -1037,9 +1076,12 @@ fn tracker_panel_layout() {
             (panel, shell.whole_rows("tracker-more-supply_"))
         },
     );
+    assert!(sizes.narrow.0.width < sizes.desktop.0.width);
+    assert_eq!(sizes.desktop.0.width, sizes.full_4k.0.width);
     for (smaller, larger) in [
         (sizes.minimum, sizes.narrow),
         (sizes.compact, sizes.desktop),
+        (sizes.desktop, sizes.tall),
         (sizes.desktop, sizes.full_4k),
     ] {
         assert!(smaller.0.height < larger.0.height);

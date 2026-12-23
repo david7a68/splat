@@ -679,7 +679,11 @@ impl SplatRoot {
         } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
             app.lookup.reader.many = None;
         } else if place == Place::Tile && app.lookup.cancel_accept() {
-        } else if in_lookup && !edits && app.lookup.reading_tracker_history() {
+        } else if in_lookup
+            && !edits
+            && !kit::field::typing(window)
+            && app.lookup.reading_tracker_history()
+        {
             pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
         } else if place == Place::Panel
             && !edits
