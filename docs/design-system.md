@@ -1684,7 +1684,8 @@ goes to the start of the named notice.
 When the value falls back and no roll, `Done` or `Dismiss` names the notice, it ends
 (`<name> is no longer due.`), and Undo brings it back. Start
 with the tracker, line and mark it reached, then the notice’s words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
-with its results below. Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
+with its results below. Bring the new result into view for a roll or a typed die.
+Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button is blocked
 with `Each name has its roll.` Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
 is in the menu of a notice with proposed changes, and says that it applies none.

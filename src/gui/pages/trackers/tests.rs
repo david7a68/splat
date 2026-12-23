@@ -951,7 +951,15 @@ fn a_notice_from_its_mark_to_done() {
     shell.click("First due notice");
     expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
-    assert!(shell.has_text(|words| words.starts_with("Encounters: ")));
+    let answer = shell
+        .text_bounds(|words| words.starts_with("Encounters: "))
+        .expect("second table result");
+    let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+    assert_eq!(
+        view.intersect(&answer),
+        answer,
+        "the second table's answer is in view"
+    );
     // A later action replaces the result. The heading still offers the hidden notice.
     press_in_view(&mut shell, "Crowd loves it");
     shell.expect_text(Query::under("trackers-sign", "Bell is due"));
@@ -981,6 +989,25 @@ fn a_notice_from_its_mark_to_done() {
     expect_focus(&mut shell, "Roll Encounters (1, 1d6)");
     shell.expect_contains("A Brown Bear enters the Pit");
     shell.capture("trackers__show-long-notice__960x640");
+
+    // With older results open, the second table barely fits. Reveal the new
+    // answer even when the first one has scrolled out of view.
+    let die = "Enter a roll for Encounters (2, 1d8)";
+    let roll = if shell.has_text(|s| s.starts_with("Encounters: 8 ")) {
+        "7"
+    } else {
+        "8"
+    };
+    press_in_view(&mut shell, die);
+    shell.type_in(die, roll);
+    shell.press("enter");
+    let result = format!("Encounters: {roll} ");
+    let answer = shell
+        .text_bounds(|s| s.starts_with(&result))
+        .expect("the typed result");
+    let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+    assert_eq!(view.intersect(&answer), answer);
+    shell.capture("trackers__second-table__960x640");
 
     press_in_view(&mut shell, "Cistern or Sands");
     assert_eq!(shell.due_count(), 2);
