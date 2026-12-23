@@ -279,25 +279,14 @@ impl EventNames {
         }
     }
 
-    /// The `best` places that hold `words`, and how many hold them.
-    pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
-        let words = words.trim().to_lowercase();
-        if words.is_empty() {
-            return (Vec::new(), 0);
-        }
-        let shown = self.names.holding(&words);
-        let ranked = |row| {
+    /// The places with a name that holds `words`, and how well each name fits.
+    pub fn find(&self, words: &str) -> Vec<((u8, usize), usize)> {
+        let shown = self.names.holding(words);
+        let fit = |row| {
             let at = shown.at(row)?;
-            Some((self.names.name_rank(at, &words)?, std::cmp::Reverse(at)))
+            Some((self.names.name_fit(at, words)?, at))
         };
-        let mut found: Vec<_> = (0..shown.len()).filter_map(ranked).collect();
-        if found.len() > best {
-            found.select_nth_unstable(best);
-            found.truncate(best);
-        }
-        found.sort_unstable();
-        let found = found.into_iter().map(|(_, at)| at.0).collect();
-        (found, shown.len())
+        (0..shown.len()).filter_map(fit).collect()
     }
 
     pub fn event(&self, at: usize) -> Option<&EventName> {
@@ -2556,7 +2545,9 @@ mod tests {
         let mill = book.add(Kind::Travel, None);
         book.edit_event(&mill, |event| event.title = "Rest".into());
         let names = book.event_names();
-        let (best, count) = names.find("Rest", 1);
-        assert_eq!((best, count), (vec![names.place(&mill).unwrap()], 2));
+        let places = [&mill, &id].map(|id| names.place(id).unwrap());
+        let mut found = names.find("rest");
+        found.sort_unstable();
+        assert_eq!(found, [((0, 4), places[0]), ((1, 18), places[1])]);
     }
 }

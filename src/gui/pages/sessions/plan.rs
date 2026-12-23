@@ -1227,7 +1227,7 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
     let view = sessions.plan_view();
     let (focus, error) = (std::mem::take(&mut view.focus_now), view.link_error.clone());
     let blocked = words.trim().is_empty().then_some("Type the scene first.");
-    let notes = crate::gui::links::Notes;
+    let notes = crate::gui::links::Notes(session);
     let link = kit::Picker::new("plan-scene-link", "Link a note", notes, cx)
         .placeholder("Link a note")
         .search_name("Find a note")

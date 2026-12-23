@@ -326,11 +326,12 @@ in the old folder. They drop out of view when Splat opens the new folder.
 
 ### Link a name as you write
 
-Type `[[` and a name, or select words and press Ctrl+K. Press Enter to accept
-the highlighted row. If names tie, use the arrow keys to choose a file.
-If a name you type matches only the text of other notes, Enter creates a
-plain note. You can still choose one of the other notes. If you started
-with selected words that match only text, choose a row or change the search.
+Type `[[` to see the notes of tonight: the ones this note and the session’s note
+link to, then the ones you opened last. Type a name to search the campaign and
+the books. Your own notes come first. You can also select words and press Ctrl+K.
+Press Enter to accept the highlighted row, or use the arrow keys to choose another.
+If no name has your words, Enter creates a plain note. You can still choose one of
+the notes that has them in its text.
 Press Ctrl+K at an unfinished `[[` link to resume it.
 
 Choose **Create by type…** to make an NPC, location or another type of note.

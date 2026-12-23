@@ -323,7 +323,7 @@ Read the part's doc comment and its callers. See
 | Send typing to a field from another control | [`TextField::focus_typed`](../src/gui/kit/field.rs) gives the field focus and lets it undo the edit | Which keys to send and the new value |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Filter a search in place | [`TextField::search_for`](../src/gui/kit/field.rs) keeps Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to the Filter menu and counts the typed filters | Which words to insert or remove |
-| Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
+| Choose a safe action for Enter | [`PickerSource::preselect`](../src/gui/kit/picker.rs) can select a match, select Create or wait for a choice. Use `suggests` when the rows are suggestions before a word is typed. Use `ranked` to refresh the suggestion after a sync. Use `Answer::Deferred` while the host handles a choice. Use `allow_create` and `create_detail` to control the creation row. Use `unusable` to say why a typed name is no choice | Which names are safe to accept, whether creation is available, where it writes, and what has a taken name |
 | Put the usual choices before the others | [`PickerSource::second_part`](../src/gui/kit/picker.rs) draws a heading over the second part when both parts have a match. The arrow keys pass over it | Where the second part starts and what its heading says |
 | Show a file and template under a creation action | [`Hosted::stacked`](../src/gui/kit/picker.rs) puts the detail below the name | The path and template |
 | Complete a search value | [`Hosted`](../src/gui/kit/picker.rs) keeps typing in the field while the list handles navigation and selection | Which values to suggest and how to insert them |
@@ -591,9 +591,10 @@ layer. `Hosted` is the same list beside a field that the page owns.
   say what it is: `“Emberfall” is not a location. Its type is Organization.` Offer no **Create** for a name that a
   note has. When the usual new note cannot have its file or its link, the reason takes the place of **Create**. The
   second way to create stays, because a note of another type has another path.
-- Typing makes the first match active. `preselect` can make Create active, or wait for a choice when a
-  typed name alone is not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the
-  active row, and the layer closes.
+- Typing makes the first match active. When the rows are suggestions (`suggests`), the first one is active
+  before a word is typed. `preselect` can make Create active, or wait for a choice when a typed name alone is
+  not safe. Then Enter goes to the first match, and the next Enter picks it. Enter picks the active row, and
+  the layer closes.
 - The page answers a pick with an `Answer`. `Took` clears the search. `Deferred` keeps it while the
   page finishes the choice. `Refused(reason)` keeps the search and shows the reason.
 - Two objects with one name show what tells them apart: their folder or a number from `place_label`.
@@ -3241,12 +3242,21 @@ of its built-in.
 Every `NoteEditor` has the same link picker. It reads the campaign's index of notes and of Timeline events,
 never the files, and ranks only the best rows.
 
-- **`[[`** opens the picker at the caret, except in code, HTML, a comment or the front matter. The words typed
-  find notes, creatures, sessions, encounters, Library entries and Timeline events: names and aliases first,
-  then headings and text. Enter takes the active row. The best row is active when it is unique; between equal
-  names the DM chooses. When only text matches, **Create** is active.
-- A row is a file, so two notes with one name are two rows, each with its path. A link that Obsidian cannot
-  follow says `Splat only` on its row. An alias that the DM typed stays as the label. A link to an event is
+- **`[[`** opens the picker at the caret, except in code, HTML, a comment or the front matter. The first of
+  the eight rows is the best one, and Enter takes it. `gui::links::offers` makes the rows of every link
+  picker.
+  - Before a letter is typed, the rows are the campaign’s own notes of tonight: the links of this text, the
+    nearest before the caret first, then the links of the session’s note, then the notes opened last.
+  - Typed words find names and aliases: the whole name, its start, the start of a later word, then a part of a
+    word. The shorter name comes first, then a World note, then a note of tonight. The campaign’s own notes,
+    creatures, sessions, encounters and Timeline events come before the books, under `Rules`. Only a whole
+    name of a rule comes before them. Rows that would look the same say first what differs: the words of a
+    rule, the file of another entry, or the number of the event on the Timeline.
+  - When names leave room, notes that match by a heading or their text follow. The label says what stands
+    below it: `Rules`, `Other matches`, or `Rules and other matches`. A list with only books has no label. When
+    no name has the words, **Create** is active.
+- A row is a file, so two notes with one name are two rows, each with its folder. A link that Obsidian cannot
+  follow says `Splat only` on its row. An alias shows after the name and stays as the label. A link to an event is
   `[[Timeline#^<id>|<name>]]`.
 - After **`#`** the picker lists the headings and block IDs of the note named before it, or of this note. A
   repeated heading is listed once, because a link finds the first.

@@ -119,7 +119,7 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         true
     }
 
-    fn preselect(&self, _: &V, matches: &Self::Matches, words: &str, _: bool) -> Option<usize> {
+    fn preselect(&self, _: &V, matches: &Self::Matches, words: &str) -> Option<usize> {
         if let [first, second, ..] = matches.as_slice()
             && fight(*first).0.eq_ignore_ascii_case(words)
             && fight(*second).0.eq_ignore_ascii_case(words)
