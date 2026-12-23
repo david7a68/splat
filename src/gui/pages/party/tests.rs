@@ -1069,6 +1069,13 @@ fn a_party_made_by_hand() {
     shell.press("enter");
     let saved = |app: &crate::Splat| app.party.by_hand.members()[0].facts.perception;
     assert_eq!(shell.read_app(saved), Some(14), "Enter saves the character");
+    shell.expect_index();
+    let found = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(ana).unwrap()];
+        item.entry.fields.stat("passive_perception")
+    });
+    assert_eq!(found, Some(14), "Lookup has the saved value");
     assert_eq!(focused(), Some(field));
     shell.press("backspace");
     shell.type_text("3");
