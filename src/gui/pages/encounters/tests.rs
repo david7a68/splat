@@ -655,6 +655,144 @@ fn a_file_with_another_fight_keeps_its_own_state() {
     }
 }
 
+/// The acts of a row: what takes the place of a deleted one, its name and its plan.
+#[test]
+fn a_row_is_deleted_renamed_and_planned() {
+    let mut shell = Shell::new("encounter-row-acts", Seed::Plain);
+    let campaign = shell.campaign();
+    let note = |name: &str| format!("Encounters/{name}.md");
+    for name in ["Mill Raid", "Watch Post"] {
+        let id = shell.update(|_, _, _| crate::hermetic::new_uuid());
+        let fields = format!(
+            "splat_id: {id}\nsplat_kind: encounter\nsplat_name: {name}\nsplat_encounter:\n  roster: []\n  sides: {{}}\n  assumptions: []\n  completion: {{mode: manual}}\n  limits: {{rounds: 1, resolution_events: 1}}\n"
+        );
+        let text = splat::content::formats::fixture(&note(name), &fields, "").unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, &note(name), None, &text).unwrap();
+    }
+    ready(&mut shell);
+    let active = |shell: &mut Shell| {
+        shell.settle();
+        shell.read(|root| {
+            let list = &root.pages.encounters.list;
+            let column = list.column.as_ref()?;
+            Some(
+                column
+                    .row(list.keys.active(column.lines.len())?)?
+                    .name
+                    .clone(),
+            )
+        })
+    };
+    let runs =
+        |shell: &mut Shell| shell.read_app(|app| app.encounters.saved_files().iter().count());
+    let saved = runs(&mut shell);
+
+    // The next row of the group takes the place of a deleted one, else the one before it.
+    shell.click("Select Mill Raid");
+    let mill = std::fs::read(shell.note(&note("Mill Raid"))).unwrap();
+    shell.press("delete");
+    assert_eq!(active(&mut shell).as_deref(), Some("Watch Post"));
+    shell.press("delete");
+    assert_eq!(active(&mut shell).as_deref(), Some("Shrine of Cinders"));
+    // The section is empty now. A paused fight is no neighbour, so the key has nothing to delete.
+    shell.press("delete");
+    assert_eq!(active(&mut shell), None);
+    shell.press("delete");
+    assert_eq!(runs(&mut shell), saved);
+    shell.capture("encounter-row-acts__01-section-emptied__1200x800");
+    for name in ["Shrine of Cinders", "Watch Post", "Mill Raid"] {
+        let undo = format!("Undo delete encounter {name}");
+        if !shell.has_target(&undo) {
+            older(&mut shell);
+        }
+        shell.click(&undo);
+        assert_eq!(
+            active(&mut shell).as_deref(),
+            Some(name),
+            "the row that came back"
+        );
+    }
+    let mill_file = shell.note(&note("Mill Raid"));
+    assert_eq!(std::fs::read(&mill_file).unwrap(), mill);
+
+    // A fight in progress asks first.
+    shell.click("Select Bridge Ambush");
+    shell.press("delete");
+    shell.expect_words("Delete the fight “Bridge Ambush”?");
+    shell.capture("encounter-row-acts__02-delete-fight__1200x800");
+    shell.press("escape");
+    assert_eq!(runs(&mut shell), saved);
+    shell.press("delete");
+    shell.click("Delete the fight");
+    assert_eq!(runs(&mut shell), saved - 1);
+    assert_eq!(active(&mut shell).as_deref(), Some("Ambush at the Ropes"));
+    shell.expect_words("Deleted the saved fight of “Bridge Ambush”.");
+    shell.click("Undo delete run “Bridge Ambush”");
+    assert_eq!(runs(&mut shell), saved);
+    assert_eq!(active(&mut shell).as_deref(), Some("Bridge Ambush"));
+
+    // F2 gives a new name. The file keeps its path.
+    shell.click("Select Mill Raid");
+    shell.press("f2");
+    shell.expect_focus("New name");
+    shell.capture("encounter-row-acts__03-rename__1200x800");
+    shell.type_text("Burned Mill");
+    shell.press("enter");
+    assert_eq!(active(&mut shell).as_deref(), Some("Burned Mill"));
+    shell.expect_words("Renamed “Mill Raid” to “Burned Mill”.");
+    let renamed = std::fs::read_to_string(&mill_file).unwrap();
+    assert!(renamed.contains("splat_name: Burned Mill"), "{renamed}");
+    shell.click("Undo rename Burned Mill");
+    assert_eq!(std::fs::read(&mill_file).unwrap(), mill);
+    // An outside change after the list was read keeps the file.
+    shell.press("f2");
+    let outside = [mill.as_slice(), b"\nMy words.\n"].concat();
+    std::fs::write(&mill_file, &outside).unwrap();
+    shell.type_text("Lost Mill");
+    shell.press("enter");
+    shell.expect_words("“Mill Raid” changed on disk. Nothing was renamed.");
+    assert_eq!(std::fs::read(&mill_file).unwrap(), outside);
+    shell.press("escape");
+    std::fs::write(&mill_file, &mill).unwrap();
+    reload(&mut shell);
+
+    // The encounters of the next session stand first, and a row goes into its plan.
+    let under = |shell: &mut Shell, name: &str| {
+        let ledger = ledger(shell);
+        let row = ledger.rows.iter().find(|row| row.name == name);
+        row.map(|row| row.under.clone()).unwrap_or_default()
+    };
+    assert_eq!(under(&mut shell, "Shrine of Cinders"), "Next session");
+    assert_eq!(under(&mut shell, "Mill Raid"), "Other encounters");
+    let session = crate::sessions::folder(&campaign)
+        .unwrap()
+        .join("Session 8.md");
+    let plan = std::fs::read_to_string(&session).unwrap();
+    shell.click("Select Mill Raid");
+    shell.press("shift-f10");
+    shell.capture("encounter-row-acts__04-row-menu__1200x800");
+    shell.click("Plan in Session 8");
+    shell.settle();
+    assert_eq!(under(&mut shell, "Mill Raid"), "Next session");
+    let planned = std::fs::read_to_string(&session).unwrap();
+    assert!(
+        planned.contains("- [[Encounters/Mill Raid|Mill Raid]]\n"),
+        "{planned}"
+    );
+    shell.capture("encounter-row-acts__05-planned__1200x800");
+    shell.click("Undo add Mill Raid to the plan");
+    assert_eq!(std::fs::read_to_string(&session).unwrap(), plan);
+    assert_eq!(under(&mut shell, "Mill Raid"), "Other encounters");
+
+    // A double click acts as Enter.
+    let row = shell.expect_bounds("Select Mill Raid", "its row");
+    let at = gpui::point(row.left() + px(40.0), row.center().y);
+    shell.click_at_count(at, 1);
+    assert!(!shell.encounter_editor_open());
+    shell.click_at_count(at, 2);
+    assert_eq!(shell.draft_name().as_deref(), Some("Mill Raid"));
+}
+
 fn ledger_menu_fits(shell: &mut Shell) {
     let search = shell.expect_unclipped("Search encounters, groups and fights by name");
     let right = search.right() - crate::gui::theme::SCROLL_BAR_WIDTH;

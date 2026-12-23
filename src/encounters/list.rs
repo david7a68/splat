@@ -615,7 +615,7 @@ impl Encounters {
         }
         let deleted = DeletedRun::delete(self.checked_run(target, active)?)?;
         self.read_runs_again(active);
-        let row = format!("run:{}", target.path.display());
+        let row = run_row_id(target);
         self.acts.done(
             row.clone(),
             deleted.message(),

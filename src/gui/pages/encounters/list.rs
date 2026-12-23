@@ -330,7 +330,7 @@ fn run(root: &mut SplatRoot, action: ListAction) {
         // The Delete key goes from row to row, and a fight in progress is more than its encounter.
         ListAction::Delete(target) => {
             let ledger = state.column.as_ref().map(|column| &column.ledger);
-            let id = format!("run:{}", target.path.display());
+            let id = splat_encounters_ui::encounters::run_row_id(target);
             let row = ledger.and_then(|ledger| ledger.rows.get(ledger.row_of(&id)?));
             if let Some(row) = row.filter(|row| matches!(row.kind, RowKind::Run { .. })) {
                 state.asked = Some(Asked::DeleteFight {
