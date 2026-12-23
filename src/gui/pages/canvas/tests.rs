@@ -2123,8 +2123,9 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
                 }
             }
             shell.expect_unclipped("More actions for Low water");
-            assert_eq!(shell.has_target("Resume label"), changed, "{leave}");
-            if changed {
+            let kept = changed && leave != "reload";
+            assert_eq!(shell.has_target("Resume label"), kept, "{leave}");
+            if kept {
                 shell.click("Resume label");
                 shell.press("ctrl-a ctrl-c");
                 shell.expect_clipboard(&words, leave);
@@ -2134,7 +2135,7 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
         }
     }
     // A copy has the same arrow IDs. Reusing its name must not join the drafts.
-    for draft in [Some("At dusk"), None] {
+    for reuse in ["new", "outside", "rename", "rename with draft"] {
         let copy = "Canvases/High water.canvas";
         write(&mut shell, copy, &original);
         shell.choose_menu("More actions for Low water", "Reload canvases");
@@ -2142,6 +2143,33 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
         shell.replace_in("Arrow label (optional)", "At sunrise");
         shell.press("escape");
         shell.choose_menu("More actions for High water", "Remove canvas");
+        if reuse == "new" {
+            shell.click_starting("Undo remove");
+            shell.click("Resume label");
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("At sunrise", "Undo restores the removed board's label");
+            shell.press("escape");
+            shell.choose_menu("More actions for High water", "Remove canvas");
+            shell.type_in("New canvas", "High water");
+            shell.press("enter");
+            shell.expect_no_target("Resume label", "a new canvas has no labels");
+            shell.click_starting("Undo create");
+            continue;
+        }
+        if reuse == "outside" {
+            let mut outside = board(&mut shell);
+            outside.rename("High water").unwrap();
+            shell.choose_menu("More actions for Low water", "Reload canvases");
+            shell.expect_no_target("Resume label", "a different file took the name");
+            shell.click_through(&[edit, "Edit label"]);
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("Goes home?", "the copy has its own label");
+            shell.press("escape");
+            outside.rename("Low water").unwrap();
+            shell.choose_menu("More actions for High water", "Reload canvases");
+            continue;
+        }
+        let draft = (reuse == "rename with draft").then_some("At dusk");
         if let Some(words) = draft {
             shell.click_through(&[edit, "Edit label"]);
             shell.replace_in("Arrow label (optional)", words);

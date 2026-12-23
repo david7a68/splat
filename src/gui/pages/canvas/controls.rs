@@ -597,8 +597,8 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
     if matches!(state.mode, Mode::Browse)
         && state
-            .labels()
-            .is_some_and(|labels| labels.iter().rev().any(Form::unfinished))
+            .tab()
+            .is_some_and(|tab| tab.labels.iter().rev().any(Form::unfinished))
     {
         let resume = kit::Button::quiet("resume-label", "Resume label")
             .compact()

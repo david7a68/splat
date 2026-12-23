@@ -33,7 +33,6 @@ type Owner = (Uuid, PathBuf);
 #[derive(Default)]
 pub(crate) struct Workspace {
     open: HashMap<String, Tab>,
-    labels: HashMap<String, Vec<Form>>,
     current: Option<String>,
     pub(crate) acts: Acts<State>,
     editors: super::world::reader::visits::Visits<(Revision, String, Uuid)>,
@@ -96,6 +95,7 @@ struct Tab {
     /// The first revision names this tab through a rename and its Undo.
     opened: Revision,
     board: Board,
+    labels: Vec<Form>,
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
     selection: Option<Selection>,
@@ -109,6 +109,7 @@ impl Tab {
         Self {
             opened: board.revision(),
             board,
+            labels: Vec::new(),
             acted: None,
             selection: None,
             unreadable: false,
@@ -308,33 +309,17 @@ impl State {
         }
     }
 
-    fn labels(&self) -> Option<&[Form]> {
-        self.active
-            .labels
-            .get(self.tab()?.board.name())
-            .map(Vec::as_slice)
-    }
-
     fn form_mut(&mut self) -> Option<&mut Form> {
-        match &mut self.mode {
-            Mode::Form(form) => Some(form),
-            Mode::Label => self
-                .active
-                .labels
-                .get_mut(self.active.current.as_ref()?)?
-                .last_mut(),
+        match self.mode {
+            Mode::Form(ref mut form) => Some(form),
+            Mode::Label => self.tab_mut()?.labels.last_mut(),
             _ => None,
         }
     }
 
     fn resume_label(&mut self, requested: Option<Form>) {
-        let Some(name) = &self.active.current else {
-            return;
-        };
-        let Some(tab) = self.active.open.get_mut(name) else {
-            return;
-        };
-        let labels = self.active.labels.entry(name.clone()).or_default();
+        let Some(tab) = self.tab_mut() else { return };
+        let labels = &mut tab.labels;
         labels.retain(Form::unfinished);
         // Reopening an arrow makes its own entry the next one to resume.
         if let Some(form) = requested {
@@ -491,8 +476,6 @@ impl State {
             return;
         };
         let name = tab.board.name().to_owned();
-        let labels = self.active.labels.remove(old).unwrap_or_default();
-        self.active.labels.insert(name.clone(), labels);
         self.active.open.insert(name.clone(), tab);
         let mut names = std::mem::take(&mut self.names);
         names.retain(|other| other != old);
@@ -652,9 +635,7 @@ impl State {
             return Ok(None);
         };
         let (field, words) = (form.field.clone(), form.words.clone());
-        let current = self.active.current.as_ref();
-        let tab = current.and_then(|name| self.active.open.get_mut(name));
-        match (field, tab) {
+        match (field, self.tab_mut()) {
             (Field::Name(note), _) => {
                 let Some((_, folder)) = &self.owner else {
                     return Ok(None);
@@ -680,8 +661,7 @@ impl State {
                 if let Some(why) = tab.refresh(true) {
                     return Err(why);
                 }
-                let labels = self.active.labels.get_mut(tab.board.name()).unwrap();
-                let form = labels.last_mut().unwrap();
+                let form = tab.labels.last_mut().unwrap();
                 if let (Some(id), Some(now)) = (&edge, form.field.label(&tab.board)?) {
                     if now != form.was && now != words {
                         now.clone_into(&mut form.was);
@@ -692,7 +672,7 @@ impl State {
                 } else {
                     tab.board.connect(&ends.from, &ends.to, &words)?;
                 }
-                labels.pop();
+                tab.labels.pop();
                 self.resume();
             }
         }
@@ -701,6 +681,7 @@ impl State {
     }
 
     fn refresh(&mut self, outside: bool) -> bool {
+        let editing_label = matches!(self.mode, Mode::Label);
         let Some(tab) = self.tab_mut() else {
             return false;
         };
@@ -713,9 +694,9 @@ impl State {
         }
         let lost = selected && tab.selection.is_none();
         if changed
-            && matches!(self.mode, Mode::Label)
-            && let Some(form) = self.labels().and_then(|labels| labels.last())
-            && let Err(why) = form.field.label(&self.tab().unwrap().board)
+            && editing_label
+            && let Some(form) = tab.labels.last()
+            && let Err(why) = form.field.label(&tab.board)
         {
             self.error = Some(why);
         }
@@ -844,10 +825,9 @@ fn cancel(root: &mut SplatRoot) {
 fn discard_form(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
     if matches!(state.mode, Mode::Label)
-        && let Some(name) = &state.active.current
-        && let Some(labels) = state.active.labels.get_mut(name)
+        && let Some(tab) = state.tab_mut()
     {
-        labels.pop();
+        tab.labels.pop();
     }
     cancel(root);
 }
