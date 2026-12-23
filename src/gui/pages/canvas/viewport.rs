@@ -1414,7 +1414,10 @@ pub(super) fn render(
         .children(empty.then(|| {
             kit::v_flex()
                 .absolute()
-                .inset_0()
+                .left(view.left())
+                .top(view.top())
+                .w(room.width)
+                .h(room.height)
                 .items_center()
                 .justify_center()
                 .p(theme::L)

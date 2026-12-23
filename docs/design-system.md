@@ -1913,9 +1913,10 @@ When the canvas has the note, go to its card.
 
 **Cards.** Use the raised card surface with a quiet edge, and keep the accent outline for selection. Show the
 title, the type, the Place and the prose. Leave an empty Place blank until selection.
-Keep the full name in the title hint and leave the key list in Help. One click selects the card. A double-click edits it at the words
-under the pointer. Enter on the title gives the keyboard to the editor, and **Done** or Escape returns to the
-title. The card owns its place and its arrows. World owns the words. **Open in World** opens that exact file,
+Keep the full name in the title hint and leave the shortcuts in **Keys** (F1). One click selects the card.
+A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
+and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words.
+**Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
 **JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
