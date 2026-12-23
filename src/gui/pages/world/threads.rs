@@ -20,10 +20,10 @@ fn object((campaign, note, session): Key) -> String {
 }
 
 #[derive(Default)]
-pub(super) struct Fields {
+pub(crate) struct Fields {
     draft_editor: Editor,
     drafts: BTreeMap<Key, String>,
-    pub(super) acts: Acts<Fields>,
+    pub(crate) acts: Acts<Fields>,
     focus: bool,
 }
 

@@ -49,7 +49,7 @@ pub(super) fn render(
     root.app
         .sessions
         .gv_init_panel(triple || width >= reader * 2. + theme::PANEL_MIN_WIDTH / 2.);
-    let (panel, shown) = root.app.sessions.gv_left_panel();
+    let (panel, shown) = super::beside_draft(&root.app.sessions);
     let expanded = root.app.sessions.agenda_open();
     let narrow = width < theme::PANEL_MIN_WIDTH * 2. + S + L;
     let temporary_list = shown && panel == Panel::List && narrow;
@@ -182,9 +182,8 @@ pub(super) fn render(
         .child(draft)
         .note_column();
     let body = body.child(draft);
-    let scope = kit::UndoScope::new("session");
-    let footer = messages(root, &scope, window, cx);
-    let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
+    let footer = messages(root, window, cx);
+    let pane = kit::Pane::editor("session", top.pb(S), body).messages(footer);
     (pane.into_any_element(), columns)
 }
 
@@ -224,12 +223,7 @@ fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
     }
 }
 
-fn messages(
-    root: &mut SplatRoot,
-    scope: &kit::UndoScope,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+fn messages(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let group_open = root.app.encounters.group_open_in_plan();
     let sessions = &mut root.app.sessions;
     let recording = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
@@ -255,14 +249,13 @@ fn messages(
     let plan = sessions.agenda_open();
     let mut rows = Vec::new();
     if !plan || sessions.gv_editing_group_here(group_open) {
-        rows = super::acts(root, "session-acts", scope, cx);
+        rows = super::acts(root, "session-acts", cx);
     }
     let standing = dated.into_iter().chain(elsewhere);
     rows.extend(standing.map(IntoElement::into_any_element));
     let act = root.app.sessions.event_act.filter(|_| !plan);
     rows.extend(timeline::acts(
         "session-timeline-acts",
-        scope,
         act.and_then(|id| root.app.timeline.act(id)),
         cx,
     ));
@@ -626,10 +619,9 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(status);
     let has_draft = root.app.sessions.gv_has_draft();
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx).0);
-    let scope = kit::UndoScope::new("session-gone");
-    let footer = super::acts(root, "session-gone-acts", &scope, cx);
+    let footer = super::acts(root, "session-gone-acts", cx);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     let body = div().size_full().children(editor);
-    let pane = kit::Pane::editor("session-gone", &scope, header, body);
+    let pane = kit::Pane::editor("session-gone", header, body);
     pane.messages(footer).into_any_element()
 }

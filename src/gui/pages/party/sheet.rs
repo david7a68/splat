@@ -20,14 +20,17 @@ use splat_content::combat::Pool;
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    definition_words, overview_death_saves, sheet_chips, sheet_entries, signed, skill_order,
-    spell_dc, text, val,
+    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words, sheet_chips,
+    sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
+const ACTIONS_PAGE: usize = 1;
 const SPELLS_PAGE: usize = 2;
+const TRAITS_PAGE: usize = 4;
+const EQUIPMENT_PAGE: usize = 3;
 const NONE: &str = "None on this sheet.";
 
 /// Who draws a sheet. Its folds, its search and its Find belong to that place.
@@ -91,9 +94,10 @@ impl Host {
         }
     }
 
-    /// Find holds a fold open while the current match has this mark.
-    fn held(&self, mark: &ElementId) -> Held {
-        self.find().filter(|find| find.holds(mark)).cloned()
+    /// Find holds a fold open while the current match is in its text.
+    fn held(&self, key: &str) -> Held {
+        let find = self.find().filter(|find| find.holds(&text_id(key)));
+        find.cloned()
     }
 }
 
@@ -102,10 +106,6 @@ type Held = Option<kit::FindHandle>;
 /// The mark of a fold's text.
 fn text_id(key: &str) -> ElementId {
     id(format!("{key}-text"))
-}
-
-fn is_open(root: &SplatRoot, key: &str, held: &Held) -> bool {
-    root.pages.party.open.contains(key) || held.is_some()
 }
 
 fn close(root: &mut SplatRoot, key: &str, held: &Held) {
@@ -119,10 +119,10 @@ fn id(words: String) -> ElementId {
     ElementId::Name(words.into())
 }
 
-pub(super) type Kept<K, V> = std::cell::RefCell<Option<(K, Arc<[V]>)>>;
-
-/// The prepared spells of each sheet, for one version of it. Two sheets can be on screen.
-pub(super) type Spells = std::cell::RefCell<HashMap<Uuid, Kept<(Revision, String), SheetEntry>>>;
+type Kept<K, V> = std::cell::RefCell<Option<(K, Arc<[V]>)>>;
+/// The entries of each page of a sheet, for one version of it. Two sheets can be on screen.
+pub(super) type Entries =
+    std::cell::RefCell<HashMap<(Uuid, usize), Kept<(Revision, String), SheetEntry>>>;
 
 fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V]>) -> Arc<[V]> {
     let mut slot = slot.borrow_mut();
@@ -134,73 +134,109 @@ fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V
 
 pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) -> Arc<[SheetEntry]> {
     let make = || sheet_entries(record, page).into();
-    if page != SPELLS_PAGE {
-        return make();
-    }
     let version = (
         root.app.party.reader.revision.revision(),
         record.source.content_hash.clone(),
     );
-    let mut spells = root.pages.party.spells.borrow_mut();
-    let slot = spells.entry(record.definition.splat_id).or_default();
-    kept(slot, version, make)
+    let mut entries = root.pages.party.entries.borrow_mut();
+    let slot = entries.entry((record.definition.splat_id, page));
+    kept(slot.or_default(), version, make)
 }
 
-/// The place (`place`), the words in `Filter this page`, and the filter that the menu chose.
-pub(crate) type Search = Option<(String, String, Option<SpellFilter>)>;
+/// The host of a sheet, and whose sheet it is. A sheet has one search for all its tabs and widths.
+type Place = (&'static str, Uuid);
 
-fn place(host: &str, record: &EntitySnapshot, page: usize) -> String {
-    format!("{host}-search-{}-{page}", record.definition.splat_id)
+/// The place, the words in `Filter this page`, and the filter that the menu chose.
+pub(crate) type Search = Option<(Place, String, Option<SpellFilter>)>;
+
+fn place(host: &'static str, record: &EntitySnapshot) -> Place {
+    (host, record.definition.splat_id)
 }
 
-fn searched<'a>(root: &'a SplatRoot, place: &str) -> (&'a str, Option<SpellFilter>) {
+fn searched(root: &SplatRoot, place: Place) -> (&str, Option<SpellFilter>) {
     let search = root.pages.party.search.as_ref();
-    let search = search.filter(|(at, ..)| at == place);
+    let search = search.filter(|(at, ..)| *at == place);
     search.map_or(("", None), |(_, words, chosen)| (words, *chosen))
 }
 
-/// A filter's exact words also choose it, alone or before other words: `Ritual: fire`.
-fn query((search, chosen): (&str, Option<SpellFilter>)) -> (&str, Option<SpellFilter>) {
+/// The filters that the sheet offers.
+fn offered(record: &EntitySnapshot) -> &'static [SpellFilter] {
+    match has_spells(record) {
+        true => &SpellFilter::ALL,
+        false => &[],
+    }
+}
+
+/// Drops a chosen filter that its sheet does not offer now.
+pub(super) fn poll(root: &mut SplatRoot) {
+    if let Some(((_, sheet), _, chosen @ Some(_))) = &mut root.pages.party.search {
+        let mut sheets = root.app.party.reader.sheets.values();
+        let sheet = sheets.find(|record| record.definition.splat_id == *sheet);
+        let offered = sheet.map_or(&[][..], |record| offered(record));
+        *chosen = chosen.filter(|filter| offered.contains(filter));
+    }
+}
+
+/// The words to find, and the filter. A filter's exact words also choose it, alone or before other
+/// words: `Ritual: fire`.
+fn asked<'a>(
+    root: &'a SplatRoot,
+    record: &EntitySnapshot,
+    place: Place,
+) -> (&'a str, Option<SpellFilter>) {
+    let (search, chosen) = searched(root, place);
     let (first, rest) = search.split_once(':').unwrap_or((search, ""));
     let named = |filter: &SpellFilter| filter.words().eq_ignore_ascii_case(first.trim());
-    match SpellFilter::ALL.into_iter().find(named) {
+    match offered(record).iter().copied().find(named) {
         Some(filter) => (rest.trim(), Some(filter)),
         None => (search.trim(), chosen),
     }
 }
 
-fn spell_filters(root: &SplatRoot, place: &str, cx: &Context<SplatRoot>) -> kit::MenuButton {
-    let (rest, selected) = query(searched(root, place));
+fn spell_filters(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    place: Place,
+    cx: &Context<SplatRoot>,
+) -> Option<kit::MenuButton> {
+    let (rest, selected) = asked(root, record, place);
     let label = selected.map_or("Filters", SpellFilter::words);
     let trigger = Link::new("sheet-spell-filter", label);
     let menu = trigger.small().name("Filter spells");
     let menu = kit::MenuButton::link("sheet-spell-filters", menu);
-    let choices = std::iter::once(None).chain(SpellFilter::ALL.map(Some));
-    choices.fold(menu, |menu, choice| {
+    let offered = offered(record);
+    let choices = std::iter::once(None).chain(offered.iter().copied().map(Some));
+    let menu = choices.fold(menu, |menu, choice| {
         let words = choice.map_or("All spells", SpellFilter::words);
-        let search = Some((place.to_owned(), rest.to_owned(), choice));
+        let search = Some((place, rest.to_owned(), choice));
         let item = kit::MenuItem::new(words).checked(selected == choice);
         menu.item(item.on_click(kit::clicked(cx, move |root| {
             root.pages.party.search.clone_from(&search);
         })))
-    })
+    });
+    (!offered.is_empty()).then_some(menu)
 }
 
+/// `shown` is the page that has the field. It becomes the chosen page when the DM types, so the
+/// field stays when the width changes.
 fn search_field(
     root: &SplatRoot,
-    place: String,
+    place: Place,
+    shown: Option<usize>,
     hint: String,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let (words, chosen) = searched(root, &place);
+    let (words, chosen) = searched(root, place);
     let field = TextField::search_for(
-        id(place.clone()),
+        id(format!("{}-search-{}", place.0, place.1)),
         words.to_owned(),
         "Filter this page",
         hint,
         cx,
         move |root, words| {
-            root.pages.party.search = Some((place.clone(), words.to_owned(), chosen))
+            let state = &mut root.pages.party;
+            state.search = Some((place, words.to_owned(), chosen));
+            state.page = shown.unwrap_or(state.page);
         },
     );
     let field = field.clearable("sheet-clear-text", "Clear sheet search");
@@ -222,8 +258,6 @@ pub(super) fn view(
         let words = "Select a character to read their sheet.";
         return kit::text(Type::Body, c.muted, words).into_any_element();
     };
-    let page = root.pages.party.page;
-    let editing = page == SYNC_PAGE;
     let root: &SplatRoot = root;
     let state = &root.pages.party;
     let record = root.app.party.sheet(&selected);
@@ -233,28 +267,24 @@ pub(super) fn view(
         true => whole - beside - M - HAIRLINE_WIDTH,
         false => whole,
     };
-    let inner = room - SCROLL_BAR_WIDTH - S;
-    let place = record
-        .map(|record| place("party", record, page))
-        .unwrap_or_default();
-    let no_search = query(searched(root, &place)) == ("", None);
+    let columns = stat_block::columns(room - SCROLL_BAR_WIDTH - S);
+    // A page that stands beside the stat block needs no tab. It keeps its tab in a smaller window.
+    let page = Some(state.page).filter(|page| !stat_block::beside(*page, columns));
+    let page = page.unwrap_or(0);
+    let editing = page == SYNC_PAGE;
     let mut side = inventory;
     let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
-    let mut spell_reader = None;
     if let Some(record) = record {
         let now = root.app.party.sheet_hp(&state.fight, record);
-        let note = now.from.words();
-        let note = note.map(|source| format!("HP from {source}. Sync shows the D&D Beyond sheet."));
         let panel = |room| {
             let id = record.definition.splat_id;
             let stats = stats::Stats {
                 record,
                 host: &Host::Party,
                 roller: None,
-                live: None,
+                death_saves: root.app.party.death_saves(&state.fight, record),
                 conditions: super::conditions(root, id, Some(record)),
-                note: note.clone(),
                 room,
                 compact: window.viewport_size().height <= px(700.),
             };
@@ -271,8 +301,8 @@ pub(super) fn view(
                     numbers(record),
                 ))
                 .child(summary);
-            if page == 0 && no_search {
-                body = body.child(panel(inner));
+            if page == 0 && asked(root, record, place("party", record)) == ("", None) {
+                body = body.child(panel(room - SCROLL_BAR_WIDTH - S));
             }
         } else if side.is_some() {
             body = body.child(summary);
@@ -285,11 +315,15 @@ pub(super) fn view(
             side = Some(pane.into_any_element());
         }
     }
-    let chosen = PARTY_PAGES.iter().position(|(at, _)| *at == page);
-    let pages = PARTY_PAGES.map(|(_, words)| words);
-    let tabs = Segmented::new("party-sheet-pages", pages, chosen.unwrap_or(0));
-    let tabs = tabs.on_select(kit::on_edit(cx, |root, index: &usize| {
-        choose_page(root, PARTY_PAGES[*index].0);
+    let pages = PARTY_PAGES.into_iter();
+    let pages: Vec<_> = pages
+        .filter(|(at, _)| !stat_block::beside(*at, columns))
+        .collect();
+    let chosen = pages.iter().position(|(at, _)| *at == page);
+    let words: Vec<_> = pages.iter().map(|(_, words)| *words).collect();
+    let tabs = Segmented::new("party-sheet-pages", words, chosen.unwrap_or(0));
+    let tabs = tabs.on_select(kit::on_edit(cx, move |root, index: &usize| {
+        root.pages.party.page = pages[*index].0;
     }));
     let tight = tabs.width(window) > room;
     let tabs = if tight { tabs.small() } else { tabs };
@@ -304,40 +338,32 @@ pub(super) fn view(
         body = body.child(panel);
     } else if let Some(record) = record.filter(|_| !editing) {
         let hint = match page {
-            0 => "Find actions, spells or traits…".to_owned(),
+            0 => format!("Find {}…", stat_block::searches(columns)),
             _ => format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
         };
         if page != BACKGROUND_PAGE {
-            let filters = (page == 0).then(|| spell_filters(root, &place, cx));
-            column = column.child(search_field(root, place, hint, cx).children(filters));
+            let place = place("party", record);
+            let filters = spell_filters(root, record, place, cx).filter(|_| page == 0);
+            column =
+                column.child(search_field(root, place, Some(page), hint, cx).children(filters));
         }
         if page == 0 {
-            let (block, reader) = stat_block::body(root, record, &Host::Party, inner, cx);
-            body = body.child(block);
-            spell_reader = reader;
-            if no_search {
-                body = body
-                    .child(kit::gap(M))
-                    .child(technical(root, record, &selected, cx));
-            }
+            body = body.child(stat_block::body(root, record, &Host::Party, columns, cx));
         } else {
             body = body.child(page_body(root, record, page, None, cx));
         }
     } else if editing || !root.app.party.reader.loading() {
         body = body.child(kit::help(missing_sheet(connected)));
     }
-    let scope = kit::UndoScope::new("party-sheet");
     let results = owner.map_or_else(Vec::new, |owner| {
         let host = super::sync_editor::Host::Party(owner);
         super::sync_editor::result(host, sync, cx)
     });
-    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope)
+    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")))
         .child(body)
         .messages(results);
     let pane = div().flex_1().min_h_0().child(pane);
-    let column = column
-        .child(kit::target(pane, "party-sheet-body"))
-        .children(spell_reader);
+    let column = column.child(kit::target(pane, "party-sheet-body"));
     kit::tabs::scope(kit::flex_row(), "party-sheet-pages")
         .size_full()
         .when_some(side, |row, side| {
@@ -371,11 +397,8 @@ pub(super) fn comparisons(
         fraction(known(hp), known(max)),
         extra.map_or_else(String::new, |temp| format!(" +{temp}")),
     );
-    let row = host.found(
-        id(format!("{}-now", host.key())),
-        &words,
-        kit::wrapping_row(),
-    );
+    let now = id(format!("{}-now", host.key()));
+    let row = host.found(now, &words, kit::wrapping_row());
     let row = row
         .gap_x(S)
         .child(kit::hp::readout(hp, max))
@@ -447,9 +470,10 @@ pub(crate) fn page_body(
             record,
             host: &Host::Run,
             roller: Some(*index),
-            live: Some(live),
+            death_saves: live
+                .death_saves
+                .and_then(|saves| overview_death_saves(live.hp, saves)),
             conditions: super::condition_lines(Some(&live.conditions), Some(record)),
-            note: None,
             room: room.get(),
             compact: false,
         };
@@ -470,9 +494,9 @@ pub(crate) fn page_body(
     let body = match page {
         BACKGROUND_PAGE => background(record),
         SPELLS_PAGE => {
-            let place = place(host.key(), record, page);
-            let field = search_field(root, place.clone(), "Find spells…".into(), cx);
-            let field = field.child(spell_filters(root, &place, cx));
+            let place = place(host.key(), record);
+            let field = search_field(root, place, None, "Find spells…".into(), cx);
+            let field = field.children(spell_filters(root, record, place, cx));
             let spells = stat_block::spells(root, record, &host, cx);
             let help = "Spell text leaves out higher levels and this character’s own bonuses.";
             kit::v_flex()
@@ -482,7 +506,13 @@ pub(crate) fn page_body(
                 .child(spells)
                 .into_any_element()
         }
-        _ => details(root, record, page, run, (&host, &owner), cx),
+        EQUIPMENT_PAGE => {
+            // The run's equipment has no search field.
+            let search = searched(root, place("party", record)).0;
+            let search = if run.is_none() { search } else { "" };
+            equipment(root, record, host.key(), search, cx).into_any_element()
+        }
+        _ => printed(root, record, page, run, (&host, &owner), cx),
     };
     kit::v_flex()
         .relative()
@@ -492,8 +522,7 @@ pub(crate) fn page_body(
         .into_any_element()
 }
 
-/// The sheet below a member's own line of numbers in a reader: what they can do, then every
-/// check, save and fact.
+/// The sheet below a member's own line of numbers in a reader, in the order of a narrow Party page.
 pub(super) fn below(
     root: &SplatRoot,
     record: &EntitySnapshot,
@@ -501,18 +530,18 @@ pub(super) fn below(
     room: Pixels,
     cx: &Context<SplatRoot>,
 ) -> gpui::Div {
+    let party = &root.app.party;
     let stats = stats::Stats {
         record,
         host,
         roller: None,
-        live: None,
+        death_saves: party.death_saves(&root.pages.party.fight, record),
         conditions: Vec::new(),
-        note: None,
         room,
         compact: false,
     };
-    let (block, _) = stat_block::body(root, record, host, room, cx);
-    kit::v_flex().gap(M).child(block).child(stats.panel())
+    let block = stat_block::body(root, record, host, 1, cx);
+    kit::v_flex().gap(M).child(stats.panel()).child(block)
 }
 
 fn section(title: &str, count: usize, first: bool) -> AnyElement {
@@ -630,101 +659,135 @@ fn uses_left(record: &EntitySnapshot, key: &str, pool: &Pool) -> String {
     format!("{} remaining", fraction(known(left), pool.max))
 }
 
-fn details(
+/// The actions or the features, each with its words.
+fn printed(
     root: &SplatRoot,
     record: &EntitySnapshot,
     page: usize,
     run: Option<RunRow>,
     (host, owner): (&Host, &str),
-    cx: &mut Context<SplatRoot>,
+    cx: &Context<SplatRoot>,
 ) -> AnyElement {
-    let search = run
-        .is_none()
-        .then(|| searched(root, &place("party", record, page)).0);
-    let search = search.unwrap_or_default().trim().to_lowercase();
-    let here = run.is_none();
     let actions = run.and_then(|run| run.actions);
-    let mut column = kit::v_flex().max_w(LIST_MEASURE);
+    let mut column = kit::v_flex().max_w(LIST_MEASURE).gap(XS);
     let first = actions.is_none();
     if let Some((count, tiles)) = actions {
         column = column.child(section("Attacks", count, true)).child(tiles);
     }
-    let entries = entries(root, record, page);
-    let shown: Vec<_> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
-            let words = format!("{} {}", entry.name, entry.meta).to_lowercase();
-            search.is_empty() || words.contains(&search)
-        })
-        .collect();
     let title = match page {
-        1 => "Action descriptions",
-        3 => "Equipment & coins",
+        ACTIONS_PAGE => "Actions",
         _ => "Features & traits",
     };
-    column = column.child(section(title, shown.len(), first));
-    if page == 3 {
-        if here {
-            column = column.child(super::sync_editor::personal(cx));
-        }
-        let coins = profile::coins(&record.source.raw);
-        let coins = coins.map_or_else(|| "None".into(), |coins| profile::coin_line(&coins));
-        column = column.child(fact("Coins", [coins]));
-    }
-    if shown.is_empty() {
-        column = column.child(kit::help(if search.is_empty() {
-            NONE.to_owned()
-        } else {
-            crate::design::no_matches("entries")
-        }));
-    }
-    let row = |(at, entry): (usize, &SheetEntry)| {
-        entry_row(
-            root,
-            host,
-            format!("{owner}-{at}-{:?}", entry.name),
-            entry,
-            cx,
-        )
-    };
+    let entries = entries(root, record, page);
+    let rows = entries.iter().enumerate().map(|(at, entry)| {
+        let key = format!("{owner}-{at}-{:?}", entry.name);
+        entry_words(root, host, key, entry, false, cx)
+    });
     column
-        .children(shown.into_iter().map(row))
+        .child(section(title, entries.len(), first))
+        .children(entries.is_empty().then(|| kit::help(NONE)))
+        .children(rows)
         .into_any_element()
 }
 
-fn line_id(key: &str) -> ElementId {
-    id(format!("{key}-found"))
-}
+/// Longer words show their start until the DM asks for the rest. A reader has Find, so it shows
+/// all of them.
+const LONG: usize = 420;
 
-fn entry_words(entry: &SheetEntry) -> String {
-    let meta = Some(&entry.meta).filter(|meta| !meta.is_empty());
-    let words = std::iter::once(&entry.name).chain(meta);
-    words.cloned().collect::<Vec<_>>().join(" · ")
-}
-
-/// The marks of a row in a list that is closed: Find knows its words and opens the list.
-fn folded_row(host: &Host, key: &str, entry: &SheetEntry) -> impl Iterator<Item = AnyElement> {
-    let line = kit::find::fold_mark(host.find(), &line_id(key), false, || entry_words(entry));
-    let text = host.fold(key, || entry.body.words().to_owned(), None);
-    line.into_iter().chain(text)
-}
-
-fn entry_row(
+fn entry_words(
     root: &SplatRoot,
     host: &Host,
     key: String,
     entry: &SheetEntry,
+    whole: bool,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
+    let words = entry.body.words();
+    let cut = words
+        .char_indices()
+        .nth(LONG)
+        .filter(|_| !whole && host.find().is_none());
+    let open = root.pages.party.open.contains(&key);
+    let shown = match cut {
+        Some((end, _)) if !open => {
+            let end = words[..end].rfind(char::is_whitespace).unwrap_or(end);
+            format!("{}…", words[..end].trim_end())
+        }
+        _ => words.to_owned(),
+    };
+    let more = cut.map(|_| {
+        let words = if open { "Less" } else { "More" };
+        let show = toggle(key.clone(), None, cx);
+        let link = Link::new(id(key.clone()), words).small();
+        link.name(format!("{words} about {}", entry.name))
+            .on_click(move |_, window, cx| show(&!open, window, cx))
+    });
+    let (first, rest) = shown.split_once("\n\n").unwrap_or((&shown, ""));
+    let (name, meta) = (&entry.name, &entry.meta);
+    let said = match meta.is_empty() {
+        true => format!("{name} {first}"),
+        false => format!("{name} ({meta}) {first}"),
+    };
+    let first = host.words(&key, said, |_| kit::text::run_in(name, meta, first));
+    let rest = rest.split("\n\n").filter(|words| !words.is_empty());
+    let rest = rest.map(|words| host.words(&key, words, |words| prose(None, &words)));
+    kit::v_flex()
+        .max_w(READER_MEASURE)
+        .child(first)
+        .child(kit::v_flex().gap(XS).children(rest))
+        .children(more.map(|more| kit::h_flex().child(more)))
+}
+
+fn holds(entry: &SheetEntry, search: &str) -> bool {
+    let mut words = [&entry.name, &entry.meta, entry.body.words()].into_iter();
+    search.is_empty() || words.any(|words| plain_words(words).contains(search))
+}
+
+fn equipment(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    host: &str,
+    search: &str,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
+    let search = plain_words(search);
+    let entries = entries(root, record, EQUIPMENT_PAGE);
+    let shown = entries.iter().enumerate();
+    let shown = shown.filter(|(_, entry)| holds(entry, &search));
+    let shown: Vec<_> = shown.collect();
+    let coins = profile::coins(&record.source.raw);
+    let coins = coins.map_or_else(|| "None".into(), |coins| profile::coin_line(&coins));
+    let none = shown.is_empty().then(|| {
+        kit::help(match search.is_empty() {
+            true => NONE.to_owned(),
+            false => crate::design::no_matches("entries"),
+        })
+    });
+    let rows = shown.iter().map(|(at, entry)| {
+        let owner = record.definition.splat_id;
+        let key = format!("{host}-{owner}-{EQUIPMENT_PAGE}-{at}-{:?}", entry.name);
+        entry_row(root, key, entry, cx)
+    });
+    kit::v_flex()
+        .max_w(LIST_MEASURE)
+        .children((host == "party").then(|| super::sync_editor::personal(cx)))
+        .child(fact("Coins", [coins]))
+        .children(none)
+        .children(rows)
+}
+
+fn entry_row(
+    root: &SplatRoot,
+    key: String,
+    entry: &SheetEntry,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
-    let held = host.held(&text_id(&key));
-    let open = is_open(root, &key, &held);
+    let open = root.pages.party.open.contains(&key);
     let (name, meta) = (&entry.name, &entry.meta);
-    let words = entry_words(entry);
     let meta = Some(meta).filter(|meta| !meta.is_empty());
+    let words = meta.map_or_else(|| name.clone(), |meta| format!("{name} · {meta}"));
     let meta = meta.map(|meta| kit::fact::secondary_summary(meta.clone()).min_w_0());
-    let line = host.found(line_id(&key), &words, kit::wrapping_row());
-    let line = line
+    let line = kit::wrapping_row()
         .gap_x(S)
         .flex_1()
         .min_w_0()
@@ -732,53 +795,18 @@ fn entry_row(
         .justify_between()
         .child(kit::body_text(name.clone()).min_w_0())
         .children(meta);
-    let below = entry.body.words();
-    let text = open.then(|| div().pl(ICON_SLOT).pb(S).child(prose(None, below)));
-    let text = host.fold(&key, || below.to_owned(), text);
     let row = FoldHeading::new(id(format!("party-entry-{key}")), words, open)
         .child(line)
-        .on_toggle(toggle(key, held, cx));
+        .on_toggle(toggle(key, None, cx));
+    let text = open.then(|| prose(None, entry.body.words()));
+    let text = text.map(|text| div().pl(ICON_SLOT).pb(S).child(text));
     kit::v_flex().child(row).children(text).into_any_element()
 }
 
-fn technical(
-    root: &SplatRoot,
-    record: &EntitySnapshot,
-    selected: &str,
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
-    let key = format!("party-tech-{selected}");
-    let open = root.pages.party.open.contains(&key);
-    let section = kit::QuietSection::new(id(format!("party-quiet-{key}")), "Technical details")
-        .open(open)
-        .on_toggle(toggle(key, None, cx));
-    if !open {
-        return section.into_any_element();
-    }
-    let source = &record.source;
-    let version = (source.content_hash.clone(), source.fetched_at);
-    let make = || splat_party_page::technical(record).into();
-    let checked = kept(&root.pages.party.technical, version, make);
-    let copy = root.app.party.reader.campaign_path();
-    let copy = copy.map(|root| record.campaign_path(root));
-    let copy = copy.map(|path| format!("Campaign copy: {}", path.display()));
-    let lines = checked.iter().cloned().chain(copy);
-    section.children(lines.map(kit::help)).into_any_element()
-}
-
 pub(super) const SYNC_PAGE: usize = SHEET_PAGES.len();
-const PARTY_PAGES: [(usize, &str); 5] = [
+const PARTY_PAGES: [(usize, &str); 4] = [
     (0, "Stat block"),
-    SHEET_PAGES[3],
-    SHEET_PAGES[4],
-    SHEET_PAGES[5],
+    SHEET_PAGES[EQUIPMENT_PAGE],
+    SHEET_PAGES[BACKGROUND_PAGE],
     (SYNC_PAGE, "Sync"),
 ];
-
-pub(super) fn choose_page(root: &mut SplatRoot, page: usize) {
-    let state = &mut root.pages.party;
-    if state.page != page {
-        state.page = page;
-        state.search = None;
-    }
-}

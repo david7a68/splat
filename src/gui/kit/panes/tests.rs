@@ -11,7 +11,6 @@ fn pane_templates_keep_results_reachable() {
     shell.show_preview(Rc::new(|_, _, _| {
         let editor = kit::Pane::editor(
             "plan",
-            &kit::UndoScope::new("plan"),
             kit::label("Session plan", 0),
             kit::target(
                 div()

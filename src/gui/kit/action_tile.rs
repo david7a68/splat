@@ -73,6 +73,7 @@ pub struct Tile {
     element: Control,
     /// The page's own stop. A tile without one makes its own.
     focus: Option<gpui::FocusHandle>,
+    take_keyboard: bool,
     card: Option<kit::link_card::Subject>,
 }
 
@@ -96,8 +97,15 @@ impl Tile {
             id,
             element: element.with_tooltip(tip.join("\n\n")),
             focus: None,
+            take_keyboard: false,
             card: None,
         }
+    }
+
+    /// The tile takes the keyboard now, when the text that it opened closes.
+    pub fn take_keyboard(mut self, take: bool) -> Self {
+        self.take_keyboard = take;
+        self
     }
 
     pub fn tracked(
@@ -121,6 +129,7 @@ impl Tile {
             id,
             element,
             focus: None,
+            take_keyboard: false,
             card: Some(kit::link_card::Subject::Spell {
                 name,
                 display,
@@ -138,6 +147,9 @@ impl gpui::RenderOnce for Tile {
             None => {
                 let ring = kit::focus::Ring::Border;
                 let focus = kit::focus::own_stop(&self.id, window, cx);
+                if self.take_keyboard {
+                    window.focus(&focus, cx);
+                }
                 let element = kit::focus::tab_stop(element, &focus, ring, window, cx);
                 (element, focus)
             }
@@ -304,12 +316,11 @@ pub fn spell_heading(name: impl Into<SharedString>, level: impl Into<SharedStrin
         .child(kit::secondary_text(level).flex_none())
 }
 
-pub fn spell_reader(id: impl Into<ElementId>, heading: gpui::Div, words: gpui::Div) -> gpui::Div {
+/// A spell's text, open below the tiles of its level.
+pub fn spell_reader(heading: gpui::Div, words: gpui::Div) -> gpui::Div {
     kit::v_flex()
-        .flex_none()
-        .mt(S)
         .bg(colors().raised)
         .gap(LINE_GAP)
         .child(kit::target(heading, "Spell reader heading"))
-        .child(kit::scroll_column(id, words.pl(M).pb(S)).fit().reading())
+        .child(words.pl(M).pb(S))
 }

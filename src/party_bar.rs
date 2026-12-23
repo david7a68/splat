@@ -2,6 +2,7 @@
 use crate::combat_sync::fraction;
 use crate::design::{self, Color};
 use splat_campaign::encounter_run::effect::Condition;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -22,6 +23,8 @@ pub struct Glance {
     pub spell_dc: Option<i64>,
     pub conditions: Vec<Condition>,
     pub hp_from: HpFrom,
+    /// The HP comes from another place than most members' HP.
+    pub hp_apart: bool,
 }
 
 /// What supplies a member's HP, strongest first.
@@ -92,6 +95,26 @@ impl Glance {
         }
     }
 
+    /// The sheet of a member made by hand is the member, so it is no source.
+    fn has_source(&self) -> bool {
+        self.hp.is_some() && !(self.by_hand && self.hp_from == HpFrom::Sheet)
+    }
+
+    /// The page says the source of most members once. Of two that are equal, the stronger is it.
+    pub(crate) fn mark_sources(party: &mut [Self]) {
+        let mut counts = BTreeMap::<_, usize>::new();
+        for member in party.iter().filter(|member| member.has_source()) {
+            *counts.entry(member.hp_from.clone()).or_default() += 1;
+        }
+        let most = counts.into_iter().rev().max_by_key(|(_, count)| *count);
+        for member in party {
+            let common = most
+                .as_ref()
+                .is_none_or(|(from, _)| *from == member.hp_from);
+            member.hp_apart = member.has_source() && !common;
+        }
+    }
+
     pub fn stats(&self) -> Vec<(&'static str, Option<i64>)> {
         let stats = [
             ("AC", self.ac),
@@ -143,6 +166,13 @@ impl Glance {
             },
         ]
     }
+}
+
+/// Where most members' HP comes from.
+pub fn common_source(party: &[Glance]) -> HpFrom {
+    let mut party = party.iter();
+    let common = party.find(|member| member.has_source() && !member.hp_apart);
+    common.map_or(HpFrom::Sheet, |member| member.hp_from.clone())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -241,6 +271,32 @@ pub fn fit(items: &[Measured], room: f32, gap: f32, more: impl Fn(usize) -> f32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_party_names_one_source_and_a_member_only_another() {
+        let member = |hp, by_hand, hp_from| Glance {
+            hp,
+            by_hand,
+            hp_from,
+            ..Glance::default()
+        };
+        let read = Some(9);
+        let mut party = vec![
+            member(None, false, HpFrom::Sheet),
+            member(read, true, HpFrom::Sheet),
+            member(read, false, HpFrom::Sheet),
+            member(read, false, HpFrom::Fight),
+        ];
+        let apart = |party: &mut Vec<Glance>| {
+            Glance::mark_sources(party);
+            Vec::from_iter(party.iter().map(|member| member.hp_apart))
+        };
+        assert_eq!(apart(&mut party), [false, false, true, false]);
+        assert_eq!(common_source(&party), HpFrom::Fight);
+        party.push(member(read, false, HpFrom::Sheet));
+        assert_eq!(apart(&mut party), [false, false, false, true, false]);
+        assert_eq!(common_source(&party), HpFrom::Sheet);
+    }
 
     /// One member's measured parts: Bloodied members have the state's word.
     fn member(bloodied: bool) -> Measured {

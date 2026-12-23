@@ -231,6 +231,22 @@ impl Party {
         self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
     }
 
+    /// The death saves that go with `sheet_hp`. A fight that ended and a rest leave none.
+    pub fn death_saves(
+        &self,
+        run: &BTreeMap<Uuid, FightRow>,
+        record: &EntitySnapshot,
+    ) -> Option<String> {
+        let now = self.sheet_hp(run, record);
+        let sheet = &record.initial.death_saves;
+        let saves = match now.from {
+            HpFrom::Fight => run.get(&record.definition.splat_id)?.death_saves,
+            HpFrom::Sheet => (sheet.successes, sheet.failures),
+            HpFrom::Tonight(_) | HpFrom::LongRest => return None,
+        };
+        overview_death_saves(now.hp, saves)
+    }
+
     pub fn order(&self) -> Vec<Uuid> {
         let linked = self.reader.members.iter();
         let linked = linked.filter_map(|m| Some(self.sheet(&m.id)?.definition.splat_id));
@@ -335,6 +351,7 @@ impl Party {
         });
         let mut party = linked.chain(by_hand).collect::<Vec<_>>();
         Glance::shorten_names(&mut party);
+        Glance::mark_sources(&mut party);
         party
     }
 
@@ -416,8 +433,8 @@ pub struct LiveValues {
     pub max_hp: Option<i64>,
     pub temporary_hp: i64,
     pub conditions: Vec<Condition>,
-    pub death_saves: character::DeathSaves,
-    pub death_saves_shown: bool,
+    /// None while the run has its own row for them.
+    pub death_saves: Option<(u64, u64)>,
 }
 
 fn sheet_hp(record: &EntitySnapshot) -> (i64, i64) {
@@ -524,6 +541,15 @@ pub fn has_spells(record: &EntitySnapshot) -> bool {
     spells(&record.source.raw).next().is_some()
 }
 
+/// A class gives this character a spell that takes a slot.
+pub fn casts_from_slots(record: &EntitySnapshot) -> bool {
+    let mut spells = spells(&record.source.raw);
+    spells.any(|(spell, source)| {
+        let level = spell["definition"]["level"].as_u64();
+        level > Some(0) && matches!(source, "class" | CLASS_SPELL)
+    })
+}
+
 pub const BACKGROUND_PAGE: usize = 5;
 pub const SHEET_PAGES: [(usize, &str); 6] = [
     (0, "Overview"),
@@ -552,14 +578,10 @@ pub fn skill_order(record: &EntitySnapshot) -> Vec<usize> {
     order
 }
 
-pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) -> Option<String> {
-    let saves = match live {
-        Some(live) if live.death_saves_shown => return None,
-        Some(live) => &live.death_saves,
-        None => &record.initial.death_saves,
-    };
-    let (good, bad) = (saves.successes, saves.failures);
-    Some(format!("Successes {good} · Failures {bad}"))
+/// The death saves at 0 HP, or while one is marked.
+pub fn overview_death_saves(hp: Option<i64>, (good, bad): (u64, u64)) -> Option<String> {
+    let shows = hp == Some(0) || good + bad > 0;
+    shows.then(|| format!("Successes {good} · Failures {bad}"))
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -638,7 +660,7 @@ impl SheetEntry {
         };
         let facts = spell.facts.iter().filter(|_| !search.is_empty());
         let mut facts = facts.map(|(label, value)| design::fact::words(label, [value]));
-        facts.find(|words| words.to_lowercase().contains(search))
+        facts.find(|words| plain_words(words).contains(search))
     }
 }
 
@@ -724,9 +746,13 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
 
 const NO_DESCRIPTION: &str = "No description supplied.";
 
-pub fn definition_words(def: &Value) -> String {
+fn printed_words(def: &Value) -> Option<String> {
     let words = def["description"].as_str().or(def["snippet"].as_str());
-    character::description_text(words.unwrap_or(NO_DESCRIPTION))
+    words.map(character::description_text)
+}
+
+pub fn definition_words(def: &Value) -> String {
+    printed_words(def).unwrap_or_else(|| NO_DESCRIPTION.to_owned())
 }
 
 fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
@@ -769,7 +795,10 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
         let dice = def["damage"]["diceString"].as_str();
         meta.extend(dice.map(|dice| format!("Printed damage: {dice}")));
         meta.extend((def["armorClass"].as_u64()).map(|ac| format!("Armor value: {ac}")));
-        entry.body = SheetBody::Prose(definition_words(def));
+        entry.body = SheetBody::Prose(match page {
+            3 => definition_words(def),
+            _ => printed_words(def).unwrap_or_default(),
+        });
     }
     entry.meta = meta.join(" · ");
     Some(entry)
@@ -786,9 +815,11 @@ fn by_source(values: &Value) -> Rows<'_> {
     Box::new(sources.flat_map(|(source, values)| rows(values, source)))
 }
 
+const CLASS_SPELL: &str = "Class spell";
+
 fn spells(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
     let classes = array(&sheet["classSpells"]).iter();
-    by_source(&sheet["spells"]).chain(classes.flat_map(|c| rows(&c["spells"], "Class spell")))
+    by_source(&sheet["spells"]).chain(classes.flat_map(|c| rows(&c["spells"], CLASS_SPELL)))
 }
 
 fn features(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
@@ -801,9 +832,35 @@ fn features(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
     species.chain(classes).chain(rows(&sheet["feats"], "Feat"))
 }
 
+/// The words of a text, to compare and to find: lower case, one space between them, and no
+/// punctuation or bracket around one. A number, its sign and dice stay whole.
+pub fn plain_words(text: &str) -> String {
+    let around = |c| ".,;:!?()[]{}".contains(c);
+    let words = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(around));
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    words.join(" ").to_lowercase()
+}
+
+/// The actions for the page that has the traits too. A trait of the same name can say all the words
+/// of an action, as one run of whole words. An action with a fact after its source stays.
+fn unsaid_actions(record: &EntitySnapshot) -> Vec<SheetEntry> {
+    let (mut actions, traits) = (sheet_entries(record, 1), sheet_entries(record, 4));
+    actions.retain(|action| {
+        let whole = |entry: &SheetEntry| format!(" {} ", plain_words(entry.body.words()));
+        let words = whole(action);
+        let mut same = traits.iter().filter(|a| a.name == action.name);
+        let said = same.any(|a| words.trim().is_empty() || whole(a).contains(&words));
+        !said || action.meta.contains(" · ")
+    });
+    actions
+}
+
 pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
     let sheet = &record.source.raw;
     let rows: Rows<'_> = match page {
+        0 => return unsaid_actions(record),
         1 => Box::new(
             by_source(&sheet["actions"]).chain(rows(&sheet["customActions"], "Custom action")),
         ),
@@ -955,29 +1012,47 @@ mod sheet_now_tests {
     use serde_json::json;
 
     #[test]
-    fn overview_death_saves_come_from_the_live_sheet_until_it_shows_them() {
-        let mut stored = wizard(0);
-        let saves = |successes, failures| splat::character::DeathSaves {
-            successes,
-            failures,
-        };
-        stored.initial.death_saves = saves(1, 2);
-        let words = |live: Option<&super::LiveValues>| super::overview_death_saves(&stored, live);
-        assert_eq!(words(None).as_deref(), Some("Successes 1 · Failures 2"));
-        let mut live = super::LiveValues {
-            hp: Some(1),
-            max_hp: Some(25),
-            temporary_hp: 0,
-            conditions: vec![],
-            death_saves: saves(0, 1),
-            death_saves_shown: false,
-        };
-        assert_eq!(
-            words(Some(&live)).as_deref(),
-            Some("Successes 0 · Failures 1")
-        );
-        live.death_saves_shown = true;
-        assert_eq!(words(Some(&live)), None);
+    fn death_saves_show_at_zero_or_while_one_is_marked() {
+        let words = |hp, saves| super::overview_death_saves(hp, saves);
+        assert_eq!(words(Some(1), (0, 0)), None);
+        let none_marked = words(Some(0), (0, 0));
+        assert_eq!(none_marked.as_deref(), Some("Successes 0 · Failures 0"));
+        let marked = words(Some(1), (1, 2));
+        assert_eq!(marked.as_deref(), Some("Successes 1 · Failures 2"));
+    }
+
+    #[test]
+    fn an_action_is_left_out_when_the_trait_of_its_name_says_its_words() {
+        for (action, words, said) in [
+            (
+                "Gain Expertise in one skill",
+                "Gain Expertise in one skill.",
+                true,
+            ),
+            (
+                "Deal 2d6 + 3 fire damage.",
+                "Deal 2d6 + 3<br>fire damage.",
+                true,
+            ),
+            (
+                "(Once per rest) regain HP!",
+                "Once per rest, regain HP: 5.",
+                true,
+            ),
+            ("", "Move up to 15 feet.", true),
+            ("5 feet.", "Move up to 15 feet.", false),
+            ("Move 5 miles", "Move 1.5 miles", false),
+            ("Gain +3 AC", "Gain 3 AC", false),
+            ("Deal 2d6", "Deal 2d6+3 damage", false),
+            ("Gain one skill", "Gain Expertise in one skill.", false),
+        ] {
+            let mut record = wizard(0);
+            let entry = |words| json!([{"name": "Same", "description": words}]);
+            record.source.raw["customActions"] = entry(action);
+            record.source.raw["feats"] = entry(words);
+            let left = super::sheet_entries(&record, 0);
+            assert_eq!(left.is_empty(), said, "{action:?} beside {words:?}");
+        }
     }
 
     #[test]
@@ -1142,7 +1217,9 @@ mod sheet_now_tests {
             "Restriction: While holding the staff",
         ] {
             assert_eq!(
-                copies[1].matching_fact(&fact.to_lowercase()).as_deref(),
+                copies[1]
+                    .matching_fact(&super::plain_words(fact))
+                    .as_deref(),
                 Some(fact)
             );
         }

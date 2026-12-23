@@ -10,7 +10,7 @@ use uuid::Uuid;
 const KEPT: usize = 256;
 
 /// A row by the id that the page has for it, never its number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RowKey(u64);
 
 impl RowKey {
@@ -125,9 +125,26 @@ impl Places {
         }
     }
 
-    /// The page built the list again, which moved it to its top: its next draw is a return.
-    pub fn rebuilt(&mut self, key: &PlaceKey) {
-        self.shown.remove(key.list);
+    /// The next draw is a return. If the old top went away in this view, keep the
+    /// first surviving row below it, or the last one above it.
+    pub fn rebuilt(&mut self, key: &PlaceKey, old: &[RowKey], new: &[RowKey]) {
+        if self.shown.remove(key.list) != Some(*key) {
+            return;
+        }
+        let Some(top) = self.kept.iter_mut().find(|place| place.key == *key) else {
+            return;
+        };
+        if old.get(top.index) != Some(&top.row) || new.contains(&top.row) {
+            return;
+        }
+        let positions: HashMap<_, _> = new.iter().copied().zip(0..).collect();
+        let (before, after) = old.split_at(top.index);
+        let mut near = after.iter().chain(before.iter().rev());
+        if let Some((row, index)) = near.find_map(|row| positions.get_key_value(row)) {
+            top.row = *row;
+            top.index = *index;
+            top.within = 0.;
+        }
     }
 
     pub fn place(&self, key: &PlaceKey) -> Option<ListPlace> {
@@ -225,6 +242,22 @@ mod tests {
         list.scroll(500.0, &a, &fewer);
         list.places.restore(place);
         assert_eq!(list.draw(&a, &fewer), 223.0, "a trail gives its place back");
+    }
+
+    #[test]
+    fn a_rebuilt_list_follows_the_old_order_when_several_rows_go() {
+        let mut list = Drawn::default();
+        let key = PlaceKey::new("list", None);
+        let order = |ids: &[u32]| ids.iter().map(RowKey::of).collect::<Vec<_>>();
+        let old = [1, 2, 3, 4, 5, 6];
+        let new = [6, 1, 5, 2];
+        list.draw(&key, &old);
+        list.scroll(23., &key, &old);
+        list.places.rebuilt(&key, &order(&old), &order(&new));
+        assert_eq!(list.draw(&key, &new), 20., "5 followed 3 and 4");
+        let last = [7, 1, 6];
+        list.places.rebuilt(&key, &order(&new), &order(&last));
+        assert_eq!(list.draw(&key, &last), 10., "1 preceded 5 and 2");
     }
 
     #[test]
