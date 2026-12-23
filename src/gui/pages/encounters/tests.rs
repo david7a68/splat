@@ -735,11 +735,10 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     shell.click("id:encounter-back");
     ready(&mut shell);
-    shell.expect_no_target(
+    shell.expect_bounds(
         "Undo copy encounter Shrine of Cinders copy",
-        "the latest copy comes first",
+        "the refused Undo still offers a retry",
     );
-    older(&mut shell);
     shell.click("Undo copy encounter Shrine of Cinders copy");
     let names = shell.read_app(|app| app.encounters.saved_names());
     assert!(
