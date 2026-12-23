@@ -561,7 +561,8 @@ fn file_keys(path: &str) -> [String; 2] {
     [stem, path]
 }
 
-fn in_index(entry: &Entry) -> bool {
+/// Content that Lookup has and that a copy can take: no owner’s manifest and no source archive.
+pub fn is_content(entry: &Entry) -> bool {
     !["package", "campaign", "reference"].contains(&entry.kind.as_str())
 }
 
@@ -645,7 +646,7 @@ pub fn world_stat_blocks<'a>(
     let named = |name: &str| {
         let found = catalogue.links().files_named(name).into_iter();
         let found = found.filter_map(|entry| catalogue.entries.get(&entry.id));
-        let found = found.filter(|found| in_index(&found.entry));
+        let found = found.filter(|found| is_content(&found.entry));
         let found = found.map(|found| (&found.entry, found.private));
         let others = others.get(name).into_iter().flatten();
         let found = found.chain(others.map(|entry| (entry, true)));

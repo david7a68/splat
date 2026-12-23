@@ -69,6 +69,7 @@ pub struct LibraryIndex {
 }
 
 /// The rows of a list or a search.
+#[derive(Clone)]
 pub struct Found {
     notes: Arc<[u32]>,
     rows: Vec<Option<u32>>,
@@ -97,6 +98,26 @@ impl Found {
 
     pub fn note(&self, row: usize) -> Option<usize> {
         self.notes.get(row).map(|&at| at as usize)
+    }
+
+    /// The note after this one in the list, or else the one before it.
+    pub fn beside(&self, note: usize) -> Option<usize> {
+        let row = self.row_of(note)?;
+        self.note(row + 1)
+            .or_else(|| self.note(row.checked_sub(1)?))
+    }
+
+    /// Take the row of a deleted note away. The next read of the files makes the list again.
+    pub fn remove(&mut self, note: usize) {
+        let Some(row) = self.row_of(note) else { return };
+        let mut notes = self.notes.to_vec();
+        notes.remove(row);
+        self.notes = notes.into();
+        self.rows[note] = None;
+        for later in self.rows.iter_mut().flatten() {
+            *later -= u32::from(*later as usize > row);
+        }
+        self.typo_from -= usize::from(self.typo_from > row);
     }
 
     pub fn row_of(&self, note: usize) -> Option<usize> {
