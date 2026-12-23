@@ -110,9 +110,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   link elsewhere in the note is not planned. If the note has none, Splat adds
   `Plan for tonight` when you add a fight or a scene, and says so. Tick, change and
   move the scenes in the note.
-- Select **Events** above the draft to see the session’s events and planned fights. It stays open
-  when you change sessions. With an event open, choose **Shorter list**
-  to make room for writing, or **Taller list** to restore the split.
+- Select **Events** above the draft, or press `Ctrl+Shift+E`, to see the session’s events and
+  planned fights. It stays open when you change sessions. The events and the note are one page:
+  scroll down to write. The line that you type stays where it is when an event comes or goes.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,
