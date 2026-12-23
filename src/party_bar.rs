@@ -135,15 +135,19 @@ impl Glance {
     }
 
     /// The conditions, from the fullest words down: with their times, the names alone, and the
-    /// first name with the number of the others (`Prone +1`).
-    pub fn condition_forms(&self) -> Option<[String; 3]> {
-        let (first, others) = self.conditions.split_first()?;
+    /// first names with the number of the others (`Prone +1`). Empty without a condition.
+    pub fn condition_forms(&self) -> Vec<String> {
         let names: Vec<_> = self.conditions.iter().map(Condition::name).collect();
-        let short = match others.len() {
-            0 => first.name().to_owned(),
-            more => format!("{} +{more}", first.name()),
+        let first = |shown: usize| {
+            let words = names[..shown].join(" · ");
+            match names.len() - shown {
+                0 => words,
+                more => format!("{words} +{more}"),
+            }
         };
-        Some([self.condition_words(), names.join(" · "), short])
+        let with_times = (!names.is_empty()).then(|| self.condition_words());
+        let names = (1..=names.len()).rev().map(first);
+        with_times.into_iter().chain(names).collect()
     }
 
     /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.

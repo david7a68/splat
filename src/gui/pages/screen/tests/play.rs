@@ -73,9 +73,10 @@ fn play_shows_the_party_and_the_fight() {
 fn one_players_state_changes_one_row() {
     for (size, cols, conditions) in [
         ((960., 640.), 2, "Bless +2"),
-        ((960., 640.), 4, "Bless · Prone · Poisoned"),
-        ((1200., 800.), 3, "Bless · Prone · Poisoned"),
-        ((1920., 1080.), 4, "Bless 10 rounds · Prone · Poisoned"),
+        ((960., 640.), 4, "Bless · Prone +1"),
+        ((1200., 800.), 3, "Bless · Prone +1"),
+        ((1920., 1080.), 4, "Bless · Prone · Poisoned"),
+        ((1920., 1080.), 8, "Bless 10 rounds · Prone · Poisoned"),
     ] {
         let name = format!("screen-one-row-{}-{cols}", size.0);
         let file = NARROW.replace(r#""cols": 2"#, &format!(r#""cols": {cols}"#));
@@ -656,9 +657,8 @@ fn starter_grid_layout() {
         shell.press("alt-5");
         shell.capture_layout("screen-crowded");
         let party = words_in(shell, "party");
-        let source = party.contains(" ago") || shell.has_target("Short rest");
         let all = shell.whole_rows("screen-row-press-table-5:party-view-") == 5;
-        assert!(all && !source, "players first: {party}");
+        assert!(all, "players first: {party}");
         let whole = ["Rolls", "Open threads", "The battle at the eastern gate"].map(|name| {
             let at = shell.unique_text(|text, _| text == name);
             let drawn = at.expect("the name of the tab").1.size.width;

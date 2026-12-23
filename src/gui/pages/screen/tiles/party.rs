@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 const XS_F: f32 = crate::design::XS;
 const S_F: f32 = crate::design::S;
+/// The least of a name that still says who it is.
+const LEAST_NAME: f32 = 36.0;
 
 /// What a table has beside the names and the HP.
 #[derive(Clone, Copy)]
@@ -73,6 +75,8 @@ struct Layout {
 struct Live {
     stats: usize,
     words: bool,
+    /// Else only the bar under the HP and the hover have the temporary HP.
+    temp: bool,
     conditions: Option<String>,
     /// On the line of the HP. Else they follow the scores.
     beside_hp: bool,
@@ -93,8 +97,8 @@ fn stats_width(stats: &[f32], shown: usize) -> f32 {
 }
 
 impl Layout {
-    /// The largest size that shows every player with their names, passive Perception and AC, in the
-    /// form with the fewest lines. When no size does, the one that shows the most players.
+    /// The largest size that shows every player with their names, passive Perception and AC. A table
+    /// comes before two lines, and two lines before three. When no size does, the one that shows the most players.
     fn new(
         widths: &[Vec<Measured>; SCALES.len()],
         (width, height): (Pixels, Pixels),
@@ -107,6 +111,8 @@ impl Layout {
             forms.extend(Self::table(rows, scale, line, rests, window));
             forms.extend([2, 3].map(|lines| Self::lines(rows, scale, line, lines)));
         }
+        let most = widths[0].iter().map(|row| row.stats.len()).max();
+        let most = most.unwrap_or(0);
         let rank = |form: &Self| {
             let every = form.height(widths[0].len()) <= height;
             let size = if every {
@@ -115,7 +121,10 @@ impl Layout {
                 -f32::from(form.height(1))
             };
             let shown = form.parts.stats;
-            (every, form.whole_names, shown.min(2), size as i32, shown)
+            // One line for each player reads best, when it costs no value and no small type.
+            let whole = form.stats.len() == most && form.scale.row >= theme::RUN_COMPACT.row;
+            let form = (form.whole_names, shown.min(2), form.lines == 1 && whole);
+            (every, form, size as i32, shown)
         };
         // Of two that are equal, the first one wins.
         let best = forms.into_iter().rev().max_by_key(rank);
@@ -141,7 +150,7 @@ impl Layout {
         let of = |parts: Parts| {
             let state = match parts.state {
                 StateRoom::Words => icon + XS_F + word("Bloodied"),
-                StateRoom::Icons => icon + XS_F + word("+00"),
+                StateRoom::Icons => icon.max(XS_F + word("+00")),
                 StateRoom::None => 0.0,
             };
             Self {
@@ -170,7 +179,21 @@ impl Layout {
                 ..full
             });
         }
-        TABLES.into_iter().map(of).find(|form| fits(form, line))
+        let whole = TABLES.into_iter().map(of).find(|form| fits(form, line));
+        whole.or_else(|| {
+            // A name that gives way still shows its player.
+            let cut = [1, 0].map(|stats| {
+                let least = of(parts(stats, false, StateRoom::None));
+                let name = least.name + line - least.table_width(least.stats.len());
+                let least = Self {
+                    name,
+                    whole_names: false,
+                    ..least
+                };
+                (name >= LEAST_NAME).then_some(least)
+            });
+            cut.into_iter().flatten().next()
+        })
     }
 
     fn lines(rows: &[Measured], scale: &RunScale, line: f32, lines: usize) -> Self {
@@ -232,16 +255,20 @@ impl Layout {
             self.line - self.hp
         };
         let words = self.parts.state == StateRoom::Words && state_width(row, true) <= state_room;
+        let temp = state_width(row, words) <= state_room;
         let live = |stats, words, conditions: &String, beside_hp| Live {
             stats,
             words,
+            temp,
             conditions: Some(conditions.clone()),
             beside_hp,
         };
-        let Some(forms) = glance.condition_forms() else {
+        let forms = glance.condition_forms();
+        let Some((full, names)) = forms.split_first() else {
             return Live {
                 stats: shown,
                 words,
+                temp,
                 conditions: None,
                 beside_hp: false,
             };
@@ -250,35 +277,36 @@ impl Layout {
             let words = bar::width_at(window, Type::Small, self.scale.condition, words);
             S_F + f32::from(words)
         };
-        let by_scores = |words: &str, stats: usize| {
+        // `part` is how much of the words has to show. The hover has them all.
+        let by_scores = |words: &str, stats: usize, part: f32| {
             let before = match self.lines {
                 1 => self.table_width(stats),
                 2 => row.first.unwrap_or_default() + stats_width(&row.stats, stats),
                 _ => stats_width(&row.stats, stats) - S_F,
             };
-            before + width(words) <= self.line
+            before + width(words) * part <= self.line
         };
         let by_hp = |form: &String, words: bool| {
             !table && self.hp + state_width(row, words) + width(form) <= self.line
         };
-        let [full, names, short] = &forms;
-        for (form, words) in [(full, words), (names, words), (names, false)] {
-            if by_hp(form, words) {
-                return live(shown, words, form, true);
-            }
+        if by_hp(full, words) {
+            return live(shown, words, full, true);
         }
-        if by_scores(full, shown) {
+        if by_scores(full, shown, 1.0) {
             return live(shown, words, full, false);
         }
-        let fewer = (shown.min(1)..=shown).rev();
-        if let Some(stats) = fewer.into_iter().find(|stats| by_scores(names, *stats)) {
-            return live(stats, words, names, false);
+        for form in names {
+            if let Some(words) = [words, false].into_iter().find(|words| by_hp(form, *words)) {
+                return live(shown, words, form, true);
+            }
+            let mut fewer = (shown.min(1)..=shown).rev();
+            if let Some(stats) = fewer.find(|stats| by_scores(form, *stats, 1.0)) {
+                return live(stats, words, form, false);
+            }
         }
-        if by_hp(short, false) {
-            return live(shown, false, short, true);
-        }
-        let stats = (0..=shown).rev().find(|stats| by_scores(short, *stats));
-        live(stats.unwrap_or(0), words, short, false)
+        let short = names.last().unwrap_or(full);
+        let stats = usize::from(shown > 0 && by_scores(short, 1, 0.7));
+        live(stats, words, short, false)
     }
 }
 
@@ -544,8 +572,9 @@ fn item(
     };
     let mut parts = bar::parts(glance, step, &layout.scale, &root.app.party, room.window);
     if layout.parts.state == StateRoom::None {
-        (parts.state, parts.temp) = (None, None);
+        parts.state = None;
     }
+    parts.temp = parts.temp.filter(|_| live.temp);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let conditions = live.conditions.clone().map(|words| {
         let color = theme::colors().participant.condition;

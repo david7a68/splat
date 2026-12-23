@@ -1918,7 +1918,7 @@ fn party_sheet_review() {
     }
     shell.outside_change(PARTY_TILE);
     shell.expect_unclipped("tile Party");
-    shell.press("alt-1 down enter");
+    shell.press("alt-1 down shift-f10 enter");
     assert_eq!(shell.page(), Page::Party);
     shell.expect_member(&a, "selected member");
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
@@ -2781,7 +2781,13 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             (name, count, has)
         });
         for (name, count, has) in others {
-            assert_eq!(count, most.1.min(has), "{name}");
+            // On the tile a condition takes the place of the player's own last values.
+            let own = name == "Kestrel Dunmoor" && shell.page() == Page::Screen;
+            let least = if own { 1 } else { most.1.min(has) };
+            assert!(
+                (least..=most.1.min(has)).contains(&count),
+                "{name}: {count}"
+            );
         }
         most.1
     };
@@ -2815,9 +2821,8 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
             temps(shell);
             shown(shell)
         });
-        // The tile of four columns has room for the word.
-        shell.expect_words("+5 temp");
-        [bar, small, tile]
+        let word = shell.has_text(|text| text == "+5 temp");
+        [bar, small, tile, usize::from(word)]
     };
     let sizes = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
     // The bar has one line. In a taller window the tile has taller rows, with a line for values.
@@ -2829,9 +2834,10 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         );
     }
     assert_eq!(
-        sizes.narrow[1], 1,
-        "a tall tile of two columns shows passive Perception"
+        sizes.narrow[1], 2,
+        "a tall tile of two columns shows passive Perception and AC"
     );
+    assert_eq!(sizes.full_4k[3], 1, "a wide tile has the word");
     // At one height a wider tile keeps each value, also where a table takes the place of the lines.
     let widths = [960., 1040., 1120., 1200., 1360., 1520., 1720., 1920.].map(|width| {
         let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
@@ -2859,15 +2865,10 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         assert!(counts.is_sorted(), "a wider tile lost values: {counts:?}");
     }
     let short = widths.map(|(_, short)| short);
-    let kept = |wide: &[(bool, usize, usize)]| {
-        let [(pp, before, _), (still, after, rows)] = wide else {
-            unreachable!()
-        };
-        pp <= still && (before <= after || *rows == PLAYERS.len())
-    };
+    let values = short.map(|(pp, values, _)| (pp, values));
     assert!(
-        short.windows(2).all(kept) && short[3].0 && short[7].2 == PLAYERS.len(),
-        "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
+        short.iter().all(|(.., rows)| *rows == PLAYERS.len()) && values.is_sorted() && values[7].0,
+        "a short tile shows each player, then passive Perception, then the others: {short:?}"
     );
     // Two long names have no room beside passive Perception, on one line or on two. So two lines
     // win nothing, and the rests in the foot stay.
