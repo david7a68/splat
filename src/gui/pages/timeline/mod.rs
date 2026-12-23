@@ -587,20 +587,28 @@ fn add_controls(
     }
     let unread = root.app.timeline.unreadable().is_some();
     let blocked = unread.then_some("The timeline file must be repaired first.");
+    let session = root.app.sessions.timeline_destination();
     let button = |kind: Kind| {
-        let (label, name) = match crate::rests::Rest::of_kind(kind) {
-            _ if kind == Kind::Encounter => ("Record fight", "Record fight".to_owned()),
-            _ if kind == Kind::Day && empty => ("Day 1", "Start with day 1".to_owned()),
-            Some(rest) => (kind.word(), rest.record_label().to_owned()),
-            None => (kind.word(), format!("Add {}", kind.word())),
-        };
-        let button = match empty && kind == Kind::Day {
-            true => kit::Button::primary(id(kind), label),
-            false => kit::Button::quiet(id(kind), label),
+        let button = match kind {
+            Kind::Day => {
+                let label = root.app.timeline.start_day_label(session);
+                if empty {
+                    kit::Button::primary(id(kind), label)
+                } else {
+                    kit::Button::quiet(id(kind), label).reserve_label("Start Day 88888")
+                }
+            }
+            Kind::Encounter => kit::Button::quiet(id(kind), "Record fight"),
+            _ => {
+                let name = crate::rests::Rest::of_kind(kind).map_or_else(
+                    || format!("Add {}", kind.word()),
+                    |rest| rest.record_label().to_owned(),
+                );
+                kit::Button::quiet(id(kind), kind.word()).name(name)
+            }
         };
         button
-            .icon(icons::ADD)
-            .name(name)
+            .when(kind != Kind::Day, |button| button.icon(icons::ADD))
             .when(kind == Kind::Day, |button| button.track(&day))
             .when(kind == Kind::Encounter, |button| button.hint(FIGHT_HELP))
             .density(Density::Read)

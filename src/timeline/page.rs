@@ -1,5 +1,5 @@
 //! What the Timeline page shows: its filters, its rows and the open event.
-use super::{Book, Event, FightStatus, Kind, checks, choices, clock_words};
+use super::{Book, Event, FightStatus, Kind, checks, choices};
 use crate::design::{self, Color, Status, colors, icons, memo::Revision};
 use crate::saved_runs::SavedRuns;
 use splat_content::matching::LiteralIndex;
@@ -239,7 +239,7 @@ impl TimelinePage {
             words = format!("{} of {words}", self.view(book).len());
         }
         if let Some(now) = book.shape().now {
-            words.push_str(&format!(" · Now: {}", clock_words(now)));
+            words.push_str(&format!(" · Now: {}", now.words()));
         }
         words
     }
@@ -510,9 +510,11 @@ mod tests {
         };
         search(&mut page, "toll gate");
         assert_eq!(*page.view(&book), [5]);
+        assert_eq!(page.header_context(&book), "1 of 6 events · Now: Day 2");
         assert_eq!(
-            page.header_context(&book),
-            "1 of 6 events · Now: Day 2, 00:00"
+            book.start_day_label(session(1)),
+            "Start Day 2",
+            "the earlier session"
         );
         let gate = book.events()[5].id.clone();
         book.edit_event(&gate, |event| event.title = "Ferry".into());

@@ -440,16 +440,17 @@ must not change this clock.
 
 | Event | What it does to the clock |
 |---|---|
-| First `Day` | Starts the clock at Day 1, 00:00. Durations before it do not count |
-| Later `Day` | Moves to the next day boundary, always. So forgotten durations cannot make the day count drift |
+| First `Day` | Starts Day 1. Durations before it do not count |
+| Later `Day` | Marks the day just reached if a duration ended at midnight. Otherwise starts the next day |
 | Long rest, short rest | Adds its `duration`, or 8 hours or 1 hour if that is empty |
 | Any other event | Adds its `duration`, if it has one |
 
 - **Reading `duration`.** It stays a text field. Splat reads a number, or `a` or `an`, and `minute`, `hour`, `day`, `week`,
   `month` or `year`, singular or plural. It adds exact durations and shows whole hours, so three 20-minute events make one hour. If it
   cannot read the text, such as "a few hours", the clock does not move and the row says so.
-- **Do not double count.** A duration moves the clock, so a Travel of "1 day" followed by `Day` is Day 3. Each row shows
-  its day, an event's panel shows when it starts, and the list says where the story is now.
+- **Day and time.** Each heading starts a day without a stated hour. Count elapsed time from the start of the
+  day. After a duration, show the time too. Travel of "1 day" from Day 1 ends at Day 2, 00:00. The next
+  heading marks Day 2. Another heading starts Day 3.
 - **Shorter time** stays where it already works: rounds in a run, and the race clock as a tracker. A run does not move
   the clock, because a fight is minutes.
 - **If `Timeline.md` cannot be read,** or a Timeline edit waits while its file changed, no day notice shows and an act
