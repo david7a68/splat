@@ -1513,8 +1513,24 @@ fn gate_table(rows: &str) -> String {
 fn replace_goes_to_the_first_match_after_its_words() {
     const SESSION: &str = "[[Session 1 - gate watch]]";
     let mut shell = Shell::new("note-replace", Seed::Campaign);
-    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "gate watch");
+    for title in ["gate watch", "Gatehouse at the East Gate"] {
+        crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, title);
+    }
     let mut bench = Bench::over(shell);
+    // Whole word takes the first of two matches out of a label. The mark stays on the other one.
+    bench.load("[[Session 2 - Gatehouse at the East Gate]]\n\nSouth gate.");
+    let find = bench.note.clone();
+    bench.update(move |_, window, cx| find.search(cx).open(window, cx));
+    bench.type_text("gate");
+    bench.press("enter");
+    let label = |bench: &mut Bench| {
+        let note = bench.note.clone();
+        bench.inspect(move |cx| note.search(cx).current_source()) == Some(0)
+    };
+    assert!(bench.current() == Some(1) && label(&mut bench));
+    bench.click_through(&["Find options", "Whole word"]);
+    assert!(bench.shows_text("1 of 2") && label(&mut bench));
+    bench.press("escape");
     let last = "| gate watch | x |";
     let kinds = [
         (
@@ -1644,7 +1660,14 @@ fn an_edit_keeps_the_current_match() {
             assert_eq!(bench.current(), Some(current), "{kind}, {edit}");
             let letters = typed.chars().map(String::from);
             let less = typed.is_empty().then(|| "backspace".to_owned());
+            let edited = match typed {
+                "" => format!("{}{}", &note[..caret - 1], &note[caret..]),
+                _ => format!("{}{typed}{}", &note[..caret], &note[caret..]),
+            };
             for key in letters.chain(less).chain(["ctrl-z".to_owned()]) {
+                if key == "ctrl-z" {
+                    assert_eq!(bench.words(), edited, "{kind}, {edit}: each letter is in");
+                }
                 match key.len() {
                     1 => bench.type_text(&key),
                     _ => bench.press(&key),

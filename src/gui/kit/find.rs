@@ -123,8 +123,8 @@ struct Part {
 }
 
 /// Which match is the current one when the matches are counted: of those in the part from the first
-/// one at this byte or after it, the one with this number. Two matches in one drawn row of fields
-/// share a place.
+/// one at this byte or after it, the one with this number. The number is for Replace, which knows
+/// the match that it takes: two matches in one label or in one drawn row of fields share a place.
 #[derive(Clone)]
 struct Held {
     part: Owner,
@@ -235,7 +235,7 @@ impl State {
     fn hold(&self, moved: bool) -> Option<Held> {
         let (part, at) = self.current_place()?;
         let from = part.found[at].start;
-        let before = part.found[..at].iter().rev();
+        let before = part.found[..at].iter().rev().filter(|_| moved);
         Some(Held {
             part: Owner::Part(part.id.clone()),
             from,
@@ -300,13 +300,14 @@ impl State {
         if !self.open {
             return false;
         }
-        let same = |(now, was): (&Part, &Part)| {
-            now.id == was.id && now.found.revision() == was.found.revision()
-        };
-        let mut pairs = drawing.iter().zip(&self.shown);
-        let same = drawing.len() == self.shown.len() && pairs.all(same);
-        // Without a held place, the page or the DM gave the number, and it is for the new text.
-        let was = self.current_place().filter(|_| self.held.is_some());
+        let pairs = || drawing.iter().zip(&self.shown);
+        let parts = drawing.len() == self.shown.len() && pairs().all(|(now, was)| now.id == was.id);
+        let revision = |part: &Part| part.found.revision();
+        let same = parts && pairs().all(|(now, was)| revision(now) == revision(was));
+        // The number of a match has a meaning only for the same words, options and parts. A new
+        // search has no parts yet. Without a held place, the page gave a number for the new text.
+        let stays = parts && self.held.is_some();
+        let was = self.current_place().filter(|_| stays);
         let was = was.map(|(part, at)| (part.id.clone(), at, part.found.len()));
         self.shown = drawing;
         let turned = std::mem::replace(&mut self.editable, editable) != editable;
@@ -551,7 +552,7 @@ impl FindHandle {
         state.held = here.map(|((part, _), held)| {
             // The next match is after the new words, or the next one when nothing changed.
             let (from, number) = match caret {
-                _ if told.changed => (held.from, held.number),
+                _ if told.changed => (held.from, 0),
                 Some(end) => (end, 0),
                 None => (held.from, held.number + 1),
             };
