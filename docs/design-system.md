@@ -3788,8 +3788,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - A missing heading says so and offers `Add the heading`, which appends it to the note, and `Choose heading…`.
   When the note's end cannot take a heading, say
   `Splat cannot add it at the note’s end. Add it in the note by hand.` An empty section says
-  `Nothing under “NPCs” yet.` with `Write here`. In play an empty **What happened** also has `Add the events so
-  far`, when the session has Timeline events.
+  `Nothing under “NPCs” yet.` with `Write here`. An empty **What happened** also has `Add the events so far`, when
+  the session has Timeline events.
 - A repeated heading says `This heading occurs more than once. Rename it or choose another.` and shows no words.
 - A note that the tile cannot edit is read-only in it, and Enter says why in the footer. **Open note** opens the
   session, or the note in Lookup.
