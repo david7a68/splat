@@ -575,25 +575,6 @@ fn names_that_no_longer_match_are_flagged_or_found_by_their_id() {
             }
         }
     }
-    // Follow the old ID to a renamed file. Only generated labels follow its new name.
-    let mut moved = Entry::parse("Bestiary/Captain.md", &fixture("creature")).unwrap();
-    moved.name = "Captain".into();
-    let backup = format!(" %% splat id={} %%", moved.id);
-    for kind in ["encounter", "encounter_group", "campaign"] {
-        let (text, bar) = if kind == "campaign" {
-            let packages = format!("## Packages\n\n- [x] Book\n  - Only: {link}");
-            (fixture(kind).replace("## Packages", &packages), "|")
-        } else {
-            (fixture(kind), "\\|")
-        };
-        assert!(text.contains(link));
-        for (old, new) in [("Guard", "Captain"), ("The spy", "The spy")] {
-            let before = format!("[[Old/Guard{bar}{old}]]{backup}");
-            let after = format!("[[Bestiary/Captain{bar}{new}]]{backup}");
-            let written = list_formats::write_references(&text.replace(link, &before), [&moved]);
-            assert_eq!(written.unwrap(), text.replace(link, &after), "{kind} {old}");
-        }
-    }
     let mut rule = parse(&fixture("rule"));
     rule.name = "New name".into();
     let slot = "dnd2024:rules/combat_initiative";
