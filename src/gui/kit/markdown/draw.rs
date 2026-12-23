@@ -18,9 +18,9 @@ use crate::gui::theme::{
 use crate::markdown_view::LinkTarget;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
-    FontStyle, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point, SharedString,
-    StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div,
-    fill, img, point, prelude::*, px, size,
+    FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
+    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle,
+    Window, div, fill, img, point, prelude::*, px, size,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -117,7 +117,10 @@ fn inset(quote: Quote) -> Pixels {
 
 pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
     let run = |(range, look): &(Range<usize>, parse::Look)| {
-        let (family, weight) = (look.role.family_name(), look.role.weight());
+        let (family, weight) = match look.icon {
+            true => (icons::FAMILY, FontWeight::NORMAL),
+            false => (look.role.family_name(), look.role.weight()),
+        };
         let style = match look.slant {
             true => FontStyle::Italic,
             false => look.role.style(),

@@ -750,7 +750,7 @@ impl Presses {
                 spelling::skipped(&map.skip_spelling, word)
                     || looks
                         .get(at)
-                        .is_some_and(|(_, look)| look.role == Type::Mono)
+                        .is_some_and(|(_, look)| look.icon || look.role == Type::Mono)
             };
             let draw = |word, bounds, window: &mut Window| {
                 marks.draw(bounds, exact_source(map, text, word, note), None, window);

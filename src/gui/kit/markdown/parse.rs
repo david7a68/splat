@@ -36,6 +36,7 @@ pub(crate) struct Look {
     pub struck: bool,
     pub fill: Option<Hsla>,
     pub slant: bool,
+    pub icon: bool,
     /// A link to a note that is not there.
     pub missing: bool,
 }
@@ -49,6 +50,7 @@ impl Look {
             struck: false,
             fill: None,
             slant: false,
+            icon: false,
             missing: false,
         }
     }
@@ -73,7 +75,7 @@ impl Words {
     pub fn hash_height(&self, key: &mut impl Hasher) {
         (&self.text, self.line).hash(key);
         for (range, look) in &self.looks {
-            (range, look.role, look.slant).hash(key);
+            (range, look.role, look.slant, look.icon).hash(key);
         }
     }
 }

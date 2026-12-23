@@ -349,8 +349,8 @@ wrapping. The key list implements the movement. Other pickers keep their usual e
 
 ### Theme
 
-`gui::theme` has `colors()` (every token of `design::tokens`, plus `backdrop`, `selection`, `found` and
-`found_current`), the spaces `XS S M L XL XXL`, the sizes of controls, columns and measures, `Density`,
+`gui::theme` has `colors()` (every token of `design::tokens`, plus `backdrop`, `selection`, `highlight`,
+`found` and `found_current`), the spaces `XS S M L XL XXL`, the sizes of controls, columns and measures, `Density`,
 `RunScale` and `Type` (20 roles). Set text with `.ty(Type::Body)` and icons with `.icon_font(Type::Body)`
 (trait `TypeExt`). Import `TypeFace` for `size_px()` and `line_px()`. `theme::install` loads the fonts and sets
 gpui-component's theme from the tokens. The macro `token_sizes!` reads each size by its own name. Only a size
@@ -1345,6 +1345,7 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   `secret` is sunken, and `warning`, `danger` or `trap` is warm. Other kinds have the bar only. `[!kind]-`
   starts closed and `[!kind]+` starts open, each with a fold arrow before the title. In source, the marker
   shows.
+- **`==Words==`** have the soft mark colour (`highlight`) behind them. The four signs stay, and are faint.
 - **Code blocks** stand in a box of the `well` colour. In the editor, its first and last rows are the lines of
   the fence, which show when the caret enters the block.
 - **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow after its
