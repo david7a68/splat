@@ -400,6 +400,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     };
     let choices = row()
         .child(
+            // A popup blocks pane steps. For actions that stay beside a selection,
+            // use menu::floating_bar instead, as on a canvas.
             kit::MenuButton::new(
                 "g-menu",
                 kit::Button::quiet("g-menu-button", "Packages").icon(icons::DOWN),
