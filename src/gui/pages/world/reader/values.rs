@@ -166,7 +166,8 @@ pub(super) fn values(
             let shown = shown(host, item, key, row.value, free, index, cx);
             if picking == Some(key) {
                 let finding = host.reader(root).finding_lost == Some(key);
-                picker_of(host, item, index, key, now, finding, (shown, button), cx)
+                let now = (now, finding);
+                picker_of(host, item, index, key, now, (shown, button), cx)
             } else {
                 let list = !crate::world::link_values(&item.entry, key).is_empty();
                 let button = match list {
@@ -457,8 +458,7 @@ fn picker_of(
     item: &Item,
     index: &ContentIndex,
     key: &'static str,
-    now: Option<usize>,
-    finding: bool,
+    (now, finding): (Option<usize>, bool),
     (shown, button): (AnyElement, kit::Button),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {

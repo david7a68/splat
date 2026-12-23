@@ -841,7 +841,7 @@ pub(super) fn character_at_point(
     Some(byte)
 }
 
-/// The note or the entry that a link leads to.
+/// The note or the entry that a link leads to, or the choices among several.
 pub(super) fn note_of(
     target: &super::markdown::LinkTarget,
     links: &Links,
@@ -853,7 +853,7 @@ pub(super) fn note_of(
     let index = super::markdown::link_index_of(cx);
     let from = links.from.as_ref();
     let to = super::link_card::Destination::from_note(index.as_deref(), note, from);
-    to.object().is_some().then_some(to)
+    super::link::has_place_beside(&to).then_some(to)
 }
 
 pub(super) fn follow_link(

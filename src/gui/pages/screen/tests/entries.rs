@@ -338,6 +338,10 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     let vault = link_named(&mut shell, "pins", "the vault");
     shell.click_at_with(vault, control());
     shell.expect_tab("Keep", "Ctrl in an embedded note pins too");
+    show(&mut shell, &framed, 6, 8);
+    let caption = link_named(&mut shell, "pins", "Gate");
+    shell.click_at_with(caption, control());
+    shell.expect_tab("Gate", "and so does Ctrl on the name of that note");
 
     // The Lookup tab in the same tile: Back returns to the source tab and its place.
     let mut screen: serde_json::Value = serde_json::from_str(&entries_screen(&pins, 6, 8)).unwrap();

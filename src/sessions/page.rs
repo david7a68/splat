@@ -246,8 +246,9 @@ pub struct Sessions {
     next_event: Option<Option<Uuid>>,
     events_to: EventTarget,
     pub places: BTreeMap<Uuid, play::SessionPlace>,
-    /// The sessions whose play ended while Splat was open.
-    ended: std::collections::HashSet<Uuid>,
+    /// The sessions whose play ended while Splat was open, each with its campaign: a copy of a
+    /// campaign has sessions with the same IDs.
+    ended: std::collections::HashSet<(Uuid, Uuid)>,
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,

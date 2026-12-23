@@ -199,6 +199,12 @@ pub(super) fn middle_click<E: InteractiveElement>(link: E, to: super::link_card:
     })
 }
 
+/// Lookup shows an object, the choices among several, or the link when the index is ready.
+pub(super) fn has_place_beside(to: &super::link_card::Destination) -> bool {
+    use super::link_card::Destination::{Object, Pending, Several};
+    matches!(to, Object { .. } | Several { .. } | Pending(_))
+}
+
 /// Ctrl+click on a link to an object, or to one of several, opens it in Lookup and leaves the
 /// page. `false`: the press has its usual effect.
 pub(super) fn beside(
@@ -207,9 +213,7 @@ pub(super) fn beside(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    use super::link_card::Destination::{Object, Pending, Several};
-    let opens = |to: &_| matches!(to, Object { .. } | Several { .. } | Pending(_));
-    let to = to.filter(|to| keys.secondary(cx) && opens(to));
+    let to = to.filter(|to| keys.secondary(cx) && has_place_beside(to));
     if let Some(to) = to {
         open_beside(to, window, cx);
     }

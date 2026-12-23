@@ -5314,6 +5314,30 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     shell.expect_world_note(long, "Ctrl+Enter opens beside");
     shell.update_app(|app| app.lookup.close());
 
+    // The link to one of two notes, while its paragraph shows its source.
+    let campaign = shell.campaign().id;
+    let at = shell.update(move |root, window, cx| {
+        let note = root.pages.world.jump.editor(campaign, long, window, cx);
+        let at = note.read(cx).words.find("Twin#Vault").unwrap() + 2;
+        note.jump_to(at, window, cx);
+        note.focus(window, cx);
+        at
+    });
+    shell.settle();
+    let press = shell.update(move |root, window, cx| {
+        let note = root.pages.world.jump.editor(campaign, long, window, cx);
+        note.drawn_point(at, cx)
+    });
+    shell.click_at_with(
+        press.expect("the source of the link") + gpui::point(px(1.), px(0.)),
+        ctrl,
+    );
+    shell.expect_world_note(long, "the choices of the source are beside");
+    assert!(shell.read_app(|app| app.world_page.reader.link_choices().is_empty()));
+    shell.click(Query::link("Old/Twin.md"));
+    shell.expect_words("The gold is here.");
+    shell.update_app(|app| app.lookup.close());
+
     // A value that names no note offers to make it.
     shell.show_note(fern);
     shell.settle();
@@ -5351,7 +5375,10 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
         // The DM skipped the second session, and plans a third.
         let played = &app.sessions.gv_notes()[0];
         let text = read_note(&played.path);
+        let happened = text.replace("## What happened\n", "## What happened\n\nThey met.\n");
+        assert_ne!(happened, text);
         let day = |number: u32, id: Uuid, date: &str| {
+            let text = if number == 1 { &happened } else { &text };
             text.replace(&played.id.to_string(), &id.to_string())
                 .replace("session_number: 1", &format!("session_number: {number}"))
                 .replace(&played.date, date)
@@ -5414,4 +5441,32 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
     shell.press("enter");
     let saved = read_note(shell.campaign().path.join("NPCs/Fern.md"));
     assert!(saved.ends_with("\n- Slept.\n"), "{saved}");
+
+    // A copy of the campaign has a session with the same ID. Its DM did not play it.
+    let home = shell.campaign();
+    let (copy, notes) = shell.read_app(|app| {
+        let mut all = app.campaigns.all().iter();
+        let copy = all.find(|campaign| campaign.id != home.id).unwrap().clone();
+        let notes = app.sessions.gv_notes().iter().map(|note| note.path.clone());
+        (copy, notes.collect::<Vec<_>>())
+    });
+    for from in notes.into_iter().chain([home.path.join("NPCs/Fern.md")]) {
+        let to = copy.path.join(from.strip_prefix(&home.path).unwrap());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(from, to).unwrap();
+    }
+    shell.update_app(|app| {
+        assert!(app.sessions.gv_start_play(Uuid::from_u128(2)));
+        assert!(app.sessions.gv_end_play());
+    });
+    for (campaign, last) in [(home.id, "Session 2"), (copy.id, "Session 1")] {
+        shell.update_and_notify(|root| root.app.campaigns.choose(Some(campaign)));
+        shell.expect_index();
+        shell.show_note(fern);
+        shell.settle();
+        shell.click("Add to Log");
+        let stamped = |words: &str| words.starts_with(last) && words.ends_with(':');
+        assert!(shell.has_text(stamped), "{last}");
+        shell.press("escape");
+    }
 }

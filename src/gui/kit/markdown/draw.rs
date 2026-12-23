@@ -459,6 +459,7 @@ impl Draw {
         let given = self.doc.given.clone();
         let reader = self.doc.embed_reader(&self.kept, embed, given, cx);
         let link = kit::Link::object(from, caption, to)
+            .keeps_ctrl(self.doc.keeps_ctrl)
             .small()
             .wrap()
             .on_click(move |_, window, cx| match &host.0 {
