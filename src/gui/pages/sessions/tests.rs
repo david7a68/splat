@@ -3613,20 +3613,23 @@ fn the_page_uses_the_window() {
         shell.click_through(&["Events", "Add a group", "New group"]);
         shell.capture_layout("session-group");
         let note = shell.expect_unclipped("Note text");
-        let creatures = shell.texts().into_iter();
-        let creatures = creatures.filter(|(words, _)| words.starts_with("CR "));
-        let last = creatures
-            .map(|(_, at)| at.bottom())
-            .fold(px(0.), gpui::Pixels::max);
-        if last > note.top() {
+        let beside = shell.expect_unclipped("Group name").right() <= note.left();
+        if beside {
+            let creatures = shell.texts().into_iter();
+            let creatures = creatures.filter(|(words, _)| words.starts_with("CR "));
+            let last = creatures
+                .map(|(_, at)| at.bottom())
+                .reduce(gpui::Pixels::max);
+            let last = last.expect("a creature to add");
             assert!(last > note.bottom() - px(80.), "{last:?} beside {note:?}");
         } else {
             let tools = shell.expect_unclipped("Note state");
             assert!(note.bottom() <= tools.top(), "{note:?} over {tools:?}");
             assert!(note.size.height >= crate::gui::theme::Type::Prose.line_px() * 6.);
         }
-        (rows, text)
+        (rows, text, beside)
     });
+    assert!(views.full_4k.2, "the group has its own column");
     assert!(views.minimum.0 > 0 && views.minimum < views.narrow);
     assert!(views.compact.0 < views.desktop.0 && views.desktop.0 < views.full_4k.0);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.full_4k.1);

@@ -1427,6 +1427,8 @@ fn plan_group_assembly() {
     shell.press("escape");
     shell.expect_no_target("Open in Session", "the group is open here");
     shell.capture("session-plan-groups__01-plan-group-empty__1200x800");
+    shell.press("ctrl-shift-e ctrl-shift-e");
+    shell.expect_focus("Group name");
     shell.click("Discard");
     shell.expect_no_target("Back to events", "the plan is back");
     shell.press("ctrl-z");
