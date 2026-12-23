@@ -659,7 +659,8 @@ impl States {
             let cut = at == cuts && need - over + after <= free;
             if (waits || hidden == 0) && (fits || cut) {
                 whole &= fits;
-                free -= need;
+                // A cut name takes the room that the count leaves.
+                free = if fits { free - need } else { after };
                 parts.extend(group);
             } else {
                 hidden += 1;
