@@ -2,7 +2,7 @@
 use super::measure;
 use crate::Page;
 use crate::encounter_run::view::sync_status;
-use crate::encounter_run::{NEXT_STEP, NOBODY_PRESENT, Phase, Run};
+use crate::encounter_run::{NOBODY_PRESENT, Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
@@ -93,15 +93,15 @@ pub(crate) fn render_strip(
             window,
         ))
     });
-    let undo = (running && run.last_step() == Some(NEXT_STEP)).then(|| {
+    let undo = run.strip_undo().map(|id| {
         let label = run.undo_label();
         let button = kit::Button::secondary("run-strip-undo", "Undo turn")
             .density(Density::Read)
             .name(label.clone())
             .hint(label);
-        let press = super::on_run_plain(cx, |run| {
-            if run.last_step() == Some(NEXT_STEP) {
-                run.undo();
+        let press = super::on_run_plain(cx, move |run| {
+            if run.strip_undo() == Some(id) {
+                run.undo_button();
             }
         });
         kit::undo_button(button, press)

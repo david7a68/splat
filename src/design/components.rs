@@ -167,23 +167,33 @@ thread_local! {
 }
 
 impl ResultOrder {
-    /// Reserve a place before a delayed write. Only a confirmed step ends Redo.
-    pub fn issue() -> Self {
+    pub(crate) fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 
+    /// Reserve a step when the DM acts. An answer to a delayed write uses that same step.
     pub fn step() -> Self {
-        Self::issue().publish()
-    }
-
-    pub(crate) fn publish(self) -> Self {
-        LATEST.set(self.max(Self::latest()));
-        self
+        let id = Self::issue();
+        LATEST.set(id);
+        id
     }
 
     pub fn latest() -> Self {
         LATEST.get()
+    }
+
+    /// Undo takes the newest applied step. Redo takes the oldest step taken back.
+    pub fn pick<T>(
+        steps: impl Iterator<Item = T>,
+        redo: bool,
+        id: impl Fn(&T) -> Self,
+    ) -> Option<T> {
+        if redo {
+            steps.min_by_key(id)
+        } else {
+            steps.max_by_key(id)
+        }
     }
 }
 

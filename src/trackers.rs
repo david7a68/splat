@@ -5,7 +5,7 @@ pub mod history;
 pub mod view;
 
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::design::{Acts, parse_signed};
+use crate::design::{Acts, ResultOrder, parse_signed};
 use ledger::{Action, Entry, Ledger, NoticeAct, NoticeRef, Op};
 pub use splat_campaign::trackers::*;
 use splat_campaign::{campaign::Campaign, timeline};
@@ -148,8 +148,8 @@ pub struct Trackers {
     /// The results of deletions from a history, by house rule note and entry.
     pub deleted: Acts<Trackers>,
     made: HashMap<String, Rc<Made>>,
-    /// By object: the act that the DM added to the Timeline, its event, and whether it is there.
-    added: HashMap<String, (Rc<Made>, String, bool)>,
+    /// Each add points at the Timeline's own ticket.
+    added: HashMap<ResultOrder, (Rc<Made>, String, bool)>,
     pub asking: Option<Asking>,
     focus_asking: bool,
     unticked: HashSet<Tick>,
@@ -518,14 +518,20 @@ impl Trackers {
         Some(made)
     }
 
-    pub fn event_added(&mut self, made: Rc<Made>, event: String) {
-        self.added.insert(made.object.clone(), (made, event, true));
+    pub fn event_added(&mut self, made: Rc<Made>, event: String, ticket: ResultOrder) {
+        self.added.retain(|_, (old, ..)| old.object != made.object);
+        self.added.insert(ticket, (made, event, true));
+    }
+
+    pub fn shows_event(&self, ticket: ResultOrder) -> bool {
+        self.added.contains_key(&ticket)
     }
 
     /// The result of an act offers `Add to Timeline` while its event is not there.
     pub fn follow_events(&mut self, there: impl Fn(&str) -> bool) {
         let mut added = std::mem::take(&mut self.added);
-        added.retain(|object, (made, event, was)| {
+        added.retain(|_, (made, event, was)| {
+            let object = &made.object;
             let last = self.made.get(object);
             let last = last.is_some_and(|last| Rc::ptr_eq(last, made));
             let last = last && self.acts.of(object).is_some();

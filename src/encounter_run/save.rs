@@ -305,39 +305,76 @@ impl Run {
         });
     }
 
+    pub fn strip_undo(&self) -> Option<ResultOrder> {
+        let step = self.steps.last()?;
+        (self.state.phase == Phase::Running && step.label == NEXT_STEP).then_some(step.id)
+    }
+
     pub fn next_action(&self, redo: bool) -> Option<(ResultOrder, &str)> {
-        let step = if redo {
-            self.undone
-                .last()
-                .filter(|_| self.undone_at == ResultOrder::latest())?
-        } else {
-            self.steps.last()?
-        };
-        Some((step.id, &step.label))
+        let steps = [self.steps.last(), self.undone.last()];
+        let keys = steps
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.refused)
+            .filter_map(|step| Some((step.position.key(step.id, redo)?, step.label.as_str())));
+        ResultOrder::pick(keys, redo, |s| s.0)
+    }
+
+    pub fn take_action(&mut self, id: ResultOrder) -> Option<String> {
+        let forward = self
+            .undone
+            .last()
+            .is_some_and(|s| s.id == id || s.position.owns(id));
+        self.error = self.travel(forward, Some(id)).err();
+        self.error.clone()
     }
 
     pub fn undo(&mut self) {
-        self.error = self.travel(false).err();
+        if let Some(step) = self.steps.last() {
+            self.error = self.travel(false, Some(step.id)).err();
+        }
+    }
+
+    pub fn undo_button(&mut self) {
+        if let Some(step) = self.steps.last() {
+            let newest = step.id == ResultOrder::latest();
+            self.error = self.travel(false, newest.then_some(step.id)).err();
+        }
     }
 
     pub fn redo(&mut self) {
-        self.error = self.travel(true).err();
+        if let Some(step) = self.undone.last().filter(|s| s.position.live()) {
+            let key = step.position.key(step.id, false).unwrap_or(step.id);
+            self.error = self.travel(true, Some(key)).err();
+        }
     }
 
-    pub fn travel(&mut self, forward: bool) -> Result<(), String> {
-        if self.undone_at != ResultOrder::latest() {
-            self.undone.clear();
+    fn history(&mut self, forward: bool) -> &mut Vec<Step> {
+        if forward {
+            &mut self.undone
+        } else {
+            &mut self.steps
         }
-        let from = if forward { &self.undone } else { &self.steps };
-        let Some(step) = from.last().cloned() else {
-            return Ok(());
-        };
+    }
+
+    pub(super) fn travel(&mut self, forward: bool, key: Option<ResultOrder>) -> Result<(), String> {
+        self.undone.retain(|step| step.position.live());
+        let mut step = self
+            .history(forward)
+            .pop()
+            .ok_or("That fight step is no longer available.")?;
         let mut state = self.state.clone();
         step.travel(&mut state, forward);
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
-        self.write_state(&state, step.file.clone())
-            .map_err(|why| format!("“{}” was not {act}. {why}", step.label))?;
+        if let Err(why) = self.write_state(&state, step.file.clone()) {
+            let why = format!("“{}” was not {act}. {why}", step.label);
+            step.refused = true;
+            self.history(forward).push(step);
+            return Err(why);
+        }
+        step.refused = false;
+        step.position.moved(key);
         self.unsaved = self.storage.is_none();
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
@@ -346,14 +383,12 @@ impl Run {
         self.notice = None;
         self.dock.offer = None;
         if forward {
-            self.undone.pop();
             let cast = there.cast.is_some();
             self.push_step(there);
             if cast {
                 self.end_cast();
             }
         } else {
-            self.steps.pop();
             self.waiting = None;
             self.dm_steps += 1;
             self.count_step();
@@ -362,7 +397,6 @@ impl Run {
             if there.label == END_STEP {
                 self.undone.clear();
             } else {
-                self.undone_at = ResultOrder::latest();
                 self.undone.push(there);
             }
             if started {
@@ -433,7 +467,8 @@ impl Run {
     }
 
     pub fn redo_label(&self) -> Option<String> {
-        Some(format!("Redo: {}", self.next_action(true)?.1))
+        let step = self.undone.last().filter(|s| s.position.live())?;
+        Some(format!("Redo: {}", step.label))
     }
 
     pub fn undo_continues(&self) -> bool {

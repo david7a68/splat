@@ -298,6 +298,12 @@ fn a_concentration_save_waits_on_its_row() {
 fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
+    let earlier = shell.update_app(|app| {
+        let event = app.timeline.add(crate::timeline::Kind::Day, None);
+        app.timeline
+            .record_added(&event, None, &app.encounters.saved_runs());
+        event
+    });
     give(&mut shell, CASTER, "Frightened");
     let file = run_path(&mut shell);
     let folder = shell.campaign().path;
@@ -310,12 +316,24 @@ fn a_changed_run_file_stops_undo_and_keeps_both_versions() {
         fs::read(&there.0).is_ok_and(|bytes| bytes == there.1)
     });
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.press("u");
+    shell.press("ctrl-z");
     let refusal = "“add Frightened on Ember Cultist” was not undone. The run file changed on disk.";
     shell.expect_contains(refusal);
+    assert!(
+        shell.read_root_window(|root, _, _| root.undo.notice.is_none()),
+        "the footer keeps the file choices in view"
+    );
     assert!(states(&mut shell, CASTER).contains("Frightened"));
     assert_eq!(fs::read(&file).unwrap(), synced);
     shell.capture("encounter-run__07b-undo-refused-file-changed__1200x800");
+    shell.show_page(Page::Timeline);
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("ctrl-z");
+    assert!(
+        shell.read_app(|app| app.timeline.position(&earlier).is_none()),
+        "skip the refused fight step"
+    );
+    shell.show_page(Page::Run);
     shell.click("Replace the file with this fight");
     let note = folder.join("Notes/Emberfall Rumours.md");
     let words = fs::read_to_string(&note).unwrap() + "\nThe bell rang twice at dusk.\n";
@@ -689,6 +707,9 @@ fn the_strip_runs_the_fight_from_other_pages() {
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(shell.expect_unclipped("id:nav-Encounters"), rail);
     shell.expect_no_target("id:run-strip-undo", "it takes back only a Next turn");
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
     let next = shell.expect_unclipped("id:run-strip-next-turn");
     shell.click("id:run-strip-next-turn");
     assert_ne!(turn(&mut shell).unwrap(), current);
@@ -702,7 +723,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
         current,
         "the strip can undo a turn"
     );
-    shell.press("ctrl-shift-z");
+    shell.press("ctrl-shift-z ctrl-shift-z");
     shell.click("id:run-strip-undo");
     assert_eq!(turn(&mut shell).unwrap(), current);
     assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
@@ -765,6 +786,12 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.click("Undo: 3 loot rolls");
     assert!(loot(&mut shell).is_empty() && read() == written);
     shell.expect_words("The session note differs from the fight.");
+    shell.press("ctrl-z");
+    assert!(
+        loot(&mut shell) == rolled && read() == written,
+        "Undo of the button restores loot and keeps rewards"
+    );
+    shell.press("ctrl-shift-z");
     let redo = shell.read_run(|run| run.redo_label().unwrap());
     shell.click(&redo);
     assert_eq!(loot(&mut shell), rolled);

@@ -76,6 +76,8 @@ impl Site {
             On(Timeline) => (
                 Timeline.name(),
                 app.page == Timeline
+                    || (app.lookup.on_trackers() || app.page == Screen)
+                        && app.trackers.shows_event(id)
                     || plan && !group && app.timeline.shows_act(owner, session)
                     || app.page == Sessions && !plan && app.sessions.event_act == Some(id)
                     || app.page == Screen && pages::screen::shows_rest(root, id),
@@ -158,7 +160,11 @@ impl Site {
             ),
             Fight => (
                 Run.name(),
-                app.page == Run || pages::run::strip_height(root).is_some(),
+                app.page == Run
+                    || app
+                        .encounters
+                        .run()
+                        .is_some_and(|run| run.strip_undo() == Some(id)),
             ),
             CampaignList => (Settings.name(), account),
             CampaignForm => {
@@ -171,12 +177,17 @@ impl Site {
                         || campaign(CampaignTab::Link) && editing && c.editing_active(),
                 )
             }
-            InCampaign(tab) => {
-                let made = tab == CampaignTab::RunSettings
-                    && app.lookup.on_trackers()
+            InCampaign(CampaignTab::RunSettings) => {
+                let tab = if crate::encounters::Encounters::rules_form(owner) {
+                    CampaignTab::RunSettings
+                } else {
+                    CampaignTab::Link
+                };
+                let made = app.lookup.on_trackers()
                     && app.encounters.made_rule().is_some_and(|act| act.id == id);
                 (Campaign.name(), campaign(tab) || made)
             }
+            InCampaign(tab) => (Campaign.name(), campaign(tab)),
             DraftReview => ("Discarded drafts", false),
         }
     }
@@ -184,7 +195,7 @@ impl Site {
 
 enum Command {
     Find(bool, Option<Choice>),
-    Take(ResultOrder, bool, Option<String>),
+    Take(ResultOrder, Option<String>),
 }
 
 impl Command {
@@ -197,7 +208,7 @@ impl Command {
                     owner: owner.into(),
                 });
             }
-            Self::Take(id, _, why) => *why = travel(owner, store, *id, true),
+            Self::Take(id, why) => *why = travel(owner, store, *id, true),
         }
     }
 
@@ -210,10 +221,7 @@ impl Command {
                     owner: String::new(),
                 });
             }
-            Self::Take(_, redo, why) => {
-                *why = run.travel(*redo).err();
-                run.error.clone_from(why);
-            }
+            Self::Take(id, why) => *why = run.take_action(*id),
         }
     }
 }
@@ -238,7 +246,6 @@ stores! { |r, q|
     On(Sessions) => q.visit(&mut r.app.sessions, |s| &mut s.acts),
     Thread => q.visit(&mut r.app.sessions, |s| &mut s.thread_acts),
     On(Timeline) => q.visit(&mut r.app.timeline, |s| &mut s.acts),
-    Trackers => q.visit(&mut r.app, |s| &mut s.tracker_events),
     Trackers => q.visit(&mut r.app.trackers, |s| &mut s.acts),
     History => q.visit(&mut r.app.trackers, |s| &mut s.deleted),
     On(World) => q.visit(&mut r.app.world_page, |s| &mut s.acts),
@@ -326,11 +333,7 @@ impl SplatRoot {
             };
             Some((step, *site, *visit))
         });
-        let next = if redo {
-            entries.min_by_key(|e| e.0.id)
-        } else {
-            entries.max_by_key(|e| e.0.id)
-        };
+        let next = ResultOrder::pick(entries, redo, |e| e.0.id);
         let verb = if redo { "redo" } else { "undo" };
         let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
@@ -358,11 +361,12 @@ impl SplatRoot {
             }
             _ => {}
         }
-        let mut command = Command::Take(id, redo, None);
+        let mut command = Command::Take(id, None);
         visit(self, &mut command);
-        let Command::Take(_, _, why) = command else {
+        let Command::Take(_, why) = command else {
             unreachable!()
         };
-        why
+        // A visible owner already shows the reason beside its retry button.
+        why.filter(|_| !here)
     }
 }

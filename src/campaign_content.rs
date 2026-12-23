@@ -439,10 +439,12 @@ struct Check {
     writing: Option<ResultOrder>,
 }
 
-type Checked = (
-    Option<(Applied, Option<Undone>)>,
-    Result<Vec<Proposal>, String>,
-);
+type Checked = (Option<Change>, Result<Vec<Proposal>, String>);
+
+enum Change {
+    Applied(Applied),
+    Undone(Undone),
+}
 
 enum Act {
     Apply(Vec<Proposal>),
@@ -1116,7 +1118,7 @@ impl CampaignContent {
     ) {
         let modules = campaigns.modules().to_vec();
         let writing = act.as_ref().map(|act| match act {
-            Act::Apply(_) => ResultOrder::issue(),
+            Act::Apply(_) => ResultOrder::step(),
             Act::Undo(id, _) => *id,
         });
         let receiver = ctx.background(move || {
@@ -1127,14 +1129,11 @@ impl CampaignContent {
                     .and_then(|cache| cache.load_all(campaign.id, remote)),
             };
             let done = match (act, &records) {
-                (Some(Act::Undo(_, applied)), _) => {
-                    let undone = applied.undo();
-                    Some((applied, Some(undone)))
-                }
+                (Some(Act::Undo(_, applied)), _) => Some(Change::Undone(applied.undo())),
                 (Some(Act::Apply(chosen)), Ok(records)) => {
                     let to = destinations();
                     let applied = campaign_package::apply(&campaign.path, &to, records, &chosen);
-                    Some((applied, None))
+                    Some(Change::Applied(applied))
                 }
                 _ => None,
             };
@@ -1173,8 +1172,12 @@ impl CampaignContent {
         };
         review.rows.sort_by_key(|change| change.blocked.is_some());
         let clean = match (ticket, done) {
-            (Some(id), Some((applied, None))) => self.show_applied(id, applied),
-            (Some(id), Some((applied, Some(undone)))) => self.show_undone(id, applied, undone),
+            (Some(id), Some(Change::Applied(applied))) => self.show_applied(id, applied),
+            (Some(id), Some(Change::Undone(undone))) => self.show_undone(id, undone),
+            (Some(id), None) => {
+                self.acts.answered(id, review.failure.clone());
+                false
+            }
             _ => false,
         };
         clean && self.review.failure.is_none()
@@ -1221,6 +1224,7 @@ impl CampaignContent {
                     if page.review.checking() {
                         return Err("Wait for the check to finish.".into());
                     }
+                    page.acts.wait(id);
                     page.undo_apply = Some((id, applied.clone()));
                     Ok(())
                 });
@@ -1233,7 +1237,7 @@ impl CampaignContent {
         clean
     }
 
-    fn show_undone(&mut self, id: ResultOrder, applied: Applied, undone: Undone) -> bool {
+    fn show_undone(&mut self, id: ResultOrder, undone: Undone) -> bool {
         let why = match undone {
             Undone::Done { kept, faults } => {
                 self.refresh_pending = true;
@@ -1243,6 +1247,7 @@ impl CampaignContent {
                 });
                 let left: Vec<_> = kept.chain(faults).collect();
                 let words = format!("Apply undone. {}", left.join(" "));
+                self.acts.answered(id, None);
                 self.acts.say("apply", words.trim_end());
                 return left.is_empty();
             }
@@ -1256,8 +1261,8 @@ impl CampaignContent {
             ),
             Undone::Refused(why) => why,
         };
-        self.show_applied(id, applied);
-        self.acts.refuse(format!("Undo did not work: {why}"));
+        self.acts
+            .answered(id, Some(format!("Undo did not work: {why}")));
         false
     }
 }

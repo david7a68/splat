@@ -213,15 +213,15 @@ pub(crate) fn keep_place(root: &mut SplatRoot) -> &mut Trackers {
 
 pub(crate) fn results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let app = &root.app;
-    let events = app.tracker_events.newest_first();
-    let events =
-        events.filter(|act| act.refused.is_some() || app.timeline.position(&act.object).is_some());
     let mut lines = kit::acts(
         "tracker-events",
-        events,
+        app.timeline
+            .acts
+            .newest_first()
+            .filter(|act| app.trackers.shows_event(act.id)),
         cx,
-        |root| &mut root.app,
-        |app| &mut app.tracker_events,
+        |root| &mut root.app.timeline,
+        |book| &mut book.acts,
     );
     lines.extend(kit::acts(
         "trackers-acts",

@@ -911,7 +911,8 @@ with earlier ones under **N older results**. A refusal belongs to the open objec
 other actions, such as `Update N links`. Closing a message leaves its step available from the keyboard.
 
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
-A button takes back its own change, even out of order. A step that fails leaves the key order.
+A button takes back its own change. If it takes back an earlier swap, Ctrl+Z reverses the button press.
+A step that fails leaves the key order.
 Keep the reason with the result and its Undo until dismissed. Check the object, dependencies and drafts
 before writing. Keep later words. An action with no Undo asks first.
 
@@ -920,12 +921,13 @@ ends Redo. If its page or panel is hidden, the first press names the action and 
 to act. A plan shows the steps of its own session. Other input cancels this choice. Holding the key
 acts once. A text field, note editor or Find field keeps its own keys. On Run, a running fight
 has both keys to itself. In setup, after the fight and from the strip, its steps take their place
-among all changes. A dialog takes neither key.
+among all changes. The strip shows only the turn it can undo. A dialog takes neither key.
 
 Call `Acts::swap` after a change. Capture the object, its old value and the expected new value.
 The closure checks and swaps the values on success. Use the same closure in both directions.
 Register each store and its page in `kit::undo_key`. Each keeps up to 100 steps until the campaign
-changes or closes. For a delayed write, reserve its ticket at the press and publish it on success.
+changes or closes. A delayed write ends Redo at the press. Keep the same ticket for its reply.
+Use `Acts::wait` and `Acts::answered` for an Undo that must wait for a reply.
 During conversion the one-way actions have no Redo. Those recorded by `done`
 end on `changed`. A `checked` action checks its own saved values and can follow another on the same object.
 

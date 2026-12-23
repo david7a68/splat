@@ -16,11 +16,53 @@ enum Kind {
     Swap,
 }
 
-#[derive(Default)]
-struct Ticket {
-    id: ResultOrder,
-    // The latest issued step when this ticket was taken back.
+/// The key order of a swap, including a press of its button. Both tickets refer
+/// to the same change. A new action in any store ends a pending Redo.
+#[derive(Clone, Copy, Default)]
+pub struct Position {
     back: Option<ResultOrder>,
+    button: Option<(ResultOrder, Option<ResultOrder>)>,
+}
+
+impl Position {
+    pub fn live(self) -> bool {
+        self.back.is_none_or(|at| at == ResultOrder::latest())
+    }
+
+    fn applied(self) -> bool {
+        self.back.is_none() && self.button.is_none_or(|(_, back)| back.is_some())
+    }
+
+    pub fn owns(self, id: ResultOrder) -> bool {
+        self.button.is_some_and(|(ticket, _)| ticket == id)
+    }
+
+    pub fn key(self, id: ResultOrder, redo: bool) -> Option<ResultOrder> {
+        match self.button {
+            Some((ticket, None)) => (!redo).then_some(ticket),
+            Some((ticket, Some(at)))
+                if redo && self.back.is_none() && at == ResultOrder::latest() =>
+            {
+                Some(ticket)
+            }
+            _ => (self.back.is_some() == redo && self.live()).then_some(id),
+        }
+    }
+
+    /// A key moves its ticket. A button that takes back an applied change is a new action.
+    pub fn moved(&mut self, key: Option<ResultOrder>) {
+        if let Some(key) = key {
+            let back = match &mut self.button {
+                Some((id, back)) if *id == key => back,
+                _ => &mut self.back,
+            };
+            *back = back.is_none().then(ResultOrder::latest);
+        } else {
+            let ticket = ResultOrder::step();
+            self.button = self.applied().then_some((ticket, None));
+            self.back = None;
+        }
+    }
 }
 
 pub struct Act<W: ?Sized> {
@@ -41,9 +83,8 @@ pub struct Act<W: ?Sized> {
     pub offers: Vec<(String, OfferFn<W>)>,
     kind: Kind,
     run: Option<UndoFn<W>>,
-    back: Option<ResultOrder>,
-    // Taking this act back by button is itself an act, sharing the same swap.
-    button: Option<Ticket>,
+    position: Position,
+    waiting: Option<Position>,
 }
 
 /// Keep the result and its step together. Call swap once after a change. Capture the object
@@ -111,7 +152,7 @@ impl<W: ?Sized> Acts<W> {
         label: impl Into<String>,
         undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
-        self.done_at(ResultOrder::issue(), object, words, label, undo);
+        self.done_at(ResultOrder::step(), object, words, label, undo);
     }
 
     pub fn done_at(
@@ -123,7 +164,7 @@ impl<W: ?Sized> Acts<W> {
         undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
         self.push(
-            id.publish(),
+            id,
             object.to_string(),
             words.into(),
             Kind::UntilChanged,
@@ -150,7 +191,7 @@ impl<W: ?Sized> Acts<W> {
         label: impl Into<String>,
         swap: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
-        self.swap_at(ResultOrder::issue(), object, words, label, swap);
+        self.swap_at(ResultOrder::step(), object, words, label, swap);
     }
 
     pub fn swap_at(
@@ -199,8 +240,8 @@ impl<W: ?Sized> Acts<W> {
             offers: Vec::new(),
             kind,
             run,
-            back: None,
-            button: None,
+            position: Position::default(),
+            waiting: None,
         });
     }
 
@@ -283,10 +324,7 @@ impl<W: ?Sized> Acts<W> {
 
     pub fn newest_first(&self) -> impl Iterator<Item = &Act<W>> {
         self.here.iter().rev().filter(|a| {
-            a.refused.is_some()
-                || (!a.replaced
-                    && a.back.is_none()
-                    && a.button.as_ref().is_none_or(|b| b.back.is_some()))
+            a.waiting.is_none() && (a.refused.is_some() || !a.replaced && a.position.applied())
         })
     }
 
@@ -307,38 +345,49 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// Reserve the move now. A failed write puts its button back in the same direction.
+    pub fn wait(&mut self, id: ResultOrder) -> bool {
+        let act = self
+            .here
+            .iter_mut()
+            .find(|a| a.id == id)
+            .expect("the step in progress");
+        act.waiting = Some(act.position);
+        act.position.applied()
+    }
+
+    pub fn answered(&mut self, id: ResultOrder, why: Option<String>) -> bool {
+        let Some(act) = self.here.iter_mut().find(|a| a.id == id) else {
+            return false;
+        };
+        let Some(was) = act.waiting.take() else {
+            return false;
+        };
+        if let Some(why) = why {
+            act.position = was;
+            act.refused = Some(why);
+            act.dismissed = false;
+        } else if act.kind != Kind::Swap {
+            self.here.retain(|a| a.id != id);
+        }
+        true
+    }
+
     /// A new step in any store ends the old Redo branch, even if it has since gone.
     pub fn next(&mut self, redo: bool) -> Option<(ResultOrder, &str, &str)> {
-        let latest = ResultOrder::latest();
-        self.here.retain_mut(|a| {
-            a.button
-                .take_if(|b| b.back.is_some_and(|last| last < latest));
-            a.refused.is_some() || a.back.is_none_or(|last| last >= latest)
-        });
+        self.here
+            .retain(|a| a.refused.is_some() || a.waiting.is_some() || a.position.live());
         let steps = self
             .here
             .iter()
-            .filter(|a| a.id > self.ended && a.refused.is_none())
+            .filter(|a| a.id > self.ended && a.refused.is_none() && a.waiting.is_none())
             .filter_map(|a| {
-                let words = a.undo.as_deref()?;
-                let id = match &a.button {
-                    Some(b) if b.back.is_none() => (!redo).then_some(b.id),
-                    Some(b) if redo && a.back.is_none() => Some(b.id),
-                    _ => (a.back.is_some() == redo).then_some(a.id),
-                };
-                id.map(|id| {
-                    (
-                        id,
-                        if id == a.id { a.words.as_str() } else { words },
-                        a.owner.as_deref().unwrap_or(&a.object),
-                    )
-                })
+                let undo = a.undo.as_deref()?;
+                let id = a.position.key(a.id, redo)?;
+                let words = if id == a.id { a.words.as_str() } else { undo };
+                Some((id, words, a.owner.as_deref().unwrap_or(&a.object)))
             });
-        if redo {
-            steps.min_by_key(|s| s.0)
-        } else {
-            steps.max_by_key(|s| s.0)
-        }
+        ResultOrder::pick(steps, redo, |s| s.0)
     }
 }
 
@@ -361,16 +410,15 @@ pub fn travel<W: ?Sized>(
     let act = acts(world)
         .here
         .iter_mut()
-        .find(|a| a.id == id || a.button.as_ref().is_some_and(|b| b.id == id))?;
-    let swap = act.kind == Kind::Swap;
-    let (mut run, original, owner) = (act.run.take()?, act.id, act.owner.clone());
+        .find(|a| a.id == id || a.position.owns(id));
+    let ready = act.filter(|a| a.waiting.is_none());
+    let Some((mut run, original, owner)) =
+        ready.and_then(|a| Some((a.run.take()?, a.id, a.owner.clone())))
+    else {
+        return Some("That change is no longer available.".into());
+    };
     let why = run(world).err();
     let acts = acts(world);
-    if !swap && why.is_none() {
-        ResultOrder::step();
-        acts.here.retain(|a| a.id != original);
-        return None;
-    }
     let Some(at) = acts.here.iter().position(|a| a.id == original) else {
         if let Some(why) = &why {
             acts.refuse(why);
@@ -383,23 +431,14 @@ pub fn travel<W: ?Sized>(
     act.run = Some(run);
     act.refused = why.clone();
     if why.is_some() {
+        act.waiting = None;
         act.dismissed = false;
-    } else if by_key {
-        let back = match &mut act.button {
-            Some(b) if b.id == id => &mut b.back,
-            _ => &mut act.back,
-        };
-        *back = back.is_none().then(ResultOrder::latest);
+    } else if act.kind == Kind::Swap {
+        act.position.moved(by_key.then_some(id));
     } else {
-        let ticket = ResultOrder::step();
-        // The button on a failed Redo or inverse retries the move back to applied.
-        if act.back.take().is_some() || act.button.as_ref().is_some_and(|b| b.back.is_none()) {
-            act.button = None;
-        } else {
-            act.button = Some(Ticket {
-                id: ticket,
-                back: None,
-            });
+        ResultOrder::step();
+        if act.waiting.is_none() {
+            acts.here.remove(at);
         }
     }
     why
@@ -432,37 +471,98 @@ mod tests {
     }
 
     #[test]
-    fn a_button_keeps_its_place_and_a_new_step_ends_redo() {
-        let mut w = World::default();
-        let mut record = |name: &'static str| {
-            w.names.push(name);
-            w.acts.swap(name, "", name, move |w| {
-                if w.names.contains(&name) {
-                    w.names.retain(|other| *other != name);
-                } else {
-                    w.names.push(name);
-                }
-                Ok(())
-            });
-        };
-        record("A");
-        record("B");
-        let a = w.acts.of("A").unwrap().id;
-        undo(&mut w, |w| &mut w.acts, a);
-        let mut states = Vec::new();
-        for redo in [false, false, false, true, true, true, false] {
-            if let Some((id, ..)) = w.acts.next(redo) {
-                travel(&mut w, |w| &mut w.acts, id, true);
-            }
-            states.push(w.names.concat());
-            w.acts.say("notice", "Ready.");
+    fn two_stores_follow_one_list() {
+        const LEN: usize = 5;
+        #[derive(Default)]
+        struct Desk {
+            stores: [Acts<Desk>; 2],
+            values: [bool; LEN],
         }
-        let mut other = World::default();
-        other.acts.done("C", "", "C", |_| Ok(()));
-        drop(other);
-        let dead = w.acts.next(true).is_none();
-        let order = ["BA", "A", "", "A", "AB", "B", "BA"];
-        assert!(states == order && dead, "ticket order and dead Redo");
+        // Each entry in the list flips one value. An older button appends another flip.
+        // A refusal drops the entry without changing its value.
+        for mut code in 0..7usize.pow(LEN as u32) {
+            let moves = [(); LEN].map(|_| {
+                let action = code % 7;
+                code /= 7;
+                action
+            });
+            let mut desk = Desk::default();
+            let mut values = [false; LEN];
+            let mut list = Vec::<(ResultOrder, usize, usize)>::new();
+            let mut cursor = 0;
+            for (slot, action) in moves.into_iter().enumerate() {
+                match action {
+                    0 | 1 | 5 => {
+                        let store = usize::from(action == 1);
+                        desk.values[slot] = true;
+                        desk.stores[store].swap(slot, "", "Undo", move |desk| {
+                            if action == 5 {
+                                return Err("Changed.".into());
+                            }
+                            desk.values[slot] ^= true;
+                            Ok(())
+                        });
+                        values[slot] = true;
+                        list.truncate(cursor);
+                        list.push((ResultOrder::latest(), store, slot));
+                        cursor += 1;
+                    }
+                    2..=4 => {
+                        let target = match action {
+                            2 => list[..cursor].last(),
+                            3 => list.get(cursor),
+                            _ => list[..cursor.saturating_sub(1)]
+                                .iter()
+                                .find(|e| values[e.2]),
+                        };
+                        let Some(&(id, store, at)) = target else {
+                            continue;
+                        };
+                        let why = travel(&mut desk, |d| &mut d.stores[store], id, action != 4);
+                        assert_eq!(why.is_some(), moves[at] == 5, "{moves:?}");
+                        if why.is_some() {
+                            list.retain(|e| e.0 != id);
+                            cursor -= 1;
+                        } else {
+                            values[at] ^= true;
+                            if action == 4 {
+                                list.truncate(cursor);
+                                list.push((ResultOrder::latest(), store, at));
+                            }
+                            if action == 2 {
+                                cursor -= 1;
+                            } else {
+                                cursor += 1;
+                            }
+                        }
+                    }
+                    _ => {
+                        desk.stores[1].clear();
+                        cursor = list[..cursor].iter().filter(|e| e.1 == 0).count();
+                        list.retain(|e| e.1 == 0);
+                    }
+                }
+                assert_eq!(desk.values, values, "{moves:?} at {slot}");
+                for redo in [false, true] {
+                    let keys = desk
+                        .stores
+                        .iter_mut()
+                        .enumerate()
+                        .filter_map(|(i, store)| store.next(redo).map(|s| (s.0, i)));
+                    let got = ResultOrder::pick(keys, redo, |s| s.0);
+                    let want = if redo {
+                        list.get(cursor)
+                    } else {
+                        list[..cursor].last()
+                    };
+                    assert_eq!(
+                        got,
+                        want.map(|e| (e.0, e.1)),
+                        "{moves:?} at {slot}, redo {redo}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

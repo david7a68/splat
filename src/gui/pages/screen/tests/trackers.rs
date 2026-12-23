@@ -506,4 +506,8 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     assert_eq!((events(&mut shell), clock(&mut shell)), (before, now));
     shell.click_through(&["Add to Timeline", "Show event"]);
     assert_eq!(shell.page(), Page::Timeline);
+    shell.click(&undo);
+    shell.click("DM screen");
+    shell.press("f6 ctrl-z");
+    assert_eq!(clock(&mut shell), now - 10, "one ticket for the event");
 }

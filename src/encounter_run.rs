@@ -244,7 +244,6 @@ pub struct Run {
     fault: Option<Fault>,
     steps: Vec<Step>,
     undone: Vec<Step>,
-    undone_at: ResultOrder,
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
     revision: Revised<u64>,
@@ -728,7 +727,7 @@ impl Run {
                 if run.steps.last().map(|step| step.id) != Some(id) {
                     return Err("The fight changed after this.".into());
                 }
-                run.travel(false)
+                run.travel(false, None)
             });
         if let Some((first, before, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {

@@ -6,6 +6,8 @@ use super::*;
 pub(super) struct Step {
     pub label: String,
     pub id: ResultOrder,
+    pub position: crate::design::acts::Position,
+    pub refused: bool,
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
     pub cast: Option<rolling::Cast>,

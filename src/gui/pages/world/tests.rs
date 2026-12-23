@@ -1583,6 +1583,19 @@ fn world_text_is_written_where_it_is_read() {
     shell.click("Text");
     shell.press("ctrl-z ctrl-s");
     expect_disk(&path, &logged, "6: Ctrl+Z does not take back the Log line");
+
+    shell.type_text(" Old draft.");
+    let updated = logged.replace("Typed once.", "Edited outside.");
+    std::fs::write(&path, &updated).unwrap();
+    shell.press("ctrl-s");
+    shell.click("Use disk version");
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" Keep this.");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("ctrl-z");
+    shell.expect_contains("The earlier draft is no longer available.");
+    assert!(draft(&mut shell, iselle).is_some_and(|s| s.ends_with(" Keep this.")));
 }
 
 #[test]

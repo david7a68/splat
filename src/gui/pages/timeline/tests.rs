@@ -323,11 +323,16 @@ fn add_to_keeps_the_live_session() {
         .into_iter()
         .find(|e| e.kind == Kind::LongRest)
         .unwrap();
-    shell.update_and_notify(|root| root.app.sessions.open(other));
+    shell.update_and_notify(|root| {
+        root.app.timeline.set_session(&added.id, Some(other));
+        root.app.sessions.open(other);
+    });
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let plan = shell
         .read_app(|app| app.sessions.agenda_open() && app.sessions.gv_selected() == Some(other));
     let has_rest = |shell: &mut Shell| events(shell).iter().any(|e| e.id == added.id);
+    shell.press("ctrl-z");
+    assert_eq!(event(&mut shell, &added.id).session, Some(playing));
     shell.press("ctrl-z");
     let kept = has_rest(&mut shell);
     shell.capture("undo__another-plan__1200x800");

@@ -344,7 +344,7 @@ pub(super) fn history(run: &Run, density: Density, cx: &mut Context<SplatRoot>) 
     let undo = kit::undo_button(
         button,
         super::on_run_plain(cx, move |run| {
-            run.undo();
+            run.undo_button();
             if running {
                 run.follow_with_keyboard();
             } else {
