@@ -1629,3 +1629,40 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     }
     assert!(lines.contains("Ability Modifier · Rule · D20 Tests › Ability Checks"));
 }
+
+#[test]
+fn a_row_names_the_end_of_its_folder_that_no_other_file_has() {
+    let campaign = Campaign::local(Uuid::new_v4(), "Marches", "/marches");
+    let cases: [&[(&str, &str)]; 6] = [
+        &[
+            ("Reach/East/Ada.md", "East/"),
+            ("Reach/West/Ada.md", "West/"),
+        ],
+        &[
+            ("Far/North/Old/Ada.md", "…/North/Old/"),
+            ("Far/South/Old/Ada.md", "…/South/Old/"),
+        ],
+        &[
+            ("East/Ada.md", "East/"),
+            ("Reach/East/Ada.md", "Reach/East/"),
+        ],
+        &[("Ada.md", "Main folder/"), ("Reach/Ada.md", "Reach/")],
+        &[
+            ("Reach/Ada.md", "Reach/Ada.md"),
+            ("Reach/Ada 2.md", "Ada 2.md"),
+            ("West/Ada.md", "West/"),
+        ],
+        &[("Reach/Ada.md", "")],
+    ];
+    for case in cases {
+        let note = |(path, _): &(&str, &str)| {
+            Note::read(Owner::Campaign(campaign.clone()), path, rule("Ada"))
+        };
+        let loaded = Loaded::fixture(case.iter().map(note).collect());
+        for (at, (path, end)) in case.iter().enumerate() {
+            let place = (Scope::Uses, Section::Rules);
+            let line = loaded.row_line(at, (place, None), None);
+            assert_eq!(line.folder.unwrap_or_default(), *end, "{path}");
+        }
+    }
+}

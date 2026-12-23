@@ -45,6 +45,7 @@ use uuid::Uuid;
 pub const BUILTIN_NAME: &str = "D&D 2024 · SRD 5.2.1";
 pub const BUILTIN_SHORT: &str = "SRD";
 pub const SAME_ENTRY: &str = "Same entry in two files";
+pub const MADE_HERE: &str = "Made for this campaign";
 pub const NOTE_CHANGED: &str = "This entry changed on disk.";
 
 #[derive(
@@ -135,6 +136,37 @@ pub fn name_list(names: &[String]) -> String {
     splat_campaign::and_list(shown)
 }
 
+/// The shortest end of a file's folder that no other file has: `East/`, or `…/East/Old/`. Two files
+/// of one folder have their file names.
+fn path_end(path: &str, others: &[&str]) -> String {
+    fn folder(path: &str) -> &str {
+        path.rsplit_once('/').map_or("", |(folder, _)| folder)
+    }
+    let beside = others.iter().any(|other| folder(other) == folder(path));
+    let place = |path: &str| {
+        if beside {
+            path.len()
+        } else {
+            folder(path).len()
+        }
+    };
+    let own: Vec<_> = path[..place(path)].rsplit('/').collect();
+    let same = |other: &&str| {
+        let other = other[..place(other)].rsplit('/');
+        own.iter().zip(other).take_while(|(a, b)| *a == b).count()
+    };
+    let shown = others.iter().map(same).max().unwrap_or_default() + 1;
+    let mut end: Vec<_> = own.iter().take(shown).rev().copied().collect();
+    if shown > 1 && shown < own.len() {
+        end.insert(0, "…");
+    }
+    match end.join("/") {
+        end if beside => end,
+        end if end.is_empty() => "Main folder/".to_owned(),
+        end => format!("{end}/"),
+    }
+}
+
 /// An encounter lists this creature, or the slot of this NPC.
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
     let fights = entry.kind == "world" && crate::world::fights(entry);
@@ -204,7 +236,7 @@ pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
             let package = campaigns.registered_module(id);
             package.map_or("A package", |package| package.name.as_str())
         }
-        Scope::Campaign => "Made for this campaign",
+        Scope::Campaign => MADE_HERE,
     };
     name.to_owned()
 }
@@ -783,19 +815,19 @@ impl Loaded {
             }
         };
         let folder = match &note.owner {
-            Owner::Campaign(_) if peers.any(|peer| peer.owner.key() == note.owner.key()) => {
-                let folder = note.path.rsplit_once('/').map(|(folder, _)| folder);
-                Some(folder.unwrap_or("Main folder").to_owned())
+            Owner::Campaign(_) => {
+                let here = peers.filter(|peer| peer.owner.key() == note.owner.key());
+                let here: Vec<_> = here.map(|peer| peer.path.as_str()).collect();
+                (!here.is_empty()).then(|| path_end(&note.path, &here))
             }
             Owner::Package(module) => {
                 let mut owners = self.owners.iter();
                 owners
                     .any(|other| other.source() == module.name && *other != note.owner)
-                    .then(|| note.owner.folder())
+                    .then(|| format!("{}/", note.owner.folder()))
             }
-            _ => None,
+            Owner::Builtin => None,
         };
-        let folder = folder.map(|folder| format!("{folder}/"));
         // Rules of one chapter can have one name: the heading near each tells them apart.
         let twins = self.at(What::Name, &note.name().to_lowercase()).iter();
         let twins = twins.filter(|&&twin| twin != at && self.notes[twin].owner == note.owner);
