@@ -506,8 +506,8 @@ fn a_heading_that_is_not_there_can_be_added() {
     // The events of the evening go in with one press while the section is empty.
     load_session(&mut shell, "## What happened\n## Loot\nGold\n");
     shell.expect_no_target("Add the events so far", "there are none");
-    let session = shell.played_session();
     shell.update_app(|app| {
+        let session = app.sessions.gv_played();
         app.timeline.add(crate::timeline::Kind::LongRest, session);
     });
     shell.capture("screen-section-missing__02-events__1920x1080");
