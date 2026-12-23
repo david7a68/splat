@@ -123,7 +123,9 @@ pub(in crate::sessions) fn plain_words(
                 link = Some((shown.len(), dest_url));
             }
             Event::End(TagEnd::Link | TagEnd::Image) => {
+                // In a table a link has `\|` between its target and its words.
                 if let Some((from, target)) = link.take()
+                    && let target = target.trim_end_matches('\\')
                     && shown[from..] != *target
                 {
                     shown.insert_str(from, &format!("{target} ("));

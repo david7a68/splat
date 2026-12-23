@@ -1403,7 +1403,8 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
         draft.body.as_str().contains("Rain")
     }));
     // Another page keeps no Templates: Session is the note again.
-    shell.click_through(&["id:session-actions-button", "Templates", "World", "Session"]);
+    assert!(templates(&mut shell));
+    shell.click_through(&["World", "Session"]);
     assert!(!templates(&mut shell));
     // The key of the list says why it waits.
     shell.press("ctrl-n ctrl-\\");
