@@ -71,6 +71,7 @@ impl SplatRoot {
         let changed = app.recovery.follow(&app.ui_store, campaign.as_ref());
         if changed {
             app.library.release_forms();
+            app.tracker_forms.release();
         }
         let library = app.library.loaded.is_some() && !app.library.loading();
         let ready = (library, app.encounters.is_read());

@@ -662,8 +662,6 @@ struct Draw<'a> {
     details: Option<AnyElement>,
     /// The first Start or Resume of the plan is its primary action.
     primary: bool,
-    /// Why a group's editor did not open.
-    refused: Option<Uuid>,
 }
 
 impl Draw<'_> {
@@ -692,28 +690,27 @@ impl Draw<'_> {
 
     /// `Start another fight` and `Delete the saved run`.
     fn saved_items(
+        &self,
         saved: &SavedRunInfo,
         path: Option<&str>,
-        blocked: Option<&str>,
         cx: &Context<SplatRoot>,
     ) -> Vec<kit::MenuItem> {
         let another = path.map(|path| {
             kit::MenuItem::new(crate::encounters::START_ANOTHER_FIGHT)
                 .icon(icons::RUN)
+                .blocked((self.plan.fight_blocked)(saved.source, None))
                 .on_click(go(cx, PlanAct::StartFight(path.to_owned())))
         });
         let delete = saved.id.map(|_| {
             let run = saved.target();
             kit::MenuItem::new("Delete the saved run")
+                .blocked(self.plan.blocked.map(str::to_owned))
                 .removal()
                 .on_click(on(cx, move |sessions, book, plan| {
                     sessions.delete_run(&run, book, plan)
                 }))
         });
-        let items = another.into_iter().chain(delete);
-        items
-            .map(|item| item.blocked(blocked.map(str::to_owned)))
-            .collect()
+        another.into_iter().chain(delete).collect()
     }
 
     fn event(
@@ -766,8 +763,12 @@ impl Draw<'_> {
         if let Some(saved) = saved {
             let fight = event.run.and_then(|run| self.plan.fight_of_run.get(&run));
             let path = fight.map(|&at| self.plan.fights[at].path.as_str());
-            items.extend(Self::saved_items(saved, path, None, cx));
-            let resume = self.fight_button(&key, &label, PlanAct::Resume(saved.target()), cx);
+            items.extend(self.saved_items(saved, path, cx));
+            let target = saved.target();
+            let why = (self.plan.fight_blocked)(saved.source, Some(&target));
+            let resume = self
+                .fight_button(&key, &label, PlanAct::Resume(target), cx)
+                .blocked(why);
             actions.push(resume.into_any_element());
         } else if let Some((file, run)) = ended.and_then(|file| Some((file, file.id?))) {
             match sessions.plan_offer(&key, run, book) {
@@ -886,7 +887,12 @@ impl Draw<'_> {
         let plan = self.plan;
         let fight = &plan.fights[at];
         let running = plan.open_encounter == Some(fight.id);
-        let (words, strong) = fight_words(fight, day, running);
+        let shown = fight_words(plan, fight, line.name, day, running);
+        let line = Line {
+            name: shown.name,
+            ..line
+        };
+        let (words, strong) = (shown.words, shown.strong);
         let saved = fight.saved.as_ref();
         let second = if saved.is_some() && !running {
             kit::status(&kit::Status::new(icons::RUN, words, colors().muted)).into_any_element()
@@ -894,22 +900,22 @@ impl Draw<'_> {
             kit::text::with_strong(words, strong).into_any_element()
         };
         let path = fight.path.as_str();
-        let mut items = saved.map_or_else(Vec::new, |saved| {
-            Self::saved_items(saved, Some(path), plan.blocked, cx)
-        });
+        let mut items =
+            saved.map_or_else(Vec::new, |saved| self.saved_items(saved, Some(path), cx));
         let edit = kit::MenuItem::new("Edit encounter").icon(icons::EDIT);
         items.push(edit.on_click(go(cx, PlanAct::EditEncounter(fight.id))));
         items.push(remove);
         let start = (!running).then(|| {
+            let target = saved.map(SavedRunInfo::target);
+            let why = (plan.fight_blocked)(fight.id, target.as_ref());
             let start = || PlanAct::StartFight(path.to_owned());
-            let to = saved.map_or_else(start, |saved| PlanAct::Resume(saved.target()));
-            let button = self.fight_button(&line.key, &line.name, to, cx);
-            button
-                .blocked(plan.blocked.map(str::to_owned))
+            let to = target.map_or_else(start, PlanAct::Resume);
+            self.fight_button(&line.key, &line.name, to, cx)
+                .blocked(why)
                 .into_any_element()
         });
         let details = line.open.then(|| {
-            let members = fight.summary.members.iter();
+            let members = shown.members.iter();
             let to =
                 kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(fight.id));
             let read = id(format!("plan-read-encounter-{}", line.key));
@@ -937,15 +943,14 @@ impl Draw<'_> {
         let join_blocked = group.blocked_for(self.plan.arrivals_source);
         let warnings = group.warnings.iter().map(|warning| warning.text.clone());
         let problems = group.own_problems().into_iter().map(str::to_owned);
-        let refused = blocked.clone().filter(|_| self.refused == Some(group.id));
-        let warnings = warnings.chain(problems).chain(refused);
+        let warnings = warnings.chain(problems);
         let warnings = warnings.map(|words| kit::Message::new(kit::Tone::Warning, words).small());
         let second = kit::v_flex()
             .gap(XS)
             .child(small(format!("Group · {}", group.summary())))
             .children(warnings)
             .children(join_blocked.filter(|_| joins).map(small));
-        let edit = go(cx, PlanAct::EditGroup(group.path.clone()));
+        let edit = go(cx, PlanAct::EditGroup(group.id));
         let mut items = vec![remove.blocked(blocked.clone())];
         let act = if joins {
             let item = kit::MenuItem::new("Edit group").icon(icons::EDIT);
@@ -998,7 +1003,6 @@ fn plan_rows(
     let drawn = with_plan(root, |sessions, _, book, plan| {
         let session = sessions.gv_selected();
         let primary = !sessions.asks_to_record;
-        let refused = sessions.plan_group_refused;
         let view = sessions.plan_view();
         let shape = book.shape();
         let events = shape.of_session(session);
@@ -1012,7 +1016,6 @@ fn plan_rows(
             open: view.open.clone(),
             details,
             primary,
-            refused: refused.and_then(|(at, group)| (at == session).then_some(group)),
         };
         let mut handles = HashMap::new();
         let mut place = |ids: &Rc<[RowId]>, at: usize, name: &str, cx: &mut Context<SplatRoot>| {

@@ -818,6 +818,8 @@ pub struct FightRow {
     pub hp: Option<i64>,
     pub max_hp: Option<i64>,
     pub temporary_hp: i64,
+    /// Successes, then failures.
+    pub death_saves: (u64, u64),
     pub conditions: Vec<Condition>,
     pub present: bool,
     pub concentration: bool,
@@ -842,6 +844,7 @@ impl From<&Participant> for FightRow {
             hp: p.hp,
             max_hp: p.max_hp,
             temporary_hp: p.temporary_hp,
+            death_saves: (p.successes.into(), p.failures.into()),
             conditions: p.conditions.clone(),
             present: p.present,
             concentration: p.concentrates(),

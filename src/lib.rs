@@ -37,7 +37,9 @@ use splat_content_ui::{
     roll_table, rolls,
 };
 pub use splat_design::{design, state_context};
-use splat_encounters_ui::{encounter_run, encounter_settings::CombatFolder, encounters};
+use splat_encounters_ui::{
+    encounter_run, encounter_settings::CombatFolder, encounters, encounters::EncounterSection,
+};
 use splat_library_page::library;
 use splat_party::party;
 use splat_sessions_ui::{credentials, processing, sessions, sessions::page::PlanAct, timeline};
@@ -106,6 +108,7 @@ struct Splat {
     encounters: encounters::Encounters,
     lookup: lookup::Lookup,
     trackers: trackers::Trackers,
+    tracker_forms: trackers::form::Forms,
     tracker_events: design::Acts<Splat>,
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
@@ -173,6 +176,7 @@ impl Default for Splat {
             encounters: encounters::Encounters::with_world_notes(&world_notes),
             lookup: lookup::Lookup::with_world_notes(&world_notes),
             trackers: trackers::Trackers::with_ids(hermetic::new_uuid),
+            tracker_forms: Default::default(),
             tracker_events: Default::default(),
             sessions: Default::default(),
             timeline: Default::default(),
@@ -340,24 +344,6 @@ impl CampaignTab {
             Self::Packages => "Packages",
             Self::RunSettings => "Rules and runs",
             Self::Link => "Link and folder",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum EncounterSection {
-    #[default]
-    Ready,
-    Groups,
-    History,
-}
-
-impl EncounterSection {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Ready => "Ready to run",
-            Self::Groups => "Groups",
-            Self::History => "History",
         }
     }
 }
@@ -618,7 +604,6 @@ impl Splat {
             self.page == Page::Encounters && self.encounters.editor_open();
         let (played, played_id) = (self.sessions.current_link(), self.sessions.gv_played());
         let day = self.timeline.shape().day_now();
-        let start_blocked = self.encounters.plan_blocked();
         let run = self.encounters.run();
         let sides = run.map(|run| run.side_names());
         let in_run = run.map(|run| run.arrivals_in_run()).unwrap_or_default();
@@ -626,7 +611,6 @@ impl Splat {
         for reader in self.readers() {
             reader.played.clone_from(&played);
             reader.played_id = played_id;
-            reader.start_blocked = start_blocked;
             reader.day = day;
             reader.sides.clone_from(&sides);
             reader.run_owner = run_owner;
@@ -981,9 +965,11 @@ impl Splat {
             self.lookup.files_written(written);
             ctx.request_repaint();
         }
-        self.follow_plan_refusal();
         if self.page == Page::Encounters {
             self.encounters.on_page();
+            if !self.encounters.editor_open() {
+                self.reveal_encounter();
+            }
         } else {
             self.encounters.end_session_route();
         }
@@ -1020,9 +1006,7 @@ impl Splat {
             Ask::Encounters => self.page = Page::Encounters,
             Ask::NewEncounter => {
                 self.page = Page::Encounters;
-                if self.encounters.new_blocked().is_none()
-                    && self.encounters.first_unsaved().is_none()
-                {
+                if self.encounters.new_blocked().is_none() {
                     self.encounters.new_encounter();
                 }
             }
@@ -1065,7 +1049,11 @@ impl Splat {
                     reader.open_log(note, &log.name, &log.words, Some(log.session));
                 }
             }
-            Ask::PlanLink(link) => self.sessions.add_saved_to_plan(link),
+            Ask::PlanLink(session, link) => {
+                if self.sessions.gv_selected() == Some(session) {
+                    self.sessions.add_saved_to_plan(link);
+                }
+            }
             Ask::GroupRenamed(old, new) => self.sessions.rename_links(&old, &new),
             Ask::NpcMade(campaign, made) => {
                 let id = self.world_page.files.record(&campaign, made, None);
@@ -1129,8 +1117,8 @@ impl Splat {
 
     /// `from` is the session whose plan the editor goes back to.
     fn edit_encounter(&mut self, id: Uuid, from: Option<Uuid>) -> Result<(), String> {
-        if let Some(campaign) = self.campaigns.active_campaign() {
-            self.encounters.edit_from_plan(id, from, &campaign)?;
+        if self.campaigns.active_id().is_some() {
+            self.encounters.edit_from_plan(id, from)?;
             self.page = Page::Encounters;
         }
         Ok(())
@@ -1271,16 +1259,14 @@ impl Splat {
                 self.open_fight(|page, open| page.open_saved_run(&path, open))
             }
             PlanAct::NewFight => {
-                // Encounters shows the draft that refuses it.
                 let _ = self.encounters.new_from_plan(session);
                 self.page = Page::Encounters;
             }
             PlanAct::NewGroup => {
-                // The same value blocks the button, so a refusal needs no words.
-                let _ = self.encounters.new_group_in_plan();
+                let _ = self.encounters.new_group_in_plan(session);
                 self.sessions.group_session = session;
             }
-            PlanAct::EditGroup(path) => self.edit_plan_group(&path),
+            PlanAct::EditGroup(id) => self.edit_plan_group(id),
             PlanAct::EditEncounter(id) => {
                 if let Err(why) = self.edit_encounter(id, session) {
                     self.sessions.acts.refuse(why);
@@ -1298,30 +1284,13 @@ impl Splat {
         }
     }
 
-    fn edit_plan_group(&mut self, path: &str) {
-        let Some(campaign) = self.campaigns.active_campaign() else {
-            return;
-        };
+    fn edit_plan_group(&mut self, id: Uuid) {
         let session = self.sessions.gv_selected();
         self.sessions.group_session = session;
-        match self.encounters.open_group_in_plan(path, &campaign) {
+        match self.encounters.open_group_in_plan(id, session) {
             encounters::PlanOpen::Opened => {}
-            encounters::PlanOpen::Refused(_) => {
-                let group = self.encounters.plan_group_id(path);
-                self.sessions.plan_group_refused = group.map(|id| (session, id));
-            }
             encounters::PlanOpen::Failed => self.page = Page::Encounters,
         }
-    }
-
-    /// Another session, or nothing unsaved any more, ends the refusal.
-    fn follow_plan_refusal(&mut self) {
-        let shown = self.sessions.gv_selected();
-        let encounters = &self.encounters;
-        let refused = &mut self.sessions.plan_group_refused;
-        refused.take_if(|(session, group)| {
-            *session != shown || !encounters.plan_refusal_stands(*group)
-        });
     }
 
     fn act_on_fight(&mut self, act: encounters::ListAction) {
@@ -1342,6 +1311,10 @@ impl Splat {
             true => None,
             false => self.encounters.take_refusal(),
         };
+        if !started && why.is_none() && self.encounters.editor_open() {
+            self.page = Page::Encounters;
+            return;
+        }
         if self.page == Page::Screen {
             if !started {
                 let words = why.unwrap_or_else(|| "The fight did not start.".to_owned());
@@ -1428,7 +1401,13 @@ impl Splat {
         let trackers = &mut self.trackers;
         self.tracker_events
             .campaign(open.as_ref().map(|open| open.id));
-        trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        self.tracker_forms
+            .acts
+            .campaign(open.as_ref().map(|open| open.id));
+        let again = trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        if again && self.tracker_forms.blocked().is_some() {
+            self.tracker_forms.error = self.tracker_comment();
+        }
         self.old_session = self.sessions.current_dated().is_some();
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);

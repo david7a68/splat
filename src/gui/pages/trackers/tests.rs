@@ -210,23 +210,66 @@ fn the_first_house_rule() {
     shell.click("id:nav-lookup");
     assert!(shell.lookup_open() && !shell.trackers_open());
     shell.press("ctrl-t");
-    expect_focus(&mut shell, MAKE_HOUSE_RULE);
+    expect_focus(&mut shell, "New tracker");
     shell.capture("trackers__00-no-house-rules__1200x800");
-    let root = shell.campaign().path;
-    let manifest = fs::read(root.join("Campaign.md")).unwrap();
-    shell.click(MAKE_HOUSE_RULE);
+    let mut campaign = shell.campaign();
+    let root = campaign.path.with_file_name("Moved campaign");
+    let manifest = fs::read(campaign.path.join("Campaign.md")).unwrap();
+    shell.press("enter");
+    shell.type_text("Suspicion");
+    shell.replace_in("Start", "2?");
+    shell.type_in("Button 1", "Watch");
+    shell.type_in("Goal", "6");
+    shell.type_in("Remind me at", "1");
+    shell.type_in("Message", "Send a guard");
+    shell.press("escape");
+    shell.update_and_notify(|view| {
+        view.checkpoint_for_close();
+        fs::rename(&campaign.path, &root).unwrap();
+        campaign.path = root.clone();
+        view.app.campaigns.remove_from_splat(campaign.id);
+        view.app.campaigns.open_for_test(&campaign);
+    });
+    assert_eq!(
+        shell.read_app(|app| app.tracker_forms.drafts.len()),
+        1,
+        "one draft after a folder move"
+    );
+    shell = shell.reopen("trackers-empty");
+    shell.open_draft("Tracker drafts");
+    shell.click("Draft · Suspicion");
+    shell.press("ctrl-s");
+    shell.expect_words("Enter a whole number for Start.");
+    shell.replace_in("Start", "2");
+    shell.capture_step("tracker-form__resume");
+    shell.press("ctrl-s");
     assert!(shell.read_app(|app| app.trackers.in_play()));
-    shell.expect_bounds("Good deed", "Trackers shows the example tracker");
-    shell.expect_unclipped("Edit rule");
+    let note = root.join("House rules.md");
+    let words = fs::read_to_string(&note).unwrap();
+    assert!(
+        [
+            "name: Suspicion",
+            "start: 2",
+            "label: Watch",
+            "goal: 6",
+            "at: 1",
+            "say: Send a guard"
+        ]
+        .iter()
+        .all(|w| words.contains(w)),
+        "{words}"
+    );
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
-    shell.click("Undo add house rule note");
+    shell.click("Undo new tracker");
     assert!(!root.join("House rules.md").exists());
     assert_eq!(fs::read(root.join("Campaign.md")).unwrap(), manifest);
 
-    // The same step in Rules and runs. Switched off, the note is there to turn on.
+    // Rules and runs still offers the example. Switched off, the note is there to turn on.
     run_settings(&mut shell);
     let make = format!("id:run-make-rule-{}", shell.campaign().id);
     shell.click(&make);
+    shell.expect_bounds("Good deed", "Trackers shows the example tracker");
+    shell.expect_unclipped("Edit rule");
     assert_eq!(shell.page(), crate::Page::Campaign);
     shell.expect_bounds(
         "Undo add house rule note",
@@ -241,6 +284,240 @@ fn the_first_house_rule() {
     shell.expect_no_target(MAKE_HOUSE_RULE, "there is a note to turn on");
     shell.click(RULES_ROUTE);
     assert_eq!(shell.page(), crate::Page::Campaign);
+}
+
+#[test]
+fn undo_the_first_tracker_in_a_copy_leaves_the_original_campaign_alone() {
+    let mut shell = Shell::new("trackers-copy", Seed::Campaign);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.press("ctrl-t");
+    shell.click("New tracker");
+    shell.type_text("Suspicion");
+    shell.click("Save tracker");
+    let mut copy = shell.campaign();
+    let original = copy.path.clone();
+    copy.path = original.with_file_name("Copied campaign");
+    fs::create_dir(&copy.path).unwrap();
+    let files = ["Campaign.md", "House rules.md"];
+    let before = files.map(|name| fs::read(original.join(name)).unwrap());
+    for name in files {
+        fs::copy(original.join(name), copy.path.join(name)).unwrap();
+    }
+    shell.update_and_notify(|view| {
+        view.app.campaigns.remove_from_splat(copy.id);
+        view.app.campaigns.open_for_test(&copy);
+        view.app.read_files_again();
+    });
+    if !shell.trackers_open() {
+        shell.press("ctrl-t");
+    }
+    shell.click("Undo new tracker");
+    assert_eq!(shell.campaign().path, copy.path);
+    for (name, bytes) in files.into_iter().zip(before) {
+        assert_eq!(
+            fs::read(original.join(name)).unwrap(),
+            bytes,
+            "Undo in a copy changed the original {name}"
+        );
+    }
+    let rule = fs::read_to_string(copy.path.join("House rules.md")).unwrap();
+    assert!(!rule.contains("Suspicion") && rule.contains("trackers:"));
+}
+
+#[test]
+fn change_a_tracker() {
+    for (name, undo) in [
+        ("Suspicion", "Undo new tracker"),
+        ("Alarm", "Undo edit tracker"),
+    ] {
+        let mut shell = Shell::new("tracker-undo-draft", Seed::Campaign);
+        crate::gui::pages::encounters::tests::ready(&mut shell);
+        shell.press("ctrl-t");
+        shell.click("New tracker");
+        shell.type_text("Suspicion");
+        shell.press("enter");
+        if name == "Alarm" {
+            shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+            shell.type_text(name);
+            shell.press("enter");
+        }
+        let note = shell.campaign().path.join("House rules.md");
+        let original = fs::read_to_string(&note).unwrap();
+        shell.choose_menu(&format!("More actions for {name}"), "Edit tracker…");
+        shell.type_text("Patrols");
+        shell.press("escape");
+        shell.click(undo);
+        shell.expect_contains("Finish or discard the tracker draft first.");
+        shell.expect_unclipped("Open note");
+        assert_eq!(fs::read_to_string(&note).unwrap(), original);
+        fs::remove_file(&note).unwrap();
+        shell.reload_index(None);
+        shell.click(undo);
+        let offers = |app: &crate::Splat| {
+            let mut acts = app.tracker_forms.acts.newest_first();
+            acts.any(|act| !act.offers.is_empty())
+        };
+        assert!(!shell.read_app(offers), "the note went away outside");
+        fs::write(&note, &original).unwrap();
+        shell.reload_index(None);
+        shell.click("Draft · Patrols");
+        shell.click("Discard draft");
+        if name == "Suspicion" {
+            shell.click_through(&["1 older result", undo, "Undo discard tracker draft"]);
+            shell.expect_contains("The house rules changed.");
+            shell.expect_no_target("Draft · Patrols", "the tracker no longer exists");
+            shell.expect_no_target("Open note", "the note no longer exists");
+        }
+    }
+    let mut shell = Shell::new("tracker-changes", Seed::Campaign);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.press("ctrl-t");
+    shell.click("New tracker");
+    shell.type_text("Suspicion");
+    shell.type_in("Remind me at", "1");
+    shell.type_in("Message", "Send a guard");
+    shell.click("Save tracker");
+    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.click("+1");
+    let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), view.size.height));
+    shell.scroll(view.center(), up, gpui::Modifiers::default());
+    shell.expect_unclipped("Done: Send a guard");
+    let note = shell.campaign().path.join("House rules.md");
+    let read = || fs::read_to_string(&note).unwrap();
+    let original = read()
+        .replace("path=splat_members -->", "path=splat_members/trackers -->")
+        .replace("> trackers:\n", "");
+    let commented = original.replace("start: 0", "start: 0 # Keep the count");
+    fs::write(&note, &commented).unwrap();
+    shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+    shell.expect_contains("House rules.md has comments");
+    shell.click("id:tracker-open-note");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("House rules"));
+    shell.press("ctrl-t");
+    shell.choose_menu("More actions for Suspicion", "Delete tracker");
+    shell.expect_contains("House rules.md has comments");
+    shell.expect_unclipped("Open note");
+    shell.click("New tracker");
+    shell.expect_contains("House rules.md has comments");
+    shell.type_text("Rations");
+    let blocked = |shell: &mut Shell| shell.read_app(|app| app.tracker_forms.blocked().is_some());
+    assert!(blocked(&mut shell), "Save tracker says why it waits");
+    shell.press("enter");
+    shell.expect_contains("House rules.md has comments");
+    assert_eq!(read(), commented);
+    fs::write(&note, &original).unwrap();
+    shell.reload_index(None);
+    assert!(!blocked(&mut shell), "the comment is gone");
+    shell.click("Save tracker");
+    assert!(read().contains("name: Rations"), "{}", read());
+    shell.click("Undo new tracker");
+    assert_eq!(read(), original);
+    shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+    shell.type_text("Alarm");
+    shell.press("enter");
+    assert_eq!(
+        read(),
+        original.replace("Suspicion", "Alarm"),
+        "rename alone"
+    );
+    shell.click("New tracker");
+    shell.type_text("Rations");
+    shell.type_in("Remind me at", "1");
+    shell.press("enter");
+    shell.click_through(&["1 older result", "Undo edit tracker"]);
+    let both = read();
+    assert!(
+        both.contains("name: Rations")
+            && both.contains("name: Suspicion")
+            && !both.contains("Alarm"),
+        "{both}"
+    );
+    shell.choose_menu("More actions for Rations", "Delete tracker");
+    assert_eq!(read(), original, "remove only Rations");
+    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.click("Undo delete tracker");
+    assert_eq!(read(), both, "restore Rations");
+    shell.choose_menu("More actions for Rations", "Edit tracker…");
+    shell.type_text("Meals");
+    shell.replace_in("Remind me at", "3");
+    shell.press("enter");
+    let edited = read();
+    assert!(
+        edited.contains("Meals reached 3.") && edited.contains("Send a guard"),
+        "reminders after a rename"
+    );
+    shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+    shell.type_text("Patrols");
+    let outside = edited.replace("Suspicion", "Guards");
+    fs::write(&note, &outside).unwrap();
+    shell.press("enter");
+    assert!(
+        shell.has_text(|s| s.contains("changed")) && read() == outside,
+        "outside edit wins"
+    );
+    shell.press("escape");
+    shell.click("Draft · Patrols");
+    shell.press("ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Patrols"),
+        "recover a refused edit"
+    );
+    shell.press("escape");
+    // Another rule in play can use the same key. It has its own draft and Undo.
+    let id = shell.read_app(|app| app.trackers.rules.trackers[0].note.to_string());
+    let other = crate::character::stable_id("Other.md").to_string();
+    let dir = shell.campaign().path;
+    let copy = outside.replace(&id, &other).replace("Guards", "Wards");
+    fs::write(dir.join("Other.md"), &copy).unwrap();
+    let manifest = dir.join("Campaign.md");
+    fs::write(
+        &manifest,
+        fs::read_to_string(&manifest).unwrap().replace(&id, &other),
+    )
+    .unwrap();
+    shell.update_app(|app| app.read_files_again());
+    shell.choose_menu("More actions for Wards", "Edit tracker…");
+    shell.type_text("Wardens");
+    shell.press("enter");
+    assert!(
+        fs::read_to_string(dir.join("Other.md"))
+            .unwrap()
+            .contains("name: Wardens")
+            && read() == outside,
+        "the second rule owns its edit"
+    );
+    shell.click("Undo edit tracker");
+    assert_eq!(
+        fs::read_to_string(dir.join("Other.md")).unwrap(),
+        copy,
+        "the second rule owns its Undo"
+    );
+    // A flow mapping is readable. When it cannot take a new row, use the next rule.
+    let (head, body) = original.split_once(">   tracker_").unwrap();
+    let end = &body[body.find("> ```").unwrap()..];
+    let flow = format!("{head}> {{favor: {{name: Favor}}}}\n{end}");
+    fs::write(&note, &flow).unwrap();
+    let live = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        live.replace(&other, &format!("{id}\n- id: {other}")),
+    )
+    .unwrap();
+    shell.update_app(|app| app.read_files_again());
+    shell.expect_bounds("More actions for Favor", "the first rule is in play");
+    shell.click("New tracker");
+    shell.type_text("Torches");
+    shell.press("enter");
+    assert_eq!(read(), flow);
+    assert!(
+        fs::read_to_string(dir.join("Other.md"))
+            .unwrap()
+            .contains("name: Torches")
+    );
+    shell.click("Undo new tracker");
+    assert_eq!(fs::read_to_string(dir.join("Other.md")).unwrap(), copy);
 }
 
 /// Acts with their results: each tracker line keeps its own last Undo.
@@ -635,6 +912,25 @@ fn tracker_panel_layout() {
             shell.capture_step("tracker-panel__notice");
             press_in_place(shell, "Eat", 0);
             shell.capture_step("tracker-panel__held");
+            shell.click("More actions for Rations");
+            shell.capture_step("tracker-form__menu");
+            shell.click(Query::menu("Edit tracker…"));
+            shell.expect_unclipped("Save tracker");
+            shell.capture_step("tracker-form__edit");
+            shell.press("escape");
+            let path = shell.campaign().path.join("Tournament.md");
+            let original = fs::read_to_string(&path).unwrap();
+            fs::write(
+                &path,
+                original.replace("> trackers:", "> trackers: # manual"),
+            )
+            .unwrap();
+            shell.choose_menu("More actions for Rations", "Edit tracker…");
+            shell.expect_unclipped("id:tracker-open-note");
+            shell.expect_contains("Tournament.md has comments");
+            shell.capture_step("tracker-form__comments");
+            shell.press("escape");
+            fs::write(&path, original).unwrap();
             // The search: a line, a tracker, a day mark, nothing.
             shell.type_in("Find a tracker", "key");
             shell.expect_unclipped("Set value: Seals · Keyring");
@@ -657,10 +953,29 @@ fn tracker_panel_layout() {
                 root.app.timeline.save();
             });
             assert!(shell.has_text(|words| words.contains("Some notices may be missing")));
-            panel
+            let path = shell.campaign().path.join("Tournament.md");
+            let extra: String = (0..80)
+                .map(|i| format!(">   supply_{i}: {{name: Supply {i}}}\n"))
+                .collect();
+            let note = fs::read_to_string(path)
+                .unwrap()
+                .replace("> trackers:\n", &format!("> trackers:\n{extra}"));
+            shell.outside_change_of("Tournament.md", note.as_bytes(), |root| {
+                root.app.trackers.rules.def("supply_79").is_some()
+            });
+            shell.capture_step("tracker-panel__supplies");
+            (panel, shell.whole_rows("tracker-more-supply_"))
         },
     );
-    assert!(sizes.minimum.height < sizes.narrow.height);
-    assert!(sizes.compact.height < sizes.desktop.height);
-    assert!(sizes.desktop.height < sizes.full_4k.height);
+    for (smaller, larger) in [
+        (sizes.minimum, sizes.narrow),
+        (sizes.compact, sizes.desktop),
+        (sizes.desktop, sizes.full_4k),
+    ] {
+        assert!(smaller.0.height < larger.0.height);
+        assert!(
+            smaller.1 > 0 && smaller.1 < larger.1,
+            "{smaller:?} to {larger:?}"
+        );
+    }
 }

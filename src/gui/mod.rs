@@ -231,6 +231,7 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
+            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
             // A timed result that this key starts is born now, not at the last frame.
             ctx.tick_clock();
@@ -326,11 +327,8 @@ impl SplatRoot {
     }
 
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.app.page == Page::Run
-            && page == Page::Encounters
-            && let Some(active) = self.app.campaigns.active_campaign()
-        {
-            self.app.encounters.return_to(None, &active);
+        if self.app.page == Page::Run && page == Page::Encounters {
+            self.app.encounters.return_to(None);
         }
         self.app.page = page;
         self.copied = None;
@@ -641,6 +639,10 @@ impl SplatRoot {
         if edits {
             return false;
         }
+        if pages::party::escape_spell(self, window, cx) {
+            cx.notify();
+            return true;
+        }
         let run = self
             .app
             .encounters
@@ -674,6 +676,17 @@ impl SplatRoot {
         {
             app.lookup.close();
         } else {
+            if app.page == Page::Encounters
+                && !edits
+                && !kit::field::typing(window)
+                && app.encounters.editor_open()
+                && app.encounters.open.expanded.is_none()
+                && app.encounters.creature_form().is_none()
+            {
+                app.encounters.back();
+                cx.notify();
+                return true;
+            }
             return app.page == Page::Party && !edits && pages::party::escape(self, window, cx);
         }
         cx.notify();
@@ -858,6 +871,7 @@ impl SplatRoot {
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let copy = self.app.copy_dialog.is_some();
         let dialogs = [
+            pages::trackers::form::dialog(self, window, cx),
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
@@ -992,7 +1006,7 @@ impl Render for SplatRoot {
             .flex_row()
             // First, so a touchpad's scroll has its speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
-            .child(clock_on_press(self.ctx.clone()))
+            .child(on_press(self.ctx.clone(), cx))
             .child(rail)
             .child(main)
             .children(keys::layer(self, window, cx))
@@ -1095,14 +1109,17 @@ impl SplatRoot {
     }
 }
 
-/// A press can come long after the last frame. The frame clock moves to it, so a timed result
-/// that the press starts is not born old.
-fn clock_on_press(ctx: StateContext) -> impl IntoElement {
+/// Each press in the window, also on a raised element (a canvas card, a menu), where a listener
+/// of the surface gets none. A press can come long after the last frame. The frame clock moves to
+/// it, so a timed result that the press starts is not born old.
+fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
+    let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, _| root.places.pressed());
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
-        window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 down.tick_clock();
+                pressed(event, window, cx);
             }
         });
         window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {

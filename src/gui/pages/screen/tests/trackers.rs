@@ -82,8 +82,33 @@ fn a_quick_action_is_the_trackers_own_act() {
     shell.press("alt-1 ctrl-z");
     assert_eq!(clock(&mut shell), 0, "in the tile it is its Undo");
     shell.press("ctrl-t");
+    shell.choose_menu("More actions for Elapsed race time", "Edit tracker…");
+    shell.type_text("Lap time");
+    shell.press("enter");
+    shell.expect_bounds("More actions for Lap time", "the renamed tracker");
+    shell.press("ctrl-z");
+    shell.expect_bounds(
+        "More actions for Elapsed race time",
+        "Undo belongs to Trackers",
+    );
     shell.click(Query::under("trackers-scroll", "Enter room"));
     assert_eq!(newest(&mut shell), from_tile, "one change from both places");
+    shell.click("New tracker");
+    shell.type_text("Watch");
+    shell.press("enter");
+    shell.click("Set value: Watch");
+    shell.type_text("7");
+    assert_eq!(asking(&mut shell).as_deref(), Some("7"));
+    shell.choose_menu("More actions for Watch", "Delete tracker");
+    assert_eq!(asking(&mut shell), None);
+    shell.press("alt-1 1");
+    assert_eq!(
+        clock(&mut shell),
+        20,
+        "the deleted field no longer owns the digits"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(clock(&mut shell), 10);
     // An amount that waits in Trackers goes when Trackers does, and the digits act again.
     shell.click(Query::under("trackers-scroll", "Fight minute…"));
     shell.type_text("7");

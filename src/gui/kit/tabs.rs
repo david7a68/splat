@@ -208,6 +208,14 @@ impl RenderOnce for Segmented {
                 super::focus::own_handle(&id_for(key), window, cx).tab_stop(tab)
             })
             .collect();
+        // A tab that goes gives the keyboard to the chosen one.
+        let last = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "last".into());
+        let last = window.use_keyed_state(last, cx, |_, _| Vec::new());
+        let last = last.update(cx, |last, _| std::mem::replace(last, focus.clone()));
+        let gone = |tab: &FocusHandle| tab.is_focused(window) && !focus.contains(tab);
+        if let Some(chosen) = focus.get(self.chosen).filter(|_| last.iter().any(gone)) {
+            window.focus(chosen, cx);
+        }
         let tabs = self.register(focus.clone(), window, cx);
         let keys = move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
             let key = &event.keystroke;

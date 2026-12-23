@@ -174,14 +174,15 @@ impl Trackers {
         }
     }
 
-    /// Follow the campaign, its content and the ledger on disk. Called each frame.
+    /// Follow the campaign, its content and the ledger on disk. Called each frame. True when the
+    /// notes were read again.
     pub fn poll(
         &mut self,
         index: Option<Arc<dyn RuleSource>>,
         campaign: Option<&Campaign>,
         played: Option<Uuid>,
         timeline: Clock<'_>,
-    ) {
+    ) -> bool {
         if self.played != played {
             // A number typed for one session is never recorded in another.
             self.asking = None;
@@ -192,11 +193,15 @@ impl Trackers {
         if campaign.map(key) != self.campaign.as_ref().map(key) {
             self.change_campaign(campaign);
         }
-        let Some(campaign) = campaign else { return };
+        let Some(campaign) = campaign else {
+            return false;
+        };
         self.follow_clock(timeline);
-        if let Some(index) = index
-            && self.index.as_ref().map(|old| old.generation()) != Some(index.generation())
-        {
+        let read = index.filter(|index| {
+            self.index.as_ref().map(|old| old.generation()) != Some(index.generation())
+        });
+        let again = read.is_some();
+        if let Some(index) = read {
             self.manifest = Some(index.manifest(campaign));
             self.index = Some(index);
             self.rules = self.rules_now();
@@ -208,6 +213,7 @@ impl Trackers {
             self.last_check = Some(Instant::now());
             self.read_disk();
         }
+        again
     }
 
     fn change_campaign(&mut self, campaign: Option<&Campaign>) {
@@ -322,6 +328,7 @@ impl Trackers {
             *settles += 1;
             Changed::Yes
         });
+        self.asking.take_if(|ask| !ask.still_shown(&self.rules));
         self.state = replay(&self.rules, &self.ledger, &self.today);
         self.ended = self
             .ledger
@@ -363,7 +370,7 @@ impl Trackers {
         }
     }
 
-    fn rules_now(&self) -> Rules {
+    pub fn rules_now(&self) -> Rules {
         match (&self.campaign, &self.manifest, &self.index) {
             (Some(campaign), Some(Ok(manifest)), Some(index)) => {
                 rules_on_disk(campaign, manifest, index.as_ref())
@@ -557,8 +564,12 @@ impl Trackers {
     }
 
     fn ask(&mut self, asked: Asked, typed: String, from: &AskedIn) {
+        let Some(note) = asked.owner(&self.rules) else {
+            return;
+        };
         self.focus_asking = true;
         self.asking = Some(Asking {
+            note,
             asked,
             original: typed.clone(),
             typed,
@@ -613,7 +624,7 @@ impl Trackers {
                 self.act(from, (object, &name), None, act)
             }
         };
-        if !done {
+        if !done && asking.still_shown(&self.rules) {
             asking.invalid = amount.is_none();
             self.focus_asking = true;
             self.asking = Some(asking);

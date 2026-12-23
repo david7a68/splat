@@ -187,7 +187,7 @@ pub struct Report {
     pub limitations: Vec<String>,
 }
 
-fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
+pub fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
     Value::Mapping(items.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
 
@@ -987,6 +987,22 @@ fn inline_value(line: &str, value: &Value) -> Option<String> {
     Some(format!("{name}:{pad}{encoded}{}", &raw[end..]))
 }
 
+/// The key that a line of front matter starts, plain or in quotes.
+pub fn line_key(line: &str) -> Option<String> {
+    if line.starts_with([' ', '\t', '#', '-']) {
+        return None;
+    }
+    match serde_yaml_ng::from_str(line.split_once(':')?.0) {
+        Ok(Value::String(key)) => Some(key),
+        _ => None,
+    }
+}
+
+/// True for a line that can belong to the key above it.
+pub fn below_key(line: &str) -> bool {
+    line.is_empty() || line.starts_with([' ', '\t', '-', '#'])
+}
+
 pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
     use std::borrow::Cow;
     let text = crate::normalise_line_endings(text);
@@ -1006,10 +1022,7 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
     let mut positions = HashMap::new();
     let mut append = Vec::new();
     for (i, line) in front.split('\n').enumerate() {
-        if !line.starts_with([' ', '\t', '#', '-'])
-            && let Some((raw, _)) = line.split_once(':')
-            && let Ok(Value::String(key)) = serde_yaml_ng::from_str(raw)
-        {
+        if let Some(key) = line_key(line) {
             positions
                 .entry(key)
                 .and_modify(|at| *at = None)
@@ -1047,7 +1060,7 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
         lines[i] = encoded;
         for slot in &mut lines[i + 1..] {
             let Some(line) = slot else { continue };
-            if !line.is_empty() && !line.starts_with([' ', '\t', '-', '#']) {
+            if !below_key(line) {
                 break;
             }
             if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
