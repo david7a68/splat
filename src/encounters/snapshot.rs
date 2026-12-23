@@ -400,6 +400,11 @@ impl Snapshot {
             seen: text
                 .or(own.as_deref())
                 .map(|text| Print::of(text.as_bytes())),
+            changed: self
+                .catalogue
+                .file_path_of(entry.id)
+                .and_then(crate::hermetic::file_time)
+                .map_or(0, |time| time / (24 * 60 * 60)),
         }
     }
 

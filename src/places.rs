@@ -379,7 +379,8 @@ impl Splat {
         self.encounter_section = match self.encounters.reveal {
             Some(Reveal::Note(_, section)) => section,
             Some(Reveal::Run(_)) => EncounterSection::History,
-            None => return,
+            // The list finds the tab of the row.
+            Some(Reveal::Row(_)) | None => return,
         };
         self.encounter_search_origin = None;
     }

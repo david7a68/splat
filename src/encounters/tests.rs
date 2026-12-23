@@ -2630,6 +2630,7 @@ impl Desk {
         }
         let (book, planned) = (crate::timeline::Book::default(), Default::default());
         let body = self.page.list_body(&Story {
+            next: &[],
             events: &book,
             sessions: &Vec::new,
             planned: &planned,

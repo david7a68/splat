@@ -13,6 +13,7 @@ fn plain(path: String, id: Uuid, name: String) -> Template {
         difficulty: Default::default(),
         repeatable: false,
         seen: None,
+        changed: 0,
     }
 }
 

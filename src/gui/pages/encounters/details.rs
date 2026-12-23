@@ -71,9 +71,9 @@ pub(super) fn pane(
             let buttons = row.items.iter().enumerate().map(|(at, item)| {
                 let id = name_id(format!("{}:{at}", row.id));
                 let button = if at == 0 {
-                    kit::Button::primary(id, item.words)
+                    kit::Button::primary(id, item.words.clone())
                 } else {
-                    kit::Button::quiet(id, item.words)
+                    kit::Button::quiet(id, item.words.clone())
                 };
                 button
                     .key(list::key_words(item.key.expect("draft action")))
@@ -333,7 +333,7 @@ fn past_fight(
         .iter()
         .find(|item| matches!(item.action, ListAction::Run(_)));
     let start = another.map(|item| {
-        kit::Button::quiet("history-start", item.words)
+        kit::Button::quiet("history-start", item.words.clone())
             .blocked(item.blocked.clone())
             .on_click(act(cx, item.action.clone()))
     });

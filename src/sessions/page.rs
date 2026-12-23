@@ -269,6 +269,7 @@ pub struct Sessions {
     job: Option<(Job, Uuid)>,
     pub notices: Vec<Notice>,
     pub event_act: Option<design::ResultOrder>,
+    pub(super) planned_encounter: Option<String>,
     pub reading: Option<Reading>,
     pub reveal_recording: Option<PathBuf>,
     pub confirm_delete: Option<super::RecordingShown>,
