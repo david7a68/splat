@@ -559,12 +559,14 @@ fn place(root: &mut SplatRoot, id: &str, after: Option<&str>, order: &Shape) -> 
         return false;
     }
     let book = &mut root.app.timeline;
-    let from = book.position(id);
+    if let Some(at) = book.position(id) {
+        let before = book.events()[..at].last().map(|event| event.id.as_str());
+        if after == before || after == Some(id) {
+            return false;
+        }
+    }
     if let Err(why) = book.place(id, after) {
         book.acts.refuse(why);
-        return false;
-    }
-    if book.position(id) == from {
         return false;
     }
     root.app.timeline_page.reveal(id, book);

@@ -1176,6 +1176,73 @@ fn moving_and_adding_follow_the_event_on_disk() {
             assert_eq!(shell.expect_unclipped(&row(&original[52])).top(), top);
         }
     }
+
+    // Both gaps beside the event mean "leave it here". Keep the last real move and its Undo.
+    let (mut shell, original) = long_timeline("timeline-same-gaps", 5);
+    edit(&mut shell, &original[3], |event| event.kind = Kind::Travel);
+    shell.click(&row(&original[1]));
+    shell.press("alt-down");
+    let mut moved = original.clone();
+    moved.swap(1, 2);
+    let results = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.timeline
+                .acts
+                .newest_first()
+                .map(|act| act.id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let previous = results(&mut shell);
+    assert_eq!(previous.len(), 1);
+    for (at, action) in [
+        (2, "above"),
+        (2, "below"),
+        (2, "picker"),
+        (0, "above"),
+        (0, "alt-up"),
+        (4, "alt-down"),
+        (2, "filtered-down"),
+        (4, "alt-up"),
+        (4, "picker"),
+        (2, "below"),
+    ] {
+        let name = row(&moved[at]);
+        match action {
+            "above" | "below" => {
+                let bounds = shell.expect_unclipped(&name);
+                let y = if action == "above" {
+                    bounds.top() + px(1.)
+                } else {
+                    bounds.bottom() - px(1.)
+                };
+                let to = gpui::point(bounds.center().x, y);
+                shell.hold_and_move(bounds.center(), to);
+                shell.expect_target("Insertion line", "the drag is active");
+                shell.release(to);
+            }
+            "picker" => {
+                shell.click_through(&[&name, "Place this event after"]);
+                shell.press("enter");
+            }
+            "filtered-down" => {
+                shell.click("Major events");
+                assert_eq!(rows(&mut shell), [0, 1, 2, 4]);
+                shell.click(&name);
+                shell.press("alt-down");
+            }
+            key => {
+                shell.click(&name);
+                shell.press(key);
+            }
+        }
+        assert_eq!(ids(&mut shell), moved, "{action} on row {at}");
+        assert_eq!(results(&mut shell), previous, "{action} on row {at}");
+        shell.expect_contains("Moved “Stop 01” down.");
+        shell.expect_unclipped("Undo move Stop 01");
+    }
+    shell.click("Undo move Stop 01");
+    assert_eq!(ids(&mut shell), original);
 }
 
 #[test]
