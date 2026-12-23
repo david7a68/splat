@@ -148,7 +148,7 @@ pub(super) fn render(
     footer: Vec<AnyElement>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let pane = kit::Pane::form("world-checks", &super::detail_scope()).messages(footer);
+    let pane = kit::Pane::form("world-checks").messages(footer);
     let page = &root.app.world_page;
     let Some(checks) = page.checks().cloned() else {
         return pane.into_any_element();
@@ -164,13 +164,10 @@ pub(super) fn render(
     let list = list
         .filter(|_| !changed)
         .unwrap_or_else(|| List::new(key, &checks, index, whole));
-    if changed {
-        root.pages.lists.rebuilt(&place);
-    }
     let (rows, state) = (list.rows.clone(), list.state.clone());
     root.pages.world.checks = Some(list);
-    let kept = |at: usize| rows.get(at).map(|row| row_key(row, index));
-    root.pages.lists.keep(&place, &state, rows.len(), kept);
+    let order = rows.iter().map(|row| row_key(row, index));
+    root.pages.lists.measured(&place, &state, changed, order);
     let preview = questions && root.pages.world.preview_questions;
     let width = match preview {
         true => theme::READER_MEASURE * 2. + theme::L,

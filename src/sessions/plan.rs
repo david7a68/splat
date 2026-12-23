@@ -45,7 +45,7 @@ pub enum PlanAct {
     WholeRun(PathBuf),
     NewFight,
     NewGroup,
-    EditGroup(String),
+    EditGroup(Uuid),
     EditEncounter(Uuid),
     AddToFight(Uuid),
     BackToRun,
@@ -410,31 +410,63 @@ impl Rows {
     }
 }
 
-/// The second line of a planned fight, with the ranges of its strong words: a paused run's
-/// state, or its day, its creatures and its difficulty.
-pub fn fight_words(
-    fight: &PlanFight,
+pub struct FightWords<'a> {
+    pub name: String,
+    pub words: String,
+    pub strong: Vec<Range<usize>>,
+    pub members: std::borrow::Cow<'a, [crate::difficulty::Member]>,
+}
+
+/// The plan and the screen tile show the roster Start will use. Resume keeps its own state.
+pub fn fight_words<'a>(
+    plan: &Plan<'_>,
+    fight: &'a PlanFight,
+    name: String,
     day: Option<&str>,
     running: bool,
-) -> (String, Vec<Range<usize>>) {
-    if let Some(saved) = fight.saved.as_ref().filter(|_| !running) {
-        return (saved.state_words(true), Vec::new());
-    }
-    let facts = [day.unwrap_or_default().to_owned(), fight.summary.text()];
-    let facts = facts.into_iter().filter(|fact| !fact.is_empty());
-    let mut words: String = facts.map(|fact| format!("{fact} · ")).collect();
-    let rating = fight.difficulty.parts();
-    if rating.is_none() {
-        words.truncate(words.trim_end_matches(" · ").len());
-    }
+) -> FightWords<'a> {
+    use std::borrow::Cow;
+    let draft = (plan.draft_fight)(fight.id);
+    let mut words = if draft.is_some() {
+        "Draft · ".to_owned()
+    } else {
+        String::new()
+    };
     let mut strong = Vec::new();
-    for (part, is_word) in rating.iter().flatten() {
-        if *is_word {
-            strong.push(words.len()..words.len() + part.len());
+    if let Some(saved) = fight.saved.as_ref().filter(|_| !running) {
+        words.push_str(&saved.state_words(true));
+    } else {
+        let (summary, difficulty) = match &draft {
+            Some(draft) => (&draft.summary, &draft.difficulty),
+            None => (&fight.summary, &fight.difficulty),
+        };
+        for fact in [day.unwrap_or_default().to_owned(), summary.text()] {
+            if !fact.is_empty() {
+                words.push_str(&fact);
+                words.push_str(" · ");
+            }
         }
-        words.push_str(part);
+        let rating = difficulty.parts();
+        if rating.is_none() {
+            words.truncate(words.trim_end_matches(" · ").len());
+        }
+        for (part, is_word) in rating.iter().flatten() {
+            if *is_word {
+                strong.push(words.len()..words.len() + part.len());
+            }
+            words.push_str(part);
+        }
     }
-    (words, strong)
+    let (name, members) = match draft {
+        Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
+        None => (name, Cow::Borrowed(fight.summary.members.as_slice())),
+    };
+    FightWords {
+        name,
+        words,
+        strong,
+        members,
+    }
 }
 
 /// Why the plan of the session in play cannot be read, and the DM's next step.

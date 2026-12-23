@@ -135,7 +135,7 @@ pub(super) fn render(
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
         Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
-        Panel::Groups => super::added(root, "run-arrivals-footer", "run", &super::page_scope(), cx),
+        Panel::Groups => super::added(root, "run-arrivals-footer", "run", cx),
         _ => Vec::new(),
     };
     let row = if fight {
@@ -711,7 +711,7 @@ fn log_line(line: &str) -> gpui::Div {
 }
 
 pub(super) fn prep(
-    root: &SplatRoot,
+    _root: &SplatRoot,
     run: &Run,
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
@@ -720,12 +720,6 @@ pub(super) fn prep(
     let source = run.source;
     let edit = kit::Button::quiet("run-edit-encounter", "Open in Encounters")
         .hint("Edit the encounter. Press Alt+Left to return to the fight.")
-        .blocked(
-            root.app
-                .encounters
-                .first_unsaved()
-                .map(crate::design::Unsaved::reason),
-        )
         .on_click(kit::clicked(cx, move |root| {
             root.app.edit_run_encounter(source);
         }));

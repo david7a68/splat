@@ -99,12 +99,11 @@ creatures in one fight) is exempt, and needs no test for it.
 - **No earlier version is a reference.** Splat was once drawn with another UI library. That is history, not
   a bar. Say what a missing feature is by what the DM needs, and write no name, comment, test or doc that
   points at the earlier app.
-- **Undo.** In a text field, Ctrl+Z and Ctrl+Shift+Z step through that field's own edits while it is open;
-  a write by the app into the field ends that history. An action on an object (delete, move, apply,
-  discard) leaves a result with Undo: one per object, for its last action, until the next action on it, a
-  change of it, or the end of the session. Undo puts back the object's exact words, and refuses with its
-  reason when the object changed since. A change to another object in the same file (another event in
-  `Timeline.md`) leaves it. An action that has no Undo asks before it acts.
+- **Undo.** Ctrl+Z takes back the latest action across pages. Ctrl+Shift+Z puts it back. A focused text field
+  and a running fight keep their own histories. If the page or panel is hidden, name the change before
+  acting on a second press. An Undo button takes back the named action. Preserve unrelated changes and
+  the DM’s exact words. Refuse with a reason when that is unsafe. The history ends when the campaign
+  changes or closes. Ask first for an action that has no Undo.
 
 ## Saved formats
 

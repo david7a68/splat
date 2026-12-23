@@ -258,21 +258,36 @@ fn foot(room: &mut Room, label: &'static str) -> AnyElement {
     line.children(buttons).into_any_element()
 }
 
-pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let playing = !root.pages.screen.arranging && !super::super::rehearsing(root);
-    let Some(shown) = super::super::shown(root).filter(|_| playing) else {
+fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
+    if root.pages.screen.arranging || super::super::rehearsing(root) {
+        return Vec::new();
+    }
+    let Some(shown) = super::super::shown(root) else {
         return Vec::new();
     };
+    shown
+        .tiles()
+        .into_iter()
+        .filter_map(|(key, tile)| {
+            let tab = super::super::selected(root, &key, tile)?;
+            (tab.kind == Kind::Party).then(|| key.with(&tab.id))
+        })
+        .collect()
+}
+
+pub(crate) fn shows_rest(root: &mut SplatRoot, id: crate::design::ResultOrder) -> bool {
+    party_tiles(root).first().is_some_and(|key| {
+        root.app
+            .rest_said(&asked_in(key))
+            .undo
+            .is_some_and(|(ticket, _)| ticket == id)
+    })
+}
+
+pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     // Two tiles that say the same show it once.
     let mut lines: Vec<(String, AnyElement)> = Vec::new();
-    for (key, tile) in shown.tiles() {
-        let Some(tab) = super::super::selected(root, &key, tile) else {
-            continue;
-        };
-        if tab.kind != Kind::Party {
-            continue;
-        }
-        let key = key.with(&tab.id);
+    for key in party_tiles(root) {
         let more = party::rest_lines(root, &asked_in(&key), &tile::scope(&key), cx);
         let new = more.into_iter().filter(|(words, _)| {
             let known = |(other, _): &(String, AnyElement)| other == words;

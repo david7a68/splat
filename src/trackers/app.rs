@@ -2,6 +2,9 @@ use crate::{lookup::ContentIndex, persistence::Campaign, timeline::Book};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[path = "form.rs"]
+pub(crate) mod form;
+
 pub use splat_trackers::trackers::*;
 
 pub fn clock(book: &Book) -> Clock<'_> {
@@ -25,8 +28,8 @@ pub(super) fn poll(
     campaign: Option<&Campaign>,
     played: Option<Uuid>,
     timeline: &Book,
-) {
-    trackers.poll(
+) -> bool {
+    let again = trackers.poll(
         index.map(|index| index as Arc<dyn RuleSource>),
         campaign,
         played,
@@ -35,6 +38,7 @@ pub(super) fn poll(
     if timeline.unreadable().is_none() {
         trackers.follow_events(|event| timeline.position(event).is_some());
     }
+    again
 }
 
 #[cfg(test)]

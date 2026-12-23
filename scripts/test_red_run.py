@@ -99,6 +99,56 @@ class Proof(unittest.TestCase):
         run("1", 0)
         self.assertIn("neighbour ... FAILED", run("3", 101))
 
+    def test_deleted_files(self):
+        """Only a file that no build reads can go without a rebuild."""
+        self.src.write_text('''mod part;
+#[test] fn notes() {
+    include_str!("../read.txt");
+    assert_eq!(env!("NOTES"), std::env::var("EXPECT").unwrap());
+}
+''')
+        (self.root / "build.rs").write_text('''fn main() {
+    println!("cargo:rerun-if-changed=notes");
+    let notes = std::fs::read_dir("notes").unwrap().map(|note| {
+        println!("cargo:rerun-if-changed={}", note.unwrap().path().display());
+    });
+    println!("cargo:rustc-env=NOTES={}", notes.count());
+}
+''')
+        (self.root / "notes").mkdir()
+        files = ["Cargo.toml", "Cargo.lock", "build.rs", "src/lib.rs", "src/part.rs",
+                 "read.txt", "scratch.txt", "notes/a.md", "notes/b.md"]
+        for name in files:
+            (self.root / name).touch()
+
+        def run(notes, status=0, delete=None):
+            if delete:
+                files.remove(delete)
+                path = self.root / delete
+                folder = path.parent.stat()
+                path.unlink()
+                # `rsync -a --delete` restores a folder with its old time.
+                os.utime(path.parent, ns=(folder.st_atime_ns, folder.st_mtime_ns))
+            listing = self.root / "target.files"
+            listing.write_bytes(b"".join(name.encode() + b"\0" for name in files))
+            prepare(self.root, listing)
+            result = self.cmd("cargo", "test", "--locked", "--lib", check=False,
+                              env=dict(os.environ, EXPECT=notes))
+            self.assertEqual(result.returncode, status, result.stderr)
+            return result.stderr
+
+        run("2")
+        run("2")  # The first check had no target directory to keep its record in.
+        self.assertNotIn("Compiling", run("2", delete="scratch.txt"))
+        self.assertIn("Compiling", run("1", delete="notes/b.md"))
+        self.assertIn("read.txt", run("1", 101, delete="read.txt"))
+        (self.root / "read.txt").touch()
+        files.append("read.txt")
+        run("1")
+        self.assertIn("part", run("1", 101, delete="src/part.rs"))
+        cleans = (self.root / "target/.splat-cleans.log").read_text().splitlines()
+        self.assertEqual([line.split(" ", 1)[1] for line in cleans], ["no record"])
+
     def test_rejects_false_proofs(self):
         for value, options, reason in [
             ("2", dict(test_filter="absent"), "no passing test"),

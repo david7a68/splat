@@ -133,12 +133,26 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     keys::sections()
 }
 
+fn compact(available: Pixels, whole: Pixels) -> bool {
+    f32::from(available) - design::side_panel_width(f32::from(whole)) < theme::RUN_COMPACT.max_width
+}
+
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Run {
         return;
     }
     stat_block::poll(root, cx);
     root.app.run_page_end(false);
+    // A request can come from another page, before Run has seen the current panel.
+    if let Some(run) = root.app.encounters.run_mut()
+        && std::mem::take(&mut run.page.wants_side_closed)
+        && root.side_width(window, cx).is_some()
+        && compact(root.page_width(window, cx), window.viewport_size().width)
+    {
+        root.app.sessions.notes_open = false;
+        root.app.notes_gave_way = false;
+        root.app.lookup.make_room_for_run();
+    }
     let side_open =
         root.app.lookup.place() == crate::lookup::Place::Panel || root.app.sessions.notes_open;
     if std::mem::replace(&mut root.pages.run.side_open, side_open) && !side_open {
@@ -162,20 +176,11 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 }
 
 pub(crate) fn page_keys(
-    root: &SplatRoot,
     area: gpui::Stateful<gpui::Div>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    let running = root.app.encounters.run().is_some_and(is_running);
     page_scope()
-        .surface_in(
-            area,
-            if running {
-                "RunPage UndoClaimed"
-            } else {
-                "RunPage"
-            },
-        )
+        .surface_in(area, "RunPage")
         .on_key_down(key_listener(cx, KeySource::Page))
 }
 
@@ -192,7 +197,7 @@ pub(crate) fn render(
     let available = root.page_width(window, cx);
     let room = available.min(px(theme::RUN_LARGE.max_width * 2.0) + theme::PANEL_MAX_WIDTH);
     if root.app.campaigns.active_campaign().is_none()
-        || !root.app.run_page_begin(f32::from(room), f32::from(whole))
+        || !root.app.run_page_begin(compact(available, whole))
     {
         root.app.page = Page::Encounters;
         cx.notify();
@@ -440,13 +445,11 @@ pub(crate) fn added(
     root: &SplatRoot,
     id: &'static str,
     from: &'static str,
-    scope: &kit::UndoScope,
     cx: &Context<SplatRoot>,
 ) -> Vec<gpui::AnyElement> {
     let run = root.app.encounters.run();
     kit::acts::guarded(
         id,
-        scope,
         run.into_iter()
             .flat_map(|run| run.added.shown(|owner| owner == from)),
         cx,
@@ -462,6 +465,6 @@ pub(crate) fn added(
     )
 }
 
-fn page_scope() -> kit::UndoScope {
-    kit::UndoScope::new("run-page")
+fn page_scope() -> kit::PaneStop {
+    kit::PaneStop::new("run-page")
 }

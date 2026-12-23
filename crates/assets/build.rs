@@ -42,8 +42,12 @@ fn copy(from: &Path, to: &Path, left_out: &[&str]) {
         let name = item.file_name().expect("an item has a name");
         if item.is_dir() {
             copy(&item, &to.join(name), &[]);
-        } else if left_out.iter().all(|left| name != *left) {
-            fs::copy(&item, to.join(name)).expect("OUT_DIR is writable");
+        } else {
+            // A restored folder can keep its old time, so Cargo must miss a deleted file by name.
+            println!("cargo:rerun-if-changed={}", item.display());
+            if left_out.iter().all(|left| name != *left) {
+                fs::copy(&item, to.join(name)).expect("OUT_DIR is writable");
+            }
         }
     }
 }

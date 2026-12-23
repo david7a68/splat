@@ -5,27 +5,30 @@ use super::*;
 /// The notes of the campaign by identity, those that do not parse too.
 pub(super) struct Files<'a> {
     root: &'a Path,
-    paths: HashMap<Uuid, Vec<&'a str>>,
+    paths: &'a HashMap<Uuid, Vec<String>>,
 }
 
 impl<'a> Files<'a> {
     pub fn new(root: &'a Path, snapshot: &'a Snapshot) -> Result<Self, String> {
         let folder = snapshot.catalogue.campaign_files.as_deref();
         let folder = folder.ok_or("Read the campaign before saving.")?;
-        let mut paths = HashMap::<Uuid, Vec<&str>>::new();
-        for entry in &folder.entries {
-            paths.entry(entry.id).or_default().push(&entry.path);
-        }
-        for error in &folder.errors {
-            let id = folder.text(&error.path).and_then(note_id);
-            if let Some(id) = id {
-                paths.entry(id).or_default().push(&error.path);
+        let paths = snapshot.claims.get_or_init(|| {
+            let mut paths = HashMap::<Uuid, Vec<String>>::new();
+            for entry in &folder.entries {
+                paths.entry(entry.id).or_default().push(entry.path.clone());
             }
-        }
+            for error in &folder.errors {
+                let id = folder.text(&error.path).and_then(note_id);
+                if let Some(id) = id {
+                    paths.entry(id).or_default().push(error.path.clone());
+                }
+            }
+            paths
+        });
         Ok(Self { root, paths })
     }
 
-    pub fn claiming(&self, id: Uuid) -> &[&'a str] {
+    pub fn claiming(&self, id: Uuid) -> &[String] {
         self.paths.get(&id).map_or(&[], Vec::as_slice)
     }
 }
@@ -99,7 +102,7 @@ impl Conflict {
         let mut copies: Vec<_> = claims
             .iter()
             .filter(|other| **other != path)
-            .map(|other| (*other).to_owned())
+            .cloned()
             .collect();
         if text.is_none()
             && let [moved] = copies.as_slice()
