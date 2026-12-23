@@ -205,9 +205,10 @@ fn own_words(item: &Item, all: &[&Item], text: impl Fn(&Item) -> String) -> Opti
         same.map(|(own, _)| own.len_utf8()).sum::<usize>()
     };
     let same = all.iter().map(same).min()?;
-    Some(match own[..same].rfind(' ') {
-        Some(space) => format!("…{}", &own[space + 1..]),
-        None => own,
+    let in_word = |c: char| c.is_alphanumeric() || matches!(c, '\'' | '’');
+    Some(match own[..same].trim_end_matches(in_word).len() {
+        0 => own,
+        shared => format!("…{}", &own[shared..]),
     })
 }
 
@@ -319,11 +320,16 @@ mod tests {
         let book = package_folder(&mut shell);
         const NORTH: &str = "Creatures/City Watch/Northern District";
         const DRAGON: &str = "Creatures/Ancient Red Dragon of the Wyrmwood";
+        let joined = |with: &str, end: &str| format!("{DRAGON} {end}.md").replace(' ', with);
         for (id, file, name, words) in [
             (1, format!("{NORTH}/Day.md"), "Bell Guard", None),
             (2, format!("{NORTH}/Night.md"), "Bell Guard", None),
             (3, format!("{DRAGON} - Lair.md"), "Wyrmwood Drake", None),
             (4, format!("{DRAGON} - Flight.md"), "Wyrmwood Drake", None),
+            (12, joined("-", "Lair"), "Wyrmwood Wyrm", None),
+            (13, joined("-", "Flight"), "Wyrmwood Wyrm", None),
+            (14, joined("_", "Lair"), "Wyrmwood Worm", None),
+            (15, joined("_", "Flight"), "Wyrmwood Worm", None),
             (5, "Rules/Toll.md".into(), "Bell Toll", Some("It tolls.")),
             (
                 6,
@@ -355,6 +361,13 @@ mod tests {
                 "Rules/Owl 3.md".into(),
                 "Owl Sight",
                 Some("You can see in darkness."),
+            ),
+            (16, "Rules/Dark.md".into(), "Bell Dark", Some("It's dark.")),
+            (
+                17,
+                "Rules/Darker.md".into(),
+                "Bell Dark",
+                Some("It'll be dark."),
             ),
         ] {
             let kind = match words {
@@ -529,6 +542,16 @@ mod tests {
                 &[(3, "…Lair.md"), (4, "…Flight.md")],
             ),
             (
+                "wyrmwood wyrm",
+                CREATURE,
+                &[(12, "…Lair.md"), (13, "…Flight.md")],
+            ),
+            (
+                "wyrmwood worm",
+                CREATURE,
+                &[(14, "…Lair.md"), (15, "…Flight.md")],
+            ),
+            (
                 "bell toll",
                 RULE,
                 &[(5, "Rules/Toll.md"), (6, "Old/Toll.md")],
@@ -542,6 +565,11 @@ mod tests {
                     (10, "…magical fog."),
                     (11, "…darkness."),
                 ],
+            ),
+            (
+                "bell dark",
+                RULE,
+                &[(16, "It's dark."), (17, "It'll be dark.")],
             ),
         ] {
             let found = twins(words).into_iter();
