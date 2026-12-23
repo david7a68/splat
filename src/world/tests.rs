@@ -1488,7 +1488,7 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     assert_eq!(desk.index.place_of(made.id), desk.index.position(gate));
 
     // Undo of a new note: another NPC, a new link or other words in the file keep it.
-    desk.files.record(&campaign, made, None);
+    desk.files.record(&renamed, made, None);
     let path = "NPCs/Nerava.md";
     let written = desk.read(path);
     desk.put("Other.md", "---\nsource: '[[Nerava]]'\n---\n");

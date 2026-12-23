@@ -489,7 +489,7 @@ impl Files {
         card: Option<&SavedCard>,
     ) -> Result<(), String> {
         let (campaign, index) = self.fresh()?;
-        if campaign != *owner {
+        if campaign.place() != owner.place() {
             return Err("Open the campaign of this note first.".into());
         }
         made_unchanged(&campaign.path, made)?;
