@@ -98,6 +98,17 @@ impl Pull {
         Ok(())
     }
 
+    fn search(&self, root: &mut SplatRoot, at: (i32, i32)) {
+        root.pages.canvas.select(Some(self.source.id.clone()));
+        super::search(
+            root,
+            Placement::Add {
+                at,
+                via: Site::Arrow(self.clone()),
+            },
+        );
+    }
+
     pub(super) fn connect(&self, root: &mut SplatRoot, to: &str) -> bool {
         if self.source.id == to {
             super::error(root, "Choose another card for this arrow.".into());
@@ -933,6 +944,39 @@ fn with_menu(
         let actions = note_actions(root, drawn, revision, cx)
             .into_iter()
             .map(|(item, _)| item);
+        let scroll = &root.pages.canvas.tab().unwrap().view.scroll;
+        let view = Bounds::new(Point::default() - scroll.offset(), layout.room);
+        let r = layout.rect(drawn.card);
+        let (_, side) = [
+            (r.left() - view.left(), Side::Left),
+            (r.top() - view.top(), Side::Top),
+            (view.bottom() - r.bottom(), Side::Bottom),
+            (view.right() - r.right(), Side::Right),
+        ]
+        .into_iter()
+        .max_by_key(|(room, _)| *room)
+        .unwrap();
+        let pull = Pull {
+            source: Drag {
+                revision,
+                id: id.clone(),
+            },
+            side,
+        };
+        let linked =
+            kit::MenuItem::new("Add linked note…").on_click(kit::clicked(cx, move |root| {
+                if let Err(why) = pull.check(root) {
+                    return super::error(root, why);
+                }
+                let tab = root.pages.canvas.tab_mut().unwrap();
+                if let Placement::Add { at, .. } =
+                    tab.view
+                        .suggest(&tab.board, Some(&pull.source.id), Point::default())
+                {
+                    pull.search(root, at);
+                }
+            }));
+        let actions = actions.chain([linked]);
         let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
             .into_iter()
@@ -1490,7 +1534,7 @@ pub(super) fn render(
         &layout,
         &cards,
         bar.as_ref().map(|(_, r)| *r),
-        view,
+        &lines,
         window,
         cx,
     );

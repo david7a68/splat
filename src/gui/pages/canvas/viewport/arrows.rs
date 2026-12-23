@@ -203,8 +203,8 @@ impl Line {
     pub(super) fn edge<'a>(&self, board: &'a Board) -> &'a Edge {
         &board.edges()[self.route.edge]
     }
-    fn label_box(&self, view: Rect) -> Rect {
-        let width = if self.show {
+    fn label_box(&self, view: Rect, show: bool) -> Rect {
+        let width = if show {
             self.route.width.min(view.size.width - S * 2.)
         } else {
             px(0.)
@@ -273,7 +273,7 @@ pub(super) fn visible(
             tint,
             head: edge.to_end.as_deref() != Some("none"),
         };
-        line.label = line.label_box(view);
+        line.label = line.label_box(view, line.show);
         lines.push(line);
     });
     lines.sort_unstable_by_key(|l| l.route.edge);
@@ -288,7 +288,7 @@ pub(super) fn visible(
         {
             line.tint = colors().accent;
             line.show = !line.edge(board).label.is_empty();
-            line.label = line.label_box(view);
+            line.label = line.label_box(view, line.show);
         }
     }
     Rc::new(lines)
@@ -379,14 +379,7 @@ pub(super) fn landing(
                     from.connect(root, &target.id);
                 }
             } else {
-                root.pages.canvas.select(Some(from.source.id.clone()));
-                page::search(
-                    root,
-                    Placement::Add {
-                        at: layout.position(at),
-                        via: Site::Arrow(from.clone()),
-                    },
-                );
+                from.search(root, layout.position(at));
             }
             cx.notify();
         }),
@@ -404,7 +397,7 @@ pub(super) fn handles(
     layout: &Rc<geometry::Layout>,
     cards: &Rc<Vec<Card>>,
     bar: Option<Rect>,
-    view: Rect,
+    lines: &[Line],
     window: &Window,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
@@ -415,6 +408,7 @@ pub(super) fn handles(
     {
         return dots;
     }
+    let view = Rect::new(P::default() - tab.view.scroll.offset(), layout.room);
     let hot = hovered(layout, cards, tab.view.point(window.mouse_position()));
     let target = theme::MIN_TARGET;
     let square = size(target, target);
@@ -438,16 +432,33 @@ pub(super) fn handles(
                 XS
             };
             let middle = at + d * f32::from(outside);
-            let hit = Rect::new(middle - point(target, target) * 0.5, square);
-            if bar.is_some_and(|r| r.intersects(&hit))
-                || !view.contains(&hit.origin)
-                || !view.contains(&hit.bottom_right())
-                || cards.iter().skip(n + 1).any(|c| {
-                    !matches!(c.content, Content::Group { .. }) && layout.rect(c).intersects(&hit)
-                })
-            {
+            let along = if d.x == px(0.) {
+                point(rect.size.width / 4., px(0.))
+            } else {
+                point(px(0.), rect.size.height / 4.)
+            };
+            let half = point(target, target) * 0.5;
+            let clear = |hit: &Rect| {
+                view.contains(&hit.origin)
+                    && view.contains(&hit.bottom_right())
+                    && !bar.is_some_and(|r| r.intersects(hit))
+                    && !cards.iter().any(|other| {
+                        other.id != card.id && !matches!(other.content, Content::Group { .. })
+                            && layout.rect(other).intersects(hit)
+                    })
+                    // Reserve the full label even before the line lights up.
+                    && !lines.iter().any(|line| {
+                        line.label_box(view, true).intersects(hit)
+                            || line.route.distance(hit.center()) <= half.magnitude() + f64::from(f32::from(target / 2.))
+                    })
+            };
+            let Some(hit) = [middle, middle - along, middle + along]
+                .into_iter()
+                .map(|at| Rect::new(at - half, square))
+                .find(clear)
+            else {
                 continue;
-            }
+            };
             let dot = div()
                 .id(named(label, &card.id))
                 .absolute()

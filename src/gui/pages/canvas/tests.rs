@@ -1493,6 +1493,64 @@ fn canvas_selection_keyboard_and_file() {
 #[test]
 fn cards_and_arrows_by_key_and_menu() {
     let mut shell = world("world-canvas-navigation", 1200., 800.);
+    let saved = read(&mut shell, BOARD);
+    let mut file: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    file["nodes"].as_array_mut().unwrap().truncate(2);
+    for label in ["", "Goes home?"] {
+        file["edges"][0]["label"] = json!(label);
+        write(&mut shell, BOARD, &file.to_string());
+        shell.focus_window_again();
+        shell.click("Card Mara Venn");
+        let dot = "Drag from right of Mara Venn";
+        let handle = shell.expect_unclipped(dot);
+        let end = shell.expect_unclipped("Canvas card Mara Venn");
+        // Press inside the 24 px arrow target where the old dot stood.
+        let at = point(end.right() + px(14.), end.center().y);
+        hover(&mut shell, at);
+        assert_eq!(shell.expect_unclipped(dot), handle, "unmoved on hover");
+        if !label.is_empty() {
+            assert!(shell.shows_text(label));
+        }
+        shell.click_at(at);
+        shell.expect_unclipped("Remove arrow");
+        shell.press("escape");
+        hover(&mut shell, handle.center());
+        let to = shell.expect_unclipped("Card Fallow Reach").center();
+        shell.drag(handle.center(), to);
+        assert_eq!(board(&mut shell).edges().len(), 2, "{label}");
+        shell.click("Undo add arrow");
+    }
+
+    // The top dot would cover the earlier card’s Open control.
+    file["edges"] = json!([]);
+    file["nodes"][1]["x"] = json!(112);
+    file["nodes"][1]["y"] = json!(32);
+    write(&mut shell, BOARD, &file.to_string());
+    shell.focus_window_again();
+    shell.click("Card Fallow Reach");
+    let open = shell.expect_unclipped("Open Mara Venn in World");
+    hover(&mut shell, open.center());
+    shell.click_at(open.center());
+    shell.expect_no_target("Canvas area", "the earlier card keeps its Open control");
+    shell.press("alt-left");
+
+    file["nodes"].as_array_mut().unwrap().truncate(1);
+    write(&mut shell, BOARD, &file.to_string());
+    shell.focus_window_again();
+    shell.click("Card Mara Venn");
+    shell.press("shift-f10 end up enter");
+    shell.expect_unclipped("Find or create a note");
+    shell.type_text("Fallow Reach");
+    shell.press("enter");
+    let linked = board(&mut shell);
+    let arrow = linked.edges().first().unwrap();
+    assert_eq!(arrow.from, "mara");
+    assert_eq!(arrow.to, linked.cards()[1].id);
+    assert!(matches!(arrow.from_side, Some(crate::canvas::Side::Right)));
+    shell.click("Undo add card and arrow");
+    assert_eq!(read(&mut shell, BOARD), file.to_string());
+    write(&mut shell, BOARD, &saved);
+    shell.focus_window_again();
     let mut outside = board(&mut shell);
     outside.connect("reach", "mara", "Lives here?").unwrap();
     shell.focus_window_again();

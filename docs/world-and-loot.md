@@ -163,7 +163,11 @@ return to your last position on that card, or to start at the top on your
 first visit. Use **Open in World** for the full note and its connections. Press Alt+Left
 to return. **Draw arrow** connects two cards without changing either
 note’s fields. Press A on a card’s title to choose the other card by name.
-Select the arrow label to go to the other card.
+Drag from a dot on a card to another card to draw an arrow without a label.
+Drop on empty space to choose or create a linked note there. You can also
+press Shift+F10 on the card title and choose **Add linked note…**.
+Select the line or its label, then choose **Go to target** to visit the
+other card. Double-click the line or label to edit its words.
 
 To plan the session, open [**Canvas** beside the session draft](sessions-and-timeline.md#plan-a-session).
 You can continue on the same canvas and insert links from its cards.
