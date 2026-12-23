@@ -503,10 +503,14 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
     Ok(values)
 }
 
-fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
+pub fn unchecked_packages(text: &str) -> Vec<Value> {
+    read_packages(text, &mut Vec::new(), false)
+}
+
+fn read_packages(text: &str, flags: &mut Vec<Flag>, enabled: bool) -> Vec<Value> {
     task_lines(text, Some(flags))
         .into_iter()
-        .filter(|task| task.enabled)
+        .filter(|task| task.enabled == enabled)
         .map(|task| {
             let reference = if task.id.is_empty() {
                 map([("link", task.name.clone().into())])
@@ -572,7 +576,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 fields.insert(old.into(), map([("directory", value)]));
             }
         }
-        let packages = read_packages(text, flags);
+        let packages = read_packages(text, flags, true);
         fields.insert("splat_packages".into(), Value::Sequence(packages));
         let mut choices = Mapping::new();
         if let Some(table) = table(text, "Rule choices", RULES) {

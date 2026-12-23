@@ -122,10 +122,10 @@ fn expect_mixed_package(shell: &mut Shell) {
     assert_eq!(choice["toggled"], "Mixed");
 }
 
-fn relabel_entry(shell: &mut Shell, path: &std::path::Path) {
+fn relabel_entry(shell: &mut Shell, path: &std::path::Path, from: &str, to: &str) {
     let text = std::fs::read_to_string(path).unwrap();
-    assert!(text.contains("[The doorman]"), "{text}");
-    std::fs::write(path, text.replace("[The doorman]", "[The spy]")).unwrap();
+    assert!(text.contains(from), "{text}");
+    std::fs::write(path, text.replace(from, to)).unwrap();
     shell.focus_window_again();
     shell.expect_campaign_content();
 }
@@ -270,16 +270,30 @@ fn packages_choose_and_discard() {
     shell.expect_campaign_content();
     shell.click_starting("Ashen Marches · ");
     shell.click("Choose whole package");
-    relabel_entry(&mut shell, &path);
+    relabel_entry(&mut shell, &path, "[The doorman]", "[The spy]");
     shell.click("Undo use Ashen Marches");
     expect_mixed_package(&mut shell);
     shell.click("Use Ash Wraith");
     shell.press("ctrl-s");
-    let saved = std::fs::read_to_string(path).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
     assert!(
         saved.contains(&ash.to_string())
             && saved.contains("[The spy](splat:ashen_marches:creatures/cinder_wolf)"),
         "{saved}"
+    );
+
+    // An unchecked package still has its Only line.
+    shell.click("Clear whole package");
+    shell.press("ctrl-s");
+    assert!(!shell.read_app(|app| app.campaign_content.dirty()));
+    relabel_entry(&mut shell, &path, "[The spy]", "[The guide]");
+    shell.click("Undo clear Ashen Marches");
+    shell.press("ctrl-s");
+    let restored = std::fs::read_to_string(path).unwrap();
+    assert!(
+        restored.contains("- [x] Ashen Marches")
+            && restored.contains("[The guide](splat:ashen_marches:creatures/cinder_wolf)"),
+        "{restored}"
     );
 }
 
@@ -1024,7 +1038,7 @@ fn list_formats_campaign() {
             shell.expect_campaign_content();
         }
     }
-    relabel_entry(shell, &path);
+    relabel_entry(shell, &path, "[The doorman]", "[The spy]");
     shell.click("Undo remove Missing");
     shell.expect_campaign_content();
     let restored = fs::read_to_string(&path).unwrap();
@@ -1036,6 +1050,28 @@ fn list_formats_campaign() {
         fs::read_to_string(&path)
             .unwrap()
             .contains("- [x] Missing ^")
+    );
+    // The missing package can have an Only line of its own.
+    let missing = restored
+        .lines()
+        .find(|line| line.starts_with("- [x] Missing ^"))
+        .unwrap();
+    let named = restored.replace(
+        missing,
+        &format!("{missing}\n  - Only: [The doorman](splat:lost:creatures/warden)"),
+    );
+    fs::write(&path, named).unwrap();
+    shell.focus_window_again();
+    shell.expect_campaign_content();
+    shell.click("Remove from this campaign");
+    shell.expect_campaign_content();
+    relabel_entry(shell, &path, "[The doorman]", "[The guide]");
+    shell.click("Undo remove Missing");
+    shell.expect_campaign_content();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(
+        saved.contains(missing) && saved.contains("[The guide](splat:lost:creatures/warden)"),
+        "{saved}"
     );
     fs::write(&path, &after).unwrap();
     shell.focus_window_again();
