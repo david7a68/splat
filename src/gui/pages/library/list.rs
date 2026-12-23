@@ -629,6 +629,11 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         |root: &mut SplatRoot| &mut root.pages.library.keys,
         |root: &mut SplatRoot, row, window, cx| {
             let library = &mut root.app.library;
+            let mut row = row;
+            if library.searching_bodies() && library.leading_row() == Some(row) {
+                library.end_search();
+                row = 0;
+            }
             let Some(at) = library.found().and_then(|found| found.note(row)) else {
                 return false;
             };

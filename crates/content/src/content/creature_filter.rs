@@ -215,11 +215,41 @@ const MOVEMENT: [&str; 4] = ["Burrow", "Climb", "Fly", "Swim"];
 
 pub const ANY_HABITAT: &str = "Any";
 
+/// The numbers that a search names with a word: `cr 3`, `lvl 2`, `ac 15`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Number {
+    Challenge,
+    Level,
+    Armor,
+}
+
+pub type Range = (Option<f64>, Option<f64>);
+
+impl Number {
+    /// The number, and the word that a text has for it.
+    pub fn named(word: &str) -> Option<(Self, &str)> {
+        match word {
+            "cr" | "challenge" => Some((Self::Challenge, word)),
+            "level" | "lvl" => Some((Self::Level, "level")),
+            "ac" => Some((Self::Armor, word)),
+            _ => None,
+        }
+    }
+
+    /// `3`, `1/4`, `3-5`, `5+`.
+    pub fn range(text: &str) -> Option<Range> {
+        let known = |c: char| c.is_ascii_digit() || "/-+.".contains(c);
+        let number = text.starts_with(|c: char| c.is_ascii_digit()) && text.chars().all(known);
+        number.then(|| challenge_range(text))?
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facets {
     values: Vec<(Facet, String)>,
     tags: Vec<String>,
     challenge: Option<f64>,
+    armor: Option<f64>,
 }
 
 impl Facets {
@@ -233,9 +263,16 @@ impl Facets {
 
     pub fn of(entry: &Entry) -> Option<Facets> {
         match Filtered::of_kind(&entry.kind)? {
-            Filtered::Creature => Some(Self::of_creature(entry.fields.get("splat_creature"))),
+            Filtered::Creature => Some(Facets {
+                armor: entry.stat("armor_class").map(|armor| armor as f64),
+                ..Self::of_creature(entry.fields.get("splat_creature"))
+            }),
             filtered => {
-                let mut facets = Facets::default();
+                let armor = entry.fields.get("splat_item").map(|item| &item["armor"]);
+                let mut facets = Facets {
+                    armor: armor.and_then(|armor| armor["base_ac"].as_f64()),
+                    ..Facets::default()
+                };
                 for &facet in filtered.facets() {
                     let Some((group, key)) = facet.field() else {
                         continue;
@@ -320,6 +357,19 @@ impl Facets {
         self.challenge
     }
 
+    fn numbers(&self) -> impl Iterator<Item = (Number, f64)> {
+        let levels = self
+            .values(Facet::SpellLevel)
+            .filter_map(|level| match level {
+                "Cantrip" => Some(0.),
+                level => level.parse().ok(),
+            });
+        let levels = levels.map(|level| (Number::Level, level));
+        let challenge = self.challenge.map(|cr| (Number::Challenge, cr));
+        let armor = self.armor.map(|armor| (Number::Armor, armor));
+        levels.chain(challenge).chain(armor)
+    }
+
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         self.values
             .iter()
@@ -331,10 +381,6 @@ impl Facets {
     fn has(&self, facet: Facet, value: &str) -> bool {
         self.values(facet).any(|v| v.eq_ignore_ascii_case(value))
             || (facet == Facet::Habitat && self.values(facet).any(|v| v == ANY_HABITAT))
-    }
-
-    fn mentions(&self, word: &str) -> bool {
-        self.texts().any(|v| v.to_lowercase().contains(word))
     }
 
     fn add(&mut self, facet: Facet, value: String) {
@@ -711,35 +757,26 @@ impl Counts {
     }
 }
 
+/// The facts that a search asks for by name: `cr:3`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
-    pub words: String,
     terms: Vec<(Facet, String)>,
-    challenge: (Option<f64>, Option<f64>),
+    challenge: Range,
 }
 
 impl Query {
-    pub fn parse(text: &str) -> Query {
-        let mut query = Query::default();
-        let mut words = Vec::new();
-        for token in quoted_tokens(&text.to_lowercase()) {
-            if let Some((name, value)) = token.split_once(':')
-                && let Some(facet) = Facet::named(name)
-                && !value.is_empty()
-            {
-                if facet == Facet::Challenge
-                    && let Some(range) = challenge_range(value)
-                {
-                    query.challenge = range;
-                } else {
-                    query.terms.push((facet, value.to_owned()));
-                }
-            } else {
-                words.push(token);
-            }
+    /// False when the word names no fact.
+    pub fn take(&mut self, word: &str) -> bool {
+        let named = word.split_once(':').filter(|(_, value)| !value.is_empty());
+        let named = named.and_then(|(name, value)| Some((Facet::named(name)?, value)));
+        let Some((facet, value)) = named else {
+            return false;
+        };
+        match challenge_range(value).filter(|_| facet == Facet::Challenge) {
+            Some(range) => self.challenge = range,
+            None => self.terms.push((facet, value.to_owned())),
         }
-        query.words = words.join(" ");
-        query
+        true
     }
 
     pub fn names_facts(&self) -> bool {
@@ -763,14 +800,6 @@ impl Query {
                         .any(|t| t.to_lowercase().contains(term.as_str())))
         }) && in_range(facets.challenge, self.challenge)
     }
-
-    pub fn words_in(&self, name: &str, facets: &Facets) -> bool {
-        let name = name.to_lowercase();
-        self.words
-            .split(' ')
-            .filter(|w| !w.is_empty())
-            .all(|word| name.contains(word) || facets.mentions(word))
-    }
 }
 
 pub use crate::matching::Postings;
@@ -784,11 +813,11 @@ thread_local! {
 pub struct FactIndex {
     // None holds type tags, found in a search but absent from the menu.
     values: BTreeMap<Option<Facet>, BTreeMap<String, Vec<u32>>>,
-    challenges: BTreeMap<i64, Vec<u32>>,
+    numbers: BTreeMap<(Number, i64), Vec<u32>>,
 }
 
 // f64::total_cmp order with both zeros under one key.
-fn challenge_key(value: f64) -> i64 {
+fn number_key(value: f64) -> i64 {
     let bits = (value + 0.0).to_bits() as i64;
     if bits < 0 { bits ^ i64::MAX } else { bits }
 }
@@ -826,32 +855,30 @@ impl FactIndex {
                     group.remove(&value);
                 }
             }
-            if let Some(cr) = facts.challenge {
-                let key = challenge_key(cr);
-                let ids = self.challenges.entry(key).or_default();
+            for (number, value) in facts.numbers() {
+                let key = (number, number_key(value));
+                let ids = self.numbers.entry(key).or_default();
                 update(ids);
                 if ids.is_empty() {
-                    self.challenges.remove(&key);
+                    self.numbers.remove(&key);
                 }
             }
         }
     }
 
-    fn in_challenge(&self, (low, high): (Option<f64>, Option<f64>)) -> Option<Postings<'_>> {
-        if low.is_none() && high.is_none() {
-            return None;
-        }
-        let from = low.map_or(i64::MIN, challenge_key);
-        let to = high.map_or(i64::MAX, challenge_key);
+    fn in_challenge(&self, range: Range) -> Option<Postings<'_>> {
+        (range != (None, None)).then(|| self.in_range(Number::Challenge, range))
+    }
+
+    /// The entries whose number is in the range.
+    pub fn in_range(&self, number: Number, (low, high): Range) -> Postings<'_> {
+        let from = low.map_or(i64::MIN, number_key);
+        let to = high.map_or(i64::MAX, number_key);
         if from > to {
-            return Some(Postings::default());
+            return Postings::default();
         }
-        Some(Postings::new(
-            self.challenges
-                .range(from..=to)
-                .map(|(_, ids)| ids.as_slice())
-                .collect(),
-        ))
+        let values = self.numbers.range((number, from)..=(number, to));
+        Postings::new(values.map(|(_, ids)| ids.as_slice()).collect())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -864,9 +891,9 @@ impl FactIndex {
                     .map(move |(word, ids)| (format!("{key:?}"), word.clone(), ids.clone()))
             })
             .chain(
-                self.challenges
+                self.numbers
                     .iter()
-                    .map(|(cr, ids)| ("challenge".to_owned(), cr.to_string(), ids.clone())),
+                    .map(|((of, value), ids)| (format!("{of:?}"), value.to_string(), ids.clone())),
             )
             .collect()
     }
@@ -920,28 +947,33 @@ impl FactIndex {
     }
 }
 
-fn quoted_tokens(text: &str) -> Vec<String> {
+/// The words of a search, and whether each starts with a quotation mark. An open quote goes on to
+/// the end.
+pub(crate) fn quoted_tokens(text: &str) -> Vec<(String, bool)> {
     let mut tokens = Vec::new();
-    let mut token = String::new();
+    let mut token = (String::new(), false);
     let mut quoted = false;
-    for c in text.chars() {
+    for c in text.chars().chain([' ']) {
         match c {
-            '"' => quoted = !quoted,
-            c if c.is_whitespace() && !quoted => {
-                if !token.is_empty() {
-                    tokens.push(std::mem::take(&mut token));
-                }
+            '"' => {
+                quoted = !quoted;
+                token.1 |= quoted && token.0.is_empty();
             }
-            c => token.push(c),
+            c if c.is_whitespace() && !quoted => {
+                let whole = std::mem::take(&mut token);
+                tokens.extend(Some(whole).filter(|(words, _)| !words.is_empty()));
+            }
+            c => token.0.push(c),
         }
     }
-    if !token.is_empty() {
-        tokens.push(token);
+    if quoted {
+        token.0.truncate(token.0.trim_end().len());
+        tokens.extend(Some(token).filter(|(words, _)| !words.is_empty()));
     }
     tokens
 }
 
-fn challenge_range(text: &str) -> Option<(Option<f64>, Option<f64>)> {
+fn challenge_range(text: &str) -> Option<Range> {
     if let Some(low) = text.strip_suffix('+') {
         return Some((Some(challenge_value(low)?), None));
     }
@@ -958,6 +990,7 @@ fn challenge_range(text: &str) -> Option<(Option<f64>, Option<f64>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::matching::asked::Asked;
 
     fn entry(fields: &str) -> Entry {
         let text = format!(
@@ -1029,24 +1062,30 @@ mod tests {
         let mut filter = Filter::default();
         filter.toggle(Facet::Habitat, "Arctic");
         assert!(filter.matches(&facets));
-        assert!(Query::parse("habitat:desert").matches_facts(&facets));
+        assert!(Asked::read("habitat:desert").facts.matches_facts(&facets));
     }
 
     #[test]
-    fn search_terms_name_facts_and_plain_words_search_them() {
+    fn a_search_asks_for_facts_by_name() {
         let facets = aboleth();
-        let query = Query::parse("Swim env:underdark cr:5-10");
-        assert_eq!(query.words, "swim");
-        assert!(query.names_facts());
-        assert!(query.matches_facts(&facets));
-        assert!(query.words_in("Aboleth", &facets));
-        assert!(!Query::parse("cr:11+").matches_facts(&facets));
-        assert!(!Query::parse("immune:fire").matches_facts(&facets));
-        assert!(Query::parse("darkvision deep").words_in("Aboleth", &facets));
-        assert!(!Query::parse("darkvision fire").words_in("Aboleth", &facets));
-        assert!(Query::parse("language:\"deep speech\"").matches_facts(&facets));
+        let asked = Asked::read("Swim env:underdark cr:5-10");
+        assert_eq!(asked.phrases, ["swim"]);
+        assert!(asked.facts.names_facts());
+        for (words, found) in [
+            ("env:underdark cr:5-10", true),
+            ("habitat:desert", false),
+            ("cr:11+", false),
+            ("immune:fire", false),
+            ("language:\"deep speech\"", true),
+        ] {
+            assert_eq!(
+                Asked::read(words).facts.matches_facts(&facets),
+                found,
+                "{words}"
+            );
+        }
         // An unknown fact name is a plain word.
-        assert_eq!(Query::parse("note:x").words, "note:x");
+        assert_eq!(Asked::read("note:x").phrases, ["note:x"]);
     }
 
     #[test]

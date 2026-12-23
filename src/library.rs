@@ -129,7 +129,7 @@ pub struct Library {
     /// The order that the DM chose for a kind.
     sorts: HashMap<Section, Sort>,
     found: Option<(list::Query, Arc<index::Found>)>,
-    body_search: index::BodySearch,
+    search: index::Search,
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
@@ -324,12 +324,12 @@ impl Library {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.body_search.busy()
+        self.pending.is_some() || self.search.busy()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        self.body_search.wait();
+        self.search.wait(std::time::Duration::from_secs(60));
         if let Some(load) = &mut self.pending {
             crate::state_context::wait_for_answer(load);
         }
@@ -818,7 +818,7 @@ impl Library {
             || self.open_note().is_none_or(Note::is_manifest) || self.selected_row().is_some();
         self.loaded.is_some()
             && !matches!(self.reveal, Some(Reveal::Place(_)))
-            && (!self.body_search.busy() || listed())
+            && (!self.search.busy() || listed())
     }
 
     pub fn shows(&self, place: &Place) -> bool {

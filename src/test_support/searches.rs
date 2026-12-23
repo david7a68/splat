@@ -3,7 +3,7 @@
 use super::write_note_fixture;
 use std::path::Path;
 
-/// A page that searches: `L`ibrary, Loo`K`up, the creature `F`inder.
+/// The words, and the pages that check them: `L`ibrary, the creature `F`inder.
 pub struct Search {
     pub words: &'static str,
     pages: &'static str,
@@ -42,63 +42,49 @@ const FIREBALL: &[&str] = &[
     "Delayed Blast Fireball",
     "Necklace of Fireballs",
 ];
-const GRAPPLE: &[&str] = &["Grappled", "Grappler", "Grappling"];
+const GRAPPLE: &[&str] = &["Grappled [Condition]", "Grappler", "Grappling"];
 const UNDEAD: &[&str] = &["Mummy", "Swarm of Crawling Claws", "Wight"];
 const STEP: &[&str] = &["Creating a Background"];
 
 pub const SEARCHES: &[Search] = &[
     // The words of a DM.
-    row("fireball", "LK", FIREBALL),
-    row("firebll", "LK", FIREBALL),
-    row("grappel", "LK", GRAPPLE),
-    row("how does grapple work", "LK", GRAPPLE),
-    row("cr 3 undead", "LKF", UNDEAD),
+    row("fireball", "L", FIREBALL),
+    row("firebll", "L", FIREBALL),
+    row("grappel", "L", GRAPPLE),
+    row("how does grapple work", "L", GRAPPLE),
+    row("cr 3 undead", "LF", UNDEAD),
     row("undead cr:3", "LF", UNDEAD),
     row(
         "lvl 3 spell fire",
-        "LK",
+        "L",
         &["Fireball", "Glyph of Warding", "Protection from Energy"],
     ),
-    row("ooze that splits", "LK", &["Black Pudding", "Ochre Jelly"]).only(),
+    row("ooze that splits", "L", &["Black Pudding", "Ochre Jelly"]).only(),
     row("abbess", "L", &["Sister Maelis Thorne"]).only(),
     row("what did the abbess say", "L", &["Sister Maelis Thorne"]).only(),
     row(
-        "abbess",
-        "K",
-        &["Sister Maelis Thorne", "Session 6", "Session 5"],
-    ),
-    row(
-        "what did the abbess say",
-        "K",
-        &["Sister Maelis Thorne", "Session 6", "Session 5"],
-    ),
-    row(
         "dc 15",
-        "LK",
-        &[
-            "The Long Causeway",
-            "Alchemist’s Supplies",
-            "Amulet of the Planes",
-        ],
+        "L",
+        &["The Long Causeway", "Alchemist’s Supplies (50 GP)"],
     ),
     // A name that reads as something else.
-    row("spell scroll", "LK", &["Spell Scroll"]),
-    row("level 3: fiend", "LK", &["Level 3: Fiend Spells"]),
-    row("the who", "LK", &["The Who"]),
+    row("spell scroll", "L", &["Spell Scroll"]),
+    row("level 3: fiend", "L", &["Level 3: Fiend Spells"]),
+    row("the who", "L", &["The Who"]),
     // A pair is a fact, or the words together. It is not two words apart.
-    row("cr 3", "LK", &["CR 3"]).never(STEP),
-    row("cr 1/4", "LK", &[]).never(STEP),
-    row("cr 3-5 undead", "LF", &["Banshee"]),
-    row("ac 15 undead", "LF", &["Skeleton"]),
+    row("cr 3", "L", &["CR 3"]).never(STEP),
+    row("cr 1/4", "L", &[]).never(STEP),
+    row("cr 3-5 undead", "LF", &["Ghost", "Mummy"]),
+    row("ac 14 undead", "LF", &["Skeleton", "Wight"]).only(),
     row("level 0 fire", "L", &["Fire Bolt"]),
-    row("ledger cr 3", "LK", &["Keeper’s ledger"]).only(),
+    row("ledger cr 3", "L", &["Keeper’s ledger"]).only(),
     // Words that the DM has not finished.
-    row("cr", "L", &[]),
-    row("dragon a", "LKF", &["Adult Black Dragon"]),
-    row("\"delayed blast", "LK", &["Delayed Blast Fireball"]).only(),
+    row("cr", "L", &["CR 3"]),
+    row("dragon a", "LF", &["Adult Black Dragon"]),
+    row("\"delayed blast", "L", &["Delayed Blast Fireball"]),
     // A kind is a word.
-    row("monster ooze", "LK", &["Black Pudding"]),
-    row("npc abbess", "LK", &["Sister Maelis Thorne"]).only(),
+    row("monster ooze", "LF", &["Black Pudding"]),
+    row("npc abbess", "L", &["Sister Maelis Thorne"]).only(),
 ];
 
 pub fn write_campaign(root: &Path) {

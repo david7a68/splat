@@ -130,7 +130,14 @@ impl Rows {
 
 impl Library {
     pub fn searching_bodies(&self) -> bool {
-        self.body_search.busy()
+        self.search.busy()
+    }
+
+    /// Enter asks for the best match of the words as typed, so it does not take a row of the words
+    /// before them.
+    pub fn end_search(&mut self) {
+        self.search.wait(std::time::Duration::from_secs(1));
+        self.find_rows();
     }
 
     pub fn query(&self) -> Query {
@@ -170,27 +177,26 @@ impl Library {
         if old.is_some() && !asked && matches!(self.reveal, Some(Reveal::Place(_))) {
             self.reveal = None;
         }
-        let keep = asked && old.is_some_and(|(_, found)| found.of(loaded.index()));
-        if !keep || self.body_search.busy() {
+        let index = loaded.index();
+        let keep = old.is_some_and(|(_, found)| found.of(index));
+        if !(asked && keep) || self.search.busy() {
             let ((place, _), sort) = &query;
             let other = old.is_none_or(|(((old, _), _), _)| old.0 != place.0);
-            if other && self.reveal.is_none() {
-                self.reveal = Some(Reveal::Row);
-            }
             let (words, filter) = (self.view.words(), self.view.filter());
             let ctx = self.ctx.as_ref();
-            let found = self
-                .body_search
-                .find(ctx, loaded, *place, &words, &filter, keep);
+            let found = self.search.find(ctx, index, *place, &words, &filter, keep);
             if let Some(found) = found {
-                let found = loaded.index().sorted(loaded, found, *sort);
+                if other && self.reveal.is_none() {
+                    self.reveal = Some(Reveal::Row);
+                }
+                let found = index.sorted(loaded, found, *sort);
                 self.found = Some((query, Arc::new(found)));
             }
         }
         let linked = self.opened_by == OpenedBy::Link
             && self.open_note().is_some_and(|note| !note.is_manifest());
         let about_stays = self.about_open() && !self.best_opens;
-        if self.draft_holds() || self.body_search.busy() || about_stays || linked {
+        if self.draft_holds() || self.search.busy() || about_stays || linked {
             return;
         }
         let narrowed = self.view.section != Section::All
@@ -237,7 +243,7 @@ impl Library {
     }
 
     pub fn take_reveal(&mut self) -> Option<Reveal> {
-        let waits = self.body_search.busy() && matches!(self.reveal, Some(Reveal::Place(_)));
+        let waits = self.search.busy() && matches!(self.reveal, Some(Reveal::Place(_)));
         self.reveal.take_if(|_| !waits)
     }
 
@@ -402,7 +408,7 @@ impl Library {
     }
 
     fn hidden(&self) -> Option<(index::HiddenBy, usize)> {
-        self.found()?.hidden.filter(|_| !self.body_search.busy())
+        self.found()?.hidden.filter(|_| !self.search.busy())
     }
 
     /// How many matches the kind, or else the sources, of the list leave out.
@@ -450,7 +456,7 @@ impl Library {
 
     /// The rows are only names that are close to the words.
     pub fn close_names(&self) -> Option<&'static str> {
-        let found = self.found().filter(|_| !self.body_search.busy())?;
+        let found = self.found().filter(|_| !self.search.busy())?;
         let close = self.view.searching() && !found.is_empty() && found.typo_from() == 0;
         close.then_some(CLOSE_NAMES)
     }

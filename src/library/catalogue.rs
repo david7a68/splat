@@ -23,22 +23,18 @@ use crate::{
     campaigns::Campaigns,
     content_workspace::{CampaignDocument, Catalogue, DuplicateCopy},
     design::{self, icons},
-    matching::{Rank, Typed, with_other},
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
 };
 pub use files::*;
 use presentation::Section;
 pub use problems::{Issue, Issues};
-use splat::content::{
-    self, Entry, SharedText,
-    creature_filter::{Facets, Query},
-};
+use splat::content::{self, Entry, SharedText};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 use uuid::Uuid;
 
@@ -330,26 +326,6 @@ impl Note {
             .as_ref()
             .map_or(Section::Unreadable, Section::for_entry)
     }
-
-    fn search_rank(&self, query: &Query, typed: &Typed, facets: Option<&Facets>) -> Option<Rank> {
-        let words = query.words.as_str();
-        #[cfg(any(test, feature = "test-support"))]
-        splat::content::work::entry_work(splat::content::work::EntryWork::Rank);
-        if words.is_empty() {
-            return Some(Rank::typed(0));
-        }
-        let other = index::searched_path(&self.path).contains(words)
-            || self.section().label().to_lowercase().contains(words)
-            || facets.is_some_and(|facets| query.words_in(self.name(), facets));
-        let name = self.name().to_lowercase();
-        let name = match &self.entry {
-            Some(entry) if entry.kind == "creature" => {
-                typed.creature(&name, crate::matching::words(&name))
-            }
-            _ => typed.name(&name),
-        };
-        with_other(name, other)
-    }
 }
 
 /// How a note is found: by what it is, and by what it leads to.
@@ -471,7 +447,7 @@ pub struct Loaded {
     doubled: BTreeSet<usize>,
     problems: BTreeMap<usize, Vec<problems::Problem>>,
     broken: Mutex<problems::Broken>,
-    index: OnceLock<index::LibraryIndex>,
+    index: OnceLock<Arc<index::LibraryIndex>>,
 }
 
 impl Loaded {
@@ -496,8 +472,9 @@ impl Loaded {
         loaded
     }
 
-    pub fn index(&self) -> &index::LibraryIndex {
-        self.index.get_or_init(|| index::LibraryIndex::new(self))
+    pub fn index(&self) -> &Arc<index::LibraryIndex> {
+        let index = || Arc::new(index::LibraryIndex::new(self));
+        self.index.get_or_init(index)
     }
 
     fn at(&self, what: What, name: &str) -> &[usize] {
@@ -569,7 +546,7 @@ impl Loaded {
             };
         }
         if let Some(mut index) = self.index.take() {
-            index.follow(self, at, moved);
+            Arc::make_mut(&mut index).follow(self, at, moved);
             let _ = self.index.set(index);
         }
         self.spells.clear();
@@ -583,6 +560,9 @@ impl Loaded {
             {
                 name.clone_into(&mut owner.name);
             }
+        }
+        if let Some(index) = self.index.get_mut() {
+            Arc::make_mut(index).follow_source(&self.notes, id);
         }
     }
 

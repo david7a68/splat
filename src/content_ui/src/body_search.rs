@@ -3,7 +3,10 @@
 use crate::{
     content::{self, Entry},
     library::presentation,
-    matching::{Rank, Typed, fts},
+    matching::{
+        Rank, Typed, fts,
+        shelf::{Form, RoaringBitmap, Texts},
+    },
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Result};
@@ -16,8 +19,8 @@ use std::{
 
 pub(crate) const INLINE_LIMIT: usize = 4096;
 
-/// Goes up when `prose` gives other words for the same note, so that a kept row is made again.
-const PROSE: u8 = 3;
+/// Goes up when a kept row holds other words for the same note, so that Splat makes it again.
+const PROSE: u8 = 5;
 
 pub(crate) fn prose(entry: &Entry) -> String {
     if entry.kind == "world" {
@@ -348,6 +351,47 @@ impl Bodies {
             }
         }
         hits
+    }
+}
+
+impl Texts for Bodies {
+    fn holding(&self, forms: &[Form]) -> RoaringBitmap {
+        let mut found = RoaringBitmap::new();
+        if forms.is_empty() {
+            return found;
+        }
+        let place = |at: usize| u32::try_from(at).expect("fewer than 2^32 notes");
+        for source in self.sources().filter(|s| !s.positions.is_empty()) {
+            let guard = source.store.lock().unwrap();
+            let Some(store) = guard.as_ref() else {
+                continue;
+            };
+            let rows = &source.positions;
+            let _ = fts::holding(&store.db, forms, |id| {
+                let first = rows.partition_point(|&(row, _, _)| row < id);
+                let same = rows[first..].iter().take_while(|&&(row, _, _)| row == id);
+                found.extend(same.map(|&(_, at, _)| place(at)));
+            });
+        }
+        if self.has_edits() {
+            for &at in self.changed.keys() {
+                found.remove(place(at));
+            }
+            let edited = self.edits.holding(forms);
+            found.extend(edited.iter().map(|row| place(self.positions[row as usize])));
+        }
+        found
+    }
+
+    fn vocabulary(&self, read: &mut dyn FnMut(&fts::Vocabulary)) {
+        for source in self.sources().filter(|s| !s.positions.is_empty()) {
+            if let Some(store) = source.store.lock().unwrap().as_ref() {
+                read(&store.vocab);
+            }
+        }
+        if self.has_edits() {
+            self.edits.vocabulary(read);
+        }
     }
 }
 

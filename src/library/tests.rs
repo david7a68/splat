@@ -1566,8 +1566,8 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
             "{words}: the list already has the notes of its scope"
         );
     }
-    // The other kinds hold the rest of the whole list. To count them reads none of their notes,
-    // but for words that stand apart in a name or are close to one.
+    // The other kinds hold the rest of the whole list. To count them reads none of their notes: only
+    // a row of the list gets a rank.
     let mut wizard = Filter::default();
     wizard.toggle(Facet::SpellClass, "Wizard");
     let mut found = |words: &str, filter: &Filter, section: Section| {
@@ -1580,7 +1580,7 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         let hidden = bench.library.found().unwrap().hidden;
         let hidden = hidden.map_or(0, |(_, count)| count);
         let rows = bench.library.found().unwrap().len();
-        (rows, hidden, ranks() - before, bench.library.count(section))
+        (rows, hidden, ranks() - before)
     };
     for (words, filter) in [
         ("spells", Filter::default()),
@@ -1593,13 +1593,11 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         ("dragn", Filter::default()),
     ] {
         let (all, ..) = found(words, &filter, Section::All);
-        let (own, hidden, ranked, listed) = found(words, &filter, Section::Glossary);
+        let (own, hidden, ranked) = found(words, &filter, Section::Glossary);
         assert!(hidden > 0, "{words}: the other kinds have matches");
         assert_eq!(own + hidden, all, "{words}");
-        assert!(
-            ranked <= listed,
-            "{words}: read {ranked} notes for {listed} rows"
-        );
+        let rows = if words.contains(':') { 0 } else { own };
+        assert_eq!(ranked, rows, "{words}");
     }
     // The index follows a save.
     bench.library.choose_section(Section::All);
@@ -1607,6 +1605,18 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     bench.draft("Lantern.md", "It shines on the bridge.");
     bench.library.save();
     assert_eq!(find(&mut bench, "shines bridge"), ["Lantern"]);
+    // The rows of the old words stay while the search runs. Enter waits for the new ones.
+    bench.library.set_search("sleep bridge");
+    bench.library.begin(&bench.ctx, &mut bench.campaigns);
+    let best = |bench: &Bench| {
+        let at = bench.library.found().unwrap().note(0).unwrap();
+        let note = &bench.library.loaded.as_ref().unwrap().notes[at];
+        note.name().to_owned()
+    };
+    assert!(bench.library.searching_bodies());
+    assert_eq!(best(&bench), "Lantern");
+    bench.library.end_search();
+    assert_eq!(best(&bench), "Hollow");
     find(&mut bench, "");
     bench.open("Den/Hollow.md");
     bench.library.set_source(true);

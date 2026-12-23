@@ -1,5 +1,6 @@
-use crate::matching::{Rank, Typed, words};
-use fst::{IntoStreamer, Set, SetBuilder, Streamer};
+use crate::matching::shelf::Form;
+use crate::matching::{Rank, Typed, asked::stem, words};
+use fst::{Automaton, IntoStreamer, Set, SetBuilder, Streamer, automaton::Str};
 use levenshtein_automata::LevenshteinAutomatonBuilder as Builder;
 use rusqlite::{Connection, Result, params};
 use std::{
@@ -46,6 +47,8 @@ pub fn insert(
             set.insert(word.to_owned());
         }
     }
+    // The end of a text is a sign after its last number.
+    let text = &format!("{text}\n");
     // The trigram tokenizer needs three characters. Index individual
     // characters and pairs as separate keys in the position-free table.
     let mut last = None;
@@ -71,6 +74,54 @@ pub fn remove(db: &Connection, id: i64) -> Result<()> {
         db.prepare_cached(sql)?.execute([id])?;
     }
     Ok(())
+}
+
+/// The rows whose text has one of the forms.
+pub fn holding(db: &Connection, forms: &[Form], mut found: impl FnMut(i64)) -> Result<()> {
+    // The text index has no words, so the sign after a number tells it from a longer one.
+    const AFTER: &str = " \n.,;:)]!?-–—+*_|%'’\"”";
+    let quoted = |words: &str| format!("\"{}\"", literal(words).replace('"', "\"\""));
+    let mut terms = Vec::new();
+    let mut literals = Vec::new();
+    for form in forms {
+        match form {
+            Form::Start(word) => terms.push(format!("\"w{}\"*", token(word))),
+            Form::Word(word) => terms.push(format!("\"w{}\"", token(word))),
+            Form::Text(words) if words.bytes().all(|c| c.is_ascii_digit()) => {
+                terms.push(format!("\"w{words}\""));
+            }
+            Form::Text(words) if words.chars().nth(2).is_none() => terms.push(letters_key(words)),
+            Form::Text(words) if form.is_number() => {
+                let after = AFTER
+                    .chars()
+                    .map(|after| quoted(&format!("{words}{after}")));
+                literals.extend(after);
+            }
+            Form::Text(words) => literals.push(quoted(words)),
+        }
+    }
+    for (sql, all) in [(TERMS, terms), (LITERALS, literals)] {
+        if !all.is_empty() {
+            let mut stmt = db.prepare_cached(sql)?;
+            let mut rows = stmt.query([all.join(" OR ")])?;
+            while let Some(row) = rows.next()? {
+                found(row.get(0)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+const TERMS: &str = "SELECT rowid FROM terms WHERE terms MATCH ?";
+const LITERALS: &str = "SELECT rowid FROM literals WHERE literals MATCH ?";
+
+/// The key of one or two letters in the table of words.
+fn letters_key(letters: &str) -> String {
+    let mut key = String::from("s");
+    for c in letters.chars() {
+        write!(key, "x{:x}", c as u32).unwrap();
+    }
+    key
 }
 
 type Dictionary = Arc<Set<Vec<u8>>>;
@@ -166,6 +217,28 @@ impl Vocabulary {
         out
     }
 
+    /// The words with the stem of this one that do not start with it.
+    pub(super) fn forms(&self, word: &str, out: &mut BTreeSet<String>) {
+        let stem_of = stem(word);
+        if stem_of.len() < 3 {
+            return;
+        }
+        let mut add = |known: &str| {
+            if !known.starts_with(word) && stem(known) == stem_of {
+                out.insert(known.to_owned());
+            }
+        };
+        let from = self.pending.range(stem_of.to_owned()..);
+        let from = from.take_while(|known| known.starts_with(stem_of));
+        from.for_each(|known| add(known));
+        for set in &self.sets {
+            let mut known = set.search(Str::new(stem_of).starts_with()).into_stream();
+            while let Some(key) = known.next() {
+                add(std::str::from_utf8(key).expect("indexed words are UTF-8"));
+            }
+        }
+    }
+
     pub fn search(
         &self,
         db: &Connection,
@@ -176,8 +249,6 @@ impl Vocabulary {
         if q.is_empty() {
             return Ok(());
         }
-        const TERMS: &str = "SELECT rowid FROM terms WHERE terms MATCH ?";
-        const LITERALS: &str = "SELECT rowid FROM literals WHERE literals MATCH ?";
         // Emit more precise matches first. A row keeps its first rank.
         let mut read = |sql: &str, query: String, rank| -> Result<()> {
             let mut stmt = db.prepare_cached(sql)?;
@@ -188,11 +259,7 @@ impl Vocabulary {
             Ok(())
         };
         if q.chars().nth(2).is_none() {
-            let mut key = String::from("s");
-            for c in q.chars() {
-                write!(key, "x{:x}", c as u32).unwrap();
-            }
-            read(TERMS, key, Rank::typed(7))?;
+            read(TERMS, letters_key(q), Rank::typed(7))?;
         } else {
             read(
                 LITERALS,

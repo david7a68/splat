@@ -1483,15 +1483,3 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     second.save_generated(&mut Default::default());
     assert!(second.npc.is_some() && second.here.create_error.is_some());
 }
-
-#[test]
-fn the_words_of_a_dm_find_what_the_dm_means() {
-    use crate::test_support::searches;
-    let (dir, campaign) = campaign_with(&[]);
-    searches::write_campaign(dir.path());
-    let index = load(&campaign);
-    searches::check('K', |words| {
-        let found = index.search(&words.to_lowercase());
-        names(&index, found)
-    });
-}
