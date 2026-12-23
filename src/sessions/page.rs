@@ -98,7 +98,6 @@ pub enum View {
 enum Agenda {
     #[default]
     Closed,
-    FocusAdd,
     Open,
 }
 
@@ -271,7 +270,6 @@ pub struct Sessions {
     rewards: rewards::Rewards,
     reads: plan::Reads,
     add_names: Option<Arc<plan::AddNames>>,
-    plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
@@ -844,14 +842,6 @@ impl Sessions {
         self.scenes.open.is_some()
     }
 
-    pub fn gv_take_plan_focus(&mut self) -> bool {
-        let focus = self.agenda == Agenda::FocusAdd;
-        if focus {
-            self.agenda = Agenda::Open;
-        }
-        focus
-    }
-
     pub fn gv_group_opened(&mut self) {
         self.group_session = self.selected;
         self.show_group_plan();
@@ -1349,8 +1339,19 @@ mod tests {
             poll(&mut sessions);
             splat_campaign::file_batch::fail_read(None);
             assert_eq!(read(), written);
+            // An editor saves the same words with other line endings, and Sessions reads them.
+            let converted = written.replace('\n', "\r\n");
+            fs::write(&path, &converted).unwrap();
+            sessions.last_check = None;
+            poll(&mut sessions);
+            poll(&mut sessions);
+            let shown = open(&mut sessions, &|_| ());
+            assert_eq!(shown.file_text(), Some(&*converted));
             let again = undo(&mut sessions, &overwrite);
-            assert_eq!(again, None, "an unreadable file keeps the Undo");
+            assert_eq!(
+                again, None,
+                "an unreadable file and other line endings keep the Undo"
+            );
             sessions.flush();
             assert_eq!(read(), theirs);
             assert_eq!(words(&mut sessions), mine);

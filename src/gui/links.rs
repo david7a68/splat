@@ -221,7 +221,7 @@ impl Host {
                 Page::Sessions
             }
             Self::Event(id) => {
-                app.timeline_page.reveal(id, &app.timeline);
+                app.timeline_page.reveal(id, &mut app.timeline);
                 Page::Timeline
             }
             Self::Encounter(id) => {

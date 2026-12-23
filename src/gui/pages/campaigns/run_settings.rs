@@ -166,8 +166,12 @@ pub(crate) fn render(
             kit::button::toolbar(
                 kit::Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
                     .blocked(reason)
-                    .on_click(cx.listener(|root, _, _, cx| {
-                        root.app.make_house_rule_note();
+                    .on_click(cx.listener(|root, _, window, cx| {
+                        if let Some(ticket) = root.app.make_house_rule_note() {
+                            let edit =
+                                kit::acts::control("run-settings-footer", "Edit rule", ticket);
+                            kit::pane_step::request(edit.into(), window, cx);
+                        }
                         cx.notify();
                     })),
             )

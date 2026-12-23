@@ -23,10 +23,6 @@ impl ListCommand {
         super::key_table::find(LIST_KEYS, &key.key, key.modifiers, false)
     }
 
-    pub fn is_step(self) -> bool {
-        matches!(self, Self::Up | Self::Down | Self::PageUp | Self::PageDown)
-    }
-
     pub fn is_arrow(self) -> bool {
         matches!(self, Self::Up | Self::Down)
     }

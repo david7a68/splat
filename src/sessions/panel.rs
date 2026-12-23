@@ -149,8 +149,8 @@ impl Sessions {
 
     pub fn toggle_agenda(&mut self) {
         self.agenda = match self.agenda {
-            Agenda::Closed => Agenda::FocusAdd,
-            Agenda::FocusAdd | Agenda::Open => Agenda::Closed,
+            Agenda::Closed => Agenda::Open,
+            Agenda::Open => Agenda::Closed,
         };
     }
 

@@ -23,7 +23,6 @@ const RATING: Pixels = px(88.0);
 pub(crate) struct State {
     pub(crate) search: String,
     pub(crate) keys: kit::KeyList,
-    pub(super) here: bool,
     pub(crate) column: Option<Column>,
     /// The row that each section returns to.
     chosen: [Option<String>; 3],
@@ -204,6 +203,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.encounters.list.keys.focus_handle(cx), window, cx);
     let sessions = &root.app.sessions;
     let (links, planned) = (|| sessions.links(), sessions.planned());
     let timeline = &root.app.timeline;
@@ -256,15 +256,15 @@ pub(super) fn render(
     actions.push(reload.into());
     let fixed = matches!(body, Body::Ledger(_));
     let content = match body {
-        Body::Reading => kit::h_flex()
-            .gap(S)
-            .child(small_icon(icons::BUSY, colors().muted))
-            .child(kit::text(
-                Type::Body,
-                colors().muted,
-                "Reading this campaign…",
-            ))
-            .into_any_element(),
+        Body::Reading => {
+            let text = kit::text(Type::Body, colors().muted, "Reading this campaign…");
+            let reading = kit::h_flex()
+                .gap(S)
+                .child(small_icon(icons::BUSY, colors().muted))
+                .child(text);
+            let list = &mut root.pages.encounters.list.keys;
+            list.loading(reading, window, cx).into_any_element()
+        }
         Body::Nothing => div().into_any_element(),
         Body::Empty(found) => {
             let first = new("encounters-first", false, cx).name("Create a first encounter");
@@ -368,7 +368,7 @@ fn ledger_body(
     }
     let column = state.column.as_ref().expect("made above");
     let section = column.section;
-    let focus = !state.here || wanted.is_some();
+    let focus = wanted.is_some();
     let searched = was.is_some() && typed && !words.trim().is_empty();
     if !searched && was.is_none_or(|(old, _, typed)| typed || old != section) {
         let chosen = state.chosen[section as usize].clone();
@@ -418,7 +418,6 @@ fn ledger_body(
         keys.set_active(root, at);
     }
     if focus {
-        root.pages.encounters.list.here = true;
         root.pages.encounters.list.keys.focus(window, cx);
     }
     let active = keys.active(root);

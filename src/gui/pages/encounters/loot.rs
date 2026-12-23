@@ -133,6 +133,18 @@ impl List {
         self.press(cx, move |root, list| act(list.state(root)))
     }
 
+    fn form(&self, cx: &Context<SplatRoot>) -> Div {
+        let list = self.clone();
+        let leave = kit::on_act(cx, move |root| {
+            if list.state(root).find_table.is_some() && list.roll(root).is_some() {
+                list.set_table_search(root, None);
+            } else {
+                list.state(root).close();
+            }
+        });
+        kit::pane_step::form(Default::default(), leave)
+    }
+
     fn edit<V: ?Sized>(
         &self,
         cx: &Context<SplatRoot>,
@@ -260,7 +272,13 @@ pub(super) fn list(
         .gap(S)
         .child(kit::text::group_label("Loot", lines.len()))
         .child(actions);
-    let mut body = kit::v_flex().gap(XS).child(title);
+    let mut body = if mode == Mode::Quick {
+        kit::v_flex()
+    } else {
+        list.form(cx)
+    }
+    .gap(XS)
+    .child(title);
     if !list.in_cell {
         let help = "For loot carried by one creature, edit its roster row.";
         body = body.child(kit::help(help));
@@ -311,7 +329,7 @@ pub(super) fn picker(
         .header(header)
         .child(kit::v_flex().gap(XS).child(head).child(rows));
     let pane = pager.into_iter().fold(pane, kit::Pane::footer);
-    Some(pane.into_any_element())
+    Some(list.form(cx).size_full().child(pane).into_any_element())
 }
 
 fn with_count(line: &str, count: u32) -> String {
@@ -371,6 +389,12 @@ fn row(
         .encounters
         .typed(&list.key, &field)
         .map(str::to_owned);
+    let item = pending.is_none()
+        && matches!(parsed, Loot::Text(_))
+        && catalogue.is_some_and(|catalogue| {
+            let one = reward.line(1);
+            catalogue.item(&one).is_some() || loot_editor::single_target(&one).is_some()
+        });
     let editing = list
         .state(root)
         .editing
@@ -433,11 +457,7 @@ fn row(
                 }
             };
         }
-        (Loot::Text(_), Some(catalogue))
-            if editing.is_none()
-                && (catalogue.item(&reward.line(1)).is_some()
-                    || loot_editor::single_target(&reward.line(1)).is_some()) =>
-        {
+        (_, Some(catalogue)) if item && editing.is_none() => {
             let one = reward.line(1);
             let (count, words) = (reward.count, one.clone());
             let edit = list.set(cx, move |state| {
@@ -456,6 +476,7 @@ fn row(
                 .child(row_menu(id("menu"), &name, items));
         }
         _ => {
+            let active = editing.is_some();
             let (_, count, words) = editing.unwrap_or_else(|| (at, reward.count, reward.line(1)));
             let change = list.edit(cx, move |root, list, words: &str| {
                 let state = list.state(root);
@@ -472,18 +493,30 @@ fn row(
                 page.type_in(&list.key, &field, (!added).then(|| words.to_owned()));
             });
             let leaving = list.clone();
-            let blur = kit::on_act(cx, move |root: &mut SplatRoot| {
+            let finish = move |root: &mut SplatRoot| {
                 let edited = leaving.state(root).editing.take();
                 if edited.is_some_and(|(row, _, words)| row == at && words.trim().is_empty()) {
                     leaving.remove(root, at, "Removed an empty line.".to_owned());
                 }
-            });
-            let field = kit::TextField::new(id("line"), words)
+            };
+            let mut field = kit::TextField::new(id("line"), words)
                 .name(name.clone())
                 .placeholder("What the party finds")
                 .focus_selected(list.state(root).focus_line.take())
                 .on_change(change)
-                .on_blur(blur);
+                .on_blur(kit::on_act(cx, finish.clone()));
+            if active {
+                let back = if item {
+                    row_menu_button(id("menu"))
+                } else {
+                    list.id("items")
+                };
+                field = field.on_escape(kit::on_window_act(cx, move |root, window, cx| {
+                    finish(root);
+                    kit::pane_step::request(back.clone(), window, cx);
+                    cx.notify();
+                }));
+            }
             row = row.child(div().flex_1().min_w_0().child(field));
         }
     }

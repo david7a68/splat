@@ -36,6 +36,8 @@ impl Default for Samples {
 pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     let samples = &root.gallery().layouts;
     let count = samples.matches.len();
+    let ids = samples.matches.iter().map(|at| Some(at.to_string().into()));
+    let index = std::rc::Rc::new(kit::RowIndex::new(ids));
     let keys = kit::Keys::new(
         count,
         samples.list.page(Density::Scan.row(), 10),
@@ -46,7 +48,9 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
             cx.notify();
             true
         },
-    );
+    )
+    .start_at(Some(samples.selected.to_string()))
+    .indexed(move |_| index.clone());
     let search = kit::TextField::search_for(
         "g-find",
         samples.query.clone(),

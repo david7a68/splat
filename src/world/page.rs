@@ -1122,15 +1122,17 @@ impl WorldPage {
         );
     }
 
-    pub fn save_answer(&mut self, id: Uuid) {
+    pub fn save_answer(&mut self, id: Uuid) -> bool {
         let Some(draft) = self.answers.iter().find(|draft| draft.id == id) else {
-            return;
+            return false;
         };
         let mut tick = draft.tick.clone();
         tick.answer = tick.answer.trim().to_owned();
-        if !tick.answer.is_empty() && self.decide(tick) {
-            self.answers.retain(|draft| draft.id != id);
+        if tick.answer.is_empty() || !self.decide(tick) {
+            return false;
         }
+        self.answers.retain(|draft| draft.id != id);
+        true
     }
 
     /// Ticks, answers or opens a question again in its note.

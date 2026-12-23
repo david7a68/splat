@@ -1,7 +1,10 @@
 //! The order of the plan's rows: keys, the menu and a drag move a row through one function. An
 //! event moves in the Timeline's order. An item of the note moves whole, with the lines nested
 //! under it, and no other byte changes.
-use super::{Sessions, plan::Rows};
+use super::{
+    Sessions,
+    plan::{Reveal, Rows},
+};
 use crate::{sessions::ActFault, timeline::Book};
 use std::{collections::HashMap, fmt, ops::Range, rc::Rc};
 use uuid::Uuid;
@@ -11,6 +14,16 @@ use uuid::Uuid;
 pub enum RowId {
     Event(String),
     Item { words: String, nth: usize },
+}
+
+impl RowId {
+    /// A note item can show several links. They move together.
+    pub fn key(&self, link: usize) -> String {
+        match self {
+            Self::Event(id) => id.clone(),
+            Self::Item { .. } => format!("{self}-{link}"),
+        }
+    }
 }
 
 impl fmt::Display for RowId {
@@ -96,15 +109,15 @@ impl Sessions {
         rows: &Rc<Rows>,
         name: &str,
         ids: &[RowId],
-        (from, to): (usize, usize),
+        (from, to, link): (usize, usize, usize),
     ) {
         let Some(session) = self.selected else { return };
         let moved = match &ids[from] {
             RowId::Event(_) => place_event(book, session, ids, (from, to)).map_err(str::to_owned),
-            RowId::Item { .. } => self.move_item(session, rows, name, (&ids[from], &ids[to])),
+            RowId::Item { .. } => self.move_item(session, rows, name, (&ids[from], &ids[to], link)),
         };
         match moved {
-            Ok(row) => self.plan_row_focus = Some(row),
+            Ok(row) => self.scenes.reveal = Some(Reveal::Focus(row.key(link))),
             Err(why) => self.acts.refuse(format!("“{name}” was not moved. {why}")),
         }
     }
@@ -114,11 +127,12 @@ impl Sessions {
         session: Uuid,
         rows: &Rc<Rows>,
         name: &str,
-        (row, onto): (&RowId, &RowId),
+        (row, onto, link): (&RowId, &RowId, usize),
     ) -> Result<RowId, String> {
         let items = rows.list.iter();
         let mut items: Vec<_> = items
-            .filter_map(|row| Some((row.id.as_ref()?, &row.item)))
+            .filter(|row| row.moves)
+            .map(|row| (&row.id, &row.item))
             .collect();
         items.dedup_by_key(|(_, item)| item.at);
         let place = |id| items.iter().position(|(other, _)| *other == id);
@@ -136,7 +150,7 @@ impl Sessions {
         let ids = order[..=to].iter().map(|at| items[*at].id(&mut seen));
         let now = ids.last().ok_or(CHANGED)?;
         let way = if to < from { "up" } else { "down" };
-        let (mut focus, mut next) = (row.clone(), now.clone());
+        let (mut focus, mut next) = (row.key(link), now.key(link));
         self.left().remove(&session.to_string());
         self.acts.swap(
             session,
@@ -145,7 +159,7 @@ impl Sessions {
             move |sessions| {
                 sessions.swap_note(&mut step)?;
                 if sessions.selected == Some(session) {
-                    sessions.plan_row_focus = Some(focus.clone());
+                    sessions.scenes.reveal = Some(Reveal::Focus(focus.clone()));
                 }
                 std::mem::swap(&mut focus, &mut next);
                 Ok(())
@@ -153,11 +167,6 @@ impl Sessions {
         );
         self.acts.owned_by(session);
         Ok(now)
-    }
-
-    /// The row that a move or its Undo moved, once: it takes the keyboard.
-    pub fn gv_take_plan_row_focus(&mut self) -> Option<RowId> {
-        self.plan_row_focus.take()
     }
 }
 

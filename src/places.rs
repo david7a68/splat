@@ -448,7 +448,7 @@ impl Splat {
                 self.sessions.gv_selected() == Some(*id)
             }
             Item::Event(id) => {
-                self.timeline_page.reveal(id, &self.timeline);
+                self.timeline_page.reveal(id, &mut self.timeline);
                 self.timeline_page.focus_title = false;
                 true
             }

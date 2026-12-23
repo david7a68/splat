@@ -317,6 +317,9 @@ fn encounter_list() {
     // where nothing changed searches nothing.
     let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
     shell.type_in("Search encounters, groups and fights by name", "group 1");
+    shell.press("ctrl-,");
+    shell.click("Encounters");
+    shell.expect_focus("id:encounters-list-search");
     tested();
     shell.type_text("9");
     let names = tested();
@@ -1532,6 +1535,10 @@ fn a_rows_changes_are_edited_in_its_form() {
     );
     shell.replace_in("AC: amount", "-");
     shell.press("escape");
+    shell.expect_no_target(
+        "Done with changes",
+        "Escape keeps the unfinished amount and closes the row",
+    );
     shell = shell.reopen("run-overrides");
     ready(&mut shell);
     if !shell.has_target("Done with changes") {
@@ -1923,8 +1930,24 @@ fn the_encounters_loot_list() {
     shell.click(&menu);
     shell.press("r escape enter e enter");
     assert_eq!(loot(&mut shell), added);
+    shell.expect_focus(&format!("the encounter loot line {line}"));
     shell.press("escape");
+    shell.expect_focus(&menu);
     shell.click("Undo add loot");
+    for replacement in ["", "A brass key"] {
+        shell.type_in("Add loot to the encounter", "Veilglass");
+        shell.press("enter");
+        shell.click(&menu);
+        shell.press("e enter ctrl-a backspace");
+        shell.type_text(replacement);
+        shell.press("escape");
+        shell.expect_focus("Add item to the encounter");
+        if !replacement.is_empty() {
+            assert_eq!(loot(&mut shell).last().unwrap(), replacement);
+            shell.click(&format!("Remove the encounter loot line {line}"));
+        }
+        assert_eq!(loot(&mut shell), before);
+    }
     let words = "a key wrapped in blue thread";
     shell.type_in("Add loot to the encounter", words);
     shell.click("Add item to the encounter");
@@ -2103,6 +2126,19 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell).len(), left.len() + 1);
     shell.click("Back to participants");
     let line = format!("the encounter loot line {}", left.len() + 1);
+    for picker in [
+        "Add item to the encounter",
+        "Roll on a table for the encounter",
+    ] {
+        shell.click(picker);
+        shell.press("enter");
+        shell.expect_no_target("Back to participants", "Enter toggles the picker");
+        shell.press("enter");
+        shell.expect_unclipped("Back to participants");
+        shell.press("escape");
+        shell.expect_no_target("Back to participants", "Escape leaves only the picker");
+        shell.expect_unclipped(picker);
+    }
     shell.replace_in(&line, "A topaz");
     shell.press("ctrl-s");
     let path = shell.note(&format!("Encounters/{}.md", crate::fixtures::RUN));

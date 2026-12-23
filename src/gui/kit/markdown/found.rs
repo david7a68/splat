@@ -25,6 +25,35 @@ pub(crate) struct Input {
 }
 
 impl Input {
+    fn len(&self) -> usize {
+        let map = self.projection.as_ref();
+        map.map_or(self.range.len(), |map| map.text().len())
+    }
+
+    pub(super) fn has_in_cell(&self, bytes: &Range<usize>) -> bool {
+        self.cell.is_some() && self.range.start <= bytes.start && bytes.end <= self.range.end
+    }
+
+    /// The places of the bytes of a passage that are in the text area.
+    pub(super) fn passage(
+        &self,
+        bytes: &Range<usize>,
+        clip: Bounds<Pixels>,
+        cx: &App,
+        each: impl FnMut(Bounds<Pixels>),
+    ) {
+        let range = bytes.start.max(self.range.start)..bytes.end.min(self.range.end);
+        let input = self.editor.read(cx);
+        let lines = AreaLines::visible(input, clip, self.len()).filter(|_| !range.is_empty());
+        if let Some(lines) = lines {
+            lines.each(
+                input,
+                &(self.local(range.start)..self.local(range.end)),
+                each,
+            );
+        }
+    }
+
     fn local(&self, source: usize) -> usize {
         let at = source.saturating_sub(self.range.start);
         self.projection.as_ref().map_or(at, |map| map.shown(at))
@@ -48,8 +77,7 @@ impl Input {
     ) {
         let input = self.editor.read(cx);
         let map = self.projection.as_ref();
-        let len = map.map_or(self.range.len(), |map| map.text().len());
-        let lines = AreaLines::visible(input, clip, len).filter(|_| self.cell.is_none());
+        let lines = AreaLines::visible(input, clip, self.len()).filter(|_| self.cell.is_none());
         let Some(lines) = lines else { return };
         let source = |at| self.range.start + map.map_or(at, |map| map.source(at, true));
         let visible = source(lines.shown.start)..source(lines.shown.end);

@@ -210,8 +210,10 @@ pub(super) fn pane(
             )
             .no_menus();
     }
-    let mut pane = kit::v_flex()
-        .key_context(PANE)
+    let leave = kit::on_window_act(cx, |root, window, cx| {
+        escape(root, window, cx);
+    });
+    let mut pane = kit::pane_step::form(gpui::KeyContext::parse(PANE).unwrap(), leave)
         .size_full()
         .max_w(LIST_MEASURE)
         .gap(S)

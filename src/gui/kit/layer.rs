@@ -18,7 +18,6 @@ pub(super) struct Layers {
     pub(super) tabs: Vec<super::tabs::Row>,
     pub(super) panes: super::pane_step::Drawn,
     pub(super) focus: super::focus::Seen,
-    pub(super) fields: super::field::Names,
     pub(super) find: super::find::Drawn,
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
     pub(super) primary: Option<ElementId>,

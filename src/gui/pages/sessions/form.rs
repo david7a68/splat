@@ -1,29 +1,11 @@
 //! Create a note or edit its header in place. Enter submits the fields. Escape keeps the draft.
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::FormField;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
-    Window, actions, div, prelude::FluentBuilder,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
 use theme::{Density, FORM_WIDTH, L, M, S, Type, XS};
-
-actions!(session_form, [LeaveForm]);
-
-const FORM: &str = "SessionForm";
 
 pub(super) fn owns_save(root: &SplatRoot) -> bool {
     root.pages.save.in_form(super::super::save::Single::Session)
-}
-
-pub(crate) fn editing_field(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(FORM))
-}
-
-pub(super) fn init(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new("escape", LeaveForm, Some(FORM))]);
 }
 
 fn input(
@@ -63,19 +45,16 @@ fn input(
 }
 
 pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let mut context = super::super::save::scope(super::super::save::Single::Session);
-    context.add(FORM);
-    kit::v_flex()
-        .key_context(context)
-        .on_action(cx.listener(|root, _: &LeaveForm, _, cx| {
-            let sessions = &mut root.app.sessions;
-            if sessions.gv_templates_shown() {
-                sessions.new_template = None;
-            } else {
-                sessions.leave_form();
-            }
-            cx.notify();
-        }))
+    let context = super::super::save::scope(super::super::save::Single::Session);
+    let leave = kit::on_act(cx, |root: &mut SplatRoot| {
+        let sessions = &mut root.app.sessions;
+        if sessions.gv_templates_shown() {
+            sessions.new_template = None;
+        } else {
+            sessions.leave_form();
+        }
+    });
+    kit::pane_step::form(context, leave)
 }
 
 pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {

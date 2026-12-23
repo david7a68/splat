@@ -158,8 +158,7 @@ pub(super) fn render(
         cx,
         |root: &mut SplatRoot, words| root.pages.canvas.search().set(words.to_owned()),
     )
-    .focus(focus)
-    .on_escape(kit::on_act(cx, super::cancel));
+    .focus(focus);
     let host = filters::Host::Canvas;
     let field = filters::search(host, field, Some(&keys), width, window, cx);
     let create = creation_actions(root, &index, window, cx);
@@ -175,7 +174,7 @@ pub(super) fn render(
     } else {
         Some("No World notes to reconnect. Restore the note or create one first.".to_owned())
     };
-    let content = kit::v_flex()
+    let content = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
         .size_full()
         .gap(S)
         .child(field)
@@ -335,7 +334,9 @@ fn create(
     let changed = crate::lookup::Changed::note(campaign.id, &made.relative);
     root.app.lookup.files_written(changed);
     root.app.lookup.files_changed = true;
-    window.focus(&root.focus, cx);
+    if let Some(board) = super::board_focus(root) {
+        window.focus(&board, cx);
+    }
     let typed = (!kind.is_none()).then_some(made.id);
     let card = match super::put(root, &made.relative, typed, placement) {
         Ok((id, card)) => {

@@ -10,9 +10,9 @@ use crate::gui::kit::{Chord, key_table};
 use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
-    AnyElement, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement, Styled,
-    Window, div, point, px,
+    AnyElement, AppContext, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, point, px,
 };
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -34,7 +34,7 @@ pub(super) struct State {
     keyboard: Option<Focus>,
     grab: Point<Pixels>,
     motion: Option<Motion>,
-    /// A drop or a return of focus shows no hint until the pointer leaves.
+    /// A drop on a title shows no hint until the pointer leaves.
     quiet: Option<String>,
     menu_at: Point<Pixels>,
     hand: Rc<Cell<Option<Hand>>>,
@@ -82,8 +82,20 @@ struct Motion {
     via: Via,
 }
 
+impl Motion {
+    fn title(&self) -> Option<&Rc<Cell<Bounds<Pixels>>>> {
+        match &self.via {
+            Via::Pointer { title, .. } => Some(title),
+            Via::Keys(..) => None,
+        }
+    }
+}
+
 enum Via {
-    Pointer { _scroll: gpui::Task<()> },
+    Pointer {
+        _scroll: gpui::Task<()>,
+        title: Rc<Cell<Bounds<Pixels>>>,
+    },
     Keys(gpui::FocusHandle, String, (i32, i32)),
 }
 
@@ -211,6 +223,12 @@ impl State {
 
     pub(super) fn focus_board(&mut self) {
         self.keyboard = Some(Focus::Board);
+    }
+
+    pub(super) fn take_board_focus(&mut self) -> bool {
+        self.keyboard
+            .take_if(|f| matches!(f, Focus::Board))
+            .is_some()
     }
 
     pub(super) fn restored(&mut self, id: String) {
@@ -594,11 +612,14 @@ fn header(
     let state = root.pages.canvas.viewport();
     let asked = |focus: &mut Focus| matches!(focus, Focus::Card(card) if card == id);
     if state.keyboard.take_if(asked).is_some() {
-        state.quiet = Some(id.clone());
         window.focus(&focus, cx);
     }
-    let moving = state.motion.as_ref().map(|motion| &motion.drag.id);
-    let still = moving == Some(id) || state.quiet.as_ref() == Some(id);
+    let moving = state.motion.as_ref().filter(|motion| motion.drag.id == *id);
+    let still = moving.is_some() || state.quiet.as_ref() == Some(id);
+    let track = moving
+        .and_then(Motion::title)
+        .cloned()
+        .map(|title| kit::on_prepaint(move |bounds, _, _| title.set(bounds)));
     let owner = super::Subject::current(root, id);
     let copied = root.pages.canvas.copied.as_ref();
     let copied = copied.and_then(kit::Copied::owner);
@@ -610,18 +631,6 @@ fn header(
     let words = match connecting && drawn.chosen {
         true => format!("Arrow from {title}"),
         false => title.clone(),
-    };
-    let hint = if connecting {
-        Some(format!("Draw arrow to {title}"))
-    } else {
-        let enter = match drawn.note {
-            None => "opens Reconnect",
-            Some(_) if drawn.compact => "opens in World",
-            Some(_) => "edits",
-        };
-        (!still).then(|| format!(
-            "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter {enter}. Right-click or Shift+F10 for more."
-        ))
     };
     let pressed = focus.clone();
     let drag = Drag {
@@ -638,6 +647,9 @@ fn header(
         }
     });
     let small = drawn.rect.size.width < px(160.);
+    let ty = if small { Type::Small } else { Type::Strong };
+    let room = Rc::new(Cell::new(px(0.)));
+    let measured = room.clone();
     let handle = kit::h_flex()
         .id(target)
         .flex_1()
@@ -652,20 +664,32 @@ fn header(
         .cursor_pointer()
         .children((!small).then(|| kit::icon(grip, Type::Body, c.muted)))
         .child(
-            kit::text::one_line(
-                if small { Type::Small } else { Type::Strong },
-                c.text,
-                words,
-            )
-            .min_w_0(),
+            kit::text::one_line(ty, c.text, words)
+                .min_w_0()
+                .flex_1()
+                .relative()
+                .child(kit::on_prepaint(move |bounds, _, _| {
+                    measured.set(bounds.size.width)
+                })),
         )
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
         .on_key_down(card_keys(drag.clone(), cx))
+        .children(track)
         .on_hover(hover);
-    let handle = match hint {
-        Some(hint) => handle.with_tooltip(hint),
-        None => handle,
+    let handle = if connecting {
+        handle.with_tooltip(format!("Draw arrow to {title}"))
+    } else if still {
+        handle
+    } else {
+        let hint = title.clone();
+        handle.tooltip(move |window, cx| {
+            if kit::measure::width(window, ty, &hint) > room.get() {
+                kit::tooltip::tip(hint.clone().into())(window, cx)
+            } else {
+                cx.new(|_| gpui::EmptyView).into()
+            }
+        })
     };
     let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {title}"));
     let mut handle = kit::focus::tab_stop(handle, &focus, kit::focus::Ring::Border, window, cx);
@@ -793,7 +817,10 @@ fn draggable(
         });
         root.pages.canvas.viewport().motion = Some(Motion {
             drag: drag.clone(),
-            via: Via::Pointer { _scroll: timer },
+            via: Via::Pointer {
+                _scroll: timer,
+                title: Default::default(),
+            },
         });
     });
     kit::drag::in_place(
@@ -1417,7 +1444,18 @@ pub(super) fn render(
         .min_w(layout.extent.width)
         .min_h(layout.extent.height)
         .child(background(hand, layout.clone(), lines, cx))
-        .children(empty.then(|| kit::secondary_text(start).m(theme::L)));
+        .children(empty.then(|| {
+            kit::v_flex()
+                .absolute()
+                .left(view.left())
+                .top(view.top())
+                .w(room.width)
+                .h(room.height)
+                .items_center()
+                .justify_center()
+                .p(theme::L)
+                .child(kit::body_text(start))
+        }));
     let is_group = |card: &&Card| matches!(card.content, Content::Group { .. });
     for groups in [true, false] {
         if !groups {
@@ -1455,13 +1493,19 @@ pub(super) fn render(
             if super::chosen(root, &drag.id) {
                 let state = root.pages.canvas.viewport();
                 state.resume(&drag.id);
-                state.quiet = Some(drag.id.clone());
+                state.quiet = state
+                    .motion
+                    .as_ref()
+                    .and_then(Motion::title)
+                    .filter(|title| title.get().contains(&window.mouse_position()))
+                    .map(|_| drag.id.clone());
             }
             cx.notify();
         }),
     );
     let focus = kit::focus::own_handle(&"canvas-area".into(), window, cx);
     root.pages.canvas.board_focus = Some(focus.clone());
+    kit::pane_step::home(focus.clone(), window, cx);
     let state = root.pages.canvas.viewport();
     match state.keyboard.take() {
         Some(Focus::Board | Focus::Arrow(_) | Focus::ArrowMenu(..)) => window.focus(&focus, cx),

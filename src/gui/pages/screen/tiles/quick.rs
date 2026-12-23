@@ -96,12 +96,15 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
                 }))
                 .on_enter(end(true))
                 .on_escape(end(false))
-                .on_blur(tile::on_act(&room.key, room.cx, move |root, _, _| {
-                    root.app.trackers.blur_asking(&blurred);
+                .on_blur(tile::on_act(&room.key, room.cx, move |root, window, _| {
+                    if window.is_window_active() {
+                        root.app.trackers.blur_asking(&blurred);
+                    }
                 }));
             let width = measure::amount_slot(window, &words).min(room.content_width());
             let label = words.strip_suffix('…').unwrap_or(&words);
-            let field = trackers::amount_in_place(window, label, field, width, ask.invalid, focus);
+            let field =
+                trackers::amount_in_place(window, label, field, width, ask.warning(), focus);
             buttons.push(field);
             continue;
         }

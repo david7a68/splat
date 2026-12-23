@@ -325,6 +325,12 @@ fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut State {
     &mut layer::of(window, cx).selection
 }
 
+/// The page checks this after controls have had their press. A button's
+/// label can itself be part of the selection.
+pub(crate) fn pressed_words(window: &Window, cx: &mut App) -> bool {
+    matches!(&state(window, cx).gesture, Gesture::Pressed(press) if press.anchor.is_some())
+}
+
 fn seen(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
     bounds.intersect(&window.content_mask().bounds)
 }

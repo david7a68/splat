@@ -205,6 +205,10 @@ fn edit_details_discard_and_undo() {
     shell.type_text(" Draft");
     assert!(!shell.read_app(|app| app.campaigns.form_unchanged()));
     assert!(shell.update(|root, _, _| root.unsaved_items().is_empty()));
+    shell.press("escape");
+    assert_eq!(shell.read_app(|app| app.campaigns.editing()), None);
+    shell.click(&format!("id:campaign-edit-{}", first.id));
+    assert_eq!(campaign_name(&mut shell), format!("{} Draft", first.name));
     shell.click("Discard");
     assert_eq!(campaign_name(&mut shell), first.name);
     assert!(shell.has_target("Undo discard of Campaign details"));
