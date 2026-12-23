@@ -159,13 +159,19 @@ impl Library {
         !self.package.path.is_empty() || self.package.creation.changed()
     }
 
+    /// The DM opens a form. An entry that waits for a load does not open over it.
+    fn show_form(&mut self, form: Form) {
+        self.wanted = None;
+        self.form = form;
+    }
+
     pub fn open_new_entry(&mut self) {
         self.use_reader();
-        self.form = Form::Entry;
-        self.focus_new_name = true;
-        if self.new_entry.kind.is_empty() {
-            self.new_entry.set_kind("creature");
+        if self.form != Form::Entry && !self.new_entry.changed() {
+            self.new_entry.set_kind(self.view.section.new_kind());
         }
+        self.show_form(Form::Entry);
+        self.focus_new_name = true;
     }
 
     /// Put the form away. A changed form stays as a draft.
@@ -248,13 +254,54 @@ impl Library {
         let Some(owner) = self.new_owner(campaigns) else {
             return Some("Choose a destination first.".into());
         };
-        if self.new_entry.name.trim().is_empty() {
+        let file = owner.root().map(|root| root.join(self.new_entry.path()));
+        let name = self.new_entry.name.trim();
+        if name.is_empty() {
             return Some(NO_NAME.into());
+        }
+        if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
+            return Some("Use a name without path separators or line breaks.".into());
+        }
+        let there = |(path, there): &(PathBuf, bool)| *there && Some(path) == file.as_ref();
+        if self.name_taken(campaigns) || self.new_file.as_ref().is_some_and(there) {
+            return Some(format!("{} is already there.", self.new_entry.path()));
         }
         let loaded = self.loaded.as_ref()?;
         let used = !self.new_entry.not_used;
         let blocked = loaded.whole.blocked(owner.key(), used, campaigns);
         blocked.map(str::to_owned)
+    }
+
+    /// Look once for a file at the path of the new entry. The Library does not list each file.
+    pub(super) fn look_at_new_file(&mut self, campaigns: &Campaigns) {
+        let path = (self.form == Form::Entry).then(|| {
+            let owner = self.new_owner(campaigns)?;
+            Some(owner.root()?.join(self.new_entry.path()))
+        });
+        let path = path.flatten();
+        if self.new_file.as_ref().map(|(known, _)| known) != path.as_ref() {
+            self.new_file = path.map(|path| {
+                let there = path.symlink_metadata().is_ok();
+                (path, there)
+            });
+        }
+    }
+
+    /// The entry that has the file of the new one.
+    fn taken(&self, campaigns: &Campaigns) -> Option<usize> {
+        let owner = self.new_owner(campaigns)?;
+        self.file_at(owner.key(), &self.new_entry.path())
+    }
+
+    pub fn name_taken(&self, campaigns: &Campaigns) -> bool {
+        self.taken(campaigns).is_some()
+    }
+
+    /// Open the entry that is there. The form stays as a draft.
+    pub fn open_taken(&mut self, campaigns: &Campaigns) {
+        if let Some(at) = self.taken(campaigns) {
+            self.open_beside_search(at);
+        }
     }
 
     /// Close the form. The words of a changed form stay behind an Undo.
@@ -281,27 +328,23 @@ impl Library {
         );
     }
 
+    /// Make the entry of the form. The form itself says why it waits.
     pub fn create_entry(&mut self, campaigns: &Campaigns) {
-        if let Err(why) = self.create(campaigns) {
+        if self.create_blocked(campaigns).is_none()
+            && let Err(why) = self.create(campaigns)
+        {
             self.acts.refuse(why);
         }
     }
 
     fn create(&mut self, campaigns: &Campaigns) -> Result<(), String> {
-        if let Some(why) = self.create_blocked(campaigns) {
-            return Err(why);
-        }
         let (Some(owner), Some(loaded)) = (self.new_owner(campaigns), &self.loaded) else {
             return Ok(());
         };
         let Some(root) = owner.root().map(Path::to_owned) else {
             return Ok(());
         };
-        let name = self.new_entry.name.trim();
-        if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
-            return Err("Use a name without path separators or line breaks.".into());
-        }
-        let text = note_text(name, &self.new_entry.kind, None);
+        let text = note_text(self.new_entry.name.trim(), &self.new_entry.kind, None);
         let path = self.new_entry.path();
         let used = !self.new_entry.not_used;
         #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]
@@ -313,6 +356,7 @@ impl Library {
             Err(why) => {
                 // The package can have another choice than the one that was loaded.
                 self.stale |= self.whole_package(Some(&owner));
+                self.new_file = None;
                 return Err(why);
             }
         };
@@ -327,7 +371,7 @@ impl Library {
             _ => {}
         }
         let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
-        self.made(entry::file_object(&file), made, words, label);
+        self.made(entry::file_object(&file), made, (words, label), None);
         self.wrote(root);
         let creature = self.new_entry.kind == "creature";
         self.new_entry = NewEntry::default();
@@ -340,24 +384,15 @@ impl Library {
             chosen.insert(entry.id);
         }
         let at = loaded.push(Note::from_entry(entry, text, owner));
-        if !loaded.in_scope(at, self.view.scope) {
-            self.view.scope = Scope::All;
+        self.open_to_edit(at);
+        if creature {
+            self.focus = Some(Focus::ArmorClass);
         }
-        self.view.search.clear();
-        self.view.section = Section::All;
-        self.show(at, OpenedBy::Link);
-        self.reveal = Some(Reveal::Row);
-        self.source = true;
-        self.focus = Some(if creature {
-            Focus::ArmorClass
-        } else {
-            Focus::Body
-        });
         Ok(())
     }
 
     pub fn open_package_form(&mut self, focus: PackageFocus) {
-        self.form = Form::Packages;
+        self.show_form(Form::Packages);
         self.focus_package = Some(focus);
     }
 
