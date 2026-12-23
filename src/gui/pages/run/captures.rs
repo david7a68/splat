@@ -503,7 +503,7 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     assert_eq!(selected(&mut shell), "Copy 50");
     give(&mut shell, "Copy 50", "Petrified");
     shell.press("ctrl-k escape");
-    shell.press("shift-f10 end enter");
+    shell.press("shift-f10 end up enter");
     assert!(shell.lookup_open());
     shell.press("tab end");
     let read = shell.update(|root, _, _| {
@@ -770,6 +770,24 @@ fn fight_layouts() {
         if shell.lookup_open() {
             shell.press("ctrl-k escape escape");
         }
+
+        // A hero who is down keeps the place and the colours. A dead monster goes to the end when
+        // its turn is over.
+        enter(shell, HERO, "=0");
+        let down = index(shell, HERO);
+        play(shell, Command::DeathSaves(down, 1, 2));
+        enter(shell, OTHER, "99");
+        assert_eq!(turn(shell).as_deref(), Some(OTHER));
+        shell.press("ctrl-enter");
+        let last = shell.read_run(|run| run.state().listed().pop());
+        assert_eq!(last, Some(index(shell, OTHER)));
+        select(shell, OTHER);
+        whole(shell, &["Name of Cinder Wolf 2"]);
+        shell.capture_step("fight-phases__11-dead");
+        shell.right_click(OTHER);
+        whole(shell, &["Keep its turns", "Remove from fight"]);
+        shell.capture_step("fight-phases__12-dead-menu");
+        shell.press("escape");
 
         // One press reaches the outcome; the result keeps the roster and its Undo.
         shell.click("End fight…");

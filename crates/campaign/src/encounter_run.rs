@@ -22,8 +22,9 @@ use uuid::Uuid;
 pub const MAX_PARTICIPANTS: usize = 2000;
 
 pub const NOBODY_PRESENT: &str =
-    "No participants are present. Mark one present or end the encounter.";
-pub const NOBODY_ACTS: &str = "Every participant that is present is at 0 HP. End the fight, or choose Keep its turns in a row menu.";
+    "Nobody is present. Choose Mark present in a row menu, or end the fight.";
+pub const NOBODY_ACTS: &str =
+    "Everyone present is at 0 HP. Choose Keep its turns in a row menu, or end the fight.";
 
 const TURN: &str = "’s turn.";
 

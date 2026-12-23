@@ -238,10 +238,9 @@ pub(super) fn live(
         None => div()
             .flex_1()
             .min_w_0()
-            .child(kit::body_text(match no_turns {
-                Some(_) => "Choose Mark present from a row menu.",
-                None => "Choose Next turn to go on.",
-            }))
+            .child(kit::body_text(
+                no_turns.unwrap_or("Choose Next turn to go on."),
+            ))
             .into_any_element(),
     };
     let next = next.on_click(cx.listener(

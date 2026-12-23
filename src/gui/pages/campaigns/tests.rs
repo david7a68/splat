@@ -417,8 +417,9 @@ fn rules_and_runs_discard_and_undo() {
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::RunSettings));
     run_settings_read(&mut shell);
     shell.capture("campaign-rules__01-rules-and-runs__1200x800");
-    let ties = |shell: &mut Shell| {
-        shell.read_app(|app| app.encounters.run_form().expect("the form").roster_ties)
+    let rules = |shell: &mut Shell| {
+        let form = shell.read_app(|app| app.encounters.run_form().expect("the form"));
+        [form.roster_ties, form.dead_leave]
     };
     let folder = |shell: &mut Shell| {
         shell.read_app(|app| {
@@ -428,14 +429,18 @@ fn rules_and_runs_discard_and_undo() {
                 .to_owned()
         })
     };
-    let saved_ties = ties(&mut shell);
-    shell.click("Break initiative ties in roster order");
-    assert_eq!(ties(&mut shell), !saved_ties);
+    let saved_rules = rules(&mut shell);
+    let changed = saved_rules.map(|rule| !rule);
+    shell.click_through(&[
+        "Break initiative ties in roster order",
+        "Monsters at 0 HP leave the turn order",
+    ]);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Discard");
-    assert_eq!(ties(&mut shell), saved_ties);
+    assert_eq!(rules(&mut shell), saved_rules);
     shell.capture("campaign-rules__02-discarded__1200x800");
     shell.click("Undo discard of Run settings");
-    assert_eq!(ties(&mut shell), !saved_ties);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Link and folder");
     let saved = folder(&mut shell);
     let id = shell.campaign().id;
@@ -480,12 +485,12 @@ fn rules_and_runs_discard_and_undo() {
         crate::sessions::folder_setting(&campaign).unwrap(),
         shell.read(|root| root.app.sessions.folder_text().to_owned())
     );
-    assert_eq!(ties(&mut shell), !saved_ties);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Rules and runs");
     shell.click("Save run settings");
     run_settings_read(&mut shell);
     assert!(!shell.read(|root| root.app.encounters.settings_unsaved()));
-    assert_eq!(ties(&mut shell), !saved_ties);
+    assert_eq!(rules(&mut shell), changed);
     shell.click("Link and folder");
     for (field, value) in [
         ("encounter_folder", "Combat/Encounters"),

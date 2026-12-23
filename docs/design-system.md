@@ -2392,6 +2392,10 @@ is armed the column says `HIT` and gives the chance to hit.
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
 - The name takes at most 432 px. Keep a copy number or a tag when a name is cut, and give the whole name on
   hover.
+- A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
+  (`State::sits_out`, `State::listed`). It keeps its place in the order, so its turns come back there. A creature
+  of the party at 0 HP keeps its place and its colours, and its row counts the death saves
+  (`Saves: 2 failed, 1 made`).
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill. The row that the keyboard is on has a ring when it is not the selected row.
 - Show current and maximum HP above a thin bar, with temporary HP as a shield, its own number and its own part
@@ -2427,7 +2431,15 @@ selects its row. A roll's result goes under the states when the row is 52 px or 
 **Row menu.** The button, a right-click and Shift+F10 open one menu. It starts with what the armed action, a
 question, a reroll, a defence, a due save, a number not applied or a counter offers for this row, each under a
 heading. Then
-`Conditions`, `Correct`, `Tag`, concentration, `Mark absent` or `Mark present`, and `Read <condition>`.
+`Conditions`, `Correct`, `Tag`, concentration, the row's turns, `Read <condition>` and `Remove from fight`.
+
+- **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
+  `Keep its turns` or `Skip its turns`. The campaign's rule makes the first choice when the monster dies, in the
+  same step as the damage. When the row that has the turn becomes absent, the turn goes on in the same step.
+- **Remove from fight.** The row goes with its effects, and Undo brings all of it back. The Log keeps its lines,
+  and an effect that it gave to another row stays. Refuse it only for a thing that would be lost: a number,
+  words or a sheet change that waits for the row (`Run::still_waits`). The reason names the thing and what ends
+  it: `Apply or clear 7 damage for Wolf 3 first.`
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
@@ -2439,7 +2451,7 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 - Show the places only when every present row has a total. The arrows change the order of rows with one total,
   unless the campaign keeps the roster's order for ties. The ready line names who goes first and each tie of
   different rolls (`Same total: Guard 1 before Guard 3`).
-- The row menu has `Correct`, `Heal`, `Tag`, `NPC` and the three roll modes. For an NPC,
+- The row menu has `Correct`, `Heal`, `Tag`, `NPC`, the three roll modes and `Remove from fight`. For an NPC,
   `Every row of this creature` chooses `Roll initiative` or `Initiative score (11)`, and `Average HP (33)` or
   `Rolled HP (4d8 + 4)`, as one step for all rows of that stat block.
 - `Heal` opens Correct with the keyboard in the field. It is for a heal before combat, up to the maximum, as one
@@ -2453,8 +2465,8 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 
 The fight's header has the turn, the round and `Next turn` on one line, then `Pause fight`, `End fight…`,
 `Add to fight` and the party sync button, then the notices with Undo and Redo at their right. Cut a long name
-before any control. `Next turn` shows its `Ctrl+Enter` only from 560 px and never beside Lookup. When nobody is
-present, `Next turn` is blocked and the heading says what to do.
+before any control. `Next turn` shows its `Ctrl+Enter` only from 560 px and never beside Lookup. When no row can
+take a turn, `Next turn` is blocked and the heading says why and what to do (`State::no_turns`).
 
 The notice line shows, in this order: `Recording silence`, the first sync conflict or error with a link that
 opens it, the turn's reminders and who is next. A signed-out party shows its state with `Connect D&D Beyond`.
@@ -2527,7 +2539,7 @@ Amount takes no letter.
   empty field or Escape leaves it.
 - In Conditions, the arrows move in the grid and letters go to the condition that starts with them. Space changes
   the condition. Enter changes it and gives the keyboard back to Amount.
-- `C`, `E`, Alt+C (concentration), Alt+A (absent) and Alt+S (`Cast`) act on the keyboard's row.
+- `C`, `E`, Alt+C (concentration), Alt+A (the row's turns) and Alt+S (`Cast`) act on the keyboard's row.
 - In Correct each value has the shared stepper. The maximum is locked while the sheet's sync is on. `Heal` shows
   only in Setup.
 - The live total opens in place from the initiative number, or in Correct. One draft belongs to both. A wrong

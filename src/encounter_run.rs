@@ -2351,7 +2351,8 @@ mod tests {
             let key = run.row(1).key.clone();
             run.type_in(&key, field, words);
         };
-        let waits: [(&dyn Fn(&mut Run), &str); 6] = [
+        type Waits<'a> = &'a dyn Fn(&mut Run);
+        let waits: [(Waits<'_>, &str); 6] = [
             (
                 &|run| {
                     run.select(1);

@@ -334,6 +334,91 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
 }
 
 /// Damage makes a concentration save due. The row's menu records it and keeps the DM's work.
+/// A monster at 0 HP waits at the end of the list and gives no turn. The DM gives its turns back,
+/// and takes a creature out of the fight, by mouse and by key.
+#[test]
+fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
+    let mut shell = Shell::new("fight-dead", Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    let next = |shell: &mut Shell| {
+        let next = shell.read_run(|run| run.next_up().map(|row| run.rows()[row].name.clone()));
+        next.expect("somebody is next")
+    };
+    // The roster as it is drawn, from the top.
+    let drawn = |shell: &mut Shell| {
+        let names = shell.read_run(|run| Vec::from_iter(run.rows().iter().map(|p| p.name.clone())));
+        let mut rows = Vec::new();
+        for name in names {
+            let at = shell.bounds(&format!("Name of {name}"));
+            rows.extend(at.map(|at| (at.top(), name)));
+        }
+        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        Vec::from_iter(rows.into_iter().map(|(_, name)| name))
+    };
+    let before = drawn(&mut shell);
+    for _ in 0..before.len() {
+        if next(&mut shell) != OTHER {
+            shell.press("ctrl-enter");
+        }
+    }
+    let standing = Vec::from_iter(before.iter().filter(|name| *name != OTHER).cloned());
+    let dead = [standing.clone(), vec![OTHER.to_owned()]].concat();
+    assert_ne!(before, dead);
+    enter(&mut shell, OTHER, "99");
+    assert_eq!(drawn(&mut shell), dead);
+    let after = next(&mut shell);
+    assert_ne!(after, OTHER);
+    let keep = |shell: &mut Shell, words: &str| {
+        shell.right_click(OTHER);
+        shell.click(Query::menu(words));
+    };
+    keep(&mut shell, "Keep its turns");
+    assert_eq!(
+        (drawn(&mut shell), &*next(&mut shell)),
+        (before.clone(), OTHER)
+    );
+    keep(&mut shell, "Skip its turns");
+    assert_eq!(
+        (drawn(&mut shell), next(&mut shell)),
+        (dead.clone(), after.clone())
+    );
+    shell.press("alt-a");
+    assert_eq!(drawn(&mut shell), before, "Alt+A gives the turns back");
+    shell.press("ctrl-z");
+    let mut shell = shell.restart("fight-dead", Exit::Crash);
+    shell.show_page(Page::Run);
+    assert_eq!((drawn(&mut shell), next(&mut shell)), (dead.clone(), after));
+
+    // The turn goes on from a creature that leaves: absent, or out of the fight.
+    let current = turn(&mut shell);
+    shell.press("escape alt-a");
+    assert_ne!(turn(&mut shell), current);
+    shell.press("ctrl-z");
+    assert_eq!(turn(&mut shell), current);
+    shell.click(WOLF);
+    shell.press("7");
+    let steps = shell.read_run(Run::step_count);
+    shell.right_click(WOLF);
+    shell.click(Query::menu("Remove from fight"));
+    shell.expect_contains("Apply or clear 7 damage for Cinder Wolf 1 first.");
+    assert_eq!(shell.read_run(Run::step_count), steps);
+    shell.press("ctrl-a backspace");
+    shell.click(OTHER);
+    shell.press("shift-f10 up enter");
+    assert_eq!(drawn(&mut shell), standing);
+    shell.expect_unclipped("Undo: remove Cinder Wolf 2 from the fight");
+    shell.press("ctrl-z");
+    assert_eq!(drawn(&mut shell), dead);
+
+    // With nobody to go to, the heading says what to do.
+    let rows = shell.read_run(|run| run.state().order.clone());
+    for row in rows {
+        play(&mut shell, Command::Presence(row, false));
+    }
+    shell.expect_words(splat_campaign::encounter_run::NOBODY_PRESENT);
+    shell.capture("fight-dead__01-nobody-present__1200x800");
+}
+
 #[test]
 fn a_concentration_save_waits_on_its_row() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
@@ -676,6 +761,10 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
         let dice = crate::encounter_run::start::hp_dice(p).unwrap();
         (p.name.clone(), 10 + p.initiative_bonus.unwrap(), dice)
     });
+    shell.right_click(&npc);
+    shell.click(Query::menu("Remove from fight"));
+    shell.expect_no_target(&format!("Name of {npc}"), "the row left the setup");
+    shell.press("ctrl-z");
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
     assert_eq!(row(&mut shell, &npc).initiative, Some(score));

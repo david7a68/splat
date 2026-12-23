@@ -427,6 +427,14 @@ impl States {
             };
             first.push(part.menu(format!("Decide {words} to {who}"), p));
         }
+        if p.shows_death_saves() && (p.successes, p.failures) != (0, 0) {
+            let words = format!("{} failed, {} made", p.failures, p.successes);
+            first.push(Part {
+                gives: true,
+                short: Some(words.clone()),
+                ..part(format!("Saves: {words}"), c.hp.zero)
+            });
+        }
         let turn = run.current() == Some(index);
         let mut shown: Vec<&Condition> = p.conditions.iter().collect();
         shown.retain(|condition| {
