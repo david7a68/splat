@@ -383,6 +383,21 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
         labeled.replace("Old words.", "New words.")
     );
     assert_eq!(desk.page.typed(&scout, ROLL), Some("coins"));
+
+    // Changing the player's value rewrites the table, but the Guard's line is still the DM's.
+    desk.draft().more.combat_sync = false;
+    desk.page.set_starting(&scout, "hp", Some(&Ok(8)));
+    desk.page
+        .set_starting(&scout, "hp", Some(&Err("8-".into())));
+    desk.draft().more.combat_sync = true;
+    desk.saves();
+    let saved = desk.text(ARENA);
+    assert!(saved.contains("Start HP 8"));
+    let guard = |line: &&str| line.contains("[[Guard");
+    assert_eq!(
+        saved.lines().find(guard).unwrap(),
+        labeled.lines().find(guard).unwrap()
+    );
 }
 
 #[test]
