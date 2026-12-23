@@ -329,7 +329,11 @@ fn a_press_and_a_hole_keep_the_source_places() {
             .on_task_press(move |act, _, _| task.set(Some(act.at())))
             .on_press_source(move |at, _, _, _| words.borrow_mut().extend(at));
         if let Some(range) = cut.borrow().clone() {
-            note = note.hole(range, kit::text(Type::Prose, colors().text, "The editor"));
+            note = note.hole(
+                range,
+                kit::text(Type::Prose, colors().text, "The editor"),
+                false,
+            );
         }
         note.into_any_element()
     });

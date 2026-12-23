@@ -22,6 +22,8 @@ pub(super) struct Layout {
     pub room: Size<Pixels>,
     shift: Point<Pixels>,
     grid: Rc<Grid>,
+    #[cfg(test)]
+    pub examined: std::cell::Cell<usize>,
 }
 
 struct Grid {
@@ -105,6 +107,8 @@ impl Layout {
         let mut layout = Self {
             grid,
             revision: board.revision(),
+            #[cfg(test)]
+            examined: Default::default(),
             room,
             scale,
             shift: Point::default(),
@@ -188,6 +192,74 @@ impl Layout {
         )
     }
 
+    /// Search screen space, with a full-size picker and the actual card sharing
+    /// their top left. A gap narrower than the picker cannot hold the form.
+    pub fn vacancy(&self, board: &Board, selected: Option<&str>, view: Rect) -> (i32, i32) {
+        let room = view.inset(S);
+        if board.cards().is_empty() {
+            return self.position(room.origin);
+        }
+        let size = self.picker(view, None).0.size;
+        let occupied: Vec<_> = board
+            .cards()
+            .iter()
+            .map(|card| self.rect(card).dilate(S))
+            .collect();
+        let last = room.bottom_right() - size.into();
+        let free = |at| {
+            let rect = Rect::new(at, size);
+            at.x >= room.left()
+                && at.y >= room.top()
+                && at.x <= last.x
+                && at.y <= last.y
+                && !occupied.iter().any(|other| rect.intersects(other))
+        };
+        if let Some(card) = selected.and_then(|id| board.card(id)) {
+            let rect = self.rect(card);
+            let gap = px(super::GAP as f32) * self.scale;
+            for at in [
+                point(rect.right() + gap.max(S * 2.), rect.top()),
+                point(rect.left(), rect.bottom() + gap.max(S * 2.)),
+            ] {
+                if free(at) {
+                    return self.position(at);
+                }
+            }
+        }
+        let centre = (room.origin + last) * 0.5;
+        let mut best = None;
+        // Each scan line is bounded by the window height, independent of card count.
+        let mut by_x = occupied;
+        by_x.sort_by_key(|rect| rect.left());
+        let mut y = room.top();
+        loop {
+            let mut x = room.left();
+            let mut consider = |x: Pixels| {
+                let at = point(x, y);
+                let distance = (x > last.x, (at - centre).magnitude());
+                if best.is_none_or(|(d, _)| distance < d) {
+                    best = Some((distance, at));
+                }
+            };
+            for other in &by_x {
+                if other.bottom() <= y || other.top() >= y + size.height {
+                    continue;
+                }
+                let end = other.left() - size.width;
+                if x <= end {
+                    consider(centre.x.clamp(x, end));
+                }
+                x = x.max(other.right());
+            }
+            consider(centre.x.min(last.x).max(x));
+            if y >= last.y {
+                break;
+            }
+            y = (y + S).min(last.y);
+        }
+        self.position(best.unwrap().1)
+    }
+
     pub fn picker(&self, view: Rect, position: Option<(i32, i32)>) -> (Rect, bool) {
         let room = view.inset(S);
         let card = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
@@ -199,7 +271,10 @@ impl Layout {
             .filter(|at| Rect::new(*at, size).intersects(&view))
             .unwrap_or(point(last.x, room.top()))
             .clamp(&room.origin, &last);
-        (Rect::new(at - view.origin, size), place == Some(at))
+        (
+            Rect::new(at - view.origin, size),
+            place.is_some_and(|p| (p - at).magnitude() < 1.),
+        )
     }
 
     pub fn label(&self, view: Rect, board: &Board, from: &str, to: &str) -> Rect {
@@ -221,11 +296,10 @@ impl Layout {
         rect
     }
 
-    pub fn candidates(&self, view: Rect) -> Vec<usize> {
+    fn candidates(&self, view: Rect, order: &mut Vec<usize>) {
         let view = view.dilate(minimum());
         let (x, y) = self.grid.cell_of(self.world(view.origin));
         let (right, bottom) = self.grid.cell_of(self.world(view.bottom_right()));
-        let mut order = self.grid.groups.clone();
         let cards = &self.grid.cards;
         let (rows, cols) = (y - 1..=bottom, x - 1..=right);
         // At Fit the gaps between distant islands can cover millions of empty cells.
@@ -239,8 +313,6 @@ impl Layout {
             let cells = rows.flat_map(|row| cols.clone().map(move |col| (col, row)));
             order.extend(cells.filter_map(|cell| cards.get(&cell)).flatten().copied());
         }
-        order[self.grid.groups.len()..].sort_unstable();
-        order
     }
 
     pub fn visible(
@@ -248,21 +320,40 @@ impl Layout {
         board: &Board,
         view: Rect,
         front: Option<&str>,
-        moving: Option<&Card>,
+        slide: Option<super::Slide>,
     ) -> (Vec<Card>, Vec<(Rect, Rect)>) {
-        let order = self.candidates(view);
-        let front = moving.map(|card| card.id.as_str()).or(front);
-        let card_at = |id: &str| {
-            moving
-                .filter(|card| card.id == id)
-                .or_else(|| board.card(id))
+        // Groups never move with a note. Keep only the visible ones, in file order.
+        let mut order: Vec<_> = self
+            .grid
+            .groups
+            .iter()
+            .copied()
+            .filter(|&at| self.rect(&board.cards()[at]).intersects(&view))
+            .collect();
+        let groups = order.len();
+        self.candidates(view, &mut order);
+        if let Some(slide) = &slide {
+            let offset = point(px(slide.dx as f32), px(slide.dy as f32)) * self.scale;
+            self.candidates(view - offset, &mut order);
+        }
+        order[groups..].sort_unstable();
+        if slide.is_some() {
+            order.dedup();
+        }
+        #[cfg(test)]
+        self.examined.set(order.len());
+        let shown = |card: &Card| {
+            let mut card = card.clone();
+            if let Some(at) = slide.as_ref().and_then(|slide| slide.position(&card)) {
+                (card.x, card.y) = at;
+            }
+            card
         };
         let cards: Vec<_> = order
             .into_iter()
-            .map(|at| &board.cards()[at])
+            .map(|at| shown(&board.cards()[at]))
             .filter(|card| front != Some(&card.id) && self.rect(card).intersects(&view))
-            .chain(front.and_then(card_at))
-            .cloned()
+            .chain(front.and_then(|id| board.card(id)).map(shown))
             .collect();
         let edges = cards
             .iter()
@@ -271,8 +362,8 @@ impl Layout {
         let lines = edges.collect::<BTreeSet<_>>().into_iter().filter_map(|at| {
             let edge = &board.edges()[*at];
             Some((
-                self.rect(card_at(&edge.from)?),
-                self.rect(card_at(&edge.to)?),
+                self.rect(&shown(board.card(&edge.from)?)),
+                self.rect(&shown(board.card(&edge.to)?)),
             ))
         });
         let lines = lines.collect();

@@ -234,11 +234,13 @@ impl Edit {
     }
 
     pub fn typed(&self) -> Option<&str> {
-        let text = match self.joining {
-            Joining::NewThought => self.text.trim_matches('\n'),
-            _ => &self.text,
-        };
-        (!self.exact && self.range.is_empty() && !text.is_empty()).then_some(text)
+        if self.joining == Joining::NewThought {
+            // Blank lines and marks can come with the first letter.
+            let text = self.text.trim_end_matches('\n');
+            let last = text.char_indices().next_back();
+            return last.map(|(at, _)| &text[at..]);
+        }
+        (!self.exact && self.range.is_empty() && !self.text.is_empty()).then_some(&self.text)
     }
 }
 
@@ -291,18 +293,20 @@ impl Step {
         if self.after != next.before {
             return false;
         }
+        // The mark that closes a style moves on with the words typed in it.
+        let typed = next.at.checked_sub(self.at).filter(|&at| {
+            let rest = self.new.get(at..);
+            rest.is_some_and(|rest| rest.starts_with(&next.old))
+        });
         match (self.open, next.open) {
             (Open::Typing(last), Open::Typing(now))
-                if next.old.is_empty()
+                if let Some(at) = typed
                     && now.duration_since(last) < TYPING_PAUSE
                     && self.new.len() + next.new.len() <= JOINED_BYTES
                     && (self.new.len() < WORD_BREAK_BYTES
-                        || !next.new.starts_with(char::is_whitespace))
-                    // The caret can be inside the mark that closes a span.
-                    && next.at >= self.at
-                    && self.new.is_char_boundary(next.at - self.at) =>
+                        || !next.new.starts_with(char::is_whitespace)) =>
             {
-                self.new.insert_str(next.at - self.at, &next.new);
+                self.new.replace_range(at..at + next.old.len(), &next.new);
             }
             (Open::Deleting, Open::Deleting) if next.at + next.old.len() == self.at => {
                 self.at = next.at;

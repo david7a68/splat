@@ -1,18 +1,13 @@
 //! Markdown source styled where it is typed, and its keys in a plain source field.
-use super::markdown::{KeyReader, link_index_of, relative_note};
+use super::markdown::{link_index_of, relative_note};
 use crate::gui::theme::{Type, TypeFace, colors};
 use crate::lookup::{MISSING_LINK, NoteFile};
 use crate::markdown_view::LinkTarget;
-use gpui::{
-    App, Div, Entity, EntityInputHandler as _, HighlightStyle, InteractiveElement as _, KeyBinding,
-    StrikethroughStyle, Window, px,
-};
-use gpui_component::input::{self as library, TextDecoration, TextareaState};
+use gpui::{App, HighlightStyle, KeyBinding, StrikethroughStyle, px};
+use gpui_component::input::{self as library, TextDecoration};
 use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::source_events;
 use splat_content_ui::markdown_source::{Look, Role, source_looks};
-use splat_content_ui::note_editor::history::Edit;
-use splat_content_ui::note_editor::markdown_keys::{self, MarkdownKey, markdown_key};
 use std::ops::Range;
 
 pub(crate) struct SourceStyle {
@@ -153,23 +148,6 @@ pub(crate) fn bindings() -> [KeyBinding; 4] {
         KeyBinding::new("ctrl-i", ToggleEmphasis, Some("Input")),
         KeyBinding::new("ctrl-shift-z", library::Redo, Some("Input")),
     ]
-}
-
-/// Put `text` over the selection as it is. False where the input takes no edit.
-pub(crate) fn paste_plain(
-    input: &Entity<TextareaState>,
-    text: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> bool {
-    let text = text.replace("\r\n", "\n");
-    input.update(cx, |input, cx| {
-        let free = input.is_editable() && input.marked_text_range(window, cx).is_none();
-        if free {
-            input.replace(text, window, cx);
-        }
-        free
-    })
 }
 
 #[cfg(test)]
