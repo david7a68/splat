@@ -3,7 +3,7 @@ use super::*;
 use splat_content::content::{DataFence, formats, patch_fields};
 use std::ops::Range;
 
-const UNSAFE: &str = "Splat could not keep the other words in this note. The file is unchanged.";
+const UNSAFE: &str = "Splat could not keep the comments and other words around this tracker. Change it in the note. The file is unchanged.";
 
 fn data(line: &&str) -> bool {
     !line.trim().is_empty() && !line.trim_start().starts_with('#')
@@ -11,6 +11,12 @@ fn data(line: &&str) -> bool {
 
 fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
+}
+
+/// A line of the fence without its quote mark. A blank line can stop at the mark.
+fn code_line<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    line.strip_prefix(prefix)
+        .or_else(|| (line == prefix.trim_end()).then_some(""))
 }
 
 /// A key and its indented lines, without the blank lines after them.
@@ -54,7 +60,17 @@ fn nested(yaml: &str, width: usize) -> String {
 pub(super) struct Piece {
     pub value: Value,
     pub raw: String,
+    place: Place,
+}
+
+/// Where a member stands, so that Undo puts it back on its own line.
+#[derive(Clone, Default)]
+struct Place {
     next: Option<String>,
+    /// The blank lines that go with it: below it, or above the last member.
+    gap: usize,
+    /// The comments between it and the next member.
+    between: usize,
 }
 
 impl Piece {
@@ -63,7 +79,7 @@ impl Piece {
         Ok(Piece {
             value,
             raw: nested(&encode(&one)?, width),
-            next: None,
+            place: Place::default(),
         })
     }
 
@@ -98,7 +114,7 @@ impl Piece {
         Ok(Self {
             value,
             raw,
-            next: self.next.clone(),
+            place: self.place.clone(),
         })
     }
 }
@@ -148,16 +164,35 @@ impl Members {
         }
         let member = trackers.get(key);
         let piece = match (&row, member) {
-            (Some(range), Some(value)) => Some(Piece {
-                value: value.clone(),
-                next: trackers
+            (Some(range), Some(value)) => {
+                let next = trackers
                     .keys()
                     .filter_map(Value::as_str)
                     .skip_while(|&k| k != key)
-                    .nth(1)
-                    .map(str::to_owned),
-                raw: format!("{}\n", lines[range.clone()].join("\n")),
-            }),
+                    .nth(1);
+                let above = &lines[group.start..range.start];
+                let below = next
+                    .and_then(|next| block(&lines[range.end..group.end], next))
+                    .map_or(&lines[range.end..group.end], |next| {
+                        &lines[range.end..range.end + next.start]
+                    });
+                let blank = |line: &&&str| line.trim().is_empty();
+                let gap = match next {
+                    Some(_) => below.iter().take_while(blank).count(),
+                    None if above.iter().any(data) => above.iter().rev().take_while(blank).count(),
+                    None => 0,
+                };
+                let between = below.len() - next.map_or(0, |_| gap);
+                Some(Piece {
+                    value: value.clone(),
+                    raw: format!("{}\n", lines[range.clone()].join("\n")),
+                    place: Place {
+                        next: next.map(str::to_owned),
+                        gap,
+                        between,
+                    },
+                })
+            }
             (None, None) => None,
             _ => return Err(UNSAFE.into()),
         };
@@ -197,8 +232,14 @@ impl Members {
         let text = self.replace(key, piece)?;
         let entry = Entry::parse(&self.entry.path, &text)?;
         let after = Self::read(self.file.clone(), text, entry, key)?;
+        // A blank line can come back with a space after its quote mark.
+        let back = after.replace(key, self.piece.as_ref())?;
+        let same = |a: &str, b: &str| {
+            let (a, b) = (a.lines(), b.lines());
+            a.map(str::trim_end).eq(b.map(str::trim_end))
+        };
         if after.piece.as_ref().map(|p| &p.raw) != piece.map(|p| &p.raw)
-            || after.replace(key, self.piece.as_ref())? != self.baseline
+            || !same(&back, &self.baseline)
         {
             return Err(UNSAFE.into());
         }
@@ -259,44 +300,57 @@ impl Members {
                     (at..at + 1, piece.raw.clone())
                 }
                 None => {
-                    let start = group.start;
-                    let at = piece
-                        .next
+                    let Place { next, gap, between } = &piece.place;
+                    let next = next
                         .as_ref()
-                        .and_then(|next| block(&lines[start..group.end], next))
-                        .map_or(group.end, |r| start + r.start);
-                    (at..at, piece.raw.clone())
+                        .and_then(|next| block(&lines[group.clone()], next));
+                    let end = next
+                        .as_ref()
+                        .map_or(group.end, |next| group.start + next.start);
+                    let above = lines[group.start..end].iter().rev();
+                    let at = end - above.take(*between).take_while(|line| !data(line)).count();
+                    let (raw, gap) = (&piece.raw, "\n".repeat(*gap));
+                    let words = match next {
+                        Some(_) => format!("{raw}{gap}"),
+                        None => format!("{gap}{raw}"),
+                    };
+                    (at..at, words)
                 }
             }
         } else {
             trackers.remove(key);
-            let row = self.row.clone().ok_or(UNSAFE)?;
+            let mut row = self.row.clone().ok_or(UNSAFE)?;
             let replacement = if trackers.is_empty() {
                 format!("{}{{}}", " ".repeat(indent(lines[row.start])))
             } else {
                 String::new()
             };
+            match self.piece.as_ref().map(|piece| &piece.place) {
+                Some(place) if place.next.is_some() => row.end += place.gap,
+                Some(place) => row.start -= place.gap,
+                None => {}
+            }
             (row, replacement)
         };
         let text = splat_content::normalise_line_endings(&self.baseline);
         let first = text[..self.fence.lines.start].lines().count();
         let source = &text[self.fence.lines.clone()];
-        let prefix = source
+        let (first_line, first_code) = source
             .lines()
-            .next()
-            .and_then(|line| line.strip_suffix(*lines.first()?))
+            .zip(&lines)
+            .find(|(_, code)| !code.is_empty())
             .ok_or(UNSAFE)?;
-        if !source
-            .lines()
-            .map(|line| line.strip_prefix(prefix))
-            .eq(lines.iter().copied().map(Some))
-        {
+        let prefix = first_line.strip_suffix(*first_code).ok_or(UNSAFE)?;
+        let own = |line| code_line(line, prefix);
+        if !source.lines().map(own).eq(lines.iter().copied().map(Some)) {
             return Err(UNSAFE.into());
         }
-        let insert: String = replacement
-            .lines()
-            .map(|line| format!("{prefix}{line}\n"))
-            .collect();
+        let short = source.lines().any(|line| line == prefix.trim_end());
+        let insert = replacement.lines().map(|line| match line {
+            "" if short => format!("{}\n", prefix.trim_end()),
+            line => format!("{prefix}{line}\n"),
+        });
+        let insert: String = insert.collect();
         formats::patch_lines(
             &self.entry,
             &self.baseline,

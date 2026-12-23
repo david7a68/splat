@@ -257,78 +257,61 @@ fn choice(id: Uuid, name: &str) -> Result<Value, String> {
     })
 }
 
-/// The switches and the first tracker share the reference list. Append a new
-/// row without serializing any existing row, including its comments and link.
+/// The lines of the house rule list, from its key to its last row.
+fn in_play_lines(lines: &[&str]) -> Option<std::ops::Range<usize>> {
+    let start = lines
+        .iter()
+        .position(|line| line.starts_with("splat_in_play:"))?;
+    let below =
+        |line: &&&str| line.is_empty() || line.starts_with([' ', '-', '#']) && **line != "---";
+    let len = lines[start + 1..].iter().take_while(below).count();
+    let own = |line: &&str| !line.trim().is_empty() && !line.starts_with('#');
+    let last = lines[start..=start + len].iter().rposition(own)?;
+    Some(start..start + last + 1)
+}
+
+/// The switches and the first tracker share the reference list. A new row goes below the
+/// rows that are there, and these stay as the DM wrote them.
 fn set_in_play(text: &str, ids: &[Uuid]) -> Result<String, String> {
     use splat::content::formats;
     const KEY: &str = "splat_in_play";
-    const UNSAFE: &str =
-        "Splat could not keep the house rule list in Campaign.md. The file is unchanged.";
     let entry = Entry::parse("Campaign.md", text)?;
     let list = entry.fields.get(KEY);
     let previous = splat_campaign::trackers::read_in_play(list)?;
     if previous == ids {
         return Ok(text.to_owned());
     }
-    let unique =
-        |ids: &[Uuid]| ids.iter().collect::<std::collections::HashSet<_>>().len() == ids.len();
-    if !unique(&previous) || !unique(ids) {
+    if (1..previous.len()).any(|at| previous[..at].contains(&previous[at])) {
         return Err("The same rule is listed twice in Campaign.md. Keep one copy first.".into());
     }
+    let old = list.and_then(Value::as_sequence);
+    let row = |id: &Uuid| match previous.iter().position(|old| old == id) {
+        Some(at) => old.map(|rows| rows[at].clone()),
+        None => Some(splat::content::map([("id", id.to_string().into())])),
+    };
+    let rows: Vec<_> = ids.iter().filter_map(row).collect();
+    let value = (!rows.is_empty()).then_some(Value::Sequence(rows));
     let lines: Vec<_> = text.lines().collect();
-    let end = (1..lines.len())
-        .find(|&at| lines[at] == "---")
-        .ok_or(UNSAFE)?;
-    let mut range = end..end;
-    let mut insert = String::new();
-    let mut rows = list
-        .and_then(Value::as_sequence)
-        .cloned()
-        .unwrap_or_default();
-    let mut indent = "";
-    if list.is_none() {
-        insert.push_str("splat_in_play:\n");
-    } else {
-        let start = (1..end)
-            .find(|&at| lines[at].trim_end() == "splat_in_play:")
-            .ok_or(UNSAFE)?;
-        let last = (start + 1..end)
-            .take_while(|&at| lines[at].trim().is_empty() || lines[at].starts_with([' ', '-', '#']))
-            .last()
-            .ok_or(UNSAFE)?
-            + 1;
-        let first = lines[start + 1..last]
+    if list.is_some()
+        && let Some(list) = in_play_lines(&lines)
+    {
+        let list_lines = &lines[list.clone()];
+        let first = list_lines[1..]
             .iter()
-            .find(|line| line.trim_start().starts_with("- "))
-            .ok_or(UNSAFE)?;
-        indent = &first[..first.len() - first.trim_start().len()];
-        range = last..last;
-        if !ids.starts_with(&previous) {
-            // Only remove plain rows. Leave a hand-written reference for the DM.
-            let old = lines[start + 1..last].join("\n");
-            let simple = previous
-                .iter()
-                .map(|id| format!("{indent}- id: {id}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if old != simple {
-                return Err(UNSAFE.into());
-            }
-            range = if ids.is_empty() {
-                start..last
-            } else {
-                start + 1..last
-            };
-            rows.clear();
+            .find(|line| line.trim_start().starts_with("- "));
+        if let (Some(first), Some(added)) = (first, ids.strip_prefix(&previous[..])) {
+            let indent = &first[..first.len() - first.trim_start().len()];
+            let insert = |id| format!("{indent}- id: {id}\n");
+            let insert: String = added.iter().map(insert).collect();
+            return formats::patch_lines(&entry, text, list.end..list.end, &insert, (KEY, value))
+                .map_err(|why| format!("Campaign.md: {why}"));
+        }
+        // The rewritten list cannot say which row a comment belongs to.
+        if !formats::comments(&list_lines.join("\n")).is_empty() {
+            return Err("The house rule list in Campaign.md has comments. Take the comments out of the list, or change the list there. The file is unchanged.".into());
         }
     }
-    for id in &ids[rows.len()..] {
-        insert.push_str(&format!("{indent}- id: {id}\n"));
-        rows.push(splat::content::map([("id", id.to_string().into())]));
-    }
-    let value = (!rows.is_empty()).then_some(Value::Sequence(rows));
-    formats::patch_lines(&entry, text, range, &insert, (KEY, value))
-        .map_err(|why| format!("Campaign.md: {why}"))
+    formats::patch_model(text, &[(KEY, value)])
 }
 
 impl Rules {
@@ -878,6 +861,67 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join(format!("Rules/{name}.md")), text).unwrap();
+    }
+
+    /// The DM can write the list by hand. A switch works in each form, and stops only at a comment.
+    #[test]
+    fn a_house_rule_is_switched_in_every_form_of_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        campaign(dir.path());
+        let plain = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
+        let plain = plain + "\nsplat_in_play:\n- an example\n";
+        let [a, b, c] = [1, 2, 3].map(Uuid::from_u128);
+        for (rows, has) in [
+            (String::new(), vec![]),
+            ("splat_in_play: []\n".into(), vec![]),
+            ("splat_in_play:\n".into(), vec![]),
+            (
+                format!("splat_in_play:\n- id: {a}\n\n- id: '{b}'\n"),
+                vec![a, b],
+            ),
+            (
+                format!("splat_in_play:\n  - {{id: {a}}}\n  - {{id: {b}}}\n"),
+                vec![a, b],
+            ),
+            (
+                format!("splat_in_play: [{{id: {a}}}, {{id: {b}}}]\n"),
+                vec![a, b],
+            ),
+            (
+                format!("splat_in_play:\n- id: {a}\n  link: The keep\n- id: {b}\n"),
+                vec![a, b],
+            ),
+            (
+                format!("splat_in_play:\n- id: {a}\n# Until winter\n- id: {b}\n"),
+                vec![a, b],
+            ),
+        ] {
+            for after in ["", "# The end\ntags:\n- dnd\n"] {
+                let text = plain.replacen("\n---\n", &format!("\n{rows}{after}---\n"), 1);
+                let on = [has.clone(), vec![c]].concat();
+                for want in [on, vec![b], vec![a], vec![b, a], vec![]] {
+                    let adds = want.starts_with(&has);
+                    let changed = set_in_play(&text, &want);
+                    if rows.contains('#') && !adds {
+                        assert!(changed.unwrap_err().contains("has comments"));
+                        continue;
+                    }
+                    let changed = changed.unwrap_or_else(|why| panic!("{rows}{want:?}: {why}"));
+                    let entry = Entry::parse("Campaign.md", &changed).unwrap();
+                    let list = entry.fields.get("splat_in_play");
+                    assert_eq!(splat_campaign::trackers::read_in_play(list).unwrap(), want);
+                    let linked = format!("{list:?}").contains("The keep");
+                    assert_eq!(
+                        linked,
+                        rows.contains("link") && want.contains(&a),
+                        "{changed}"
+                    );
+                    let kept = !adds || !rows.contains("- ") || changed.contains(&rows);
+                    assert!(kept && changed.contains(after), "{changed}");
+                    assert!(changed.ends_with(plain.split_once("\n---\n").unwrap().1));
+                }
+            }
+        }
     }
 
     #[test]
