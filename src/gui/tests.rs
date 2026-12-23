@@ -5,7 +5,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::gallery::Gallery;
-use super::harness::{Query, Shell};
+use super::harness::{Query, Shell, pointer};
 use super::kit;
 use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
@@ -275,8 +275,10 @@ fn the_rail_and_the_tabs_change_the_page() {
     let timeline = shell.expect_unclipped("id:nav-Timeline").center();
     shell.hint_at(timeline, hint);
     shell.click("id:nav-Timeline");
+    let near = pointer::hover(point(timeline.x + px(3.), timeline.y));
+    shell.pointer_batch(vec![near]);
     shell.wait(std::time::Duration::from_secs(1));
-    assert!(!shell.shows_text(hint));
+    assert!(!shell.shows_text(hint), "the hint covers the page");
     let world = shell.expect_unclipped("id:nav-World").center();
     shell.hint_at(world, "Go to World (Ctrl+Alt+5)");
     shell.hint_at(timeline, hint);
