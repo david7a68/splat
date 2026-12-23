@@ -41,6 +41,7 @@ pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_en
 use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 use step::Step;
+type RunStep = crate::design::acts::Step<Step>;
 pub use sync::PartySync;
 use sync::{apply_sheet_values, recognized_condition, remote_identity};
 
@@ -244,8 +245,7 @@ pub struct Run {
     storage: Option<Storage>,
     unsaved: bool,
     fault: Option<Fault>,
-    steps: Vec<Step>,
-    undone: Vec<Step>,
+    steps: Vec<RunStep>,
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
     revision: Revised<u64>,
@@ -708,7 +708,7 @@ impl Run {
 
     /// The result of the last step, for the page `from` that made it.
     pub fn say_added(&mut self, from: &'static str) {
-        let (Some(step), Some(mut line)) = (self.steps.last(), self.state.log.last().cloned())
+        let (Some(step), Some(mut line)) = (self.last_applied(), self.state.log.last().cloned())
         else {
             return;
         };
@@ -737,10 +737,10 @@ impl Run {
         // Travel clears this result. The run keeps the reverse step.
         self.added
             .swap_at(id, from, line, label, move |run: &mut Run| {
-                if run.steps.last().map(|step| step.id) != Some(id) {
+                if run.last_applied().map(|step| step.id) != Some(id) {
                     return Err("The fight changed after this.".into());
                 }
-                run.travel(false, None)
+                run.travel(id, false)
             });
         if let Some((first, before, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {
@@ -1539,7 +1539,11 @@ mod tests {
 
     /// The names of the run's Undo steps, oldest first.
     fn step_labels(run: &Run) -> Vec<&str> {
-        run.steps.iter().map(|step| step.label.as_str()).collect()
+        run.steps
+            .iter()
+            .filter(|s| s.applied())
+            .map(|step| step.words.as_str())
+            .collect()
     }
 
     fn health(run: &Run, row: usize) -> Hp {
@@ -2895,7 +2899,6 @@ mod tests {
             ((Some(max - 12), 0), (Some(13), 0))
         );
         assert_eq!((run.state().round, run.current()), turn);
-        run.undone.clear();
         // The Log keeps the order of what stays: the ended note, then the roll.
         run.play(Command::Note(2, "Erase me".into()));
         run.play(Command::Note(0, "Keep me".into()));

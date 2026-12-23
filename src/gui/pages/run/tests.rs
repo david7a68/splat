@@ -787,6 +787,12 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.press("ctrl-shift-z ctrl-shift-z");
     shell.click("id:run-strip-undo");
     assert_eq!(turn(&mut shell).unwrap(), current);
+    shell.press("ctrl-z");
+    shell.expect_contains("Undo: next turn");
+    assert_eq!(turn(&mut shell).unwrap(), current);
+    shell.press("ctrl-z");
+    assert_ne!(turn(&mut shell).unwrap(), current);
+    shell.click("id:run-strip-undo");
     assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
     connected(&mut shell);
     shell.update_app(|app| app.encounters.simulate_sync_state(SABLE, SyncState::Error));
@@ -853,6 +859,13 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
         "Undo of the button restores loot and keeps rewards"
     );
     shell.press("ctrl-shift-z");
+    shell.click("Roll all");
+    assert!(!loot(&mut shell).is_empty());
+    shell.press("ctrl-z");
+    assert!(loot(&mut shell).is_empty() && read() == written);
+    shell.press("ctrl-z");
+    assert!(loot(&mut shell) == rolled && read() == written);
+    shell.click("Undo: 3 loot rolls");
     let redo = shell.read_run(|run| run.redo_label().unwrap());
     shell.click(&redo);
     assert_eq!(loot(&mut shell), rolled);

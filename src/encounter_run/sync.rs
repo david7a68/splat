@@ -361,15 +361,14 @@ impl Run {
         let label = format!("D&D Beyond values for {who}");
         self.state.last_change = Some(label.clone());
         let step = Step::between(before, self.state.clone());
-        self.undone.clear();
-        self.push_step(Step { label, ..step });
+        self.push_step(label, step);
         self.dock.offer = None;
     }
 
     /// End the steps that touched these rows. A step ends as a whole, and so does an older one
     /// on another part of it: its rows, or the turns and their order.
     pub(super) fn end_steps(&mut self, mut rows: BTreeSet<usize>) -> usize {
-        self.undone.clear();
+        self.steps.retain(RunStep::on_branch);
         let (mut ended, mut turns, mut phase) = (Vec::new(), false, false);
         self.steps.reverse();
         self.steps.retain(|step| {
@@ -379,7 +378,7 @@ impl Run {
                 rows.extend(step.rows.keys());
                 turns |= step.turns();
                 phase |= step.rest[0].phase != step.rest[1].phase;
-                ended.insert(0, step.label.clone());
+                ended.insert(0, step.words.clone());
             }
             !ends
         });

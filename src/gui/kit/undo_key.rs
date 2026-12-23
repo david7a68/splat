@@ -15,6 +15,7 @@ pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'stat
 #[derive(Clone, Copy)]
 enum Site {
     On(Page),
+    Inventory,
     Lookup,
     Trackers,
     History,
@@ -124,6 +125,7 @@ impl Site {
                 Settings.name(),
                 app.page == Settings && app.settings_tab == SettingsTab::Recording,
             ),
+            Inventory => (Party.name(), app.page == Party),
             On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
             WorldNote => (
@@ -194,19 +196,21 @@ impl Site {
 }
 
 enum Command {
-    Find(bool, Option<Choice>),
+    Find(bool, Option<ResultOrder>, Option<Choice>),
     Take(ResultOrder, Option<String>),
 }
 
 impl Command {
     fn visit<W: ?Sized>(&mut self, owner: &mut W, store: fn(&mut W) -> &mut Acts<W>) {
         match self {
-            Self::Find(redo, found) => {
-                *found = store(owner).next(*redo).map(|(id, label, owner)| Choice {
-                    id,
-                    label: label.into(),
-                    owner: owner.into(),
-                });
+            Self::Find(redo, after, found) => {
+                *found = store(owner)
+                    .next_after(*redo, *after)
+                    .map(|(id, label, owner)| Choice {
+                        id,
+                        label: label.into(),
+                        owner: owner.into(),
+                    });
             }
             Self::Take(id, why) => *why = travel(owner, store, *id, true),
         }
@@ -214,7 +218,7 @@ impl Command {
 
     fn fight(&mut self, run: &mut crate::encounter_run::Run) {
         match self {
-            Self::Find(redo, found) => {
+            Self::Find(redo, _, found) => {
                 *found = run.next_action(*redo).map(|(id, label)| Choice {
                     id,
                     label: label.into(),
@@ -260,7 +264,7 @@ stores! { |r, q|
     },
     On(Party) => q.visit(&mut r.app.party, |s| &mut s.acts),
     On(Party) => q.visit(&mut r.app.party.by_hand, |s| &mut s.acts),
-    On(Party) => q.visit(&mut r.app.party.reader.inventory, |s| &mut s.acts),
+    Inventory => q.visit(&mut r.app.party.reader.inventory, |s| &mut s.acts),
     On(Library) => q.visit(&mut r.app as &mut crate::library::World, |s| &mut s.library().0.acts),
     On(Library) => q.visit(r, |s| &mut s.pages.library.added),
     CampaignList => q.visit(&mut r.app.campaigns, |s| &mut s.acts),
@@ -276,6 +280,7 @@ stores! { |r, q|
 pub(crate) struct Keys {
     pub held: bool,
     armed: Option<(ResultOrder, bool)>,
+    pub passed: Option<(ResultOrder, bool)>,
     pub notice: Option<String>,
 }
 
@@ -323,13 +328,18 @@ impl SplatRoot {
         {
             return Some("The change is still being saved.".into());
         }
+        let after = self
+            .undo
+            .passed
+            .filter(|(_, direction)| *direction == redo)
+            .map(|(id, _)| id);
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {
                 return None;
             }
-            let mut command = Command::Find(redo, None);
+            let mut command = Command::Find(redo, after, None);
             visit(self, &mut command);
-            let Command::Find(_, Some(step)) = command else {
+            let Command::Find(_, _, Some(step)) = command else {
                 return None;
             };
             Some((step, *site, *visit))
@@ -340,7 +350,18 @@ impl SplatRoot {
             return Some(format!("Nothing more to {verb}."));
         };
         let (where_, here) = site.location(self, &step);
-        let Choice { id, label, .. } = step;
+        let Choice { id, label, owner } = step;
+        // These answers arrive on a later frame. Keep both the write and any
+        // refusal on the page that can show them.
+        let local = match site {
+            Inventory => Some("Party"),
+            InCampaign(CampaignTab::Packages) if owner == "apply" => Some("Campaign → Packages"),
+            _ => None,
+        };
+        if !here && let Some(page) = local {
+            self.undo.passed = Some((id, redo));
+            return Some(format!("{label} Go to {page} to {verb}."));
+        }
         if !here && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
             return Some(format!("{where_} · {label} Press again to {verb}."));

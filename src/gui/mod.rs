@@ -316,7 +316,7 @@ impl SplatRoot {
     }
 
     fn cancel_undo(&mut self, cx: &mut Context<Self>) {
-        if self.undo.notice.is_some() {
+        if self.undo.notice.is_some() || self.undo.passed.is_some() {
             self.undo = Default::default();
             cx.notify();
         }

@@ -19,7 +19,7 @@ enum Kind {
 /// The key order of a swap, including a press of its button. Both tickets refer
 /// to the same change. A new action in any store ends a pending Redo.
 #[derive(Clone, Copy, Default)]
-pub struct Position {
+struct Position {
     back: Option<ResultOrder>,
     button: Option<(ResultOrder, Option<ResultOrder>)>,
 }
@@ -65,26 +65,93 @@ impl Position {
     }
 }
 
-pub struct Act<W: ?Sized> {
-    /// Later acts have larger ids, across all stores: Ctrl+Z takes the largest.
+/// The key order and names of one action. Both ordinary results and fight changes
+/// keep their payload here, including when the DM takes one back by name.
+#[derive(Clone)]
+pub struct Step<T> {
     pub id: ResultOrder,
-    pub object: String,
-    /// The page that shows it, by its object. A new refusal has none until `Acts::open`.
-    owner: Option<String>,
     pub words: String,
-    /// The Undo's whole label, `Undo delete Ash Wolf`.
     pub undo: Option<String>,
-    /// Why the last press of Undo did nothing.
     pub refused: Option<String>,
-    /// The DM closed it. Its Undo stays under the older results.
+    position: Position,
+    waiting: Option<Position>,
+    pub change: T,
+}
+
+impl<T> std::ops::Deref for Step<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.change
+    }
+}
+
+impl<T> std::ops::DerefMut for Step<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.change
+    }
+}
+
+impl<T> Step<T> {
+    pub fn new(id: ResultOrder, words: String, undo: Option<String>, change: T) -> Self {
+        Self {
+            id,
+            words,
+            undo,
+            change,
+            refused: None,
+            position: Position::default(),
+            waiting: None,
+        }
+    }
+
+    pub fn applied(&self) -> bool {
+        self.position.applied()
+    }
+    pub fn live(&self) -> bool {
+        self.position.live()
+    }
+    /// A new branch drops key Redos, while an applied button press remains an action.
+    pub fn on_branch(&self) -> bool {
+        self.position.back.is_none()
+    }
+    pub fn owns(&self, id: ResultOrder) -> bool {
+        self.id == id || self.position.owns(id)
+    }
+
+    pub fn next<'a>(
+        steps: impl Iterator<Item = &'a Self>,
+        redo: bool,
+        after: Option<ResultOrder>,
+    ) -> Option<(ResultOrder, &'a str, &'a Self)> {
+        let choices = steps.filter_map(|step| {
+            let button = step.undo.as_deref()?;
+            let id = step.position.key(step.id, redo)?;
+            if after.is_some_and(|passed| if redo { id <= passed } else { id >= passed }) {
+                return None;
+            }
+            let name = if id == step.id { &step.words } else { button };
+            Some((id, name, step))
+        });
+        ResultOrder::pick(choices, redo, |s| s.0)
+    }
+
+    pub fn moved(&mut self, key: Option<ResultOrder>) {
+        self.refused = None;
+        self.position.moved(key);
+    }
+}
+
+pub type Act<W> = Step<ResultLine<W>>;
+
+pub struct ResultLine<W: ?Sized> {
+    pub object: String,
+    /// The page that shows it, by its object. A new refusal has none until the page opens.
+    owner: Option<String>,
     pub dismissed: bool,
     replaced: bool,
-    /// More buttons beside Undo, by label.
     pub offers: Vec<(String, OfferFn<W>)>,
     kind: Kind,
     run: Option<UndoFn<W>>,
-    position: Position,
-    waiting: Option<Position>,
 }
 
 /// Keep the result and its step together. Call swap once after a change. Capture the object
@@ -122,6 +189,7 @@ impl<W: ?Sized> Acts<W> {
         let last = std::mem::replace(&mut self.open, owner.to_string());
         let open = &self.open;
         self.here.retain_mut(|act| {
+            let act = &mut act.change;
             let owner = act.owner.get_or_insert_with(|| open.clone());
             act.object != REFUSED || owner == open || *owner != last
         });
@@ -228,21 +296,16 @@ impl<W: ?Sized> Acts<W> {
             self.here.remove(at);
         }
         let (undo, run) = step.unzip();
-        self.here.push(Act {
-            id,
+        let line = ResultLine {
             owner: (object != REFUSED).then(|| object.clone()),
             object,
-            words,
-            undo,
-            refused: None,
             dismissed: false,
             replaced: false,
             offers: Vec::new(),
             kind,
             run,
-            position: Position::default(),
-            waiting: None,
-        });
+        };
+        self.here.push(Step::new(id, words, undo, line));
     }
 
     /// An act that did nothing, and why. It ends at the next act or when the page opens another
@@ -329,9 +392,10 @@ impl<W: ?Sized> Acts<W> {
     }
 
     pub fn newest_first(&self) -> impl Iterator<Item = &Act<W>> {
-        self.here.iter().rev().filter(|a| {
-            a.waiting.is_none() && (a.refused.is_some() || !a.replaced && a.position.applied())
-        })
+        self.here
+            .iter()
+            .rev()
+            .filter(|a| a.waiting.is_none() && (a.refused.is_some() || !a.replaced && a.applied()))
     }
 
     pub fn of(&self, object: impl ToString) -> Option<&Act<W>> {
@@ -359,7 +423,7 @@ impl<W: ?Sized> Acts<W> {
             .find(|a| a.id == id)
             .expect("the step in progress");
         act.waiting = Some(act.position);
-        act.position.applied()
+        act.applied()
     }
 
     pub fn answered(&mut self, id: ResultOrder, why: Option<String>) -> bool {
@@ -381,19 +445,22 @@ impl<W: ?Sized> Acts<W> {
 
     /// A new step in any store ends the old Redo branch, even if it has since gone.
     pub fn next(&mut self, redo: bool) -> Option<(ResultOrder, &str, &str)> {
+        self.next_after(redo, None)
+    }
+
+    pub fn next_after(
+        &mut self,
+        redo: bool,
+        after: Option<ResultOrder>,
+    ) -> Option<(ResultOrder, &str, &str)> {
         self.here
-            .retain(|a| a.refused.is_some() || a.waiting.is_some() || a.position.live());
+            .retain(|a| a.refused.is_some() || a.waiting.is_some() || a.live());
         let steps = self
             .here
             .iter()
-            .filter(|a| a.id > self.ended && a.refused.is_none() && a.waiting.is_none())
-            .filter_map(|a| {
-                let undo = a.undo.as_deref()?;
-                let id = a.position.key(a.id, redo)?;
-                let words = if id == a.id { a.words.as_str() } else { undo };
-                Some((id, words, a.owner.as_deref().unwrap_or(&a.object)))
-            });
-        ResultOrder::pick(steps, redo, |s| s.0)
+            .filter(|a| a.id > self.ended && a.refused.is_none() && a.waiting.is_none());
+        let (id, name, act) = Step::next(steps, redo, after)?;
+        Some((id, name, act.owner.as_deref().unwrap_or(&act.object)))
     }
 }
 
@@ -413,10 +480,7 @@ pub fn travel<W: ?Sized>(
     id: ResultOrder,
     by_key: bool,
 ) -> Option<String> {
-    let act = acts(world)
-        .here
-        .iter_mut()
-        .find(|a| a.id == id || a.position.owns(id));
+    let act = acts(world).here.iter_mut().find(|a| a.owns(id));
     let ready = act.filter(|a| a.waiting.is_none());
     let Some((mut run, original, owner)) =
         ready.and_then(|a| Some((a.run.take()?, a.id, a.owner.clone())))
@@ -429,7 +493,8 @@ pub fn travel<W: ?Sized>(
         if let Some(why) = &why {
             acts.refuse(why);
             let refusal = acts.here.last_mut()?;
-            (refusal.id, refusal.owner) = (id, owner);
+            refusal.id = id;
+            refusal.owner = owner;
         }
         return why;
     };
@@ -440,7 +505,7 @@ pub fn travel<W: ?Sized>(
         act.waiting = None;
         act.dismissed = false;
     } else if act.kind == Kind::Swap {
-        act.position.moved(by_key.then_some(id));
+        act.moved(by_key.then_some(id));
     } else {
         ResultOrder::step();
         if act.waiting.is_none() {

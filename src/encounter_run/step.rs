@@ -4,10 +4,6 @@ use super::*;
 /// Each pair is before the act and after it.
 #[derive(Clone, Default)]
 pub(super) struct Step {
-    pub label: String,
-    pub id: ResultOrder,
-    pub position: crate::design::acts::Position,
-    pub refused: bool,
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
     pub cast: Option<rolling::Cast>,
@@ -34,7 +30,6 @@ impl Step {
         let rows = rows.map(|now| [was.next(), Some(now)]).enumerate();
         let log = std::mem::take(&mut before.log).len();
         Self {
-            id: ResultOrder::step(),
             rows: rows.filter(|(_, [was, now])| was != now).collect(),
             log: (log, std::mem::take(&mut after.log).split_off(log)),
             rest: [before, after],

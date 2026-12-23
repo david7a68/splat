@@ -753,7 +753,7 @@ impl Run {
         let made = roll(&mut random)?;
         self.state.log.extend(lines(&made));
         self.state.random = random;
-        self.undone.clear();
+        self.steps.retain(super::RunStep::on_branch);
         self.dm_steps += 1;
         self.dock.offer = None;
         self.changed();

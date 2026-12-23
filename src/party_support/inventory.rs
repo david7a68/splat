@@ -577,6 +577,9 @@ impl Inventory {
         let undo = format!("Undo set {}", item.name);
         self.acts
             .swap_at(id, item.id, change.done(), undo, move |inv| {
+                if inv.error.is_some() {
+                    return Err(REFRESH.into());
+                }
                 let (from, to) = if inv.acts.wait(id) {
                     (left, item.quantity)
                 } else {
