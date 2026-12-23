@@ -10,6 +10,7 @@ use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::Drafts;
 use splat_content_ui::copy_dialog::{CopyDialog, destinations};
 use splat_content_ui::persistence::Campaign;
+use splat_content_ui::test_support::searches;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 
@@ -1623,4 +1624,22 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
         assert!(lines.insert(line.clone()), "{line}");
     }
     assert!(lines.contains("Ability Modifier · Rule · D20 Tests › Ability Checks"));
+}
+
+#[test]
+fn the_words_of_a_dm_find_what_the_dm_means() {
+    let mut bench = Bench::new(&[]);
+    searches::write_campaign(&bench.campaign.path);
+    bench
+        .library
+        .refresh_destination(&bench.campaign.path.clone());
+    bench.frame();
+    bench.library.choose_scope(Scope::All);
+    searches::check('L', |words| {
+        bench.library.set_search(words);
+        bench.frame();
+        let notes = &bench.library.loaded.as_ref().unwrap().notes;
+        let found = bench.library.found().unwrap().notes().into_iter();
+        found.map(|at| notes[at].name().to_owned()).collect()
+    });
 }
