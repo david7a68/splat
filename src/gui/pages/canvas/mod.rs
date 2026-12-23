@@ -7,7 +7,7 @@ mod properties;
 #[cfg(test)]
 mod tests;
 mod viewport;
-pub(crate) use viewport::key_section;
+pub(crate) use viewport::{key_section, zoom_key};
 
 use crate::canvas::{self, Board};
 use crate::design::acts::Acts;
@@ -369,7 +369,22 @@ impl State {
         let Some(tab) = self.tab_mut() else {
             return Ok(());
         };
+        let before: HashSet<_> = tab
+            .board
+            .cards()
+            .iter()
+            .map(|card| card.id.clone())
+            .collect();
         let fault = tab.board.put_back(&path).err();
+        if let Some(card) = tab
+            .board
+            .cards()
+            .iter()
+            .find(|card| !before.contains(&card.id))
+            && tab.view.title_visible(card)
+        {
+            tab.view.resume(&card.id);
+        }
         if tab.board.name() != name {
             self.renamed(&name);
         } else if tab.selection_gone() {
@@ -953,12 +968,7 @@ pub(super) fn render(
     }
     let panel = panel
         .children(controls::footer(root, &scope, cx))
-        .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
-            if viewport::zoom_key(root, event, window, cx) {
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
+        .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
             let plain = !event.keystroke.modifiers.modified();
             let mode = &root.pages.canvas.mode;
             if event.keystroke.key == "escape"

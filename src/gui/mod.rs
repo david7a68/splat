@@ -1068,6 +1068,7 @@ impl SplatRoot {
                 pages::lookup::press_step(root, crate::history::Step::Forward, window, cx);
             }));
         places::listeners(keys::listeners(surface, cx), cx)
+            .on_key_down(cx.listener(pages::canvas::zoom_key))
             .on_key_down(cx.listener(pages::screen::key_down))
             .when(self.app.page == Page::Screen, |root| {
                 root.on_modifiers_changed(move |event, window, _| {

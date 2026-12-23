@@ -57,6 +57,7 @@ pub(super) enum Zoom {
 
 enum Focus {
     Board,
+    AfterResult,
     Card(String),
     Removed(String),
 }
@@ -152,6 +153,10 @@ impl State {
         self.reveal = Some(Reveal::Jump(id.to_owned()));
     }
 
+    pub(super) fn after_result(&mut self) {
+        self.keyboard = Some(Focus::AfterResult);
+    }
+
     pub(super) fn focus_board(&mut self) {
         self.keyboard = Some(Focus::Board);
     }
@@ -243,40 +248,38 @@ pub(crate) fn key_section() -> key_table::Section {
     )
 }
 
-fn zoom_blocked(window: &Window, cx: &gpui::App) -> bool {
-    kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx)
-}
-
-pub(super) fn zoom_key(
+pub(crate) fn zoom_key(
     root: &mut SplatRoot,
     event: &gpui::KeyDownEvent,
-    window: &Window,
-    cx: &gpui::App,
-) -> bool {
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     let key = &event.keystroke;
     let held = key.modifiers;
-    if cx.has_active_drag()
-        || zoom_blocked(window, cx)
-        || !matches!(root.pages.canvas.mode, Mode::Browse | Mode::Target)
-        || root.pages.canvas.editor().is_some()
+    if !super::shown(root)
+        || super::board(root).is_none()
+        || cx.has_active_drag()
+        || kit::field::typing(window)
+        || root.modal_open(window, cx)
     {
-        return false;
+        return;
     }
     let ctrl = held.control || held.secondary(cx);
     let act = match key.key.as_str() {
         "!" if !ctrl && !held.alt => Zoom::Fit,
         "1" if held.shift && !ctrl && !held.alt => Zoom::Fit,
-        _ if !ctrl || held.alt => return false,
+        _ if !ctrl || held.alt => return,
         "0" => Zoom::Actual,
         "=" | "+" => Zoom::By(1.25),
         "-" => Zoom::By(0.8),
-        _ => return false,
+        _ => return,
     };
     root.pages
         .canvas
         .viewport()
         .zoom(act, Some(window.mouse_position()));
-    true
+    cx.stop_propagation();
+    cx.notify();
 }
 
 fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
@@ -1186,7 +1189,9 @@ pub(super) fn render(
     let focus = kit::focus::own_handle(&"canvas-area".into(), window, cx);
     let state = root.pages.canvas.viewport();
     match state.keyboard.take() {
-        Some(Focus::Board) => window.focus(&focus, cx),
+        // Ctrl+Z on a title leaves it ready for the next move.
+        Some(Focus::AfterResult) if focus.contains_focused(window, cx) => {}
+        Some(Focus::Board | Focus::AfterResult) => window.focus(&focus, cx),
         Some(Focus::Removed(id)) => {
             let lost = kit::focus::own_handle(&named("card", &id), window, cx);
             if lost.contains_focused(window, cx) {
@@ -1199,10 +1204,14 @@ pub(super) fn render(
     // Listen before the plane and its nested scroll areas take the wheel.
     let gesture =
         |root: &mut SplatRoot, at, factor, window: &Window, cx: &mut Context<SplatRoot>| {
-            let view = root.pages.canvas.viewport();
-            if view.scroll.bounds().contains(&at) && !zoom_blocked(window, cx) {
+            if !root.modal_open(window, cx)
+                && root.pages.canvas.viewport().scroll.bounds().contains(&at)
+            {
                 if !cx.has_active_drag() {
-                    view.zoom(Zoom::By(factor), Some(at));
+                    root.pages
+                        .canvas
+                        .viewport()
+                        .zoom(Zoom::By(factor), Some(at));
                     cx.notify();
                 }
                 cx.stop_propagation();

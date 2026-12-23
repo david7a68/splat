@@ -868,6 +868,10 @@ fn cards_and_arrows_by_key_and_menu() {
             "Undo restores the whole canvas"
         );
         if keys == "delete" {
+            assert!(
+                probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Card Mara Venn")),
+                "Undo returns the keyboard to the restored card"
+            );
             shell.capture("world-canvas__restored__1200x800");
         }
     }
@@ -1147,6 +1151,26 @@ fn the_board_stays_still_at_each_limit() {
 
 #[test]
 fn zoom_keeps_the_pointer_and_the_file_coordinates() {
+    let mut faults = Vec::new();
+    for act in ["Canvases", "Undo move card", "Dismiss this message"] {
+        let mut shell = world("canvas-zoom-focus", 1200., 800.);
+        if act != "Canvases" {
+            shell.click("Card Old quay");
+            shell.press("right");
+            shell.click(act);
+            if !probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Canvas area")) {
+                faults.push((act, "keyboard left the board"));
+            }
+        }
+        let width = || probe::find("Canvas card Old quay").unwrap().size.width;
+        let before = width();
+        shell.press("ctrl--");
+        if width() >= before {
+            faults.push((act, "Ctrl+minus did not zoom out"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
+
     let mut shell = world("world-canvas-zoom", 1200., 800.);
     write(&mut shell, "Setting.md", "A river town.");
     shell.reload_index(None);

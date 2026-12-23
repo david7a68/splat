@@ -596,7 +596,11 @@ pub(super) fn footer(
         scope,
         acts,
         cx,
-        |root| &mut root.pages.canvas,
+        |root| {
+            // Both Undo and Dismiss can remove the button that has the keyboard.
+            root.pages.canvas.viewport().after_result();
+            &mut root.pages.canvas
+        },
         |state| &mut state.active.acts,
     ));
     if let Some(id) = selected(root).map(str::to_owned) {
