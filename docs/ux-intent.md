@@ -251,6 +251,7 @@ Show the active campaign, connection problems and work that needs attention.
 | Active campaign, page, view and chosen column widths | Keep | Restore |
 | Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn; Undo starts again |
 | Combat sync | Keep one choice for Party and one per fight | Keep stopped groups off and read fresh sheets before syncing |
+| World | Keep the open note, its scroll and the list | Restore the open note, the view and the folds of each campaign |
 | Library | Keep scope, section, search, entry and scroll | Restore scope and section |
 | Lookup and reading history | Keep the search, entry and path back | A fresh search is fine |
 | Unfinished edits | Keep with their owner through navigation and refresh | Restore the [local draft](design-system.md#keeping-a-draft) without submitting it |

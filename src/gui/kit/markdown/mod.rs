@@ -136,6 +136,7 @@ pub struct Options {
     measure: Option<Pixels>,
     wide_tables: bool,
     in_row: bool,
+    keeps_ctrl: bool,
     file: Option<NoteFile>,
     rolls: Option<Uuid>,
     on_link: Option<OnLink>,
@@ -360,6 +361,8 @@ impl Markdown {
         /// Draw from this byte on. The whole source still parses.
         start(usize),
         end(usize),
+        /// The host's own handlers read Ctrl, as a pin does to make a new tab.
+        keeps_ctrl,
         /// The empty line that the next words go on.
         writing(usize),
         managed(Managed),

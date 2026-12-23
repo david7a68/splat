@@ -86,7 +86,8 @@ This reference describes how Splat behaves across pages. The
   Opening the line adds nothing to the file.
 - In the reader, a bold phrase opens Lookup when it resolves to an entry.
   Tab reaches each link. Enter or Space opens it. Inside the block you are
-  editing, Ctrl+click or Ctrl+Enter follows a Markdown or wiki link.
+  editing, Ctrl+Enter follows a Markdown or wiki link. Ctrl+click opens a note beside, in Lookup, from any
+  block and any value.
   Use `Edit label` on the link's menu to change its words.
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** each leave a result with Undo. Undo refuses, with its reason, when a file or

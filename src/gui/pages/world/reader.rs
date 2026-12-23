@@ -277,6 +277,11 @@ impl Jump {
         recent_mut(&mut self.visits, key, limit, Default::default)
     }
 
+    /// The note opens at its title, and not where an earlier visit left it.
+    pub(super) fn start_again(&mut self, id: Uuid) {
+        self.visits.retain(|((_, note, _), _)| *note != id);
+    }
+
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
     }
@@ -1062,7 +1067,6 @@ fn title_line(
     let pin = pinned.then(|| placement::pin_button(root, id, None, pin, cx));
     let reader = host.reader(root);
     let facts = reader.title_facts(item, index);
-    let logging = reader.log_view(item, index).is_some();
     let mut actions = Vec::new();
     if let Some(fight) = &facts.fight {
         let name = &fight.name;
@@ -1090,7 +1094,7 @@ fn title_line(
         actions.push(button.on_click(press).into_any_element());
     }
     actions.extend(pin.flatten());
-    if facts.add_log && !logging {
+    if facts.add_log {
         let add = quiet("world-add-to-log", "Add to Log").icon(icons::ADD_TO_LOG);
         let add = add.on_click(on_note(cx, host, id, |reader, _| reader.add_to_log()));
         actions.push(add.into_any_element());
@@ -1250,6 +1254,10 @@ fn log_field(
         )
         .child(kit::button::inline_form_actions(cancel, add).flex_none())
         .children(next)
+        .children(view.last.into_iter().map(|line| {
+            let line = kit::secondary_text(line).truncate();
+            div().w_full().min_w_0().child(line)
+        }))
         .relative()
         .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
         .into_any_element()

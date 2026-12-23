@@ -612,6 +612,7 @@ impl Out<'_> {
         let open = self.opener(target);
         kit::Link::object(self.child(name), words, to)
             .keyboard(keys.focus, keys.reveal, ring)
+            .keeps_ctrl(self.view.layout == Layout::Tile)
             .on_click(move |_, window, cx| open(window, cx))
     }
 

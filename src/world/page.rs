@@ -18,7 +18,7 @@ use crate::{
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
 use splat_content_ui::requests::Ask;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -51,7 +51,9 @@ pub enum View {
     Problems,
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Layout {
     #[default]
     Places,
@@ -61,7 +63,7 @@ pub enum Layout {
     Reminders,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub place: Uuid,
     pub nested: bool,
@@ -128,16 +130,25 @@ impl Place {
     }
 }
 
+/// Where the DM left one campaign: the open note, and the list around it. The UI state keeps it
+/// for the next start, and reads it each frame, so the sets are shared.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Left {
+    note: Option<Uuid>,
+    layout: Layout,
+    folded: Arc<BTreeSet<GroupKey>>,
+    closed_places: Arc<BTreeSet<Uuid>>,
+}
+
 /// How the DM left the list of one campaign.
 #[derive(Default)]
 struct ListView {
-    layout: Layout,
+    left: Left,
     filter: Filter,
     searches: HashMap<Layout, (String, Filter)>,
     outline: Layout,
     stories: Option<Layout>,
-    folded: BTreeSet<GroupKey>,
-    closed_places: HashSet<Uuid>,
 }
 
 struct GroupsKept {
@@ -367,11 +378,13 @@ impl WorldPage {
         }
         if let Some(old) = self.campaign.replace(id) {
             let view = self.lists.entry(old).or_default();
-            (view.layout, view.filter) = (self.at.layout, std::mem::take(&mut self.at.filter));
+            (view.left.note, view.left.layout) = (self.at.note, self.at.layout);
+            view.filter = std::mem::take(&mut self.at.filter);
         }
         let view = self.lists.entry(id).or_default();
         self.at = Place {
-            layout: view.layout,
+            note: view.left.note,
+            layout: view.left.layout,
             filter: view.filter.clone(),
             ..Place::default()
         };
@@ -382,8 +395,25 @@ impl WorldPage {
         self.card = None;
         self.open = Open::Note;
         self.answers.clear();
-        self.reveal = None;
+        self.reveal = self.at.note;
         self.reader.clear();
+    }
+
+    pub fn restore(&mut self, left: BTreeMap<Uuid, Left>) {
+        for (campaign, left) in left {
+            self.lists.entry(campaign).or_default().left = left;
+        }
+    }
+
+    pub fn left(&self) -> BTreeMap<Uuid, Left> {
+        let lists = self.lists.iter();
+        let mut left: BTreeMap<_, _> = lists.map(|(id, view)| (*id, view.left.clone())).collect();
+        if let Some(campaign) = self.campaign {
+            let now = left.entry(campaign).or_default();
+            (now.note, now.layout) = (self.at.note, self.at.layout);
+        }
+        left.retain(|_, left| *left != Left::default());
+        left
     }
 
     /// Follows the index of this frame.
@@ -1414,7 +1444,7 @@ impl WorldPage {
             _ => index.world_group_key(position),
         };
         self.set_folded(&key, true);
-        if tree && !self.list_view().closed_places.is_empty() {
+        if tree && !self.list_view().left.closed_places.is_empty() {
             let mut child = id;
             while !index.in_place_loop(child)
                 && let Some(parent) = index.place_of(child)
@@ -1428,34 +1458,40 @@ impl WorldPage {
 
     pub fn folded(&self, key: &GroupKey) -> bool {
         let view = self.campaign.and_then(|id| self.lists.get(&id));
-        self.at.search.trim().is_empty() && view.is_some_and(|view| view.folded.contains(key))
+        self.at.search.trim().is_empty() && view.is_some_and(|view| view.left.folded.contains(key))
     }
 
     pub fn set_folded(&mut self, key: &GroupKey, open: bool) {
         if self.at.search.trim().is_empty() {
-            let folded = &mut self.list_view().folded;
-            let changed = if open {
-                folded.remove(key)
-            } else {
-                folded.insert(key.clone())
+            let folded = &mut self.list_view().left.folded;
+            if folded.contains(key) != open {
+                return;
+            }
+            let folded = Arc::make_mut(folded);
+            match open {
+                true => folded.remove(key),
+                false => folded.insert(key.clone()),
             };
-            self.folds += u64::from(changed);
+            self.folds += 1;
         }
     }
 
     pub fn place_open(&self, id: Uuid) -> bool {
         let view = self.campaign.and_then(|id| self.lists.get(&id));
-        view.is_none_or(|view| !view.closed_places.contains(&id))
+        view.is_none_or(|view| !view.left.closed_places.contains(&id))
     }
 
     pub fn set_place_open(&mut self, id: Uuid, open: bool) {
-        let closed = &mut self.list_view().closed_places;
-        let changed = if open {
-            closed.remove(&id)
-        } else {
-            closed.insert(id)
+        let closed = &mut self.list_view().left.closed_places;
+        if closed.contains(&id) != open {
+            return;
+        }
+        let closed = Arc::make_mut(closed);
+        match open {
+            true => closed.remove(&id),
+            false => closed.insert(id),
         };
-        self.folds += u64::from(changed);
+        self.folds += 1;
     }
 
     /// Whether the list shows the places as a tree.

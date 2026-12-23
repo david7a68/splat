@@ -769,7 +769,10 @@ pub(super) fn follow_links_in(
                 return;
             };
             if !missing_link(&target, &links, cx) {
-                follow_link(target, &links, window, cx);
+                let to = note_of(&target, &links, cx);
+                if !super::link::beside(to.as_ref(), event.modifiers, window, cx) {
+                    follow_link(target, &links, window, cx);
+                }
             } else if let Some(repair) = &repair {
                 repair(byte, window, cx);
             }
@@ -836,6 +839,21 @@ pub(super) fn character_at_point(
         return None;
     }
     Some(byte)
+}
+
+/// The note or the entry that a link leads to.
+pub(super) fn note_of(
+    target: &super::markdown::LinkTarget,
+    links: &Links,
+    cx: &App,
+) -> Option<super::link_card::Destination> {
+    let super::markdown::LinkTarget::Note(note) = target else {
+        return None;
+    };
+    let index = super::markdown::link_index_of(cx);
+    let from = links.from.as_ref();
+    let to = super::link_card::Destination::from_note(index.as_deref(), note, from);
+    to.object().is_some().then_some(to)
 }
 
 pub(super) fn follow_link(

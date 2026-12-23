@@ -5205,3 +5205,130 @@ fn unfinished_answers_return_from_the_rail() {
     let answered = outside.replace("- [ ] Why?", "- [x] Why? By the ford");
     expect_disk(&path, &answered, "the answer goes where the DM moved it");
 }
+
+/// The DM looks at what a long note links to, comes back to its place, and starts again there.
+#[test]
+fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
+    let mut shell = world("world-note-place", default_size());
+    let quay = shell.flat_note("Locations/Quay.md", "splat_type: location", "Wet stones.\n");
+    let ford = shell.flat_note("Locations/Ford.md", "splat_type: location", "A boat.\n");
+    let reed = "Rows.\n\nHe goes to [[Quay]].\n";
+    let reed = shell.flat_note("NPCs/Reed.md", "splat_type: npc", reed);
+    let fern = "splat_type: npc\nsplat_in: '[[The Old Mill]]'";
+    let fern = shell.flat_note("NPCs/Fern.md", fern, "Waits.\n\nShe trusts [[Reed]].\n");
+    let body = format!(
+        "Top words.\n\n{}## Cellar\n\n[[Fern]] hid here.\n\n{}",
+        "On the road.\n\n".repeat(40),
+        "More words.\n\n".repeat(40)
+    );
+    let long = "splat_type: npc\nsplat_in: '[[Quay]]'";
+    shell.flat_note("NPCs/Kell.md", long, "Gone soon.\n");
+    let long = shell.flat_note("NPCs/Long.md", long, &body);
+    let kell = splat::character::stable_id("NPCs/Kell.md");
+    shell.open_note(long);
+    let ctrl = shell.update(|_, _, cx| gpui::Modifiers::secondary_key(cx));
+
+    // Ctrl+click opens a link beside, from a value and from the text. The note stays.
+    let place = shell.expect_unclipped(Query::link("Quay")).center();
+    shell.click_at_with(place, ctrl);
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Quay"));
+    shell.expect_world_note(long, "the value's link opens beside");
+    shell.update_app(|app| app.lookup.close());
+    shell.scroll_into_view(Query::link("Fern"));
+    let link = |shell: &mut Shell| shell.text_bounds(|s| s.contains("hid here"));
+    let at = link(&mut shell).expect("the link");
+    let offset = shell.world_offset(long);
+    assert!(offset < px(-500.));
+    let press = gpui::point(at.left() + px(5.), at.center().y);
+    shell.click_at_with(press, ctrl);
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Fern"));
+    shell.expect_world_note(long, "the link in the text opens beside");
+    shell.update_app(|app| app.lookup.close());
+    shell.settle();
+    assert_eq!(shell.world_offset(long), offset);
+
+    // Three links on, and three steps back.
+    for (name, to) in [("Fern", fern), ("Reed", reed), ("Quay", quay)] {
+        let link = shell.expect_bounds(Query::link(name), "the link");
+        shell.click_at(link.origin + gpui::point(px(5.), px(6.)));
+        shell.settle();
+        shell.expect_world_note(to, name);
+    }
+    shell.press("alt-left alt-left alt-left");
+    shell.settle();
+    shell.expect_world_note(long, "three steps back");
+    assert_eq!(
+        (link(&mut shell), shell.world_offset(long)),
+        (Some(at), offset)
+    );
+
+    // The note that comes after a deleted one starts at its title.
+    shell.show_note(kell);
+    shell.settle();
+    shell.click_starting("Kell · ");
+    shell.press("delete");
+    shell.settle();
+    shell.expect_world_note(long, "the next row");
+    assert_eq!(shell.world_offset(long), px(0.));
+
+    // A value that names no note offers to make it.
+    shell.show_note(fern);
+    shell.settle();
+    shell.click("Choose or make The Old Mill");
+    shell.target_starting("Create location “The Old Mill”");
+    shell.capture("world-note-place__01-missing-place__1200x800");
+    shell.press("enter");
+    shell.settle();
+    let made = shell.campaign().path.join("Locations/The Old Mill.md");
+    assert!(made.exists(), "Enter makes the place");
+
+    shell.show_note(long);
+    shell.update_and_notify(|root| root.app.world_page.set_place_open(ford, false));
+    shell.settle();
+    let mut shell = shell.reopen("world-note-place");
+    shell.expect_index();
+    shell.expect_world_note(long, "a restart opens the last note");
+    assert!(shell.read_app(|app| !app.world_page.place_open(ford)));
+    assert!(shell.read_app(|app| app.world_page.place_open(quay)));
+    shell.expect_unclipped(Query::link("Quay"));
+}
+
+/// After play, a Log line gets the last session, and shows it before the DM saves.
+#[test]
+fn a_log_line_after_play_belongs_to_the_last_session() {
+    let mut shell = world("world-log-after-play", default_size());
+    shell.update_app(|app| {
+        crate::gui::pages::sessions::tests::play_new_session(app);
+        assert!(app.sessions.gv_end_play());
+    });
+    let log = "She waits.\n\n## Log\n\n- Met the party.\n- Sold the key.\n- Left.\n";
+    let fern = shell.flat_note("NPCs/Fern.md", "splat_type: npc", log);
+    shell.show_page(Page::World);
+    shell.open_note(fern);
+    let button = shell.expect_unclipped("Sections");
+    shell.click("Add to Log");
+    assert_eq!(shell.expect_unclipped("Sections"), button);
+    let count = |shell: &mut Shell, words: &str| {
+        let texts = shell.texts();
+        texts.iter().filter(|(text, _)| text == words).count()
+    };
+    let shown = ["Met the party.", "Sold the key.", "Left."].map(|line| count(&mut shell, line));
+    assert_eq!(shown, [1, 2, 2], "the field shows the last two lines");
+    shell.expect_unclipped("id:world-log-stamp");
+    shell.type_text("Asked about the hand.");
+    shell.capture_layout("world-log-after-play");
+    shell.press("enter");
+    let saved = read_note(shell.campaign().path.join("NPCs/Fern.md"));
+    let line = saved.lines().last().unwrap();
+    assert!(
+        line.starts_with("- [[Session 1") && line.ends_with(": Asked about the hand."),
+        "{line}"
+    );
+    shell.click("Add to Log");
+    shell.type_text("Slept.");
+    shell.click("id:world-log-stamp");
+    shell.click("Log line for Fern");
+    shell.press("enter");
+    let saved = read_note(shell.campaign().path.join("NPCs/Fern.md"));
+    assert!(saved.ends_with("\n- Slept.\n"), "{saved}");
+}

@@ -212,6 +212,7 @@ pub(super) fn after_delete(root: &mut SplatRoot, index: &ContentIndex) {
     });
     if let Some((row, id)) = next {
         root.app.world_page.press_note(id);
+        root.pages.world.jump.start_again(id);
         keys(rows.all.len()).set_active(root, row);
     }
 }

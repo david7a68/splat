@@ -46,6 +46,7 @@
   your answer and tick the task. Each question keeps its own draft until you
   save or discard it.
 - **Add to Log** keeps the session and day from when you started the line.
+  Between sessions it uses the last session that you played.
   Select the stamp before the line to use the session and day of the moment,
   or to remove them. A line from a scene keeps the session that contains it.
 - Open **⋯** on a note or its row for **Copy link** and **Open in Lookup**.

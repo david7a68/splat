@@ -92,6 +92,17 @@ impl Sessions {
         }
     }
 
+    /// The last session that was played, while none is in play.
+    pub fn last_link(&mut self, book: &Book) -> Option<(Uuid, String)> {
+        if self.played_session() != Played::No {
+            return None;
+        }
+        let planned = Some(super::play::Stage::Planned);
+        let mut ids = self.notes.iter().map(|note| note.id);
+        let last = ids.find(|&id| self.stage(id, book) != planned)?;
+        Some((last, self.link_to(last)?))
+    }
+
     pub(super) fn link_to(&mut self, session: Uuid) -> Option<String> {
         self.gv_note_of(session)
             .map(|note| format!("[[{}]]", note.link()))

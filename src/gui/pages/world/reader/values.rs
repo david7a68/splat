@@ -135,7 +135,7 @@ pub(super) fn values(
         let label = (!plain).then(|| value_label(label));
         let name = format!("Change {}", row.label);
         let value = if !writable {
-            let shown = shown(host, item, key, row.value, index, cx);
+            let shown = shown(host, item, key, row.value, false, index, cx);
             div()
                 .min_w_0()
                 .pr(theme::XS)
@@ -162,9 +162,11 @@ pub(super) fn values(
                 ValueShown::Link(at, _) => Some(at),
                 _ => None,
             };
-            let shown = shown(host, item, key, row.value, index, cx);
+            let free = row.blocked.is_none();
+            let shown = shown(host, item, key, row.value, free, index, cx);
             if picking == Some(key) {
-                picker_of(host, item, index, key, now, (shown, button), cx)
+                let finding = host.reader(root).finding_lost == Some(key);
+                picker_of(host, item, index, key, now, finding, (shown, button), cx)
             } else {
                 let list = !crate::world::link_values(&item.entry, key).is_empty();
                 let button = match list {
@@ -335,6 +337,7 @@ fn shown(
     item: &Item,
     key: &'static str,
     value: ValueShown,
+    writable: bool,
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -342,9 +345,26 @@ fn shown(
     let c = theme::colors();
     let id = item.entry.id;
     let words = |ty, color, text: String| kit::text(ty, color, text).min_w_0();
+    // The one link of a value that leads to nothing opens the choices of the value.
+    let one = writable && matches!(value, ValueShown::Missing(_));
+    let mut missing = one.then(|| {
+        let press = on_note(cx, host, id, move |reader, _| reader.press_lost(key));
+        move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
+            press(event, window, cx);
+            kit::picker::open(picker_id(host, key), window, cx);
+        }
+    });
     let mut link = |n: usize, name: String, target: Option<usize>| {
         let Some(at) = target else {
-            let name = words(Body, c.result.warning, format!("{} {name}", icons::WARN));
+            let name = match missing.take() {
+                Some(press) => {
+                    let label = format!("Choose or make {name}");
+                    let link = kit::Link::new(host.id((key, n)), name).wrap().name(label);
+                    let mark = kit::icon(icons::WARN, Body, c.result.warning).mr(theme::XS);
+                    kit::h_flex().child(mark).child(link.on_click(press))
+                }
+                None => words(Body, c.result.warning, format!("{} {name}", icons::WARN)),
+            };
             let lost = words(Small, c.result.warning, " · Not found".into());
             let row = kit::wrapping_row().min_w_0().items_baseline();
             return row.child(name).child(lost).into_any_element();
@@ -438,15 +458,17 @@ fn picker_of(
     index: &ContentIndex,
     key: &'static str,
     now: Option<usize>,
+    finding: bool,
     (shown, button): (AnyElement, kit::Button),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
     let value = crate::world::linked_value(item, index, key);
     let set = value != ValueShown::NotSet;
-    let links = match value {
-        ValueShown::Groups(links) => links,
-        _ => Vec::new(),
+    let (links, lost) = match value {
+        ValueShown::Groups(links) => (links, String::new()),
+        ValueShown::Missing(name) if finding => (Vec::new(), name),
+        _ => Default::default(),
     };
     let linked = links.iter().filter_map(|(_, at)| *at);
     let linked = linked.map(|at| index.items[at].entry.id);
@@ -462,7 +484,8 @@ fn picker_of(
     let choices = ValueChoices::new(key, leave_out).creating(host);
     let mut part = kit::Picker::new(picker_id(host, key), label, choices, cx)
         .on_value(shown, button)
-        .search_name(search);
+        .search_name(search)
+        .initial_search(lost);
     if let Some(at) = now {
         let entry = &index.items[at].entry;
         part = part.chosen(entry.name.clone(), Some(entry.id));

@@ -181,6 +181,8 @@ pub struct LogView {
     pub stamp: Option<(String, String)>,
     pub words: String,
     pub name: String,
+    /// The end of the Log, which the new line comes after.
+    pub last: Vec<String>,
     pub select: bool,
     pub focus: bool,
 }
@@ -333,6 +335,8 @@ pub struct Reader {
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
     pub picker: Option<&'static str>,
+    /// The value whose choices start with its name, which no note has.
+    pub finding_lost: Option<&'static str>,
     pub adding: Option<Adding>,
     pub many: Option<LinkChoice>,
     /// A jump in a note. It can name the note that it is for.
@@ -348,6 +352,8 @@ pub struct Reader {
     pub in_run: std::collections::BTreeMap<Uuid, (usize, Option<i64>)>,
     pub played: Option<String>,
     pub played_id: Option<Uuid>,
+    /// The session that a Log line gets while none is in play: the last one that was played.
+    pub last_session: Option<(Uuid, String)>,
     pub day: Option<u64>,
 }
 
@@ -1054,7 +1060,14 @@ impl Reader {
 
 /// The link fields: the value picker and a note made for a link.
 impl Reader {
+    /// Opens the choices of a value that names no note, with that name in the search.
+    pub fn press_lost(&mut self, key: &'static str) {
+        self.press_change(key);
+        self.finding_lost = Some(key);
+    }
+
     pub fn press_change(&mut self, key: &'static str) {
+        self.finding_lost = None;
         let Some((campaign, index, at)) = self.shown() else {
             return;
         };
@@ -1532,6 +1545,15 @@ impl FieldDraft {
     }
 }
 
+/// The start of a line, for a message about it.
+fn start_of(words: &str) -> String {
+    const LETTERS: usize = 60;
+    match words.char_indices().nth(LETTERS) {
+        Some((end, _)) => format!("{}…", words[..end].trim_end()),
+        None => words.to_owned(),
+    }
+}
+
 /// The Log lines.
 impl Reader {
     fn log_at(&self) -> Option<usize> {
@@ -1633,9 +1655,13 @@ impl Reader {
     }
 
     fn current_stamp(&self) -> LogStamp {
+        let (session, link) = match &self.last_session {
+            Some((id, link)) if self.played.is_none() => (Some(*id), Some(link.clone())),
+            _ => (self.played_id, self.played.clone()),
+        };
         LogStamp {
-            session: self.played_id,
-            link: self.played.clone(),
+            session,
+            link,
             day: self.day,
         }
     }
@@ -1719,7 +1745,13 @@ impl Reader {
                 next.unwrap_or_else(|| "Remove the session and day".to_owned()),
             )
         });
+        let log = item.lines.iter().rev().filter(|line| line.in_log());
+        let log = log.filter(|line| line.kind != lines::Kind::Heading);
+        let log = log.map(|line| plain_named_links(&line.words(), &index.session_names));
+        let mut last: Vec<_> = log.take(2).collect();
+        last.reverse();
         Some(LogView {
+            last,
             more: lines.next().is_some(),
             reminder: open.reminder().map(stories::Reminder::describe),
             stamp,
@@ -1768,7 +1800,11 @@ impl Reader {
                 "Undo log and clear".to_owned(),
             ),
             None => (
-                format!("Added to the Log for “{}”.", item.entry.name),
+                format!(
+                    "Added to the Log for “{}”: {}",
+                    item.entry.name,
+                    start_of(words)
+                ),
                 "Undo add Log line".to_owned(),
             ),
         };

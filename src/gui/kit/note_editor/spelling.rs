@@ -319,16 +319,11 @@ impl Menu<'_> {
         let links = &self.editor.host.links;
         let target = link.target.clone();
         if let Some(to) = target.filter(|to| !field::missing_link(to, links, cx)) {
-            if let LinkTarget::Note(note) = &to {
-                use crate::lookup::card::Destination;
-                let index = kit::markdown::link_index_of(cx);
-                let note = Destination::from_note(index.as_deref(), note, links.from.as_ref());
-                if note.object().is_some() {
-                    let beside = MenuItem::new("Open beside");
-                    layer = layer.item(self.item(beside, move |ed| {
-                        kit::link::open_beside(&note, ed.window, ed.cx);
-                    }));
-                }
+            if let Some(note) = field::note_of(&to, links, cx) {
+                let beside = MenuItem::new("Open beside").key("Ctrl+click");
+                layer = layer.item(self.item(beside, move |ed| {
+                    kit::link::open_beside(&note, ed.window, ed.cx);
+                }));
             }
             let follow = MenuItem::new("Follow link").key("Ctrl+Enter");
             layer = layer.item(self.item(follow, move |ed| {
