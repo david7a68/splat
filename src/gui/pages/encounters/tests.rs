@@ -2071,7 +2071,7 @@ fn an_encounters_own_groups() {
     let temp = format!("id:roster-number:temporary_hp:{hero}-well");
     shell.click_through(&["id:encounter-sync", "id:roster-party", &edit]);
     shell.click_starting("More changes");
-    for (field, well, value) in [("hp", &hp, "9-"), ("temporary_hp", &temp, "5-")] {
+    for (field, well, value) in [("hp", &hp, "9-"), ("temporary_hp", &temp, "3-")] {
         shell.click(&format!("id:roster-value:{field}:{hero}"));
         shell.replace_in(well, value.trim_end_matches('-'));
         shell.press("end");
@@ -2100,7 +2100,7 @@ fn an_encounters_own_groups() {
         shell.read_app(|app| app.encounters.starting(&hero).unwrap()[0].value),
         Some(9)
     );
-    for (well, value) in [(&hp, "9-"), (&temp, "5-")] {
+    for (well, value) in [(&hp, "9-"), (&temp, "3-")] {
         shell.click(well);
         shell.press("ctrl-a ctrl-c");
         shell.expect_clipboard(value, "switching sync off restores the unfinished number");

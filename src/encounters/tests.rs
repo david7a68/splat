@@ -330,6 +330,47 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
             && desk.text(ARENA).contains("splat_rounds: 12"),
         "Keep in Ready keeps the outside round limit"
     );
+
+    // A linked player's unfinished HP goes dormant when sync comes back on.
+    // Saving notes must leave even a handwritten label in the roster alone.
+    let mut desk = Desk::arena();
+    desk.active.dndbeyond_campaign_id = Some("42".into());
+    let link = map("{provider: dndbeyond, campaign_id: '42', character_id: '17'}");
+    let sheet = content::formats::patch_model(
+        &desk.text("Scout.md"),
+        &[("splat_external", Some(link.into()))],
+    )
+    .unwrap();
+    desk.write("Scout.md", &sheet);
+    desk.page.change_campaign(Some(desk.active.clone()));
+    desk.read();
+    desk.open(ARENA);
+    let scout = desk.keys()[0].clone();
+    desk.page.set_side(&scout, "party");
+    desk.page.set_starting(&scout, "hp", Some(&Ok(9)));
+    desk.draft().notes.loaded("Old words.");
+    desk.saves();
+    let labeled = desk.text(ARENA).replace("Guard]]", "The king's spy]]");
+    assert!(labeled.contains("The king's spy"));
+    desk.write(ARENA, &labeled);
+    desk.read();
+    desk.open(ARENA);
+    assert!(desk.page.starting(&scout).is_none());
+    desk.page.type_in(&scout, ROLL, Some("coins".into()));
+    desk.page.keep_rolls(None);
+    desk.draft().more.combat_sync = false;
+    assert_eq!(desk.page.starting(&scout).unwrap()[0].value, Some(9));
+    desk.page
+        .set_starting(&scout, "hp", Some(&Err("9-".into())));
+    desk.draft().more.combat_sync = true;
+    desk.page.take_rolls();
+    desk.draft().notes.loaded("New words.");
+    desk.saves();
+    assert_eq!(
+        desk.text(ARENA),
+        labeled.replace("Old words.", "New words.")
+    );
+    assert_eq!(desk.page.typed(&scout, ROLL), Some("coins"));
 }
 
 #[test]

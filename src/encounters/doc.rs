@@ -474,7 +474,7 @@ impl<M: Kind> Doc<M> {
     /// Then the places: the note's loot list first, then one per row.
     pub(super) fn lists(&mut self) -> (Uuid, Print, Vec<String>, &mut edit::Typed) {
         let mut seen = self.source.clone();
-        if self.rows_changed() || self.loot_changed() {
+        if self.row_values_changed() || self.loot_changed() {
             seen += &format!("{:?}{:?}", self.now.rows, self.now.loot);
         }
         let mut keys = vec![format!("{}:{ROLL}", self.key)];
@@ -539,7 +539,8 @@ impl<M: Kind> Doc<M> {
             source = list_formats::with_prose(&source, prose)?;
         }
         // Rewriting an untouched roster would add slots to handwritten rows.
-        if self.baseline.is_some() && !self.rows_changed() && self.now.more == self.saved.more {
+        if self.baseline.is_some() && !self.row_values_changed() && self.now.more == self.saved.more
+        {
             if self.now.name != self.saved.name {
                 let name = Some(self.now.name.as_str().into());
                 return splat::content::formats::patch_model(&source, &[("splat_name", name)]);
@@ -603,7 +604,7 @@ impl<M: Kind> Doc<M> {
             let rows = if group { "members" } else { "roster" };
             let changed = [
                 (self.now.name != self.saved.name).then_some("name"),
-                self.rows_changed().then_some(rows),
+                self.overwrite_takes_rows().then_some(rows),
                 (self.now.more != self.saved.more).then_some("settings"),
                 self.notes_changed().then_some("notes"),
                 self.loot_changed().then_some("loot"),
@@ -621,9 +622,13 @@ impl<M: Kind> Doc<M> {
         Some(view)
     }
 
-    /// Overwrite takes the rows and their unfinished fields together.
-    fn rows_changed(&self) -> bool {
+    fn row_values_changed(&self) -> bool {
         self.now.rows != self.saved.rows
+    }
+
+    /// Overwrite takes the rows and their unfinished fields together.
+    fn overwrite_takes_rows(&self) -> bool {
+        self.row_values_changed()
             || self
                 .typed_fields(None)
                 .any(|(key, field)| field != ROLL && self.row(key).is_some())
@@ -689,7 +694,7 @@ impl<M: Kind> Doc<M> {
             ));
         }
         fresh.key = self.key;
-        if self.rows_changed() {
+        if self.overwrite_takes_rows() {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
         } else {
             fresh.follow_rows(&self.now.rows);
@@ -1013,7 +1018,7 @@ impl Doc<Team> {
 
     /// The line of each member in the file, while the table still is as saved.
     pub fn lines(&self) -> Vec<usize> {
-        if self.now.rows != self.saved.rows {
+        if self.row_values_changed() {
             return Vec::new();
         }
         self.entry().map_or_else(
