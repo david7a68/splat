@@ -3,7 +3,8 @@ use crate::design::reader::human_label;
 use crate::gui::kit;
 use crate::gui::theme::{LINE_GAP, S, Type, TypeExt, XL, XS, colors};
 use gpui::{
-    Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div, px,
+    AnyElement, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled, Window,
+    div, px,
 };
 
 const LABEL_WIDTH: Pixels = px(112.0);
@@ -42,7 +43,12 @@ pub(super) fn words(text: impl Into<SharedString>) -> Div {
     shown
 }
 
-pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &Window) -> Div {
+pub fn detail_row(
+    label: &str,
+    line: Pixels,
+    value: impl IntoElement,
+    window: &Window,
+) -> AnyElement {
     let label = human_label(label);
     let wide = kit::measure::exact_width(window, Type::StatLabel, &label) > LABEL_WIDTH - XS;
     let label = words(label)
@@ -50,10 +56,8 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
         .line_height(line)
         .text_color(colors().text);
     if wide {
-        return kit::v_flex()
-            .pb(px(2.0))
-            .child(item(label))
-            .child(div().max_w(DETAIL_MEASURE).child(value));
+        let row = kit::v_flex().pb(px(2.0)).child(item(label));
+        return kit::find::line(row.child(div().max_w(DETAIL_MEASURE).child(value)));
     }
     let value = div()
         .flex_grow(1.0)
@@ -62,15 +66,16 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
         .min_w_0()
         .max_w(DETAIL_MEASURE)
         .child(value);
-    kit::flex_row()
+    let row = kit::flex_row()
         .flex_wrap()
         .gap_x(S)
         .pb(px(2.0))
         .child(div().w(LABEL_WIDTH).flex_none().child(label))
-        .child(value)
+        .child(value);
+    kit::find::line(row)
 }
 
-pub fn detail(label: &str, value: impl Into<SharedString>, window: &Window) -> Div {
+pub fn detail(label: &str, value: impl Into<SharedString>, window: &Window) -> AnyElement {
     stat_detail(label, value, colors().text, window)
 }
 
@@ -79,7 +84,7 @@ pub fn stat_detail(
     value: impl Into<SharedString>,
     color: gpui::Hsla,
     window: &Window,
-) -> Div {
+) -> AnyElement {
     let value = value.into();
     let part = |text: SharedString| {
         let shown = words(text).ty(Type::Stat).line_height(XL);
@@ -94,10 +99,4 @@ pub fn stat_detail(
         part(value)
     };
     detail_row(label, XL, shown, window)
-}
-
-pub(super) fn fact(out: &mut super::Out<'_>, label: &str, value: impl Into<SharedString>) -> Div {
-    let value = value.into();
-    let mark = out.fact_mark(|| format!("{label} {value}"));
-    detail(label, value, out.window).relative().children(mark)
 }

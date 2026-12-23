@@ -5,12 +5,12 @@ use super::parse::Mode;
 use super::rows::{self, Row};
 use super::source::Placement;
 use super::{Draw, Marks};
-use crate::gui::kit::{refresh_next_frame, v_flex};
+use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
 use crate::gui::theme::{S, Type, TypeFace, colors};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style,
-    Styled, Window, fill, point, px, relative, size,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point,
+    Style, Styled, Window, fill, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -337,7 +337,8 @@ impl PlacedRows {
         built
     }
 
-    fn reveal(&self, top: Pixels, layout: &Layout, window: &mut Window, cx: &App) {
+    fn reveal(&self, at: Point<Pixels>, layout: &Layout, window: &mut Window, cx: &mut App) {
+        let (left, top) = (at.x, at.y);
         let doc = &self.draw.doc;
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
         let found = marks.and_then(|marks| marks.found.get(marks.current?));
@@ -349,13 +350,20 @@ impl PlacedRows {
         let presses = self.draw.presses.as_ref();
         let words = || presses.and_then(|presses| Some(presses.point_at_source(at)?.y));
         let row = || Some(top + layout.top_of(&self.draw.rows, at)?);
-        let Some(top) = input.or_else(words).or_else(row) else {
+        let (placed, line) = (input.or_else(words), Type::Prose.line_px());
+        let Some(top) = placed.or_else(row) else {
             return;
         };
         let Some(column) = &doc.column else {
-            return find.revealed();
+            let line = Bounds::new(point(left, top), size(line, line));
+            reveal::ask(line, reveal::Align::Least, window, cx);
+            // A row that is not drawn yet knows only where it starts.
+            if placed.is_some() {
+                find.revealed();
+            }
+            return;
         };
-        let (line, view, offset) = (Type::Prose.line_px(), column.bounds(), column.offset());
+        let (view, offset) = (column.bounds(), column.offset());
         let to = offset.y - (top - view.top() - view.size.height / 3.0);
         let to = to.clamp(-column.max_offset().y, px(0.0));
         let in_view = top >= view.top() + line && top + line * 2.0 <= view.bottom();
@@ -439,7 +447,7 @@ impl Element for PlacedRows {
                 None => self.row(&self.draw.rows[row], window, cx),
             };
             children.push(space(top - at, window, cx));
-            let id = element.request_layout(window, cx);
+            let id = find::apart(window, cx, |window, cx| element.request_layout(window, cx));
             children.push(id);
             flow.push((slot, id, element));
             at = layout.end(slot);
@@ -528,7 +536,7 @@ impl Element for PlacedRows {
                 refresh_next_frame(window);
             }
             self.land(top, &layout, above, window, cx);
-            self.reveal(top, &layout, window, cx);
+            self.reveal(bounds.origin, &layout, window, cx);
         }
         if let Some(presses) = &self.draw.presses {
             presses.place(placement);
@@ -550,19 +558,13 @@ impl Element for PlacedRows {
         let presses = self.draw.presses.as_ref();
         if let Some((presses, marks)) = presses.zip(self.marks.as_ref()) {
             let clip = window.content_mask().bounds;
-            let mut mark = |at: usize, bounds: Bounds<Pixels>| {
-                let current = marks.current == Some(at);
-                #[cfg(test)]
-                super::FOUND.with_borrow_mut(|found| found.push((bounds, current)));
-                window.paint_quad(fill(
-                    bounds,
-                    if current { c.found_current } else { c.found },
-                ));
-            };
+            let mut boxes = Vec::new();
+            let mut mark = |at, bounds| boxes.push((bounds, marks.current == Some(at)));
             presses.tint_found(&marks.found, clip, &mut mark);
             if let Some(input) = &doc.find_input {
                 input.tint(&marks.found, clip, cx, mark);
             }
+            find::tint(boxes.into_iter(), window);
         }
         if let Some(presses) = presses {
             for range in &self.selection {

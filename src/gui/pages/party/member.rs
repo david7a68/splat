@@ -50,15 +50,15 @@ pub(crate) fn shown(
     let from = from.map_or_else(|| "HP is the maximum".into(), |from| format!("HP {from}"));
     let from = std::iter::once(from).chain(bar::sheet_source(party, glance));
     let conditions = super::conditions(root, note, record).into_iter();
-    let key = format!("{}-member", host.key());
     let condition = |line| kit::text(Type::Small, colors().participant.condition, line);
-    let conditions = conditions.map(|line| host.words(&key, line, condition));
+    let conditions = conditions.map(condition);
     let by_hand = party.made_by_hand(at).map(|member| {
         let initiative = member.facts.initiative.map(crate::design::signed);
         let initiative = initiative.unwrap_or_else(|| known(None));
         let investigation = known(member.facts.investigation);
-        let words = format!("Initiative {initiative} · Passive Investigation {investigation}");
-        host.words(&key, words, kit::secondary_text)
+        kit::secondary_text(format!(
+            "Initiative {initiative} · Passive Investigation {investigation}"
+        ))
     });
     let hp = (glance.hp, glance.max_hp, glance.temp);
     let numbers = [
@@ -70,8 +70,8 @@ pub(crate) fn shown(
     let from = from.collect::<Vec<_>>().join(" · ");
     let numbers = kit::v_flex()
         .gap(XS)
-        .child(sheet::comparisons(host, hp, numbers))
-        .child(host.words(&key, from, kit::secondary_text))
+        .child(sheet::comparisons(hp, numbers))
+        .child(kit::secondary_text(from))
         .children(conditions)
         .children(by_hand)
         .children(record.map(|record| sheet::below(root, record, host, room, cx).pt(S)));

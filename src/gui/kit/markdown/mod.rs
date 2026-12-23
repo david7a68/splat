@@ -953,6 +953,8 @@ fn child(id: &ElementId, name: String) -> ElementId {
 
 impl RenderOnce for Markdown {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let reader = super::find::of_reader(window, cx);
+        self.find = self.find.take().or(reader);
         let kept = self.prepare(window, cx);
         if let Some((words, act)) = kept.update(cx, |kept, _| kept.ticked.take())
             && let Some(on_task_press) = self.on_task_press.clone()

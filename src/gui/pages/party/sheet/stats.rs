@@ -26,6 +26,10 @@ fn label(name: &str) -> gpui::Div {
     kit::text(Type::Body, colors().muted, format!("{name}:"))
 }
 
+fn line(label: &str, value: impl std::fmt::Display) -> gpui::Div {
+    kit::fact::fact_line(label, [value])
+}
+
 /// Values that each stay whole when the line wraps. The first stays beside the label.
 fn values(name: &str, values: impl IntoIterator<Item = impl IntoElement>) -> gpui::Div {
     let mut values = values.into_iter();
@@ -107,7 +111,6 @@ impl Stats<'_> {
             .child(cell(SCORE, kit::label("Score", 0)))
             .child(cell(CHECK, kit::label("Check", 0)))
             .child(cell(SAVE, kit::label("Save", 0)));
-        let header = self.found("Ability\nScore\nCheck\nSave", header);
         let size = if narrow { Type::Small } else { Type::Body };
         let rows = ABILITIES.iter().map(|&ability| {
             let name = crate::design::reader::human_label(ability);
@@ -133,14 +136,6 @@ impl Stats<'_> {
                 .min_h(pitch)
                 .child(div().flex_1().min_w_0().child(check))
                 .child(cell(SAVE, save));
-            let bonus = |key: String| signed(self.record, &key);
-            let words = [
-                crate::design::reader::human_label(ability),
-                val(self.record, ability),
-                bonus(format!("{ability}_modifier")),
-                bonus(format!("{ability}_save")),
-            ];
-            let row = self.found(&words.join("\n"), row);
             kit::target(row, format!("{}-ability-{ability}", self.host.key()))
         });
         kit::v_flex().child(header).children(rows)
@@ -153,7 +148,6 @@ impl Stats<'_> {
             .gap(XS)
             .child(dot())
             .child(kit::secondary_text("Proficient"));
-        let header = self.found("Skills\nProficient", header);
         let rows = skill_order(self.record).into_iter().map(|at| {
             let skill = &self.record.character.skills[at];
             let half = skill.half_proficient && !skill.proficient && !skill.expertise;
@@ -177,23 +171,10 @@ impl Stats<'_> {
                 .children(short.iter().map(|words| kit::secondary_text(*words)));
             let roll = self.roll(format!("skill-{at}"), &skill.stat, D20::Skill, &skill.name);
             let row = Self::row(roll, label, words.join(" · "), BONUS);
-            let mut said = vec![skill.name.clone(), signed(self.record, &skill.stat)];
-            said.extend(words.into_iter().chain(short).map(str::to_owned));
-            let row = self.found(&said.join("\n"), kit::h_flex().min_h(pitch).child(row));
+            let row = kit::h_flex().min_h(pitch).child(row);
             kit::target(row, format!("{}-skill-row-{at}", self.host.key()))
         });
         kit::v_flex().child(header).children(rows)
-    }
-
-    /// Lets Find mark a row or a line. Each words are once in the panel.
-    fn found(&self, words: &str, line: gpui::Div) -> gpui::Div {
-        self.host
-            .found(self.id(format!("found-{words}")), words, line)
-    }
-
-    fn fact(&self, label: &str, value: impl std::fmt::Display) -> gpui::Div {
-        let words = kit::fact::words(label, [&value]);
-        self.found(&words, kit::fact::fact_line(label, [value]))
     }
 
     /// What the DM asks for most stands first: who notices, then what is left.
@@ -206,7 +187,7 @@ impl Stats<'_> {
         };
         let group = |title, facts: Vec<gpui::Div>| {
             let heading = kit::text(Type::Group, colors().stat_heading, title);
-            let title = self.found(title, heading).mt(gap).pb(XS);
+            let title = heading.mt(gap).pb(XS);
             (!facts.is_empty()).then(|| kit::v_flex().child(title).child(flow(facts)))
         };
         let score = |name, key| format!("{name} {}", val(record, key));
@@ -215,8 +196,7 @@ impl Stats<'_> {
             score("Insight", "passive_insight"),
             score("Investigation", "passive_investigation"),
         ];
-        let said = format!("Passive:\n{}", passive.join("\n"));
-        let passive = self.found(&said, values("Passive", passive.map(kit::body_text)));
+        let passive = values("Passive", passive.map(kit::body_text));
         let feet = |value| format!("{value} ft");
         let speed = record
             .stat("speed_walking")
@@ -227,20 +207,20 @@ impl Stats<'_> {
                 .strip_prefix("speed_")
                 .filter(|mode| *mode != "walking")?;
             let mode = crate::design::reader::human_label(mode);
-            Some(self.fact(&mode, feet(stat.value)))
+            Some(line(&mode, feet(stat.value)))
         });
         let inspired = ["No", "Yes"][usize::from(record.initial.inspiration)];
         let mut basics = vec![
-            self.fact("Initiative", signed(record, "initiative")),
-            self.fact("Speed", speed),
+            line("Initiative", signed(record, "initiative")),
+            line("Speed", speed),
         ];
         basics.extend(speeds);
         basics.extend([
-            self.fact("Proficiency", signed(record, "proficiency_bonus")),
-            self.fact("Inspiration", inspired),
+            line("Proficiency", signed(record, "proficiency_bonus")),
+            line("Inspiration", inspired),
         ]);
         let saves = self.death_saves.as_ref();
-        let saves = saves.map(|saves| self.fact("Death saves", saves));
+        let saves = saves.map(|saves| line("Death saves", saves));
         let condition =
             |line: &String| kit::text(Type::Small, colors().participant.condition, line.clone());
         let defenses = [
@@ -253,15 +233,15 @@ impl Stats<'_> {
             .filter(|(_, values)| !values.is_empty());
         let defenses = defenses.map(|(label, values)| {
             let names: Vec<_> = values.iter().map(|value| text(&value["name"])).collect();
-            self.fact(label, names.join(", "))
+            line(label, names.join(", "))
         });
         let senses = character.senses.iter().map(|sense| {
             let distance = text(&sense["distance"]);
-            self.fact(text(&sense["name"]), distance.trim_end_matches('.'))
+            line(text(&sense["name"]), distance.trim_end_matches('.'))
         });
         let known = character.proficiencies.iter().filter_map(|group| {
             let (group, values) = (text(&group["group"]), text(&group["values"]));
-            (!values.is_empty()).then(|| (group != "Languages", self.fact(group, values)))
+            (!values.is_empty()).then(|| (group != "Languages", line(group, values)))
         });
         let mut known: Vec<_> = known.collect();
         known.sort_by_key(|(after, _)| *after);
@@ -287,17 +267,16 @@ impl Stats<'_> {
         let slots: Vec<_> = slots
             .map(|(key, pool)| {
                 let level = pool.level.map_or_else(String::new, ordinal);
-                stat_block::slots(self.host, self.id(key), record, &level, (key, pool))
+                stat_block::slots(self.id(key), record, &level, (key, pool))
             })
             .collect();
         const SLOTS: &str = "Spell slots";
         let slots = match slots.is_empty() {
-            true => casts_from_slots(record).then(|| self.fact(SLOTS, "not read from the sheet")),
-            false => Some(self.found(&format!("{SLOTS}:"), values(SLOTS, slots))),
+            true => casts_from_slots(record).then(|| line(SLOTS, "not read from the sheet")),
+            false => Some(values(SLOTS, slots)),
         };
         let left = |name: &str, left, max| {
-            let said = kit::fact::words(name, [fraction(known(left), max)]);
-            let row = self.found(&said, kit::h_flex()).gap(XS).child(label(name));
+            let row = kit::h_flex().gap(XS).child(label(name));
             row.child(stat_block::left_of(left, max))
         };
         let spent = &record.initial.hit_dice_spent;

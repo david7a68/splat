@@ -263,7 +263,7 @@ pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElemen
                 .into_any_element();
         }
         if let Some(spell) = &card.spell {
-            let facts = kit::spell::facts(spell, |_| None);
+            let facts = kit::spell::facts(spell);
             let words = room.preview(&spell.description);
             return column.child(facts).child(words).into_any_element();
         }
@@ -514,17 +514,18 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
     let from = (&scroll, &find);
     let (note, bold): (entry::OnNote, entry::OnNamed) = (Rc::new(note), Rc::new(bold));
     let place = party::sheet::Host::Reader {
-        key: "pin",
+        key: format!("pin-{name}").into(),
         find: find.clone(),
         open: note.clone(),
     };
     let (id, width) = (index.items[at].entry.id, room.content_width() - S);
     let member = party::shown_member(room.root, id, &place, width, room.cx);
-    let view = entry::pinned(&name, index.clone(), at, from, note, bold, member);
     let title = room.compact_entry.then(|| {
         let name = index.items[at].entry.name.clone();
-        kit::text(Type::Name, colors().text, name).mb(XS)
+        let title = kit::text(Type::Name, colors().text, name).mb(XS);
+        kit::find::searched(member.as_ref().map(|_| &find), title)
     });
+    let view = entry::pinned(&name, index.clone(), at, from, note, bold, member);
     let id = ElementId::Name(format!("screen-{name}-reader").into());
     let words = div().pr(S).children(title).child(view);
     div()

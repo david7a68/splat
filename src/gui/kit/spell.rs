@@ -25,36 +25,21 @@ impl Preview {
     }
 }
 
-fn row<'a>(
-    facts: impl Iterator<Item = &'a (String, String)>,
-    color: gpui::Hsla,
-    mut mark: impl FnMut(&str) -> Option<AnyElement>,
-) -> Div {
+fn row<'a>(facts: impl Iterator<Item = &'a (String, String)>, color: gpui::Hsla) -> Div {
     wrapping_row()
         .gap_x(S)
         .children(facts.map(|(label, value)| {
             let words = fact::words(label, [value.as_str()]);
-            let found = mark(&words);
-            text(Type::Small, color, words)
-                .max_w_full()
-                .relative()
-                .children(found)
+            text(Type::Small, color, words).max_w_full()
         }))
 }
 
-pub fn facts(spell: &SpellDisplay, mark: impl FnMut(&str) -> Option<AnyElement>) -> Div {
-    row(spell.facts.iter(), colors().text, mark)
+pub fn facts(spell: &SpellDisplay) -> Div {
+    row(spell.facts.iter(), colors().text)
 }
 
-pub fn parts(
-    id: impl Into<ElementId>,
-    spell: &SpellDisplay,
-    mark: impl FnMut(&str) -> Option<AnyElement>,
-) -> (Div, Markdown) {
-    (
-        facts(spell, mark),
-        Markdown::new(id, spell.description.clone()),
-    )
+pub fn parts(id: impl Into<ElementId>, spell: &SpellDisplay) -> (Div, Markdown) {
+    (facts(spell), Markdown::new(id, spell.description.clone()))
 }
 
 /// A spell's rules under `above`. In a fight, what does not change the casting comes last.
@@ -71,7 +56,7 @@ pub fn compact(
     let group = |extra, color| {
         let mut group = spell.facts.iter().filter(|fact| secondary(fact) == extra);
         let first = group.next()?;
-        Some(row(std::iter::once(first).chain(group), color, |_| None))
+        Some(row(std::iter::once(first).chain(group), color))
     };
     let (mut other, mut last) = (group(true, c.muted), None);
     if fight {

@@ -1,6 +1,6 @@
 //! Find (Ctrl+F). A host keeps one [`FindHandle`] for its text and draws a [`FindBar`]; each
 //! document of the text reports its matches as it is drawn, and the end of the frame counts them.
-use super::markdown::found::{Match, Place};
+use super::markdown::found::{Match, Place, in_words};
 use super::{Button, Chord, IconButton, MenuButton, MenuItem, TextField, target};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::icons;
@@ -8,12 +8,12 @@ use crate::gui::theme::{CONTROL_HEIGHT, LIST_MEASURE, S, XS, colors};
 use crate::lookup::panel_view::ReaderMatch;
 use crate::matching::FindOptions;
 use gpui::{
-    Action, AnyElement, AnyWindowHandle, App, Bounds, ElementId, Entity, EntityId, FocusHandle,
-    Focusable as _, IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
-    div, prelude::*, px, relative,
+    Action, AnyElement, AnyWindowHandle, App, Bounds, Element, ElementId, Entity, EntityId,
+    FocusHandle, Focusable as _, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, prelude::*, px, relative,
 };
 use gpui_component::input::InputState;
-use std::cell::{RefCell, RefMut};
+use std::cell::{OnceCell, RefCell, RefMut};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -115,6 +115,8 @@ impl Told {
 #[derive(Clone)]
 struct Part {
     id: ElementId,
+    /// The folds that it is in.
+    folds: Vec<ElementId>,
     found: Found,
     replace: Option<Replacer>,
 }
@@ -158,9 +160,11 @@ struct State {
     told: Option<Told>,
     current: Option<usize>,
     held: Option<Held>,
-    /// The part of the current match, from a change of the words to the next count. Its fold does
-    /// not close for that frame.
-    last: Option<ElementId>,
+    /// The folds of the current match, from a change of the words to the next count. They do not
+    /// close for that frame.
+    last: Vec<ElementId>,
+    /// The folds that lay out now, from the outermost one.
+    folds: Vec<ElementId>,
     reveal: bool,
     take_keyboard: bool,
     back: Option<FocusHandle>,
@@ -171,6 +175,10 @@ struct State {
     drawing: Vec<Part>,
     /// The matches in `drawing`.
     drawn: usize,
+    /// The matches in each line of labels: of the last frame, and of this one with how often the
+    /// line was drawn.
+    lines: HashMap<SharedString, (Found, u64)>,
+    drawn_lines: HashMap<SharedString, (Found, u64)>,
     scheduled: bool,
     pressed: bool,
 }
@@ -209,8 +217,9 @@ impl State {
 
     fn search(&mut self, words: String, options: FindOptions) {
         let same = self.words == words && self.options == options;
-        let last = self.at_current().map(|(part, _)| part.id.clone());
-        self.last = last.or(self.last.take());
+        if let Some((part, _)) = self.at_current() {
+            self.last = part.folds.clone();
+        }
         (self.words, self.options) = (words, options);
         self.told = None;
         self.reveal = true;
@@ -220,12 +229,19 @@ impl State {
             self.query = (!self.words.is_empty()).then(|| Rc::new(Revised::new(needle())));
             // A key before the next frame must not edit the old matches.
             (self.source, self.shown) = (None, Vec::new());
+            self.forget_lines();
         }
     }
 
+    fn forget_lines(&mut self) {
+        self.lines.clear();
+        self.drawn_lines.clear();
+    }
+
     fn count(&mut self) -> bool {
-        (self.scheduled, self.last) = (false, None);
+        (self.scheduled, self.last) = (false, Vec::new());
         let drawing = std::mem::take(&mut self.drawing);
+        self.lines = std::mem::take(&mut self.drawn_lines);
         self.drawn = 0;
         if !self.open {
             return false;
@@ -273,6 +289,11 @@ impl FindHandle {
 
     pub fn is_open(&self) -> bool {
         self.state().open
+    }
+
+    /// The bar is open and has words.
+    pub(crate) fn searches(&self) -> bool {
+        self.query().is_some()
     }
 
     pub(super) fn query(&self) -> Option<Query> {
@@ -325,8 +346,9 @@ impl FindHandle {
     pub fn leave(&self) {
         let mut state = self.state();
         (state.open, state.query, state.source) = (false, None, None);
-        state.last = None;
+        state.last.clear();
         state.shown.clear();
+        state.forget_lines();
     }
 
     pub fn on_find(&self) -> impl Fn(&Find, &mut Window, &mut App) + 'static {
@@ -538,11 +560,9 @@ impl FindHandle {
         let Some(query) = self.query() else { return };
         let kept = self.state().source.clone();
         let found = kept.filter(|(seen, _)| *seen == revision);
-        let found = found.map(|(_, found)| found).unwrap_or_else(|| {
-            found_in(&query, text, |range| {
-                (Place::Words(range.clone()), Some(range))
-            })
-        });
+        let found = found
+            .map(|(_, found)| found)
+            .unwrap_or_else(|| found_in(query.matches(text, 0..text.len()), Some));
         self.state().source = Some((revision, found.clone()));
         let marks = self.report(id, found, None, window, cx);
         let current = marks.current.filter(|_| marks.reveal);
@@ -572,6 +592,7 @@ impl FindHandle {
         let current = current.filter(|at| *at < found.len());
         let part = Part {
             id: id.clone(),
+            folds: state.folds.clone(),
             found: found.clone(),
             replace,
         };
@@ -584,11 +605,29 @@ impl FindHandle {
         }
     }
 
-    /// The part with this mark has the current match. A fold is open while that is so.
-    pub(crate) fn holds(&self, id: &ElementId) -> bool {
+    /// The matches in a line of labels. Equal lines keep them until the search changes.
+    fn line(&self, words: String, window: &mut Window, cx: &mut App) -> Option<Marks> {
+        let query = self.query()?;
+        self.schedule(window, cx);
+        let words = SharedString::from(words);
+        let (found, nth) = {
+            let state = &mut *self.state();
+            let kept = state.lines.remove(&words).map(|(found, _)| (found, 0));
+            let now = state.drawn_lines.entry(words.clone());
+            let search = || (found_in(in_words(&words, &[], &query), |_| None), 0);
+            let line = now.or_insert_with(|| kept.unwrap_or_else(search));
+            line.1 += 1;
+            line.clone()
+        };
+        let id = ElementId::NamedInteger(words, nth);
+        (!found.is_empty()).then(|| self.report(&id, found, None, window, cx))
+    }
+
+    /// The current match is in this fold, which is open while that is so.
+    pub(crate) fn holds(&self, fold: &ElementId) -> bool {
         let state = self.state();
-        let part = state.at_current().map(|(part, _)| &part.id);
-        part.or(state.last.as_ref()) == Some(&mark_id(id))
+        let current = state.at_current().map(|(part, _)| &part.folds);
+        current.unwrap_or(&state.last).contains(fold)
     }
 
     /// The DM closed the fold that Find holds open: no match is the current one.
@@ -625,90 +664,264 @@ impl FindHandle {
 }
 
 fn found_in(
-    query: &Needle,
-    text: &str,
-    place: impl Fn(Range<usize>) -> (Place, Option<Range<usize>>),
+    ranges: Vec<Range<usize>>,
+    source: impl Fn(Range<usize>) -> Option<Range<usize>>,
 ) -> Found {
-    let found = query.matches(text, 0..text.len()).into_iter().map(|range| {
+    let found = ranges.into_iter().map(|range| {
         let anchor = range.start;
-        let (place, source) = place(range);
-        Match::new(0, place, anchor, source)
+        Match::new(0, Place::Words(range.clone()), anchor, source(range))
     });
     Rc::new(Revised::new(found.collect()))
 }
 
-#[derive(IntoElement)]
-struct RowMark {
-    id: ElementId,
-    find: FindHandle,
-    query: Query,
-    words: String,
-    folded: bool,
+/// The labels that read as one line, and the matches in it.
+#[derive(Default)]
+pub(super) struct Line {
+    words: RefCell<String>,
+    marks: OnceCell<Marks>,
 }
 
-impl RenderOnce for RowMark {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = (self.query.revision(), self.words);
-        let kept = window.use_keyed_state(self.id.clone(), cx, |_, _| None);
-        let found = kept.read(cx).as_ref().filter(|(seen, _)| *seen == key);
-        let found = match found {
-            Some((_, found)) => Found::clone(found),
-            None => {
-                let found = found_in(&self.query, &key.1, |_| (Place::Whole, None));
-                kept.update(cx, |kept, _| *kept = Some((key, found.clone())));
-                found
-            }
-        };
-        let marks = self.find.report(&self.id, found, None, window, cx);
-        if self.folded {
-            // The next frame opens the fold and shows the match.
-            return div().absolute();
+impl Line {
+    fn end(&self, find: Option<&FindHandle>, window: &mut Window, cx: &mut App) {
+        let words = self.words.take();
+        if let Some(find) = find.filter(|_| !words.is_empty())
+            && let Some(marks) = find.line(words, window, cx)
+        {
+            _ = self.marks.set(marks);
         }
-        let mark = div().absolute().top_0().left_0().size_full();
-        if marks.found.is_empty() {
-            return mark;
-        }
-        if marks.current.is_none() {
-            return mark.bg(colors().found);
-        }
-        if marks.reveal {
-            self.find.revealed();
-        }
-        target(mark.bg(colors().found_current), "Current fact").when(marks.reveal, |mark| {
-            mark.child(super::reveal::reveal(super::reveal::Align::Least))
-        })
     }
 }
 
-fn mark_id(id: &ElementId) -> ElementId {
-    ElementId::NamedChild(Arc::new(id.clone()), "find-row".into())
+/// Where a label is in the line that Find looks in.
+pub(super) struct InLine {
+    line: Rc<Line>,
+    from: usize,
+    pub find: FindHandle,
 }
 
-pub(crate) fn row_mark(
-    find: Option<&FindHandle>,
-    id: &ElementId,
-    words: impl FnOnce() -> String,
-) -> Option<AnyElement> {
-    fold_mark(find, id, true, words)
+impl InLine {
+    pub fn marks(&self) -> Option<&Marks> {
+        self.line.marks.get()
+    }
+
+    /// The part of a match that is in the label's own `words`, and if the match starts in it.
+    pub fn part(&self, found: &Match, words: &str) -> Option<(Range<usize>, bool)> {
+        let Place::Words(range) = &found.place else {
+            return None;
+        };
+        let start = range.start.max(self.from) - self.from;
+        let end = range.end.checked_sub(self.from)?.min(words.len());
+        (start < end).then_some((start..end, range.start >= self.from))
+    }
 }
 
-/// The mark of a fold's words, in the same order of parts and with the same words while the fold
-/// is open and while it is closed. [`FindHandle::holds`] says when Find opens the fold.
-pub(crate) fn fold_mark(
-    find: Option<&FindHandle>,
-    id: &ElementId,
-    open: bool,
-    words: impl FnOnce() -> String,
-) -> Option<AnyElement> {
-    let find = find?;
-    let mark = RowMark {
-        id: mark_id(id),
-        query: find.query()?,
-        find: find.clone(),
-        words: words().replace('\u{a0}', " "),
-        folded: !open,
+/// What Find looks in, while the elements in it ask for their layout.
+struct Scope {
+    find: Option<FindHandle>,
+    line: Option<Rc<Line>>,
+}
+
+fn within<R>(
+    scope: Scope,
+    window: &mut Window,
+    cx: &mut App,
+    lay_out: impl FnOnce(&mut Window, &mut App) -> R,
+) -> R {
+    drawn(window, cx).scopes.push(scope);
+    let done = lay_out(window, cx);
+    if let Some(Scope { find, line }) = drawn(window, cx).scopes.pop()
+        && let Some(line) = line
+    {
+        line.end(find.as_ref(), window, cx);
+    }
+    done
+}
+
+/// A document tells Find its own words: its labels say nothing.
+pub(super) fn apart<R>(
+    window: &mut Window,
+    cx: &mut App,
+    lay_out: impl FnOnce(&mut Window, &mut App) -> R,
+) -> R {
+    let (find, line) = (None, None);
+    within(Scope { find, line }, window, cx, lay_out)
+}
+
+/// The Find that looks for words in what is laid out now.
+pub(super) fn searching(window: &Window, cx: &mut App) -> Option<FindHandle> {
+    let find = drawn(window, cx).scopes.last()?.find.clone();
+    find.filter(FindHandle::searches)
+}
+
+/// Gives the words of a label to the Find of its reader.
+pub(super) fn label(words: &str, window: &mut Window, cx: &mut App) -> Option<InLine> {
+    let find = searching(window, cx)?;
+    let scope = drawn(window, cx).scopes.last()?;
+    let alone = scope.line.is_none();
+    let line = scope.line.clone().unwrap_or_default();
+    let mut all = line.words.borrow_mut();
+    if !all.is_empty() {
+        all.push(' ');
+    }
+    let from = all.len();
+    all.push_str(words);
+    drop(all);
+    if alone {
+        line.end(Some(&find), window, cx);
+    }
+    Some(InLine { line, from, find })
+}
+
+/// The Find of the reader that a document is in. The words before the document come first.
+pub(super) fn of_reader(window: &mut Window, cx: &mut App) -> Option<FindHandle> {
+    let scope = drawn(window, cx).scopes.last_mut()?;
+    let find = scope.find.clone();
+    if let Some(line) = scope.line.as_mut().map(std::mem::take) {
+        line.end(find.as_ref(), window, cx);
+    }
+    find
+}
+
+enum Kind {
+    Reader(FindHandle),
+    Line,
+    Fold {
+        find: FindHandle,
+        id: ElementId,
+        open: bool,
+    },
+}
+
+/// Find looks in each label and each document in `child`, by the words that they show.
+pub(crate) fn searched(find: Option<&FindHandle>, child: impl IntoElement) -> AnyElement {
+    let child = child.into_any_element();
+    let Some(find) = find.cloned() else {
+        return child;
     };
-    Some(mark.into_any_element())
+    let kind = Kind::Reader(find);
+    Searched { kind, child }.into_any_element()
+}
+
+/// The labels in `child` read as one line: Find finds words that go from one to the next.
+pub(crate) fn line(child: impl IntoElement) -> AnyElement {
+    let (kind, child) = (Kind::Line, child.into_any_element());
+    Searched { kind, child }.into_any_element()
+}
+
+/// The text of a fold. While it is closed, Find knows its words and nothing shows.
+/// [`FindHandle::holds`] says when Find opens it.
+pub(crate) fn fold(
+    find: &FindHandle,
+    id: ElementId,
+    open: bool,
+    child: impl IntoElement,
+) -> AnyElement {
+    let (find, child) = (find.clone(), child.into_any_element());
+    let kind = Kind::Fold { find, id, open };
+    Searched { kind, child }.into_any_element()
+}
+
+struct Searched {
+    kind: Kind,
+    child: AnyElement,
+}
+
+impl Searched {
+    fn shows(&self) -> bool {
+        !matches!(self.kind, Kind::Fold { open: false, .. })
+    }
+}
+
+impl Element for Searched {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let outer = drawn(window, cx).scopes.last();
+        let outer = outer.and_then(|scope| scope.find.clone());
+        let (find, line) = match &self.kind {
+            Kind::Reader(find) | Kind::Fold { find, .. } => (Some(find.clone()), None),
+            Kind::Line => (outer, Some(Rc::default())),
+        };
+        if let Kind::Fold { find, id, .. } = &self.kind {
+            find.state().folds.push(id.clone());
+        }
+        let child = &mut self.child;
+        let layout = within(Scope { find, line }, window, cx, |window, cx| {
+            child.request_layout(window, cx)
+        });
+        if let Kind::Fold { find, .. } = &self.kind {
+            find.state().folds.pop();
+        }
+        if self.shows() {
+            return (layout, ());
+        }
+        let style = gpui::Style {
+            position: gpui::Position::Absolute,
+            ..gpui::Style::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.shows() {
+            self.child.prepaint(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.shows() {
+            self.child.paint(window, cx);
+        }
+    }
+}
+
+/// Paints the box of each match, and says which are of the current one.
+pub(super) fn tint(boxes: impl Iterator<Item = (Bounds<Pixels>, bool)>, window: &mut Window) {
+    let c = colors();
+    let mut whole: Option<Bounds<Pixels>> = None;
+    for (bounds, current) in boxes {
+        if current {
+            whole = Some(whole.map_or(bounds, |whole| whole.union(&bounds)));
+        }
+        let color = if current { c.found_current } else { c.found };
+        window.paint_quad(gpui::fill(bounds, color));
+    }
+    #[cfg(test)]
+    if let Some(whole) = whole {
+        super::probe::note_match(whole, window);
+    }
 }
 
 #[derive(IntoElement)]
@@ -913,6 +1126,7 @@ pub(super) struct Drawn {
     targets: Vec<(Target, Bounds<Pixels>)>,
     page: Option<Bounds<Pixels>>,
     layer: Option<usize>,
+    scopes: Vec<Scope>,
 }
 
 fn drawn<'a>(window: &Window, cx: &'a mut App) -> &'a mut Drawn {
@@ -968,6 +1182,7 @@ pub fn fallback(
         targets,
         page,
         layer,
+        ..
     } = drawn(window, cx);
     let (page, layer) = (*page, *layer);
     let mut targets = targets[layer.unwrap_or(0).min(targets.len())..].to_vec();

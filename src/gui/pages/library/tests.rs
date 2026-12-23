@@ -1384,8 +1384,7 @@ fn library_find() {
     };
     let first = count(&mut shell).expect("the count");
     assert!(first.starts_with("1 of "));
-    let marks = crate::gui::kit::markdown::FOUND.with(|marks| marks.take());
-    assert!(marks.iter().any(|(_, current)| *current));
+    shell.expect_unclipped("Current match");
     shell.press("enter");
     let second = count(&mut shell).expect("the count");
     assert!(second.starts_with("2 of "));

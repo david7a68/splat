@@ -55,7 +55,6 @@ pub(super) fn left_of(left: Option<i64>, max: i64) -> gpui::Div {
 
 /// The spell slots of one level, named by the sheet's own words.
 pub(super) fn slots(
-    host: &Host,
     id: ElementId,
     record: &EntitySnapshot,
     label: &str,
@@ -67,9 +66,7 @@ pub(super) fn slots(
         true => format!("Pact {label}").trim().to_owned(),
         false => label.to_owned(),
     };
-    let said = format!("{label}\n{words}");
-    let row = host
-        .found(id.clone(), &said, kit::h_flex())
+    let row = kit::h_flex()
         .gap(XS)
         .id(id)
         .children((!label.is_empty()).then(|| kit::secondary_text(label)))
@@ -110,7 +107,7 @@ struct Sheet<'a> {
 
 impl<'a> Sheet<'a> {
     fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, host: &'a Host) -> Self {
-        let (words, filter) = asked(root, record, place(host.key(), record));
+        let (words, filter) = asked(root, record, &place(host, record));
         let search = plain_words(words).replace("unprepared", "not prepared");
         Self {
             root,
@@ -137,8 +134,7 @@ impl<'a> Sheet<'a> {
 
     fn title(&self, name: &'static str) -> gpui::Div {
         let row = kit::wrapping_row().gap_x(S).min_h(MIN_TARGET);
-        let key = self.key("title");
-        row.child(self.host.words(&key, name, kit::text::stat_heading))
+        row.child(kit::text::stat_heading(name))
     }
 
     fn casts(&self) -> bool {
@@ -192,7 +188,7 @@ impl<'a> Sheet<'a> {
             let level = pool.level.and_then(|n| u64::try_from(n).ok());
             if is_slot(pool) && (!self.filtered() || levels.contains_key(&level)) {
                 let slot = id(self.key(key));
-                let slots = slots(self.host, slot, self.record, "", (key, pool));
+                let slots = slots(slot, self.record, "", (key, pool));
                 levels.entry(level).or_default().slots.push(slots);
             }
         }
@@ -212,12 +208,9 @@ impl<'a> Sheet<'a> {
                 ctx: Some(&self.root.ctx),
                 source: &RollSource::sheet(self.record),
             };
-            return action_tile::tile(id, roll, self.host.find()).into_any_element();
+            return action_tile::tile(id, roll).into_any_element();
         }
-        let facts = view.facts.as_deref().unwrap_or_default();
-        let said = format!("{}\n{}\n{facts}", view.name, view.detail);
-        let words = self.host.found(id.clone(), &said, kit::v_flex());
-        let words = words
+        let words = kit::v_flex()
             .id(id)
             .child(kit::body_text(view.name))
             .child(kit::secondary_text(view.detail))
@@ -299,8 +292,7 @@ impl<'a> Sheet<'a> {
             return None;
         }
         let numbers = (!self.filtered()).then(|| {
-            let (key, facts) = (self.key("casting"), casting_facts(self.record));
-            let facts = self.host.words(&key, facts, kit::secondary_text);
+            let facts = kit::secondary_text(casting_facts(self.record));
             facts.id("party-casting-facts").with_tooltip(
                 "Spell text shows the printed numbers. Splat does not work out upcasting or this character’s own bonuses.",
             )
@@ -312,23 +304,21 @@ impl<'a> Sheet<'a> {
             let label = level_name(level);
             let spells = if level == Some(0) { "" } else { " spells" };
             let name = format!("{label}{spells} {}", group.spells.len());
-            let heading = |label| kit::text(Type::Heading, colors().text, label);
             let marker = kit::wrapping_row()
                 .gap_x(S)
-                .child(self.host.words(&self.key("level"), label, heading))
+                .child(kit::text(Type::Heading, colors().text, label))
                 .children(group.slots);
             let none = group.spells.is_empty();
             let mut tiles = kit::flex_row().flex_wrap().gap(XS);
             let mut open = Vec::new();
             for spell in group.spells {
                 let reads = self.open(&spell.key);
-                let text = reads.then(|| self.spell_text(&spell, cx));
-                open.extend(self.host.fold(&spell.key, || spell_words(&spell), text));
-                tiles = tiles.child(self.spell_tile(spell, reads, cx));
+                let asked = self.root.pages.party.reveals(&spell.key);
+                let text = || self.spell_text(&spell, asked, cx);
+                open.extend(self.host.fold(&spell.key, reads, text));
+                tiles = tiles.child(self.spell_tile(spell, reads, asked, cx));
             }
-            let key = self.key(&format!("none-{level:?}"));
-            let empty = || (self.host).words(&key, "No listed spells", kit::secondary_text);
-            let tiles = tiles.children(none.then(empty));
+            let tiles = tiles.children(none.then(|| kit::secondary_text("No listed spells")));
             let marker = kit::target(marker, name);
             let group = kit::v_flex().gap(XS).child(marker).child(tiles);
             list = list.child(group.children(open));
@@ -337,7 +327,13 @@ impl<'a> Sheet<'a> {
         Some(kit::target(column, "Party spellcasting"))
     }
 
-    fn spell_tile(&self, spell: Spell, open: bool, cx: &Context<SplatRoot>) -> gpui::Div {
+    fn spell_tile(
+        &self,
+        spell: Spell,
+        open: bool,
+        asked: bool,
+        cx: &Context<SplatRoot>,
+    ) -> gpui::Div {
         let Spell { key, facts, .. } = spell;
         let name = &spell.entry.name;
         let mut view = plain::spell_tile(name, &facts, spell.display);
@@ -364,7 +360,7 @@ impl<'a> Sheet<'a> {
             }
             None
         });
-        let closed = !open && self.root.pages.party.reveals(&key);
+        let closed = !open && asked;
         let others = self.party().then(|| self.key(SPELL));
         let show = {
             let (key, held) = (key.clone(), self.host.held(&key));
@@ -380,14 +376,14 @@ impl<'a> Sheet<'a> {
                 state.reveal.set(Some(key.clone()));
             }
         };
-        let host = action_tile::SpellHost::Sheet(open, self.host.find());
+        let host = action_tile::SpellHost::Sheet(open);
         let show = kit::clicked(cx, show);
         action_tile::spell(id(key), view, host, show, roll, |tile, part| {
             tile.take_keyboard(closed && part == name)
         })
     }
 
-    fn spell_text(&self, spell: &Spell, cx: &Context<SplatRoot>) -> gpui::Div {
+    fn spell_text(&self, spell: &Spell, reveal: bool, cx: &Context<SplatRoot>) -> gpui::Div {
         let name = &spell.entry.name;
         let (key, held) = (spell.key.clone(), self.host.held(&spell.key));
         let part = |part: &str| id(format!("{}-{part}", spell.key));
@@ -407,7 +403,6 @@ impl<'a> Sheet<'a> {
                 root.app.lookup.open_destination(&to);
             }))
         });
-        let reveal = self.root.pages.party.reveals(&key);
         if self.party() {
             *self.root.pages.party.reading.borrow_mut() = Some(key.clone());
         }
@@ -451,7 +446,7 @@ impl<'a> Sheet<'a> {
         let entries = entries(self.root, self.record, EQUIPMENT_PAGE);
         let found = self.search.is_empty() || entries.iter().any(|e| self.entry_matches(e));
         let shows = self.filter.is_none() && found;
-        let items = || equipment(self.root, self.record, self.host.key(), &self.search, cx);
+        let items = || equipment(self.root, self.record, self.host, &self.search, cx);
         let column = kit::v_flex().child(self.title("Equipment"));
         shows.then(|| kit::target(column.child(items()), "Party equipment"))
     }
@@ -462,8 +457,7 @@ impl<'a> Sheet<'a> {
             .filter_map(|attack| attack["name"].as_str())
             .collect();
         let mut row = kit::wrapping_row().gap_x(M);
-        let label = self.key("equipped");
-        row = row.child(self.host.words(&label, "Equipped", kit::secondary_text));
+        row = row.child(kit::secondary_text("Equipped"));
         let mut texts = Vec::new();
         let items = self.record.inventory.iter().filter(|item| item.equipped);
         let mut items = items
@@ -473,25 +467,13 @@ impl<'a> Sheet<'a> {
         for item in items {
             let key = self.key(&format!("equipped-{}", item.id));
             let words = definition_words(&item.definition);
-            let text = self.open(&key).then(|| prose(Some(&item.name), &words));
-            let said = || format!("{}\n{words}", item.name);
-            texts.extend(self.host.fold(&key, said, text));
-            let link = self.fold_link(key.clone(), &item.name, cx);
-            let link = link.name(format!("Equipped {}", item.name));
-            row = row.child(self.host.found(id(key), &item.name, div()).child(link));
+            let text = || prose(Some(&item.name), &words);
+            texts.extend(self.host.fold(&key, self.open(&key), text));
+            let link = self.fold_link(key, &item.name, cx);
+            row = row.child(link.name(format!("Equipped {}", item.name)));
         }
         Some(kit::v_flex().child(row).children(texts))
     }
-}
-
-/// The words of a spell's reader.
-fn spell_words(spell: &Spell) -> String {
-    let display = &spell.display;
-    let mut words = vec![spell.entry.name.clone(), level_name(spell.entry.level)];
-    let facts = display.facts.iter();
-    words.extend(facts.map(|(label, value)| kit::fact::words(label, [value])));
-    words.push(display.description.replace(['*', '_'], ""));
-    words.join("\n")
 }
 
 fn compact_facts(

@@ -1,5 +1,5 @@
 //! The parts of an entry's text: facts, prose and headings, planned once and drawn in order.
-use super::parts::{detail, fact, identity, item};
+use super::parts::{detail, identity, item};
 use super::stat_block::{Prose, Spells, draw_prose};
 use super::{LibraryWidth, Out, prose_text};
 use crate::design::reader::human_label;
@@ -227,7 +227,7 @@ pub(super) fn draw(
             Part::Facts(rows) => {
                 let rows: Vec<_> = rows
                     .iter()
-                    .map(|(label, value)| fact(out, label, value.clone()))
+                    .map(|(label, value)| detail(label, value.clone(), out.window))
                     .collect();
                 out.push(kit::v_flex().pb(S).children(rows));
             }
@@ -238,8 +238,7 @@ pub(super) fn draw(
             Part::Prose(text) => out.prose(text),
             Part::Spell(spell) => {
                 let id = out.next_id("spell");
-                let (facts, document) =
-                    kit::spell::parts(id, spell, |words| out.fact_mark(|| words.to_owned()));
+                let (facts, document) = kit::spell::parts(id, spell);
                 if !spell.facts.is_empty() {
                     out.push(facts.pb(S));
                 }

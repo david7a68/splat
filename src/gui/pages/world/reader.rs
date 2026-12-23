@@ -563,7 +563,7 @@ fn entry_text(
     let links = index.clone();
     let member = (host == Host::Lookup).then(|| {
         let place = party::sheet::Host::Reader {
-            key: "lookup",
+            key: "lookup".into(),
             find: root.pages.lookup.jump.find.clone(),
             open: std::rc::Rc::new(follow_destination(host, cx)),
         };
@@ -1045,7 +1045,9 @@ fn title_line(
     let menu = super::files::title_menu(root, host, item, campaign, cx);
     let head = if host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world" {
         let member = party::member_line(root, id);
-        entry::lookup_head(item, &facts.title, member, cx)
+        let find = member.as_ref().map(|_| root.pages.lookup.jump.find.clone());
+        let head = entry::lookup_head(item, &facts.title, member, cx);
+        kit::find::searched(find.as_ref(), head)
     } else {
         entry::title_with_art(&facts.title, &facts.kind_line, Some(&item.entry), cx)
     };

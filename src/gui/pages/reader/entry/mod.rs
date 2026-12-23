@@ -332,6 +332,8 @@ impl EntryView {
             .read(cx)
             .clone();
         let (caller, related) = (self.text.take(), self.related.take());
+        // The text of a World note has its own Find, and a Replace that counts the matches.
+        let find = self.find.clone().filter(|_| caller.is_none());
         let mut out = Out {
             view: self,
             text: &text,
@@ -373,7 +375,7 @@ impl EntryView {
             ))
             .children(out.items)
             .child(kit::markdown::select::end());
-        (body.into_any_element(), width)
+        (kit::find::searched(find.as_ref(), body), width)
     }
 }
 
@@ -466,11 +468,6 @@ impl Out<'_> {
     fn next_id(&mut self, name: &str) -> ElementId {
         self.count += 1;
         self.child(format!("{name}-{}", self.count))
-    }
-
-    fn fact_mark(&mut self, words: impl FnOnce() -> String) -> Option<AnyElement> {
-        let id = self.next_id("fact");
-        kit::find::row_mark(self.view.find.as_ref(), &id, words)
     }
 
     fn measured(&self, element: impl IntoElement) -> AnyElement {
@@ -648,9 +645,7 @@ impl Out<'_> {
     /// are not the present ones.
     fn old_numbers(&mut self, hp: &str) {
         let words = format!("The numbers below are from the last save of this note. Now: {hp}.");
-        let mark = self.fact_mark(|| words.clone());
-        let line = parts::item(kit::Message::new(kit::Tone::Warning, words));
-        self.push(line.relative().children(mark));
+        self.push(parts::item(kit::Message::new(kit::Tone::Warning, words)));
     }
 
     fn content(&mut self, resolved: Arc<Resolved>) {
