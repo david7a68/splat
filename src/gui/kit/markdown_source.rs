@@ -15,8 +15,6 @@ pub(crate) struct SourceStyle {
     /// The base face for text outside a code run.
     pub(crate) prose: Type,
     pub(crate) decorations: Vec<TextDecoration>,
-    /// Where each section heading ends.
-    pub(crate) rules: Vec<usize>,
 }
 
 /// The links as written: a relative path is resolved at the press.
@@ -76,11 +74,9 @@ pub(super) fn decoration(look: Look) -> (Option<Type>, HighlightStyle) {
     let c = colors();
     let face = match look.role {
         Role::Prose => None,
-        Role::Strong | Role::StrongItalic | Role::MinorHeading => Some(Type::ProseStrong),
+        Role::Strong | Role::StrongItalic | Role::Heading => Some(Type::ProseStrong),
         Role::Italic => Some(Type::ProseItalic),
         Role::InlineCode | Role::CodeBlock => Some(Type::Mono),
-        Role::Title => Some(Type::Title),
-        Role::Section => Some(Type::Section),
     };
     let faint = look.markup || look.folded;
     let italic = matches!(look.role, Role::Italic | Role::StrongItalic);
@@ -106,14 +102,13 @@ pub(super) fn skip_spelling(look: Look) -> bool {
 
 /// The styles of `text` from byte `start` on, as part of the whole text.
 pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
-    let (runs, rules) = source_looks(text);
+    let runs = source_looks(text);
     let shown = runs.iter().filter(|(range, _)| range.end > start);
     let shown = shown.map(|(at, look)| (at.start.saturating_sub(start)..at.end - start, *look));
     let italic = text.len() > start && shown.clone().all(|(_, look)| look.role == Role::Italic);
     let skipped = shown.clone().filter(|(_, look)| skip_spelling(*look));
     let styles = shown.map(|(range, look)| (range, decoration(look).1));
     let styles = styles.filter(|(_, style)| *style != HighlightStyle::default());
-    let rules = rules.into_iter();
     SourceStyle {
         skip_spelling: skipped.map(|(range, _)| range).collect(),
         prose: if italic {
@@ -124,7 +119,6 @@ pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
         decorations: styles
             .map(|(range, style)| TextDecoration::new(range, style))
             .collect(),
-        rules: rules.filter_map(|rule| rule.checked_sub(start)).collect(),
     }
 }
 
@@ -152,7 +146,7 @@ pub(crate) fn bindings() -> [KeyBinding; 4] {
 
 #[cfg(test)]
 #[test]
-fn source_marks_markup_words_and_section_rules() {
+fn source_marks_markup_and_words() {
     let c = colors();
     let text = "# Rook\n\n## Tonight\n\nThe **bold** and *slanted* words, ***both***, `code`, ~~gone~~ and [[Hobb]].\n<!-- splat:check journey=j-1 at=12 sum=9f3a -->\n";
     let look = |(text, start): (&str, usize), words: &str| {
@@ -183,8 +177,6 @@ fn source_marks_markup_words_and_section_rules() {
     }
     assert_eq!(look((text, 0), "code").background_color, Some(c.hover));
     assert!(look((text, 0), "gone").strikethrough.is_some());
-    assert_eq!(style_from(text, 0).rules, [text.find("\n\nThe").unwrap()]);
     // Words after the start of their line keep the look of their block.
     assert!(look(("> - Quoted words", 4), "words").font_style.is_some());
-    assert!(style_from("- Raven\n- ", 2).rules.is_empty());
 }

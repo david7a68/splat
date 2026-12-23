@@ -14,9 +14,7 @@ pub(crate) struct TileProse(Markdown);
 impl Markdown {
     pub(super) fn in_tile(mut self) -> Self {
         self.mode = Mode::Tile;
-        self.prose_width(TileProse::MEASURE)
-            .wide_tables()
-            .unruled_headings()
+        self.prose_width(TileProse::MEASURE).wide_tables()
     }
 }
 

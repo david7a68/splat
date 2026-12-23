@@ -113,7 +113,7 @@ fn the_note_shows_its_plan() {
     fs::write(&keep, words).unwrap();
     shell.reload_index(None);
     new_session_on_page(shell, "The Crossing");
-    let men = "and the men at the ford ".repeat(48);
+    let men = "and the men at the ford ".repeat(30);
     let plan = format!(
         "- [ ] Ask [[{VARRA}]] about the toll {men}\n- [ ] Pay the ferryman\n- [ ] Take the [[Ashfall Keep#Cellar|stairs]] down\n"
     );

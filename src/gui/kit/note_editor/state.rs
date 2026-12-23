@@ -57,6 +57,9 @@ pub(super) struct Frame {
     pub ty: Type,
     pub line: Pixels,
     pub hole: Option<Range<usize>>,
+    /// The least height of the open text.
+    pub room: Option<Pixels>,
+    pub writing: Option<usize>,
     pub tables: table::Editor,
     pub headings: HeadingFolds,
 }
@@ -72,7 +75,6 @@ pub struct NoteState {
     pub(super) skip_spelling: Vec<Range<usize>>,
     shown_links: Vec<(Range<usize>, LinkTarget)>,
     prose: Type,
-    pub(super) rules: Rc<Vec<usize>>,
     pub(super) words: SharedString,
     pub(super) reveal: Option<Reveal>,
     pub(super) edits: Vec<Edit>,
@@ -90,6 +92,8 @@ pub struct NoteState {
     pub(super) goal: Option<Goal>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) probe: SourceProbe,
+    /// The empty line that waits for words. The last frame before a press gives it.
+    writing: Option<Stamped<NoteByte>>,
     pub(super) scroll: ScrollHandle,
     pub(super) origin: Point<Pixels>,
     pub(super) drop_area: Bounds<Pixels>,
@@ -211,7 +215,6 @@ impl NoteState {
             skip_spelling: Vec::new(),
             shown_links: Vec::new(),
             prose: Type::Prose,
-            rules: Rc::default(),
             words: SharedString::default(),
             reveal: None,
             edits: Vec::new(),
@@ -228,6 +231,7 @@ impl NoteState {
             goal: None,
             painted: None,
             probe: SourceProbe::default(),
+            writing: None,
             scroll: ScrollHandle::new(),
             origin: Point::default(),
             drop_area: Default::default(),
@@ -283,7 +287,7 @@ impl NoteState {
             (Some(_), _) => Type::Stat,
             (_, Some(BlockKind::Heading(level))) => {
                 let level = pulldown_cmark::HeadingLevel::try_from(level as usize);
-                level.map_or(Type::Prose, |level| heading_type(level, false))
+                level.map_or(Type::Prose, heading_type)
             }
             (_, Some(BlockKind::Table)) => Type::Mono,
             (_, Some(BlockKind::Code)) => return (Type::Mono, Type::Prose.line_px()),
@@ -416,7 +420,7 @@ impl NoteState {
             None => {}
         }
         let (column, source) = (self.scroll.bounds(), self.model.source());
-        let (input, area) = (self.input.read(cx), self.input.read(cx).input_bounds());
+        let (input, open) = (self.input.read(cx), self.open_heights(cx));
         if self.origin.y >= column.top() {
             return None;
         }
@@ -424,7 +428,7 @@ impl NoteState {
         let mut rows = rows.take_while(|y| *y < column.bottom());
         rows.find_map(|y| {
             let place = point(column.center().x, y);
-            let at = if self.hole().is_some() && area.top() <= y && y < area.bottom() {
+            let at = if open.as_ref().is_some_and(|open| open.contains(&y)) {
                 self.source_byte(input.index_for_mouse_position(place).0)?
             } else {
                 self.now(self.probe.at(place)?)?.get()
@@ -761,14 +765,10 @@ impl Ed<'_, '_> {
                 .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
             state.shown_links.retain_mut(|(range, _)| project(range));
-            for rule in &mut style.rules {
-                *rule = map.shown(*rule);
-            }
         }
         state.skip_spelling = style.skip_spelling;
         state.styled = text;
         state.prose = style.prose;
-        state.rules = Rc::new(style.rules);
         self.area(|input, _, cx| input.set_decorations(style.decorations, cx));
     }
 
@@ -886,8 +886,16 @@ impl Ed<'_, '_> {
         });
         let headings = self.keep_folds(&given.snapshot);
         self.marks = Default::default();
+        // The rows keep their heights while the pointer is held, so a drag selects what it points at.
+        if !self.selecting() {
+            let line = self.model.writing_line();
+            self.writing = line.map(|line| self.model.stamp(line));
+        }
         let model = &self.model;
-        self.painted = Some(model.stamp((model.seat(), model.selection())));
+        let writing = self.writing.and_then(|line| model.carry(&line));
+        let now = model.stamp((model.seat(), model.selection()));
+        let last = self.s.painted.replace(now);
+        let same = last.is_some_and(|last| self.model.read(&last).is_some());
         let (hole, (ty, line)) = (self.hole(), self.seat_type());
         // The text area counts its rows in the font of its last layout: fit it once more after a
         // frame in a new font.
@@ -902,6 +910,12 @@ impl Ed<'_, '_> {
         let (state, drawn) = (self.cx.entity(), self.model.stamp(()));
         let active = self.model.active_cell();
         let rows = self.input.read(self.cx).display_map().display_row_count();
+        // Blocks that open together are the lines of one text. The text takes the height that the
+        // blocks have, so nothing below it moves.
+        let several = same && active.is_none() && self.model.seat_kind().is_none();
+        let room = hole.as_ref().filter(|_| several);
+        let room = room.and_then(|hole| self.probe.apart(hole));
+        let line = room.map_or(line, |room| (room / rows as f32).clamp(ty.size_px(), line));
         let tables = table::Editor {
             owner: (state.entity_id(), self.model.revision()),
             active,
@@ -915,6 +929,8 @@ impl Ed<'_, '_> {
             ty,
             line,
             hole,
+            room,
+            writing: writing.map(NoteByte::get),
             tables,
             headings,
         }
