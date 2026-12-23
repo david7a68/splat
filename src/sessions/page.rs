@@ -267,7 +267,6 @@ pub struct Sessions {
     add_names: Option<Arc<plan::AddNames>>,
     plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
-    pub plan_group_refused: Option<(Option<Uuid>, Uuid)>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
 
@@ -882,7 +881,6 @@ impl Sessions {
     }
 
     pub fn gv_group_opened(&mut self) {
-        self.plan_group_refused = None;
         self.group_session = self.selected;
         self.show_group_plan();
     }

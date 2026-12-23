@@ -154,7 +154,21 @@ pub(super) fn render(
         let choose = move |root: &mut SplatRoot, keep| {
             root.app.encounters.disk_choice(id, keep);
         };
-        return creature::disk(name, &disk, choose, cx);
+        let (word, label) = root.app.encounters.back_to();
+        let back = kit::Button::quiet("disk-back", word)
+            .icon(icons::HISTORY_BACK)
+            .name(label)
+            .on_click(page_act(cx, Encounters::back));
+        return kit::v_flex()
+            .size_full()
+            .child(kit::button::inset_toolbar(back))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(creature::disk(name, &disk, choose, cx)),
+            )
+            .into_any_element();
     }
     let fault = root.app.encounters.fault();
     let (content, natural) = widths(root, window, cx);
@@ -244,11 +258,10 @@ fn head(
     let Some((key, name)) = page.open.title() else {
         return div();
     };
-    let (word, back_name, held) = page.back_to();
+    let (word, back_name) = page.back_to();
     let back = kit::Button::quiet(name_id(format!("{id}-back")), word)
         .icon(icons::HISTORY_BACK)
         .name(back_name)
-        .blocked(held.map(|held| held.reason()))
         .on_click(page_act(cx, |page| page.back()));
     let name = kit::TextField::new(name_id(format!("{id}-name:{key}")), name)
         .name(title)

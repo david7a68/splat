@@ -60,8 +60,7 @@ pub(super) fn index(rows: &[Row], key: &str) -> Option<usize> {
 
 impl Encounters {
     pub fn all_groups(&self) -> impl Iterator<Item = &Doc<Team>> {
-        let owned = self.open.draft.iter().flat_map(|draft| &draft.groups);
-        self.open.group.iter().chain(owned)
+        self.open.groups()
     }
 
     pub fn group(&self, id: Uuid) -> Option<&Doc<Team>> {

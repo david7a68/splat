@@ -680,6 +680,16 @@ impl SplatRoot {
         {
             app.lookup.close();
         } else {
+            if app.page == Page::Encounters
+                && !edits
+                && app.encounters.editor_open()
+                && app.encounters.open.expanded.is_none()
+                && app.encounters.creature_form().is_none()
+            {
+                app.encounters.back();
+                cx.notify();
+                return true;
+            }
             return app.page == Page::Party && !edits && pages::party::escape(self, window, cx);
         }
         cx.notify();

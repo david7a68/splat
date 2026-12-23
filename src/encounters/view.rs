@@ -1,7 +1,6 @@
 //! What the open editors show around their rows.
 
 use super::*;
-use crate::design::Unsaved;
 use crate::difficulty::{Difficulty, creature_xp, xp_words};
 
 /// The HP or temporary HP that a row starts with, and what the creature has without it.
@@ -28,35 +27,11 @@ pub struct SyncState {
 }
 
 impl Encounters {
-    /// Where the open editor’s Back goes, in a word and in full, and the draft that holds it.
-    pub fn back_to(&self) -> (&'static str, &'static str, Option<Unsaved>) {
-        let (word, name) = match (self.open.group.is_some(), self.open.from_session.is_some()) {
+    pub fn back_to(&self) -> (&'static str, &'static str) {
+        match (self.open.group.is_some(), self.open.from_session.is_some()) {
             (true, _) if self.open.in_plan => ("Plan", "Back to the plan"),
             (false, true) => ("Session", "Back to session"),
             _ => ("Encounters", "Back to encounters"),
-        };
-        let own = if self.open.group.is_some() {
-            Unsaved::Group
-        } else {
-            Unsaved::Encounter
-        };
-        let held = [own, Unsaved::Creature]
-            .into_iter()
-            .find(|&draft| self.draft_unsaved(draft));
-        (word, name, held)
-    }
-
-    /// The draft that refuses an act on another one.
-    pub fn first_unsaved(&self) -> Option<Unsaved> {
-        let drafts = [Unsaved::Encounter, Unsaved::Group, Unsaved::Creature];
-        drafts.into_iter().find(|&draft| self.draft_unsaved(draft))
-    }
-
-    pub fn draft_unsaved(&self, draft: Unsaved) -> bool {
-        match draft {
-            Unsaved::Group => self.open.group.as_ref().is_some_and(Doc::dirty),
-            Unsaved::Encounter => self.open.draft.as_ref().is_some_and(Encounter::dirty),
-            Unsaved::Creature => self.creature_dirty(),
         }
     }
 

@@ -23,6 +23,8 @@ pub struct Shown {
 
 #[derive(Clone, Debug)]
 pub enum ListAction {
+    Draft(Uuid),
+    StartDraft(Uuid),
     Resume(RunTarget),
     ReadHistory(PathBuf),
     ContinueFight(RunTarget),
@@ -54,9 +56,8 @@ pub enum ItemKey {
 
 fn item(words: &'static str, action: ListAction, blocked: Option<&'static str>) -> RowItem {
     let key = match words {
-        START_FIGHT => Some(ItemKey::Start),
-        "Edit group" => Some(ItemKey::Enter),
-        "Edit encounter" => Some(ItemKey::Enter),
+        START_FIGHT | "Save and start" => Some(ItemKey::Start),
+        "Resume" | "Edit group" | "Edit encounter" => Some(ItemKey::Enter),
         _ => None,
     };
     RowItem {
@@ -83,7 +84,12 @@ pub struct ListRow {
 }
 
 pub enum RowKind {
+    Draft {
+        id: Uuid,
+        group: bool,
+    },
     Run {
+        source: Uuid,
         target: RunTarget,
         /// The state of the fight that is open now.
         open: Option<String>,
@@ -108,13 +114,13 @@ pub enum RowKind {
         xp: Option<String>,
         members: String,
         summary: String,
-        blocked: Option<&'static str>,
         warning: Option<&'static str>,
         /// Words, tone, and whether the campaign's packages repair it.
         faults: Vec<(String, Tone, bool)>,
         problems: Vec<String>,
     },
     Past {
+        source: Uuid,
         target: RunTarget,
         encounter: Option<(String, Option<&'static str>)>,
         blocked: Option<&'static str>,
@@ -134,6 +140,22 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    pub fn note(&self, id: Uuid) -> Option<&ListRow> {
+        self.rows
+            .iter()
+            .find(|row| match &row.kind {
+                RowKind::Draft { id: own, .. } => *own == id,
+                RowKind::Ready { note, .. } | RowKind::Group { note, .. } => note.id == id,
+                _ => false,
+            })
+            .or_else(|| {
+                self.rows.iter().find(|row| {
+                    matches!(row.kind, RowKind::Run { source, .. }
+                        | RowKind::Past { source, .. } if source == id)
+                })
+            })
+    }
+
     /// The rows whose names hold `words`, in list order.
     pub fn find(&self, words: &str) -> Vec<usize> {
         let words = words.trim().to_lowercase();
@@ -176,7 +198,6 @@ pub(super) struct LedgerInputs {
     story: (Revision, u64, Revision),
     loading: bool,
     start_blocked: Option<&'static str>,
-    blocked: Option<&'static str>,
     clock: u64,
 }
 
@@ -216,7 +237,6 @@ impl Told<'_> {
 #[derive(Clone, Copy)]
 struct Now {
     start: Option<&'static str>,
-    edit: Option<&'static str>,
     loading: Option<&'static str>,
     clock: u64,
 }
@@ -234,8 +254,7 @@ impl Encounters {
 
     /// Why the list cannot open another editor now.
     pub fn new_blocked(&self) -> Option<&'static str> {
-        let reading = self.reading.busy().then_some(STILL_READING);
-        self.draft_dirty().then_some(BLOCKED_BY_DRAFT).or(reading)
+        self.reading.busy().then_some(STILL_READING)
     }
 
     pub fn reload_blocked(&self) -> Option<&'static str> {
@@ -251,7 +270,8 @@ impl Encounters {
             };
         };
         let runs = self.saved_runs();
-        if snapshot.templates.is_empty()
+        if self.waiting.is_empty()
+            && snapshot.templates.is_empty()
             && runs.is_empty()
             && snapshot.runs.unread_files.is_empty()
             && snapshot.groups.shared().is_empty()
@@ -260,7 +280,6 @@ impl Encounters {
         }
         let now = Now {
             start: self.start_blocked(),
-            edit: self.draft_dirty().then_some(BLOCKED_BY_DRAFT),
             loading: self.reading.busy().then_some(STILL_READING),
             clock: self.ledger_clock.at(crate::hermetic::now()),
         };
@@ -272,7 +291,6 @@ impl Encounters {
             story,
             loading: now.loading.is_some(),
             start_blocked: now.start,
-            blocked: now.edit,
             clock: now.clock,
         });
         let keyed = inputs.is_some();
@@ -285,7 +303,7 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Body::Nothing;
         };
-        let (ledger, until) = snapshot.ledger(&runs, story, &names, now);
+        let (ledger, until) = snapshot.ledger(&runs, story, &names, now, &self.waiting);
         self.ledger_clock = WordsClock::new(now.clock, until);
         self.ledger.forget();
         Body::Ledger(Arc::clone(self.ledger.get_or(key, || Arc::new(ledger))))
@@ -336,8 +354,11 @@ impl Encounters {
                 self.go_to_run = Some(RunEntry::Return);
                 Ok(())
             }
-            ListAction::OpenGroup(_) | ListAction::Edit(_) if self.draft_dirty() => {
-                Err(BLOCKED_BY_DRAFT.into())
+            ListAction::Draft(id) | ListAction::StartDraft(id) => {
+                if self.resume_draft(id) && matches!(action, ListAction::StartDraft(_)) {
+                    self.start(true, active);
+                }
+                Ok(())
             }
             ListAction::OpenGroup(path) => {
                 self.open_group_file(&path, active, None);
@@ -417,9 +438,6 @@ impl Encounters {
     }
 
     fn duplicate(&mut self, shown: &Shown, active: &Campaign) -> Result<(), String> {
-        if self.draft_dirty() {
-            return Err(BLOCKED_BY_DRAFT.into());
-        }
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let text = disk::read(&active.path, &shown.path)?.unwrap_or_default();
         if shown.print != Some(Print::of(text.as_bytes())) {
@@ -462,10 +480,11 @@ impl Encounters {
         } else {
             self.show(Encounter::open(&active.path, &path)?.into());
         }
+        self.focus_name = true;
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
                 let open = world.open.id() == Some(id);
-                if open && world.draft_dirty() {
+                if world.has_draft(id) {
                     return Err(creature::unsaved(&name));
                 }
                 if world.saved_runs().any_of(id) {
@@ -517,6 +536,45 @@ impl Encounters {
     }
 }
 
+impl Open {
+    fn list_row(&self, id: Uuid) -> ListRow {
+        let group = self.group.is_some();
+        let name = self.title().expect("an editor").1;
+        let changes = || {
+            self.draft
+                .iter()
+                .map(|d| &d.disk)
+                .chain(self.groups().map(|g| &g.disk))
+                .chain(self.creature.iter().map(|form| &form.disk))
+        };
+        let detail = if changes().any(disk::Conflict::file_gone) {
+            "Draft · File missing"
+        } else if changes().any(|d| d.change.is_some()) || matches!(self.saved, Some(Err(_))) {
+            "Draft · File changed"
+        } else {
+            "Draft"
+        };
+        let mut items = vec![item("Resume", ListAction::Draft(id), None)];
+        if !group {
+            items.push(item("Save and start", ListAction::StartDraft(id), None));
+        }
+        ListRow {
+            id: format!("draft:{id}"),
+            name: if name.trim().is_empty() {
+                "Untitled".into()
+            } else {
+                name
+            },
+            plain_name: None,
+            detail: detail.into(),
+            under: String::new(),
+            enter: Some(ListAction::Draft(id)),
+            items,
+            kind: RowKind::Draft { id, group },
+        }
+    }
+}
+
 impl Snapshot {
     fn ledger(
         &self,
@@ -524,6 +582,7 @@ impl Snapshot {
         story: &Story<'_>,
         names: &PlanNames,
         now: Now,
+        waiting: &BTreeMap<Uuid, Open>,
     ) -> (Ledger, Option<u64>) {
         let sessions = (story.sessions)();
         let by_id = sessions
@@ -586,7 +645,22 @@ impl Snapshot {
                 rows.push(self.ready_row(template, (going, open, kept), plans, now));
             }
         }
-        self.group_rows(&mut rows, now.edit);
+        self.group_rows(&mut rows);
+        if !waiting.is_empty() {
+            let owned: HashSet<_> = waiting
+                .values()
+                .flat_map(|open| &open.draft)
+                .flat_map(|d| d.groups.iter().chain(&d.deleted))
+                .map(|group| group.id)
+                .collect();
+            rows.retain(|row| match &row.kind {
+                RowKind::Ready { note, .. } | RowKind::Group { note, .. } => {
+                    !waiting.contains_key(&note.id) && !owned.contains(&note.id)
+                }
+                _ => true,
+            });
+            rows.splice(0..0, waiting.iter().map(|(&id, open)| open.list_row(id)));
+        }
         let mut past: Vec<_> = ended
             .into_iter()
             .map(|run| (told.session_of(run), run))
@@ -656,6 +730,7 @@ impl Snapshot {
             enter,
             items: another.into_iter().chain(delete).collect(),
             kind: RowKind::Run {
+                source: run.source,
                 open: open.then(|| run.state_words(false)),
                 encounter: path,
                 blocked: now.start,
@@ -743,7 +818,7 @@ impl Snapshot {
         }
     }
 
-    fn group_rows(&self, rows: &mut Vec<ListRow>, blocked: Option<&'static str>) {
+    fn group_rows(&self, rows: &mut Vec<ListRow>) {
         let any = self.groups.of(None);
         let any = any.map(|group| (group, "For any encounter".to_owned()));
         let own = self.templates.iter().flat_map(|template| {
@@ -787,20 +862,17 @@ impl Snapshot {
                 plain_name: None,
                 detail: format!("{lost}{}", group.heading()),
                 under,
-                enter: blocked
-                    .is_none()
-                    .then(|| ListAction::OpenGroup(path.clone())),
+                enter: Some(ListAction::OpenGroup(path.clone())),
                 items: vec![
-                    item("Edit group", ListAction::OpenGroup(path.clone()), blocked),
-                    item("Duplicate", ListAction::Duplicate(note.clone()), blocked),
-                    item("Delete group", ListAction::Remove(note.clone()), blocked),
+                    item("Edit group", ListAction::OpenGroup(path.clone()), None),
+                    item("Duplicate", ListAction::Duplicate(note.clone()), None),
+                    item("Delete group", ListAction::Remove(note.clone()), None),
                 ],
                 kind: RowKind::Group {
                     note,
                     xp: known.then(|| grouped_number(group.xp)),
                     members: group.count_label(),
                     summary: group.member_summary(),
-                    blocked,
                     warning,
                     faults: faults.collect(),
                     problems: problems.collect(),
@@ -860,6 +932,7 @@ impl Snapshot {
             enter: Some(ListAction::ReadHistory(run.path.clone())),
             items,
             kind: RowKind::Past {
+                source: run.source,
                 target: run.target(),
                 encounter,
                 blocked: now.start.filter(|_| !open),

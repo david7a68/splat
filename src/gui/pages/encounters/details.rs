@@ -64,6 +64,22 @@ pub(super) fn pane(
     let mut preview = None;
     match &row.kind {
         RowKind::Unread(_) => {}
+        RowKind::Draft { .. } => {
+            let buttons = row.items.iter().enumerate().map(|(at, item)| {
+                let id = name_id(format!("{}:{at}", row.id));
+                let button = if at == 0 {
+                    kit::Button::primary(id, item.words)
+                } else {
+                    kit::Button::quiet(id, item.words)
+                };
+                button
+                    .key(list::key_words(item.key.expect("draft action")))
+                    .on_click(act(cx, item.action.clone()))
+            });
+            body = body
+                .child(title(&row.name, &row.detail))
+                .child(actions().children(buttons));
+        }
         RowKind::Ready {
             context,
             start_blocked,
@@ -109,7 +125,6 @@ pub(super) fn pane(
             preview = encounter.as_deref();
         }
         RowKind::Group {
-            blocked,
             warning,
             faults,
             problems,
@@ -117,7 +132,6 @@ pub(super) fn pane(
         } => {
             let edit = kit::Button::secondary("ledger-edit-group", "Edit group")
                 .icon(icons::EDIT)
-                .blocked(*blocked)
                 .on_click(act(cx, ListAction::OpenGroup(path.to_owned())));
             let edit = actions().child(edit).child(more(row, &["Edit group"], cx));
             let faults = faults
@@ -264,6 +278,7 @@ fn past_fight(
         target,
         encounter,
         blocked,
+        ..
     } = &row.kind
     else {
         return body;

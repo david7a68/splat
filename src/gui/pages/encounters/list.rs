@@ -23,6 +23,7 @@ const RATING: Pixels = px(88.0);
 pub(crate) struct State {
     pub(crate) search: String,
     pub(crate) keys: kit::KeyList,
+    pub(super) here: bool,
     pub(crate) column: Option<Column>,
     /// The row that each section returns to.
     chosen: [Option<String>; 3],
@@ -61,10 +62,12 @@ pub(crate) enum Line {
 impl Column {
     fn new(ledger: Arc<Ledger>, words: String, mut section: Section, jump: bool) -> Self {
         let mut runs = Vec::new();
+        let mut drafts = Vec::new();
         let mut unread = Vec::new();
         let mut sections = [Vec::new(), Vec::new(), Vec::new()];
         for at in ledger.find(&words) {
             match ledger.rows[at].kind {
+                RowKind::Draft { group, .. } => drafts.push((at, usize::from(group))),
                 RowKind::Run { .. } => runs.push(at),
                 RowKind::Unread(_) => unread.push(at),
                 RowKind::Ready { .. } => sections[0].push(at),
@@ -72,7 +75,8 @@ impl Column {
                 RowKind::Past { .. } => sections[2].push(at),
             }
         }
-        let counts = [0, 1, 2].map(|at| sections[at].len());
+        let counts = [0, 1, 2]
+            .map(|at| sections[at].len() + drafts.iter().filter(|(_, tab)| *tab == at).count());
         if jump && counts[section as usize] == 0 {
             let found = SECTIONS.into_iter().find(|tab| counts[*tab as usize] > 0);
             section = found.unwrap_or(section);
@@ -87,6 +91,12 @@ impl Column {
         if !ledger.issues.is_empty() {
             lines.push(Line::Issues);
         }
+        lines.extend(
+            drafts
+                .into_iter()
+                .filter(|(_, tab)| *tab == section as usize)
+                .map(|(at, _)| Line::Row(at)),
+        );
         if !runs.is_empty() || !unread.is_empty() || ledger.runs_unread.is_some() {
             let order = ledger.runs_order.map(|order| format!(" · {order}"));
             let title = format!("In progress{}", order.unwrap_or_default());
@@ -97,13 +107,13 @@ impl Column {
         }
         let rows = &sections[section as usize];
         let searched = !words.trim().is_empty();
-        if rows.is_empty() {
+        if counts[section as usize] == 0 {
             lines.extend(
                 nothing(&ledger, section, searched)
                     .into_iter()
                     .map(Line::Words),
             );
-        } else if section != Section::History {
+        } else if !rows.is_empty() && section != Section::History {
             lines.push(Line::Columns);
         }
         for set in rows.chunk_by(|a, b| ledger.rows[*a].under == ledger.rows[*b].under) {
@@ -309,14 +319,24 @@ fn ledger_body(
 ) -> AnyElement {
     let reveal = root.app.encounters.reveal_run.take();
     let mut wanted = reveal.map(|path| format!("run:{}", path.display()));
+    let note = root.app.encounters.reveal_note.take();
+    if let Some(row) = note.and_then(|id| ledger.note(id)) {
+        root.app.encounter_section = match row.kind {
+            RowKind::Draft { group: true, .. } | RowKind::Group { .. } => Section::Groups,
+            RowKind::Past { .. } => Section::History,
+            _ => Section::Ready,
+        };
+        wanted = Some(row.id.clone());
+    } else if let Some(id) = &wanted {
+        root.app.encounter_section = Section::History;
+        root.pages.encounters.list.details.show_log(id);
+    }
     if let Some(id) = &wanted {
         root.app.encounter_search_origin = None;
-        root.app.encounter_section = Section::History;
         let found = ledger.find(&root.pages.encounters.list.search);
         if !found.iter().any(|at| ledger.rows[*at].id == *id) {
             root.pages.encounters.list.search.clear();
         }
-        root.pages.encounters.list.details.show_log(id);
     }
     let state = &mut root.pages.encounters.list;
     let words = state.search.clone();
@@ -368,16 +388,11 @@ fn ledger_body(
                 .map_or_else(|| kit::RowKey::of(line), |row| kit::RowKey::of(&row.id)),
         )
     });
+    let focus = !state.here || wanted.is_some();
     let to = wanted.and_then(|id| column.index.row_of(&id));
     let (first, counts, paused) = (column.first, column.counts, column.paused.clone());
     let keys = keys(count);
-    if let Some(at) = to {
-        keys.set_active(root, at);
-    } else if keys.active(root).is_none()
-        && let Some(at) = first
-    {
-        keys.set_active(root, at);
-    }
+
     let room = root.pages.encounters.room.get();
     let width = room.unwrap_or_else(|| root.page_width(window, cx));
     let most = (width - PANEL_MIN_WIDTH)
@@ -398,6 +413,13 @@ fn ledger_body(
     };
     let name = "Encounters, groups and fights";
     let rows = keys.measured("encounters-ledger", name, root, &list, draw, cx);
+    if let Some(at) = to.or_else(|| first.filter(|_| keys.active(root).is_none())) {
+        keys.set_active(root, at);
+    }
+    if focus {
+        root.pages.encounters.list.here = true;
+        root.pages.encounters.list.keys.focus(window, cx);
+    }
     let active = keys.active(root);
     let state = &mut root.pages.encounters.list;
     let ledger = state
@@ -619,6 +641,13 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let (mut content, mut below) = (Vec::new(), None);
     match &row.kind {
         RowKind::Unread(_) => {}
+        RowKind::Draft { id, .. } => {
+            content.push(facts.child(small(&row.detail)).into_any_element());
+            let resume = kit::Button::quiet(name_id(format!("resume-draft:{id}")), "Resume")
+                .name(format!("Resume {}", row.name))
+                .on_click(act(cx, ListAction::Draft(*id)));
+            content.push(resume.into_any_element());
+        }
         RowKind::Run { encounter, .. } => {
             let detail = detail_line(&row.detail, true);
             let detail = detail
@@ -683,7 +712,6 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             xp,
             members,
             summary,
-            blocked,
             warning,
             ..
         } => {
@@ -702,13 +730,15 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let words = format!("Edit group {}", row.name);
             let edit = ListAction::OpenGroup(path.to_owned());
             let id = format!("edit-group:{path}");
-            content.push(icon(id, icons::EDIT, words, *blocked, edit, cx).into_any_element());
+            content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
         }
         RowKind::Past { .. } => {
             content.push(facts.child(small(&row.detail)).into_any_element());
         }
     }
-    content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
+    if !matches!(row.kind, RowKind::Draft { .. }) {
+        content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
+    }
     if let Some(below) = below {
         let line = kit::h_flex().gap(S).w_full().children(content);
         content = vec![

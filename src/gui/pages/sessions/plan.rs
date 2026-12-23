@@ -660,7 +660,6 @@ struct Draw<'a> {
     /// Whether a fight is open.
     live: bool,
     /// Why a group's editor did not open.
-    refused: Option<Uuid>,
     from: Option<NoteFile>,
     scroll: &'a ScrollHandle,
 }
@@ -934,8 +933,7 @@ impl Draw<'_> {
         let join_blocked = group.blocked_for(self.plan.arrivals_source);
         let warnings = group.warnings.iter().map(|warning| warning.text.clone());
         let problems = group.own_problems().into_iter().map(str::to_owned);
-        let refused = blocked.clone().filter(|_| self.refused == Some(group.id));
-        let warnings = warnings.chain(problems).chain(refused);
+        let warnings = warnings.chain(problems);
         let warnings = warnings.map(|words| kit::Message::new(kit::Tone::Warning, words).small());
         let second = kit::v_flex()
             .gap(XS)
@@ -1102,7 +1100,6 @@ fn plan_rows(
     let drawn = with_plan(root, |sessions, _, book, plan| {
         let session = sessions.gv_selected();
         let (primary, field) = (!sessions.asks_to_record, sessions.scene_field().is_some());
-        let refused = sessions.plan_group_refused;
         let view = sessions.plan_view();
         let shape = book.shape();
         let events = shape.of_session(session);
@@ -1138,7 +1135,6 @@ fn plan_rows(
             details,
             primary,
             live: book.open_id().is_some(),
-            refused: refused.and_then(|(at, group)| (at == session).then_some(group)),
             from,
             scroll: &scroll,
         };

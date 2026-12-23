@@ -1053,7 +1053,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     let was = shell.campaign().id;
     shell.click("Active campaign: The Emberfall Marches");
     assert!(shell.shows_text(reason));
-    shell.expect_unclipped("Encounter draft");
+    shell.expect_unclipped("Encounter draft · Bridge Ambush");
     shell.capture("gpui-switcher-locked__01-reason__1200x800");
     shell.click("Close campaign");
     assert!(shell.campaign().id == was && shell.shows_text(reason));
@@ -1063,7 +1063,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(shell.shows_text(reason) && shell.read_window(kit::menu::keyboard_inside));
     shell.click("Library draft");
     assert_eq!(shell.page(), Page::Library);
-    shell.click_through(&["id:active-campaign", "Encounter draft"]);
+    shell.click_through(&["id:active-campaign", "Encounter draft · Bridge Ambush"]);
     assert_eq!(shell.page(), Page::Encounters);
     // A menu or a field in Lookup keeps both page drafts untouched.
     shell.click("id:roster-menu:actor_wolf_1-button");

@@ -442,10 +442,11 @@ impl<M: Kind> Doc<M> {
     }
 
     pub fn dirty(&self) -> bool {
-        self.baseline.is_none()
-            || self.now != self.saved
-            || self.notes_changed()
-            || self.half_typed().is_some()
+        self.baseline.is_none() || self.edited()
+    }
+
+    pub(super) fn edited(&self) -> bool {
+        self.now != self.saved || self.notes_changed() || self.half_typed().is_some()
     }
 
     /// The first typed words that a save would leave behind.
@@ -706,15 +707,49 @@ pub(super) fn setup_of<T: serde::de::DeserializeOwned>(
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Encounter {
+    #[serde(serialize_with = "parent", deserialize_with = "read_parent")]
     pub doc: Doc<Plan>,
+    #[serde(serialize_with = "changed_groups")]
     pub groups: Vec<Doc<Team>>,
     /// Their files go with the next save.
     pub(super) deleted: Vec<Doc<Team>>,
+    #[serde(skip)]
     pub groups_read: bool,
     /// The group that takes the creatures the DM adds.
     pub add_to: Option<Uuid>,
     #[serde(skip)]
     pub group_faults: Vec<String>,
+}
+
+// A group or a creature can be the only edit. Read its clean parent from the campaign.
+fn parent<S: serde::Serializer>(doc: &Doc<Plan>, s: S) -> Result<S::Ok, S::Error> {
+    if doc.dirty() {
+        doc.serialize(s)
+    } else {
+        (doc.id, &doc.path).serialize(s)
+    }
+}
+
+fn read_parent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Doc<Plan>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Parent {
+        File(Uuid, String),
+        Draft(Box<Doc<Plan>>),
+    }
+    Ok(match Parent::deserialize(d)? {
+        Parent::Draft(doc) => *doc,
+        Parent::File(id, path) => {
+            let mut doc = Encounter::empty(id).doc;
+            doc.path = path;
+            doc.baseline = Some(doc.source.clone());
+            doc
+        }
+    })
+}
+
+fn changed_groups<S: serde::Serializer>(groups: &[Doc<Team>], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(groups.iter().filter(|g| g.dirty()))
 }
 
 impl std::ops::Deref for Encounter {
@@ -759,7 +794,10 @@ impl Encounter {
     }
 
     pub(super) fn new() -> Self {
-        let id = Uuid::new_v4();
+        Self::empty(Uuid::new_v4())
+    }
+
+    fn empty(id: Uuid) -> Self {
         let source = format!(
             "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: encounter\nsplat_name: New encounter\n---\n\n## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n"
         );
@@ -777,6 +815,7 @@ impl Encounter {
         let party = snapshot.creatures.iter().filter(|creature| creature.party);
         let rows = party.map(|creature| Row::slot(creature.id, "party"));
         draft.rows.extend(rows);
+        draft.doc.saved.rows.clone_from(&draft.doc.now.rows);
         draft
     }
 
@@ -790,14 +829,33 @@ impl Encounter {
     }
 
     pub(super) fn dirty(&self) -> bool {
-        self.doc.dirty()
+        self.baseline.is_none() || self.edited()
+    }
+
+    pub(super) fn edited(&self) -> bool {
+        self.doc.edited()
             || self.groups.iter().any(Doc::dirty)
             || self.deleted.iter().any(|group| group.baseline.is_some())
     }
 
-    pub(super) fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {
+    pub(super) fn read_groups(
+        &mut self,
+        root: &std::path::Path,
+        snapshot: &Snapshot,
+        waiting: &BTreeMap<Uuid, Open>,
+    ) {
         self.groups_read = true;
-        for group in snapshot.groups.of(Some(self.id)) {
+        let held: HashSet<_> = self
+            .groups
+            .iter()
+            .chain(&self.deleted)
+            .map(|g| g.id)
+            .collect();
+        for group in snapshot
+            .groups
+            .of(Some(self.id))
+            .filter(|g| !held.contains(&g.id) && !waiting.contains_key(&g.id))
+        {
             match Doc::open_group(root, &group.path, Some(snapshot)) {
                 Ok(draft) if draft.id == group.id && draft.belongs_to(self.id) => {
                     self.groups.push(draft);

@@ -54,7 +54,7 @@ pub struct CreatureDraft {
     saved: CreatureFields,
     copy: Option<Copy>,
     #[serde(skip)]
-    disk: disk::Conflict,
+    pub(super) disk: disk::Conflict,
     /// The DM keeps the form although its file is gone: the save writes the file again.
     #[serde(default)]
     gone: bool,
@@ -95,6 +95,16 @@ fn initiative_of(typed: &str) -> Result<i64, String> {
 }
 
 impl CreatureDraft {
+    fn on_disk(&self) -> bool {
+        !self.is_new() && !self.gone && self.copy.is_none()
+    }
+
+    pub(super) fn check_disk(&mut self, files: &disk::Files<'_>) -> Result<(), String> {
+        let what = ("creature", self.fields.name.as_str());
+        let seen = self.on_disk().then_some(self.source.as_str());
+        self.disk.check(files, &mut self.path, seen, what)
+    }
+
     fn made_up() -> Self {
         let id = Uuid::new_v4();
         Self {
@@ -398,12 +408,10 @@ impl Encounters {
         }
         let (root, id, made_up) = (&active.path, form.id(), form.is_new());
         let name = form.title().to_owned();
-        let baseline = (!made_up && !form.gone && form.copy.is_none()).then(|| form.source.clone());
+        let baseline = form.on_disk().then(|| form.source.clone());
         if baseline.is_some() {
             let files = disk::Files::new(root, snapshot)?;
-            let what = ("creature", form.fields.name.as_str());
-            form.disk
-                .check(&files, &mut form.path, Some(&form.source), what)?;
+            form.check_disk(&files)?;
         }
         let text = form.text()?;
         let path = match made_up {
@@ -446,7 +454,10 @@ impl Encounters {
                 }
                 world.read_now()?;
                 let files = world.snapshot.as_ref();
-                if world.open.uses(id, added.as_ref()) || files.is_some_and(|s| s.file_uses(id)) {
+                if world.waiting.values().any(|open| open.uses(id, None))
+                    || world.open.uses(id, added.as_ref())
+                    || files.is_some_and(|s| s.file_uses(id))
+                {
                     return Err(format!(
                         "{name} stays. An encounter or a group uses it. Remove its row and save first."
                     ));

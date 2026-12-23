@@ -2111,7 +2111,16 @@ the list. One footer below both panes holds the results with their Undo and the 
 
 Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
-**The list.** Fights in progress come first: they show on Ready to run, and on the other two tabs several of
+**The list.** Drafts come first on Ready to run and Groups. Each replaces its file’s row, says `Draft` and
+shows when the file changed or went missing. Resume opens the draft with its unfinished fields. Back or Escape
+leaves it there. An untouched new form leaves no draft. Each draft stays local through a restart or campaign
+switch. A draft does not block a different encounter, group or fight.
+
+Back selects the note in its tab and gives the list the keys, also after Save or Discard. Duplicate selects
+the copy’s name for typing. Enter resumes a draft. Ctrl+Enter on an encounter draft does `Save and start`.
+If it cannot save, show the editor at the problem.
+
+Fights in progress follow the drafts. They show on Ready to run, and on the other two tabs several of
 them fold into `Show 3 fights in progress`. Below them stand the rows of the tab: Ready to run, Groups or
 History, each tab with its number of matches. Each tab keeps its chosen row and its place. A saved fight that
 Splat cannot read stays under In progress with its file, and History names it once. When two encounters have the

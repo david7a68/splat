@@ -57,13 +57,7 @@ impl Encounters {
     }
 
     pub(super) fn start_blocked(&self) -> Option<&'static str> {
-        if self.run_holds() {
-            Some(BLOCKED_BY_RUN)
-        } else if self.creature_dirty() {
-            Some(BLOCKED_BY_CREATURE)
-        } else {
-            self.draft_dirty().then_some(BLOCKED_BY_DRAFT)
-        }
+        self.run_holds().then_some(BLOCKED_BY_RUN)
     }
 
     fn close_ended_run(&mut self, active: &Campaign) -> Result<(), String> {
@@ -410,6 +404,11 @@ impl Encounters {
 
     /// Save the open encounter when it has changes, then start its fight or go back to it.
     pub fn start(&mut self, another: bool, active: &Campaign) {
+        if self.creature_dirty() {
+            self.pane = NarrowPane::Add;
+            self.open.saved = Some(Err(BLOCKED_BY_CREATURE.into()));
+            return;
+        }
         let paused = self.unfinished_run().filter(|_| !another);
         if self.encounter_dirty() && !self.save() || self.draft_dirty() {
             return;
@@ -440,6 +439,10 @@ impl Encounters {
             return Err(reason.into());
         }
         let draft = Encounter::open(&active.path, path)?;
+        if self.resume_draft(draft.id) {
+            self.start(true, active);
+            return Ok(());
+        }
         let was = std::mem::replace(&mut self.open, draft.into());
         let started = self.open_run(active);
         self.open = was;
@@ -558,7 +561,8 @@ impl Encounters {
         let runs = self.saved_runs();
         let same = |template: &Template| {
             let other = Encounter::open(&active.path, &template.path);
-            !runs.any_of(template.id)
+            !self.has_draft(template.id)
+                && !runs.any_of(template.id)
                 && other.is_ok_and(|other| same_fight(snapshot, &other, &draft))
         };
         let base = format!("Fight with {}", fight.name);
@@ -617,7 +621,7 @@ impl Encounters {
     }
 
     pub fn draft_uses_creature(&self, id: Uuid) -> bool {
-        self.open.uses(id, None)
+        self.editors().any(|open| open.uses(id, None))
     }
 
     /// The unsaved words of the open encounter and of the groups, with the creatures they name.
@@ -633,8 +637,14 @@ impl Encounters {
                 words: words.collect::<Vec<_>>().join("\n"),
             }
         }
-        let own = self.open.draft.iter().filter(|draft| draft.dirty());
-        let groups = self.all_groups().filter(|group| group.dirty());
+        let own = self
+            .editors()
+            .flat_map(|open| &open.draft)
+            .filter(|draft| draft.doc.dirty());
+        let groups = self
+            .editors()
+            .flat_map(Open::groups)
+            .filter(|group| group.dirty());
         own.map(|draft| words(&draft.doc))
             .chain(groups.map(words))
             .collect()

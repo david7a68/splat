@@ -212,7 +212,6 @@ fn edit_group(root: &mut SplatRoot, path: &str) -> Result<(), String> {
     if root.app.sessions.gv_open_played().is_some() {
         match root.app.encounters.open_group_in_plan(path, &campaign) {
             PlanOpen::Opened => root.app.sessions.gv_group_opened(),
-            PlanOpen::Refused(why) => return Err(why.to_owned()),
             PlanOpen::Failed => {
                 root.app.page = crate::Page::Encounters;
                 return Ok(());

@@ -988,7 +988,6 @@ impl Splat {
             self.lookup.files_written(written);
             ctx.request_repaint();
         }
-        self.follow_plan_refusal();
         if self.page == Page::Encounters {
             self.encounters.on_page();
         } else {
@@ -1027,9 +1026,7 @@ impl Splat {
             Ask::Encounters => self.page = Page::Encounters,
             Ask::NewEncounter => {
                 self.page = Page::Encounters;
-                if self.encounters.new_blocked().is_none()
-                    && self.encounters.first_unsaved().is_none()
-                {
+                if self.encounters.new_blocked().is_none() {
                     self.encounters.new_encounter();
                 }
             }
@@ -1278,12 +1275,10 @@ impl Splat {
                 self.open_fight(|page, open| page.open_saved_run(&path, open))
             }
             PlanAct::NewFight => {
-                // Encounters shows the draft that refuses it.
                 let _ = self.encounters.new_from_plan(session);
                 self.page = Page::Encounters;
             }
             PlanAct::NewGroup => {
-                // The same value blocks the button, so a refusal needs no words.
                 let _ = self.encounters.new_group_in_plan();
                 self.sessions.group_session = session;
             }
@@ -1313,22 +1308,8 @@ impl Splat {
         self.sessions.group_session = session;
         match self.encounters.open_group_in_plan(path, &campaign) {
             encounters::PlanOpen::Opened => {}
-            encounters::PlanOpen::Refused(_) => {
-                let group = self.encounters.plan_group_id(path);
-                self.sessions.plan_group_refused = group.map(|id| (session, id));
-            }
             encounters::PlanOpen::Failed => self.page = Page::Encounters,
         }
-    }
-
-    /// Another session, or nothing unsaved any more, ends the refusal.
-    fn follow_plan_refusal(&mut self) {
-        let shown = self.sessions.gv_selected();
-        let encounters = &self.encounters;
-        let refused = &mut self.sessions.plan_group_refused;
-        refused.take_if(|(session, group)| {
-            *session != shown || !encounters.plan_refusal_stands(*group)
-        });
     }
 
     fn act_on_fight(&mut self, act: encounters::ListAction) {
@@ -1349,6 +1330,10 @@ impl Splat {
             true => None,
             false => self.encounters.take_refusal(),
         };
+        if !started && why.is_none() && self.encounters.editor_open() {
+            self.page = Page::Encounters;
+            return;
+        }
         if self.page == Page::Screen {
             if !started {
                 let words = why.unwrap_or_else(|| "The fight did not start.".to_owned());

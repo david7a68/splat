@@ -84,7 +84,6 @@ pub use splat_session_records::encounters::PlanFight;
 pub use view::{Changing, Starting, SyncState};
 
 const STILL_READING: &str = "Still reading this campaign.";
-const BLOCKED_BY_DRAFT: &str = design::Unsaved::Encounter.reason();
 const BLOCKED_BY_CREATURE: &str = design::Unsaved::Creature.reason();
 pub const ENCOUNTER_DRAFT: &str = "Encounter draft";
 pub const GROUP_DRAFT: &str = "Group draft";
@@ -116,8 +115,10 @@ pub struct Encounters {
 
     // The editors.
     pub open: Open,
-    /// The clean editor that a group of a plan took the place of.
-    aside: Open,
+    waiting: BTreeMap<Uuid, Open>,
+    /// What to return to after a group in a plan.
+    aside: Option<Uuid>,
+    pub reveal_note: Option<Uuid>,
     rolls: open::Rolls,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
@@ -195,8 +196,12 @@ impl Encounters {
             .active
             .as_ref()
             .is_some_and(|old| old.id == campaign.id);
-        self.aside = Open::default();
-        self.show(Open::default());
+        self.ledger.forget();
+        // Recovery reopens the campaign's local drafts, also after a folder change.
+        self.aside = None;
+        self.reveal_note = None;
+        self.open = Open::default();
+        self.waiting.clear();
         if !same {
             self.recent.clear();
             self.rolls.clear();
@@ -248,7 +253,7 @@ impl Encounters {
         };
         let own = self.active.as_ref();
         if own.is_none_or(|own| own.id != active.id || own.path != active.path) {
-            if own.is_some() && self.dirty() {
+            if own.is_some() && self.has_run() {
                 return;
             }
             self.enter(active.clone());
@@ -305,6 +310,13 @@ impl Encounters {
         if let Some(run) = &mut self.run {
             run.run_index = new.runs.index.clone();
         }
+        if !self.waiting.is_empty()
+            && let Ok(files) = disk::Files::new(&campaign.path, &new)
+        {
+            for open in self.waiting.values_mut() {
+                open.follow(&new, &files);
+            }
+        }
         self.settings.read(&new.options);
         self.snapshot = Some(new);
         self.basis = Some(basis);
@@ -315,7 +327,8 @@ impl Encounters {
 
     pub fn unsaved(&self) -> bool {
         self.run_not_saved().is_some()
-            || self.draft_dirty()
+            || !self.waiting.is_empty()
+            || self.open.kept()
             || self.settings_unsaved()
             || self.edited_folder().is_some()
     }
@@ -365,7 +378,7 @@ impl Encounters {
             && !draft.groups_read
             && !self.reading.busy()
         {
-            draft.read_groups(&root, snapshot);
+            draft.read_groups(&root, snapshot, &self.waiting);
             self.take_rolls();
         }
     }
@@ -399,6 +412,7 @@ impl Encounters {
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
         let session = self.open.from_session;
+        self.reveal_note = self.open.id();
         self.show(Open::default());
         self.asks.extend(session.map(Ask::BackToSession));
     }
