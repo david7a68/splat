@@ -10,7 +10,7 @@ use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::icons;
 use crate::gui::kit::{self, probe};
 use crate::rolls::Mode;
-use gpui::{point, px};
+use gpui::{Modifiers, ScrollDelta, point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
 use splat_campaign::encounter_run::NOBODY_ACTS;
@@ -928,6 +928,9 @@ fn fight_layouts() {
         let row = index(shell, OTHER);
         let menu = shell.read_run(|run| format!("id:run-row-more-{}", run.rows()[row].key));
         let link = shell.target_starting("Apply 3 damage to");
+        // It is in the last row.
+        let end = ScrollDelta::Pixels(point(px(0.0), px(-900.0)));
+        shell.scroll(list.center(), end, Modifiers::default());
         let link = shell.expect_unclipped(&*link);
         shell.hint_at(link.center(), "");
         let menu = shell.expect_unclipped(&*menu);

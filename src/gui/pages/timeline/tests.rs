@@ -1534,15 +1534,16 @@ fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     shell.click(&row(&fight));
     shell.expect_no_target("Kind of event", "the run gives the kind");
     let entry = shell.read_run(|run| run.state().log.last().unwrap().clone());
+    let round = shell.read_run(|run| format!("Round {}", run.state().round));
     shell.click(&row(&fight));
     shell.press("tab enter");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_words(&round);
     shell.show_page(crate::Page::Timeline);
     shell.press("ctrl-k");
     shell.click("Open the log");
     assert_eq!(shell.page(), crate::Page::Run);
-    shell.expect_words(&entry);
+    shell.expect_words(&round);
 
     let path = file(&mut shell);
     shell.update(|root, _, _| {
