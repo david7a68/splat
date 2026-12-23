@@ -119,8 +119,8 @@ impl Library {
         self.found()?.row_of(self.open?)
     }
 
-    /// Search again when the words, the filter or the notes changed, and keep the open entry only
-    /// while the list holds it.
+    /// Search again when the words, the filter or the notes changed. Only the DM's own change opens
+    /// another best match. An entry that the DM opened stays while the list holds it.
     pub(super) fn find_rows(&mut self) {
         let query = self.query();
         let Some(loaded) = &self.loaded else { return };
@@ -146,25 +146,37 @@ impl Library {
         }
         let linked = self.opened_by == OpenedBy::Link
             && self.open_note().is_some_and(|note| !note.is_manifest());
-        if self.dirty()
-            || self.disk.is_some()
-            || self.body_search.busy()
-            || self.about_open()
-            || self.selected_row().is_some()
-            || linked
-        {
+        let about_stays = self.about_open() && !self.best_opens;
+        if self.draft_holds() || self.body_search.busy() || about_stays || linked {
             return;
         }
         let narrowed = self.view.section != Section::All
             || self.view.searching()
             || !self.view.filter().is_empty();
-        let first = self
-            .found()
-            .filter(|found| narrowed && found.typo_from() > 0);
-        match first.and_then(|found| found.note(0)) {
+        let first = self.found().filter(|_| narrowed);
+        let first = first.and_then(|found| found.note(0));
+        let best = std::mem::take(&mut self.best_opens);
+        if self.selected_row().is_some() && (!best || first == self.open) {
+            return;
+        }
+        match first {
             Some(at) => self.show(at, OpenedBy::Preview),
             None => self.close_entry(),
         }
+    }
+
+    /// The row that Enter opens and that Down goes on from: the open entry, or the best match while
+    /// the search has no answer or a draft holds the reader.
+    pub fn leading_row(&self) -> Option<usize> {
+        if self.best_opens || self.draft_holds() && self.view.searching() {
+            Some(0)
+        } else {
+            self.selected_row()
+        }
+    }
+
+    fn draft_holds(&self) -> bool {
+        self.dirty() || self.disk.is_some()
     }
 
     fn close_entry(&mut self) {
@@ -229,11 +241,18 @@ impl Library {
         (choices, group)
     }
 
-    /// The DM works with the list or the reader: the entry is an ordinary one now.
-    fn end_exception(&mut self) {
-        if self.opened_by == OpenedBy::Link {
-            self.opened_by = OpenedBy::Dm;
+    /// The DM asks for other rows. An entry that a link opened is an ordinary one now, and one that
+    /// the list opened gives way to the new best match.
+    fn ask(&mut self) {
+        match self.opened_by {
+            OpenedBy::Link => self.opened_by = OpenedBy::Dm,
+            OpenedBy::Preview => self.open_best(),
+            OpenedBy::Dm => {}
         }
+    }
+
+    fn open_best(&mut self) {
+        self.best_opens = self.view.searching() && !self.draft_holds();
     }
 
     pub fn use_reader(&mut self) {
@@ -244,14 +263,14 @@ impl Library {
 
     pub fn choose_scope(&mut self, scope: Scope) {
         if scope != self.view.scope {
-            self.end_exception();
+            self.ask();
             self.view.section = Section::All;
         }
         self.view.scope = scope;
     }
 
     pub fn choose_section(&mut self, section: Section) {
-        self.end_exception();
+        self.ask();
         if self.about_open() && !self.dirty() && self.disk.is_none() {
             self.close_entry();
         }
@@ -259,15 +278,16 @@ impl Library {
     }
 
     pub fn set_search(&mut self, words: &str) {
-        self.end_exception();
+        self.ask();
         if !self.view.searching() && !words.trim().is_empty() {
             self.view.search_filter = self.view.filter();
         }
         words.clone_into(&mut self.view.search);
+        self.open_best();
     }
 
     pub fn set_filter(&mut self, part: Filter) {
-        self.end_exception();
+        self.ask();
         if self.view.searching() {
             self.view.search_filter = part;
         } else if self.view.section == Section::All {
@@ -321,32 +341,50 @@ impl Library {
         }
     }
 
-    /// Why no row shows, and the wider search that the page offers.
-    pub fn empty_words(&self, campaigns: &Campaigns) -> (String, Option<&'static str>) {
-        let (view, scope) = (&self.view, self.view.scope);
-        let wider = match view.searching() && view.section != Section::All {
-            _ if scope != Scope::All => Some("Search all sources"),
-            true => Some("Search all kinds"),
-            false => None,
+    fn hidden(&self) -> Option<(index::HiddenBy, usize)> {
+        self.found()?.hidden.filter(|_| !self.body_search.busy())
+    }
+
+    /// How many matches the kind, or else the sources, of the list leave out.
+    pub fn hidden_words(&self) -> Option<String> {
+        let (by, count) = self.hidden()?;
+        let count = match self.found()?.is_empty() {
+            true => design::count(count, "match", "matches"),
+            false => design::count(count, "more", "more"),
         };
+        Some(match by {
+            index::HiddenBy::Kind => format!("{count} in other kinds"),
+            index::HiddenBy::Sources => format!("{count} in other sources"),
+        })
+    }
+
+    /// The words and the filter stay, and so do the sources when the kind hid the matches.
+    pub fn show_hidden(&mut self) {
+        if let Some((index::HiddenBy::Sources, _)) = self.hidden() {
+            self.choose_scope(Scope::All);
+        }
+        self.choose_section(Section::All);
+    }
+
+    /// Why no row shows.
+    pub fn empty_words(&self, campaigns: &Campaigns) -> String {
+        let (view, scope) = (&self.view, self.view.scope);
         match view.facts().filter(|_| !view.filter().is_empty()) {
             Some((_, entries)) => {
                 let place = match scope {
                     Scope::All => String::new(),
                     _ => format!(" in {}", scope_name(campaigns, scope)),
                 };
-                let words = format!("No {entries} match these filters{place}. Remove a filter.");
-                (words, wider)
+                format!("No {entries} match these filters{place}. Remove a filter.")
             }
-            None if view.searching() => (design::no_matches("entries"), wider),
-            None => ("No entries in this section.".into(), None),
-        }
-    }
-
-    pub fn search_wider(&mut self) {
-        match self.view.scope {
-            Scope::All => self.view.section = Section::All,
-            _ => self.view.scope = Scope::All,
+            None => match self.hidden() {
+                Some((index::HiddenBy::Kind, _)) => {
+                    format!("No matches in {}.", view.section.label())
+                }
+                Some(_) => format!("No matches in {}.", scope_name(campaigns, scope)),
+                None if view.searching() => design::no_matches("entries"),
+                None => "No entries in this section.".into(),
+            },
         }
     }
 

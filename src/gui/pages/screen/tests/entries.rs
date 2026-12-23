@@ -327,10 +327,16 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     tiles[0]["tabs"].as_array_mut().unwrap().push(look);
     write_screen(&mut shell, &screen.to_string());
     shell.expect_index();
+    shell.update_app(|app| app.lookup.set_query("goblin"));
     shell.click("tab Setting");
     let link = link_at(&mut shell);
     shell.click_at(link);
     shell.expect_tab("Lookup", "the link opens the tab");
+    let results = shell.read_app(|app| app.lookup.results_shown());
+    assert!(
+        !results,
+        "the linked entry, not the results of the old words"
+    );
     shell.click("id:lookup-tile-back");
     shell.expect_tab("Setting", "Back returns to the source tab");
 

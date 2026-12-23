@@ -244,13 +244,6 @@ fn search_field(
             root.app.library.set_search(words);
         },
     )
-    .on_enter(kit::on_window_act(cx, |root, _, cx| {
-        if let Some(entry) = super::reading(root) {
-            root.app.library.use_reader();
-            root.pages.library.find_after_open = Some(entry);
-            cx.notify();
-        }
-    }))
     .tight()
     .clearable("library-search-clear", "Clear");
     let find = cx.listener(|root, _: &kit::find::Find, window, cx| {
@@ -287,18 +280,19 @@ fn empty_list(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         let help = "Create the first entry, or copy one from another source.";
         return kit::empty_state(icons::LIBRARY, title, help, Some(new)).into_any_element();
     }
-    let (words, wider) = library.empty_words(&root.app.campaigns);
-    let all = wider.map(|label| {
-        let all = kit::Button::quiet("library-search-everything", label);
-        let all = all.density(Density::Read);
-        kit::button::line([all.on_click(kit::clicked(cx, |root| root.app.library.search_wider()))])
-    });
+    let words = library.empty_words(&root.app.campaigns);
     kit::v_flex()
         .items_start()
         .pl(S)
         .child(kit::text(Type::Body, colors().muted, words))
-        .children(all)
+        .children(hidden(root, cx))
         .into_any_element()
+}
+
+fn hidden(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<kit::Link> {
+    let words = root.app.library.hidden_words()?;
+    let show = kit::Link::new("library-show-hidden", words).hint("Show them, with the same words");
+    Some(show.on_click(kit::clicked(cx, |root| root.app.library.show_hidden())))
 }
 
 pub(super) fn entries_column(
@@ -321,7 +315,7 @@ pub(super) fn entries_column(
     let (view, filter) = (&library.view, library.view.filter());
     let searching = library.searching_bodies();
     let title = match view.section {
-        _ if view.searching() => Some("Search results"),
+        _ if view.searching() => Some("Results"),
         _ if !filter.is_empty() => Some("Matches"),
         Section::All => None,
         section => compact.then(|| section.label()),
@@ -348,7 +342,9 @@ pub(super) fn entries_column(
     if searching {
         heading = heading.child(kit::searching());
     } else if let Some(title) = title {
-        heading = heading.child(kit::text::group_label(title, count).flex_none());
+        heading = heading
+            .child(kit::text::group_label(title, count).flex_none())
+            .children(hidden(root, cx).filter(|_| count > 0).map(kit::Link::small));
     }
     column = column
         .children(
@@ -439,16 +435,16 @@ impl kit::RowIds for EntryIds {
 }
 
 fn entry_keys(root: &mut SplatRoot, count: usize) -> kit::Keys<SplatRoot> {
-    let query = Some(root.app.library.query());
-    if root.pages.library.query != query {
-        root.pages.library.keys.reset();
-        root.pages.library.query = query;
-    }
     let library = &root.app.library;
-    let open = library
-        .selected_row()
-        .and_then(|row| library.rows()?.id(row));
-    kit::Keys::new(
+    let asked = Some((library.query(), library.searching_bodies()));
+    let old = std::mem::replace(&mut root.pages.library.query, asked.clone());
+    let answered = old != asked;
+    let changed = old.map(|old| old.0) != asked.map(|asked| asked.0);
+    if changed {
+        root.pages.library.keys.reset();
+    }
+    let lead = library.leading_row().filter(|row| *row < count);
+    let keys = kit::Keys::new(
         count,
         10,
         |root: &mut SplatRoot| &mut root.pages.library.keys,
@@ -463,11 +459,17 @@ fn entry_keys(root: &mut SplatRoot, count: usize) -> kit::Keys<SplatRoot> {
             cx.notify();
         },
     )
-    .start_at(open.map(SharedString::from))
     .rows(
         |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),
         entry_commands,
-    )
+    );
+    // The leading row is active until the DM moves to another one.
+    let active = keys.active(root);
+    let leads = active.is_none() || root.pages.library.keys.suggested();
+    if changed || leads && (answered || active != lead) {
+        keys.suggest(root, lead, answered);
+    }
+    keys
 }
 
 fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {

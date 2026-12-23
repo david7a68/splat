@@ -124,7 +124,7 @@ pub(crate) fn held_row(what: &str, name: &str, show: kit::Link) -> AnyElement {
 }
 
 pub(crate) fn npc_parts(
-    (name_id, reroll_id): (ElementId, ElementId),
+    (name_id, reroll_id, focus_name): (ElementId, ElementId, bool),
     npc: &splat_content_ui::npc_generator::Generated,
     path: &Result<String, String>,
     on_name: impl Fn(&str, &mut Window, &mut gpui::App) + 'static,
@@ -158,6 +158,7 @@ pub(crate) fn npc_parts(
     let problem = name_problem(path).map(|why| why.to_owned().into());
     let name = kit::TextField::new(name_id, npc.name.clone())
         .name("NPC name")
+        .focus(focus_name)
         .warning(problem.clone())
         .on_change(on_name)
         .on_enter(move |window, cx| save(window, cx));

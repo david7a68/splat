@@ -136,6 +136,17 @@ fn library_search_layout() {
                 table: shell.bounds(crate::gui::kit::markdown::TABLE),
                 last_paragraph: shell.text_bounds(|s| s.contains("telepathic call")),
             };
+            let top = shell.expect_unclipped(&first).top();
+            shell.update_and_notify(|root| {
+                root.app
+                    .library
+                    .choose_section(crate::library::Section::Items)
+            });
+            shell.expect_unclipped("id:library-show-hidden");
+            let now = shell.expect_unclipped(&first).top();
+            assert_eq!(now, top, "the count adds no line");
+            shell.capture_step("library-search__hidden");
+            shell.click("id:library-show-hidden");
             shell.click("Filter entries");
             shell.capture_step("library-search__filters");
             let caret = |shell: &mut Shell, name: &str| {
@@ -330,7 +341,15 @@ fn library_browse() {
         "choosing a kind narrows the existing query"
     );
     shell.capture("library-browse__02b-dragon-creatures__1200x800");
-    shell.click_starting("All kinds ");
+    shell.click(&format!("{} more in other kinds", all_dragons - creatures));
+    let shown = (list_heading(&mut shell).1, shell.library_search());
+    assert_eq!(shown, (all_dragons, "dragon".to_owned()), "all kinds");
+    shell.click("Items");
+    search(&mut shell, "goblin boss");
+    shell.capture("library-browse__02c-hidden-by-kind__1200x800");
+    shell.click("1 match in other kinds");
+    shell.expect_library_entry("Goblin Boss");
+    search(&mut shell, "dragon");
     open_row(&mut shell, "Adult Black Dragon · ");
     shell.expect_library_entry("Adult Black Dragon");
     shell.capture("library-browse__03-creature-stat-block__1200x800");
@@ -859,12 +878,11 @@ fn library_scope() {
     shell.click("About Ashen Marches");
     assert_eq!(open_name(&mut shell), Some("Ashen Marches".to_owned()));
     shell.capture("library-scope__04-package-about-title__1200x800");
-    shell.click("id:library-search-everything");
-    assert_eq!(
-        shell.read_app(|app| app.library.view.scope),
-        crate::library::Scope::All
-    );
-    assert_eq!(shell.library_search(), "fireball");
+    shell.expect_words("No matches in Ashen Marches.");
+    shell.click("id:library-show-hidden");
+    let place = shell.read_app(|app| (app.library.view.scope, app.library.view.search.clone()));
+    assert!(place == (crate::library::Scope::All, "fireball".to_owned()));
+    shell.expect_library_entry("Fireball");
     scope(&mut shell, "All sources");
     search(&mut shell, crate::fixtures::RUN);
     open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
@@ -1195,19 +1213,21 @@ fn library_keys() {
     shell.press("alt-left");
     shell.expect_library_entry(&second);
     shell.type_in("id:library-search", "a");
-    let start = shell.read(|root| {
-        (0..root.app.library.found().map_or(0, |found| found.len())).find(|&row| {
-            root.app
-                .library
-                .entry_row(row, None)
-                .is_some_and(|e| root.app.library.selected() == Some(e.at))
-        })
-    });
-    let next = start.map_or(1, |row| row + 1);
-    shell.press("down down enter");
-    assert_eq!(open_name(&mut shell), Some(name(&mut shell, next)));
+    let next = name(&mut shell, 1);
+    shell.press("down enter");
+    shell.expect_entry_after(&next, "Down goes on from the best match");
     shell.type_text("s");
     assert_eq!(shell.library_search(), "as", "the field kept the keyboard");
+    let best = name(&mut shell, 0);
+    shell.expect_entry_after(&best, "one more letter opens its best match");
+    let package = shell.read_app(|app| app.campaigns.modules()[0].path.clone());
+    let better = package.join("As.md");
+    std::fs::write(&better, crate::library::note_text("As", "rule", None)).unwrap();
+    reload(&mut shell);
+    assert_eq!(name(&mut shell, 0), "As");
+    shell.expect_entry_after(&best, "a better match from outside leaves the reader");
+    std::fs::remove_file(&better).unwrap();
+    reload(&mut shell);
     shell.press("backspace");
     let at = shell
         .read_app(|app| app.library.selected())
@@ -1293,6 +1313,10 @@ fn library_keys() {
 fn library_find() {
     let mut shell = Shell::sized("library-find", Seed::Empty, 960.0, 1080.0);
     library(&mut shell);
+    search(&mut shell, "fireball");
+    shell.press("escape enter ctrl-f");
+    shell.expect_bounds("Find", "Enter goes to the open entry after Clear");
+    shell.press("escape");
     search(&mut shell, "fireball");
     fireball_matches(&mut shell);
     shell.press("enter ctrl-f");
@@ -1426,7 +1450,7 @@ fn scroll_over(shell: &mut Shell, name: &str, dy: gpui::Pixels) {
 
 fn list_heading(shell: &mut Shell) -> (Option<&'static str>, usize) {
     let rows = shell.read(|root| root.app.library.found().map_or(0, |found| found.len()));
-    let title = ["Matches", "Search results"]
+    let title = ["Matches", "Results"]
         .into_iter()
         .find(|title| shell.has_text(|text| text == *title));
     (title, rows)
@@ -1539,7 +1563,7 @@ fn creature_filter() {
     shell.type_in("id:library-search", "immune:fire cr:17+");
     assert!(shell.has_target("Filter entries"));
     assert!(!shell.has_target("Remove filter Rarity: Legendary"));
-    assert_eq!(list_heading(&mut shell), (Some("Search results"), 8));
+    assert_eq!(list_heading(&mut shell), (Some("Results"), 8));
     shell.capture("creature-filter__02-search-terms__1200x800");
     shell.press("escape");
     assert_eq!(list_heading(&mut shell), (None, 336), "Escape gets out");
@@ -1640,6 +1664,13 @@ fn package_about() {
     shell.click("About Ashen Marches");
     shell.expect_library_entry("Ashen Marches");
     shell.capture("package-about__01-package-about__1200x800");
+    search(&mut shell, "cindr wolf");
+    shell.expect_entry_after(
+        "Cinder Wolf",
+        "new words close About, also for a close name",
+    );
+    shell.press("escape");
+    shell.click("About Ashen Marches");
     shell.expect_contains("includes future additions.");
     shell.click("Use whole package now");
     loaded(&mut shell);

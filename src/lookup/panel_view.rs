@@ -69,7 +69,9 @@ pub enum Place {
 pub enum SearchFocus {
     #[default]
     Keep,
+    /// The search, with its words selected.
     Selected,
+    /// What Lookup shows: the results, the reader or the name of the new NPC.
     Reader,
 }
 
@@ -463,8 +465,10 @@ impl Lookup {
         self.view = View::Lookup;
     }
 
+    /// Shows Lookup, with the keyboard in the search and its words selected.
     pub fn take_keyboard(&mut self) {
         let resume = self.view == View::Interrupted;
+        self.show();
         self.back_from_trackers();
         if resume {
             return;
@@ -473,15 +477,6 @@ impl Lookup {
             self.open_results();
         } else {
             self.close_results();
-        }
-    }
-
-    pub fn toggle(&mut self) {
-        if self.open && !self.on_trackers() {
-            self.close();
-        } else {
-            self.open = true;
-            self.take_keyboard();
         }
     }
 
@@ -695,7 +690,10 @@ impl Lookup {
             let campaign = self.index_campaign();
             self.visits.restore(campaign, id, visit.seen.passage);
         }
-        self.replace_query(&visit.seen.query);
+        // A link opened this one, so no words lead to it. The DM's own stay.
+        if !visit.seen.query.is_empty() {
+            self.replace_query(&visit.seen.query);
+        }
         self.here.seen = visit.seen;
         self.check_target();
     }
@@ -883,7 +881,6 @@ impl Lookup {
 
     fn wait_for(&mut self, what: WaitingFor) {
         self.show();
-        self.replace_query("");
         self.here.seen.results_open = false;
         self.here.waiting_for = Some(what);
     }
@@ -911,12 +908,12 @@ impl Lookup {
         self.navigate(position);
     }
 
+    /// The words stay in the search, so its results are one press away.
     fn navigate(&mut self, position: usize) {
         let target = self.reader.passage.clone().map(|(_, target)| target);
         self.show_now(Showing::Entry(position), target.is_some());
         self.jump_to(target);
         self.here.seen.results_open = false;
-        self.replace_query("");
     }
 
     pub fn open_id(&mut self, id: Uuid) {
@@ -1028,9 +1025,12 @@ impl Lookup {
                 self.open_results();
             }
         }
-        if same || self.on_trackers() {
-            return;
+        if !same && !self.on_trackers() {
+            self.ask(words);
         }
+    }
+
+    fn ask(&mut self, words: &str) {
         self.reader.many = None;
         self.replace_query(words);
         self.here.waiting_for = None;
@@ -1046,17 +1046,11 @@ impl Lookup {
 
     pub fn search_for(&mut self, words: &str) {
         self.show();
-        self.set_query(words);
+        // A search of its own, also when the same words stand beside an entry that a link opened.
+        self.here.typed = false;
+        self.ask(words);
         self.focus_search = SearchFocus::Selected;
         self.open_results();
-    }
-
-    pub fn clear_search(&mut self) {
-        self.here.waiting_for = None;
-        self.here.typed = false;
-        self.show_nothing();
-        self.here.typed = false;
-        self.replace_query("");
     }
 
     /// Asks the index when the search is new. Returns the words that it asks for.
@@ -1204,8 +1198,11 @@ impl Lookup {
         matches!(self.here.search, Search::Pending(_))
     }
 
+    /// The results also show when the entry in their place is gone, for example deleted outside.
     pub fn results_shown(&self) -> bool {
-        self.here.seen.results_open && !self.here.query.trim().is_empty() && !self.search_pending()
+        (self.here.seen.results_open || self.showing() == Showing::Nothing)
+            && !self.here.query.trim().is_empty()
+            && !self.search_pending()
     }
 
     pub fn offers_results(&self) -> bool {
@@ -1235,6 +1232,11 @@ impl Lookup {
         }
         if self.search_pending() || self.here.waiting_for.is_some() {
             return false;
+        }
+        // After a link no result is open. Enter opens the best one, as it does for new words.
+        let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
+        if self.here.highlight.is_none() && !ambiguous {
+            self.preview_row(0);
         }
         self.close_results();
         !self.results_shown()

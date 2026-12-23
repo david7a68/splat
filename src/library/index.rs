@@ -50,6 +50,9 @@ pub struct LibraryIndex {
     origins: Vec<Origin>,
     keys: Vec<Vec<(String, u64)>>,
     order: Vec<u32>,
+    /// Where each note stands in `order`. Each list has this order, so a search finds a note in
+    /// a list and reads no other row.
+    rows: Vec<u32>,
     lists: HashMap<Place, Arc<[u32]>>,
     abouts: HashMap<Uuid, usize>,
     packages: HashMap<Uuid, PackageCount>,
@@ -64,7 +67,15 @@ pub struct Found {
     excerpts: HashMap<usize, OnceLock<Option<String>>>,
     terms: Vec<String>,
     typo_from: usize,
+    /// How many matches the list leaves out. Other sources count only when its own have no match.
+    pub hidden: Option<(HiddenBy, usize)>,
     revision: Revision,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HiddenBy {
+    Kind,
+    Sources,
 }
 
 impl Found {
@@ -128,6 +139,9 @@ impl Found {
 }
 
 type BodyHits = HashMap<usize, Rank>;
+
+/// A match: its rank, its origin, its row in the scope and its note.
+type Match = (Rank, Origin, u32, u32);
 
 /// The search of the note bodies, off the frame when there are many.
 #[derive(Default)]
@@ -225,6 +239,7 @@ impl LibraryIndex {
                 .map(|note| super::natural_key(note.name()))
                 .collect(),
             order: (0..notes.len()).map(number).collect(),
+            rows: Vec::new(),
             lists: HashMap::new(),
             abouts: HashMap::new(),
             packages: HashMap::new(),
@@ -266,6 +281,10 @@ impl LibraryIndex {
         let keys = &self.keys;
         self.order
             .sort_by(|&a, &b| (&keys[a as usize], a).cmp(&(&keys[b as usize], b)));
+        self.rows.resize(self.order.len(), 0);
+        for (row, &at) in self.order.iter().enumerate() {
+            self.rows[at as usize] = number(row);
+        }
         let mut lists = HashMap::<Place, Vec<u32>>::new();
         self.abouts.clear();
         self.packages.clear();
@@ -369,6 +388,7 @@ impl LibraryIndex {
             excerpts: HashMap::new(),
             terms,
             typo_from,
+            hidden: None,
             revision: self.revision,
         }
     }
@@ -379,22 +399,60 @@ impl LibraryIndex {
         (scope, section): Place,
         query: &str,
         filter: &Filter,
-        mut bodies: BodyHits,
+        bodies: BodyHits,
     ) -> Found {
         let parsed = Query::parse(query);
-        let typed = Typed::new(&parsed.words);
-        let list = self.place((scope, section));
-        if parsed.words.is_empty() && !parsed.names_facts() && filter.is_empty() {
+        let searching = !parsed.words.is_empty() || parsed.names_facts();
+        if !searching && filter.is_empty() {
+            let list = self.place((scope, section));
             let len = list.len();
             return self.found(list, Vec::new(), len);
         }
+        let (mut found, texts) = self.matches(loaded, scope, &parsed, filter, bodies.clone());
+        let total = found.len();
+        if section != Section::All {
+            found.retain(|&(.., at)| self.sections[at as usize] == section);
+        }
+        let hidden = if searching && total == 0 && scope != Scope::All {
+            let all = self.matches(loaded, Scope::All, &parsed, filter, bodies);
+            (HiddenBy::Sources, all.0.len())
+        } else {
+            (HiddenBy::Kind, total - found.len())
+        };
+        if parsed.words.is_empty() {
+            found.sort_unstable_by_key(|&(_, _, row, _)| row);
+        } else {
+            found.sort_unstable();
+        }
+        let typo_from = found.iter().position(|(rank, ..)| rank.typo);
+        let notes: Arc<[u32]> = found.into_iter().map(|(.., at)| at).collect();
+        let terms = crate::matching::search_terms(&parsed.words, false);
+        let typo_from = typo_from.unwrap_or(notes.len());
+        Found {
+            excerpts: texts.into_keys().map(|at| (at, OnceLock::new())).collect(),
+            hidden: Some(hidden).filter(|(_, count)| searching && *count > 0),
+            ..self.found(notes, terms, typo_from)
+        }
+    }
+
+    /// The matches in a scope, in no order, and the ones that only the text of the note holds.
+    fn matches(
+        &self,
+        loaded: &Loaded,
+        scope: Scope,
+        parsed: &Query,
+        filter: &Filter,
+        mut bodies: BodyHits,
+    ) -> (Vec<Match>, BodyHits) {
+        let typed = Typed::new(&parsed.words);
+        let list = self.place((scope, Section::All));
         let mut sources = vec![Postings::one(&list)];
         sources.extend(
             (!filter.is_empty())
                 .then(|| self.facts.filter_candidates(filter))
                 .flatten(),
         );
-        sources.extend(self.facts.term_candidates(&parsed));
+        sources.extend(self.facts.term_candidates(parsed));
         let smallest = Postings::narrowest(sources.into_iter().map(Some), |limit| {
             let mut found = self.words.matching(&typed, true, limit)?;
             for &section in Section::GROUPS.iter().flat_map(|(_, sections)| *sections) {
@@ -407,18 +465,19 @@ impl LibraryIndex {
             (found.len() < limit).then_some(found)
         })
         .expect("the scope is a source");
-        let listed = self.rows_of(&list);
         let row = |at: usize| {
             let facets = self.facets[at].as_ref();
             let kept = filter.is_empty() || facets.is_some_and(|f| filter.matches(f));
-            listed[at].filter(|_| kept)
+            let row_of = |&at: &u32| self.rows[at as usize];
+            let row = kept.then(|| list.binary_search_by_key(&self.rows[at], row_of));
+            row?.ok().map(number)
         };
         let mut found: Vec<_> = smallest
             .iter()
             .filter_map(|&number| {
                 let at = number as usize;
                 let (row, facets) = (row(at)?, self.facets[at].as_ref());
-                let rank = loaded.notes[at].search_rank(section, &parsed, &typed, facets)?;
+                let rank = loaded.notes[at].search_rank(parsed, &typed, facets)?;
                 let rank = bodies.remove(&at).map_or(rank, |body| rank.min(body));
                 Some((rank, self.origins[at], row, number))
             })
@@ -428,18 +487,6 @@ impl LibraryIndex {
             found.extend(row.map(|row| (*rank, self.origins[at], row, number(at))));
             row.is_some()
         });
-        if parsed.words.is_empty() {
-            found.sort_unstable_by_key(|&(_, _, row, _)| row);
-        } else {
-            found.sort_unstable();
-        }
-        let typo_from = found.iter().position(|(rank, ..)| rank.typo);
-        let notes: Arc<[u32]> = found.into_iter().map(|(.., at)| at).collect();
-        let terms = crate::matching::search_terms(&parsed.words, false);
-        let typo_from = typo_from.unwrap_or(notes.len());
-        Found {
-            excerpts: bodies.into_keys().map(|at| (at, OnceLock::new())).collect(),
-            ..self.found(notes, terms, typo_from)
-        }
+        (found, bodies)
     }
 }

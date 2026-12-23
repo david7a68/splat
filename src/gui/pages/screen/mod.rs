@@ -514,7 +514,7 @@ fn lookup_for_link(
     if switched {
         let visit = root.app.lookup.entry_visit();
         root.pages.screen.lookup_return = visit.map(|visit| (from.clone(), visit));
-        root.app.lookup.take_keyboard();
+        root.app.lookup.focus_search = crate::lookup::SearchFocus::Reader;
     }
 }
 

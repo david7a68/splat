@@ -114,8 +114,7 @@ fn a_search_by_keys_and_the_way_back() {
     assert_eq!(entry(&mut shell), before);
     shell.press("escape");
     assert_eq!(shell.lookup_query(), "fire");
-    shell.press("ctrl-k");
-    assert!(!shell.lookup_open(), "Ctrl+K inside Lookup closes it");
+    // From the open entry Ctrl+K is the next search. It never closes the panel.
     shell.press("ctrl-k");
     shell.type_text("goblin");
     assert_eq!(
@@ -128,9 +127,11 @@ fn a_search_by_keys_and_the_way_back() {
     assert!(shell.read_app(|app| app.lookup.showing() == Showing::Nothing));
     shell.press("backspace backspace backspace backspace");
     assert_eq!(shell.lookup_entry_name(), goblin, "the match opens again");
-    // Recent holds what Clear took away.
     shell.click("Clear");
-    assert!(shell.read_app(|app| app.lookup.showing() == Showing::Nothing));
+    shell.expect_no_target("Clear", "an empty search has nothing to clear");
+    assert_eq!(shell.lookup_entry_name(), goblin, "Clear keeps the entry");
+    shell.type_text("zzqx");
+    shell.click("Clear");
     let recent = shell.read_app(|app| app.lookup.recent());
     assert_eq!(Some(&recent[0].1), goblin.as_ref());
     shell.capture("run-lookup__01-recent-entries__1200x800");
@@ -269,7 +270,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.expect_index();
     shell.click("Generate NPC");
     let name = held(&mut shell).name;
-    shell.click("NPC name");
+    // The new card's name has the keyboard.
     shell.press("ctrl-a backspace");
     shell.expect_words("Type a name first.");
     shell.replace_in("NPC name", &name);
@@ -382,7 +383,7 @@ fn lookup_card_layout() {
             ] {
                 shell.expect_unclipped(name);
             }
-            shell.click_through(&["Clear entry", "Generate NPC"]);
+            shell.click("Generate NPC");
             shell.update_and_notify(|root| {
                 root.app.lookup.edit_generated(|card| {
                     card.npc.rename(&"Quillback ".repeat(14));
@@ -642,8 +643,21 @@ fn npc_in_lookup() {
     for link in ["Guard", "Watch House"] {
         shell.click(link);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(link));
-        shell.click("id:lookup-back");
+        shell.press("alt-left");
+        shell.expect_entry("Rook Ambry", "Alt+Left after a link is Lookup's");
     }
+    shell.click("Guard");
+    shell.press("ctrl-k enter");
+    shell.expect_entry("Rook Ambry", "Enter opens the match of the kept words");
+    // A control that goes away leaves the keyboard in Lookup. No key runs the fight behind it.
+    shell.press("ctrl-k");
+    shell.type_text("dragon");
+    let first = shell.lookup_entry_name();
+    shell.click("id:lookup-show-all");
+    shell.press("down");
+    assert_ne!(shell.lookup_entry_name(), first, "Down goes on in the list");
+    shell.press("ctrl-k");
+    shell.type_text("Rook Ambry");
     shell.click("Text");
     shell.press("ctrl-end enter");
     shell.type_text("Owes Nell a favour.");
