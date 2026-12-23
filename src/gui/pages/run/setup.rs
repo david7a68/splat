@@ -459,7 +459,7 @@ fn ties_of(
             let name = format!("Move {} {relation} the tie", p.name);
             let end = kit::IconButton::new(id, icon, name);
             return end
-                .blocked("No row with this total is there.")
+                .blocked(Some("No row with this total is there."))
                 .into_any_element();
         };
         let other = &state.participants[state.order[to]].name;
