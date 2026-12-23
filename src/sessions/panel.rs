@@ -154,6 +154,7 @@ impl Sessions {
             Agenda::Closed => Agenda::Open,
             Agenda::Open => Agenda::Closed,
         };
+        self.scenes.opens = self.agenda == Agenda::Open;
     }
 
     /// The session whose notes the panel shows. There is none while play waits for the DM, or while

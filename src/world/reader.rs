@@ -189,6 +189,7 @@ pub struct LogView {
 pub enum Part {
     Field(InlineField),
     Log(Uuid),
+    Link,
     Text,
 }
 
@@ -197,6 +198,7 @@ impl Part {
         match self {
             Self::Field(field) => field.key().to_owned(),
             Self::Log(id) => format!("log-{id}"),
+            Self::Link => "link".to_owned(),
             Self::Text => "text".to_owned(),
         }
     }
@@ -219,9 +221,10 @@ struct Saved {
 }
 
 #[derive(Clone)]
-pub struct Picker {
+pub struct LinkDraft {
+    source: String,
     pub key: &'static str,
-    pub creation: Option<FieldCreation>,
+    pub creation: FieldCreation,
 }
 
 /// A note to make for a link field, before the DM confirms it.
@@ -331,7 +334,7 @@ pub struct Reader {
     editing: bool,
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
-    pub picker: Option<Picker>,
+    pub picker: Option<&'static str>,
     pub adding: Option<Adding>,
     pub many: Option<LinkChoice>,
     /// A jump in a note. It can name the note that it is for.
@@ -602,6 +605,21 @@ impl Reader {
             lost(log.note, Part::Log(log.id), &log.name, what, &log.words)
         });
         let mut waiting: Vec<_> = fields.chain(logs).collect();
+        for (&(owner, note), draft) in self.texts.links.borrow().iter() {
+            if owner == campaign.id && gone(&note) {
+                let source = &draft.source;
+                let name = &draft.creation.name;
+                let kind = type_label(&draft.creation.kind);
+                waiting.push(Waiting {
+                    note,
+                    part: Part::Link,
+                    message: format!(
+                        "“{source}” is missing. The draft of “{name}” ({kind}) is waiting for it."
+                    ),
+                    words: name.clone(),
+                });
+            }
+        }
         let writable = |id: Uuid| {
             index
                 .position(id)
@@ -627,6 +645,9 @@ impl Reader {
             return;
         };
         match part {
+            Part::Link => {
+                self.texts.links.borrow_mut().remove(&(campaign, note));
+            }
             Part::Field(field) => {
                 if let Some(at) = self.field_at(note, field) {
                     self.discard_draft(at);
@@ -1044,10 +1065,7 @@ impl Reader {
             return;
         }
         let Some(field) = InlineField::of_key(key) else {
-            self.picker = Some(Picker {
-                key,
-                creation: None,
-            });
+            self.picker = Some(key);
             return;
         };
         self.picker = None;
@@ -1097,9 +1115,16 @@ impl Reader {
         self.editing && self.open_fields().next().is_none()
     }
 
-    /// The controls that change the values show. An open field keeps them.
+    /// The controls that change the values show. An open field and a linked note that waits for
+    /// `Create and link` keep them.
     pub fn edits_values(&self) -> bool {
-        self.editing || self.open_fields().next().is_some()
+        let owner = self.campaign.as_ref().map(|campaign| campaign.id);
+        let links = || {
+            owner
+                .zip(self.showing())
+                .is_some_and(|owner| self.texts.links.borrow().contains_key(&owner))
+        };
+        self.editing || self.open_fields().next().is_some() || links()
     }
 
     pub fn choose_place(&mut self, at: usize) {
@@ -1113,10 +1138,9 @@ impl Reader {
     }
 
     pub fn pick(&mut self, act: PickAct) {
-        let (Some((_, index, _)), Some(picker)) = (self.shown(), &self.picker) else {
+        let (Some((_, index, _)), Some(key)) = (self.shown(), self.picker) else {
             return;
         };
-        let key = picker.key;
         let done = match act {
             PickAct::Match(to) => {
                 let link = picked_link(&index, to, is_link_list(key));
@@ -1127,6 +1151,53 @@ impl Reader {
         };
         if let Err(why) = done {
             self.acts.refuse(why);
+        }
+    }
+
+    pub fn link_draft(&self, note: Uuid) -> Option<LinkDraft> {
+        let owner = (self.campaign.as_ref()?.id, note);
+        self.texts.links.borrow().get(&owner).cloned()
+    }
+
+    pub fn start_link(&mut self, note: Uuid, key: &'static str, creation: FieldCreation) -> bool {
+        let Some((campaign, index, at)) = self.shown() else {
+            return false;
+        };
+        let entry = &index.items[at].entry;
+        if entry.id != note || self.picker != Some(key) {
+            return false;
+        }
+        self.picker = None;
+        let mut links = self.texts.links.borrow_mut();
+        let std::collections::btree_map::Entry::Vacant(slot) = links.entry((campaign.id, note))
+        else {
+            self.acts.refuse("Create or discard the linked note first.");
+            return false;
+        };
+        slot.insert(LinkDraft {
+            source: entry.name.clone(),
+            key,
+            creation,
+        });
+        true
+    }
+
+    pub fn edit_link(&mut self, note: Uuid, edit: impl FnOnce(&mut FieldCreation)) {
+        if let Some(campaign) = &self.campaign
+            && let Some(link) = self.texts.links.borrow_mut().get_mut(&(campaign.id, note))
+        {
+            edit(&mut link.creation);
+        }
+    }
+
+    pub fn create_link(&mut self, note: Uuid) {
+        if self.showing() == Some(note)
+            && let Some(link) = self.link_draft(note)
+        {
+            match self.create(link.key, link.creation) {
+                Ok(()) => self.discard_waiting(note, Part::Link),
+                Err(why) => self.acts.refuse(why),
+            }
         }
     }
 

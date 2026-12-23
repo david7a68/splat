@@ -94,6 +94,8 @@ pub struct NoteState {
     /// Where the last click was in the note's content, and its byte.
     pub(super) last_click: Option<(Point<Pixels>, Stamped<NoteByte>)>,
     pub(super) goal: Option<Goal>,
+    /// Where Page Up or Page Down puts the caret once the page is drawn at its new place.
+    pub(super) turned: Option<Stamped<Point<Pixels>>>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) probe: SourceProbe,
     /// The empty line that waits for words. The last frame before a press gives it.
@@ -103,6 +105,7 @@ pub struct NoteState {
     pub(super) drop_area: Bounds<Pixels>,
     pub(super) held_drop: Option<super::pointer::HeldDrop>,
     pub(super) picker: super::links::Links,
+    /// The wrong words of this frame. Their lines are hidden while the DM does not write here.
     pub(super) marks: crate::gui::kit::spelling::Marks,
     pub(super) menu: Option<super::spelling::Popup>,
     pub(super) folded: super::folds::Kept,
@@ -234,6 +237,7 @@ impl NoteState {
             pointer: Pointer::Idle,
             last_click: None,
             goal: None,
+            turned: None,
             painted: None,
             probe: SourceProbe::default(),
             writing: None,
@@ -798,7 +802,8 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn follow(&mut self, now: &Snapshot) {
-        if self.cache == Some(now.revision) && self.edits.is_empty() {
+        let same = self.cache == Some(now.revision) && self.model.header() == now.header;
+        if same && self.edits.is_empty() {
             return;
         }
         self.take(false);
@@ -825,7 +830,7 @@ impl Ed<'_, '_> {
             if let Some(selection) = model.selection().filter(|_| !known) {
                 model.set_selection(model.caret(selection.head.get()));
             }
-            model.follow(&now.words, &path);
+            model.follow(&now.words, now.header, &path);
         });
         if let Some(view) = view {
             self.reveal = view;
@@ -868,7 +873,10 @@ impl Ed<'_, '_> {
             self.resume_name(&given.snapshot.words, place)
         });
         let headings = self.keep_folds(&given.snapshot);
-        self.marks = Default::default();
+        let menu = super::spelling::menu_id(&self.cx.entity());
+        let menu = crate::gui::kit::menu::is_open(&menu, self.window, self.cx);
+        let marked = menu || self.owns_keys(self.window, self.cx);
+        self.marks = crate::gui::kit::spelling::Marks::default().hidden(!marked);
         // The rows keep their heights while the pointer is held, so a drag selects what it points at.
         if !self.selecting() {
             let line = self.model.writing_line();
