@@ -9,7 +9,7 @@ kit::key_table::actions! {
     pub(super) RunKey, KEYS {
         Next [Chord::Ctrl("enter")] => "Next turn",
         Enter [Chord::Plain("enter")] =>
-            "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it once. Shift+F10 repeats an attack from the row menu",
+            "Go on with the armed action, as the button with this key says. With an amount: damage the targets. +5 heals, \u{2212}7 damages, =20 sets HP",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
         TempHp [Chord::Alt("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
@@ -20,7 +20,7 @@ kit::key_table::actions! {
         Target [Chord::Plain("space"), Chord::Click(Held::Ctrl)] =>
             "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
         Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
-        RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu, including repeat attacks and saves",
+        RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu, including rolls and saves",
         Escape [Chord::Plain("escape")] =>
             "Leave the amount on its row, close Conditions, stop the armed action or return to the current turn",
         Conditions [Chord::Plain("c")] =>
@@ -30,8 +30,9 @@ kit::key_table::actions! {
             "Cast the keyboard row\u{2019}s concentration spell that rolls nothing; again for the next",
         Absent [Chord::Alt("a")] => "Mark absent or present",
         Effect [Chord::Plain("e")] => "Effect on the keyboard row",
-        HitOffer [Chord::Plain("i")] => "If it hits: put the offered damage in the amount",
-        Arm [Chord::CtrlDigit] => "Arm an action; Enter or a click uses it on a row; Escape stops",
+        Hit [Chord::Plain("i")] => "Make the attack a hit",
+        Miss [Chord::Plain("m")] => "Make the attack a miss",
+        Arm [Chord::CtrlDigit] => "Arm an action for one use; Enter or a click uses it on a row; Escape stops",
         ArmedClick [Chord::Click(Held::Shift)] => "With an action armed, roll with advantage",
         AddToFight [Chord::Ctrl("g")] => "Add to fight",
         Dice [Chord::CtrlShift("d")] => "Open Dice beside Lookup or Notes in a narrow window",
@@ -41,7 +42,7 @@ kit::key_table::actions! {
 
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
-        "A letter alone never changes the fight. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes.",
+        "A letter alone never deals damage and never moves the turn. A digit goes to Amount, also from Conditions and Lookup. Undo edits Amount first. When Notes is open, words that you type in the page go to Notes.",
     )]
 }
 
@@ -149,10 +150,10 @@ fn take_key(
         cx.notify();
         return;
     }
-    if action == RunKey::Next && event.is_held {
+    let free = matches!(place, Place::Roster | Place::Amount);
+    if event.is_held && (action == RunKey::Next || action == RunKey::Enter && free) {
         return cx.stop_propagation();
     }
-    let free = matches!(place, Place::Roster | Place::Amount);
     if action == RunKey::AddToFight && run.takes_arrivals() {
         super::arrivals::open(root, window, cx);
         cx.stop_propagation();
@@ -226,6 +227,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
                 run.disarm();
             } else if let Some(current) = run.current()
                 && (run.page.selected != current
+                    || run.panel_row() != current
                     || !run.page.also.is_empty()
                     || run.keyboard_mark().is_some())
             {
@@ -255,7 +257,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::Concentration => run.toggle_concentration(run.key_row()),
         RunKey::Cast => return run.cast_next(run.key_row()),
         RunKey::Absent => run.toggle_presence(run.key_row()),
-        RunKey::HitOffer if run.hit_offer().is_some() => run.take_hit_offer(),
+        RunKey::Hit => run.make_it(true),
+        RunKey::Miss => run.make_it(false),
         _ => return false,
     }
     true
