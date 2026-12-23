@@ -383,12 +383,15 @@ pub fn passed(state: &super::State, spans: &[(i64, i64)]) -> Vec<String> {
         let passed = timed
             .iter()
             .filter(|(count, _)| from >= count && to < count);
-        Vec::from_iter(passed.map(|(_, condition)| format!("{}.", condition.words())))
+        Vec::from_iter(passed.map(|(_, condition)| condition.words()))
     };
     spans.iter().flat_map(own).collect()
 }
 
+/// The counters of the words that the reader shows. A counter says its paragraph there, and the
+/// reader finds it by that number.
 pub fn from_stat_block(body: &str) -> Vec<Condition> {
+    let body = &*splat_content::content::uses::without_comments(body);
     let counter = |name: &str, time, from| {
         let own = Clock {
             by: None,

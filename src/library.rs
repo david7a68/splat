@@ -600,12 +600,6 @@ impl Library {
         true
     }
 
-    pub fn peek_open(&mut self) {
-        if let Some(at) = self.open {
-            self.peek_at(at);
-        }
-    }
-
     pub fn peek_id(&self) -> Option<Uuid> {
         match self.peek.as_ref()? {
             Peek::File(file) => Some(file.id),

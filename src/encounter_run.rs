@@ -2070,6 +2070,7 @@ mod tests {
         );
         run.play(Command::Next);
         assert!(run.last_log().ends_with("’s turn. Lair action at 12."));
+        assert!(reminders(&run).unwrap().starts_with("Lair action at 12"));
         // The start of the drake's turn: every use back, and the spent breath rolls.
         run.fixture_state().random = Random::controlled([6]);
         for _ in 0..2 {
@@ -2080,6 +2081,7 @@ mod tests {
                 names[0]
             )));
             assert!(line.contains("’s turn. Rally at 25.") && !line.contains("Lair action"));
+            assert_eq!(reminders(&run), Some("Rally at 25".into()));
             assert_eq!(
                 counters(&run),
                 ["Legendary actions 2 of 2", "Fire Breath ready"]
@@ -2648,8 +2650,14 @@ mod tests {
         }
         let count = old["state"].as_object_mut().unwrap().remove("count");
         assert_eq!(count, Some(15.into()));
+        assert_eq!(
+            old["state"].get("said"),
+            None,
+            "an empty list is not written"
+        );
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let mut old = Run::open(&path, campaign).unwrap();
+        assert!(old.state().said.is_empty());
         for hurt in [false, true] {
             if hurt {
                 old.play(Command::Damage(0, 99));
@@ -2672,6 +2680,9 @@ mod tests {
             for turn in turns {
                 next_turns(&mut old, 1);
                 assert_eq!(*old.last_log(), format!("Round 1: {turn}"), "to {total}");
+                let said = turn.split("turn. ").nth(1).unwrap().trim_end_matches('.');
+                let read = close_and_reopen(&mut old, campaign);
+                assert_eq!(read.state().said, [said], "to {total}, read again");
             }
             (0..=turns.len()).for_each(|_| old.undo());
         }
@@ -4116,14 +4127,21 @@ mod tests {
                 assert_eq!(json(run), before, "{case}: Undo");
                 run.redo();
                 assert_eq!(json(run), after, "{case}: Redo");
+                let bells = |text: &str| {
+                    let bells = text.split("Bell ").skip(1);
+                    let bells = bells.map(|bell| bell[5..].split('.').next().unwrap().parse());
+                    bells.collect::<Result<Vec<i64>, _>>().unwrap()
+                };
+                let shown = bells(&run.state().said.join(". "));
                 let new = run.state().log[lines..].join(" ");
-                let bells = new.split("Bell ").skip(1);
-                let bells = bells.map(|bell| bell[5..].split('.').next().unwrap().parse().unwrap());
-                let bells = Vec::<i64>::from_iter(bells);
+                let bells = bells(&new);
                 if new.contains("’s turn.") || !bells.is_empty() {
                     let total = run.row(run.current().unwrap()).initiative;
                     turns.push((total.unwrap(), bells));
                 }
+                // The reminders of the turn stay on screen until the next one.
+                let said = turns.last().map_or(&[][..], |(_, bells)| bells);
+                assert_eq!(shown, said, "{case}");
             };
             for command in [Begin, Next].into_iter().take(played).chain(changes) {
                 act(&mut run, command);

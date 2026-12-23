@@ -342,7 +342,7 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
 
         // The other session is open in Prep, and the DM looks at a later section of this one.
         look(&mut shell);
-        shell.click_through(&["id:play-current", "Open threads"]);
+        shell.choose_menu("Sections", "Open threads");
         shell.press("alt-5 enter");
         assert!(footer_words(&mut shell).contains(earlier));
         fight_by(&mut shell, way);
@@ -372,7 +372,7 @@ fn a_fight_from_the_screen_takes_its_session_in_play() {
         shell.click("DM screen");
         shell.expect_absent(started, "the line ends with the page");
         shell.expect_absent(earlier, "and the refusal before it");
-        shell.expect_bounds("Current scene · Open threads", "the look before play stays");
+        assert_eq!(shell.section_title(), "Open threads", "the look stays");
         if ["bar", "menu", "Lookup"].contains(&way) {
             pause(&mut shell);
             fight_by(&mut shell, way);

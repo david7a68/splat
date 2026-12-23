@@ -9,6 +9,7 @@ use crate::gui::pages::sessions::tests::{
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS,
 };
+use crate::world::files::{Note, Rename};
 use gpui::{point, px};
 use serde_json::json;
 use splat::character::stable_id;
@@ -1224,6 +1225,20 @@ fn new_notes_start_in_their_world_template() {
     assert!(!shell.campaign().path.join(file).exists());
     assert_eq!(read(&mut shell, BOARD), before);
     shell.expect_no_target("Undo add card", "the card went with its note");
+
+    // Undo the placement and its note separately. Redo cannot bring back a broken card.
+    shell.type_in("Add note", "South jetty");
+    shell.choose_menu("Create by type", "Location");
+    let (file, ..) = last_card(&mut shell);
+    shell.click("Undo add card");
+    assert_eq!(read(&mut shell, BOARD), before);
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    assert!(!shell.campaign().path.join(&file).exists());
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), before, "Redo needs the note");
+    shell.expect_contains(&format!("Splat cannot find {file}."));
 }
 
 #[test]
@@ -1360,7 +1375,12 @@ fn a_double_click_places_a_card() {
     assert_eq!(at, (936, 312));
     assert!(text.contains("Old quay]]'"), "{text}");
     assert!(text.contains("## Description\n\nVisible at low tide.\n"));
+    let placed = read(&mut shell, BOARD);
     shell.click("Undo add card");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), placed, "the note still exists");
+    shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), original);
     assert_eq!(
         read(&mut shell, &file),
@@ -2589,6 +2609,39 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     let original = read(&mut shell, BOARD);
     let note = read(&mut shell, MARA);
     shell.click("Card Mara Venn");
+    // Five separate releases make five steps, with one result on the canvas.
+    let mut positions = vec![original.clone()];
+    for x in 1..=5 {
+        shell.press("right");
+        assert_eq!(board(&mut shell).card("mara").unwrap().x, 16 * x);
+        positions.push(read(&mut shell, BOARD));
+    }
+    assert!(
+        !shell.has_text(|words| words.contains("older result")),
+        "one result for this board"
+    );
+    shell.click("Undo move card");
+    assert_eq!(read(&mut shell, BOARD), positions[4]);
+    for (key, steps) in [
+        ("ctrl-z", vec![3, 2, 1, 0]),
+        ("ctrl-shift-z", vec![1, 2, 3, 4, 5]),
+    ] {
+        for step in steps {
+            shell.press(key);
+            assert_eq!(read(&mut shell, BOARD), positions[step], "{key} to {step}");
+        }
+    }
+    shell.click("Party");
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    shell.capture("world-canvas__undo-away__1200x800");
+    assert_eq!(read(&mut shell, BOARD), positions[5]);
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), positions[4]);
+    shell.click("World");
+    shell.press("ctrl-z ctrl-z ctrl-z ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Card Mara Venn");
     shell.choose_menu("More actions for Low water", "Rename canvas…");
     shell.replace_in("Canvas name", "High?water/");
     shell.press("enter");
@@ -2606,10 +2659,40 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click_starting("Undo rename");
     assert_eq!(read(&mut shell, BOARD), original);
     let path = shell.campaign().path.join(BOARD);
+    shell.press("ctrl-shift-z");
+    shell.expect_unclipped("More actions for High water");
+    assert!(!path.exists() && read(&mut shell, "Canvases/High water.canvas") == original);
+    shell.press("ctrl-z");
     shell.choose_menu("More actions for Low water", "Remove canvas");
     assert!(!path.exists() && read(&mut shell, MARA) == note);
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), original);
+    // Reuse the path, free it and put the original tab back, in both directions.
+    shell.choose_menu("More actions for Low water", "Remove canvas");
+    shell.type_in("New canvas", "Low water");
+    shell.press("enter");
+    let blank = read(&mut shell, BOARD);
+    shell.click_starting("Undo create");
+    assert!(!path.exists());
+    shell.click_starting("Undo remove");
+    assert!(
+        path.exists() && read(&mut shell, BOARD) == original,
+        "Undo must restore the removed canvas when its name is free again"
+    );
+    shell.expect_unclipped("Card Mara Venn");
+    for (key, expected) in [
+        ("ctrl-shift-z", None),
+        ("ctrl-shift-z", Some(&blank)),
+        ("ctrl-z", None),
+        ("ctrl-z", Some(&original)),
+    ] {
+        shell.press(key);
+        assert_eq!(fs::read_to_string(&path).ok().as_ref(), expected, "{key}");
+        assert_eq!(
+            shell.has_target("Card Mara Venn"),
+            expected == Some(&original)
+        );
+    }
     // Another canvas took the name: Undo keeps it and says why.
     shell.choose_menu("More actions for Low water", "Remove canvas");
     shell.type_in("New canvas", "Low water");
@@ -2618,6 +2701,8 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     shell.click("1 older result");
     shell.click_starting("Undo remove");
     assert_eq!(read(&mut shell, BOARD), new);
+    shell.expect_contains("Low water.canvas already exists");
+    shell.capture("world-canvas__undo-name-in-use__1200x800");
     shell.choose_menu("More actions for Low water", "Remove canvas");
     shell.click("Party");
     Board::create(&shell.campaign().path, "Outer harbour").unwrap();
@@ -2667,9 +2752,32 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             let kept = changed && leave != "reload";
             assert_eq!(shell.has_target("Resume label"), kept, "{leave}");
             if kept {
-                shell.click("Resume label");
-                shell.press("ctrl-a ctrl-c");
-                shell.expect_clipboard(&words, leave);
+                // A rename of the note writes each canvas, so it waits for the label, also for one
+                // that is empty now.
+                let waits = format!("{BOARD} has unsaved words. Save or discard them first.");
+                for left in [&*words, ""] {
+                    let refused = shell.update(|root, _, _| {
+                        let mut labels = root.pages.canvas.label_uses();
+                        assert_eq!(labels.next().unwrap().words, format!("Goes home?\n{left}"));
+                        drop(labels);
+                        crate::gui::pages::world::protect(root);
+                        let index = root.app.lookup.index().unwrap();
+                        let note = Note::of(&index, stable_id(MARA)).unwrap();
+                        let words = "Mara Vane".into();
+                        let files = &mut root.app.world_page.files;
+                        files.rename = Some(Rename { note, words });
+                        files.submit_rename(false);
+                        files.rename = None;
+                        files.error.take()
+                    });
+                    assert_eq!(refused.as_ref(), Some(&waits), "{left}");
+                    shell.click("Resume label");
+                    if !left.is_empty() {
+                        shell.press("ctrl-a ctrl-c");
+                        shell.expect_clipboard(left, leave);
+                        shell.press("backspace escape");
+                    }
+                }
                 shell.click("Cancel");
             }
             assert_eq!(read(&mut shell, BOARD), original);
@@ -2695,6 +2803,12 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
             shell.press("enter");
             shell.expect_no_target("Resume label", "a new canvas has no labels");
             shell.click_starting("Undo create");
+            shell.press("ctrl-z");
+            shell.click("Resume label");
+            shell.press("ctrl-a ctrl-c");
+            shell.expect_clipboard("At sunrise", "the old canvas keeps its own label");
+            shell.press("escape ctrl-shift-z");
+            assert!(!shell.campaign().path.join(copy).exists());
             continue;
         }
         if reuse == "outside" {
@@ -2940,6 +3054,17 @@ fn an_outside_change_of_the_canvas_shows() {
     write(&mut shell, BOARD, r#"{"nodes":[]}"#);
     shell.focus_window_again();
     shell.expect_no_target("Card Mara Venn", "removed outside Splat");
+
+    shell.choose_menu("More actions for Low water", "Remove canvas");
+    shell.click_starting("Undo remove");
+    write(&mut shell, BOARD, &original);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Low water.canvas changed on disk");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "Redo keeps the outside edit"
+    );
 }
 
 #[test]

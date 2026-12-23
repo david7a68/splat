@@ -275,10 +275,9 @@ fn item_facts(item: &Value) -> Vec<(String, String)> {
 
 fn first_line(item: &Item) -> String {
     let summary = item.summary();
+    let body = splat::content::generated::searched_body(&item.entry);
     let line = if summary.is_empty() {
-        item.entry
-            .body
-            .lines()
+        body.lines()
             .map(|line| line.trim().trim_end_matches('\\').trim())
             .find(|line| {
                 !line.is_empty()

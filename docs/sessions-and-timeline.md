@@ -50,7 +50,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Ctrl+Shift+O** to find another note by number, date, title or text.
 - To change the title or number, choose **Rename…** from the menu at the end of
   the header. To change the date, select it beside the title. Enter a date as
-  YYYY-MM-DD. Use Up or Down to change the date by one day. Select **Save
+  YYYY-MM-DD, `today`, or a day and a month such as `3 January`. Splat shows the
+  full date under the fields. Use Up or Down to change the date by one day. Select **Save
   session**, press Ctrl+S or press Enter to apply all three fields. Escape keeps
   the draft for later. **Cancel** discards the edit, with Undo.
 - Press **Ctrl+N**, or choose **New session…** from the menu at the end of the
@@ -110,9 +111,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   link elsewhere in the note is not planned. If the note has none, Splat adds
   `Plan for tonight` when you add a fight or a scene, and says so. Tick, change and
   move the scenes in the note.
-- Select **Events** above the draft to see the session’s events and planned fights. It stays open
-  when you change sessions. With an event open, choose **Shorter list**
-  to make room for writing, or **Taller list** to restore the split.
+- Select **Events** above the draft, or press `Ctrl+Shift+E`, to see the session’s events and
+  planned fights. It stays open when you change sessions. The events and the note are one page:
+  scroll down to write. The line that you type stays where it is when an event comes or goes.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,
@@ -146,6 +147,10 @@ Play continues between fights and after you stop recording. Select **End play**
 on the Session page or in the play bar to finish. If Splat closes during play, it opens
 that session again. Choose **Resume session** to go on or **End play** to finish.
 **Play session** asks first when you already played a session with a past date.
+
+On the DM screen, the **Current section** tile shows one section of the session’s note, with its name as the
+title. Go to the next or the previous section with the buttons in the title, or press **Ctrl+Shift+Page Down**
+and **Ctrl+Shift+Page Up** from any tile. Select **Sections** to choose one. **Enter** on the tile opens the note there.
 
 ### Starting HP and rests
 

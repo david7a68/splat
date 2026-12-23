@@ -45,16 +45,48 @@ fn matches_keep_whole_characters_and_words() {
 }
 
 fn part(id: &'static str, places: &[usize]) -> Part {
-    let found = places.iter().map(|at| Match {
-        block: *at,
-        place: Place::Words(*at..at + 3),
-        anchor: *at,
-        source: None,
-    });
+    let found = places
+        .iter()
+        .map(|at| Match::new(*at, Place::Words(*at..at + 3), *at, None));
     Part {
         id: ElementId::Name(id.into()),
+        folds: Vec::new(),
         found: Rc::new(Revised::new(found.collect())),
         replace: None,
+    }
+}
+
+/// Replace is on only while the reader has a text to change. Each time that it comes on, it starts
+/// at a match in the text.
+#[test]
+fn replace_is_on_while_there_is_a_text() {
+    let text = |places| Part {
+        replace: Some(Replacer {
+            editor: EntityId::from(1),
+            apply: Rc::new(|_, _, _, _, _| Replaced::Changed),
+            edit: Rc::new(|_, _, _| false),
+        }),
+        ..part("text", places)
+    };
+    let mut state = State {
+        open: true,
+        with: Some(String::new()),
+        ..State::default()
+    };
+    state.search("ash".into(), FindOptions::default());
+    let values = || part("values", &[0, 9]);
+    for (drawing, editable, current) in [
+        (vec![values(), part("rules", &[4])], false, Some(0)),
+        // The values are out from the next frame on.
+        (vec![values(), text(&[4, 40])], true, None),
+        (vec![text(&[4, 40])], true, Some(0)),
+        (vec![values()], false, Some(0)),
+        (vec![values(), text(&[])], true, None),
+        (vec![text(&[])], true, None),
+    ] {
+        state.drawing = drawing;
+        state.count(editable);
+        assert_eq!((state.replaces(), state.current), (editable, current));
     }
 }
 
@@ -70,6 +102,7 @@ fn the_current_match_is_kept_by_what_it_is() {
         Some(Held {
             part: Owner::Part(ElementId::Name("note".into())),
             from,
+            number: 0,
             moved: true,
         })
     };
@@ -86,12 +119,34 @@ fn the_current_match_is_kept_by_what_it_is() {
     ] {
         state.held = held.or(state.held.take());
         state.drawing = vec![part("other", drawing[0]), part("note", drawing[1])];
-        state.count();
+        state.count(false);
         assert_eq!(state.current, current, "{drawing:?}");
     }
     let reversed = vec![part("note", &[4]), part("other", &[0, 9])];
     state.held = held_after(7);
     state.drawing = reversed;
-    state.count();
+    state.count(false);
     assert_eq!(state.current, Some(1), "the next document");
+    // Two matches in one drawn row of fields have the place of the row. The number tells them apart
+    // while the parts stay. With another part, it is the first one of the row.
+    let row = || part("note", &[4, 4, 20]);
+    (state.current, state.held) = (Some(1), None);
+    let other = || part("other", &[0, 9]);
+    for (drawing, current) in [
+        (vec![row()], 1),
+        (vec![row()], 1),
+        (vec![other(), row()], 2),
+    ] {
+        state.drawing = drawing;
+        state.count(false);
+        assert_eq!(state.current, Some(current), "a match in the row");
+    }
+    // A number that the page gives is for the text that comes, also when the same parts are there.
+    let note = || part("note", &[4, 20, 40]);
+    state.drawing = vec![other(), note()];
+    state.count(false);
+    (state.current, state.held) = (Some(2), None);
+    state.drawing = vec![part("other", &[0]), note()];
+    state.count(false);
+    assert_eq!(state.current, Some(2), "the number of the page");
 }

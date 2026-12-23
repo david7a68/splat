@@ -112,7 +112,10 @@ pub(super) fn render(
     let blocked = library.new_entry_blocked(campaigns);
     let packages = kit::clicked(cx, |root| root.app.library.toggle_package_form());
     let manage = "Manage packages…";
+    let scope = library.loaded.is_some();
+    let scope = scope.then(|| super::list::scope_menu(root, cx));
     let header = kit::Header::new("Library")
+        .scope(scope, super::SCOPE_WIDTH, window)
         .count((total > 0).then(|| crate::design::count(total, "entry", "entries")))
         .status(issues(root, index, cx))
         .main(

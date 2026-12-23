@@ -179,16 +179,41 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
         files(),
         [before.replace("- [ ] Long", "- [x] Long"), unread]
     );
-    let redo_in_fight = |shell: &mut Shell, undo: &str| {
-        shell.click(undo);
-        assert_eq!(rests(shell), 0);
+    shell.click("Party");
+    let old = "From the sheet, which says 58/62 HP. A long rest in Splat fills only HP.";
+    shell.expect_words(old);
+    shell.capture("screen-rest-one__02-party__1920x1080");
+    shell.click("DM screen");
+    // Lookup has the values of the Party page after the rest and after its Undo.
+    shell.press("ctrl-k");
+    shell.expect_index();
+    crate::gui::pages::lookup::tests::read(&mut shell, &name);
+    let hp = |shell: &mut Shell, words: &str| {
+        let line = shell.expect_bounds("Sheet comparisons", "the member's numbers");
+        let inside = |text: &str, at: gpui::Bounds<_>| text == words && line.contains(&at.center());
+        assert!(shell.unique_text(inside).is_some(), "HP {words}");
+    };
+    hp(&mut shell, "62");
+    shell.expect_contains("HP after the long rest");
+    shell.expect_words(old);
+    shell.capture("screen-rest-one__03-lookup__1920x1080");
+    shell.click("Undo add Long rest");
+    assert_eq!(rests(&mut shell), 0);
+    hp(&mut shell, "58");
+    shell.expect_contains("HP from the sheet");
+    assert!(!shell.shows_text(old));
+    shell.press("ctrl-k escape");
+    shell.click("Party");
+    assert!(!shell.has_text(|words| words.contains("A long rest in Splat")));
+    shell.click("DM screen");
+    let redo_in_fight = |shell: &mut Shell| {
         playing(shell);
         shell.show_page(Page::Timeline);
         shell.press("ctrl-shift-z");
         shell.expect_contains("Close the open fight before a rest.");
         assert_eq!(rests(shell), 0, "Redo also checks the open fight");
     };
-    redo_in_fight(&mut shell, "Undo add Long rest");
+    redo_in_fight(&mut shell);
     shell.click("DM screen");
     shell.click(LONG);
     assert!(rests(&mut shell) == 0, "an open fight blocks a rest");
@@ -202,7 +227,9 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.update_app(|app| app.settings.simulate(NotConnected));
     shell.click("id:screen-table-4:wide-view-party-short");
     assert_eq!(count(&mut shell, Event::ShortRest), 1);
-    redo_in_fight(&mut shell, "Undo add Short rest");
+    shell.click("Undo add Short rest");
+    assert_eq!(rests(&mut shell), 0);
+    redo_in_fight(&mut shell);
 
     // Restoring an old rest is not taking a new one.
     let id = shell.update_app(|app| {

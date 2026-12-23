@@ -961,7 +961,24 @@ fn child(id: &ElementId, name: String) -> ElementId {
 
 impl RenderOnce for Markdown {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let reader = super::find::of_reader(window, cx).filter(|_| self.find.is_none());
+        let lined = reader.as_ref().is_some_and(|(_, lined)| *lined);
+        self.find = self.find.take().or(reader.map(|(find, _)| find));
+        if let Some(find) = self.find.as_ref().filter(|_| self.replace.is_some()) {
+            find.takes_changes(window, cx);
+        }
         let kept = self.prepare(window, cx);
+        // One paragraph in a line of labels is a part of the line, which has the matches.
+        let blocks = kept.read(cx).blocks.clone();
+        let own = blocks
+            .iter()
+            .enumerate()
+            .find_map(|(at, block)| match block {
+                Block::Paragraph(p) if lined => Some((at, &p.words.text)),
+                _ => None,
+            });
+        let line = own.and_then(|(at, words)| super::find::label(words, at, window, cx));
+        self.find = self.find.take().filter(|_| line.is_none());
         if let Some((words, act)) = kept.update(cx, |kept, _| kept.ticked.take())
             && let Some(on_task_press) = self.on_task_press.clone()
             && words == self.source
@@ -1017,6 +1034,7 @@ impl RenderOnce for Markdown {
         let presses = (self.on_press_source.is_some()
             || !self.selection.is_empty()
             || marks.is_some()
+            || line.is_some()
             || self.spelling.is_some()
             || self.probe.is_some())
         .then(|| Rc::new(source::Presses::default()));
@@ -1107,6 +1125,7 @@ impl RenderOnce for Markdown {
             },
             selection,
             marks,
+            line,
             jump,
             focused: kept.update(cx, |kept, _| kept.focused.take()).or(opener),
             on_width: Rc::new(move |width, window, cx| {

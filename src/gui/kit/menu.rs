@@ -993,6 +993,15 @@ impl<K: PartialEq + Debug + 'static> Dropdown<K> {
         focus(bool), density(Density),
     }
 
+    /// The width at which the closed menu shows its words whole.
+    pub(super) fn whole_width(&self, window: &Window) -> Pixels {
+        let frame = &self.frame;
+        let words = frame.trigger_label.as_ref().or(frame.words.as_ref());
+        let words = super::measure::width(window, frame.ty, words.unwrap_or(&frame.placeholder));
+        let glyph = super::measure::icon_width(window, Type::Body, icons::DOWN);
+        words + S * 2. + XS + glyph + HAIRLINE_WIDTH * 2.
+    }
+
     /// The trigger's own words for one choice.
     pub fn trigger_label(mut self, key: K, label: impl Into<SharedString>) -> Self {
         if self.chosen.as_ref() == Some(&key) && self.frame.words.is_some() {
@@ -1064,7 +1073,7 @@ impl ChoiceFrame {
         let c = colors();
         let title = self.ty == Type::Title;
         let small = self.ty == Type::Small;
-        let one_line = title || self.one_line && !small;
+        let one_line = title || self.one_line;
         let clipped = one_line || small || self.trigger_label.is_some();
         let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
@@ -1076,12 +1085,18 @@ impl ChoiceFrame {
             Some(words) => (words, c.text),
             None => (self.placeholder.clone(), c.faint),
         };
+        // A label that adds to the choice says it all: the hint and a screen reader have it whole.
+        let adds = |label: &SharedString| label.contains(&*words);
+        let whole = self.trigger_label.clone().filter(adds);
+        let whole = whole.unwrap_or_else(|| words.clone());
         let value = div()
             .when(!title, |text| text.flex_1())
             .min_w_0()
             .ty(self.ty)
             .text_color(ink)
-            .when(small, |text| text.line_clamp(2).text_ellipsis())
+            .when(small && !one_line, |text| {
+                text.line_clamp(2).text_ellipsis()
+            })
             .when(one_line, |text| text.truncate());
         let value = match self.trigger_label {
             Some(label) => target(value, label.clone()).child(label),
@@ -1110,7 +1125,9 @@ impl ChoiceFrame {
             } else {
                 c.field_border
             })
-            .when_some(self.words, |trigger, words| trigger.aria_value(words))
+            .when(self.words.is_some(), |trigger| {
+                trigger.aria_value(whole.clone())
+            })
             .aria_placeholder(self.placeholder)
             .child(target(value, format!("{} value", self.name)))
             .child(super::icon(
@@ -1124,10 +1141,10 @@ impl ChoiceFrame {
             false => target(trigger, format!("{} (locked)", self.name)),
         };
         let hint = match (self.blocked, self.shortcut) {
-            (Some(reason), _) if clipped => Some(format!("{words} · {reason}").into()),
+            (Some(reason), _) if clipped => Some(format!("{whole} · {reason}").into()),
             (Some(reason), _) => Some(reason),
-            (None, Some(chord)) => Some(format!("{words} ({chord})").into()),
-            (None, None) => clipped.then_some(words),
+            (None, Some(chord)) => Some(format!("{whole} ({chord})").into()),
+            (None, None) => clipped.then_some(whole),
         };
         let id = self.id.clone();
         let press = super::button::Press {

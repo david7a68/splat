@@ -1,7 +1,8 @@
 //! The band under the grid: the grids' names, and the page's own buttons.
+use super::tiles::current;
 use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Kind, Rect, ShownGrid};
+use crate::screen::{self, Rect, ShownGrid};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -85,38 +86,21 @@ pub(super) fn render(
     column.child(band).into_any_element()
 }
 
+/// The way to the section of play behind another tab. A grid without the tile has no offer.
 fn current_section(
-    root: &mut SplatRoot,
+    root: &SplatRoot,
     shown: &ShownGrid,
-    cx: &mut Context<SplatRoot>,
+    cx: &Context<SplatRoot>,
 ) -> Option<kit::Button> {
-    let is_reader = |kind: &Kind| *kind == Kind::CurrentScene;
-    let visible = shown.tiles().into_iter().any(|(key, tile)| {
-        super::selected(root, &key, tile).is_some_and(|tab| is_reader(&tab.kind))
-    });
-    if visible || !super::super::sessions::planner::has_current_section(root) {
-        return None;
-    }
-    let (tab, grid) = (shown.first_tab(is_reader), shown.grid.id.clone());
-    let label = match tab {
-        Some(_) => "Show current section",
-        None => "Add Current section tile",
-    };
-    let act = super::on_grid(cx, &shown.grid.id, false, move |root, window, cx| {
-        if let Some(tab) = &tab {
-            if super::tabs::choose(root, tab, window, cx) {
-                root.pages.screen.grid(&grid).reveal = Some(tab.tile.tile.clone());
-            }
-            return;
-        }
-        let kind = Some(Kind::CurrentScene);
-        let added = super::placement::add(root, &grid, kind, window, cx);
-        if let Some(key) = super::taken(root, added) {
-            super::arrange::focus(root, &key, window, cx);
+    let (tab, front) = current::tab(root, shown)?;
+    let show = super::on_grid(cx, &shown.grid.id, false, move |root, window, cx| {
+        // The button goes, so the tile takes the keyboard.
+        if current::reveal(root, &tab, window, cx) {
+            super::tabs::focus(root, &tab.tile, window, cx);
         }
     });
-    let button = kit::Button::quiet("screen-show-scene", label);
-    Some(button.density(Density::Read).on_click(act))
+    let button = kit::Button::quiet("screen-show-section", "Show current section");
+    (!front).then(|| button.density(Density::Read).on_click(show))
 }
 
 pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {

@@ -90,7 +90,7 @@ struct Splat {
     party_sheet_open: bool,
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
-    rail_preview: Option<(Option<Uuid>, rolls::RailPreview)>,
+    rail_preview: Option<(Option<Uuid>, rolls::NumberPreview)>,
     /// Notes closed for Lookup. They come back when it closes.
     notes_gave_way: bool,
     close_state: CloseState,
@@ -401,8 +401,8 @@ impl Splat {
             && open.campaign == active.id
         {
             self.encounters.restore_run(&open.path, active);
-            if let Some(run) = self.encounters.run() {
-                self.sessions.restore_run(run.id(), open.owner);
+            if let Some(run) = self.running_fight() {
+                self.sessions.restore_run(run, open.owner);
             }
         }
         saved
@@ -650,6 +650,7 @@ impl Splat {
             for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
                 reader.adopt_run_file(campaign.id, previous, run.id());
             }
+            self.sessions.adopt_run_file(previous, run.id());
         }
         Some(result)
     }
@@ -826,22 +827,7 @@ impl Splat {
     }
 
     fn number_preview(&self) -> Option<&rolls::NumberPreview> {
-        match &self.rail_preview.as_ref()?.1 {
-            rolls::RailPreview::Number(roll) => Some(roll),
-            rolls::RailPreview::SelectedSheet => None,
-        }
-    }
-
-    fn sheet_preview(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
-        let record = self.party.sheet(self.party.selected_sheet()?)?;
-        rolls::RollSource::sheet_preview(ctx, record)
-    }
-
-    fn rail_roll(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
-        self.rail_preview.as_ref()?;
-        self.number_preview()
-            .cloned()
-            .or_else(|| self.sheet_preview(ctx))
+        Some(&self.rail_preview.as_ref()?.1)
     }
 
     /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
@@ -1404,9 +1390,7 @@ impl Splat {
         ctx.put(requests::LINK_INDEX, index);
         self.encounters.poll(ctx, &self.campaigns);
         self.lookup.library_draft = self.library.dirty();
-        let running = self.encounters.run();
-        let running = running.filter(|run| run.state().phase == encounter_run::Phase::Running);
-        let running = running.map(encounter_run::Run::id);
+        let running = self.running_fight();
         // The sessions' poll can let go of a closing fight's session before it is written.
         let closing = self.sessions.running.is_some() && running.is_none();
         let closing = closing.then(|| self.sessions.run_destination());
@@ -1436,6 +1420,11 @@ impl Splat {
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);
         self.update_carry();
+    }
+
+    fn running_fight(&self) -> Option<Uuid> {
+        let run = self.encounters.run()?;
+        (run.state().phase == encounter_run::Phase::Running).then(|| run.id())
     }
 
     fn follow_fight(&mut self, closing: Option<Option<Uuid>>) {

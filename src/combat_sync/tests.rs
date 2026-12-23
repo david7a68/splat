@@ -81,7 +81,12 @@ impl Transport for Fake {
                 format!("limited/{}/{}", m.body["entityTypeId"], m.body["id"])
             }
             "/character/inspiration" => "inspiration".into(),
-            "/life/hp/bonus" => "hp_bonus".into(),
+            "/life/hp/bonus" => {
+                let bonus = |group: &Value| group["bonusHitPoints"].as_i64().unwrap();
+                let was = bonus(&self.remote.groups["hp_bonus"]);
+                self.remote.max_hp += bonus(&m.expected) - was;
+                "hp_bonus".into()
+            }
             "/inventory/item/quantity" | "/inventory/item/charge" => {
                 format!("item/{}", m.body["id"])
             }
@@ -104,6 +109,23 @@ impl Transport for Fake {
             Ok(())
         }
     }
+}
+/// One exchange with this sheet. A refresh only reads it.
+fn turn(sync: &mut CombatSync, wire: &mut Fake, refresh: bool) {
+    if refresh {
+        sync.check_now();
+    }
+    sync.dispatch(|request, _| {
+        let (sender, receiver) = mpsc::channel();
+        sender.send(request.send(wire)).unwrap();
+        receiver
+    });
+    sync.poll_exchange();
+}
+/// The two values of each question.
+fn asked(sync: &CombatSync) -> Vec<(String, String)> {
+    let rows = sync.conflict_rows().into_iter();
+    rows.map(|row| (row.splat, row.beyond)).collect()
 }
 #[test]
 fn party_delivers_delayed_replies_to_their_own_sheets() {
@@ -264,7 +286,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         assert_eq!(party.pending_sheets().count(), 2);
 
         // Keep in Splat only. Whether the next read runs automatically
-        // or by Read now, permission alone cannot send the edit.
+        // or by a refresh, permission alone cannot send the edit.
         party.choose(b.to_owned());
         let owner = party.selected_owner().unwrap();
         let sync = party.editor_mut(owner).unwrap();
@@ -354,6 +376,8 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
     let (denied, new_maximum) = (with(5, last.max_hp, false), with(5, 40, true));
     let (edit, none, free) = (&applied.groups, &last.groups, BTreeSet::new());
     let (known, timeout) = (Some(&last), Err("Timeout after send"));
+    let count = Count::of(8, Some(last.max_hp));
+    let counts = Counts::from([("hp".into(), [("removedHitPoints".into(), count)].into())]);
     let exchange =
         |baseline, target, blocked: &BTreeSet<String>, forced, reads: &[&Remote], reply| {
             let mut wire = Script {
@@ -361,7 +385,7 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
                 reply,
                 writes: 0,
             };
-            let got = exchange(&mut wire, baseline, target, blocked, forced).unwrap();
+            let got = exchange(&mut wire, baseline, (target, &counts), blocked, forced).unwrap();
             assert_eq!(wire.reads.len(), 0, "a read did not come");
             assert_eq!(got.remote.groups, reads.last().unwrap().groups);
             let blocked: BTreeSet<_> = got.blocked.into_keys().collect();
@@ -369,7 +393,7 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
         };
     for (name, baseline, target, forced, read) in [
         ("first sync", None, edit, false, &last),
-        ("Read now", known, edit, true, &last),
+        ("Refresh", known, edit, true, &last),
         ("regained permission", Some(&denied), edit, false, &last),
         ("inbound HP only", known, none, false, &external),
     ] {
@@ -393,6 +417,39 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
             assert_eq!(again.0, 0, "{name}: never sent a second time");
         }
     }
+
+    // The maximum falls under the DM's number, and comes back. The number stays, and nothing goes.
+    for (chosen, damage) in [(40, 0), (35, 5)] {
+        let mut sync = synced(&with(10, 40, true));
+        let hp = sync.editor().unwrap().life.remove(0);
+        sync.step(&hp, chosen);
+        for (max, refresh, splat, beyond) in [
+            (30, chosen == 40, format!("{chosen}"), "20/30"),
+            (40, false, format!("{chosen}/40"), "30/40"),
+        ] {
+            let mut wire = Fake::new(with(10, max, true));
+            turn(&mut sync, &mut wire, refresh);
+            let words = [splat, beyond.to_owned()].map(|hp| format!("{hp} HP, 3 temporary HP"));
+            assert_eq!(asked(&sync), [words.into()], "{chosen} of {max}");
+            assert!(wire.writes.is_empty());
+        }
+        sync.keep_local("hp");
+        let mut wire = Fake::new(with(10, 40, true));
+        turn(&mut sync, &mut wire, false);
+        assert_eq!(wire.writes[0].body["removedHitPoints"], damage);
+        assert!(!sync.pending_changes());
+    }
+    // The DM raises the maximum together with the HP. Splat's own write moves the limit.
+    let mut wire = Fake::new(full_remote(true));
+    let mut sync = synced(&wire.remote);
+    let life = sync.editor().unwrap().life;
+    for (label, more) in [("Current HP", 2), ("Maximum HP modifier", 5)] {
+        let step = life.iter().find(|step| step.label == label).unwrap();
+        sync.step(step, step.value + more);
+    }
+    turn(&mut sync, &mut wire, false);
+    assert_eq!((wire.writes.len(), wire.remote.max_hp), (2, 35));
+    assert!(asked(&sync).is_empty() && !sync.pending_changes());
 }
 #[test]
 fn conditions_use_real_ids_level_and_total_hp_with_separate_delete() {
@@ -429,9 +486,10 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
     desired.get_mut("slots").unwrap()["level1"] = 2.into();
     desired.get_mut("pact").unwrap()["level2"] = 2.into();
     desired.get_mut("limited/21/20").unwrap()["uses"] = 1.into();
+    let values = (&desired, &Counts::new());
     let mut fake = Fake::new(r.clone());
     assert!(
-        exchange(&mut fake, Some(&r), &desired, &BTreeSet::new(), false)
+        exchange(&mut fake, Some(&r), values, &BTreeSet::new(), false)
             .unwrap()
             .blocked
             .is_empty()
@@ -447,9 +505,144 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
     // D&D Beyond refuses one value: the others still go, and only that one needs review.
     let mut fake = Fake::new(r.clone());
     fake.refuses = Some("/action/limited-use");
-    let sent = exchange(&mut fake, Some(&r), &desired, &BTreeSet::new(), false).unwrap();
+    let sent = exchange(&mut fake, Some(&r), values, &BTreeSet::new(), false).unwrap();
     assert_eq!(sent.blocked.keys().collect::<Vec<_>>(), ["limited/21/20"]);
     assert_eq!(fake.writes.len(), 2);
+
+    // The DM sets what is left, and the sheet can get another limit before the value goes. A
+    // draft from before this version knows only what is spent.
+    let key = "limited/21/20";
+    let of = |most: Option<i64>| {
+        let mut read = r.clone();
+        read.limits.extend(most.map(|most| (key.to_owned(), most)));
+        read
+    };
+    for (before, after, chosen, restart, question, goes) in [
+        (Some(3), Some(3), 1, "", None, Some(2)),
+        (
+            Some(3),
+            Some(4),
+            1,
+            "",
+            Some(("1 left", "4 of 4 left")),
+            Some(3),
+        ),
+        (
+            Some(4),
+            Some(2),
+            3,
+            "",
+            Some(("3 left", "2 of 2 left")),
+            None,
+        ),
+        (Some(3), None, 1, "", Some(("1 left", "0 spent")), Some(2)),
+        (
+            None,
+            Some(4),
+            2,
+            "",
+            Some(("2 spent", "4 of 4 left")),
+            Some(2),
+        ),
+        (None, None, 2, "", None, Some(2)),
+        (
+            Some(3),
+            Some(3),
+            1,
+            "draft",
+            Some(("1 of 3 left", "3 of 3 left")),
+            Some(2),
+        ),
+        (
+            Some(3),
+            Some(4),
+            1,
+            "draft",
+            Some(("1 left", "4 of 4 left")),
+            Some(3),
+        ),
+        (
+            Some(3),
+            Some(4),
+            1,
+            "old draft",
+            Some(("2 spent", "4 of 4 left")),
+            Some(2),
+        ),
+    ] {
+        for refresh in [false, true] {
+            let case = format!("{chosen}: {before:?}, {after:?}, {restart}, refresh {refresh}");
+            let mut sync = synced(&of(before));
+            let sections = sync.editor().unwrap().sections;
+            let mut steps = sections.iter().flat_map(|section| &section.things[0].1);
+            sync.step(steps.find(|step| step.key == key).unwrap(), chosen);
+            if !restart.is_empty() {
+                let mut draft = serde_json::to_value(sync.sheet_edits()).unwrap();
+                if restart == "old draft" {
+                    draft.as_object_mut().unwrap().remove("counts").unwrap();
+                }
+                sync = CombatSync::default();
+                sync.start();
+                sync.restore_edits(serde_json::from_value(draft).unwrap());
+            }
+            let mut wire = Fake::new(of(after));
+            turn(&mut sync, &mut wire, refresh);
+            let words = question.map(|(splat, beyond)| (splat.to_owned(), beyond.to_owned()));
+            assert_eq!(asked(&sync), Vec::from_iter(words), "{case}");
+            if question.is_some() {
+                assert!(wire.writes.is_empty(), "{case}");
+                sync.keep_local(key);
+            }
+            turn(&mut sync, &mut wire, false);
+            let went = wire.writes.iter().map(|write| write.body["uses"].as_i64());
+            assert_eq!(
+                went.collect::<Vec<_>>(),
+                Vec::from_iter(goes.map(Some)),
+                "{case}"
+            );
+            assert!(!sync.pending_changes(), "{case}");
+        }
+    }
+
+    // The question names each slot level that the answer settles: one that the player changed, and
+    // one that the DM set against another limit, also when it comes to the same count.
+    let slots = |pools: [(i64, i64); 2]| {
+        let mut read = r.clone();
+        let mut record = crate::test_support::sheets::HEROES[0].snapshot().unwrap();
+        for (level, (max, spent)) in (1..).zip(pools) {
+            let name = format!("spell_slots_{level}");
+            let pool = serde_json::from_value(json!({"name": name, "max": max})).unwrap();
+            record.definition.splat_resources.insert(name, pool);
+            read.groups.get_mut("slots").unwrap()[format!("level{level}")] = spent.into();
+        }
+        read.record = Some(record.into());
+        read
+    };
+    let mut sync = synced(&slots([(4, 1), (3, 1)]));
+    let level = sync.editor().unwrap().sections[0].things[0].1[1].clone();
+    sync.step(&level, 3);
+    sync.accept_read(slots([(4, 0), (2, 0)]));
+    let sides = [
+        "Level 1: 3 of 4 left, Level 2: 3 left",
+        "Level 1: 4 of 4 left, Level 2: 2 of 2 left",
+    ];
+    assert_eq!(asked(&sync), [sides.map(str::to_owned).into()]);
+
+    // Discard takes each level back, so the review names each one, also after its Undo.
+    let level = sync.editor().unwrap().sections[0].things[0].1[0].clone();
+    sync.step(&level, 2);
+    let edited = "Spell slots: Level 1: 2 of 4 left, Level 2: 3 left";
+    assert_eq!(sync.unsent_lines().unwrap(), [edited]);
+    sync.stop();
+    let edits = sync.sheet_edits().unwrap();
+    sync.discard_edits();
+    assert_eq!(sync.unsent_lines(), None);
+    sync.restore_edits(edits);
+    let lines = sync.unsent_lines().unwrap();
+    assert!(
+        lines.len() == 1 && lines[0].starts_with(edited),
+        "{lines:?}"
+    );
 }
 #[test]
 fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
@@ -594,7 +787,7 @@ fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
     sync.accept(
         Outcome {
             remote: confirmed,
-            blocked: BTreeMap::new(),
+            ..Outcome::default()
         },
         &sent,
     );
@@ -614,7 +807,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         sync.desired = sent.clone();
         sync.check_now();
         sync.dispatch(|_, _| mpsc::channel().1);
-        assert!(!sync.writing(), "Read now cannot send edits");
+        assert!(!sync.writing(), "a refresh cannot send edits");
         let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
         assert_eq!(asks.unwrap(), [unsent("Mira")]);
         sync.blocked = ["hp", "slots"]
@@ -684,7 +877,7 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
         sync.accept(
             Outcome {
                 remote: read.clone(),
-                blocked: BTreeMap::new(),
+                ..Outcome::default()
             },
             &sent,
         );
@@ -696,15 +889,26 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     let row = &sync.conflict_rows()[0];
     assert_eq!(row.beyond, "18/30 HP, 3 temporary HP");
     assert_eq!(row.splat, "18/30 HP, 5 temporary HP");
-    assert_eq!(
-        describe_change(
+    let mut sheet = full_remote(true);
+    sheet.limits.insert("limited/1/2".into(), 3);
+    for (key, value, words) in [
+        (
             "slots",
-            Some(&json!({"level1": 1, "level2": 3})),
-            Some(&json!({"level1": 1, "level2": 0})),
-            0
+            json!({"level1": 1, "level2": 3}),
+            "Level 2: 3 spent",
         ),
-        "Level 2: 3 spent"
-    );
+        ("limited/1/2", json!({"uses": 1}), "2 of 3 left"),
+        (
+            "item/8",
+            json!({"quantity": 1, "charges": 3}),
+            "Quantity 1, charges 4 of 7 left",
+        ),
+    ] {
+        let other = json!({"level1": 1, "level2": 0});
+        let sides = (Some(&value), Some(&other));
+        let [shown, _] = describe_change(&sheet, key, sides, &Counts::new());
+        assert_eq!(shown, words, "{key}");
+    }
 }
 fn full_remote(can_edit: bool) -> Remote {
     Remote::from_raw(123, 30, &full_sheet(can_edit)).unwrap()
@@ -777,7 +981,14 @@ fn new_groups_write_exact_payloads_and_read_back_each_change() {
         json!({"id": 9, "removedHitPoints": 11, "temporaryHitPoints": 4}),
     );
     let mut fake = Fake::new(old.clone());
-    let out = exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false).unwrap();
+    let out = exchange(
+        &mut fake,
+        Some(&old),
+        (&desired, &Counts::new()),
+        &BTreeSet::new(),
+        false,
+    )
+    .unwrap();
     assert!(out.blocked.is_empty(), "{:?}", out.blocked);
     assert_eq!(out.remote.groups, desired);
     let coin = |amount: i64| json!({"amount": amount, "destinationEntityId": 123, "destinationEntityTypeId": CHARACTER_ENTITY_TYPE});
