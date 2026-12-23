@@ -200,6 +200,11 @@ pub(super) fn render(
                 .into_any_element()
         };
         let value = div().min_w_0().flex_1().child(value);
+        let value = if change {
+            kit::row_control(value)
+        } else {
+            value
+        };
         if unset && let Some(kind) = type_row.take() {
             type_row = Some(kind.child(value));
             continue;

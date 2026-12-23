@@ -1,7 +1,6 @@
 //! Editable pipe tables. A cell is a range in the note, never a copy of its words.
 use super::{
-    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Since, Tag, Toward, parse,
-    replaced_text,
+    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, parse, replaced_text,
 };
 use std::ops::Range;
 
@@ -367,7 +366,7 @@ impl NoteModel {
             return false;
         };
         let caret = self.caret(at.clamp(words.start, words.end));
-        self.since = Since::Move;
+        self.moved();
         self.go_in(caret, Some(table));
         self.active_cell() == Some(cell)
     }
@@ -540,7 +539,7 @@ impl NoteModel {
         let before = self.selection();
         let before = before.unwrap_or_else(|| self.caret(range.start));
         self.replace_bytes(range.clone(), &text);
-        self.since = Since::Move;
+        self.moved();
         self.go_in(self.caret(at), None);
         self.resume_cell();
         Edit {
