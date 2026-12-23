@@ -178,8 +178,10 @@ impl Matches {
             Hit::Entry(at) => index.match_excerpt(at, &self.terms),
             Hit::Heading(..) => None,
             Hit::Written(at) => {
-                let words = self.source.written.notes[at].visible_words();
-                Some((matching::match_line(words.lines(), &self.terms)?, None))
+                let note = &self.source.written.notes[at];
+                let words = note.visible_words();
+                let lines = words.lines().filter(|line| !note.says(line));
+                Some((matching::match_line(lines, &self.terms)?, None))
             }
         };
         let mut lines = self.lines.borrow_mut();

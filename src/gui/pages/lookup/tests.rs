@@ -981,6 +981,7 @@ fn entry_looks(shell: &mut Shell) {
         picture.right() + S + SCROLL_BAR_WIDTH <= column.right(),
         "{picture:?} {column:?}"
     );
+    shell.expect_bounds("Start a fight with Adult Black Dragon", "the first action");
     // A wider column has room for the actions beside the title.
     if column.size.width < gpui::px(480.) {
         let label = shell.expect_bounds("label:Start fight", "the words of the action");

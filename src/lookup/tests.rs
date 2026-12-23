@@ -579,6 +579,10 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         ),
         ("Rules/Tide.md", "# Tide\n\n## Low water\n\nWalk.\n"),
         (
+            "Toll.md",
+            "# Toll\n\nNorth gate, as in [[Session 1]].\n\nHarbour\n-------\n\nSouth gate.\n\n## Jetty\n\nSlipway\n-------\n\nEast gate.\n",
+        ),
+        (
             "Bell.md",
             "# Bell\n\n## Rope\n\n## Watch\n\n## Watch\n\n### Night\n\nD.\n",
         ),
@@ -595,13 +599,17 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         ("flodgate", "Keep.md", "Floodgate", "Rust."),
         ("room #3", "Gate.md", "Room #3", "A."),
         ("low water", "Rules/Tide.md", "Low water", "Walk."),
+        // A heading with a line under it in place of a number sign.
+        ("harbour", "Toll.md", "Harbour", "South gate."),
+        ("jetty", "Toll.md", "Jetty", ""),
+        ("slipway", "Toll.md", "Slipway", "East gate."),
     ] {
         let mut lookup = lookup_in(index.clone(), &campaign);
         lookup.set_query(words);
         let row = lookup.result_row(0).unwrap();
         assert_eq!(row.title, heading);
         assert_eq!(row.detail, format!("Heading in {path}"));
-        assert_eq!(row.line.as_deref(), Some(line), "{words}");
+        assert_eq!(row.line.as_deref().unwrap_or_default(), line, "{words}");
         let open = lookup.reading_file().unwrap();
         assert_eq!(
             (open.path.as_str(), open.heading.as_deref()),
@@ -709,6 +717,11 @@ fn each_kind_of_result_has_a_second_line() {
         );
         assert!(!row.detail.contains(line), "{title}: {}", row.detail);
     }
+    // The facts of an event say its place, so a match there adds nothing.
+    lookup.set_query("pier");
+    let mut rows = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
+    let eclipse = rows.find(|row| row.title == "Moon Eclipse").unwrap();
+    assert_eq!(eclipse.line.as_deref(), Some("All lamps fail."));
     // The card of a link has the same facts.
     let index = lookup.index().unwrap();
     let shield = index.at_path("Items/Shield.md").unwrap();

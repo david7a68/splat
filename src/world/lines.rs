@@ -9,7 +9,7 @@ pub enum Kind {
     Paragraph,
     Item,
     Row,
-    Heading(usize),
+    Heading,
 }
 
 /// The name of an open or ticked task: its words, the headings above it, and which of the
@@ -113,14 +113,6 @@ pub struct Line {
 }
 
 impl Line {
-    /// The level of a heading. A line of words has none.
-    pub fn level(&self) -> Option<usize> {
-        match self.kind {
-            Kind::Heading(level) => Some(level),
-            _ => None,
-        }
-    }
-
     pub fn links_to(&self, keys: &[String]) -> bool {
         self.links.iter().any(|link| keys.contains(link))
     }
@@ -434,7 +426,7 @@ fn line(
         kind,
         source,
         heading: heading.clone(),
-        bare: matches!(kind, Kind::Heading(_)) || bare(raw),
+        bare: kind == Kind::Heading || bare(raw),
         label,
         text,
         lower,
@@ -566,7 +558,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 .extend(heading.0.clone().map(|name| (level, name)));
             if heading.0.is_some() {
                 found.extend(line(
-                    Kind::Heading(level),
+                    Kind::Heading,
                     passage(number, number),
                     &heading.0,
                     heading.1.is_some(),
@@ -714,7 +706,7 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
 pub fn summary(lines: &[Line]) -> &str {
     lines
         .iter()
-        .find(|line| line.level().is_none())
+        .find(|line| line.kind != Kind::Heading)
         .filter(|line| line.kind == Kind::Paragraph && line.heading.is_none())
         .map_or("", |line| line.text.as_str())
 }

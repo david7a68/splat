@@ -52,6 +52,11 @@ pub struct Written {
 }
 
 impl Written {
+    /// The line of its facts says these words already, as the place of an event.
+    fn says(&self, words: &str) -> bool {
+        self.detail.split(" · ").any(|fact| fact == words)
+    }
+
     pub fn visible_words(&self) -> String {
         let lines = world::lines::visible(&self.text);
         let lines = lines.lines().map(world::lines::plain);
