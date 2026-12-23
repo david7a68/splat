@@ -2425,8 +2425,12 @@ fn two_editors_share_one_draft() {
     new_session_on_page(&mut shell, TITLE);
     let note = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
     let title = format!("# Session {}: {TITLE}\n\n", note.number);
-    // A note with only its title takes the first press below the title.
+    // A note with only its title, opened again, takes the first press below the title.
     set_note(&mut shell, &title);
+    let mut shell = shell.reopen("session-two-editors");
+    shell.click("id:nav-Session");
+    shell.open_session(Some(note.id));
+    shell.settle();
     shell.click("Note text");
     shell.type_then_press_unsettled("Q", "ctrl-s");
     assert_eq!(review_saved_body(&mut shell), format!("{title}Q"));

@@ -2543,13 +2543,14 @@ fn tables_by_the_mouse() {
     let [tonight, row, next, at_dawn] =
         ["night", "| First", "\n| Second", "dawn"].map(|words| bench.of(words));
     let [above, below] = [tonight, at_dawn].map(|at| bench.at(at));
-    for x in [frame.left() + px(3.), margin] {
+    let (left, right) = (point(frame.left() + px(3.), y), point(margin, y));
+    for (side, open) in [(left, false), (left, true), (right, false), (right, true)] {
         for (outside, selected) in [(above, tonight..next), (below, row..at_dawn)] {
-            for (from, to) in [(point(x, y), outside), (outside, point(x, y))] {
+            for (from, to) in [(side, outside), (outside, side)] {
                 bench.select(0..0, false);
-                bench.click_at(gate);
+                bench.click_at(if open { gate } else { dawn });
                 bench.drag(from, to);
-                assert_eq!(bench.selection(), selected, "from {from:?} to {to:?}");
+                assert_eq!(bench.selection(), selected, "{open}: {from:?} to {to:?}");
             }
         }
     }
