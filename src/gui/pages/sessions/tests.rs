@@ -664,7 +664,9 @@ fn notebook_layout() {
             };
             let drawn = first_line(shell, "Recap of last time");
             shell.click("id:session-source");
-            let source = first_line(shell, "## Recap of last time");
+            // Source has the title that the page shows in its head.
+            let title = shell.text_bounds(|line| line.starts_with("# Session "));
+            let source = title.expect("the title").top();
             assert!((source - drawn).abs() < px(2.), "Source starts at one line");
             shell.click("id:session-source");
             set_note(
@@ -2460,15 +2462,36 @@ fn words_beside_a_page_go_into_the_note() {
 fn two_editors_share_one_draft() {
     let mut shell = Shell::sized("session-two-editors", Seed::Campaign, 1920., 1080.);
     new_session_on_page(&mut shell, TITLE);
-    let words = long_note("The ferryman returned.\n\n## What happened\n");
+    let note = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    let title = format!("# Session {}: {TITLE}\n\n", note.number);
+    // A note with only its title, opened again, takes the first press below the title.
+    set_note(&mut shell, &title);
+    let mut shell = shell.reopen("session-two-editors");
+    shell.click("id:nav-Session");
+    shell.open_session(Some(note.id));
+    shell.settle();
+    shell.click("Note text");
+    shell.type_then_press_unsettled("Q", "ctrl-s");
+    assert_eq!(review_saved_body(&mut shell), format!("{title}Q"));
+    let body = long_note("The ferryman returned.\n\n## What happened\n");
+    let words = format!("{title}{body}");
     set_note(&mut shell, &words);
+    // The page's head has the title. The keys, and a press in the margin, stay below it.
+    let page = note_handle(&mut shell);
+    let (first, second) = (title.len(), words.find("The ferryman waits").unwrap());
+    let y = shell.inspect(|cx| page.drawn_point(second, cx).expect("the row is drawn").y);
+    let left = shell.expect_bounds("Note text", "the note").left();
+    shell.click_at(gpui::point(left - px(3.), y + px(4.)));
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), second);
+    shell.press("ctrl-home up left");
+    assert_eq!(shell.inspect(|cx| page.caret(cx)), first);
     shell.choose_menu("Left panel view", "Editor");
     shell.click("Note text");
     shell.press("ctrl-home");
     shell.click("Left note text");
     shell.press("ctrl-home");
     shell.type_then_press_unsettled("At dusk. ", "ctrl-s");
-    let edited = format!("At dusk. {words}");
+    let edited = format!("{title}At dusk. {body}");
     assert_eq!(review_saved_body(&mut shell), edited);
     shell.click("Note text");
     shell.undo_to_note(&words, "Undo crosses the editors");
@@ -2479,13 +2502,35 @@ fn two_editors_share_one_draft() {
         shell.read(|root| super::note::handle(root, super::NoteView::Left).expect("the left one"));
     let page = note_handle(&mut shell);
     shell.inspect(|cx| {
-        assert_eq!((left.caret(cx), page.caret(cx)), (edited.len(), 0));
+        assert_eq!((left.caret(cx), page.caret(cx)), (edited.len(), first));
         assert!(left.is_source(cx) && !page.is_source(cx));
         assert!(left.scroll(cx).offset().y < px(0.) && page.scroll(cx).offset().y == px(0.));
     });
     shell.capture("session-two-editors__1920x1080");
     shell.click_through(&["Hide left panel", "Show left panel"]);
     assert_eq!(shell.inspect(|cx| left.caret(cx)), edited.len());
+    // With all its words gone, the note still starts below the title.
+    shell.click("Note text");
+    for (body, keys, after) in [
+        ("Ash", "ctrl-a delete ctrl-home", "Q"),
+        ("Ash", "ctrl-a delete backspace ctrl-home", "Q"),
+        ("Ash\n\nElm", "ctrl-home shift-end delete", "Q\n\nElm"),
+    ] {
+        set_note(&mut shell, &format!("{title}{body}"));
+        shell.press(keys);
+        shell.type_text("Q");
+        shell.expect_note(&format!("{title}{after}"), keys);
+    }
+    // Other words come in with the end of their own title.
+    // Nothing of the old words is left, so the caret is after the new ones. Then only the date is new.
+    let ash = "Ash and elm.";
+    let dated = format!("{title}{}\n\n{ash}", note.date);
+    for (words, rest) in [(format!("{title}{ash}"), ""), (dated, ash)] {
+        set_note(&mut shell, &words);
+        assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], rest);
+        shell.press("ctrl-home");
+        assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], ash);
+    }
     // A key in one editor changes the marks of several lines. The caret of the other stays in its
     // word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
@@ -3338,10 +3383,11 @@ fn a_reload_ends_the_text_history() {
     shell.expect_note(&words, "line endings are not words");
     shell.press("ctrl-s");
     assert_eq!(read(), crlf, "no edit, no write");
-    let note = shell.focus_note_at(4);
-    shell.press("ctrl-e ctrl-e");
-    assert_eq!(shell.inspect(|cx| note.caret(cx)), 4);
     let mark = "## What happened";
+    let at = words.find(mark).unwrap() + mark.len();
+    let note = shell.focus_note_at(at);
+    shell.press("ctrl-e ctrl-e");
+    assert_eq!(shell.inspect(|cx| note.caret(cx)), at);
     let outside_above = |shell: &mut Shell, line: &str| {
         change_note_outside(shell, |_, file| {
             file.replacen(mark, &format!("{line}\n\n{mark}"), 1)

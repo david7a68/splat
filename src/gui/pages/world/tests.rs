@@ -3022,10 +3022,12 @@ fn plain_note_folds_and_embeds() {
         "{host}: the find opens the callout it matches in: {:?}",
         shell.texts()
     );
-    shell.press("escape");
+    shell.press("escape ctrl-c");
+    shell.expect_clipboard("four, nine", "Escape selects the match in the callout");
+    shell.press("ctrl-end");
     assert!(
         !drawn(shell, code),
-        "{host}: the callout closes with the bar"
+        "{host}: the callout closes behind the caret"
     );
     shell.click(fold);
     assert!(drawn(shell, code), "World: open again");
