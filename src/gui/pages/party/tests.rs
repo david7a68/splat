@@ -408,7 +408,8 @@ fn linked_sheet_layout() {
             let view = shell.expect_unclipped("party-sheet-body");
             let ribbon = shell.expect_unclipped("Party members");
             let bag = shell.expect_unclipped("Party inventory");
-            let tab = shell.expect_unclipped("Stat block");
+            // The one page that is left at 3840 needs no tab.
+            let tab = shell.bounds("Stat block").unwrap_or(view);
             shell.expect_unclipped("Rest party");
             assert!(ribbon.right() <= bag.left() && ribbon.bottom() <= tab.top());
             let order = shell.read_app(|app| {
@@ -1924,6 +1925,7 @@ fn a_value_changes_where_it_stands() {
         shell.press("enter");
         assert_eq!(removed(&mut shell), 22);
         shell.expect_words(&format!("Set Current HP of {name} to 40."));
+        shell.press("ctrl-a");
         shell.type_text("0");
         let body = shell
             .expect_bounds("party-sheet-body", "the page")
@@ -1980,11 +1982,14 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click("Open in the fight");
     assert_eq!(shell.page(), Page::Run);
     shell.expect_unclipped("Current HP");
+    let run = shell.read_app(|app| app.encounters.run().unwrap().id());
+    shell.click_through(&["End fight…", "id:run-end-confirm", "Close fight"]);
     shell.update_app(|app| {
-        app.encounters
-            .run_mut()
-            .unwrap()
-            .run_command(crate::encounter_run::Command::End("Victory".into()));
+        let session = app.sessions.current().expect("the session being played");
+        app.timeline.move_run_to_session(run, session, "tonight");
+    });
+    shell.wait_until("the last fight of the session", |root| {
+        root.app.party.tonight().is_some()
     });
     shell.click("Party");
     assert!(shows_hp(&mut shell, "19"), "the last fight's HP");

@@ -380,4 +380,25 @@ mod tests {
         shell.update_and_notify(|_| model.set(("monsters", 6)));
         assert!(!shell.shows_text("Enter a whole number."));
     }
+
+    /// The layer goes before its field can say that the DM left it.
+    #[test]
+    fn a_press_outside_a_layer_leaves_its_number() {
+        let mut shell = crate::gui::harness::Shell::new("leave-step", crate::fixtures::Seed::Empty);
+        let changes = Rc::new(std::cell::Cell::new(None));
+        let saved = changes.clone();
+        shell.show_preview(Rc::new(move |_, _, _| {
+            let saved = saved.clone();
+            let players = Stepper::new("players", "Players", 4, 1..=12)
+                .on_enter_or_leave(move |n, _, _| saved.set(Some(*n)));
+            let open = crate::gui::kit::Button::quiet("open-players", "Players…");
+            crate::gui::kit::MenuButton::popover("players-layer", open, players).into_any_element()
+        }));
+        shell.click("Players…");
+        shell.replace_in("Players", "5");
+        let layer = shell.expect_bounds("Increase Players", "in the layer");
+        shell.click_at(layer.bottom_right() + gpui::point(gpui::px(200.), gpui::px(200.)));
+        shell.expect_no_target("Increase Players", "the press closes the layer");
+        assert_eq!(changes.get(), Some(5));
+    }
 }
