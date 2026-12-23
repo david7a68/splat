@@ -121,6 +121,44 @@ fn recovered_choices_wait_for_a_file_that_changed() {
     let mut again = loaded_page(&active);
     again.recover(&mut drafts);
     assert!(!again.dirty() && drafts.is_empty());
+
+    // A change of label alone belongs to the file, even if that entry moved up.
+    let mut manifest = CampaignDocument::load(&active).unwrap();
+    let named = "[The doorman](splat:dnd2024:creatures/goblin_warrior)";
+    manifest.selections[0].selection = Selection::Selected {
+        entries: vec![
+            EntryRef::id(Uuid::new_v4()),
+            EntryRef {
+                id: None,
+                key: Some("dnd2024:creatures/goblin_warrior".into()),
+                link: Some(named.into()),
+            },
+        ],
+    };
+    manifest.save().unwrap();
+    let mut content = loaded_page(&active);
+    let snapshot = content.snapshot.as_mut().unwrap();
+    let mut choices = snapshot.choices.ordered();
+    let Selection::Selected { entries } = &mut choices[0].selection else {
+        panic!()
+    };
+    entries.remove(0);
+    snapshot.set(choices);
+    content.recover(&mut drafts);
+    drafts.restart();
+    let path = active.path.join("Campaign.md");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(named));
+    fs::write(&path, text.replace("The doorman", "The spy")).unwrap();
+    let mut reopened = loaded_page(&active);
+    reopened.recover(&mut drafts);
+    assert!(reopened.save_state().unwrap().can_save());
+    reopened.save_now();
+    assert!(!reopened.dirty(), "{:?}", reopened.save_error());
+    assert!(fs::read_to_string(path).unwrap().contains(&format!(
+        "Only: {}",
+        named.replace("The doorman", "The spy")
+    )));
 }
 
 #[cfg(feature = "test-support")]
