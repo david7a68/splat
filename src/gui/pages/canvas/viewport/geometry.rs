@@ -5,7 +5,7 @@ use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, S};
 use gpui::{Bounds, Pixels, Point, ScrollHandle, Size, point, px, size};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 type Rect = Bounds<Pixels>;
@@ -22,6 +22,8 @@ pub(super) struct Layout {
     pub room: Size<Pixels>,
     shift: Point<Pixels>,
     grid: Rc<Grid>,
+    #[cfg(test)]
+    pub examined: std::cell::Cell<usize>,
 }
 
 struct Grid {
@@ -105,6 +107,8 @@ impl Layout {
         let mut layout = Self {
             grid,
             revision: board.revision(),
+            #[cfg(test)]
+            examined: Default::default(),
             room,
             scale,
             shift: Point::default(),
@@ -267,7 +271,10 @@ impl Layout {
             .filter(|at| Rect::new(*at, size).intersects(&view))
             .unwrap_or(point(last.x, room.top()))
             .clamp(&room.origin, &last);
-        (Rect::new(at - view.origin, size), place == Some(at))
+        (
+            Rect::new(at - view.origin, size),
+            place.is_some_and(|p| (p - at).magnitude() < 1.),
+        )
     }
 
     pub fn label(&self, view: Rect, board: &Board, from: &str, to: &str) -> Rect {
@@ -316,31 +323,29 @@ impl Layout {
         board: &Board,
         view: Rect,
         front: Option<&str>,
-        positions: &BTreeMap<String, (i32, i32)>,
+        slide: Option<super::Slide>,
     ) -> (Vec<Card>, Vec<(Rect, Rect)>) {
-        let order = self.candidates(view);
-        let moving: BTreeMap<_, _> = positions
-            .iter()
-            .filter_map(|(id, &(x, y))| {
-                Some((
-                    id.as_str(),
-                    Card {
-                        x,
-                        y,
-                        ..board.card(id)?.clone()
-                    },
-                ))
-            })
-            .collect();
-        let card_at = |id: &str| moving.get(id).or_else(|| board.card(id));
+        let mut order = self.candidates(view);
+        if let Some(slide) = &slide {
+            let offset = point(px(slide.dx as f32), px(slide.dy as f32)) * self.scale;
+            order.extend(self.candidates(view - offset));
+            order.sort_unstable();
+            order.dedup();
+        }
+        #[cfg(test)]
+        self.examined.set(order.len());
+        let shown = |card: &Card| {
+            let mut card = card.clone();
+            if let Some(at) = slide.as_ref().and_then(|slide| slide.position(&card)) {
+                (card.x, card.y) = at;
+            }
+            card
+        };
         let cards: Vec<_> = order
             .into_iter()
-            .map(|at| &board.cards()[at])
-            .filter(|card| !moving.contains_key(card.id.as_str()))
-            .chain(moving.values())
+            .map(|at| shown(&board.cards()[at]))
             .filter(|card| front != Some(&card.id) && self.rect(card).intersects(&view))
-            .chain(front.and_then(card_at))
-            .cloned()
+            .chain(front.and_then(|id| board.card(id)).map(shown))
             .collect();
         let edges = cards
             .iter()
@@ -349,8 +354,8 @@ impl Layout {
         let lines = edges.collect::<BTreeSet<_>>().into_iter().filter_map(|at| {
             let edge = &board.edges()[*at];
             Some((
-                self.rect(card_at(&edge.from)?),
-                self.rect(card_at(&edge.to)?),
+                self.rect(&shown(board.card(&edge.from)?)),
+                self.rect(&shown(board.card(&edge.to)?)),
             ))
         });
         let lines = lines.collect();

@@ -123,9 +123,12 @@ impl Tab {
         Some(&self.selection.as_ref()?.id)
     }
 
-    fn suggest(&mut self) -> Placement {
-        self.view
-            .suggest(&self.board, self.selection.as_ref().map(|s| s.id.as_str()))
+    fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Placement {
+        self.view.suggest(
+            &self.board,
+            self.selection.as_ref().map(|s| s.id.as_str()),
+            shifted,
+        )
     }
 
     fn selection_gone(&self) -> bool {
@@ -177,7 +180,8 @@ enum Mode {
 enum Placement {
     Add {
         at: (i32, i32),
-        shift: gpui::Point<Pixels>,
+        /// None for an exact board point chosen by double-click.
+        shift: Option<gpui::Point<Pixels>>,
     },
     Reconnect(String),
 }
@@ -669,7 +673,10 @@ fn error(root: &mut SplatRoot, reason: String) {
 
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
-    if let Mode::Search(Placement::Add { shift, .. }) = state.mode {
+    if let Mode::Search(Placement::Add {
+        shift: Some(shift), ..
+    }) = state.mode
+    {
         state.viewport().pan(gpui::Point::default() - shift);
     }
     if matches!(state.mode, Mode::Search(..)) {
@@ -779,7 +786,7 @@ pub(super) fn add_note(root: &mut SplatRoot) {
     if state.adding() {
         state.search().refocus();
     } else if let Some(tab) = state.tab_mut() {
-        let placement = tab.suggest();
+        let placement = tab.suggest(Default::default());
         search(root, placement);
     } else if !matches!(state.mode, Mode::Form(_)) {
         state.open_form(Field::Name(None), String::new());
@@ -906,7 +913,7 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Option<Placement>) {
     let Some(tab) = root.pages.canvas.tab_mut() else {
         return;
     };
-    let placement = placement.unwrap_or_else(|| tab.suggest());
+    let placement = placement.unwrap_or_else(|| tab.suggest(Default::default()));
     match put(root, &entry.path, typed, placement) {
         Ok((id, _)) => {
             root.pages.canvas.search().placed();
@@ -1064,7 +1071,12 @@ pub(super) fn render(
                 && !matches!(mode, Mode::Form(_))
                 && !cx.has_active_drag()
             {
-                if matches!(mode, Mode::Browse) {
+                if root.pages.canvas.viewport().cancel_box() {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if matches!(root.pages.canvas.mode, Mode::Browse) {
                     if selected(root).is_none() {
                         return;
                     }

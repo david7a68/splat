@@ -357,16 +357,33 @@ fn obsidian_canvas_layout() {
                         "id":format!("far{i}"), "type":"text", "text":"Far away", "x": 4000+300*i,
                         "y":0, "width":200, "height":80
                     }));
+                    doc["nodes"].as_array_mut().unwrap().push(json!({
+                        "id":format!("note{i}"), "type":"file", "file":format!("Far {i}.md"),
+                        "x":4000+300*i, "y":100, "width":200, "height":80
+                    }));
                 }
                 write(shell, BOARD, &doc.to_string());
                 shell.focus_window_again();
                 assert!(
                     before > 1
                         && before == examined(shell)
-                        && shell.read(|root| super::board(root).unwrap().cards().len()) == 110,
+                        && shell.read(|root| super::board(root).unwrap().cards().len()) == 210,
                     "a large group does not add distant cards to the view search: {before} {}",
                     examined(shell)
                 );
+                shell.click("Card Setting");
+                shell.press("ctrl-a");
+                let start = shell.expect_unclipped("Card Setting").center();
+                let end = start + point(px(19.), px(15.));
+                shell.hold_and_move(start, end);
+                assert_eq!(shell.expect_unclipped("Card Setting").center(), end);
+                assert!(
+                    (1..=2 * before).contains(&examined(shell)),
+                    "offscreen cards stay in the grid"
+                );
+                shell.press("escape");
+                shell.release(end);
+                shell.press("escape");
             }
             board(shell).add("Tiny.md", None, 60000, 0, 60, 60).unwrap();
             shell.focus_window_again();
@@ -407,6 +424,20 @@ fn note_actions_at_both_card_sizes() {
                 node["file"] = json!(file);
                 write(&mut shell, BOARD, &doc.to_string());
                 shell.focus_window_again();
+                if width == 140 || !present {
+                    let at = shell.expect_unclipped(title).center()
+                        + point(px(0.), if width == 140 { px(30.) } else { px(50.) });
+                    shell.click_at(at);
+                    assert_eq!(selected(&mut shell).as_deref(), Some("mara"));
+                    shell.click_at_with(
+                        at,
+                        gpui::Modifiers {
+                            shift: true,
+                            ..Default::default()
+                        },
+                    );
+                    assert!(selected(&mut shell).is_none());
+                }
                 shell.right_click(title);
                 if session && width == 140 {
                     shell.capture(if present {
@@ -648,33 +679,48 @@ fn new_notes_start_in_their_world_template() {
 
 #[test]
 fn a_double_click_places_a_card() {
-    for width in [960., 1920.] {
-        let mut shell = world(&format!("canvas-vacancy-{width}"), width, 800.);
+    for act in ["full", "roomy", "resize", "pan"] {
+        let width = if act == "full" { 960. } else { 1920. };
+        let mut shell = world(&format!("canvas-preview-{act}"), width, 800.);
         write(&mut shell, "Setting.md", "A river town.");
         shell.reload_index(None);
-        shell.click(if width == 1920. {
-            "Card The council vote"
-        } else {
+        let title = if act == "full" {
             "Card Fallow Reach"
-        });
-        shell.click("Add note");
-        let preview = shell
-            .expect_unclipped("New card position")
-            .dilate(HAIRLINE_WIDTH);
+        } else {
+            "Card The council vote"
+        };
+        shell.click_through(&[title, "Add note"]);
+        let before = shell.expect_unclipped("New card position");
+        if act == "resize" {
+            shell.in_window(|window, cx| {
+                window.resize(gpui::size(px(1200.), px(800.)));
+                window.bounds_changed(cx);
+            });
+            shell.settle();
+        } else if act == "pan" {
+            let gap = shell.expect_unclipped("Card Fallow Reach").origin + point(px(286.), px(9.));
+            shell.drag(gap, gap + point(px(510.), px(0.)));
+            shell.click("Find or create a note");
+        }
+        let preview = shell.expect_unclipped("New card position");
+        if matches!(act, "resize" | "pan") {
+            assert_ne!(preview, before);
+        }
         shell.insert_text("Setting");
         shell.press("enter");
         let placed = shell
             .expect_unclipped("Canvas card Setting")
             .dilate(FOCUS_WIDTH);
         assert_eq!(
-            preview.origin, placed.origin,
-            "a card replaces the picker at {width}"
+            placed.origin,
+            preview.dilate(HAIRLINE_WIDTH).origin,
+            "{act}"
         );
         let (_, at, _) = last_card(&mut shell);
-        if width == 1920. {
-            assert_eq!(at, (936, 0), "right of the selected card");
-        } else {
-            assert!(at.0 >= 900, "beyond the full view: {at:?}");
+        match act {
+            "roomy" => assert_eq!(at, (936, 0), "right of the selected card"),
+            "full" => assert!(at.0 >= 900, "beyond the full view: {at:?}"),
+            _ => {}
         }
     }
     let mut shell = world("world-canvas-place", 1200., 800.);
@@ -774,6 +820,38 @@ fn canvas_selection_keyboard_and_file() {
         }
         "elsewhere"
     };
+    for who in ["chosen", "other"] {
+        for removed in 0..2 {
+            shell.click("Card Fallow Reach");
+            let at = shell.expect_unclipped("Card Mara Venn").center();
+            shell.click_at_with(
+                at,
+                gpui::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            );
+            shell.expect_unclipped("Remove 2 cards");
+            if who == "other" {
+                let gap = at + point(px(180.), px(0.));
+                shell.drag(gap, gap + point(px(12.), px(0.)));
+                shell.press("tab");
+                shell.drag(gap + point(px(12.), px(0.)), gap);
+                shell.press("tab");
+            }
+            assert_eq!(focused(&mut shell), who);
+            let mut doc: serde_json::Value = serde_json::from_str(&original).unwrap();
+            doc["nodes"].as_array_mut().unwrap().remove(removed);
+            doc["edges"] = json!([]);
+            write(&mut shell, BOARD, &doc.to_string());
+            shell.focus_window_again();
+            let lost = (removed == 0) == (who == "chosen");
+            assert_eq!(focused(&mut shell), if lost { "board" } else { who });
+            assert!(selected(&mut shell).is_none());
+            write(&mut shell, BOARD, &original);
+            shell.focus_window_again();
+        }
+    }
     let mut errors = Vec::new();
     for place in ["chosen", "other", "board", "draft"] {
         for act in ["delete", "escape", "click", "wobble", "refresh", "pan"] {
@@ -991,6 +1069,10 @@ fn cards_and_arrows_by_key_and_menu() {
 #[test]
 fn selected_cards_move_and_leave_together() {
     let mut shell = world("canvas-group", 1200., 800.);
+    let mut outside = board(&mut shell);
+    outside.connect("vote", "reach", "Visits").unwrap();
+    outside.connect("quay", "vote", "Stays").unwrap();
+    shell.focus_window_again();
     let original = read(&mut shell, BOARD);
     let body = shell.expect_unclipped("Edit Mara Venn").center();
     shell.click_at(body);
@@ -1022,6 +1104,12 @@ fn selected_cards_move_and_leave_together() {
     let end = start + point(px(609.), px(295.));
     shell.mouse(MouseInput::Down, start, shift);
     shell.mouse(MouseInput::Move, end, shift);
+    shell.press("escape");
+    shell.mouse(MouseInput::Up, end, shift);
+    shell.press("delete");
+    assert_eq!(read(&mut shell, BOARD), original, "Escape cancels the box");
+    shell.mouse(MouseInput::Down, start, shift);
+    shell.mouse(MouseInput::Move, end, shift);
     shell.capture("world-canvas__box__1200x800");
     shell.mouse(MouseInput::Up, end, shift);
     shell.expect_unclipped("Remove 2 cards");
@@ -1042,8 +1130,10 @@ fn selected_cards_move_and_leave_together() {
         rest.card("mara").is_none()
             && rest.card("reach").is_none()
             && rest.cards().len() == 7
-            && rest.edges().is_empty()
+            && rest.edges().len() == 1
+            && rest.edges()[0].label == "Stays"
     );
+    shell.expect_contains("Removed 2 cards and 2 arrows.");
     shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), before_removal);
     shell.click("Card Old quay");
@@ -1052,6 +1142,18 @@ fn selected_cards_move_and_leave_together() {
     assert!(board(&mut shell).cards().is_empty());
     shell.press("ctrl-z");
     assert_eq!(board(&mut shell).cards().len(), 9);
+    let mut shell = world("canvas-clipped-box", 1200., 800.);
+    let gap = shell.expect_unclipped("Card Fallow Reach").origin + point(px(286.), S);
+    shell.drag(gap, gap - point(px(300.), px(0.)));
+    let reach = shell.expect_unclipped("Card Fallow Reach");
+    let corner = reach.origin + point(px(282.), px(80.));
+    let rail = point(px(25.), reach.top());
+    shell.mouse(MouseInput::Down, corner, shift);
+    shell.mouse(MouseInput::Move, rail, shift);
+    shell.mouse(MouseInput::Up, rail, shift);
+    shell.press("delete");
+    let left = board(&mut shell);
+    assert!(left.card("mara").is_some() && left.card("reach").is_none());
 }
 
 #[test]
@@ -1154,11 +1256,12 @@ fn the_pointer_moves_a_card_and_the_view() {
     let edge = point(area.right() - px(24.), title.y);
     let marker = shell.expect_unclipped("Card The missing cargo");
     shell.hold_and_move(title, edge);
-    shell.advance_clock(SECOND);
-    shell.wait(SECOND);
+    shell.display_frame(Duration::from_millis(50));
+    let halfway = shell.expect_unclipped("Card The missing cargo").left();
+    shell.display_frame(Duration::from_millis(50));
     let scrolled = marker.left() - shell.expect_unclipped("Card The missing cargo").left();
     assert!(
-        scrolled > px(0.),
+        marker.left() > halfway && marker.left() - scrolled < halfway,
         "holding a card near the edge pans the view"
     );
     shell.release(edge);
@@ -1786,7 +1889,9 @@ fn a_card_shows_whole_lines_and_takes_the_caret() {
     shell.capture("world-canvas__excerpt-arrows__1200x800");
     assert!(lines(&mut shell) < full, "arrows take room from the prose");
     let body = shell.expect_unclipped("Edit Mara Venn").origin;
-    shell.click_at_count(body + point(px(1.), Type::Prose.line_px() * 1.5), 2);
+    let word = body + point(px(1.), Type::Prose.line_px() * 1.5);
+    shell.click_at(word);
+    shell.click_at_count(word, 2);
     shell.insert_text("New ");
     shell.press("ctrl-s escape");
     let text = read(&mut shell, MARA);
