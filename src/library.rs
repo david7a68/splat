@@ -185,8 +185,9 @@ pub enum Focus {
 
 fn not_there(file: &EntryFile) -> String {
     format!(
-        "Library cannot find this entry in {}. Reload and try again.",
-        file.path
+        "Library cannot find this entry in {}. {}, then try again.",
+        file.path,
+        crate::design::RELOAD
     )
 }
 
@@ -380,8 +381,7 @@ impl Library {
                         Ok(Ok(loaded)) => self.accept(loaded, campaigns),
                         Ok(Err(error)) => self.load_error = Some(error),
                         Err(_) => {
-                            self.load_error =
-                                Some("Library loading stopped. Reload to retry.".into());
+                            self.load_error = Some("Library loading stopped.".into());
                         }
                     }
                 }
@@ -756,9 +756,10 @@ impl Library {
                 .refuse("Save or discard your changes before editing the note."),
             Some(Wanted::Edit { id, .. }) => match loaded.only_entry(id) {
                 Some(at) => self.open_to_edit(at),
-                None => self
-                    .acts
-                    .refuse("Library cannot find the note. Reload and check its file."),
+                None => self.acts.refuse(format!(
+                    "Library cannot find the note. {}, then check its file.",
+                    crate::design::RELOAD
+                )),
             },
             Some(Wanted::Repair(path)) => {
                 let here = |note: &Note| {

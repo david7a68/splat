@@ -83,6 +83,8 @@ impl Ring {
 #[derive(Default)]
 pub(super) struct Seen {
     last: Option<WeakFocusHandle>,
+    restored: Option<WeakFocusHandle>,
+    arrived: bool,
     due: bool,
     again: bool,
     page_ask: Option<(Bounds<Pixels>, Align)>,
@@ -99,17 +101,30 @@ pub fn note_focus(window: &Window, cx: &mut App) {
         _ => true,
     };
     let again = std::mem::take(&mut seen.again);
-    seen.due = (moved || again) && now.is_some() && window.last_input_was_keyboard();
     seen.last = now.as_ref().map(FocusHandle::downgrade);
+    seen.arrived = moved && now.is_some();
+    let restored = seen.restored.take() == seen.last;
+    seen.due = (seen.arrived && !restored || again) && window.last_input_was_keyboard();
     let keyboard = window.last_input_was_keyboard();
     seen.word.take_if(|word| !keyboard || word.on != seen.last);
     seen.page_ask = None;
     seen.in_view = None;
 }
 
-/// The keyboard is back on `focus`: nothing scrolls to show it.
+/// Returning to a control keeps the pane's place. A list still shows its active row.
 pub fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
-    super::layer::of(window, cx).focus.last = Some(focus.downgrade());
+    super::layer::of(window, cx).focus.restored = Some(focus.downgrade());
+}
+
+pub(super) fn arrived(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    focus.is_focused(window)
+        && super::layer::get(window, cx).is_some_and(|state| state.focus.arrived)
+}
+
+/// A jump must reveal its new control even when a mouse click sent it there.
+pub(crate) fn jump(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus(focus, cx);
+    super::layer::of(window, cx).focus.due = true;
 }
 
 pub(super) fn show_again(window: &mut Window, cx: &mut App) {
@@ -141,7 +156,11 @@ pub fn own_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHan
         .use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
             cx,
-            |_, cx| cx.focus_handle(),
+            |window, cx| {
+                window.with_global_id(id.clone(), |key, window| {
+                    super::pane_step::control(key, window, cx)
+                })
+            },
         )
         .read(cx)
         .clone()
@@ -264,5 +283,11 @@ pub fn field_ask(focus: &FocusHandle, window: &Window, cx: &App) -> Option<impl 
 }
 
 fn ask_to_be_seen() -> impl IntoElement {
-    super::on_prepaint(|bounds, window, _| window.request_autoscroll(bounds))
+    super::on_prepaint(|bounds, window, cx| {
+        if window.last_input_was_keyboard() {
+            window.request_autoscroll(bounds);
+        } else {
+            super::reveal::ask(bounds, Align::Least, window, cx);
+        }
+    })
 }

@@ -146,6 +146,7 @@ pub(crate) fn render_in(
             .child(inside)
     };
     let problem = state(root, host).problem.clone();
+    let empty = state(root, host).empty(&block.waiting);
     for (label, check, at) in &block.rows {
         column = match check {
             Some(check) => {
@@ -154,7 +155,7 @@ pub(crate) fn render_in(
             }
             None => column.child(line(
                 label,
-                roll(root, host, id, label, *at, block.blocked, cx),
+                roll(root, host, id, label, (*at, &empty), block.blocked, cx),
             )),
         };
         if let Some((Some(place), words)) = &problem
@@ -173,7 +174,6 @@ pub(crate) fn render_in(
         );
         column = column.child(kit::Message::new(kit::Tone::Info, words));
     }
-    let empty = state(root, host).empty(&block.waiting);
     if block.waiting.len() > 1 && !empty.is_empty() {
         let words = match empty.len() == block.waiting.len() {
             true => format!("Roll all {}", empty.len()),
@@ -241,15 +241,27 @@ fn roll(
     host: Host,
     id: &str,
     label: &str,
-    at: u64,
+    (at, empty): (u64, &[(u64, Option<i64>)]),
     blocked: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let owner = id.to_owned();
-    let submit = move |root: &mut SplatRoot| {
+    let field_id = |at| part(host, id, &format!("enter-{at}"));
+    let next = empty.partition_point(|(offset, _)| *offset <= at);
+    let next = empty
+        .get(next)
+        .or_else(|| empty.first())
+        .map(|(at, _)| field_id(*at));
+    let submit = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
         if let Some(action) = state(root, host).roll(at) {
             act(root, host, &owner, action);
+            if state(root, host).problem.is_none()
+                && let Some(next) = &next
+            {
+                kit::pane_step::request(next.clone(), window, cx);
+            }
         }
+        cx.notify();
     };
     let typed = state(root, host).typed(at).to_owned();
     let words = kit::field::roll_label(&typed, "Roll");
@@ -259,16 +271,15 @@ fn roll(
         .name(format!("{words} for {label}"))
         .density(Density::Read)
         .blocked(blocked)
-        .on_click(kit::clicked(cx, press));
-    let field = kit::field::roll(part(host, id, &format!("enter-{at}")), typed, label)
+        .on_click(cx.listener(move |root, _, window, cx| press(root, window, cx)));
+    let field = kit::field::roll(field_id(at), typed, label)
         .disabled(blocked.is_some())
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             state(root, host).set_typed(at, words);
         }))
-        .on_enter(kit::on_window_act(cx, move |root, _, cx| {
+        .on_enter(kit::on_window_act(cx, move |root, window, cx| {
             if !state(root, host).typed(at).trim().is_empty() {
-                submit(root);
-                cx.notify();
+                submit(root, window, cx);
             }
         }));
     kit::h_flex()

@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
-const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Reload from disk, then rename it again.";
+const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Choose Reload from disk in Settings, then rename it again.";
 const SEVERAL_FILES: &str = "Several files have this entry’s ID. Choose one in Library.";
 
 /// What goes on when the file under the draft is found, or is in no folder.

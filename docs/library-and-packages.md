@@ -38,7 +38,9 @@ in Library or on the run to take it back.
 
 ## Register or create a package
 
-1. Open **Library → Manage packages…** to start a new package, or **Campaign → Packages → Add package…** to enter a folder.
+1. To start a new package, open **Library** and choose **Manage packages…** in the **⋯** menu at the end of
+   its header. With no campaign open, it stands beside **New entry…**. To enter a folder, open
+   **Campaign → Packages → Add package…**.
 2. To register a package, choose a folder with one manifest. Keep package and
    campaign folders separate.
 3. To create a package, enter its name. Check the new path or use **Browse…**

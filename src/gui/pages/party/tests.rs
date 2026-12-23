@@ -276,6 +276,37 @@ fn list_and_sheet() {
     }
 }
 
+#[test]
+fn selecting_a_sheet_paragraph_keeps_words_out_of_notes() {
+    use crate::gui::pages::sessions::tests::{note_words, play_new_session};
+    let mut shell = Shell::sized("party-select", Seed::Campaign, 1920., 1080.);
+    shell.update_app(play_new_session);
+    shell.open_linked_party();
+    shell.press("ctrl-j");
+    assert!(shell.notes_open());
+    shell.click("Background");
+    let words = shell
+        .text_bounds(|s| s.starts_with("Years before the road"))
+        .unwrap();
+    let at = |dx| gpui::point(words.left() + px(dx), words.top() + px(8.));
+    let before = note_words(&mut shell);
+    shell
+        .update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Stray.".into())));
+    shell.drag(at(1.), at(96.));
+    shell.press("ctrl-v");
+    assert_eq!(
+        note_words(&mut shell),
+        before,
+        "selecting a paragraph does not choose Notes"
+    );
+    shell.press("ctrl-c");
+    assert!(
+        shell
+            .clipboard_text()
+            .is_some_and(|s| s.starts_with("Years"))
+    );
+}
+
 fn fill_party(shell: &mut Shell, count: usize) {
     shell.update_app(|app| {
         let members = &mut app.party.reader.members;
@@ -1510,11 +1541,11 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell = reopen(shell);
     shell.expect_bounds("Delete Cid Hand", "the saved member is open again");
     shell.replace_in("Level", "3");
-    shell.click_through(&[
-        "Discard",
-        "id:party-member-9100001",
-        "Undo discard Cid Hand",
-    ]);
+    shell.click("Discard");
+    focus_ribbon(&mut shell);
+    shell.press("home");
+    shell.expect_unclipped("id:party-member-9100001");
+    shell.click_through(&["id:party-member-9100001", "Undo discard Cid Hand"]);
     shell.replace_in("Level", "1");
     shell = reopen(shell);
     shell.expect_bounds("Delete Cid Hand", "the member of the Undo is open again");

@@ -1505,6 +1505,7 @@ pub(super) fn render(
     );
     let focus = kit::focus::own_handle(&"canvas-area".into(), window, cx);
     root.pages.canvas.board_focus = Some(focus.clone());
+    kit::pane_step::home(focus.clone(), window, cx);
     let state = root.pages.canvas.viewport();
     match state.keyboard.take() {
         Some(Focus::Board | Focus::Arrow(_) | Focus::ArrowMenu(..)) => window.focus(&focus, cx),

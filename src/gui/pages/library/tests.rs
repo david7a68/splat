@@ -131,6 +131,14 @@ fn library_search_layout() {
             assert!(field.contains(&clear.center()));
         },
         |shell| {
+            let new = shell.expect_unclipped("id:library-new");
+            let end = shell.expect_unclipped("Page header").right();
+            assert!((end - px(1.)..=end).contains(&new.right()), "{new:?}");
+            let manage = shell.expect_unclipped("id:library-packages");
+            assert!(
+                manage.right() <= new.left(),
+                "the first step without a campaign"
+            );
             let first = shell.target_starting("Dragon Orb · ");
             let results = Results {
                 rows: shell.whole_rows("library-row-"),
@@ -160,6 +168,27 @@ fn library_search_layout() {
                 arrow.left()
             };
             assert_eq!(caret(shell, "Habitat"), caret(shell, "Size"));
+            shell.press("escape");
+            // With a package New entry is ready, and an edit blocks it. Neither moves Manage packages.
+            let package =
+                crate::library::create_module(&shell.home().join("frost"), "Frost", "frost")
+                    .unwrap();
+            let text = crate::library::note_text("Deep frost", "rule", None);
+            std::fs::write(package.path.join("Deep frost.md"), text).unwrap();
+            shell.update_app(|app| app.campaigns.register_module(package).unwrap());
+            loaded(shell);
+            search(shell, "Deep frost");
+            shell.click_starting("Deep frost · ");
+            shell.click("Edit Markdown");
+            let ready = |shell: &mut Shell| {
+                shell.read_app(|app| app.library.new_entry_blocked(&app.campaigns).is_none())
+            };
+            assert!(ready(shell));
+            assert_eq!(shell.expect_unclipped("id:library-packages"), manage);
+            shell.click("Markdown editor");
+            shell.type_text("Cold.");
+            assert!(shell.library_dirty() && !ready(shell));
+            assert_eq!(shell.expect_unclipped("id:library-packages"), manage);
             results
         },
     );
@@ -407,19 +436,15 @@ fn library_form_layout() {
                 std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
                 std::fs::write(taken, text).unwrap();
                 library(shell);
-                shell.type_in(
-                    if packages {
-                        "Manage packages…"
-                    } else {
-                        "New entry"
-                    },
-                    "Grey hills",
-                );
+                match packages {
+                    true => manage_packages(shell),
+                    false => shell.click("New entry"),
+                }
+                shell.type_text("Grey hills");
             },
             |shell| {
-                let reload = shell.expect_unclipped("Reload from disk");
-                let manage = shell.expect_unclipped("Manage packages…");
-                assert!(reload.top() >= manage.bottom() || reload.left() >= manage.right());
+                let more = shell.expect_unclipped("id:page-more-button-Library");
+                assert!(more.left() >= shell.expect_unclipped("id:library-new").right());
                 let name = shell.expect_unclipped(if packages {
                     "id:library-package-name"
                 } else {
@@ -568,7 +593,7 @@ fn library_browse() {
     empty.type_text("Morning watch");
     assert!(empty.read_app(|app| app.library.entry_draft()));
     empty.click("id:library-new-cancel");
-    empty.click("Manage packages…");
+    manage_packages(&mut empty);
     empty.type_in("Package folder", "Sources/Weather");
     empty.press("escape");
     empty.open_draft("Package draft");
@@ -637,6 +662,10 @@ fn library_conflict_layout() {
 fn library_author() {
     let mut shell = Shell::new("library-author", Seed::Campaign);
     library(&mut shell);
+    shell.click("id:library-new");
+    shell.expect_unclipped("Create entry");
+    shell.press("escape");
+    shell.expect_focus("id:library-new");
     scope(&mut shell, "Ashen Marches");
     shell.click("Ash Exposure · Rule");
     shell.expect_library_entry("Ash Exposure");
@@ -738,9 +767,9 @@ fn library_author() {
     let editor = shell.expect_unclipped("Markdown editor");
     assert!(undo.top() >= editor.bottom());
     shell.capture("library-author__07-library-draft-discarded__1200x800");
-    shell.expect_unclipped("Reload from disk");
+    shell.click("id:page-more-button-Library");
     shell.capture("library-author__08-package-actions__1200x800");
-    shell.click("Manage packages…");
+    shell.click(Query::menu("Manage packages…"));
     assert!(shell.read_app(|app| app.library.form == crate::library::Form::Packages));
     shell.capture("library-author__09-manage-packages__1200x800");
     shell.replace_in("id:library-package-name", "Dnd2024");
@@ -750,7 +779,8 @@ fn library_author() {
     shell.click_through(&["id:library-package-used", "Discard new package"]);
     shell.replace_in("Package folder", "pending-folder");
     shell.press("escape");
-    shell.click_through(&["Manage packages…", "Undo discard of New package"]);
+    manage_packages(&mut shell);
+    shell.click("Undo discard of New package");
     shell.update_app(|app| {
         let form = &app.library.package.creation;
         assert_eq!(form.name, "Dnd2024");
@@ -936,15 +966,28 @@ pub(crate) fn package_folder(shell: &mut Shell) -> std::path::PathBuf {
     })
 }
 
+/// The act of Try again.
 fn reload(shell: &mut Shell) {
-    shell.click("Reload from disk");
+    shell.update_and_notify(|root| root.app.library.reload(&root.ctx, &root.app.campaigns));
     loaded(shell);
+}
+
+pub(crate) fn manage_packages(shell: &mut Shell) {
+    shell.choose_menu("id:page-more-button-Library", "Manage packages…");
 }
 
 #[test]
 fn library_scope() {
     let mut shell = Shell::new("library-scope", Seed::Campaign);
     library(&mut shell);
+    shell.update_and_notify(|root| {
+        root.app.library.loaded = None;
+        root.app.library.load_error = Some("Library loading stopped.".into());
+    });
+    shell.expect_words("Error: Library loading stopped.");
+    shell.capture("library-scope__00-try-again__1200x800");
+    shell.click("Try again");
+    loaded(&mut shell);
     search(&mut shell, "fireball");
     let rows = names_starting("Fireball · Spell · Level 3 · Evocation · Action · ");
     let own = rows.iter().find(|row| row.ends_with(" · SRD"));
@@ -1375,7 +1418,7 @@ fn remove_package_in_use() {
     let mut shell = Shell::new("remove-package-in-use", Seed::Campaign);
     let remove = "Unregister Ashen Marches";
     library(&mut shell);
-    shell.click("Manage packages…");
+    manage_packages(&mut shell);
     shell.click(remove);
     loaded(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.modules().is_empty()));
@@ -1397,13 +1440,19 @@ fn remove_package_in_use() {
 fn library_keys() {
     let mut shell = Shell::new("library-keys", Seed::Campaign);
     library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
+    assert!(shell.read_root_window(|root, window, _| root.pages.library.keys.focused(window)));
     let name = |shell: &mut Shell, row: usize| {
         shell
             .read_app(move |app| app.library.entry_row(row, None, &[]).map(|row| row.name))
             .expect("the row")
     };
+    let initial = name(&mut shell, 1);
+    shell.press("home down enter");
+    shell.expect_entry_after(&initial, "the loaded list takes keys before a click");
+    scope(&mut shell, "Ashen Marches");
     let (first, second) = (name(&mut shell, 0), name(&mut shell, 1));
+    shell.expect_focus("id:library-scope");
+    shell.click("id:library-search");
     shell.press("down down enter");
     shell.expect_entry_after(&second, "Enter opens the row Down reached");
     shell.capture("library-keys__01-down-and-enter__1200x800");
@@ -1636,6 +1685,8 @@ fn library_order() {
     // Tab passes the headings after CR, which are all but Name.
     let tabs = names_starting("Sort by ").len();
     shell.press(&vec!["tab"; tabs].join(" "));
+    let ring = shell.expect_unclipped("Keyboard row");
+    assert!(ring.contains(&shell.expect_unclipped(&row).center()));
     shell.press("enter");
     assert_eq!(open_name(&mut shell), name, "Enter acts on the row in view");
     scroll_over(&mut shell, "Entries", px(-900.0));
@@ -3624,7 +3675,8 @@ fn package_folder_copied() {
     let copied = original.with_file_name("ashen-marches-copy");
     copy_folder(&original, &copied);
     library(&mut shell);
-    shell.click_through(&["Manage packages…", "Package folder"]);
+    manage_packages(&mut shell);
+    shell.click("Package folder");
     shell.insert_text(&copied.to_string_lossy());
     shell.expect_unclipped("Add folder");
     shell.press("enter");
@@ -3697,7 +3749,7 @@ fn package_to_table() {
     shell.click_through(&["id:nav-Encounters", "New encounter"]);
     assert!(shell.encounter_editor_open());
     library(&mut shell);
-    shell.click("Manage packages…");
+    manage_packages(&mut shell);
     assert!(shell.read_app(|app| app.library.form == crate::library::Form::Packages));
     shell.update(|_, _, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copper Coast".into()));

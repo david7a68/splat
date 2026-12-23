@@ -2,8 +2,7 @@
 //! play action changes the session that receives notes and events.
 use super::super::screen::Paused;
 use super::plan::action;
-use crate::gui::kit::{RowIds, note_outline::HeadingOrder};
-use crate::gui::kit::{list::TreeRow, title::Action};
+use crate::gui::kit::{list::TreeRow, note_outline::HeadingOrder, title::Action};
 use crate::gui::{
     SplatRoot, icons,
     kit::{self, WithTooltip as _},
@@ -646,13 +645,8 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             true
         },
     )
+    .start_at(at.map(|at| format!("heading-{at}")))
     .indexed(move |_| index.clone());
-    if keys.active(root).is_none()
-        && let Some(at) = at
-        && let Some(row) = model.index.row_of(&format!("heading-{at}"))
-    {
-        keys.set_active(root, row);
-    }
     // Keep Link and the other actions near a short outline. A longer one
     // scrolls in the room left above the actions.
     let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));

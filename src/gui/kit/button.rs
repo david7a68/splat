@@ -353,6 +353,9 @@ impl Press {
     pub fn keyboard(&mut self, window: &mut Window, cx: &mut App) -> (gpui::FocusHandle, bool) {
         let own = || super::focus::own_handle(&self.id, window, cx);
         let keyboard = self.keyboard.get_or_insert_with(own).clone();
+        if super::pane_step::requested(&self.id, window, cx) {
+            super::focus::jump(&keyboard, window, cx);
+        }
         let shown = super::link_card::keyboard_on(&keyboard, window);
         (keyboard.tab_stop(true), shown)
     }

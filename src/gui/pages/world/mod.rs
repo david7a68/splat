@@ -4,8 +4,8 @@ use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::page::{CardAct, Layout, Pane, View};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    div, px,
 };
 use std::sync::Arc;
 
@@ -156,11 +156,19 @@ pub(crate) fn render(
     let page = &root.app.world_page;
     root.pages.world.form_origin.show(
         (campaign.id, page.selected()),
-        page.new_form().is_some() || page.files.rename.is_some(),
+        page.new_form().is_some() || page.card().is_some() || page.files.rename.is_some(),
         &root.focus,
         window,
         cx,
     );
+    let thread = page
+        .selected()
+        .zip(root.app.sessions.gv_played())
+        .map(|(note, session)| (campaign.id, note, session));
+    root.pages
+        .world
+        .threads
+        .show(thread, &root.focus, window, cx);
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
     let directory = matches!(root.app.world_page.at.layout, Layout::Directory(_));
@@ -198,7 +206,7 @@ pub(crate) fn render(
     let empty = index
         .as_ref()
         .is_some_and(|index| root.app.world_page.is_empty(index));
-    let header = header(root, index.as_deref(), empty, window, cx);
+    let header = header(root, index.as_deref(), empty, width, window, cx);
     let page = if empty {
         div().key_context("World")
     } else {
@@ -210,7 +218,11 @@ pub(crate) fn render(
     .child(header);
     let Some(index) = index else {
         return page
-            .child(kit::secondary_text("Loading notes…"))
+            .child(root.pages.world.list.keys.loading(
+                kit::secondary_text("Loading notes…"),
+                window,
+                cx,
+            ))
             .into_any_element();
     };
     if root.app.world_page.view() == View::Canvases {
@@ -291,25 +303,31 @@ fn header(
     root: &mut SplatRoot,
     index: Option<&ContentIndex>,
     empty: bool,
-    window: &Window,
+    width: gpui::Pixels,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> Div {
     let c = theme::colors();
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let mut actions = Vec::new();
+    let mut header = kit::Header::new("World").count(count);
     let canvases = root.app.world_page.view() == View::Canvases;
+    // Ctrl+N starts a plain note. The New menu has the other types.
+    let (words, make): (_, fn(&mut SplatRoot)) = match canvases {
+        true => ("Add a note to the canvas", super::canvas::add_note),
+        false => ("New note", |root| {
+            if let Some(index) = root.app.lookup.index() {
+                root.app.world_page.press_new("note", Some(&index));
+            }
+        }),
+    };
+    kit::new_key::claim(words, kit::on_act(cx, make), window, cx);
     if empty {
-        actions.push(
-            kit::Button::quiet("world-canvases", "Canvases")
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.world_page.open_view(View::Canvases)
-                }))
-                .into(),
-        );
+        let open = kit::clicked(cx, |root| root.app.world_page.open_view(View::Canvases));
+        header = header.quiet(kit::Button::quiet("world-canvases", "Canvases").on_click(open));
     } else {
-        actions.push(
+        header = header.tabs(
             kit::Segmented::new(
                 "world-view",
                 ["Outline", "Directory", "Storylines", "Canvases"],
@@ -333,12 +351,11 @@ fn header(
                 }
                 3 => root.app.world_page.open_view(View::Canvases),
                 _ => {}
-            }))
-            .into(),
+            })),
         );
     }
     if !empty && !canvases {
-        actions.push(new_menu("world-new", index.is_none(), false, cx).into());
+        header = header.main(new_menu("world-new", index.is_none(), false, cx));
     }
     if let (Some(fixing), Some(index)) = (fixing, index) {
         let id = "world-fixing";
@@ -355,7 +372,7 @@ fn header(
                 );
             }
         }
-        actions.push(menu.into());
+        header = header.status(Some(menu));
     }
     if let (Some(unreadable), Some(index)) = (unreadable, index) {
         let id = "world-unreadable";
@@ -366,11 +383,8 @@ fn header(
             })
         };
         if let [(path, _)] = index.broken_world.as_slice() {
-            actions.push(
-                kit::status_link(id, status)
-                    .on_click(open(path.clone(), cx))
-                    .into(),
-            );
+            let link = kit::status_link(id, status);
+            header = header.status(Some(link.on_click(open(path.clone(), cx))));
         } else {
             let mut menu = kit::MenuButton::status(id, kit::status_link(id, status));
             if kit::menu::is_open(&id.into(), window, cx) {
@@ -379,10 +393,10 @@ fn header(
                         .item(kit::MenuItem::new(path.clone()).on_click(open(path.clone(), cx)));
                 }
             }
-            actions.push(menu.into());
+            header = header.status(Some(menu));
         }
     }
-    kit::page_header("World", count.map(Into::into), actions).into_any_element()
+    header.draw(width, window, cx)
 }
 
 fn new_menu(
@@ -399,12 +413,17 @@ fn new_menu(
             .blocked(loading.then_some("Wait for the notes to load before creating a note.")),
     );
     let choice = |item: kit::MenuItem, kind| {
-        item.on_click(kit::clicked(cx, move |root| {
+        item.on_click(cx.listener(move |root, _, window, cx| {
             let index = root.app.lookup.index();
             root.app.world_page.press_new(kind, index.as_deref());
+            if root.app.world_page.card().is_some() {
+                kit::pane_step::request("world-npc-name".into(), window, cx);
+            }
+            cx.notify();
         }))
     };
-    menu = menu.item(choice(kit::MenuItem::new("Note…"), "note"));
+    let note = kit::MenuItem::new("Note…").key(kit::new_key::CHORD.words());
+    menu = menu.item(choice(note, "note"));
     for entry in crate::world::BUILTINS {
         let name = crate::world::type_label(&entry.kind());
         menu = menu.item(choice(kit::MenuItem::new(format!("{name}…")), entry.key));

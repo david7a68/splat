@@ -26,9 +26,14 @@ use std::rc::Rc;
 
 const HERE: AskedIn = AskedIn::Trackers;
 
+enum Jump {
+    Notice(NoticeRef),
+    After(usize),
+}
+
 #[derive(Default)]
 pub struct State {
-    jump: Option<NoticeRef>,
+    jump: Option<Jump>,
     rolled: Option<RollKey>,
     more_folded: bool,
     find: String,
@@ -180,7 +185,7 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     if reveal(root, notice.clone()) {
         root.app.lookup.show_trackers();
         let state = &mut root.pages.trackers;
-        state.jump = notice;
+        state.jump = notice.map(Jump::Notice);
         state.find.clear();
         state.hold = Rc::default();
     }
@@ -526,7 +531,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .into_any_element();
     }
     let rules = &trackers.rules;
-    if let Some(NoticeRef::Day { mark, .. }) = &jump
+    if let Some(Jump::Notice(NoticeRef::Day { mark, .. })) = &jump
         && !trackers.due_rows.iter().any(|row| &row.notice.key == mark)
         && let Some(day) = rules.day_marks.iter().find(|day| &day.key == mark)
     {
@@ -569,12 +574,24 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let heading = kit::group_heading("Now due", due.len(), first);
         column = column.child(heading.when(first, |heading| heading.pt(S)));
     }
+    let target = match jump {
+        Some(Jump::Notice(id)) => due.iter().position(|row| row.notice.id == id),
+        Some(Jump::After(at)) => match kit::pane_step::neighbor(at, due.len()) {
+            Some(at) => Some(at),
+            None => {
+                view.state.last.take();
+                view.state.resume.set(true);
+                None
+            }
+        },
+        None => None,
+    };
     for (at, row) in due.iter().enumerate() {
-        let jump = jump.as_ref() == Some(&row.notice.id);
+        let jump = target == Some(at);
         let day = rules.day_marks.iter().find(|day| day.key == row.notice.key);
         let notice = kit::v_flex()
             .children(day.map(|day| view.day_heading(day, None, window, cx)))
-            .child(due_row(&view, row, jump, window, cx));
+            .child(due_row(&view, row, at, jump, window, cx));
         column =
             column
                 .children((at > 0).then(|| kit::rule().my(XS)))
@@ -702,6 +719,7 @@ fn focused_heading(
 fn due_row(
     view: &View<'_>,
     row: &DueRow,
+    at: usize,
     jump: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -815,7 +833,8 @@ fn due_row(
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
             let now = clock_now(&mut root.app.timeline);
-            root.app.trackers.press_done(&notice, &ticks, now)
+            root.app.trackers.press_done(&notice, &ticks, now);
+            root.pages.trackers.jump = Some(Jump::After(at));
         }));
     let mut finish = kit::flex_row()
         .flex_none()
@@ -826,7 +845,8 @@ fn due_row(
         let notice = row.notice.clone();
         move |root: &mut SplatRoot| {
             let now = clock_now(&mut root.app.timeline);
-            root.app.trackers.end(&notice, act(&notice), now)
+            root.app.trackers.end(&notice, act(&notice), now);
+            root.pages.trackers.jump = Some(Jump::After(at));
         }
     };
     if !row.checks.is_empty() || row.dismiss_series.is_some() {
@@ -1119,17 +1139,22 @@ impl View<'_> {
 
 fn number_field(id: ElementId, ask: &Asking, cx: &Context<SplatRoot>) -> kit::TextField {
     let owner = ask.asked.clone();
-    kit::TextField::new(id, ask.typed.clone())
+    let end = |enter| {
+        let id = id.clone();
+        kit::on_act(cx, move |root| {
+            root.pages.trackers.hold.pressed.set(enter);
+            root.app.trackers.end_asking(&HERE, enter);
+            if root.app.trackers.asking(&HERE).is_none() {
+                form::focus(root, id.clone());
+            }
+        })
+    };
+    kit::TextField::new(id.clone(), ask.typed.clone())
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.trackers.set_typed(&HERE, words)
         }))
-        .on_enter(kit::on_act(cx, |root| {
-            root.pages.trackers.hold.pressed.set(true);
-            root.app.trackers.end_asking(&HERE, true)
-        }))
-        .on_escape(kit::on_act(cx, |root| {
-            root.app.trackers.end_asking(&HERE, false)
-        }))
+        .on_enter(end(true))
+        .on_escape(end(false))
         .on_blur(kit::on_window_act(cx, move |root, window, cx| {
             if window.is_window_active()
                 && root

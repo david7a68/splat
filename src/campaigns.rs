@@ -303,9 +303,18 @@ impl Campaigns {
         self.focus_name = true;
     }
 
+    /// Leave details or an import with its edits held for the next visit.
+    pub fn leave_form(&mut self) {
+        if self.owner == FormOwner::Local {
+            self.form_open = false;
+        } else {
+            self.show_form(FormOwner::Local);
+        }
+    }
+
     pub(crate) fn pause_import(&mut self) {
         if self.import_open() {
-            self.show_form(FormOwner::Local);
+            self.leave_form();
         }
     }
 

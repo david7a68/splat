@@ -80,6 +80,14 @@ fn leave_field(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Splat
     }
 }
 
+fn escape_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if kit::field::typing(window) {
+        leave_field(root, window, cx);
+    } else {
+        close_details(root, window, cx);
+    }
+}
+
 fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     root.app.timeline_page.select(None);
     focus_list(root, window, cx);
@@ -164,36 +172,14 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     if !on_page {
         return;
     }
-    if let Some(id) = app.timeline.undone.take() {
-        let page = &mut app.timeline_page;
-        if let Some(at) = app.timeline.position(&id) {
-            page.scroll_to = Some(at);
-            if page.selected.is_none() {
-                page.select(Some(id));
-            }
-        } else {
-            let row = state.index.row_of(&id);
-            let active = state
-                .column
-                .as_ref()
-                .and_then(|(rows, _)| state.list.active(rows.len()));
-            let was_current = match &page.selected {
-                Some(open) => open == &id,
-                None => row.is_some() && row == active,
-            };
-            if was_current {
-                list::after_removal(root, &id, row, window, cx);
-            }
-        }
-    }
-    let (page, encounters) = (&mut root.app.timeline_page, &mut root.app.encounters);
+    let (page, encounters) = (&mut app.timeline_page, &mut app.encounters);
     page.plan_names = timeline::page::PlanNames {
         revision: encounters.plan_revision(),
         targets: encounters.plan_kept().names,
         saved_runs: encounters.saved_runs(),
         saved_runs_revision: Some(encounters.saved_runs_revision()),
     };
-    page.tables = root.app.lookup.index().map(|index| index.loot_sources());
+    page.tables = app.lookup.index().map(|index| index.loot_sources());
 }
 
 fn detail_width(page: Pixels) -> Pixels {
@@ -209,6 +195,7 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    kit::pane_step::home(root.pages.timeline.list.focus_handle(cx), window, cx);
     kit::layer::scroll_room(page(root, window, cx), px(0.)).into_any_element()
 }
 
@@ -237,6 +224,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     }
     let width = root.page_width(window, cx);
     follow(root);
+    let target = list::take_target(root);
     let open = root.app.timeline_page.selected.as_deref();
     root.app.timeline.acts.open(open.unwrap_or_default());
     let context = root.app.timeline_page.header_context(&root.app.timeline);
@@ -259,11 +247,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 && root.app.timeline_page.selected.is_some()
                 && !root.modal_open(window, cx)
             {
-                if kit::field::typing(window) {
-                    leave_field(root, window, cx);
-                } else {
-                    close_details(root, window, cx);
-                }
+                escape_details(root, window, cx);
                 cx.stop_propagation();
             }
         }))
@@ -293,10 +277,8 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     }
     let narrow = width < TWO_COLUMNS_FROM;
     let state = &mut root.app.timeline_page;
-    if !std::mem::replace(&mut state.opened, true) && state.scroll_to.is_none() {
-        state.scroll_to = root.app.timeline.events().len().checked_sub(1);
-    }
     state.narrow = narrow;
+    let details = kit::pane_step::form(Default::default(), kit::on_window_act(cx, escape_details));
     let open = state.selected.clone();
     let open = open.filter(|id| root.app.timeline.position(id).is_some());
     if narrow && let Some(id) = &open {
@@ -310,8 +292,13 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let form = detail::render(root, id, width, window, cx);
         let pane = kit::Pane::form("timeline-detail-pane").fixed();
         return page
-            .child(kit::button::inset_toolbar(back))
-            .child(pane.child(form).messages(footer))
+            .child(
+                details
+                    .flex_1()
+                    .min_h_0()
+                    .child(kit::button::inset_toolbar(back))
+                    .child(pane.child(form).messages(footer)),
+            )
             .into_any_element();
     }
     page = page
@@ -326,7 +313,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
     );
     let side = column.width(content, cx);
-    let rows = list::render(root, window, cx);
+    let rows = list::render(root, target, window, cx);
     let footer = list_footer(root, open.as_deref(), cx);
     let list = kit::Pane::form("timeline-list-pane").fixed();
     let rows = kit::v_flex()
@@ -341,7 +328,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let footer = detail_footer(root, &id, window, cx);
     let form = detail::render(root, &id, side - L - HAIRLINE_WIDTH, window, cx);
     let pane = kit::Pane::form("timeline-detail-pane").fixed();
-    let detail = kit::v_flex()
+    let detail = details
         .size_full()
         .pl(L)
         .border_l(HAIRLINE_WIDTH)
@@ -530,7 +517,7 @@ pub(super) fn new_item(root: &mut SplatRoot) {
 /// Show an event that the DM just added, with its result.
 fn added(root: &mut SplatRoot, id: String) {
     let app = &mut root.app;
-    app.timeline_page.reveal_new(&id, &app.timeline);
+    app.timeline_page.reveal_new(&id, &mut app.timeline);
     let at = app.timeline.position(&id);
     let to = at.and_then(|at| app.timeline.events()[at].session);
     let to = to.and_then(|id| pickers::session_words(root, id));

@@ -176,7 +176,8 @@ pub struct Book {
     removed: HashMap<String, Arc<formats::Removed>>,
     /// The Timelines that were open before, with their acts.
     shelved: HashMap<PathBuf, Book>,
-    pub undone: Option<String>,
+    /// The last event requested by a link, a change or its Undo, even off the page.
+    pub reveal: Option<String>,
     /// The session note to open, from a result.
     pub asks: Vec<Ask>,
     path: Option<PathBuf>,
@@ -435,6 +436,7 @@ impl Book {
                 drafted: None,
                 draft: None,
                 open_fight: None,
+                reveal: None,
                 ..old
             };
             shelved.insert(path, kept);
@@ -1174,7 +1176,7 @@ impl Book {
                     return Err(FILE_CHANGED.into());
                 }
                 swap(book)?;
-                book.undone = Some(id.clone());
+                book.reveal = Some(id.clone());
                 Ok(())
             },
         );
@@ -2471,7 +2473,7 @@ mod tests {
             campaign.replace("**Mill**", "**Windmill**");
             let after = campaign.read();
             assert_eq!(undo(&mut book, "t-fight"), None);
-            assert_eq!(book.undone.take().as_deref(), Some("t-fight"));
+            assert_eq!(book.reveal.take().as_deref(), Some("t-fight"));
             book.save();
             let expected = STORY
                 .replace("**Mill**", "**Windmill**")
@@ -2501,7 +2503,7 @@ mod tests {
         let refused = undo(&mut book, "t-fight").unwrap();
         assert!(refused.contains("order of the events changed"), "{refused}");
         assert_eq!(ids(&book), after, "a refused Undo changes nothing");
-        assert!(book.acts.of("t-ferry").is_some() && book.undone.is_none());
+        assert!(book.acts.of("t-ferry").is_some() && book.reveal.is_none());
         assert_eq!(undo(&mut book, "t-ferry"), None);
         assert_eq!(undo(&mut book, "t-fight"), None);
         assert_eq!(ids(&book), ["t-day", "t-fight", "t-ferry", "t-mill"]);
