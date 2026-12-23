@@ -19,11 +19,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Continue fight**. During a fight, **Add to fight now** adds a group at once
   and keeps the DM screen open. **Undo** takes the group out again.
 - On a **Party** tile, the cup and bed icons beside a player take a short rest
-  or a long rest for that player. **Rest party** and the same icons under the rows
+  or a long rest for that player. **Short rest** and **Long rest** under the rows
   take one for the whole party. Right-click a player, or press Shift+F10 on
   them, for the same rests when a small tile has no room for the icons.
   Close the fight first. A rest for one player needs a connected sheet. When
-  the tile says **Splat only**, a party rest adds a Timeline event immediately.
+  the hint says **Splat only**, a party rest adds a Timeline event immediately.
   With connected sheets, check the list before you send the rest to D&D Beyond.
   Undo removes only the Timeline event and its starting HP rule.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
@@ -110,9 +110,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   link elsewhere in the note is not planned. If the note has none, Splat adds
   `Plan for tonight` when you add a fight or a scene, and says so. Tick, change and
   move the scenes in the note.
-- Select **Events** above the draft to see the session’s events and planned fights. It stays open
-  when you change sessions. With an event open, choose **Shorter list**
-  to make room for writing, or **Taller list** to restore the split.
+- Select **Events** above the draft, or press `Ctrl+Shift+E`, to see the session’s events and
+  planned fights. It stays open when you change sessions. The events and the note are one page:
+  scroll down to write. The line that you type stays where it is when an event comes or goes.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,

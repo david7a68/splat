@@ -1,5 +1,5 @@
 //! The questions of the campaign's notes, and the things to check in them, each in one list.
-use super::{SplatRoot, act, on_key, on_words};
+use super::{SplatRoot, act, on_words};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
@@ -25,6 +25,15 @@ enum Row {
     Repairs(Requested, usize),
     /// Some notes, and the words that they share.
     Notes(Option<String>, Vec<usize>),
+}
+
+impl Row {
+    fn lines(&self) -> &[Found] {
+        match self {
+            Self::Found(lines) => lines,
+            _ => &[],
+        }
+    }
 }
 
 /// What the list shows: the index, and for questions their state and the search.
@@ -191,7 +200,16 @@ pub(super) fn render(
                     .child(kit::heading(theme::Type::Section, title.to_owned(), false))
                     .child(kit::secondary_text(*help)),
                 Some(Row::Found(lines)) => {
-                    found_lines(root, &index, lines, (questions, preview), cx)
+                    let before = rows[..at].last().and_then(|row| row.lines().last());
+                    let after = rows.get(at + 1).and_then(|row| row.lines().first());
+                    found_lines(
+                        root,
+                        &index,
+                        lines,
+                        (questions, preview),
+                        (before, after),
+                        cx,
+                    )
                 }
                 Some(Row::Request(wanted)) => {
                     let all = &root.pages.world.all_links;
@@ -290,7 +308,7 @@ fn questions_head(
         column = column
             .child(kit::secondary_text(owner))
             .child(kit::body_text(draft.tick.question.clone()))
-            .child(answer_editor(draft, &mut None, cx))
+            .child(answer_editor(draft, (None, None), &mut None, cx))
             .children(move_to)
             .child(kit::rule());
     }
@@ -325,15 +343,17 @@ fn found_lines(
     index: &ContentIndex,
     lines: &[Found],
     (questions, preview): (bool, bool),
+    (before, after): (Option<&Found>, Option<&Found>),
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let page = lines[0].page;
     let id = index.items[page].entry.id;
     let mut source = kit::v_flex().gap(theme::XS).min_w_0().flex_1();
-    for line in lines {
+    let slot = |line: &Found| (line.page << 32) | line.source.number;
+    for (at, line) in lines.iter().enumerate() {
         let excerpt = line.source;
-        let place = (page << 32) | excerpt.number;
-        let link = kit::Link::new(("world-check-line", place), line.words.clone())
+        let place = ("world-check-line", slot(line));
+        let link = kit::Link::new(place, line.words.clone())
             .wrap()
             .on_click(act(cx, move |root, _, index, _, _| {
                 if index.position(id).is_some() {
@@ -343,7 +363,21 @@ fn found_lines(
             }));
         source = source.child(if questions {
             let focus = &mut root.pages.world.focus_answer;
-            question_row(&root.app.world_page, index, line, place, link, focus, cx)
+            let next = lines
+                .get(at + 1)
+                .or(after)
+                .or_else(|| lines[..at].last())
+                .or(before);
+            let next = next.map(|line| ("world-check-line", slot(line)));
+            question_row(
+                &root.app.world_page,
+                index,
+                line,
+                (place, next),
+                link,
+                focus,
+                cx,
+            )
         } else {
             link.into_any_element()
         });
@@ -487,17 +521,36 @@ pub(super) fn answer_button(
         }))
 }
 
+type QuestionStop = Option<(&'static str, usize)>;
+
+fn after_question(next: QuestionStop, window: &gpui::Window, cx: &mut gpui::App) {
+    let to = next.map_or_else(|| "world-question-filter".into(), Into::into);
+    kit::pane_step::request(to, window, cx);
+}
+
 fn answer_editor(
     draft: &AnswerDraft,
+    (question, next): (QuestionStop, QuestionStop),
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let (id, words) = (draft.id, &draft.tick.answer);
     let focus = focus.take_if(|answer| *answer == id).is_some();
-    let save = move |root: &mut SplatRoot| root.app.world_page.save_answer(id);
-    let discard = move |root: &mut SplatRoot| root.app.world_page.discard_answer(id);
+    let save =
+        move |root: &mut SplatRoot, window: &mut gpui::Window, cx: &mut Context<SplatRoot>| {
+            if root.app.world_page.save_answer(id) {
+                after_question(next, window, cx);
+            }
+            cx.notify();
+        };
+    let discard =
+        move |root: &mut SplatRoot, window: &mut gpui::Window, cx: &mut Context<SplatRoot>| {
+            root.app.world_page.discard_answer(id);
+            after_question(question.map(|(_, at)| ("world-answer", at)), window, cx);
+            cx.notify();
+        };
     let empty = words.is_empty();
-    let part = |part: &str| SharedString::from(format!("world-answer-{part}-{id}"));
+    let part = move |part: &str| SharedString::from(format!("world-answer-{part}-{id}"));
     let named = |act: &str| format!("{act} answer to {}", draft.tick.question);
     let field = kit::TextField::new(part("words"), words.clone())
         .name(named("Your"))
@@ -506,28 +559,32 @@ fn answer_editor(
         .on_change(on_words(cx, move |root, words| {
             root.app.world_page.edit_answer(id, words);
         }))
-        .on_enter(kit::on_act(cx, save))
-        .on_escape(on_key(cx, move |root, _, _, window, cx| {
-            // The words stay: Escape closes an empty answer only.
-            if empty {
-                discard(root);
+        .on_enter(kit::on_window_act(cx, save));
+    let leave = kit::on_window_act(cx, move |root, window, cx| {
+        if empty {
+            discard(root, window, cx);
+        } else {
+            if kit::field::typing(window) {
+                kit::pane_step::request(part("save").into(), window, cx);
+            } else {
+                after_question(question, window, cx);
             }
-            window.focus(&root.focus, cx);
-        }));
+            cx.notify();
+        }
+    });
     let cancel = if empty { "Cancel" } else { "Discard" };
     let cancel = kit::Button::quiet(part("cancel"), cancel)
         .name(named(cancel))
-        .on_click(kit::clicked(cx, discard));
+        .on_click(cx.listener(move |root, _, window, cx| discard(root, window, cx)));
     let button = kit::Button::secondary(part("save"), "Save answer")
         .name(named("Save"))
         .blocked(words.trim().is_empty().then_some("Type an answer first."))
-        .on_click(kit::clicked(cx, save));
-    kit::v_flex()
+        .on_click(cx.listener(move |root, _, window, cx| save(root, window, cx)));
+    kit::pane_step::form(Default::default(), leave)
         .gap(theme::XS)
-        .on_action(cx.listener(move |root, _: &crate::gui::Save, _, cx| {
-            save(root);
-            cx.notify();
-        }))
+        .on_action(
+            cx.listener(move |root, _: &crate::gui::Save, window, cx| save(root, window, cx)),
+        )
         .child(field)
         .child(kit::button::line([cancel, button]))
         .relative()
@@ -538,7 +595,7 @@ pub(super) fn question_row(
     page: &WorldPage,
     index: &ContentIndex,
     line: &Found,
-    at: usize,
+    (question @ (_, at), next): ((&'static str, usize), QuestionStop),
     words: impl IntoElement,
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
@@ -556,8 +613,11 @@ pub(super) fn question_row(
         let action = if resolved { "Reopen" } else { "Resolve" };
         kit::Checkbox::new(("world-tick", at), "", resolved)
             .name(format!("{action}: {}", line.words))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.world_page.decide(tick.clone());
+            .on_click(cx.listener(move |root, _, window, cx| {
+                if root.app.world_page.decide(tick.clone()) {
+                    after_question(next, window, cx);
+                }
+                cx.notify();
             }))
     });
     let start = tick
@@ -571,7 +631,7 @@ pub(super) fn question_row(
     match answer {
         Some(draft) => kit::v_flex()
             .child(row)
-            .child(answer_editor(draft, focus, cx))
+            .child(answer_editor(draft, (Some(question), next), focus, cx))
             .into_any_element(),
         None => row.into_any_element(),
     }

@@ -1,4 +1,4 @@
-//! The ribbon of party members, with the inventory at its right edge.
+//! The party members and the inventory's button: a ribbon, or rows below the ribbon's width.
 use super::Stamp;
 use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
@@ -13,9 +13,11 @@ use gpui::{
 };
 use splat_party::combat_sync::SyncState;
 use splat_party::party_bar::{Glance, known};
+use std::ops::Range;
 use uuid::Uuid;
 
 const CARD_MIN: Pixels = px(154.);
+const INVENTORY: &str = "Party inventory";
 
 #[derive(Default)]
 pub(crate) struct Ribbon {
@@ -23,17 +25,20 @@ pub(crate) struct Ribbon {
     index: kit::KeptIndex,
     choices: ChoiceList<String>,
     choices_of: Option<Stamp>,
-    selected: Option<String>,
+    /// The current member when the list drew last. Another one comes into view and gets the keys.
+    drawn: Option<String>,
 }
 
 impl Ribbon {
     pub(crate) fn reset(&mut self) {
         self.keys.reset();
-        self.selected = None;
+        self.drawn = None;
     }
 
-    pub(super) fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
-        self.keys.focus(window, cx);
+    /// Also before the members drew for the first time.
+    pub(super) fn focus(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        let focus = self.keys.focus_handle(cx);
+        window.focus(&focus, cx);
     }
 
     #[cfg(test)]
@@ -64,12 +69,6 @@ impl Fit {
     }
 }
 
-fn selected(root: &SplatRoot) -> Option<String> {
-    let party = &root.app.party;
-    let by_hand = party.by_hand.selected.map(|id| id.to_string());
-    by_hand.or_else(|| party.selected_sheet().map(str::to_owned))
-}
-
 pub(super) fn list(
     root: &mut SplatRoot,
     width: Pixels,
@@ -78,13 +77,19 @@ pub(super) fn list(
 ) -> AnyElement {
     let fit = Fit::of(root, width);
     let (bag, room) = (fit.bag, fit.room);
-    let chosen = selected(root);
+    let current = root.app.party.current().map(|member| member.to_string());
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
+    kit::pane_step::home(state.keys.focus_handle(cx), window, cx);
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
     let index = state.index.of(&glances, ids);
     let count = index.len();
-    let page = fit.page.min(count.max(1));
+    let narrow = super::narrow(width);
+    let row = Type::Numeral.line_px() + Type::Small.line_px() + XS + S;
+    let page = match narrow {
+        true => state.keys.page(row, 8),
+        false => fit.page.min(count.max(1)),
+    };
     let step = (room / page as f32).min(px(320.));
     let lines = Type::Name.line_px() + Type::Numeral.line_px() + Type::Small.line_px() * 2.;
     let height = lines + S * 2. + XS;
@@ -94,31 +99,48 @@ pub(super) fn list(
         } else {
             Pixels::ZERO
         };
-    let changed = state.selected != chosen;
-    state.selected.clone_from(&chosen);
+    let changed = state.drawn != current;
+    state.drawn.clone_from(&current);
     let (opened, menus) = (index.clone(), index.clone());
     let keys = kit::Keys::new(
         count,
         page,
         |root: &mut SplatRoot| &mut root.pages.party.members.keys,
         move |root, at, _, cx| {
-            if let Some(id) = opened.id(at) {
-                super::open_member(root, id.to_string(), cx);
-            }
+            let id = opened.id(at);
+            id.is_some_and(|id| super::open_member(root, id.to_string(), cx))
         },
     )
-    .start_at(chosen.clone())
+    .start_at(current.clone())
     .rows(move |_| menus.clone(), commands)
     .menus_on(|id| id.parse::<Uuid>().is_ok());
-    let selected_row = chosen.as_deref().and_then(|id| index.row_of(id));
-    if changed && let Some(at) = selected_row {
+    let row_now = current.as_deref().and_then(|id| index.row_of(id));
+    if changed && let Some(at) = row_now {
         keys.set_active(root, at);
+    }
+    const NAME: (&str, &str) = ("party_members_list", "Party members");
+    if narrow {
+        let row_keys = keys.clone();
+        let draw = move |root: &mut SplatRoot,
+                         range: Range<usize>,
+                         _: &mut Window,
+                         cx: &mut Context<_>| {
+            let one = |at| Member::of(root, &glances[at]).row((width, row), (&row_keys, at), cx);
+            range.map(one).collect::<Vec<_>>()
+        };
+        let rows = keys.fill(NAME.0, NAME.1, root, cx.processor(draw), cx);
+        let button = kit::Button::quiet("party-shared", INVENTORY).icon(icons::LOOT);
+        let button = button.on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()));
+        let button = (bag > Pixels::ZERO).then(|| kit::button::flush_line([button]).pb(S));
+        let page = kit::v_flex().size_full().children(button);
+        return page
+            .child(div().flex_1().min_h_0().child(rows))
+            .into_any_element();
     }
     let card = |root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>| {
         Member::of(root, &glances[at]).card((step, height), (&keys, at), cx)
     };
-    let name = ("party_members_list", "Party members");
-    let line = keys.strip(name, root, (room, step), card, window, cx);
+    let line = keys.strip(NAME, root, (room, step), card, window, cx);
     let inventory = (bag > Pixels::ZERO).then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()
         .w_full()
@@ -138,7 +160,6 @@ fn inventory(
 ) -> AnyElement {
     let c = colors();
     let open = root.app.inventory_selected();
-    let label = "Party inventory";
     let focus = kit::focus::own_stop(&"party-shared".into(), window, cx);
     let button = kit::v_flex()
         .id("party-shared")
@@ -155,7 +176,7 @@ fn inventory(
         .when(open, kit::selected_look)
         .aria_toggled(open.into())
         .child(kit::icon(icons::LOOT, Type::Heading, c.muted))
-        .child(kit::text(Type::Strong, c.text, label).text_center())
+        .child(kit::text(Type::Strong, c.text, INVENTORY).text_center())
         .on_click(kit::clicked(cx, |root| {
             if root.app.inventory_selected() {
                 root.app.party.reader.inventory.close();
@@ -164,7 +185,7 @@ fn inventory(
             }
         }));
     let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Border, window, cx);
-    let button = kit::named_target(button, gpui::Role::Button, label);
+    let button = kit::named_target(button, gpui::Role::Button, INVENTORY);
     kit::target(button, "id:party-shared").into_any_element()
 }
 
@@ -274,7 +295,7 @@ impl<'a> Member<'a> {
                 Some(_) if !party.reader.members.is_empty() => Some("By hand"),
                 _ => None,
             },
-            selected: selected(root).as_deref() == Some(&glance.id),
+            selected: party.current().is_some_and(|member| member.is(&glance.id)),
             unsaved: by_hand.is_some_and(|member| party.by_hand.dirty_for(member.id)),
         }
     }
@@ -329,7 +350,7 @@ impl<'a> Member<'a> {
             .gap(XS)
             .flex_none()
             .child(kit::hp::readout(g.hp, g.max_hp))
-            .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
+            .children((g.temp > 0).then(|| kit::hp::temp(g.temp, room >= px(230.))));
         let named = (g.temp == 0 && room >= px(140.)) || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
             if named {
@@ -348,58 +369,88 @@ impl<'a> Member<'a> {
             .child(kit::target(ac, self.part("AC")))
     }
 
-    fn card(
-        &self,
-        (width, height): (Pixels, Pixels),
-        (keys, at): (&kit::Keys<SplatRoot>, usize),
-        cx: &mut Context<SplatRoot>,
-    ) -> AnyElement {
-        let c = colors();
+    fn who(&self) -> gpui::Div {
         let g = self.glance;
-        let words = SharedString::from(self.words());
-        let menu = if g.by_hand {
-            kit::IconButton::SIZE
-        } else {
-            Pixels::ZERO
-        };
-        let room = (width - S * 2. - menu).max(Pixels::ZERO);
         let title = kit::list::title(g.name.clone(), self.selected, &[]).min_w_0();
         let name = kit::h_flex()
             .gap(XS)
             .child(kit::portrait(g.portrait.as_deref(), &g.name, ICON_SLOT))
             .child(kit::target(title, self.part("name")))
             .children(self.unsaved.then(|| kit::unsaved_mark("party-row-unsaved")));
+        let who = kit::v_flex().min_w_0().whitespace_nowrap();
+        who.child(name).child(self.subtitle())
+    }
+
+    fn numbers(&self, room: Pixels) -> gpui::Div {
+        let c = colors();
+        let g = self.glance;
         let stats = [("PP", g.perception), ("Ins", g.insight), ("DC", g.spell_dc)];
         let stats = stats.map(|(word, value)| {
             let words = format!("{word} {}", known(value));
             let words = kit::text::one_line(Type::Small, c.text, words);
             kit::target(words.min_w_0(), self.part(word))
         });
-        let column = kit::v_flex()
-            .w_full()
+        kit::v_flex()
             .whitespace_nowrap()
-            .child(name)
-            .child(self.subtitle())
             .child(self.health(room))
             .child(kit::hp::bar(g.hp, g.max_hp, g.temp, room))
-            .child(kit::h_flex().w_full().justify_between().children(stats));
-        let id = format!("party-member-{}", g.id);
-        let button = Row::new(ElementId::Name(id.into()), words.clone())
+            .child(kit::h_flex().w_full().justify_between().children(stats))
+    }
+
+    fn button(
+        &self,
+        height: Pixels,
+        (keys, at): (&kit::Keys<SplatRoot>, usize),
+        cx: &mut Context<SplatRoot>,
+    ) -> Row {
+        let id = format!("party-member-{}", self.glance.id);
+        Row::new(ElementId::Name(id.into()), self.words())
             .height(height)
             .selected(self.selected)
             .bind(keys, at, cx.weak_entity())
-            .child(column);
+    }
+
+    /// Who, and beside it the numbers.
+    fn row(
+        &self,
+        (width, height): (Pixels, Pixels),
+        at: (&kit::Keys<SplatRoot>, usize),
+        cx: &mut Context<SplatRoot>,
+    ) -> AnyElement {
+        let room = (width * 0.4).clamp(CARD_MIN, px(220.));
+        let button = self.button(height, at, cx).child(self.who().flex_1());
+        let button = button.child(self.numbers(room).w(room).flex_none());
+        self.hinted(div()).child(button).into_any_element()
+    }
+
+    fn hinted(&self, frame: gpui::Div) -> gpui::Stateful<gpui::Div> {
+        let id = format!("party-card-{}", self.glance.id);
+        frame.id(SharedString::from(id)).with_tooltip(self.words())
+    }
+
+    fn card(
+        &self,
+        (width, height): (Pixels, Pixels),
+        at: (&kit::Keys<SplatRoot>, usize),
+        cx: &mut Context<SplatRoot>,
+    ) -> AnyElement {
+        let menu = if self.glance.by_hand {
+            kit::IconButton::SIZE
+        } else {
+            Pixels::ZERO
+        };
+        let room = (width - S * 2. - menu).max(Pixels::ZERO);
+        let column = kit::v_flex().w_full().child(self.who());
+        let column = column.child(self.numbers(room));
+        let button = self.button(height, at, cx).child(column);
         let edge = div()
             .absolute()
             .right_0()
             .top(XS)
             .bottom(XS)
             .w(HAIRLINE_WIDTH)
-            .bg(c.hairline);
-        div()
-            .id(SharedString::from(format!("party-card-{}", g.id)))
-            .relative()
-            .with_tooltip(words)
+            .bg(colors().hairline);
+        self.hinted(div().relative())
             .child(button)
             .child(edge)
             .into_any_element()
@@ -453,7 +504,7 @@ pub(super) fn jump(
         n.to_string()
     };
     let picker = kit::Picker::new(PICKER, "Find a party member", members(), cx)
-        .chosen(label, selected(root))
+        .chosen(label, root.app.party.current().map(|id| id.to_string()))
         .width(if wide { px(154.) } else { px(54.) })
         .choices_width(LIST_MEASURE)
         .search_name("Find a character, class or condition")

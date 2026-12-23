@@ -10,7 +10,10 @@ pub fn text(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
     } else {
         words
     };
-    as_written(ty, color, words)
+    let element = div().ty(ty).text_color(color);
+    #[cfg(test)]
+    let element = element.child(super::probe::text(words.clone()));
+    element.child(super::markdown::select::label(words))
 }
 
 pub fn body_text(words: impl Into<SharedString>) -> Div {
@@ -19,14 +22,6 @@ pub fn body_text(words: impl Into<SharedString>) -> Div {
 
 pub fn secondary_text(words: impl Into<SharedString>) -> Div {
     text(Type::Small, colors().muted, words)
-}
-
-pub fn as_written(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div {
-    let words = words.into();
-    let element = div().ty(ty).text_color(color);
-    #[cfg(test)]
-    let element = element.child(super::probe::text(words.clone()));
-    element.child(super::markdown::select::label(words))
 }
 
 pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[String]) -> Div {

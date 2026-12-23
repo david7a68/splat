@@ -192,16 +192,18 @@ impl Offers {
 fn own_words(item: &Item, all: &[&Item]) -> Option<String> {
     let words = first_words(item);
     let same = |other: &&Item| {
-        let mut both = words.char_indices().zip(first_words(other).chars());
+        let other = first_words(other);
+        let mut both = words.char_indices().zip(other.chars());
         let differs = both.find(|((_, own), other)| own != other);
         differs.map(|((at, _), _)| at)
     };
     let others = all.iter().filter(|other| !std::ptr::eq(**other, item));
     let same = others.map(same).collect::<Option<Vec<_>>>()?;
     let start = words[..same.into_iter().max()?].rfind(' ');
-    Some(start.map_or(words.to_owned(), |space| {
-        format!("…{}", &words[space + 1..])
-    }))
+    Some(match start {
+        Some(space) => format!("…{}", &words[space + 1..]),
+        None => words,
+    })
 }
 
 fn named_row(index: &ContentIndex, at: usize, words: &str) -> Option<PickerRow<NoteKey>> {

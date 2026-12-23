@@ -228,7 +228,7 @@ impl Facts {
         Facts {
             kind,
             facts,
-            line: shorten(first_words(item)),
+            line: shorten(&first_words(item)),
             ..Self::default()
         }
     }
@@ -274,19 +274,20 @@ fn item_facts(item: &Value) -> Vec<(String, String)> {
 }
 
 /// The first words of an entry that a reader sees.
-pub fn first_words(item: &Item) -> &str {
+pub fn first_words(item: &Item) -> String {
     let summary = item.summary();
     if !summary.is_empty() {
-        return summary.lines().next().unwrap_or_default();
+        return summary.lines().next().unwrap_or_default().to_owned();
     }
-    let lines = item.entry.body.lines();
+    let body = splat::content::generated::searched_body(&item.entry);
+    let lines = body.lines();
     let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
     let words = lines.find(|line| {
         !line.is_empty()
             && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
             && !presentation::hidden_provenance_line(line)
     });
-    words.unwrap_or_default()
+    words.unwrap_or_default().to_owned()
 }
 
 fn shorten(line: &str) -> String {

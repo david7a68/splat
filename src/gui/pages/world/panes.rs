@@ -122,7 +122,9 @@ fn creation(
     } else {
         return div().into_any_element();
     };
-    let column = kit::v_flex().max_w(theme::FORM_WIDTH + px(160.0));
+    let leave = kit::on_act(cx, |root| root.app.world_page.leave_pane());
+    let column =
+        kit::pane_step::form(Default::default(), leave).max_w(theme::FORM_WIDTH + px(160.0));
     pane("world-creation", footer, column.child(body))
 }
 
@@ -187,10 +189,6 @@ fn new_form(
             root.app.world_page.create(campaign, index);
         })
     };
-    // Words that the DM typed stay, in the row above the pane.
-    let escape = |cx: &mut Context<SplatRoot>| {
-        on_key(cx, move |root, _, _, _, _| root.app.world_page.leave_pane())
-    };
     let create = kit::Button::primary("world-create", label)
         .key_when("Ctrl+S", shortcut)
         .on_click(act(cx, move |root, campaign, index, _, _| {
@@ -207,8 +205,7 @@ fn new_form(
             let page = &mut root.app.world_page;
             page.edit_form(|form| words.clone_into(&mut form.name));
         }))
-        .on_enter(enter(cx))
-        .on_escape(escape(cx));
+        .on_enter(enter(cx));
     let title = format!("New {subject}");
     let mut column = kit::v_flex()
         .w_full()
@@ -223,8 +220,7 @@ fn new_form(
         let field = kit::TextField::new(field("type"), form.note_type.clone())
             .name("Type (optional)")
             .on_change(on_words(cx, set))
-            .on_enter(enter(cx))
-            .on_escape(escape(cx));
+            .on_enter(enter(cx));
         let types = kit::world_type::menu_for(
             "world-new-types",
             kit::world_type::Action::Field(Box::new(field)),

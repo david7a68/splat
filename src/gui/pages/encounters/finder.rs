@@ -266,6 +266,7 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
                 root.app.encounters.add_creature(roster, row.id, false);
                 cx.notify();
             }
+            true
         },
     )
     .rows(
@@ -534,6 +535,7 @@ fn other_keys(count: usize, add: impl Fn(&mut SplatRoot, usize) + 'static) -> ki
         move |root: &mut SplatRoot, at, _, cx| {
             add(root, at);
             cx.notify();
+            true
         },
     )
 }

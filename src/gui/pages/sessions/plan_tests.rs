@@ -2,6 +2,7 @@
 use super::*;
 use crate::gui::kit::probe;
 use crate::sessions::page::RowId;
+use gpui::Pixels;
 use std::fs;
 use uuid::Uuid;
 
@@ -59,6 +60,265 @@ fn plan_rewards_layout() {
     );
 }
 
+/// The Timeline file with its last `days` events on it or not, as a sync tool writes it.
+struct Sync {
+    file: std::path::PathBuf,
+    few: String,
+    many: String,
+}
+
+impl Sync {
+    fn new(shell: &mut Shell, few: usize, many: usize) -> Self {
+        let mut write = |days: usize| {
+            shell.update_and_notify(|root| {
+                let session = root.app.sessions.gv_selected();
+                for _ in 0..days {
+                    root.app.timeline.add(crate::timeline::Kind::Day, session);
+                }
+                root.app.timeline.save();
+            });
+            let file = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+            (fs::read_to_string(&file).unwrap(), file)
+        };
+        let (few, _) = write(few);
+        let (many, file) = write(many);
+        Self { file, few, many }
+    }
+
+    fn write(&self, shell: &mut Shell, many: bool) {
+        fs::write(&self.file, if many { &self.many } else { &self.few }).unwrap();
+        shell.update_and_notify(|root| root.app.timeline.reload());
+        shell.settle();
+    }
+}
+
+impl Shell {
+    fn note_view(&mut self) -> gpui::Bounds<Pixels> {
+        let note = note_handle(self);
+        self.inspect(|cx| note.scroll(cx).bounds())
+    }
+
+    fn page_scroll(&mut self) -> Pixels {
+        self.settle();
+        let note = note_handle(self);
+        self.inspect(|cx| note.scroll(cx).offset().y)
+    }
+
+    /// The top of the caret, which is in view.
+    #[track_caller]
+    fn caret_top(&mut self) -> Pixels {
+        self.settle();
+        let (note, view) = (note_handle(self), self.note_view());
+        let caret = self.inspect(|cx| note.caret_bounds(cx)).expect("the caret");
+        let seen = caret.top() >= view.top() && caret.bottom() <= view.bottom();
+        assert!(seen, "{caret:?} in {view:?}");
+        caret.top()
+    }
+
+    fn line_top(&mut self, words: &str) -> Option<Pixels> {
+        self.settle();
+        let line = self.text_bounds(|text| text.contains(words));
+        line.map(|at| at.top())
+    }
+
+    fn wheel_page(&mut self, by: f32) {
+        let at = self.note_view().center();
+        let by = by / self.read_app(|app| app.touchpad_speed.factor());
+        let by = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(by)));
+        self.scroll(at, by, Default::default());
+    }
+}
+
+/// The plan and the note are one page, and only the DM moves it: the line that the DM types or
+/// reads stays on screen while the plan above it changes.
+#[test]
+fn the_plan_and_the_note_are_one_page() {
+    for (width, height) in [SMALL, (1200., 800.)] {
+        let mut shell = Shell::sized("session-one-page", Seed::Campaign, width, height);
+        let shell = &mut shell;
+        new_session_on_page(shell, "Harbor");
+        let short = "## Plan for tonight\n\n## What happened\n\nGulls circle the mast.\n";
+        set_note(shell, &long_note(short));
+        flush(shell);
+        let sync = Sync::new(shell, 40, 6);
+        let size = format!("{width}x{height}");
+
+        // Events opens at its first row, with the note under the last one.
+        shell.click("Events");
+        assert_eq!(shell.page_scroll(), px(0.), "{size}");
+        shell.expect_unclipped("More actions for Day 1");
+        assert_eq!(shell.line_top("Gulls circle"), None, "{size}");
+        shell.capture(&format!("session-one-page__01-plan__{size}"));
+
+        // The plan is in view: rows that come and go leave its top.
+        for many in [false, true] {
+            sync.write(shell, many);
+            assert_eq!(shell.page_scroll(), px(0.), "{size} {many}");
+        }
+
+        // The DM types: rows that come and go leave the caret's line.
+        shell.focus_note();
+        shell.press("ctrl-end");
+        shell.type_text("Fog");
+        let typed = shell.caret_top();
+        shell.capture(&format!("session-one-page__02-typing__{size}"));
+        for many in [false, true, false, true] {
+            sync.write(shell, many);
+            assert_eq!(shell.caret_top(), typed, "{size} {many}");
+        }
+        shell.type_text(" in");
+        assert_eq!(shell.caret_top(), typed, "{size}: a letter moves nothing");
+
+        // The DM reads with the caret out of view: the first line in view stays.
+        shell.wheel_page(600.);
+        let (reads, top) = (1..=40)
+            .find_map(|n| {
+                let words = format!("Lantern line {n} of");
+                shell.line_top(&words).map(|top| (words, top))
+            })
+            .expect("a line of the note is in view");
+        for many in [false, true] {
+            sync.write(shell, many);
+            assert_eq!(shell.line_top(&reads), Some(top), "{size} {many}");
+        }
+        // The same when a sync changes the note above that line.
+        flush(shell);
+        let (path, words) = (session_file(shell), saved(shell));
+        let gulls = "Gulls circle the mast.";
+        fs::write(
+            &path,
+            words.replace(gulls, &format!("{gulls}\n\nRain.\n\nHail.")),
+        )
+        .unwrap();
+        check_files(shell);
+        assert_eq!(shell.line_top(&reads), Some(top), "{size}: the note's file");
+
+        // The keys of the note keep to the note, and Page Up goes on over the plan.
+        shell.press("ctrl-home");
+        let (first, view) = (shell.caret_top(), shell.note_view());
+        assert!(shell.page_scroll() < px(0.), "{size}: the plan is above");
+        assert!(first < view.top() + px(80.), "{size} {first:?} {view:?}");
+        shell.press("pageup");
+        assert_eq!(shell.line_top("Gulls circle"), None, "{size}");
+        shell.expect_unclipped("More actions for Day 44");
+        shell.type_text("Dusk. ");
+        assert!(note_words(shell).contains("Dusk. Plan for"), "{size}");
+        shell.caret_top();
+        // Its search shows the match.
+        shell.press("ctrl-f");
+        shell.type_text("Lantern line 31 of");
+        shell.press("enter");
+        assert!(shell.line_top("Lantern line 31 of").is_some(), "{size}");
+        for key in ["escape", "ctrl-j"] {
+            shell.press(key);
+            shell.caret_top();
+        }
+
+        // A new row comes into view, wherever the page is.
+        shell.click_through(&["Rest", "Add long rest to Timeline"]);
+        shell.expect_unclipped("More actions for Long rest");
+        shell.capture(&format!("session-one-page__03-added__{size}"));
+        // A drag goes on over the page: the wheel brings its place into view.
+        let icon = |shell: &mut Shell, name: &str| {
+            let row = shell.expect_unclipped(&format!("More actions for {name}"));
+            gpui::point(shell.note_view().left() + px(40.), row.center().y)
+        };
+        let rest = timeline_events(shell).last().unwrap().id.clone();
+        let from = icon(shell, "Long rest");
+        shell.hold_and_move(from, from - gpui::point(px(0.), px(20.)));
+        shell.wheel_page(4000.);
+        let to = icon(shell, "Day 2");
+        shell.hold_and_move(to, to);
+        shell.release(to);
+        let at =
+            |events: &[crate::timeline::Event]| events.iter().position(|event| event.id == rest);
+        assert_eq!(at(&timeline_events(shell)), Some(1), "{size}");
+
+        // The key shows Events from its top and gives the keyboard back to the note.
+        shell.press("ctrl-shift-e");
+        assert_eq!(shell.event_count(), 47);
+        shell.expect_no_target("Add a fight", "Events is closed");
+        shell.caret_top();
+        shell.type_text("bank");
+        assert!(note_words(shell).contains("bank"), "{size}");
+        shell.press("ctrl-shift-e");
+        assert_eq!(shell.page_scroll(), px(0.), "{size}");
+        shell.expect_unclipped("More actions for Day 1");
+        shell.press("enter");
+        shell.expect_unclipped("New encounter");
+    }
+}
+
+/// On a page that is not taller than the window the line that the DM types keeps its place too.
+/// The empty room for it goes when the keyboard leaves the note.
+#[test]
+fn a_short_page_keeps_the_line_that_the_dm_types() {
+    let mut shell = Shell::new("session-short-page", Seed::Campaign);
+    let shell = &mut shell;
+    captain(shell);
+    expect_fights(shell);
+    plan_open(shell, "Harbor");
+    let keep = shell.campaign().path.join("Locations/Ashfall Keep.md");
+    let short = "## Plan for tonight\n\n- [ ] Pay the toll\n\n## What happened\n\n![[Ashfall Keep]]\n\nGulls circle.\n";
+    set_note(shell, short);
+    let sync = Sync::new(shell, 1, 5);
+    let toll = short.find("\n\n## What").unwrap();
+    let heading = |shell: &mut Shell| shell.line_top("Plan for tonight").unwrap();
+
+    // The DM types the link of a fight in the plan, and its row comes above the note.
+    shell.focus_note_at(toll);
+    shell.press("enter");
+    let line = shell.caret_top();
+    shell.capture("session-short-page__01-before__1200x800");
+    shell.insert_text("[[Shrine of Cinders]]");
+    shell.expect_target("More actions for Shrine of Cinders", "the fight has a row");
+    assert_eq!(shell.caret_top(), line, "a row came");
+    shell.capture("session-short-page__02-fight__1200x800");
+    shell.press("ctrl-z");
+    shell.expect_no_target("More actions for Shrine of Cinders", "the row left");
+    assert_eq!(shell.caret_top(), line, "the row left");
+
+    // The page fits with no row: it gets the room that the line needs.
+    for many in [false, true, false] {
+        sync.write(shell, many);
+        assert_eq!(shell.caret_top(), line, "{many}");
+    }
+    shell.capture("session-short-page__03-room__1200x800");
+    shell.type_text("Silver");
+    assert_eq!(shell.caret_top(), line, "a letter moves nothing");
+    let with_room = heading(shell);
+    shell.click("Rest");
+    shell.press("escape");
+    assert!(
+        heading(shell) < with_room,
+        "the room goes with the keyboard"
+    );
+    assert_eq!(shell.page_scroll(), px(0.));
+    // The same for the room at the end, which the wheel does not make longer.
+    shell.focus_note_at(toll);
+    shell.press("enter");
+    shell.insert_text("[[Shrine of Cinders]]");
+    let with_room = shell.page_scroll();
+    assert!(with_room < px(0.));
+    for _ in 0..4 {
+        shell.wheel_page(-300.);
+        assert_eq!(shell.page_scroll(), with_room);
+    }
+    shell.click("Rest");
+    shell.press("escape");
+    assert_eq!(shell.page_scroll(), px(0.));
+
+    // A preview above the line gets taller.
+    let end = note_words(shell).find("Gulls circle.").unwrap();
+    shell.focus_note_at(end + 5);
+    let line = shell.caret_top();
+    let words = fs::read_to_string(&keep).unwrap();
+    fs::write(&keep, format!("{words}\nAsh falls.\n\nThe gate is shut.\n")).unwrap();
+    shell.reload_index(None);
+    shell.expect_contains("The gate is shut.");
+    assert_eq!(shell.caret_top(), line, "a preview above it");
+}
+
 /// The note shows the plan whole, each line once, with the panel open too. A tick stays in its
 /// line, offers `Add to Log` there and moves no row. In play no heading goes away.
 #[test]
@@ -113,7 +373,7 @@ fn the_note_shows_its_plan() {
     fs::write(&keep, words).unwrap();
     shell.reload_index(None);
     new_session_on_page(shell, "The Crossing");
-    let men = "and the men at the ford ".repeat(48);
+    let men = "and the men at the ford ".repeat(30);
     let plan = format!(
         "- [ ] Ask [[{VARRA}]] about the toll {men}\n- [ ] Pay the ferryman\n- [ ] Take the [[Ashfall Keep#Cellar|stairs]] down\n"
     );
@@ -198,8 +458,10 @@ fn the_note_shows_its_plan() {
 /// An added row comes into view between the Add strip and the footer with its Undo.
 #[test]
 fn plan_add_reveals_its_row() {
-    let mut shell = Shell::sized("session-plan-reveal", Seed::Campaign, SMALL.0, SMALL.1);
+    let mut shell = Shell::sized("session-plan-reveal", Seed::Groups, SMALL.0, SMALL.1);
     plan_open(&mut shell, TITLE);
+    // The act writes its line far below in the note.
+    set_plan_text(&mut shell, &"- [ ] Check the gate\n".repeat(30));
     for day in 1..=4 {
         shell.click("id:plan-add-more-button");
         if day == 1 {
@@ -217,6 +479,7 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     let added = timeline_events(&mut shell).last().unwrap().id.clone();
     let row = shell.expect_bounds(&format!("id:plan-row-{added}"), "the new row");
+    shell.expect_focus(&format!("id:plan-row-{added}"));
     let undo = shell.expect_unclipped("Undo add Long rest");
     let strip = shell.expect_unclipped("Add a fight");
     assert!(strip.bottom() <= row.top() && row.bottom() <= undo.top());
@@ -228,22 +491,38 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
-    assert!(shell.has_text(|words| words.starts_with("5 party · ")));
+    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low (")));
+    shell.click_through(&["Add a group", "Goblin Wave"]);
+    shell.expect_unclipped("More actions for Goblin Wave");
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
-    shell.expect_contains("Draft · 5 party · 4 × Ember Cultist · XP 800");
+    let row = |shell: &mut Shell, start: &str, end: &str| {
+        shell.has_text(|words| words.starts_with(start) && words.ends_with(end))
+    };
+    assert!(row(
+        &mut shell,
+        "Draft · XP 800 · Low (",
+        ") · 4 × Ember Cultist"
+    ));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
-    assert!(shell.has_text(|words| words.starts_with("5 party · 2 × Ember Cultist · XP 400")));
-    let note = shell.expect_unclipped("Note text");
+    assert!(row(&mut shell, "XP 400 · Low (", ") · 2 × Ember Cultist"));
+    let page = note_handle(&mut shell);
+    let page = shell.inspect(|cx| page.scroll(cx).bounds());
     let rules = probe::find_all("Plan row rule");
-    assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
+    assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == page.right()));
     // The Scene field is whole under the full list.
     shell.click("Add a scene");
     for part in [SCENE_FIELD, "Link a note", "id:plan-scene-add"] {
         shell.expect_unclipped(part);
+    }
+    for scene in ["Pay the toll", "Meet Mara"] {
+        shell.type_text(scene);
+        shell.press("enter");
+        shell.expect_unclipped(SCENE_FIELD);
+        shell.expect_in_note(&format!("- [ ] {scene}\n"), "the scene is in the plan");
     }
     shell.click("id:plan-scene-cancel");
     // The fight's file leaves between the pick and Start.
@@ -346,11 +625,13 @@ const DUSK: &str = "- [[Shrine of Cinders]]\n  - at dusk\n";
 const BRIDGE: &str = "- [[Bridge Ambush]], then [[Rival Team]]\n";
 const MOVE_DUSK: &str = "Undo move Shrine of Cinders";
 
-fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
-    let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
-    let handle = focus.clone();
-    shell.update(move |_, window, cx| focus.focus(window, cx));
-    handle
+fn focus_row(shell: &mut Shell, row: &RowId, link: usize) -> gpui::FocusHandle {
+    let title = format!("id:plan-row-{}", row.key(link));
+    shell.scroll_into_view(&title);
+    shell.click(&title);
+    shell.press("space");
+    shell.expect_focus(&title);
+    shell.read_window(|window, cx| window.focused(cx).unwrap())
 }
 
 /// The rows change their order by keys, by the menu and by a drag. A move writes only the lines
@@ -382,7 +663,36 @@ fn plan_rows_change_their_order() {
 
     // Of two rows with one name the focused one moves, whole, and the keyboard stays on it. Its
     // Undo stays through a move in another note, and gives the keyboard back.
-    let handle = focus_row(shell, &dusk);
+    let bridge = RowId::Item {
+        words: BRIDGE.trim_end().into(),
+        nth: 0,
+    };
+    let earlier = order([GOBLINS, BRIDGE, DAWN, DUSK]);
+    focus_row(shell, &bridge, 1);
+    for (key, expected) in [
+        ("alt-up", &earlier),
+        ("ctrl-z", &start),
+        ("ctrl-shift-z", &earlier),
+        ("ctrl-z", &start),
+    ] {
+        shell.press(key);
+        assert_eq!(&read(), expected);
+        shell.expect_focus(&format!("id:plan-row-{}", bridge.key(1)));
+    }
+    // An Undo while Events is closed asks for no row: Events opens as it always does.
+    for by_key in [true, false] {
+        focus_row(shell, &bridge, 1);
+        shell.press("alt-up");
+        shell.click("Events");
+        shell.press("ctrl-z");
+        assert_eq!(read(), start);
+        match by_key {
+            true => shell.press("ctrl-shift-e"),
+            false => shell.click("Events"),
+        }
+        shell.expect_focus(["Events", "Add a fight"][usize::from(by_key)]);
+    }
+    let handle = focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
     assert!(shell.update(move |_, window, _| handle.is_focused(window)));
@@ -405,11 +715,10 @@ fn plan_rows_change_their_order() {
         (read(), fs::read_to_string(other_path).unwrap()),
         (start.clone(), other)
     );
-    let back = shell.read(|root| root.pages.sessions.plan.row_focus[&dusk].clone());
-    assert!(shell.update(move |_, window, _| back.is_focused(window)));
+    shell.expect_focus(&format!("id:plan-row-{}", dusk.key(0)));
 
     // The button names the latest change. The keyboard reaches both moves.
-    focus_row(shell, &dusk);
+    focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
     shell.expect_no_target(MOVE_DUSK, "one result for one note");
@@ -428,12 +737,16 @@ fn plan_rows_change_their_order() {
         shell.press(key);
         assert_eq!(&read(), file);
         assert_eq!(note_words(shell), crate::sessions::body_of(file));
-        let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
-        assert!(shell.update(move |_, window, _| focus.is_focused(window)));
+        shell.expect_focus(&format!("id:plan-row-{}", row.key(0)));
     }
     shell.click("Undo move Goblin Wave");
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
+    let dawn = RowId::Item {
+        words: DAWN.trim_end().into(),
+        nth: 0,
+    };
+    shell.expect_focus(&format!("id:plan-row-{}", dawn.key(0)));
     let without = moved.replacen(GOBLINS, "", 1);
     assert_eq!(read(), without);
     // Ctrl+Z in the note, an act on the Timeline and another page leave the Undo of a removal.
@@ -461,7 +774,7 @@ fn plan_rows_change_their_order() {
     // again`. Its Undo keeps words typed after the move.
     for later in ["switch", "retry", "typed"] {
         fail_writes(shell, true);
-        focus_row(shell, &dusk);
+        focus_row(shell, &dusk, 0);
         shell.press("alt-up");
         assert_eq!(read(), start, "{later}");
         fail_writes(shell, false);
@@ -556,10 +869,33 @@ fn plan_events_move_in_the_timeline() {
     shell.click("Undo move Inn");
     assert_eq!(titles(shell), "Inn Road River");
 
-    focus_row(shell, &RowId::Event(river.clone()));
+    // The link follows the Undo before the first visit to Timeline.
+    shell.click(&format!("id:plan-row-{river}"));
+    shell.click(&format!("id:plan-event-timeline-{river}"));
+    assert_eq!(
+        shell.read_app(|app| app.timeline_page.selected.clone()),
+        Some(river.clone())
+    );
+    shell.press("delete");
+    assert_eq!(titles(shell), "Inn Road", "Delete takes the linked event");
+    shell.click("Undo delete River");
+    shell.click("id:nav-Session");
+
+    // The two pages draw the same event field. Each visit keeps its own keyboard.
+    if !shell.has_target("Title") {
+        shell.click(&format!("id:plan-row-{river}"));
+    }
+    shell.click_through(&["Title", "id:nav-Timeline"]);
+    if !shell.has_target("Title") {
+        shell.click(&format!("id:timeline-row-{river}"));
+    }
+    shell.click_through(&["Title", "id:nav-Session"]);
+    shell.expect_focus("Title");
+
+    focus_row(shell, &RowId::Event(river.clone()), 0);
     shell.press("alt-up");
     assert_eq!(titles(shell), "River Inn Road");
-    shell.click_through(&["Timeline", &format!("id:timeline-row-{inn}")]);
+    shell.click_through(&["id:nav-Timeline", &format!("id:timeline-row-{inn}")]);
     shell.type_in("Where", "South bank");
     shell.click("Undo move River");
     assert_eq!(titles(shell), "Inn Road River");
@@ -694,10 +1030,22 @@ fn plan_scene_field() {
         assert_eq!(shell.expect_unclipped(action).center().y, line, "{action}");
     }
     shell.capture("session-plan-scene__00-created-narrow__960x640");
-    // The plan opens with the keyboard on Fight.
+    // The disclosure keeps the keyboard through both moves.
+    shell.press("space");
+    shell.expect_no_target("Add a fight", "Space closes Events");
+    shell.press("space tab");
+    shell.expect_focus("Add a fight");
     shell.press("enter");
     shell.expect_bounds("New encounter", "the Fight menu");
     shell.press("escape");
+    shell.click("Add a scene");
+    shell.press("escape");
+    shell.expect_focus("Add a scene");
+    shell.click_through(&["Add a scene", "Link a note"]);
+    shell.press("escape");
+    shell.expect_unclipped("Link a note");
+    shell.press("escape");
+    shell.expect_focus("Add a scene");
     // The end of this plan is out of view.
     set_plan_text(shell, &"- [ ] Check the wards\n".repeat(30));
 
@@ -743,13 +1091,19 @@ fn plan_scene_field() {
     );
     shell.press("enter");
     assert!(note_words(shell).contains("- [ ] Meet the ferryman"));
-    shell.expect_unclipped("Open task: Meet the ferryman");
+    shell.expect_unclipped(field);
     shell.type_text("Hunt the");
     shell.type_in("Link a note", "cinder wolf");
     shell.capture("session-plan-scenes__09-scene-link__960x640");
     shell.press("enter");
+    // Beside the note, the note shows the line too.
+    shell.resize(1920., 640.);
+    let line = "Open task: Hunt the Cinder Wolf";
+    shell.expect_no_target(line, "it is not a scene yet");
     shell.click(field);
     shell.press("enter");
+    shell.expect_unclipped(field);
+    shell.expect_unclipped(line);
     shell.expect_in_note("- [ ] Hunt the [[Cinder Wolf]]", "the pick is a link");
 }
 
@@ -794,11 +1148,15 @@ fn travel_checks_in_the_plan() {
     shell.click("Undo roll 1 travel check");
     assert!(event(&mut shell).checks.is_empty());
     shell.click(&roll);
+    let top = shell.page_scroll();
     shell.type_in("Enter a roll for Day 2", "19");
     shell.press("enter");
     assert_eq!(event(&mut shell).checks.len(), 2);
-    let top = shell.read(|root| root.pages.sessions.plan.scroll.offset().y);
-    assert_eq!(top, px(0.0), "an act on the open row keeps its place");
+    assert_eq!(
+        shell.page_scroll(),
+        top,
+        "an act on the open row keeps its place"
+    );
     shell.capture("travel-checks__01-travel-checks-rolled__1200x800");
     shell.click("Plan “Shrine of Cinders”");
     shell.expect_in_note("[[Shrine of Cinders]] <!--", "the line names its check");
@@ -1144,7 +1502,10 @@ fn plan_group_assembly() {
     shell.expect_unclipped("Back to events");
     shell.expect_unclipped("Note text");
     shell.press("escape");
+    shell.expect_no_target("Open in Session", "the group is open here");
     shell.capture("session-plan-groups__01-plan-group-empty__1200x800");
+    shell.press("ctrl-shift-e ctrl-shift-e");
+    shell.expect_focus("Group name");
     shell.click("Discard");
     shell.expect_no_target("Back to events", "the plan is back");
     shell.press("ctrl-z");
@@ -1164,7 +1525,16 @@ fn plan_group_assembly() {
     shell.click("Add to Ash Pack");
     let members = shell.read_app(|app| app.encounters.group_members().map(|m| m.len()));
     assert_eq!(members, Some(2));
-    shell.press("escape escape");
+    // Add gives the group search the keyboard. A second Escape would leave the group.
+    shell.expect_unclipped("Clear creature search");
+    shell.press("escape");
+    assert!(
+        is_open(shell),
+        "Escape clears the search before leaving the group"
+    );
+    shell.expect_no_target("Clear creature search", "the group search is empty");
+    shell.click("Close Lookup");
+    assert!(!shell.lookup_open());
     // Ctrl+S in another session does not write the hidden group.
     new_session(shell, "At the gate");
     let other = note_words(shell);
@@ -1698,7 +2068,7 @@ fn planner_and_play_keep_different_places() {
                 let tiles = &app.screen.screen().unwrap().grids[0].tiles;
                 let mut found = tiles
                     .iter()
-                    .filter(|tile| tile.title().words() == "Current section");
+                    .filter(|tile| tile.title() == "Current section");
                 found.next().map(|tile| tile.place)
             })
         };

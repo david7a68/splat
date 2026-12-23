@@ -24,8 +24,8 @@ pub fn no_matches(things: &str) -> String {
     format!(no_matches!("{}"), things)
 }
 
-pub fn temp_hp_text(temp: i64) -> String {
-    format!("{} +{temp}", icons::TEMP_HP)
+pub fn temp_hp_text(temp: impl std::fmt::Display) -> String {
+    format!("+{temp} temp")
 }
 
 /// A state as an icon, a word and a colour. Colour is never the only signal.

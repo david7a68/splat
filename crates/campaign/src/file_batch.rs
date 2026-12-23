@@ -176,9 +176,20 @@ pub fn not_saved_because(fault: &FileFault) -> String {
     format!("Not saved. {}. {}", fault.cause(), fault.recovery())
 }
 
-/// Whether `path` still holds what Splat read there.
-pub fn holds(path: &Path, expected: Option<&[u8]>) -> Result<(), Refusal> {
-    Seen::from(expected).check(path).map(drop)
+/// The bytes at `path` while it holds the words that Splat left there. An Undo gives them to its
+/// write, so other line endings stop nothing, and a change after this look stops the write.
+pub fn held(path: &Path, words: Option<&[u8]>) -> Written<Option<Vec<u8>>> {
+    let print = words.map(Print::of);
+    let bytes = print
+        .as_ref()
+        .map_or(Seen::Absent, Seen::Print)
+        .check(path)?;
+    Ok(words.map(|_| bytes))
+}
+
+/// Whether `path` still holds the words that Splat left there.
+pub fn holds(path: &Path, words: Option<&[u8]>) -> Written {
+    held(path, words).map(drop)
 }
 
 pub type Written<T = ()> = Result<T, Refusal>;
@@ -412,17 +423,33 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         if let Some(at) = self.receipts.iter().position(Receipt::ended) {
             return Err(Refusal::Changed.words(&self.files[at].path));
         }
-        let back: Vec<_> = self
-            .files
-            .iter()
-            .rev()
-            .map(|file| Change {
+        self.write_back()
+    }
+
+    fn write_back(&self) -> Result<(), String> {
+        let back = self.files.iter().rev().map(|file| {
+            let before = held(&file.path, file.after.bytes());
+            Ok(Change {
                 path: file.path.clone(),
-                before: file.after.bytes(),
+                before: before.map_err(|why| why.words(&file.path))?,
                 after: file.before.bytes(),
             })
-            .collect();
-        apply(&back)
+        });
+        apply(&back.collect::<Result<Vec<_>, String>>()?)
+    }
+}
+
+impl<T: FileBytes> FileAct<T, T> {
+    /// Undo or redo the whole change. Only the words (or absence) at each path
+    /// decide whether it is safe. Receipts tell readers when to look again.
+    pub fn swap(&mut self) -> Result<(), String> {
+        self.write_back()?;
+        self.files.reverse();
+        for file in &mut self.files {
+            std::mem::swap(&mut file.before, &mut file.after);
+        }
+        *self = Self::completed(std::mem::take(&mut self.files));
+        Ok(())
     }
 }
 
@@ -459,9 +486,8 @@ impl FileAct<String, String> {
         if self.superseded() {
             return Some(Err(Refusal::Changed));
         }
-        let (now, back) = (file.after.as_bytes(), file.before.as_bytes());
-        let back = replace(path, Seen::Bytes(now), Some(back), None);
-        Some(back.map(drop))
+        let now = held(path, file.after.bytes()).map_err(one_file);
+        Some(now.and_then(|now| write(path, now.as_deref(), file.before.as_bytes())))
     }
 }
 
@@ -699,8 +725,24 @@ mod tests {
         assert!(!initial.superseded(), "a refused batch ends no older Undo");
         initial.undo().unwrap();
         assert!(!first.exists());
-        FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
+        let mut a = FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
         assert!(initial.superseded() && initial.undo().is_err());
+        let removed = Change::text(second.clone(), Some("DM's edit"), None);
+        let mut b = FileAct::write(vec![changes[0].clone(), removed]).unwrap();
+        for (step, one, two) in [
+            (1, Some("one"), Some("DM's edit")),
+            (0, None, Some("DM's edit")),
+            (0, Some("one"), Some("DM's edit")),
+            (1, Some("new one"), None),
+        ] {
+            [&mut a, &mut b][step].swap().unwrap();
+            assert_eq!(fs::read_to_string(&first).ok().as_deref(), one);
+            assert_eq!(fs::read_to_string(&second).ok().as_deref(), two);
+        }
+        fs::write(&first, "Outside edit").unwrap();
+        assert!(b.swap().unwrap_err().contains("one.md"));
+        assert_eq!(fs::read_to_string(&first).unwrap(), "Outside edit");
+        assert!(!second.exists(), "the other file stays absent");
     }
 
     #[test]
@@ -846,6 +888,21 @@ mod tests {
         assert!(changed_on_disk(remove_seen(&run, &seen)));
         fs::write(&run, "A\n").unwrap();
         assert!(changed_on_disk(remove_read(&run, b"A\r\n")));
+        // An Undo looks at the words, and writes on the bytes of that look only.
+        let now = held(&run, Some(b"A\r\n")).unwrap();
+        fs::write(&run, "A\r\n").unwrap();
+        assert!(changed_on_disk(write(&run, now.as_deref(), b"C\n")));
+        assert!(changed_on_disk(holds(&run, Some(b"B\n"))));
+        for one_file in [false, true] {
+            let act = FileAct::save(&run, String::from("A\r\n"), "C\n").unwrap();
+            fs::write(&run, "C\r\n").unwrap();
+            match one_file {
+                true => act.restore_at(&run).unwrap().unwrap(),
+                false => act.undo().unwrap(),
+            }
+            assert_eq!(fs::read(&run).unwrap(), b"A\r\n");
+        }
+        fs::write(&run, "A\n").unwrap();
         assert_eq!(remove_seen(&run, &seen).unwrap(), b"A\n");
         let (new, other) = (dir.path().join("new.md"), dir.path().join("other.md"));
         create(&new, b"first").unwrap();

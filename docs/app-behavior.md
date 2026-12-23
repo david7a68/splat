@@ -33,7 +33,8 @@ This reference describes how Splat behaves across pages. The
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
   Everywhere else, Ctrl+K goes to the search with its words selected, so your next words are a new
-  search. Escape or the **Close** button closes the panel. From Trackers, Ctrl+K returns to Lookup.
+  search. Escape or the **Close** button closes the panel. Escape in a history opened from
+  Trackers returns to the tracker first. From Trackers, Ctrl+K returns to Lookup.
   If Notes is waiting, closing Lookup brings Notes back.
 - Lookup shows five results above the reader, or all six if exactly six match. Choose **Show all**
   or press Down past the last result for the rest. Each result marks the search's words and shows
@@ -159,22 +160,38 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
-- In World, **Rename** updates matching canvas cards. **Rename and keep alias**
-  also saves the old name as an alias. Both actions and **Update links** in
-  Library update links and embeds that use the old name. They keep the link
-  text, heading and block. A note that changed on disk since Splat read it
-  keeps its words and is named in the result. Undo puts back each note that
-  holds what the rename wrote. It keeps a note that holds other words, and
-  names it.
+- In World, **Rename** updates matching canvas cards, and the links in the text
+  cards. **Rename and keep alias** also saves the old name as an alias. Both
+  actions and **Update links** in Library update links and embeds that use the
+  old name. They keep the link text, heading and block. A note that changed on
+  disk since Splat read it keeps its words and is named in the result. Undo
+  puts back each note that holds what the rename wrote. It keeps a note that
+  holds other words, and names it. When a property or an event names the note
+  without a link, **Rename** refuses and names that file. It also refuses, as
+  does its Undo, while a file that it would write has unsaved words. A scene or
+  session form that you left and did not save does not count.
 - **Rename the file** first saves typed words and reads the campaign's files
   again, then follows each link as the reader does. It changes a link that
   names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
   and leads to it, in a note's words and in its properties, in every kind of
-  campaign note and in the note itself, and a relative Markdown link to the
-  file (`[map](Old.md#Door)`). A bare link that also means another note stays
-  as it is; a link by an alias stays. Properties that would not read after the
-  change stay, and so does a property that names the note without a link; a
-  file that cannot be read stays. The result names each of them.
+  campaign note and in the note itself, in the text cards of a canvas, in the
+  session notes also when their folder is outside the campaign, and a relative
+  Markdown link to the file (`[map](Old.md#Door)`, `[map][m]` with
+  `[m]: Old.md`). A link in a comment (`%% … %%`, `<!-- … -->`) changes too; a
+  link in code stays, and so does escaped text (`\[[Old]]`). A Markdown link
+  that has a backslash in its file name (`Gate\(East\).md`) stays too. The new
+  link leads to the file: when the new name leads to another file from there,
+  the link gets the path from the root of the campaign. A bare link that also
+  means another note stays as it is; a link by an alias stays. In a World
+  field, `[[Old]]` leads to the World note also when the Library has an entry
+  with that name. Properties that would not read after the change stay, and so
+  does a property that names the note without a link; a file or a session
+  folder that cannot be read stays. The result names each of them. A package
+  beside the session notes never changes.
+- Both renames change only the link in a Timeline check, and keep the rest of
+  its line. An event with no id that has the link in its title gets its id in
+  the same write. The title of a day that has no `%% splat … %%` line stays,
+  and the result says so.
 - **Rename the note to** the file's name does not change links by the old name.
   When other notes name the note, the result says so.
 - Before a World group change, Splat checks **Part of** (**Member of** on an

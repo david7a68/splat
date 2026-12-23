@@ -158,6 +158,7 @@ pub struct SplatRoot {
     state_retry: Option<Instant>,
     pub(crate) places: crate::places::Places,
     keyboard: places::Keyboard,
+    dialog_origin: kit::pane_step::Detour<(Option<uuid::Uuid>, Page)>,
     window: Option<WindowPlace>,
     title: String,
     keys_for_note: bool,
@@ -189,6 +190,7 @@ impl SplatRoot {
             state_retry: None,
             places: Default::default(),
             keyboard: Default::default(),
+            dialog_origin: Default::default(),
             window: saved.window,
             title: String::new(),
             keys_for_note: false,
@@ -221,8 +223,11 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
-            let keeps = pages::lookup::keeps_lost_focus(root, window, cx)
-                .or_else(|| pages::canvas::board_focus(root));
+            pages::sessions::note::leave_page_text(root);
+            let keeps = kit::pane_step::back(window, cx)
+                .or_else(|| pages::lookup::keeps_lost_focus(root, window, cx))
+                .or_else(|| pages::canvas::board_focus(root))
+                .or_else(|| window.focus_lost_restore_target(cx));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
         });
@@ -336,6 +341,7 @@ impl SplatRoot {
         if self.app.page == Page::Run && page == Page::Encounters {
             self.app.encounters.return_to(None);
         }
+        pages::sessions::note::leave_page_text(self);
         self.app.page = page;
         self.copied = None;
         cx.notify();
@@ -375,7 +381,10 @@ impl SplatRoot {
             app.notes_gave_way = false;
             app.sessions.notes_come_back();
         }
-        app.add_tracker_act_to_timeline();
+        if let Some(ticket) = app.add_tracker_act_to_timeline() {
+            let show = kit::acts::control("tracker-events", "Show event", ticket);
+            kit::pane_step::request(show.into(), window, cx);
+        }
         app.route_rolls(ctx);
         let preview = app.number_preview().map(|roll| roll.detail.as_str());
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
@@ -383,8 +392,7 @@ impl SplatRoot {
         app.route(ctx);
         if !app.lookup.on_trackers() {
             // An amount that nobody sees would hold the number keys.
-            let here = crate::trackers::view::AskedIn::Trackers;
-            app.trackers.end_asking(&here, false);
+            app.trackers.leave_trackers();
         }
         if app.follow_page_change() == Some(Page::Screen) {
             pages::screen::tiles_hidden(self);
@@ -649,7 +657,8 @@ impl SplatRoot {
             cx.notify();
             return took;
         }
-        if (left.is_none() && self.page_field_beside_panel(window, cx))
+        if kit::field::has_own_escape(window)
+            || (left.is_none() && self.page_field_beside_panel(window, cx))
             || pages::canvas::takes_escape(self, window, cx)
         {
             return false;
@@ -663,27 +672,19 @@ impl SplatRoot {
             .encounters
             .run()
             .filter(|_| self.app.page == Page::Run);
-        if self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending()) {
-            self.app.sessions.notes_open = false;
-            self.return_from_notes(window, cx);
+        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
+        let close_notes =
+            self.notes_beside() && !run.is_some_and(|run| run.closing() || run.ending());
+        if (in_lookup || !close_notes) && self.escape_in_lookup(in_lookup, window, cx) {
             cx.notify();
             return true;
         }
-        let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let app = &mut self.app;
-        if app.page == Page::Sessions && pages::sessions::editing_field(window) {
-            return false;
-        }
-        let here = crate::trackers::view::AskedIn::Trackers;
-        let trackers = app.lookup.on_trackers();
-        let edits = !trackers && app.lookup.reader.takes_escape();
-        let place = app.lookup.place();
-        if trackers && app.trackers.asking(&here).is_some() {
-            app.trackers.end_asking(&here, false);
-        } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
-            app.lookup.reader.many = None;
-        } else if place == Place::Tile && app.lookup.cancel_accept() {
-        } else if place == Place::Panel
+        let edits = !app.lookup.on_trackers() && app.lookup.reader.takes_escape();
+        if close_notes {
+            app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
+        } else if app.lookup.place() == Place::Panel
             && !edits
             && (in_lookup
                 || app.page != Page::Library
@@ -712,6 +713,32 @@ impl SplatRoot {
         true
     }
 
+    fn escape_in_lookup(
+        &mut self,
+        in_lookup: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let app = &mut self.app;
+        let here = crate::trackers::view::AskedIn::Trackers;
+        let trackers = app.lookup.on_trackers();
+        if trackers && app.trackers.asking(&here).is_some() {
+            app.trackers.end_asking(&here, false);
+        } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
+            app.lookup.reader.many = None;
+        } else if app.lookup.place() == Place::Tile && app.lookup.cancel_accept() {
+        } else if in_lookup
+            && !app.lookup.reader.takes_escape()
+            && !kit::field::typing(window)
+            && app.lookup.reading_tracker_history()
+        {
+            pages::lookup::press_step(self, crate::history::Step::Back, window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn page_field_beside_panel(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
             && kit::field::typing(window)
@@ -724,6 +751,20 @@ impl SplatRoot {
         let mut area = div()
             .id("page-area")
             .track_focus(&self.focus)
+            // GPUI gives a click on empty space to its nearest focusable parent.
+            // The fight's command area and the Notes input accept that press.
+            .on_any_mouse_down(cx.listener(|root, _, window, cx| {
+                if window.default_prevented() {
+                    return;
+                }
+                if !kit::markdown::select::pressed_words(window, cx)
+                    && pages::sessions::note::press_page(root, window, cx)
+                {
+                    window.focus(&root.focus, cx);
+                    cx.notify();
+                }
+                window.prevent_default();
+            }))
             .relative()
             .child(kit::find::page_region())
             .flex_1()
@@ -735,7 +776,7 @@ impl SplatRoot {
             area = pages::keys(self, area, window, cx);
         }
         // Beside the Notes panel, composed text goes to the note, as typed words do.
-        let text = pages::sessions::note::page_text(self).map(|text| {
+        let text = pages::sessions::note::page_text(self, window).map(|text| {
             let (focus, root) = (self.focus.clone(), cx.entity().downgrade());
             let input = move |_, _, window: &mut Window, cx: &mut App| {
                 pages::sessions::note::text_input(&root, text, &focus, window, cx);
@@ -753,6 +794,12 @@ impl SplatRoot {
         #[cfg(test)]
         if let Some(preview) = pages::reader::render_preview(self, window, cx) {
             return (preview, false);
+        }
+        // Only the empty page area can take text for Notes. A control that
+        // disappears beside Notes still needs its normal return.
+        let writing = pages::sessions::note::page_text(self, window).is_some();
+        if self.app.page != Page::Run && !writing {
+            kit::pane_step::settle(&self.focus, window, cx);
         }
         match self.app.content_page() {
             None => (self.no_campaign(window, cx), false),
@@ -943,6 +990,7 @@ fn window_surface() -> gpui::Div {
     let normal = (gpui::FontWeight::NORMAL, gpui::FontStyle::Normal);
     div()
         .capture_any_mouse_down(kit::pane_step::before_press)
+        .child(kit::pane_step::end_frame())
         .relative()
         .size_full()
         .bg(colors().page)
@@ -956,6 +1004,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         begin_kit_frame(window, cx);
+        let previous = self.app.shown_page;
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
@@ -967,6 +1016,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         harness::drew_frame();
         self.app.begin_draw();
+        pages::party::begin_draw(self);
         kit::find::begin_frame(window, cx);
         pages::screen::begin_results(self);
         let c = colors();
@@ -976,6 +1026,9 @@ impl Render for SplatRoot {
         let party_bar = pages::party::render_bar(self, window, cx);
         let room = self.work_width(window, cx);
         let column = self.side_column(window, room);
+        if previous != self.app.page || !self.focus.is_focused(window) {
+            pages::sessions::note::leave_page_text(self);
+        }
         let side = self.side_panel(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
@@ -1008,6 +1061,13 @@ impl Render for SplatRoot {
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
         links::saved_name(self, window, cx);
         let dialogs = self.dialogs(window, cx);
+        self.dialog_origin.show(
+            (self.app.campaigns.active_id(), self.app.page),
+            !dialogs.is_empty(),
+            &self.focus,
+            window,
+            cx,
+        );
         pages::world::reader::end_draw(self, window);
         self.listeners(window_surface().id("splat-root"), window, cx)
             .flex()
@@ -1051,13 +1111,6 @@ impl SplatRoot {
                     cx.stop_propagation();
                 }
             })
-            // A press that no control took gives the keyboard to the page.
-            .on_any_mouse_down(cx.listener(|root, _, window, cx| {
-                if !window.default_prevented() {
-                    window.focus(&root.focus, cx);
-                    window.prevent_default();
-                }
-            }))
             // GPUI calls the first key listener of a path once even after an interceptor stopped
             // the key. This empty one takes that call in place of a part's own.
             .capture_key_down(|_, _, _| {})
@@ -1143,8 +1196,10 @@ pub(crate) const PRESSED: crate::state_context::Slot<()> =
 fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
     let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
         root.places.pressed();
+        pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });
+    let released = cx.listener(|root, _: &gpui::MouseUpEvent, _, _| pages::trackers::release(root));
     let scrolled = cx.listener(|root, _: &gpui::ScrollEvent, _, cx| root.cancel_undo(cx));
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
@@ -1160,11 +1215,12 @@ fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
                 scrolled(event, window, cx);
             }
         });
-        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, _| {
+        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 ctx.tick_clock();
                 ctx.set(recovery::SUBMITTED, ());
                 if ctx.take(PRESSED).is_some() {
+                    released(event, window, cx);
                     window.refresh();
                 }
             }

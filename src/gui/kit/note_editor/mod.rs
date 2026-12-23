@@ -4,12 +4,12 @@ use super::button::element_name;
 use super::field::{self, Links};
 use super::markdown::{Landing, Markdown, Previews, TaskEnd, View, Visual};
 use super::{Chord, KeyRow, find, target};
-use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt as _};
-use crate::gui::theme::{RADIUS_CONTROL, TypeFace as _, XS, colors};
+use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, NOTE_MEASURE, PANEL_MIN_WIDTH, S, Type};
+use crate::gui::theme::{TypeExt as _, TypeFace as _, XS, colors};
 use crate::lookup::{NoteFile, card::Destination};
 use gpui::{
     Action, AnyElement, App, Div, DragMoveEvent, ElementId, Entity, MouseButton, MouseDownEvent,
-    Pixels, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    Pixels, ScrollHandle, SharedString, Window, div, point, prelude::*, px, size,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::Textarea;
@@ -28,6 +28,7 @@ mod keys;
 mod link_layer;
 mod link_source;
 mod links;
+mod page;
 mod pointer;
 mod results;
 mod spelling;
@@ -115,9 +116,10 @@ pub struct NoteEditor {
     separate_results: bool,
     typed_here: bool,
     in_tile: bool,
-    prose_measure: Option<Pixels>,
+    prose_measure: Pixels,
     landing: Option<Landing>,
     find: Option<find::FindHandle>,
+    above: Option<AnyElement>,
 }
 
 impl NoteEditor {
@@ -139,9 +141,10 @@ impl NoteEditor {
             separate_results: false,
             typed_here: false,
             in_tile: false,
-            prose_measure: None,
+            prose_measure: NOTE_MEASURE,
             landing: None,
             find: None,
+            above: None,
         }
     }
 
@@ -172,6 +175,14 @@ impl NoteEditor {
 
     pub fn rows(mut self, rows: usize) -> Self {
         self.height = Height::Rows(rows);
+        self
+    }
+
+    /// The top of the page that this editor scrolls: `page` stands above the text in the same
+    /// column. It is no part of the note, and a change of its height moves no line that the DM
+    /// types or reads. For an editor that scrolls by itself (`fill`, `rows`).
+    pub(crate) fn above(mut self, page: impl IntoElement) -> Self {
+        self.above = Some(page.into_any_element());
         self
     }
 
@@ -252,14 +263,15 @@ impl NoteEditor {
         self
     }
 
-    pub(crate) fn prose_width(mut self, measure: Pixels) -> Self {
-        self.prose_measure = Some(measure);
-        self
-    }
-
     pub(super) fn in_tile(mut self, measure: Pixels) -> Self {
         self.in_tile = true;
-        self.prose_width(measure)
+        self.measure(measure)
+    }
+
+    /// The width of the lines, for a place that gives them another one than a note has.
+    pub(crate) fn measure(mut self, measure: Pixels) -> Self {
+        self.prose_measure = measure;
+        self
     }
 
     pub fn find(mut self, find: &find::FindHandle) -> Self {
@@ -287,18 +299,10 @@ impl NoteEditor {
         ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), part.into())
     }
 
-    fn area(
-        &self,
-        state: &Entity<NoteState>,
-        frame: &Frame,
-        rules: bool,
-        cx: &mut App,
-    ) -> AnyElement {
+    fn area(&self, state: &Entity<NoteState>, frame: &Frame, cx: &mut App) -> AnyElement {
         let editor = state.read(cx);
         let (input, line) = (editor.input.clone(), frame.line);
         let side = gpui_component::Size::XSmall.input_px();
-        let gap = super::markdown::SECTION_RULE_GAP + HAIRLINE_WIDTH;
-        let rules = rules.then(|| field::section_rules(input.clone(), editor.rules.clone(), gap));
         let textarea = Textarea::new(&input)
             .appearance(false)
             .aria_label(self.name.clone().unwrap_or_default())
@@ -317,19 +321,19 @@ impl NoteEditor {
             .relative()
             .ml(-side)
             .mr(-(side + LIBRARY_WRAP_MARGIN))
-            .when_some(self.prose_measure, |area, measure| {
-                area.max_w(measure + side * 2.0 + LIBRARY_WRAP_MARGIN)
-            })
             .ty(frame.ty)
             .line_height(line)
             .text_color(colors().text)
+            .when_some(frame.room, Styled::min_h)
             .child(textarea)
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
             }))
-            .children(rules)
             .child(field::caret_mark(input.clone()))
             .capture_any_mouse_down(move |down, window, cx| {
+                if presses.read(cx).off_open_row(down.position.y) {
+                    return window.prevent_default();
+                }
                 let (left, follow) = (down.button == MouseButton::Left, down.modifiers);
                 if !left || follow.secondary(cx) {
                     edit(&presses, window, cx, |_| ());
@@ -374,7 +378,6 @@ impl NoteEditor {
         frame: Frame,
         find: &find::FindHandle,
         area: Option<AnyElement>,
-        rules: bool,
         cx: &mut App,
     ) -> AnyElement {
         let editor = state.read(cx);
@@ -383,8 +386,8 @@ impl NoteEditor {
         let selection = model.drawn_selection();
         let Range { mut start, end } = editor.window();
         let body = self.visual.previews.as_ref().map(|items| items.body_start);
-        let mut shown = frame.hole.iter().chain(&selection);
-        if let Some(body) = body.filter(|body| shown.all(|part| part.start >= *body)) {
+        let open = frame.hole.as_ref().map_or(usize::MAX, |open| open.start);
+        if let Some(body) = body.filter(|body| open >= *body) {
             start = start.max(body);
         }
         let view = if model.is_source() {
@@ -425,6 +428,7 @@ impl NoteEditor {
             .jump_in(&editor.scroll)
             .find(find)
             .find_input(editor.find_input())
+            .passage(editor.passage(cx))
             .replace(find::Replacer {
                 editor: state.entity_id(),
                 edit: Rc::new(move |at, window, cx| {
@@ -454,11 +458,12 @@ impl NoteEditor {
                 edit(&ticks, window, cx, |ed| ed.toggle_task(act.at()));
             })
             .on_table_rc(links.on_table.clone())
-            .selections(selection);
-        reader = match self.prose_measure {
-            Some(measure) => reader.prose_width(measure).wide_tables(),
-            None => reader.full_width(),
-        };
+            .selections(selection)
+            .prose_width(self.prose_measure)
+            .wide_tables();
+        if let Some(line) = frame.writing {
+            reader = reader.writing(line);
+        }
         if let Some(landing) = &self.landing {
             reader = reader.lands(landing);
         }
@@ -468,20 +473,69 @@ impl NoteEditor {
         if let Some(managed) = self.host.managed {
             reader = reader.managed(managed);
         }
-        if !rules {
-            reader = reader.unruled_headings();
-        }
         if let Some(on_note) = links.on_note.clone() {
             reader = reader.on_own_note(move |note, window, cx| on_note(note, window, cx));
         }
         match (seat, area) {
             (None, Some(area)) => {
                 let column = super::v_flex().w_full();
-                column.child(area).child(reader).into_any_element()
+                let line = div().w_full().max_w(self.prose_measure).child(area);
+                column.child(line).child(reader).into_any_element()
             }
             (Some(seat), Some(area)) => reader.hole(seat, area, nested).into_any_element(),
             _ => reader.into_any_element(),
         }
+    }
+
+    /// The part that has the note's keyboard and takes its presses.
+    fn keyed(
+        &self,
+        part: Div,
+        state: &Entity<NoteState>,
+        find: &find::FindHandle,
+        at_rest: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let editor = state.read(cx);
+        let mut context = field::input_context(NOTE_EDITOR, editor.input.read(cx).is_composing());
+        if editor.picker.open.is_some() {
+            context.add("LinkPicker");
+        } else if editor.escape_armed {
+            context.add("NoteEscaped");
+        }
+        let (padding, right) = (state.clone(), state.clone());
+        let (search, replace) = (find.clone(), find.clone());
+        let (reading, editing) = (NoteHandle(state.clone()), NoteHandle(state.clone()));
+        let part = part
+            .key_context(context)
+            .track_focus(&editor.focus.clone().tab_stop(at_rest))
+            .ty(Type::Prose)
+            .text_color(colors().text)
+            .on_mouse_down(MouseButton::Left, move |down, window, cx| {
+                let free = !window.default_prevented();
+                if free && padding.read(cx).in_open_area(down.position, cx) {
+                    event(&padding, window, cx, |ed| ed.pointer_down(Press::At, down));
+                    claim_press(window, cx);
+                }
+            })
+            .capture_any_mouse_down(move |event, window, cx| {
+                if event.button == MouseButton::Right
+                    && edit(&right, window, cx, |ed| {
+                        ed.context_menu(Some(event.position))
+                    })
+                {
+                    claim_press(window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .on_action(move |_: &find::Find, window, cx| {
+                search.in_editor(&reading, false, window, cx);
+            })
+            .on_action(move |_: &find::FindReplace, window, cx| {
+                replace.in_editor(&editing, true, window, cx);
+            });
+        keys::keys(part, state).children(link_layer::layer(state, &self.id, window, cx))
     }
 
     fn with_search(&self, frame: Div, find: &find::FindHandle) -> Div {
@@ -554,6 +608,9 @@ fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
             }
         });
         window.on_mouse_event(move |up: &gpui::MouseUpEvent, phase, window, cx| {
+            if phase.capture() && ups.update(cx, |state, _| state.page_pressed(false)) {
+                window.refresh();
+            }
             if !phase.capture() || up.button != MouseButton::Left {
                 return;
             }
@@ -577,16 +634,20 @@ fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
     })
 }
 
-fn keep_caret(state: &Entity<NoteState>, cx: &App) -> Option<impl IntoElement + use<>> {
+fn keep_place(state: &Entity<NoteState>, cx: &App) -> Option<impl IntoElement + use<>> {
     let editor = state.read(cx);
-    let reveal = editor.reveal.is_some();
+    let (reveal, page) = (editor.reveal.is_some(), editor.page.is_some());
+    let caret = editor.visible_caret(cx).is_some();
     let (state, scroll) = (state.clone(), editor.scroll.clone());
     let previous = scroll.bounds().size;
-    (reveal || editor.visible_caret(cx).is_some()).then(|| {
+    (reveal || page || caret).then(|| {
         super::on_paint(move |_, window, cx| {
             let now = scroll.bounds().size;
             let smaller = now.height < previous.height || now.width < previous.width;
-            if (reveal || smaller) && state.update(cx, |state, cx| state.after_paint(cx)) {
+            let smaller = caret && smaller;
+            if (reveal || page || smaller)
+                && state.update(cx, |state, cx| state.after_paint(smaller, window, cx))
+            {
                 super::refresh_next_frame(window);
             }
         })
@@ -602,24 +663,31 @@ fn caret_hint(state: &NoteState, window: &mut Window, cx: &App) -> Option<Div> {
     Some(hint.child(super::text(Type::Small, colors().text, label)))
 }
 
-fn page_frame(focused: bool) -> Div {
-    let mark = div()
-        .absolute()
-        .inset(-XS)
-        .rounded(RADIUS_CONTROL)
-        .border(FOCUS_WIDTH)
-        .border_color(colors().focus);
+/// A note that is a page has no box. While the DM writes, the text cursor shows the keyboard.
+/// `marked`: a line beside the text shows it. What stands above the text has no line.
+fn page_frame(marked: Option<&Entity<NoteState>>, inset: Pixels) -> Div {
+    let mark = marked.cloned().map(|state| {
+        super::on_paint(move |mut line, window, cx| {
+            let page = state.read(cx).page.as_ref();
+            let top = page.map_or(line.top(), page::Page::text_top);
+            let top = top.clamp(line.top(), line.bottom());
+            line.size = size(FOCUS_WIDTH, line.bottom() - top);
+            line.origin = point(line.left() + inset - frame_inset(), top);
+            window.paint_quad(gpui::fill(line, colors().focus));
+        })
+    });
     div()
         .child(super::markdown::select::field())
         .relative()
         .flex()
         .items_center()
         .min_h(Type::Prose.line_px())
-        .children(focused.then_some(mark))
+        .px(inset)
+        .children(mark)
 }
 
 impl RenderOnce for NoteEditor {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = match &self.handle {
             Some(handle) => handle.0.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |window, cx| {
@@ -627,10 +695,10 @@ impl RenderOnce for NoteEditor {
             }),
         };
         let frame = state.update(cx, |s, cx| Ed { s, window, cx }.frame(&self));
+        let above = self.above.take();
         let editor = state.read(cx);
         let find = self.find.clone().unwrap_or(editor.search.clone());
-        let (scroll, focus) = (editor.scroll.clone(), editor.focus.clone());
-        let rules = !self.in_tile && editor.model.is_source();
+        let scroll = editor.scroll.clone();
         let empty = editor.words.is_empty() && frame.hole.is_none();
         let (focused, at_rest) = (editor.owns_keys(window, cx), frame.hole.is_none());
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
@@ -648,43 +716,75 @@ impl RenderOnce for NoteEditor {
                 .child(super::secondary_text(EMPTY_HINT))
                 .into_any_element()
         } else {
-            let area = (!at_rest).then(|| self.area(&state, &frame, rules, cx));
-            self.document_view(&state, frame, &find, area, rules, cx)
+            let area = (!at_rest).then(|| self.area(&state, &frame, cx));
+            self.document_view(&state, frame, &find, area, cx)
         };
         let below = div().flex_1().min_h(if in_page { px(0.) } else { line });
         let mut column = super::v_flex()
             .child(words)
             .child(below.on_mouse_down(MouseButton::Left, press_end()));
-        if scrolls || self.in_tile {
-            column = column.min_h(scroll.bounds().size.height);
+        let view = scroll.bounds().size.height;
+        if above.is_some() {
+            column = column.flex_grow(1.);
+        } else if scrolls || self.in_tile {
+            column = column.min_h(view);
         }
         let editor = state.read(cx);
         let hints = menu.is_none().then(|| editor.link_hints(cx));
         let hint = (focused && menu.is_none()).then(|| caret_hint(editor, window, cx));
-        let passage = state.clone();
         let content = div()
             .id(self.part("drop"))
             .relative()
             .w_full()
+            .when(above.is_some(), |content| {
+                content.flex().flex_col().flex_grow(1.)
+            })
             .cursor_text()
             .on_drag_move(holds(&state, Dropped::Files))
             .on_drag_move(holds(&state, Dropped::Entry))
-            .child(super::on_paint(move |_, window, cx| {
-                passage.read(cx).paint_passage(window, cx);
-            }))
             .child(column)
             .children(hints.into_iter().flatten())
-            .children(keep_caret(&state, cx))
             .children(hint.flatten())
             .children(menu)
-            .child(watch(&state));
+            .child(watch(&state))
+            .children(keep_place(&state, cx));
+        let one_page = above.is_some();
+        let content = match above {
+            None => content.into_any_element(),
+            Some(above) => {
+                let page = state.read(cx).page.as_ref();
+                let room = page.map_or(px(0.), page::Page::room);
+                let least = page.map_or(view, |page| page.least_height(view));
+                let (placed, pressed) = (state.clone(), state.clone());
+                let placed = super::on_prepaint(move |bounds, window, cx| {
+                    placed.update(cx, |state, cx| state.page_placed(bounds, window, cx));
+                });
+                let above = div().relative().w_full().flex_none().pb(room).child(above);
+                let above = above.capture_any_mouse_down(move |_, _, cx| {
+                    pressed.update(cx, |state, _| state.page_pressed(true));
+                });
+                let text = div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .flex_grow(1.)
+                    .flex_shrink(0.);
+                let text = self.keyed(text.child(content), &state, &find, at_rest, window, cx);
+                super::v_flex()
+                    .w_full()
+                    .min_h(least)
+                    .child(above.child(placed))
+                    .child(text)
+                    .into_any_element()
+            }
+        };
         let mut column = if scrolls {
             let id = self.part("column");
             super::scroll_column(id, content)
                 .tracked(&scroll)
                 .into_any_element()
         } else {
-            content.into_any_element()
+            content
         };
         let mut results = None;
         if !self.separate_results {
@@ -706,18 +806,15 @@ impl RenderOnce for NoteEditor {
                 .into_any_element();
         }
         let editor = state.read(cx);
-        let marked = focused || self.typed_here || editor.holds_drop();
-        let context = if editor.picker.open.is_some() {
-            "NoteEditor LinkPicker"
-        } else if editor.escape_armed {
-            "NoteEditor NoteEscaped"
+        let (keys, drop) = (focused || self.typed_here, editor.holds_drop());
+        let frame = if in_page || fill {
+            // The mark stands in the inset.
+            let own = !self.marked_by_caller;
+            let inset = if fill && own { frame_inset() } else { px(0.) };
+            let marked = (keys && at_rest) || drop;
+            page_frame((marked && own).then_some(&state), inset)
         } else {
-            NOTE_EDITOR
-        };
-        let frame = if in_page {
-            page_frame(marked && !self.marked_by_caller)
-        } else {
-            field::frame(marked, line, fill)
+            field::frame(keys || drop, line, false)
                 .px(frame_inset() - HAIRLINE_WIDTH)
                 .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         };
@@ -726,42 +823,12 @@ impl RenderOnce for NoteEditor {
             Height::Fill => frame.h_full(),
             Height::Rows(rows) => frame.h(line * rows as f32 + S).flex_none(),
         };
-        let (padding, right) = (state.clone(), state.clone());
-        let (search, replace) = (find.clone(), find.clone());
-        let (reading, editing) = (NoteHandle(state.clone()), NoteHandle(state.clone()));
-        let frame = frame
-            .key_context(context)
-            .track_focus(&focus.tab_stop(at_rest))
-            .items_start()
-            .w_full()
-            .ty(Type::Prose)
-            .text_color(colors().text)
-            .child(column)
-            .on_mouse_down(MouseButton::Left, move |down, window, cx| {
-                let free = !window.default_prevented();
-                if free && padding.read(cx).in_open_area(down.position, cx) {
-                    event(&padding, window, cx, |ed| ed.pointer_down(Press::At, down));
-                    claim_press(window, cx);
-                }
-            })
-            .capture_any_mouse_down(move |event, window, cx| {
-                if event.button == MouseButton::Right
-                    && edit(&right, window, cx, |ed| {
-                        ed.context_menu(Some(event.position))
-                    })
-                {
-                    claim_press(window, cx);
-                    cx.stop_propagation();
-                }
-            })
-            .on_action(move |_: &find::Find, window, cx| {
-                search.in_editor(&reading, false, window, cx);
-            })
-            .on_action(move |_: &find::FindReplace, window, cx| {
-                replace.in_editor(&editing, true, window, cx);
-            });
-        let mut frame =
-            keys::keys(frame, &state).children(link_layer::layer(&state, &self.id, window, cx));
+        let frame = frame.items_start().w_full().child(column);
+        // The controls above the text are no part of the note, nor of its keys.
+        let mut frame = match one_page {
+            true => frame,
+            false => self.keyed(frame, &state, &find, at_rest, window, cx),
+        };
         if self.search_bar {
             frame = self.with_search(frame, &find);
         }
