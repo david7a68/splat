@@ -603,6 +603,30 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
             assert!(!sync.pending_changes(), "{case}");
         }
     }
+
+    // The question names each slot level that the answer settles: one that the player changed, and
+    // one that the DM set against another limit, also when it comes to the same count.
+    let slots = |pools: [(i64, i64); 2]| {
+        let mut read = r.clone();
+        let mut record = crate::test_support::sheets::HEROES[0].snapshot().unwrap();
+        for (level, (max, spent)) in (1..).zip(pools) {
+            let name = format!("spell_slots_{level}");
+            let pool = serde_json::from_value(json!({"name": name, "max": max})).unwrap();
+            record.definition.splat_resources.insert(name, pool);
+            read.groups.get_mut("slots").unwrap()[format!("level{level}")] = spent.into();
+        }
+        read.record = Some(record.into());
+        read
+    };
+    let mut sync = synced(&slots([(4, 1), (3, 1)]));
+    let level = sync.editor().unwrap().sections[0].things[0].1[1].clone();
+    sync.step(&level, 3);
+    sync.accept_read(slots([(4, 0), (2, 0)]));
+    let sides = [
+        "Level 1: 3 of 4 left, Level 2: 3 left",
+        "Level 1: 4 of 4 left, Level 2: 2 of 2 left",
+    ];
+    assert_eq!(asked(&sync), [sides.map(str::to_owned).into()]);
 }
 #[test]
 fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
@@ -865,7 +889,8 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
         ),
     ] {
         let other = json!({"level1": 1, "level2": 0});
-        let shown = describe_change(&sheet, key, Some(&value), Some(&other), &Counts::new());
+        let sides = (Some(&value), Some(&other));
+        let [shown, _] = describe_change(&sheet, key, sides, &Counts::new());
         assert_eq!(shown, words, "{key}");
     }
 }

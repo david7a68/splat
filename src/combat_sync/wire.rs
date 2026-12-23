@@ -193,12 +193,16 @@ impl Remote {
             .or_else(|| self.limits.get(key).copied())
     }
 
-    /// A count was set against another limit than the sheet has now. A known limit and an unknown
-    /// one differ too.
-    pub fn moved_limit(&self, key: &str, counts: &Counts) -> bool {
+    /// The counts that were set against another limit than the sheet has now. A known limit and an
+    /// unknown one differ too.
+    fn moved<'a>(&self, key: &str, counts: &'a Counts) -> impl Iterator<Item = &'a String> {
         let counts = counts.get(key).into_iter().flatten();
-        let mut moved = counts.filter(|(field, count)| count.most != self.most(key, field));
-        moved.next().is_some()
+        let moved = counts.filter(move |(field, count)| count.most != self.most(key, field));
+        moved.map(|(field, _)| field)
+    }
+
+    pub fn moved_limit(&self, key: &str, counts: &Counts) -> bool {
+        self.moved(key, counts).next().is_some()
     }
 
     /// The counts of a new value of a group, set on this read. One that stays as it was is not set.
@@ -865,25 +869,30 @@ fn describe(sheet: &Remote, key: &str, value: Option<&Value>, counts: &Counts) -
     }
 }
 
-/// One side of a difference: of slots and coins, only the ones that differ. `counts`: the ones that
-/// Splat set, for its own side.
+/// Splat's side of a difference and the sheet's. Of slots and coins, both have the same fields:
+/// each one with another value, and each count that was set against another limit.
 pub(super) fn describe_change(
     sheet: &Remote,
     key: &str,
-    value: Option<&Value>,
-    other: Option<&Value>,
+    (splat, beyond): (Option<&Value>, Option<&Value>),
     counts: &Counts,
-) -> String {
-    if matches!(key, "slots" | "pact" | "currency")
-        && let (Some(Value::Object(fields)), Some(other)) = (value, other)
-    {
-        let mut changed = fields.clone();
-        changed.retain(|field, count| other.get(field) != Some(count));
-        if !changed.is_empty() {
-            return describe(sheet, key, Some(&changed.into()), counts);
-        }
+) -> [String; 2] {
+    let mut asked: BTreeSet<&String> = sheet.moved(key, counts).collect();
+    if let (Some(Value::Object(splat)), Some(beyond)) = (splat, beyond) {
+        let other = splat
+            .iter()
+            .filter(|(at, value)| beyond.get(*at) != Some(*value));
+        asked.extend(other.map(|(field, _)| field));
     }
-    describe(sheet, key, value, counts)
+    let parts = matches!(key, "slots" | "pact" | "currency") && !asked.is_empty();
+    let side = |value: Option<&Value>, counts: &Counts| {
+        let mut value = value.cloned();
+        if parts && let Some(Value::Object(fields)) = &mut value {
+            fields.retain(|field, _| asked.contains(field));
+        }
+        describe(sheet, key, value.as_ref(), counts)
+    };
+    [side(splat, counts), side(beyond, &Counts::new())]
 }
 
 pub(super) fn group_label(key: &str) -> &str {

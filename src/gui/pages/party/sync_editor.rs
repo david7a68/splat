@@ -352,6 +352,7 @@ fn step_row(
     )
     .well(well.max(stepper::well_for(window, digits)))
     .beside()
+    .of(step.note.clone())
     .blocked(sync.edit_blocker(&step.key))
     .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
         host.with(root, |sync| sync.step(&changed, *value));

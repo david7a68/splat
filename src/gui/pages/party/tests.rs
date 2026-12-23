@@ -1241,6 +1241,10 @@ fn read_sheet(shell: &mut Shell) {
 }
 
 pub(crate) fn receive_sheet(app: &mut crate::Splat) {
+    receive_wand(app, serde_json::json!({"maxUses": 3, "numberUsed": 1}));
+}
+
+fn receive_wand(app: &mut crate::Splat, charges: serde_json::Value) {
     let id: u64 = app
         .party
         .selected_sheet()
@@ -1254,7 +1258,7 @@ pub(crate) fn receive_sheet(app: &mut crate::Splat) {
         "actions": {"class": [{"id": 1, "entityTypeId": 2, "name": "Second Wind", "limitedUse": {"numberUsed": 1}}]},
         "inventory": [
             {"id": 3, "quantity": 18, "definition": {"name": "Crossbow Bolts"}},
-            {"id": 4, "quantity": 1, "limitedUse": {"maxUses": 3, "numberUsed": 1}, "definition": {"name": "Wand of Web"}}
+            {"id": 4, "quantity": 1, "limitedUse": charges, "definition": {"name": "Wand of Web"}}
         ],
         "creatures": [{"id": 5, "name": "Grit", "removedHitPoints": 2, "temporaryHitPoints": 0, "definition": {"name": "Mastiff", "averageHitPoints": 5}}],
         "classes": [{"id": 6, "level": 6, "hitDiceUsed": 2, "definition": {"name": "Fighter", "hitDice": 10}}]
@@ -1754,6 +1758,21 @@ fn party_sync_editor_edits() {
     assert_eq!(values(&mut shell, "currency", "gp"), 145);
     shell.click(&first);
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
+    // A read between typing and Tab gives the number another meaning: 2 left, then 2 spent. The
+    // field starts again, and nothing goes.
+    shell.update_app(|app| receive_wand(app, serde_json::json!({"maxUses": 4, "numberUsed": 2})));
+    shell.expect_words("of 4 left");
+    shell.replace_in("Wand of Web charges", "1");
+    shell.update_app(|app| receive_wand(app, serde_json::json!({"numberUsed": 2})));
+    assert!(!shell.shows_text("of 4 left"));
+    shell.press("ctrl-a ctrl-c tab");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("2"));
+    assert_eq!(
+        values(&mut shell, "item/4", "charges"),
+        2,
+        "2 spent, as D&D Beyond says"
+    );
+    read_sheet(&mut shell);
     shell.expect_words("of 3 left");
     shell.click("Decrease Wand of Web charges");
     assert_eq!(values(&mut shell, "item/4", "charges"), 2);

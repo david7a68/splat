@@ -338,8 +338,8 @@ impl CombatSync {
     pub(crate) fn unsent_lines(&self) -> Option<Vec<String>> {
         let (edits, sheet) = (self.sheet_edits()?, self.remote.as_ref()?);
         let line = |(key, value): (&String, &Value)| {
-            let other = sheet.groups.get(key);
-            let change = describe_change(sheet, key, Some(value), other, &self.counts);
+            let sides = (Some(value), sheet.groups.get(key));
+            let [change, _] = describe_change(sheet, key, sides, &self.counts);
             format!("{}: {change}", self.group_name(key))
         };
         Some(edits.values.iter().map(line).collect())
@@ -761,13 +761,15 @@ impl CombatSync {
         self.blocked
             .iter()
             .map(|(key, message)| {
-                let (splat, sheet) = (self.desired.get(key), self.sheet_value(key));
+                let sheet = self.sheet_value(key);
+                let sides = (self.desired.get(key), sheet);
+                let [splat, beyond] = describe_change(remote, key, sides, &self.counts);
                 ConflictRow {
                     key: key.clone(),
                     title: format!("{} conflict", self.group_name(key)),
                     message: message.clone(),
-                    splat: describe_change(remote, key, splat, sheet, &self.counts),
-                    beyond: describe_change(remote, key, sheet, splat, &Counts::new()),
+                    splat,
+                    beyond,
                     keep: if read_only {
                         "Keep Splat’s value here"
                     } else {
