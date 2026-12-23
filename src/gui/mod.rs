@@ -341,6 +341,14 @@ impl SplatRoot {
         cx.notify();
     }
 
+    /// The DM asks for a page in the rail or with its key. `Session` is the note, not Templates.
+    pub(crate) fn asked(&mut self, page: Page) -> Page {
+        if page == Page::Sessions {
+            self.app.sessions.gv_show_notes();
+        }
+        page
+    }
+
     pub fn frame_logic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
@@ -595,12 +603,7 @@ impl SplatRoot {
         if self.app.page != Page::Sessions || self.modal_open(window, cx) {
             return;
         }
-        let sessions = &mut self.app.sessions;
-        match (sessions.panel_available(), list) {
-            (true, true) => sessions.toggle_list(),
-            (true, false) => sessions.gv_toggle_panel(),
-            _ => {}
-        }
+        pages::sessions::pane_key(self, list, window);
         cx.notify();
     }
 
@@ -699,7 +702,11 @@ impl SplatRoot {
                 cx.notify();
                 return true;
             }
-            return app.page == Page::Party && !edits && pages::party::escape(self, window, cx);
+            return match app.page {
+                Page::Party => !edits && pages::party::escape(self, window, cx),
+                Page::Sessions => pages::sessions::escape(self, cx),
+                _ => false,
+            };
         }
         cx.notify();
         true

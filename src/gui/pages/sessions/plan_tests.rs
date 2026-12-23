@@ -242,7 +242,7 @@ fn plan_add_reveals_its_row() {
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
     // The Scene field is whole under the full list.
     shell.click("Add a scene");
-    for part in ["id:plan-scene-field", "Link a note", "id:plan-scene-add"] {
+    for part in [SCENE_FIELD, "Link a note", "id:plan-scene-add"] {
         shell.expect_unclipped(part);
     }
     shell.click("id:plan-scene-cancel");
@@ -710,7 +710,7 @@ fn plan_scene_field() {
     }
     shell.type_in("Add a scene", "The bridge");
     shell.update_and_notify(move |root| root.app.sessions.select(Some(first)));
-    shell.click("id:plan-scene-field");
+    shell.click(SCENE_FIELD);
     shell.press("ctrl-z");
     let words = |shell: &mut Shell| {
         let own = |(_, words): (_, &str)| words.to_owned();
@@ -728,7 +728,7 @@ fn plan_scene_field() {
     shell.click_through(&["Add a scene", "Rest", "Plan short rest"]);
     assert!(note_words(shell).contains("- [ ] Short rest"));
     assert_eq!(words(shell).as_deref(), Some("Meet the ferryman"));
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     assert!(!shell.update(|root, window, cx| root.should_close(window, cx)));
     shell.expect_no_target("Save and close", "a save does not add the scene");
     shell.click_through(&["Keep editing", field]);

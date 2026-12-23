@@ -413,10 +413,11 @@ impl Files {
         index: Option<&Arc<ContentIndex>>,
         written: bool,
     ) {
-        let index = index.filter(|index| index.campaign.as_ref() == campaign);
+        let place = campaign.map(Campaign::place);
+        let index = index.filter(|index| index.campaign.as_ref().map(Campaign::place) == place);
         let generation = |index: Option<&Arc<ContentIndex>>| index.map(|index| index.generation());
         let moved = generation(self.index.as_ref()) != generation(index);
-        if self.campaign.as_ref() != campaign {
+        if self.campaign.as_ref().map(Campaign::place) != place {
             self.campaign = campaign.cloned();
             self.acts.campaign(campaign.map(|campaign| campaign.id));
             self.rename = None;
@@ -507,7 +508,7 @@ impl Files {
         card: Option<&SavedCard>,
     ) -> Result<(), String> {
         let (campaign, index) = self.fresh()?;
-        if campaign != *owner {
+        if campaign.place() != owner.place() {
             return Err("Open the campaign of this note first.".into());
         }
         made_unchanged(&campaign.path, made)?;

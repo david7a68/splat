@@ -23,9 +23,9 @@
   campaign link**, choose another campaign or select **Not linked**.
 
 Splat reads the notes, packages and rules of the open campaign again when you
-come back to its window. Choose **Settings → Campaigns and account → Reload
-from disk** if a sync changes files while Splat is in front, or if you gave a
-campaign another name in its **Campaign.md**. Your unsaved work stays.
+come back to its window. It also takes the name of each campaign from its
+**Campaign.md**. Choose **Settings → Campaigns and account → Reload from disk**
+if a sync changes files while Splat is in front. Your unsaved work stays.
 Opening an existing campaign folder keeps its identity, settings and notes.
 If you copied a campaign folder, use **Add as a new campaign** to give it
 its own identity. The result offers **Undo add campaign**.

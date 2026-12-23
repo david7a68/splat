@@ -486,6 +486,10 @@ impl RenderOnce for Button {
                 })
                 .active(move |s| s.bg(pressed));
         }
+        #[cfg(test)]
+        if self.kind == Kind::Secondary {
+            button = target(button, format!("framed:{}", self.label));
+        }
         let (name, hint) = (&self.press.name, &mut self.press.hint);
         if self.glyph {
             hint.get_or_insert_with(|| name.clone());
