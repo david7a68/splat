@@ -160,7 +160,7 @@ impl Run {
         self.error = None;
         self.notice = (rolled || !(turns.is_empty() || arrival)).then_some(line);
         if replaced {
-            self.end_cast(None);
+            self.end_cast(false);
         }
         if started && self.ended() {
             self.page.show(Panel::Log);

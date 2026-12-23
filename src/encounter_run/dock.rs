@@ -1,5 +1,5 @@
 //! Amount: what the DM types, and what it does to the targets.
-use super::rolling::{RowChoice, Share, ask_ruling};
+use super::rolling::{Cast, RowChoice, Share, ask_ruling};
 use super::{Command, FocusTarget, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -194,6 +194,11 @@ impl Run {
         self.numbers.retain(|number| Some(number.id) != id);
     }
 
+    /// The number is not applied, dropped or replaced.
+    pub(super) fn stands(&self, id: Option<u64>) -> bool {
+        self.numbers.iter().any(|number| Some(number.id) == id)
+    }
+
     /// The DM changes the targets of the number in Amount.
     pub(super) fn retarget<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
         let held = self.held().map(|number| number.id);
@@ -356,16 +361,30 @@ impl Run {
     pub(super) fn settle_numbers(&mut self, mut numbers: Vec<Number>, share: Share) {
         numbers.retain(|number| self.numbers.contains(number));
         if share != Share::Zero && !numbers.is_empty() {
+            let own = numbers.iter().any(|number| self.is_own(number, None));
+            let cast = own.then(|| self.cast_now());
             if let Err(reason) = self.apply_numbers(&numbers, None, share) {
                 self.error = Some(reason);
                 return;
             }
-            if let Some(step) = self.steps.last_mut() {
-                step.numbers.clone_from(&numbers);
-            }
+            self.spend(cast, numbers);
+        } else {
+            self.numbers.retain(|number| !numbers.contains(number));
         }
-        self.numbers.retain(|number| !numbers.contains(number));
         self.follow_with_keyboard();
+    }
+
+    /// The last step dealt these numbers, and Undo gives them back. With the damage of the armed
+    /// action, the action is done, and Undo gives it back too.
+    fn spend(&mut self, cast: Option<Cast>, numbers: Vec<Number>) {
+        self.numbers.retain(|number| !numbers.contains(number));
+        let own = cast.is_some();
+        if let Some(step) = self.steps.last_mut() {
+            (step.cast, step.numbers) = (cast, numbers);
+        }
+        if own {
+            self.end_cast(true);
+        }
     }
 
     /// The one way from a number to its row, as one step. The spell of a hit starts with it.
@@ -423,11 +442,12 @@ impl Run {
         if self.amount() == words {
             return;
         }
-        self.end_number(self.held().map(|number| number.id));
+        let old = self.held().map(|number| number.id);
+        self.end_number(old);
         self.dock.forget_defended();
-        if !words.trim().is_empty() {
-            self.begin_number(words, true);
-        }
+        let typed = Some(words).filter(|words| !words.trim().is_empty());
+        let new = typed.map(|words| self.begin_number(words, true));
+        self.retype(old, new);
         self.dock.refused = None;
     }
 
@@ -435,24 +455,15 @@ impl Run {
         let Some(number) = self.held().cloned() else {
             return;
         };
-        let cast = self.cast_now();
-        let target = self.page.selected;
-        let deals = self.armed().is_some_and(|armed| armed.can_target(target));
-        let act = match self.spend_amount(press) {
-            Ok(act) => act,
-            Err(reason) => {
-                self.dock.refused = Some((number.words, reason));
-                self.page.focus = Some(FocusTarget::Amount);
-                return;
-            }
-        };
+        let cast = self.is_own(&number, press).then(|| self.cast_now());
+        if let Err(reason) = self.spend_amount(press) {
+            self.dock.refused = Some((number.words, reason));
+            self.page.focus = Some(FocusTarget::Amount);
+            return;
+        }
         self.dock.refused = None;
-        // Its damage ends the armed action. Undo gives the action back, with its number.
-        if deals && act == Act::Damage {
-            self.end_cast(Some(number.id));
-            if let Some(step) = self.steps.last_mut() {
-                (step.cast, step.numbers) = (Some(cast), vec![number]);
-            }
+        if cast.is_some() {
+            self.spend(cast, vec![number]);
         } else {
             self.end_number(Some(number.id));
         }
@@ -460,7 +471,7 @@ impl Run {
         self.follow_with_keyboard();
     }
 
-    fn spend_amount(&mut self, press: Option<Act>) -> Result<Act, String> {
+    fn spend_amount(&mut self, press: Option<Act>) -> Result<(), String> {
         let (act, _) = Amount::read(self.amount())?.act(press)?;
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
@@ -468,8 +479,7 @@ impl Run {
         if let Some(reason) = self.pending_save().filter(|_| act == Act::Damage) {
             return Err(reason);
         }
-        self.apply_numbers(&self.amount_shares(press), press, Share::Full)?;
-        Ok(act)
+        self.apply_numbers(&self.amount_shares(press), press, Share::Full)
     }
 
     pub fn amount_refusal(&self) -> Option<&str> {

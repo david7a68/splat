@@ -3,11 +3,11 @@ use super::tests::*;
 use super::tests_open::{open_saved, start};
 use crate::Page;
 use crate::combat_sync::SyncState;
+use crate::encounter_run::attack::Enter;
 use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::kit::{self, probe};
-use crate::gui::pages::lookup;
 use crate::gui::theme;
 use crate::rolls::Mode;
 use gpui::{point, px};
@@ -25,6 +25,14 @@ fn dice(shell: &mut Shell, faces: &[u32]) {
     on_run(shell, |run| {
         run.fixture_state().random = Random::controlled(faces)
     });
+}
+
+/// The button that does the next step is the only one that shows its key.
+#[track_caller]
+fn enter_is_on(shell: &mut Shell, name: &str) {
+    let button = shell.expect_unclipped(name);
+    let key = shell.expect_text(Query::from("Enter"));
+    assert!(button.contains(&key.center()), "Enter is not on {name}");
 }
 
 fn any_dice(shell: &mut Shell) {
@@ -75,6 +83,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.expect_unclipped("Go on");
     shell.capture("run-rolls__03b-attack-missed__1200x800");
     shell.click("Make it a hit");
+    assert_eq!(amount(&mut shell), dealt);
     shell.press("i");
     assert_eq!(amount(&mut shell), dealt, "a hit is not made twice");
     shell.press("enter");
@@ -84,16 +93,13 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     let trace = format!("\u{2212}{dealt} HP for {OTHER}");
     shell.expect_unclipped(Query::under("run-roster", &trace));
     shell.capture("run-rolls__03c-attack-applied__1200x800");
-    // The attack is over: a click only shows a creature. The next one starts at its target.
+    // The attack is over: a late ruling types nothing, and a click only shows a creature.
     let lines = shell.read_run(Run::log_len);
     shell.press("i m");
-    assert_eq!(amount(&mut shell), "", "a late ruling types nothing");
-    shell.press("ctrl-1");
-    assert_eq!(armed(&mut shell), Some(Mode::Normal));
-    shell.press("escape");
-    shell.click_through(&[WOLF, OTHER]);
+    assert_eq!(amount(&mut shell), "");
+    shell.click(WOLF);
     assert_eq!(shell.read_run(Run::log_len), lines);
-    shell.press("escape");
+    assert_eq!(selected(&mut shell), WOLF);
     any_dice(&mut shell);
     // Shift, Ctrl and the tile's menu choose the mode.
     shell.click(WOLF);
@@ -308,8 +314,10 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     shell.click_starting("Scorching Sickle");
     shell.click(HERO);
     shell.click_starting("None applies · ");
-    let detail = shell.read_run(|run| run.strike().unwrap().detail.clone());
-    assert!(detail.contains("+4 (changed from +3)"), "{detail}");
+    let verdict = shell.read_run(|run| run.strike().unwrap().words().join(" · "));
+    let verdict = shell.target_starting(&verdict);
+    let place = shell.expect_unclipped(&verdict).center();
+    shell.hint_at(place, "+4 (changed from +3)");
     shell.press("escape");
 
     // In a narrow row they are one mark.
@@ -487,14 +495,16 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     select(&mut shell, "Copy 51");
     shell.press("up");
     assert_eq!(selected(&mut shell), "Copy 50");
-    give(&mut shell, "Copy 50", "Blinded");
+    give(&mut shell, "Copy 50", "Petrified");
     shell.press("ctrl-k escape");
     shell.press("shift-f10 end enter");
-    let in_text = shell.read_root_window(|root, window, cx| {
-        let panel = root.pages.lookup.panel_focus.as_ref().unwrap();
-        lookup::has_keyboard(root, window, cx) && !panel.is_focused(window)
+    assert!(shell.lookup_open());
+    shell.press("tab end");
+    let read = shell.update(|root, _, _| {
+        let rule = root.app.lookup.current_id().unwrap();
+        -root.pages.lookup.jump.scroll(rule).offset().y
     });
-    assert!(shell.lookup_open() && in_text);
+    assert!(read > px(0.0), "the first Tab is at the text");
     shell.press("escape");
     assert!(!shell.lookup_open());
 
@@ -637,13 +647,20 @@ fn fight_layouts() {
             ["Stop", OTHER].map(|name| shell.expect_unclipped(name))
         );
         let verdict = "Hit · Natural 20 · 30 damage";
-        whole(shell, &[verdict, "Make it a miss", "Damage"]);
+        whole(shell, &[verdict, "Make it a miss"]);
+        enter_is_on(shell, "Damage");
         shell.capture_step("fight-phases__09-attack");
-        shell.press("enter");
+        shell.press("m");
+        enter_is_on(shell, "Go on");
+        shell.press("i enter");
         let trace = shell.read_run(|run| run.hp_change(index_in(run, OTHER)));
         assert!(trace.is_some_and(|change| change < 0));
         whole(shell, &["Bite again"]);
         shell.capture_step("fight-phases__10-attack-applied");
+        shell.press("ctrl-1");
+        let next = shell.read_run(|run| (run.enter_does(), index_in(run, OTHER)));
+        assert_eq!(next.0, Some(Enter::Target(next.1)), "at the same target");
+        enter_is_on(shell, "Attack");
         shell.press("ctrl-z");
         whole(shell, &[verdict]);
         shell.press("m enter escape");
@@ -656,8 +673,10 @@ fn fight_layouts() {
         shell.click_through(&[WOLF, OTHER]);
         let controls = ["Stop", "Apply", "Heal", "Replace temporary HP"];
         let before = controls.map(|name| shell.expect_unclipped(name));
+        enter_is_on(shell, "Roll damage");
         shell.click("Roll damage");
         assert_eq!(controls.map(|name| shell.expect_unclipped(name)), before);
+        enter_is_on(shell, "Apply");
         assert_eq!(shell.expect_unclipped("Init +1"), still);
         whole(
             shell,
@@ -719,7 +738,15 @@ fn fight_layouts() {
                 OTHER,
             ],
         );
+        enter_is_on(shell, "Damage");
         shell.capture_step("fight-phases__06-beside-lookup");
+        on_run(shell, |run| run.make_it(false));
+        enter_is_on(shell, "Go on");
+        on_run(shell, |run| {
+            run.arm_by_number(2);
+            run.row_click(index_in(run, OTHER), None);
+        });
+        enter_is_on(shell, "Roll damage");
         let beside = roster(shell).size;
         shell.click("Stop");
         shell.press("ctrl-shift-d");

@@ -1,6 +1,6 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
 use super::attack::{Stage, Strike};
-use super::dock::{Amount, Number, OpenSave};
+use super::dock::{Act, Amount, Number, OpenSave};
 use super::effect::Move;
 use super::{Command, Condition, FocusTarget, Panel, Participant, Phase, Run};
 use crate::rolls::{
@@ -477,7 +477,7 @@ impl Run {
         self.uncast().filter(hits)
     }
 
-    fn cast_armed_spell(&mut self) {
+    pub(super) fn cast_armed_spell(&mut self) {
         let Some(armed) = self.uncast() else {
             return;
         };
@@ -549,7 +549,7 @@ impl Run {
 
     pub fn disarm(&mut self) {
         if self.save_caster().is_some() {
-            self.end_cast(None);
+            self.end_cast(false);
         }
         (self.dock.armed, self.dock.asking) = (None, None);
     }
@@ -674,9 +674,14 @@ impl Run {
         )?;
         self.spend_inspiration(kept.actor);
         if let Some(targets) = kept.targets {
-            match self.save_caster() {
-                Some(_) => self.show_save_damage(&outcome),
-                None => self.show_attack(targets[0], &outcome),
+            if self.save_caster().is_some() {
+                self.show_save_damage(&outcome);
+            } else {
+                // The DM's ruling stands while the d20 does.
+                let ruled = self.strike().and_then(|strike| strike.hit);
+                let ruled = ruled.filter(|_| outcome.first == kept.outcome.first);
+                self.show_attack(targets[0], &outcome);
+                ruled.into_iter().for_each(|hit| self.make_it(hit));
             }
         } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
             let old = kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref());
@@ -801,16 +806,9 @@ impl Run {
                 _ => Ok(()),
             },
             RowChoice::Hit(hit) => {
-                if self.uncast_attack(row).is_some() {
-                    self.cast_armed_spell();
-                    if !hit || self.page.selected != row {
-                        self.aim(row);
-                    }
-                    self.set_stage(Stage::Rolled(Strike {
-                        row,
-                        hit: Some(hit),
-                        ..Strike::default()
-                    }));
+                let armed = self.uncast_attack(row);
+                if armed.is_some_and(|armed| armed.rolls_on(row)) {
+                    self.rule_attack(row, hit);
                 }
                 Ok(())
             }
@@ -1305,8 +1303,7 @@ impl Run {
 
     /// The damage of the armed save is rolled and not applied.
     pub(super) fn rolled_damage(&self) -> bool {
-        let roll = self.armed().and_then(|armed| armed.roll);
-        self.numbers.iter().any(|number| Some(number.id) == roll)
+        self.stands(self.armed().and_then(|armed| armed.roll))
     }
 
     pub(super) fn has_save_amount(&self) -> bool {
@@ -1430,14 +1427,26 @@ impl Run {
         })
     }
 
-    /// Its step dealt the number `applied`, or another spell took its place. A different number
-    /// in Amount waits on the targets.
-    pub(super) fn end_cast(&mut self, applied: Option<u64>) {
-        self.end_number(applied);
+    /// The number is the damage of the armed action. So is one that the DM types for its target.
+    pub(super) fn is_own(&self, number: &Number, press: Option<Act>) -> bool {
+        let act = Amount::read(&number.words).and_then(|amount| amount.act(press));
+        let Some(armed) = self.armed().filter(|_| matches!(act, Ok((Act::Damage, _)))) else {
+            return false;
+        };
+        let id = Some(number.id);
+        match &armed.stage {
+            Stage::Rolled(strike) => strike.number == id,
+            _ => armed.roll == id || self.dock.held == id && armed.can_target(self.page.selected),
+        }
+    }
+
+    /// The armed action has dealt its damage, or it ends before. Another number in Amount waits
+    /// on the targets.
+    pub(super) fn end_cast(&mut self, dealt: bool) {
         let Some(armed) = self.armed() else {
             return;
         };
-        let (actor, done) = (armed.actor, applied.is_some() && !armed.saves());
+        let (actor, done) = (armed.actor, dealt && !armed.saves());
         self.leave_amount();
         self.clear_targets();
         self.dock.asking = None;
@@ -1519,7 +1528,9 @@ impl Run {
         let p = self.rows().get(row)?;
         let Some(armed) = self.rolled_save().filter(|_| self.is_target(row)) else {
             let strike = self.strike().filter(|strike| strike.row == row)?;
-            return defended(&p.definition, self.held().map(|_| &*strike.kinds)?);
+            let rolled = |held: &&Number| strike.number == Some(held.id) && !self.amount_typed();
+            self.held().filter(rolled)?;
+            return defended(&p.definition, &strike.kinds);
         };
         let share = self.dock.shares.get(&row);
         if !matches!(share, Some(Share::Full | Share::Half)) {
@@ -1595,6 +1606,11 @@ impl Run {
             let number = cast.number.take();
             self.resume_cast(cast);
             self.take_back(number);
+            // The DM applied or dropped its damage while it was aside.
+            let own = self.strike().and_then(|strike| strike.number);
+            if own.is_some() && !self.stands(own) {
+                self.end_cast(true);
+            }
             self.page.show(Panel::Reference);
             self.page.scroll = true;
         }
@@ -1881,30 +1897,29 @@ mod tests {
         assert_eq!(run.badge_of(ACTOR), "19 Strength check");
         assert!(!run.has_inspiration(ACTOR) && !run.rerolls(ACTOR));
 
-        // A die of a player's damage: the last part's one becomes a six.
-        let mut run = inspired(Inspiration::Reroll);
-        run.fixture_row(1).armor_class = Some(5);
-        let mut link = spear();
-        if let RollLink::D20 { damage, .. } = &mut link {
-            *damage = vec![part("2d8", "Piercing"), part("1d6", "Fire")];
+        // A die of a player's attack. The DM's ruling stays with the d20 that it is about.
+        for (die, amount) in [("1 on 1d6 fire", "15"), ("11 on the d20", "")] {
+            let mut run = inspired(Inspiration::Reroll);
+            run.fixture_row(1).armor_class = Some(30);
+            let mut link = spear();
+            if let RollLink::D20 { damage, .. } = &mut link {
+                *damage = vec![part("2d8", "Piercing"), part("1d6", "Fire")];
+            }
+            run.use_link(link);
+            run.target(1, Some(Mode::Disadvantage));
+            let status = run.armed_view().unwrap().status;
+            assert!(status.ends_with("Type the player’s damage."), "{status}");
+            assert_eq!(run.enter_does(), None, "Enter waits for the damage");
+            run.faces([11, 13, 4, 5, 1, 6]);
+            run.armed_action(ArmedAction::RollForThem);
+            assert_eq!((run.logged("2d20kl1"), run.amount()), (1, ""));
+            run.make_it(true);
+            assert_eq!(run.amount(), "10");
+            let lines = run.log_len();
+            run.choose(1, die);
+            assert_eq!((run.amount(), run.log_len()), (amount, lines + 2), "{die}");
+            assert_eq!(run.unapplied(1), None, "one number");
         }
-        run.use_link(link);
-        run.target(1, Some(Mode::Disadvantage));
-        let status = run.armed_view().unwrap().status;
-        assert!(status.ends_with("Type the player’s damage."), "{status}");
-        assert_eq!(run.enter_does(), None, "Enter waits for the damage");
-        run.faces([11, 13, 4, 5, 1, 6]);
-        run.armed_action(ArmedAction::RollForThem);
-        assert_eq!((run.logged("2d20kl1"), run.amount()), (1, "10"));
-        let lines = run.log_len();
-        run.make_it(false);
-        run.make_it(true);
-        run.choose(1, "1 on 1d6 fire");
-        assert_eq!((run.amount(), run.log_len()), ("15", lines + 2));
-        assert_eq!(
-            (run.badge_of(1), run.unapplied(1)),
-            ("15 damage".into(), None)
-        );
 
         // One die of a save's damage, for all of its targets. The half marks stay.
         let mut run = inspired(Inspiration::Reroll);
@@ -2245,6 +2260,11 @@ mod tests {
                 };
                 let takes: Vec<_> = takes.iter().map(|row| run.row(*row).key.clone()).collect();
                 go_on(&mut run, row);
+                if !takes.is_empty() {
+                    // The attack is done, so no ruling deals its damage again.
+                    run.make_it(false);
+                    run.make_it(true);
+                }
                 let expected = number.into_iter().partition(|(key, _)| takes.contains(key));
                 assert_eq!(
                     owed(&run, &before),
@@ -2442,6 +2462,20 @@ mod tests {
         assert_eq!(shows(&run), (Some(true), "9".into()));
         run.use_link(spear());
         assert_eq!(run.enter_does(), Some(Enter::Target(1)), "the same target");
+        run.settle_unapplied(None, false);
+        // A ruling takes the attack's own number, also as the DM changed it, and no other one.
+        roll(&mut run, Some(16), 12);
+        run.leave_amount();
+        run.edit_amount("+5".into());
+        run.make_it(false);
+        assert_eq!((run.amount(), run.unapplied(1)), ("+5", None));
+        run.make_it(true);
+        let heal = Some("5 healing".to_owned());
+        assert_eq!((run.amount(), run.unapplied(1)), ("4", heal.clone()));
+        run.edit_amount("3".into());
+        run.make_it(false);
+        assert_eq!((run.amount(), run.unapplied(1)), ("", heal));
+        run.settle_unapplied(None, false);
 
         // Defences: a plain one gives one number, a limited one both, and the DM decides.
         for (words, badge, choices) in [
@@ -2459,6 +2493,8 @@ mod tests {
             for words in choices {
                 assert!(run.choice(1, words).is_some(), "{words}");
             }
+            run.edit_amount("9".into());
+            assert!(run.choice(1, choices[0]).is_none(), "9 is not the roll");
         }
         // It takes the place of its own roll, and not of an equal number.
         run.settle_unapplied(None, false);
@@ -2738,7 +2774,7 @@ mod tests {
             + 1;
         let old = run.row(1).hp();
         type Case = (&'static str, fn(&mut Run), bool);
-        let acts: [Case; 8] = [
+        let acts: [Case; 9] = [
             ("Stop", |run| run.disarm(), false),
             (
                 "damage, Undo and damage",
@@ -2780,7 +2816,23 @@ mod tests {
                 true,
             ),
             ("hit", |run| run.choose(1, "Record hit"), true),
-            ("miss", |run| run.choose(1, "Record miss"), true),
+            (
+                "miss",
+                |run| {
+                    run.choose(1, "Record miss");
+                    assert_eq!(run.unapplied_note(), None, "a miss deals nothing");
+                },
+                true,
+            ),
+            (
+                "the key for a miss, then Enter",
+                |run| {
+                    run.make_it(false);
+                    run.enter();
+                    assert!(run.armed().is_none() && run.unapplied_note().is_none());
+                },
+                true,
+            ),
         ];
         for (case, act, casts) in acts {
             run.select(ACTOR);
@@ -2798,6 +2850,7 @@ mod tests {
                 run.undo();
             }
             run.fixture_row(1).set_hp(old);
+            run.leave_amount();
             run.settle_unapplied(None, false);
             assert_eq!(
                 spell(&run).as_deref(),

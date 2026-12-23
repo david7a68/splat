@@ -78,8 +78,10 @@ character has it.
 4. Enter applies the amount in one step that the DM can undo, or ends a miss. The
    row shows `−10` beside its new HP until the next step. The action is no longer
    armed. `Bite again`, or Ctrl+1, arms it for the next attack of a Multiattack, and
-   Enter then rolls at the same target. Escape, `Stop`, Next turn or another row ends
-   an attack before its damage; the damage of a hit then waits on its row.
+   Enter then rolls at the same target. `Stop`, Next turn or another row ends an
+   attack before its damage, and the damage of a hit then waits on its row. Escape
+   first leaves the damage there, and a second Escape ends the attack. When the DM
+   applies the damage from the row, the attack is done too.
 
 A right-click on a target row opens a menu under the row, headed `Bite against
 Cinder Wolf 2`: `Roll`, `Roll with advantage`, `Roll with disadvantage`. For a
@@ -157,7 +159,8 @@ in the panel that still waits to be sent is spent with it.
   one roll for all of its targets: each target's row offers its dice, and the
   targets and half marks stay. The roll of an attack or a save stands only while
   the same action is armed against the same targets; `Stop`, a change of targets or
-  a selection by the keys ends it for good. The next step of the run that succeeds
+  a selection by the keys ends it for good. A new die of the damage keeps the DM's
+  `Make it a hit`; a new d20 gives a new verdict. The next step of the run that succeeds
   (an applied amount, Next turn) ends the chance to reroll.
 - **Advantage rule.** The tile, number or target menu offers `with inspiration
   (advantage)`; the roll has advantage and the Log says inspiration was expended.
@@ -189,7 +192,8 @@ in the panel that still waits to be sent is spent with it.
 ### A player's attack
 
 A party member's tile targets without rolling: click the row, then type the
-damage the player says, and press Enter. M records a miss. `Roll for them` rolls
+damage the player says, and press Enter. M records a miss and I a hit, and both start
+a spell that needs concentration. `Roll for them` rolls
 instead.
 
 ### Checks, saves and skills

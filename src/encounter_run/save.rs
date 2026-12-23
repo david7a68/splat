@@ -342,12 +342,15 @@ impl Run {
         if forward {
             self.numbers.retain(|it| !there.numbers.contains(it));
             self.undone.pop();
-            let cast = there.cast.clone();
+            let (cast, spent) = (there.cast.clone(), there.numbers.clone());
             self.push_step(there);
             if let Some(cast) = cast {
-                let applied = cast.number;
+                let number = cast.number;
                 self.resume_cast(cast);
-                self.end_cast(applied);
+                if spent.iter().any(|own| Some(own.id) == number) {
+                    self.end_number(number);
+                }
+                self.end_cast(!spent.is_empty());
             }
         } else {
             self.numbers.extend(there.numbers.iter().cloned());

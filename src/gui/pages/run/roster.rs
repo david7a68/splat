@@ -641,7 +641,9 @@ fn read_rule(
     if let Some(run) = root.app.encounters.run_mut() {
         if let Some(rule) = condition_rule(run, name) {
             let _ = root.app.open_entry_file(&rule);
-            crate::gui::pages::lookup::focus_reader(root, window, cx);
+            if let Some(handle) = crate::gui::pages::lookup::shown_focus(root) {
+                window.focus(&handle, cx);
+            }
         } else {
             run.conditions_for(index);
         }

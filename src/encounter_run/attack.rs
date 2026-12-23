@@ -137,23 +137,43 @@ impl Run {
         }
     }
 
-    /// The DM says if the attack hits. Its damage comes or goes with the verdict.
     pub fn make_it(&mut self, hit: bool) {
-        let Some(strike) = self.strike().filter(|strike| strike.hit != Some(hit)) else {
+        if let Some(strike) = self.strike() {
+            self.rule_attack(strike.row, hit);
+        }
+    }
+
+    /// The DM says if the attack on `row` hits. Its damage comes or goes with the verdict, and
+    /// its spell starts.
+    pub(super) fn rule_attack(&mut self, row: usize, hit: bool) {
+        if self.strike().is_none() {
+            if self.page.selected != row {
+                self.aim(row);
+            }
+            let number = self.held().map(|number| number.id);
+            self.set_stage(Stage::Rolled(Strike {
+                row,
+                number,
+                ..Strike::default()
+            }));
+        }
+        self.cast_armed_spell();
+        let Some(strike) = self.strike_mut().filter(|strike| strike.hit != Some(hit)) else {
             return;
         };
-        let damage = strike.damage.filter(|_| hit);
-        let held = self.held().map(|number| number.id);
-        if !hit {
-            self.end_number(held);
-        }
-        if !hit || held.is_none() {
-            self.deal(damage);
-        }
-        if let Some(strike) = self.strike_mut() {
-            strike.hit = Some(hit);
+        strike.hit = Some(hit);
+        let (number, damage) = (strike.number, strike.damage);
+        if !(hit && self.stands(number)) {
+            self.deal(damage.filter(|_| hit));
         }
         self.page.focus = Some(FocusTarget::Amount);
+    }
+
+    /// The DM typed `new` in place of `old` in Amount. The attack's number is still the attack's.
+    pub(super) fn retype(&mut self, old: Option<u64>, new: Option<u64>) {
+        if let Some(strike) = self.strike_mut().filter(|strike| strike.number == old) {
+            strike.number = new;
+        }
     }
 
     pub fn enter_does(&self) -> Option<Enter> {
@@ -179,7 +199,7 @@ impl Run {
                 self.target(row, None);
             }
             Some(Enter::RollDamage) => self.armed_action(ArmedAction::RollDamage),
-            Some(Enter::Pass) => self.set_stage(Stage::Done),
+            Some(Enter::Pass) => self.end_cast(true),
             None => {}
         }
     }

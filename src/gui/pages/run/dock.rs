@@ -56,6 +56,7 @@ pub(super) fn render(
     let button = |id, words: &'static str, hint: &'static str, press, cx: &Context<SplatRoot>| {
         kit::Button::secondary(id, words)
             .density(Density::Glance)
+            .when(narrow, kit::Button::compact)
             .hint(hint)
             .blocked(empty.then_some("Type an amount first."))
             .on_click(on_run(cx, move |run| run.use_amount(press)))
@@ -66,7 +67,7 @@ pub(super) fn render(
     let (words, hint, goes_on) = match run.enter_does() {
         Some(Enter::Pass) => ("Go on", "The attack deals nothing.", true),
         Some(Enter::Target(_)) if saves || player => ("Target", "Make this row a target.", true),
-        Some(Enter::Target(_)) => ("Roll", "Roll against this row.", true),
+        Some(Enter::Target(_)) => ("Attack", "Roll against this row.", true),
         _ => (
             if saves { "Apply" } else { "Damage" },
             "Apply damage. Temporary HP absorbs it first.",
@@ -78,9 +79,8 @@ pub(super) fn render(
         .density(Density::Glance)
         .hint(hint)
         .blocked((empty && !goes_on).then_some("Type an amount first."))
-        .when(!narrow, |button| {
-            button.key_when("Enter", goes_on || enter == Some(Act::Damage))
-        })
+        .when(narrow, kit::Button::compact)
+        .key_when("Enter", goes_on || enter == Some(Act::Damage))
         .on_click(on_run(cx, move |run| match goes_on {
             true => run.enter(),
             false => run.use_amount(Some(Act::Damage)),
