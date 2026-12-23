@@ -1317,6 +1317,11 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert!(changed.contains("changed"), "{changed}");
     desk.load();
     desk.files.rename = Some(Rename { note, words });
+    // The campaign gets another name: the form and the index stay.
+    let other = Campaign::local(desk.campaign().id, "Renamed", desk.dir.path());
+    (desk.files).follow(Some(&other), Some(&desk.index), false);
+    (desk.reader).follow_index(Some(&other), Some(&desk.index), false);
+    assert!(desk.files.index.is_some() && desk.reader.index.is_some());
     desk.files.submit_rename(true);
     let changed = desk.files.error.take().unwrap();
     assert!(changed.contains("changed"), "{changed}");
@@ -1457,8 +1462,10 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     let picked = SuggestedPlace::picked(&index, gate).unwrap();
     let kept = serde_yaml_ng::to_value(&picked).unwrap();
     let kept: SuggestedPlace = serde_yaml_ng::from_value(kept).unwrap();
+    // The campaign can have another name than when the index was read.
+    let renamed = Campaign::local(campaign.id, "Renamed", &campaign.path);
     let save = |index: &ContentIndex| {
-        create_placed(&campaign, Some(index), Some(&kept), "Nerava", &npc, "")
+        create_placed(&renamed, Some(index), Some(&kept), "Nerava", &npc, "")
     };
     let original = desk.read(place);
     for changed in [
@@ -1481,7 +1488,7 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     assert_eq!(desk.index.place_of(made.id), desk.index.position(gate));
 
     // Undo of a new note: another NPC, a new link or other words in the file keep it.
-    desk.files.record(&campaign, made, None);
+    desk.files.record(&renamed, made, None);
     let path = "NPCs/Nerava.md";
     let written = desk.read(path);
     desk.put("Other.md", "---\nsource: '[[Nerava]]'\n---\n");
