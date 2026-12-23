@@ -77,16 +77,11 @@ pub(super) fn values(
         true => reader.value_rows(item, index),
         false => Vec::new(),
     };
-    if let Some(picker) = &mut reader.picker
+    if let Some(picker) = &reader.picker
         && picker.creation.is_none()
+        && !kit::menu::is_open(&picker_id(host, picker.key), window, cx)
     {
-        let popup = picker_id(host, picker.key);
-        let asked = std::mem::take(&mut picker.focus);
-        match kit::menu::is_open(&popup, window, cx) {
-            true => {}
-            false if asked => kit::picker::open(popup, window, cx),
-            false => _ = reader.escape(),
-        }
+        reader.escape();
     }
     let creation = reader.picker.as_ref().and_then(|picker| {
         let creation = picker.creation.as_ref()?;
@@ -118,7 +113,7 @@ pub(super) fn values(
             under.extend(waits);
             continue;
         }
-        let press = on_note(cx, host, id, move |reader, _| reader.press_change(key));
+        let press = change(host, id, key, cx);
         let menu = field.filter(|field| !field.choices(&item.entry).is_empty());
         let menu = menu.filter(|_| row.blocked.is_none());
         let opened = |field| kit::menu::is_open(&choices_id(host, field), window, cx);
@@ -135,12 +130,7 @@ pub(super) fn values(
                 Some(field) => item.on_click(move |_, window, cx| {
                     kit::menu::open_popup(choices_id(host, field), window, cx);
                 }),
-                None => item.on_click(move |event, window, cx| {
-                    press(event, window, cx);
-                    if field.is_none() {
-                        kit::picker::open(picker_id(host, key), window, cx);
-                    }
-                }),
+                None => item.on_click(press),
             });
             continue;
         }
@@ -233,25 +223,25 @@ pub(super) fn values(
     // The buttons of a message reach over its line.
     let under = under.into_iter().map(|part| div().pt(theme::S).child(part));
     column = column.children(under);
-    column = column.children(creation.map(|creation| closed_by_escape(host, creation, cx)));
+    column = column.children(creation);
     column.children(fight(root, host, item, index, cx))
 }
 
-/// Escape closes the form of a new note, unless a field in it has the key.
-fn closed_by_escape(
+/// Opens the field or the choices of a value. The choices open in the press itself, so that the
+/// keyboard comes back to the control of the press.
+fn change(
     host: Host,
-    creation: impl IntoElement,
+    id: Uuid,
+    key: &'static str,
     cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    let escape = cx.listener(move |root, _: &crate::gui::Dismiss, window, cx| {
-        let typing = root.modal_open(window, cx) || kit::field::typing(window);
-        if typing || !host.reader(root).escape() {
-            cx.propagate();
-        } else {
-            cx.notify();
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let press = on_note(cx, host, id, move |reader, _| reader.press_change(key));
+    move |event, window, cx| {
+        press(event, window, cx);
+        if InlineField::of_key(key).is_none() {
+            kit::picker::open(picker_id(host, key), window, cx);
         }
-    });
-    div().on_action(escape).child(creation)
+    }
 }
 
 /// Where the note is in the fight that runs, or the form that adds it.
@@ -281,7 +271,7 @@ fn fight(
     Some(join_form(root, host, item, index, form, cx).into_any_element())
 }
 
-/// The usual words of a value in a menu, with the field for others.
+/// The usual words of a value in a menu, with the field for others, and Clear while it has one.
 fn choices(
     host: Host,
     item: &Item,
@@ -301,13 +291,17 @@ fn choices(
         let now = field.says(&item.entry, word);
         menu = menu.item(choice.checked(now).on_click(choose));
     }
-    if field == InlineField::Visibility {
+    if field != InlineField::Visibility {
+        let other = change(host, id, field.key(), cx);
+        menu = menu.item(kit::MenuItem::new("Other…").on_click(other));
+    }
+    if field.says(&item.entry, "") {
         return menu;
     }
-    let other = on_note(cx, host, id, move |reader, _| {
-        reader.press_change(field.key())
+    let clear = on_note(cx, host, id, move |reader, _| {
+        reader.choose_words(field, "")
     });
-    menu.item(kit::MenuItem::new("Other…").on_click(other))
+    menu.item(kit::MenuItem::new("Clear value").removal().on_click(clear))
 }
 
 /// The links of a list: one more, or one less.
@@ -322,7 +316,7 @@ fn group_menu(
 ) -> kit::MenuButton {
     let (id, menu) = (item.entry.id, host.id(format!("world-links-{key}")));
     let open = kit::menu::is_open(&menu, window, cx);
-    let add = on_note(cx, host, id, move |reader, _| reader.press_change(key));
+    let add = change(host, id, key, cx);
     let menu = kit::MenuButton::new(menu, button);
     let mut menu = menu.item(kit::MenuItem::new("Add another…").on_click(add));
     let links = || crate::world::linked_value(item, index, key);
@@ -561,11 +555,6 @@ fn inline_field(
         host.reader(root).finish_field(key);
         host.settle(root, index);
     });
-    let escape = on_key(cx, move |root, _, index, window, cx| {
-        host.reader(root).leave_field(key);
-        host.settle(root, index);
-        window.focus(&root.focus, cx);
-    });
     let field = kit::TextField::new(
         host.id((key.input_id(), id.as_u128() as u64)),
         words.clone(),
@@ -581,14 +570,13 @@ fn inline_field(
             reader.set_field_text(key, words);
         }
     }))
-    .on_enter(finish)
-    .on_escape(escape);
+    .on_enter(finish);
     let mut context = gpui::KeyContext::default();
     context.set(host.field_context(), key.key());
     let field = kit::wrapping_row()
         .gap(theme::XS)
         .pr(theme::XS)
-        .key_context(context)
+        .key_context(context.clone())
         .child(div().w(FIELD_WIDTH).child(field))
         .children(links.then(|| relation(host, id, key, cx)));
 
@@ -633,6 +621,7 @@ fn inline_field(
     });
     let message = message.action(discard.on_click(close));
     let message = message.action(save.blocked(refused).on_click(write));
+    let message = div().key_context(context).child(message);
     Some((field, Some(message.into_any_element())))
 }
 

@@ -50,7 +50,6 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     reader::init(root, window, cx);
     run::init(root, window, cx);
     sessions::init(root, cx);
-    world::init(root, window, cx);
 }
 
 /// Once per frame, before anything draws.

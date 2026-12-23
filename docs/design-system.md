@@ -861,6 +861,8 @@ A link to an object, and a row of a search result, shows a card with the object'
   the page's room (`page_keeps`).
 - Lookup, Trackers and Notes use one saved splitter width. A menu or dialog takes Escape
   first. Give the active field on the page its own Escape before closing a side panel.
+  The form of a note answers Escape and Ctrl+S before every panel, from each control of the pane that has the
+  keyboard (`keyboard_form` in `src/gui/pages/world/reader.rs`).
   The Encounters editors give Lookup a smaller default when it shares the page with creature search.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
   reaches a column splitter.
@@ -1969,8 +1971,9 @@ A press on a value changes it in its place. The line keeps its height, so the te
 narrow pane has to wrap the open field:
 
 - Words become a field. **Status**, **Priority** and **Visibility** open a menu of the usual words first, and
-  **Other…** opens the field. Visibility has no other words. The words for Status come from the type: an NPC is
-  alive, dead or missing. A press on the word that the note has writes nothing.
+  **Other…** opens the field. Visibility has no other words. **Clear value** comes last while there is a value.
+  The words for Status come from the type: an NPC is alive, dead or missing. A press on the word that the note
+  has writes nothing.
 - A link stays a link. The button after it, `Change <label>`, chooses another note.
 - A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name.
 - A place that matches several notes says `<name> · 2 matches. Choose one.` and lists the files, each with
@@ -1998,8 +2001,9 @@ on the group.
 when the keyboard leaves it. The keyboard goes back to the value, or to the text when the DM was writing there.
 While the DM types, the field saves after two idle seconds or ten seconds from the first edit. During play, no
 timer saves a Status, because it also writes a Log line. The change has an Undo, so the field has no Save
-button. **Edit text fields** opens every text value under the line, with one **Done**. Done, Enter, Ctrl+S or
-Escape anywhere in this form closes it, and the keyboard goes back to **Add field**.
+button. **Edit text fields** opens every text value under the line, with one **Done**. Done and Enter in a field
+close this form. Ctrl+S and Escape close it from each control of the pane, and the keyboard goes back to
+**Add field**. The form in another pane stays open.
 
 Words that cannot be saved stay in the field. The reason stands under the line, with **Discard**, which has an
 Undo, and **Save**. This is so for a relationship without a link, a failed write and words that came back after

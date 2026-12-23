@@ -68,8 +68,9 @@
   Ctrl+S. **Text saved to file** confirms the write.
 - The line under the title shows the type and the values of an entry. Press a
   value to change it there. **Status**, **Priority** and **Visibility** open a
-  menu of the usual words. Choose **Other…** to type your own. To change a
-  link, press the small button after it. The link itself opens the note.
+  menu of the usual words. Choose **Other…** to type your own, or **Clear value**
+  to remove it. To change a link, press the small button after it. The link
+  itself opens the note.
 - Select **Add field** at the end of the line for a value that the entry does
   not have yet: a place, a group, a status, a stat block or a home base.
   Choosing a result saves that field. **Create location** or **Create organization**

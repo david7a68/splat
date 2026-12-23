@@ -1048,16 +1048,18 @@ fn world_edit_round_trip() {
     shell.reload_index(None);
     assert!(!editing(&mut shell));
     shell.type_in("Add to Log", "A waiting line");
-    shell.click("Change Status");
-    shell.press("escape");
-    assert!(!editing(&mut shell), "Escape closes a clean field");
-    shell.click("Change Status");
-    shell.press("ctrl-s");
-    assert!(!editing(&mut shell), "Ctrl+S closes a clean field");
-    shell.click("Log line for Ashfall Faction");
-    shell.type_text("!");
-    shell.press("ctrl-a ctrl-c");
-    assert_eq!(shell.clipboard_text().as_deref(), Some("A waiting line!"));
+    // The keyboard goes back to the line that the DM was writing.
+    for (key, line) in [
+        ("escape", "A waiting line!"),
+        ("ctrl-s", "A waiting line!!"),
+    ] {
+        shell.click("Change Status");
+        shell.press(key);
+        assert!(!editing(&mut shell), "{key} closes a clean field");
+        shell.type_text("!");
+        shell.press("ctrl-a ctrl-c end");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(line), "{key}");
+    }
     shell.expect_unclipped("Undo change to Status");
     shell.click("Change Status");
     shell.press("end");
@@ -1140,6 +1142,11 @@ fn world_fields_are_written_in_place() {
         shell.reload_index(None);
         assert!(read_note(&file).contains("splat_visibility: Known to party"));
         shell.expect_words("Known to party");
+        shell.choose_menu("Change Visibility", "Clear value");
+        shell.reload_index(None);
+        let cleared = read_note(&file);
+        assert!(!cleared.contains("Known to party"), "{cleared}");
+        shell.expect_no_target("Change Visibility", "an empty value is not in the line");
         shell.choose_menu("Add field", "Edit text fields");
         shell.type_text("Boatman");
         shell.press("tab");
@@ -1204,6 +1211,7 @@ fn world_fields_are_written_in_place() {
         let story_file = root.join("Storylines/The seal.md");
         let before = read_note(&story_file);
         shell.choose_menu("Add field", "Priority");
+        shell.expect_no_target("Clear value", "there is no value to clear");
         shell.click(Query::menu("Urgent"));
         let urgent = read_note(&story_file);
         assert!(urgent.contains("splat_priority: urgent"), "{urgent}");
@@ -1212,6 +1220,12 @@ fn world_fields_are_written_in_place() {
         expect_disk(&story_file, &urgent, "the checked word writes nothing");
         shell.click("Undo change to Priority");
         expect_disk(&story_file, &before, "and the Undo before it stays");
+        shell.reload_index(Some(story));
+        shell.choose_menu("Change Party status", "Clear value");
+        let cleared = read_note(&story_file);
+        assert!(!cleared.contains("Pursuing"), "{cleared}");
+        shell.click("Undo change to Party status");
+        expect_disk(&story_file, &before, "Undo the clear");
         shell.reload_index(Some(story));
         for (id, path, word) in [
             (mill, "Locations/Old mill.md", "Ruined"),
@@ -1255,6 +1269,134 @@ fn world_fields_are_written_in_place() {
         shell.click(undo);
         assert!(!npc.exists(), "retry removes Nerava, lookup={lookup}");
         assert!(read_note(&guild).contains("[[Reed]]"));
+    }
+}
+
+/// Escape and Ctrl+S act on the form of the pane with the keyboard, from each of its controls.
+#[test]
+fn the_pane_with_the_keyboard_answers_its_keys() {
+    let window = size(px(1920.0), px(1080.0));
+    let shell = &mut world_over("world-form-keys", Seed::Campaign, window);
+    let member = "splat_type: npc\nsplat_part_of: ['[[Bridge Watch]]']";
+    shell.flat_note(
+        "Bridge Watch.md",
+        "splat_type: organization",
+        "The watch.\n",
+    );
+    let notes = [
+        ("NPCs/Reed.md", "world-reader"),
+        ("NPCs/Fern.md", "lookup-entry"),
+    ];
+    let notes = notes.map(|(path, pane)| {
+        let id = shell.flat_note(path, member, "On the bridge.\n");
+        (
+            shell.campaign().path.join(path),
+            (pane, id.as_u128() as u64),
+            id,
+        )
+    });
+    shell.reload_index(Some(notes[0].2));
+    shell.show_note(notes[0].2);
+    let forms = |shell: &mut Shell| {
+        shell.read_app(|app| [app.world_page.reader.form, app.lookup.reader.form])
+    };
+    // The panes with an open form, the pane with the keyboard, and Notes beside World.
+    let hosts = [
+        (&[0][..], 0, false),
+        (&[0], 0, true),
+        (&[1], 1, false),
+        (&[0, 1], 0, false),
+        (&[0, 1], 1, false),
+    ];
+    // The control with the keyboard, how it gets there, and whether the keys close the form there.
+    // A menu and a picker close alone, and Ctrl+S waits for them.
+    let controls = [
+        ("a field", true),
+        ("Done", true),
+        ("a menu row", false),
+        ("a picker", false),
+    ];
+    let mut turn = 0;
+    for (open, here, beside) in hosts {
+        let looks = open.contains(&1);
+        if shell.notes_open() != beside {
+            shell.press("ctrl-j");
+        }
+        shell.update_and_notify(|root| match looks {
+            true => root.app.lookup.open_id(notes[1].2),
+            false => root.app.lookup.close(),
+        });
+        for (control, closes) in controls {
+            let keys: &[&str] = match closes {
+                true => &["escape", "ctrl-s"],
+                false => &["ctrl-s escape"],
+            };
+            for &key in keys {
+                turn += 1;
+                let case = format!("{open:?} {here} notes={beside} {control} {key}");
+                let (file, pane, _) = &notes[here];
+                let at = |name: &'static str| Query::under(*pane, name);
+                // The keyboard ends on Done, so no form takes it back to words of the other one.
+                for &host in open {
+                    shell.click(Query::under(notes[host].1, "Add field"));
+                    shell.click(Query::menu("Edit text fields"));
+                    shell.click(Query::under(notes[host].1, "Portrait"));
+                    shell.press("tab");
+                }
+                let words = format!("Boatman {turn}");
+                shell.replace_in(at("Occupation"), &words);
+                match control {
+                    "a field" => {}
+                    "Done" => {
+                        shell.click(at("Portrait"));
+                        shell.press("tab");
+                    }
+                    _ => {
+                        shell.click(at("Change Member of"));
+                        shell.press("down");
+                    }
+                }
+                if control == "a picker" {
+                    shell.click(Query::menu("Add another…"));
+                    shell.expect_unclipped("Find an organization");
+                }
+                shell.press(key);
+                shell.settle();
+                let mut left = [0, 1].map(|host| open.contains(&host));
+                left[here] &= !closes;
+                assert_eq!(forms(shell), left, "the open forms: {case}");
+                assert!(read_note(file).contains(&words), "the file: {case}");
+                assert_eq!(shell.lookup_open(), looks, "Lookup: {case}");
+                assert_eq!(shell.notes_open(), beside, "Notes: {case}");
+                if key.ends_with("escape") {
+                    // Enter acts on the control that has the keyboard now.
+                    shell.press("enter");
+                    let row = match closes {
+                        true => "Edit text fields",
+                        false => "Add another…",
+                    };
+                    shell.expect_unclipped(Query::menu(row));
+                    shell.press("enter");
+                    shell.settle();
+                    let picks = shell.read_app(|app| {
+                        [&app.world_page.reader, &app.lookup.reader]
+                            .map(|reader| reader.picker.is_some())
+                    });
+                    match closes {
+                        true => assert!(forms(shell)[here], "the keyboard: {case}"),
+                        false => assert!(picks[here], "the keyboard: {case}"),
+                    }
+                }
+                if !closes {
+                    shell.press("escape");
+                }
+                shell.update_and_notify(|root| {
+                    root.app.world_page.reader.save_form(None);
+                    root.app.lookup.reader.save_form(None);
+                });
+                shell.settle();
+            }
+        }
     }
 }
 
@@ -2488,6 +2630,10 @@ fn world_log_and_inline_fields_in_lookup() {
     shell.type_text("Guards");
     shell.press("escape");
     shell.expect_contains("Give each relationship a name");
+    // Past Link a note and Add field, to the first button of the message.
+    shell.click("Relationships");
+    shell.press("tab tab tab escape");
+    assert!(shell.lookup_open(), "the message is a part of its field");
     shell.click("Discard relationships");
     shell.expect_no_target("Discard relationships", "discard closes the field");
     shell.click("Undo discard of Relationships");

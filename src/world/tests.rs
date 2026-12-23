@@ -748,10 +748,8 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.reader.end_draw(false);
     assert_eq!(desk.reader.field_words(status), None);
     assert!(played.contains("splat_status: missing # Checked.\n"));
-    assert!(
-        played.contains("- [[Session 2]]: Status alive → missing."),
-        "{played}"
-    );
+    let line = "- [[Session 2]]: Status alive → missing.\n";
+    assert_eq!(played.matches(line).count(), 1, "{played}");
     desk.undo().unwrap();
     assert_eq!(desk.read(HOB), hob());
 

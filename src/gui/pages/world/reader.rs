@@ -289,15 +289,67 @@ impl Jump {
     }
 }
 
-fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window) -> bool {
-    let Some(field) = host.focused_field(window) else {
+/// The note whose open form Escape and Ctrl+S act on: the one in the pane that has the keyboard,
+/// from each control of that pane. The field is the one that the keyboard is in, or whose message
+/// it is in. Another field with its own Escape, such as the Log line, answers for itself.
+fn keyboard_form(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<(Host, Option<InlineField>)> {
+    use super::super::lookup;
+    let (host, note) = if lookup::has_keyboard(root, window, cx) {
+        (Host::Lookup, lookup::reading(root)?)
+    } else if root.focus.contains_focused(window, cx) {
+        (Host::World, super::reading(root)?)
+    } else {
+        return None;
+    };
+    let field = host.focused_field(window);
+    let reader = host.reader(root);
+    let form = reader.form || reader.picker.is_some();
+    let open = field.is_some() || form && !kit::field::has_own_escape(window);
+    (open && reader.showing() == Some(note)).then_some((host, field))
+}
+
+/// Escape on the form of the pane with the keyboard. It comes before the page and the side panels.
+pub(crate) fn form_escape_key(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    let Some((host, field)) = keyboard_form(root, window, cx) else {
         return false;
     };
-    host.reader(root).finish_field(field);
+    let reader = host.reader(root);
+    if let Some(field) = field {
+        reader.leave_field(field);
+        window.focus(&root.focus, cx);
+    } else {
+        reader.escape();
+    }
+    settle_shown(root, host);
+    true
+}
+
+/// Ctrl+S on the same form as Escape.
+pub(crate) fn form_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    let Some((host, field)) = keyboard_form(root, window, cx) else {
+        return false;
+    };
+    let reader = host.reader(root);
+    match field {
+        Some(field) => reader.finish_field(field),
+        None => reader.save_form(None),
+    }
+    settle_shown(root, host);
+    true
+}
+
+fn settle_shown(root: &mut SplatRoot, host: Host) {
     if let Some((_, index)) = super::world(root) {
         host.settle(root, &index);
     }
-    true
 }
 
 /// After each draw: saves the fields that the keyboard left.
@@ -309,16 +361,15 @@ pub(crate) fn end_draw(root: &mut SplatRoot, window: &Window) {
     }
 }
 
-pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, _: &gpui::App) -> bool {
+pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window) -> bool {
     let lookup = &mut root.app.lookup;
-    if !lookup.drawn() {
-        return false;
-    }
-    if lookup.generated_on_screen() && super::super::lookup::panel::generated_focused(window) {
+    let here = lookup.drawn()
+        && lookup.generated_on_screen()
+        && super::super::lookup::panel::generated_focused(window);
+    if here {
         lookup.save_generated(&mut root.app.world_page.files);
-        return true;
     }
-    field_save_key(root, Host::Lookup, window)
+    here
 }
 
 pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
@@ -333,7 +384,7 @@ pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::Ap
             return true;
         }
     }
-    on_page && field_save_key(root, Host::World, window)
+    false
 }
 
 pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
@@ -500,15 +551,13 @@ pub(crate) fn render_reader(
     let reader = host.reader(root);
     let field_open = reader.types();
     let form_open = reader.form || field_open;
-    let field_focused = field_open && host.focused_field(window).is_some();
     let page = root.focus.clone();
     let owner = (campaign.id, id);
     let jump = host.jump(root);
     jump.log_origin
         .show(owner, log.is_some(), &page, window, cx);
     jump.form_origin.show(owner, form_open, &page, window, cx);
-    host.reader(root).form_focused =
-        (log.is_some() && log_focused) || field_focused || (writable && text_focused);
+    host.reader(root).form_focused = (log.is_some() && log_focused) || (writable && text_focused);
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));
     column = column.child(faults(host, item, index, facts.warnings.clone(), cx));
     if !stories::is_story(item) && !duplicate {

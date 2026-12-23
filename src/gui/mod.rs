@@ -605,12 +605,16 @@ impl SplatRoot {
             return;
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
+        if pages::world::reader::form_save_key(self, window, cx) {
+            cx.notify();
+            return;
+        }
         if matches!(self.pages.save, pages::save::Focus::SessionNote) {
             self.app.sessions.gv_save_note();
         } else if !pages::screen::save_key(self, window, cx)
             && !pages::canvas::save_key(self, window, cx)
             && !pages::world::reader::text_save_key(self, window, cx)
-            && !pages::world::reader::lookup_save_key(self, window, cx)
+            && !pages::world::reader::lookup_save_key(self, window)
             && self.pages.save.on_page()
         {
             pages::save_key(self, cx);
@@ -633,11 +637,15 @@ impl SplatRoot {
         }
         let stack = window.context_stack();
         let note = stack.iter().find(|ctx| ctx.contains("NoteEditor"));
-        let edits = match note.map(|ctx| ctx.contains("NoteEscaped")) {
-            Some(left) => !left,
-            None => self.page_field_beside_panel(window, cx),
-        };
-        if edits {
+        let left = note.map(|ctx| ctx.contains("NoteEscaped"));
+        if left == Some(false) {
+            return false;
+        }
+        if pages::world::reader::form_escape_key(self, window, cx) {
+            cx.notify();
+            return true;
+        }
+        if left.is_none() && self.page_field_beside_panel(window, cx) {
             return false;
         }
         let run = self
@@ -659,15 +667,12 @@ impl SplatRoot {
         let here = crate::trackers::view::AskedIn::Trackers;
         let trackers = app.lookup.on_trackers();
         let edits = !trackers && app.lookup.reader.takes_escape();
-        let form = !trackers && app.lookup.drawn() && app.lookup.reader.form;
         let place = app.lookup.place();
         if trackers && app.trackers.asking(&here).is_some() {
             app.trackers.end_asking(&here, false);
         } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
             app.lookup.reader.many = None;
-        } else if (form && app.lookup.reader.escape())
-            || (place == Place::Tile && app.lookup.cancel_accept())
-        {
+        } else if place == Place::Tile && app.lookup.cancel_accept() {
         } else if place == Place::Panel
             && !edits
             && (in_lookup

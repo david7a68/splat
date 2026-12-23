@@ -4,8 +4,8 @@ use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::page::{CardAct, Layout, Pane, View};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
-    Window, actions, div, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    px,
 };
 use std::sync::Arc;
 
@@ -22,8 +22,6 @@ pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
 mod threads;
-
-actions!(world, [Escape]);
 
 const LIST_WIDTH: f32 = 260.0;
 const DETAIL_ROOM: f32 = 430.0;
@@ -82,10 +80,6 @@ pub(super) fn repair_link(
             handle.change_link(at, window, cx);
         }
     });
-}
-
-pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    cx.bind_keys([KeyBinding::new("escape", Escape, Some("World"))]);
 }
 
 /// Goes where an act of a reader leads, such as an Undo that belongs to another note.
@@ -214,7 +208,6 @@ pub(crate) fn render(
     } else {
         kit::tabs::scope_with(div(), "World", "world-view")
     }
-    .on_action(cx.listener(escape))
     .flex()
     .flex_col()
     .size_full()
@@ -286,17 +279,6 @@ pub(crate) fn render(
     page.child(div().flex_1().min_h_0().child(body))
         .children(dialog)
         .into_any_element()
-}
-
-fn escape(root: &mut SplatRoot, _: &Escape, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.app.world_page.view() != View::Canvases
-        && !kit::field::clears_on_escape(window)
-        && root.app.world_page.reader.escape()
-    {
-        cx.notify();
-    } else {
-        cx.propagate();
-    }
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {

@@ -221,7 +221,6 @@ struct Saved {
 #[derive(Clone)]
 pub struct Picker {
     pub key: &'static str,
-    pub focus: bool,
     pub creation: Option<FieldCreation>,
 }
 
@@ -1032,7 +1031,6 @@ impl Reader {
         let Some(field) = InlineField::of_key(key) else {
             self.picker = Some(Picker {
                 key,
-                focus: true,
                 creation: None,
             });
             return;
