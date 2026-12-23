@@ -3149,13 +3149,13 @@ When a line changed since the row was drawn, the act changes nothing and says so
 ### Party bar
 
 During play the party bar stands below the Session page. It shows each member's portrait, first name, HP with
-its bar, temporary HP, HP state, and then AC, passive Perception, Insight and spell save DC
-(`party_bar::steps`).
+its bar, temporary HP, HP state, and then passive Perception, AC, Insight and spell save DC. It has no title.
 
-All members show the same parts. When they do not fit, the parts go in this order: DC, Insight and Perception
-one by one, the portraits, AC, then the whole first names (`Bra.`), then the word of the HP state. HP and
-temporary HP always stay. No member is cut off: `N more` opens a menu of the others with their HP. Two members
-with one first name get as much of the surname as tells them apart.
+All members show the same parts. When they do not fit, `party_bar::fullest` answers which parts go, for the bar
+and for the DM screen's tile: DC, Insight, the portraits, AC, the word of the HP state (its icon stays), the
+whole first names (`Bra.`), and passive Perception last. HP always stays, and so does temporary HP in the bar. No
+member is cut off: `N more` opens a menu of the others with their HP. Two members with one first name get as much of
+the surname as tells them apart.
 
 Hover or the keyboard shows a member's full facts: where the HP comes from (the open fight, an earlier fight,
 the long rest, the sheet), the scores, the conditions, and when the sheet was last read. A press opens the
@@ -3565,17 +3565,22 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Party tile
 
-- One row for each player with the party bar's parts and its order of what gives way ([Party bar](#party-bar)),
-  then the player's conditions in the run's words and colour. Show a count (`2 cond.`) when the names do not
-  fit; focus and hover name them all.
+- One row for each player with the party bar's parts, then the player's conditions in the run's words and colour.
+  The function of the [party bar](#party-bar) answers what gives way. Show a count (`2 cond.`) when the names do
+  not fit; focus and hover name them all.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
-  player takes two or three lines, with the name above the HP.
+  player takes two or three lines, with the name above the HP. There each whole name that fits stays. The
+  form that shows passive Perception wins, then the one that shows every player, the one with more whole names and the
+  one with more values. The table wins an equal answer. When the line with the HP is too long, the word of the
+  state goes, then the temporary HP, which the bar below it and the hover still show. That line takes no value from
+  another. So a wider tile never loses passive Perception, and it loses another value only to show every player or the
+  rests.
 - Enter or a press opens the sheet in Party. The end of the title gives the HP source and its age, with the
   whole status in hover.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's
   menu always has them with the party's. The tile's foot holds the party's rests, named by where they go:
   `Rest party` for the sheets, else `Rest party in Splat only`, `Rest in Splat` or `Local rest`, the longest
-  that fits.
+  that fits. The foot goes when it costs passive Perception, or when every player then shows.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
 - A rest that goes to D&D Beyond asks first, in the DM screen's footer: name the rest, count the sheets, name
@@ -3739,6 +3744,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - **Party inventory** stands at the ribbon's right end while the campaign is linked and connected. It opens
   beside the sheet when both fit, in place of the checks at a middle width, and in place of the sheet below 720
   px. Escape and the button close it; the list keeps its filter, scroll and fold.
+- The pane starts with its title and what the party carries (`88 stacks · 4 containers`), or `Add item` and the
+  container that takes it. The search and `Add item…` follow on one line, at every size.
 - The list groups the stacks under **Loose items** and each container, with the count at the right. Left and
   Right fold and unfold. A filter also searches closed groups and shows each stack's place instead of the
   headings. From 760 px a group of 12 stacks or more reads down two columns (`KeyList::two_columns`).
