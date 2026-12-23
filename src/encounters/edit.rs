@@ -64,21 +64,12 @@ impl Encounters {
         self.open.group.iter().chain(owned)
     }
 
-    fn all_groups_mut(&mut self) -> impl Iterator<Item = &mut Doc<Team>> {
-        let owned = self
-            .open
-            .draft
-            .iter_mut()
-            .flat_map(|draft| &mut draft.groups);
-        self.open.group.iter_mut().chain(owned)
-    }
-
     pub fn group(&self, id: Uuid) -> Option<&Doc<Team>> {
         self.all_groups().find(|group| group.id == id)
     }
 
     pub fn group_mut(&mut self, id: Uuid) -> Option<&mut Doc<Team>> {
-        self.all_groups_mut().find(|group| group.id == id)
+        self.open.all_groups_mut().find(|group| group.id == id)
     }
 
     pub fn rows(&self, table: Table) -> &[Row] {
@@ -214,7 +205,7 @@ impl Encounters {
             |typed: Uuid, rows: &[Row]| typed.to_string() == key || index(rows, key).is_some();
         let typed = match &mut self.open.draft {
             Some(draft) if mine(draft.key, &draft.rows) => &mut draft.doc.typed,
-            _ => match self.all_groups_mut().find(|g| mine(g.key, &g.rows)) {
+            _ => match self.open.all_groups_mut().find(|g| mine(g.key, &g.rows)) {
                 Some(group) => &mut group.typed,
                 None => return,
             },
@@ -780,7 +771,7 @@ impl Encounters {
         {
             return edit(&mut draft.notes);
         }
-        let group = self.all_groups_mut().find(|group| group.key == key)?;
+        let group = self.open.all_groups_mut().find(|group| group.key == key)?;
         let (id, answer) = (group.id, edit(&mut group.notes)?);
         self.settle_group(id);
         Some(answer)
