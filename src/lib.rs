@@ -684,16 +684,16 @@ impl Splat {
     }
 
     /// Reads every file again, as **Reload from disk** in Settings asks. Drafts stay. The list of
-    /// campaigns can change the open one, so what holds that campaign keeps the list from being
-    /// read. The answer says what.
-    fn reload_from_disk(&mut self) -> Option<&'static str> {
-        let held = self.blocked_switch();
-        if held.is_none() {
+    /// campaigns can change the open one, so Splat does not read it while something holds that
+    /// campaign. Then the answer is true.
+    fn reload_from_disk(&mut self) -> bool {
+        let list_held = self.blocked_switch().is_some();
+        if !list_held {
             self.campaigns.reload_from_disk();
         }
         self.check_files();
         self.read_files_again();
-        held
+        list_held
     }
 
     fn read_files_again(&mut self) {

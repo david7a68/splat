@@ -3807,8 +3807,8 @@ is kept on this computer. Rows below it let the DM try the speed. `Reload from d
 campaigns, the open campaign and the packages again. It is never blocked and drafts stay. The line under it
 says one fact: `Splat read the files again.`, or why the notes could not be read. A bad file is named at its
 own place: the row of its campaign, the Campaign page or the Library. While something holds the open
-campaign, Splat does not read the list of campaigns. The line then says so, gives the reason and asks the DM
-to reload again. The line goes when the DM leaves the tab or opens another campaign.
+campaign, Splat does not read the list of campaigns. The line then says so, gives the reason while it holds
+and asks the DM to reload again. The line goes when the DM leaves the tab or opens another campaign.
 
 ## Icons
 

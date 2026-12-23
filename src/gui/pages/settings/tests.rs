@@ -83,6 +83,8 @@ fn switcher_and_folder_locks_name_the_available_exit() {
         root.app.close_shown_run(&campaign);
         cx.notify();
     });
+    let free = "Splat did not read the list of campaigns. Reload again.";
+    assert_eq!(shell.reload_line(), free, "the fight holds nothing now");
     assert_eq!(name(&mut shell), other.name, "it waits for the press");
     assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     assert_eq!(name(&mut shell), "Renamed outside");
