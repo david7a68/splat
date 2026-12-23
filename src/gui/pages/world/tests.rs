@@ -5223,7 +5223,7 @@ fn a_note_keeps_its_place_through_links_a_delete_and_a_restart() {
     shell.flat_note("NPCs/Twin.md", "splat_type: npc", &gold);
     shell.flat_note("Old/Twin.md", "splat_type: npc", &gold);
     let body = format!(
-        "Top words.\n\n{}## Cellar\n\n[[Fern]] hid here.\n\n[[Twin#Vault]] is near.\n\n{}",
+        "Top words.\n\n{}## Cellar\n\n[[Twin#Vault]] is near.\n\n[[Fern]] hid here.\n\n{}",
         "On the road.\n\n".repeat(40),
         "More words.\n\n".repeat(40)
     );
@@ -5421,7 +5421,7 @@ fn a_log_line_after_play_belongs_to_the_last_session() {
             "id:world-log-discard",
             "id:world-log-add",
             "Sections",
-            "Unsaved",
+            "id:world-title-unsaved",
         ] {
             shell.expect_unclipped(part);
         }
