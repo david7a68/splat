@@ -319,25 +319,35 @@ fn arrows_on_the_board() {
             let count = whole_targets("Canvas card ", area);
             let out = shell.expect_unclipped(OUT);
             let back = shell.expect_unclipped(BACK);
-            let reach = shell.expect_unclipped("Canvas card Fallow Reach");
-            hover(shell, reach.center());
-            let dot = shell.expect_unclipped("Drag from bottom of Fallow Reach");
+            let mara = shell.expect_unclipped("Canvas card Mara Venn");
+            hover(shell, mara.center());
+            let dot = shell.expect_unclipped("Drag from bottom of Mara Venn");
             assert!(dot.size.width >= px(24.) && dot.size.height >= px(24.));
             shell.capture_step("world-canvas-arrows__dots");
             if shell.size().width == px(1200.) {
                 let before = read(shell, BOARD);
-                let to = shell.expect_unclipped("Canvas card Mara Venn").center();
+                let to = shell.expect_unclipped("Canvas card Fallow Reach").center();
+                for stop in [mara.center(), area.origin - point(S, S)] {
+                    shell.drag(dot.center(), stop);
+                    assert_eq!(read(shell, BOARD), before);
+                    hover(shell, mara.center());
+                }
                 shell.hold_and_move(dot.center(), to);
                 shell.capture("world-canvas-arrows__pull__1200x800");
                 shell.press("escape");
                 shell.release(to);
                 assert_eq!(read(shell, BOARD), before);
-                shell.click("Card Fallow Reach");
-                let start = shell.expect_unclipped("Drag from bottom of Fallow Reach").center();
+                shell.click("Card Mara Venn");
+                let start = shell
+                    .expect_unclipped("Drag from bottom of Mara Venn")
+                    .center();
                 shell.drag(start, to);
                 let saved = board(shell);
                 let added = saved.edges().last().unwrap();
-                assert_eq!((&*added.from, &*added.to, &*added.label), ("reach", "mara", ""));
+                assert_eq!(
+                    (&*added.from, &*added.to, &*added.label),
+                    ("mara", "reach", "")
+                );
                 assert!(matches!(added.from_side, Some(crate::canvas::Side::Bottom)));
                 assert!(added.to_side.is_none());
                 shell.click("Undo add arrow");
@@ -624,7 +634,10 @@ fn obsidian_canvas_layout() {
                     "a short card keeps both arrow actions in its menu"
                 );
                 shell.press("escape");
-                let dot = shell.expect_unclipped("Drag from bottom of Setting").center();
+                shell.click("Card Setting");
+                let dot = shell
+                    .expect_unclipped("Drag from bottom of Setting")
+                    .center();
                 let group = shell.expect_unclipped("Canvas item North bank");
                 let gap = group.origin + point(px(330.), px(100.));
                 let before = read(shell, BOARD);
@@ -632,6 +645,15 @@ fn obsidian_canvas_layout() {
                 shell.expect_unclipped("Find or create a note");
                 shell.press("escape");
                 assert_eq!(read(shell, BOARD), before);
+                shell.drag(dot, gap);
+                shell.type_text("Verori");
+                shell.press("enter");
+                let linked = board(shell);
+                assert_eq!(linked.cards().len(), 10);
+                assert_eq!(linked.edges().last().unwrap().to, "there");
+                shell.click("Undo add arrow");
+                assert_eq!(read(shell, BOARD), before);
+                shell.click("Card Setting");
                 shell.drag(dot, group.origin + point(px(80.), px(10.)));
                 assert_eq!(board(shell).edges().last().unwrap().to, "bank");
                 shell.click("Undo add arrow");
@@ -1756,9 +1778,13 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.press("ctrl-s");
     shell.click(&*card);
     let original = read(&mut shell, BOARD);
-    let card = shell.expect_unclipped("Canvas card Lighthouse").dilate(FOCUS_WIDTH);
-    let dot = shell.expect_unclipped("Drag from right of Lighthouse").center();
-    let landing = card.origin + point(px(430.), px(100.));
+    let frame = shell
+        .expect_unclipped(&format!("Canvas card {name}"))
+        .dilate(FOCUS_WIDTH);
+    let dot = shell
+        .expect_unclipped(&format!("Drag from right of {name}"))
+        .center();
+    let landing = frame.origin + point(px(430.), px(100.));
     shell.drag(dot, landing);
     shell.type_text("Docks");
     shell.click("Create note");
@@ -1774,14 +1800,14 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.click("Undo add card and arrow");
     assert_eq!(read(&mut shell, BOARD), original);
     assert!(read(&mut shell, &file).contains("At the harbour."));
-    shell.click("Card Lighthouse");
+    shell.click(&*card);
     shell.drag(dot, landing);
     shell.type_text("Docks");
     shell.press("enter");
     assert_eq!(board(&mut shell).edges().len(), 1);
     shell.click("Undo add card and arrow");
     assert_eq!(read(&mut shell, BOARD), original);
-    shell.click("Card Lighthouse");
+    shell.click(&*card);
     // Drag past the width of the Session pane. Escape puts the card back.
     let title = shell.expect_unclipped(&*card).center();
     let across = shell.expect_unclipped("Canvas area").size.width * 0.75;
@@ -2694,6 +2720,30 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
 fn an_outside_change_of_the_canvas_shows() {
     let mut shell = world("world-canvas-refresh", 960., 640.);
     let original = read(&mut shell, BOARD);
+    let other = original.replace("Goes home?", "Safe passage");
+    shell.click("Card Mara Venn");
+    let dot = shell
+        .expect_unclipped("Drag from right of Mara Venn")
+        .center();
+    let reach = shell.expect_unclipped("Card Fallow Reach").center();
+    shell.hold_and_move(dot, reach);
+    write(&mut shell, BOARD, &other);
+    shell.release(reach);
+    shell.expect_contains("Draw the arrow again.");
+    shell.expect_target(
+        "Mara Venn → Fallow Reach, Safe passage",
+        "the drop refreshes the board",
+    );
+    assert_eq!(read(&mut shell, BOARD), other);
+    let gap = reach + point(px(0.), px(276.));
+    shell.drag(dot, gap);
+    shell.type_text("Signal fire");
+    write(&mut shell, BOARD, &original);
+    shell.click("Create note");
+    shell.expect_contains("Draw the arrow again.");
+    assert!(!shell.campaign().path.join("Notes/Signal fire.md").exists());
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click("Cancel");
     shell.click("Card Fallow Reach");
     let actions = |shell: &mut Shell| {
         ["Draw arrow", "Remove from canvas"].map(|name| shell.expect_unclipped(name).left())

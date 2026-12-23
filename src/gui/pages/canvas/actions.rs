@@ -76,6 +76,11 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
     if state.search().query.revision() != matches.query {
         return;
     }
+    if let Some(from) = placement.pull()
+        && let Err(why) = from.check(root)
+    {
+        return super::error(root, why);
+    }
     let entry = &matches.index.items[matches.rows[row]].entry;
     let now = super::super::world::world(root).filter(|(_, now)| {
         now.campaign == matches.index.campaign && now.generation() == matches.index.generation()
@@ -329,6 +334,9 @@ fn create(
         return Ok(());
     };
     let placement = placement.clone();
+    if let Some(from) = placement.pull() {
+        from.check(root)?;
+    }
     let place = root.pages.canvas.search().place.as_ref();
     let made = world::create_placed(&campaign, Some(&index), place, &name, kind, "")?;
     let changed = crate::lookup::Changed::note(campaign.id, &made.relative);
