@@ -28,7 +28,6 @@ pub enum Command {
     Presence(usize, bool),
     /// Whether the row keeps its turns at 0 HP.
     Turns(usize, bool),
-    Remove(usize),
     Condition(usize, String),
     RemoveCondition(usize, usize),
     Counter(usize, usize, effect::Move<'static>),
@@ -145,9 +144,6 @@ impl Run {
         if let Some(turn) = next.pass_turn_on(ties)? {
             line = format!("{line} {turn}");
         }
-        if let Some(why) = self.still_waits(&next) {
-            return Err(why);
-        }
         let moved = next.phase == Phase::Running && step::turn(&before) != step::turn(&next);
         let starts_turn = pressed || moved;
         let turns = (!starts_turn).then(|| turn_words(&before, &next, ties));
@@ -190,8 +186,6 @@ impl Run {
         let rolled = label.starts_with(RECHARGE_STEP);
         let started = before.phase == Phase::Running;
         let replaced = cast.is_some();
-        let removed = next.order.len() < before.order.len();
-        let keyboard = self.keyboard_in(&next);
         let step = Step::between(before, next.clone());
         self.install(next);
         self.push_step(
@@ -218,9 +212,6 @@ impl Run {
         }
         if starts_turn {
             self.follow_turn();
-        }
-        if removed {
-            self.forget_removed_participants(keyboard);
         }
         Ok(())
     }
@@ -264,12 +255,6 @@ impl Run {
             C::End(outcome) => (END_STEP.into(), next.end(outcome)?),
             C::Continue => (CONTINUE_STEP.into(), next.continue_fight()?),
             C::MoveArrivalBefore(first, before) => move_arrival(next, first, before)?,
-            C::Remove(index) => {
-                let turn = next.remove(index, ties)?;
-                let (label, line) = said(format!("remove {} from the fight", name(index)), "");
-                let lines = [line].into_iter().chain(turn).collect::<Vec<_>>();
-                (label, lines.join(" "))
-            }
             C::Move(from, to) => {
                 let rows = (next.order.get(from).copied(), next.order.get(to).copied());
                 let (Some(a), Some(b), Phase::Setup, false) = (rows.0, rows.1, &next.phase, ties)
@@ -411,7 +396,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
     let waiting = state.moves_after_turn();
     let index = command.row().ok_or("Invalid participant command.")?;
     let find = |name: &str| {
-        let mut rows = state.here().map(|(_, p)| p);
+        let mut rows = state.participants.iter();
         let row = rows.find(|p| p.name.eq_ignore_ascii_case(name))?;
         Some(row.key.clone())
     };
@@ -519,9 +504,6 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let word = if present { "present" } else { "absent" };
             let last = present && !setup && p.initiative.is_none();
             let last = last.then_some(" with no initiative: last in the order until you set it");
-            if present && !state.has(index) {
-                state.enter(index, ties, waiting);
-            }
             (
                 format!("mark {name} {word}"),
                 last.unwrap_or_default().into(),
@@ -614,8 +596,8 @@ fn roll_npcs(next: &mut State, grouping: Grouping) -> Result<String, String> {
     if next.phase != Phase::Setup {
         return Err("Initiative is fixed during combat.".into());
     }
-    let npcs = next.here().filter(|(_, p)| p.npc);
-    let npcs: Vec<_> = npcs.map(|(at, _)| at).collect();
+    let rows = next.participants.iter().enumerate();
+    let npcs: Vec<_> = rows.filter(|(_, p)| p.npc).map(|(at, _)| at).collect();
     if npcs.is_empty() {
         return Err("No NPCs are marked for initiative.".into());
     }
@@ -792,7 +774,8 @@ fn group_initiative(
     let mut to_roll = Vec::new();
     for row in rows {
         let p = &state.participants[row];
-        let held = state.here().map(|(_, other)| other).find(|other| {
+        let mut held = state.participants[..first].iter();
+        let held = held.find(|other| {
             grouping == Grouping::BySide
                 && (other.npc && other.side == p.side && other.initiative.is_some())
         });

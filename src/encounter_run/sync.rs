@@ -496,14 +496,14 @@ impl Run {
     }
 
     pub fn linked_participants(&self) -> Vec<usize> {
-        let rows = self.state.here();
+        let rows = self.rows().iter().enumerate();
         rows.filter(|(_, p)| remote_identity(p).is_some())
             .map(|(index, _)| index)
             .collect()
     }
 
     pub(super) fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
-        self.state.here().filter(|(_, p)| {
+        self.rows().iter().enumerate().filter(|(_, p)| {
             remote_identity(p).is_some()
                 && !if p.combat_values.is_empty() {
                     differences(&SheetShadow::of(p), &p.started)
