@@ -250,21 +250,23 @@ impl Measured {
     }
 }
 
+/// How the bar draws its members, and how many of them. `more` is the width of `N more`.
 pub fn fit(items: &[Measured], room: f32, gap: f32, more: impl Fn(usize) -> f32) -> (Step, usize) {
-    let used = |step: Step, kept: usize| {
-        let widths = items[..kept].iter().map(|item| item.width(step));
-        let more = match items.len() - kept {
-            0 => 0.0,
-            hidden => gap + more(hidden) + 2.0 * design::XS,
-        };
-        widths.sum::<f32>() + gap * kept.saturating_sub(1) as f32 + more
+    // Where each member ends.
+    let ends = |step: Step| {
+        items.iter().scan(-gap, move |end, item| {
+            *end += gap + item.width(step);
+            Some(*end)
+        })
     };
-    if let Some(step) = fullest(|step| used(step, items.len()) <= room) {
+    let all = |step| ends(step).last().unwrap_or_default() <= room;
+    if let Some(step) = fullest(all) {
         return (step, items.len());
     }
-    let kept = (0..items.len())
-        .rev()
-        .find(|kept| used(LEAST, *kept) <= room);
+    let ends = Vec::from_iter(ends(LEAST));
+    let counts = |kept: usize| gap + more(items.len() - kept) + 2.0 * design::XS;
+    let mut kept = (1..items.len()).rev();
+    let kept = kept.find(|kept| ends[kept - 1] + counts(*kept) <= room);
     (LEAST, kept.unwrap_or(0))
 }
 
@@ -341,6 +343,34 @@ mod tests {
 
     #[test]
     fn no_item_is_cut_off_and_passive_perception_goes_last() {
+        let glance = Glance {
+            spell_dc: Some(15),
+            ..Glance::default()
+        };
+        let shown = STEPS.map(|step| {
+            let name = match step.names {
+                Names::First => "Iselle",
+                Names::Initial => "I.",
+            };
+            let state = if step.state_word { "Bloodied" } else { "icon" };
+            let stats = glance.stats().into_iter().take(step.shown);
+            let stats = stats.map(|(label, _)| label);
+            let parts = step.portrait.then_some("portrait").into_iter();
+            Vec::from_iter(parts.chain([name, state]).chain(stats)).join(" ")
+        });
+        assert_eq!(
+            shown,
+            [
+                "portrait Iselle Bloodied PP AC Ins DC",
+                "portrait Iselle Bloodied PP AC Ins",
+                "portrait Iselle Bloodied PP AC",
+                "Iselle Bloodied PP AC",
+                "Iselle Bloodied PP",
+                "Iselle icon PP",
+                "I. icon PP",
+                "I. icon",
+            ]
+        );
         // No item is ever cut off: at every width, the items that show are whole, and a wider
         // bar never shows a lower level or fewer players.
         for bloodied in [0, 3, 5] {

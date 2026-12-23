@@ -239,13 +239,13 @@ pub(crate) fn parts(
     let state = kit::hp::word(now, max).map(|(icon, word, color)| {
         let word = step.state_word.then(|| kit::text(Type::Small, color, word));
         let icon = SharedString::new_static(icon);
-        kit::flex_row()
+        let state = kit::flex_row()
             .flex_none()
             .items_center()
             .gap(XS)
             .child(div().icon_font(Type::Small).text_color(color).child(icon))
-            .children(word)
-            .into_any_element()
+            .children(word);
+        kit::target(state, format!("{} state", glance.name)).into_any_element()
     });
     let stats = glance
         .stats()

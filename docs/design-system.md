@@ -3277,7 +3277,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   The function of the [party bar](#party-bar) answers what gives way. Show a count (`2 cond.`) when the names do
   not fit; focus and hover name them all.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
-  player takes two or three lines, with the name above the HP.
+  player takes two or three lines, with the name above the HP. There each whole name that fits stays.
 - Enter or a press opens the sheet in Party. The end of the title gives the HP source and its age, with the
   whole status in hover.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's
@@ -3346,7 +3346,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
   screen brings the card into view.
 - Below 720 px, for example beside Lookup, the members are a list (`Keys::fill`). Each is one row: who at the left,
-  and the card's numbers at the right. Up and Down move. The list keeps the ribbon's selection and keyboard row.
+  and the card's numbers at the right. Up and Down move. The list marks the member that was open last.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
@@ -3360,8 +3360,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   a background read moves no control.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer.
-- Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back. `Party` gives
-  the keyboard to the list.
+- Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back to
+  the list, never to another of them. The member that was open has the mark and the keyboard there.
 - The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
   edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
   character note that Splat cannot read, and each result with its Undo.

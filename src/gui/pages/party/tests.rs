@@ -515,8 +515,11 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("ctrl-k");
     shell.click("Back to the party");
     card(&mut shell, "9100005");
-    shell.press("up down enter");
-    shell.expect_member("9100005", "Up, Down and Enter open it again");
+    shell.press("up enter");
+    shell.expect_member("9200078", "Up moves from the open member");
+    shell.click("Back to the party");
+    shell.press("down enter");
+    shell.expect_member("9100005", "Down moves from the member that was open");
     shell.expect_unclipped("Back to the party");
     shell.press("ctrl-k escape");
     shell.click("Find a party member");
@@ -1258,8 +1261,29 @@ fn a_member_by_hand_beside_the_linked_ones() {
         "the linked roster must leave the manual choice open"
     );
     shell.press("ctrl-k");
+    // The list has the mark and the keyboard on the member that was open, from every way in.
+    let returns_to_hand = |shell: &mut Shell| {
+        shell.click("Back to the party");
+        let marked = shell.read(|root| root.pages.party.members.selected.clone());
+        assert_eq!(marked, Some(id.to_string()));
+        shell.press("enter");
+        assert_eq!(
+            shell.read_app(|app| app.party.by_hand.selected),
+            Some(id),
+            "Enter opens the marked member"
+        );
+        shell.click("Back to the party");
+        shell.press("home enter");
+        assert_eq!(shell.read_app(|app| app.party.by_hand.selected), None);
+    };
+    returns_to_hand(&mut shell);
     shell.click("Back to the party");
-    shell.press("home enter");
+    shell.click_starting("Bex Hand · ");
+    returns_to_hand(&mut shell);
+    shell.click("Find a party member");
+    shell.type_in("Find a character, class or condition", "bex");
+    shell.press("down enter");
+    returns_to_hand(&mut shell);
     shell.expect_unclipped("Back to the party");
     let first = shell.expect_unclipped("Stat block");
     for tab in ["Equipment", "Background", "Sync"] {
@@ -1820,6 +1844,9 @@ fn crowded_fight(shell: &mut Shell) {
 fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     const STATS: [&str; 4] = ["PP", "AC", "Ins", "DC"];
     let shown = |shell: &mut Shell| {
+        for bloodied in ["Iselle Marrowind", "Kestrel Dunmoor", "Oren Thistlewick"] {
+            shell.expect_unclipped(&format!("{bloodied} state"));
+        }
         let shown = STATS.map(|stat| shell.bounds(&format!("Iselle Marrowind {stat}")));
         let count = shown.iter().flatten().count();
         assert!(shown[..count].is_sorted_by_key(|at| at.map(|at| at.left())));
@@ -1828,27 +1855,34 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         }
         count
     };
-    let [mut bar, mut tile, mut small_tile] = [const { Vec::new() }; 3];
-    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.), (3840., 2160.)] {
-        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, height);
-        crowded_fight(&mut shell);
-        bar.push(shown(&mut shell));
-        shell.capture(&format!("party-bar-narrow__01-bar__{width}x{height}"));
+    let steps = |shell: &mut Shell| {
+        crowded_fight(shell);
+        shell.capture_layout("party-bar-narrow");
+        let bar = shown(shell);
         shell.click("DM screen");
-        for (cols, counts) in [(2, &mut small_tile), (4, &mut tile)] {
+        let [small, tile] = [2, 4].map(|cols| {
             let grid = String::from_utf8_lossy(PARTY_TILE);
             let grid = grid.replace("\"cols\":12", &format!("\"cols\":{cols}"));
             shell.outside_change(grid.as_bytes());
             shell.expect_unclipped("tile Party");
-            shell.capture(&format!("party-bar-narrow__0{cols}-tile__{width}x{height}"));
-            counts.push(shown(&mut shell));
-        }
-    }
+            shell.capture_layout(&format!("party-tile-{cols}-columns"));
+            for name in ["Brannoch", "Iselle", "Kestrel", "Oren", "Sable"] {
+                shell.expect_words(name);
+            }
+            shown(shell)
+        });
+        [bar, small, tile]
+    };
+    let sizes = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
+    assert_eq!(sizes.minimum, sizes.narrow, "the height gives no value");
+    assert_eq!(sizes.desktop, sizes.tall, "the height gives no value");
+    let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     // In a tile of two columns the values give way last to the name and the HP.
-    for (counts, from) in [(bar, 0), (tile, 0), (small_tile, 1)] {
+    for (place, from) in [(0, 0), (1, 1), (2, 0)] {
+        let counts = sizes.map(|counts| counts[place]);
         assert!(
-            counts.is_sorted() && counts[from] > 0 && counts[3] == 4,
-            "{counts:?}"
+            counts.is_sorted() && counts[from] > 0 && counts[1] < counts[3] && counts[3] == 4,
+            "a wider window shows more values: {counts:?}"
         );
     }
 }
@@ -1879,6 +1913,13 @@ fn party_bar_more_takes_keyboard_focus() {
     shell.press("space");
     assert_eq!(shell.page(), Page::Party);
     shell.expect_words("Oren Thistlewick");
+    // The list draws here for the first time.
+    shell.click("Back to the party");
+    shell.press("up enter");
+    shell.expect_member(
+        "9100003",
+        "the list has the keyboard, on the member that was open",
+    );
     shell.click("Session");
     shell.click(&more);
     let last = shell.read_app(|app| app.party.reader.members.last().unwrap().clone());
@@ -1945,7 +1986,12 @@ fn shared_inventory_layout() {
             let mut titles = texts.iter().filter(|(words, _)| words == "Party inventory");
             let title = titles.find(|(_, at)| at.left() <= search.left());
             let title = title.expect("the pane starts with its title").1;
-            assert!(title.right() < count.left() && count.bottom() <= search.top());
+            let add = shell.expect_unclipped("Add item");
+            let one_line = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
+                a.right() < b.left() && a.top() < b.center().y && b.center().y < a.bottom()
+            };
+            assert!(one_line(&title, &count) && one_line(&search, &add));
+            assert!(title.bottom() <= search.top());
             let first = shell.expect_unclipped("id:inventory-row-10");
             let sheet = shell.expect_unclipped("party-sheet-body");
             if shell.size().width >= px(1920.) {
@@ -1960,8 +2006,13 @@ fn shared_inventory_layout() {
                 "the lantern belongs under its backpack"
             );
             let count = shell.whole_rows("inventory-row-");
-            shell.click("Add item");
+            shell.click("id:inventory-row-201");
+            shell.press("shift-f10");
+            shell.click("Add item to Backpack #201…");
             shell.expect_unclipped("id:inventory-row-definition-2-1");
+            let bag = shell.expect_text("Adding to Backpack #201".into());
+            let search = shell.expect_unclipped("Search D&D Beyond items");
+            assert!(bag.bottom() <= search.top());
             shell.capture_step("party-inventory-catalog__layout");
             shell.click("Back to inventory");
             count
@@ -2171,8 +2222,15 @@ fn shared_inventory_changes() {
 fn shared_inventory_container_actions() {
     let mut shell = Shell::sized("party-bags", Seed::Campaign, 960., 640.);
     shared_inventory(&mut shell);
-    // A sheet remembered by Back must not take the inventory's place.
+    // `Party` goes back to the members, also when the inventory was open beside the sheet.
     shell.click_starting("Iselle Marrowind · ");
+    shell.press("ctrl-k");
+    shell.click("Back to the party");
+    shell.expect_no_target("Filter party inventory", "the members show");
+    shell.press("down enter");
+    shell.expect_member("9100003", "the list has the keyboard");
+    shell.press("ctrl-k escape");
+    // A sheet remembered by Back must not take the inventory's place.
     shell.click("id:party-shared");
     let hover = |shell: &mut Shell, id: &str| {
         let at = shell.expect_unclipped(id).center();

@@ -355,6 +355,11 @@ impl Party {
         self.reader.selected.as_deref().filter(|_| shown)
     }
 
+    /// The member that the DM opened last, also after the page left it.
+    pub fn opened_member(&self) -> Option<&str> {
+        self.opened.get(&self.campaign?).map(String::as_str)
+    }
+
     pub fn choose(&mut self, id: String) {
         if !self.by_hand.may_leave() {
             return;

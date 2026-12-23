@@ -25,7 +25,8 @@ pub(crate) struct Ribbon {
     index: kit::KeptIndex,
     choices: ChoiceList<String>,
     choices_of: Option<Stamp>,
-    selected: Option<String>,
+    /// The member with the mark. The keyboard starts there.
+    pub(super) selected: Option<String>,
 }
 
 impl Ribbon {
@@ -34,8 +35,10 @@ impl Ribbon {
         self.selected = None;
     }
 
-    pub(super) fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
-        self.keys.focus(window, cx);
+    /// Also before the members drew for the first time.
+    pub(super) fn focus(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        let focus = self.keys.focus_handle(cx);
+        window.focus(&focus, cx);
     }
 
     #[cfg(test)]
@@ -80,13 +83,17 @@ pub(super) fn list(
 ) -> AnyElement {
     let fit = Fit::of(root, width);
     let (bag, room) = (fit.bag, fit.room);
-    let chosen = selected(root);
+    let shown = selected(root);
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
     let index = state.index.of(&glances, ids);
     let count = index.len();
     let narrow = super::narrow(width);
+    // The ribbon marks the member that shows below it, and the list the one that was open.
+    let opened = root.app.party.opened_member();
+    let opened = opened.filter(|id| narrow && index.row_of(id).is_some());
+    let chosen = opened.map(str::to_owned).or(shown);
     let row = Type::Numeral.line_px() + Type::Small.line_px() + XS + S;
     let page = match narrow {
         true => state.keys.page(row, 8),
@@ -298,7 +305,7 @@ impl<'a> Member<'a> {
                 Some(_) if !party.reader.members.is_empty() => Some("By hand"),
                 _ => None,
             },
-            selected: selected(root).as_deref() == Some(&glance.id),
+            selected: root.pages.party.members.selected.as_deref() == Some(&glance.id),
             unsaved: by_hand.is_some_and(|member| party.by_hand.dirty_for(member.id)),
         }
     }

@@ -100,6 +100,19 @@ pub(crate) fn show_selected(root: &mut SplatRoot) {
     root.app.party_sheet_open = root.app.party.by_hand.form.is_none();
 }
 
+/// The way back to the members, from everything that takes their place.
+fn show_members(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let party = &mut root.app.party;
+    party.by_hand.leave();
+    if party.by_hand.form.is_none() {
+        party.reader.inventory.close();
+        root.app.party_sheet_open = false;
+        root.pages.party.members.reset();
+        root.pages.party.members.focus(window, cx);
+    }
+    cx.notify();
+}
+
 pub(crate) fn show_sync(root: &mut SplatRoot) {
     show_selected(root);
     if root.app.party_sheet_open {
@@ -516,17 +529,7 @@ fn body(
         let back = kit::Button::quiet("party-hand-back", "Party")
             .name("Back to the party")
             .icon(icons::HISTORY_BACK)
-            .on_click(cx.listener(|root, _, window, cx| {
-                if root.pages.party.inventory.shown.is_some() {
-                    root.app.party.reader.inventory.close();
-                }
-                root.app.party.by_hand.leave();
-                if root.app.party.by_hand.form.is_none() {
-                    root.app.party_sheet_open = false;
-                    root.pages.party.members.focus(window, cx);
-                }
-                cx.notify();
-            }));
+            .on_click(cx.listener(|root, _, window, cx| show_members(root, window, cx)));
         let back = kit::button::flush_line([back]).pb(crate::gui::theme::M);
         return page
             .child(back)

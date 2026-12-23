@@ -61,7 +61,7 @@ struct Layout {
     table: Option<Columns>,
     lines: f32,
     names_fit: bool,
-    /// The players whose first name is too wide.
+    /// The players whose whole first name has no room.
     short: Vec<bool>,
     rests: Option<Pixels>,
 }
@@ -75,14 +75,14 @@ impl Layout {
         window: &Window,
     ) -> Self {
         let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
-        let conditions = glances.iter().map(|glance| glance.conditions.len());
-        let conditions = conditions.max().unwrap_or(0);
-        let reserve = match conditions {
+        let counts = glances.iter().map(|glance| match glance.conditions.len() {
             0 => 0.0,
             count => S_F + small(&count_words(count)),
-        };
+        });
+        let counts = Vec::from_iter(counts);
+        let reserve = counts.iter().copied().fold(0.0, f32::max);
         let whole = f32::from(width) - S_F * 2.0 + XS_F * 2.0;
-        let least = if conditions > 0 {
+        let least = if reserve > 0.0 {
             S_F + CONDITIONS_LEAST
         } else {
             0.0
@@ -115,36 +115,38 @@ impl Layout {
         let detail = lines(3.0);
         let stats = |row: &Measured, step: Step| {
             let stats = row.stats.iter().take(step.shown);
-            stats.map(|width| width + S_F).sum::<f32>() + reserve
+            stats.map(|width| width + S_F).sum::<f32>()
         };
-        // With three lines the name has its own.
-        let name = |row: &Measured, step: Step| match step.names {
-            _ if detail => 0.0,
-            Names::First => row.first.unwrap_or_default(),
-            Names::Initial => row.initial.unwrap_or_default(),
-        };
+        // The values and the count follow the name. With three lines they have their own.
+        let shared = |width: f32| if detail { 0.0 } else { width };
         let fits = |step: Step| {
-            let mut rows = rows.iter();
-            rows.all(|row| {
+            let mut all = rows.iter().zip(&counts);
+            all.all(|(row, count)| {
+                let name = match step.names {
+                    Names::First => row.first,
+                    Names::Initial => row.initial,
+                };
+                let name = shared(name.unwrap_or_default());
                 let hp = row.hp + state_width(row, step.state_word);
-                name(row, step) + stats(row, step) <= line && hp <= line
+                name + stats(row, step) + count <= line && hp <= line
             })
         };
-        let step = fullest(fits).unwrap_or(LEAST);
+        let step = Step {
+            portrait: false,
+            names: Names::First,
+            ..fullest(fits).unwrap_or(LEAST)
+        };
+        let short = rows.iter().zip(&counts).map(|(row, count)| {
+            row.first.unwrap_or_default() + shared(stats(row, step) + count) > line
+        });
+        let short = Vec::from_iter(short);
         let used = rows.iter().map(|row| stats(row, step)).fold(0.0, f32::max);
-        // Without the values there can be room for the whole names again.
-        let whole = |row: &Measured| row.first.unwrap_or_default() + stats(row, step) <= line;
-        let initials = !detail && !rows.iter().all(whole);
         Self {
-            step: Step {
-                portrait: false,
-                names: Names::First,
-                ..step
-            },
+            step,
             table: None,
             lines: if detail { 3.0 } else { 2.0 },
-            names_fit: detail && line - used + reserve >= CONDITIONS_LEAST,
-            short: Vec::from_iter(rows.iter().map(|row| initials || row.first > Some(line))),
+            names_fit: detail && line - used >= CONDITIONS_LEAST,
+            short,
             rests: None,
         }
     }
