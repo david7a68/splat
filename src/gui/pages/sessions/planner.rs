@@ -392,7 +392,7 @@ pub(super) fn play_controls(
     words_only: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<Action> {
-    // The act that the DM came to do has the only frame.
+    // Of these acts, the one that the DM came to do has the frame.
     let main = |words: &'static str| {
         let button = kit::Button::secondary("session-play", words).density(Density::Read);
         match words_only {
@@ -817,12 +817,10 @@ fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), Li
     let sessions = &mut root.app.sessions;
     let on = sessions.on_screen();
     let id = on.session().ok_or(LiveIssue::NoSession)?;
-    if sessions.gv_note_of(id).is_none() {
-        return Err(LiveIssue::Note(NO_NOTE));
-    }
     let open = sessions.gv_selected() == Some(id);
     let Some(note) = sessions.gv_shown_snapshot(id) else {
         return Err(LiveIssue::Note(match open && sessions.gv_conflict() {
+            _ if sessions.gv_note_of(id).is_none() => NO_NOTE,
             true => "The session note changed on disk",
             false => "The session note could not be opened",
         }));
