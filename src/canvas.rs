@@ -72,6 +72,14 @@ fn color(value: &str) -> Option<crate::design::Color> {
 }
 
 impl Card {
+    pub fn note_name(&self) -> Option<&str> {
+        let Content::Text(words) = &self.content else {
+            return None;
+        };
+        let first = words.split(['\r', '\n']).next().unwrap_or_default();
+        Some(crate::note_draft::headings::heading_of(first).map_or(first.trim(), |(_, name)| name))
+    }
+
     pub fn color(&self) -> Option<crate::design::Color> {
         color(self.color.as_deref()?)
     }
@@ -322,6 +330,13 @@ fn may_reference(
     }
 }
 
+/// A conversion also holds the Markdown file, in the opposite order after Undo.
+pub fn board_changes(act: &FileAct) -> impl Iterator<Item = &Change> {
+    act.files()
+        .iter()
+        .filter(|f| !splat::content::is_note_file(&f.path))
+}
+
 /// A second reference blocks deletion. Only the single, unchanged placement
 /// added with this note may go back in the same batch as the note.
 pub(crate) fn check_removal(
@@ -377,7 +392,7 @@ fn check_cards(
         }
         if count == 1
             && let Some(act) = &original
-            && let [added] = act.files()
+            && let Some(added) = board_changes(act).next()
             && added.path == root.join(path)
             && added.after.as_deref() == Some(bytes.as_bytes())
         {
@@ -650,7 +665,13 @@ impl Board {
     pub fn create(root: &Path, name: &str) -> Result<Self, String> {
         let mut board = Self::empty(root, Self::valid_name(name)?)?;
         board
-            .save(None, Layout::default(), ("Created", "create"), "canvas")
+            .save(
+                None,
+                Layout::default(),
+                ("Created", "create"),
+                "canvas",
+                None,
+            )
             .map_err(|why| Self::name_error(&board.path, &board.name, why))?;
         Ok(board)
     }
@@ -809,14 +830,16 @@ impl Board {
         layout: Layout,
         verb: (&str, &str),
         object: &str,
+        note: Option<Change>,
     ) -> Result<(), String> {
         let bytes = layout.document.text()?.into_bytes();
         let after = Some(bytes.clone());
-        let act = FileAct::write(vec![Change {
+        let board = Change {
             path: self.path.clone(),
             before,
             after,
-        }])?;
+        };
+        let act = FileAct::write(note.into_iter().chain([board]).collect())?;
         self.record(act, verb, object);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
@@ -832,7 +855,27 @@ impl Board {
         let mut document = self.layout.document.clone();
         edit(&mut document);
         let before = Some(self.bytes.clone());
-        self.save(before, Layout::of(document)?, verb, object)
+        self.save(before, Layout::of(document)?, verb, object, None)
+    }
+
+    pub(crate) fn convert(&mut self, id: &str, file: &str, note: Change) -> Result<(), String> {
+        let mut document = self.layout.document.clone();
+        item(&mut document.nodes, id).edit(|node| {
+            node["type"] = "file".into();
+            node.as_object_mut().unwrap().remove("text");
+            link(node, file, None);
+        });
+        let layout = Layout::of(document)?;
+        if !layout.cards[layout.positions[id]].note() {
+            return Err("The card cannot hold a whole note.".into());
+        }
+        self.save(
+            Some(self.bytes.clone()),
+            layout,
+            ("Created", "create"),
+            crate::world::files::path_and_stem(file).1,
+            Some(note),
+        )
     }
 
     pub fn add(

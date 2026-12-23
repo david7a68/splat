@@ -52,13 +52,20 @@ pub(super) fn save_key(root: &SplatRoot, window: &Window, cx: &App) -> bool {
     here
 }
 
-fn preview(
-    item: &Item,
-    held: Option<&TextView>,
+pub(super) fn preview(
+    root: &SplatRoot,
+    at: usize,
     (width, height): (Pixels, Pixels),
-    hits: &mut kit::markdown::CardHits,
+    hits: Option<&mut kit::markdown::CardHits>,
     window: &mut Window,
 ) -> AnyElement {
+    let Some((campaign, index)) = world::world(root) else {
+        return div().into_any_element();
+    };
+    let item = &index.items[at];
+    let texts = root.app.world_notes.texts();
+    let held = texts.held_view(&campaign, &NoteFile::of(&item.entry));
+    let held = held.as_ref();
     let words = card_words(item, held);
     let fault = held.is_some_and(|view| view.state != TextState::Writing);
     let above = if fault {
@@ -67,8 +74,15 @@ fn preview(
         Pixels::ZERO
     };
     let text = match words {
-        "" => kit::secondary_text("Write here").into_any_element(),
-        words => kit::markdown::card(words, width, height - above, hits, window),
+        "" if hits.is_some() => kit::secondary_text("Write here").into_any_element(),
+        "" => div().into_any_element(),
+        words => kit::markdown::card(
+            words,
+            width,
+            height - above,
+            hits.unwrap_or(&mut Default::default()),
+            window,
+        ),
     };
     if !fault {
         return text;
@@ -124,18 +138,17 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    // The preview has the lines of the editor, which keeps the room of its scroll bar.
+    let (width, height) = (room.0 - theme::SCROLL_BAR_WIDTH, room.1);
+    if !super::editing(root, card) {
+        return preview(root, at, (width, height), Some(hits), window);
+    }
     let Some((campaign, index)) = world::world(root) else {
         return div().into_any_element();
     };
     let item = &index.items[at];
     let file = NoteFile::of(&item.entry);
     let texts = root.app.world_notes.texts();
-    // The preview has the lines of the editor, which keeps the room of its scroll bar.
-    let (width, height) = (room.0 - theme::SCROLL_BAR_WIDTH, room.1);
-    if !super::editing(root, card) {
-        let held = texts.held_view(&campaign, &file);
-        return preview(item, held.as_ref(), (width, height), hits, window);
-    }
     if !crate::world::edit::editable_text(item, &index) {
         return kit::secondary_text("Open World to check this note.").into_any_element();
     }

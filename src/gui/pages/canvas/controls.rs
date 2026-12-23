@@ -199,7 +199,7 @@ fn zoom(scale: f32, cx: &Context<SplatRoot>) -> impl IntoElement {
 }
 
 fn submit(root: &mut SplatRoot) {
-    match root.pages.canvas.submit() {
+    match root.pages.canvas.submit(&mut root.app.world_page.files) {
         Ok(Some(note)) => super::from_world(root, &note),
         Ok(None) => {}
         Err(why) => *root.pages.canvas.form_error() = Some(why),
@@ -218,6 +218,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
         Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
         Field::Rename => (format!("Rename {}", board(root)?.name()), "Rename"),
+        Field::MakeNote { .. } => ("World note name".to_owned(), "Make note"),
         Field::Arrow { ends, edge } => {
             let heading = format!("{} → {}", title(root, &ends.from), title(root, &ends.to));
             (
@@ -232,6 +233,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     };
     let label = match field {
         Field::Arrow { .. } => "Arrow label (optional)",
+        Field::MakeNote { .. } => "World note name",
         _ => "Canvas name",
     };
     let input = kit::TextField::new("canvas-input", words)
@@ -500,7 +502,9 @@ fn card_controls(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
     if let Some((id, Some(label))) = compact(root) {
         let button = kit::Button::quiet("canvas-undo-move", "Undo").compact().name(label.clone()).hint(label);
         let press = kit::on_act(cx, move |root: &mut SplatRoot| {
-            crate::design::acts::undo(&mut root.pages.canvas, |state| &mut state.active.acts, id);
+            if (crate::gui::pages::world::guard().allow)(root) {
+                crate::design::acts::undo(root, |r| &mut r.pages.canvas.active.acts, id);
+            }
         });
         row = row.child(kit::undo_button(button, press));
     }
@@ -735,12 +739,13 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     }
     let hidden = compact(root).map(|(id, _)| id);
     let acts = state.active.acts.shown(state.shown_owners()).filter(|act| Some(act.id) != hidden);
-    lines.extend(kit::acts(
+    lines.extend(kit::acts::guarded(
         "canvas-acts",
         acts,
         cx,
-        |root| &mut root.pages.canvas,
-        |state| &mut state.active.acts,
+        |root| root,
+        |root| &mut root.pages.canvas.active.acts,
+        crate::gui::pages::world::guard(),
     ));
     if let Some(id) = selected(root).map(str::to_owned) {
         lines.extend(properties::result(root, &id, cx));

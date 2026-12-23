@@ -19,7 +19,10 @@ use crate::lookup::{Item, NoteFile};
 use crate::persistence::Campaign;
 use crate::places::{CanvasTarget, CardVisit};
 use crate::sessions::page::Panel;
-use crate::world::{files::Note, texts::DraftUse};
+use crate::world::{
+    files::{Files, Note},
+    texts::DraftUse,
+};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
 };
@@ -37,7 +40,7 @@ pub(crate) struct Workspace {
     text: text::Drafts,
     open: HashMap<String, Tab>,
     current: Option<String>,
-    pub(crate) acts: Acts<State>,
+    pub(crate) acts: Acts<SplatRoot>,
     editors: super::world::reader::visits::Visits<(Revision, String, Uuid)>,
     properties: properties::State,
 }
@@ -250,6 +253,7 @@ impl Form {
 #[derive(Clone)]
 enum Field {
     Name(Option<Box<Note>>),
+    MakeNote { id: String, revision: Revision },
     Rename,
     Arrow { ends: Ends, edge: Option<String> },
 }
@@ -606,7 +610,8 @@ impl State {
             .then(|| self.take_board());
         self.active
             .acts
-            .swap(key, wrote.words, wrote.undo, move |state| {
+            .swap(key, wrote.words, wrote.undo, move |root| {
+                let state = &mut root.pages.canvas;
                 if let Some((file, id)) = &notes[0] {
                     let (_, root) = state.owner.as_ref().expect("a canvas campaign");
                     let text = crate::world::file_fault::read_note(root, file)?;
@@ -614,7 +619,7 @@ impl State {
                         return Err(format!("{file} no longer holds the same note."));
                     }
                 }
-                state.swap_board(opened, &mut act, &mut kept)?;
+                state.swap_board(opened, &mut act, &mut kept, &mut root.app.world_page.files)?;
                 notes.reverse();
                 Ok(())
             });
@@ -656,10 +661,11 @@ impl State {
         opened: Revision,
         act: &mut Arc<FileAct>,
         kept: &mut Option<Box<Tab>>,
+        files: &mut Files,
     ) -> Result<(), String> {
         // A path can be reused even by a byte-for-byte copy of a canvas.
         let mut current = None;
-        for file in act.files() {
+        for file in canvas::board_changes(act) {
             let name = file.path.file_stem().unwrap().to_string_lossy();
             let tab = self.active.open.get(name.as_ref());
             if file.after.is_some() {
@@ -673,7 +679,7 @@ impl State {
         }
         // World holds only a weak reference to the original placement. It must
         // never see the reversed step as permission to remove a note's card.
-        Arc::make_mut(act).swap()?;
+        files.swap_canvas(act)?;
         if let Some(tab) = kept.take() {
             let name = tab.board.name().to_owned();
             self.active.open.insert(name.clone(), *tab);
@@ -686,7 +692,7 @@ impl State {
         if self.active.current.as_ref() != Some(&name) {
             self.switch(Some(name.clone()));
         }
-        let Some(file) = act.files().iter().find(|file| file.after.is_some()) else {
+        let Some(file) = canvas::board_changes(act).find(|file| file.after.is_some()) else {
             *kept = Some(self.take_board());
             return Ok(());
         };
@@ -746,11 +752,14 @@ impl State {
         self.resume();
     }
 
-    fn submit(&mut self) -> Result<Option<Box<Note>>, String> {
+    fn submit(&mut self, files: &mut Files) -> Result<Option<Box<Note>>, String> {
         let Some(form) = self.form_mut() else {
             return Ok(None);
         };
         let (field, words) = (form.field.clone(), form.words.clone());
+        if let Field::MakeNote { id, .. } = &field {
+            self.check_text(id)?;
+        }
         match (field, self.tab_mut()) {
             (Field::Name(note), _) => {
                 let Some((_, folder)) = &self.owner else {
@@ -768,6 +777,16 @@ impl State {
                 return Ok(note);
             }
             (_, None) => return Err("Open the canvas again.".into()),
+            (Field::MakeNote { id, revision }, Some(tab)) => {
+                if tab.board.revision() != revision {
+                    return Err(format!(
+                        "{}.canvas changed. Choose the text card again.",
+                        tab.board.name()
+                    ));
+                }
+                files.make_from_card(&mut tab.board, &id, &words)?;
+                self.select(Some(id));
+            }
             (Field::Rename, Some(tab)) => {
                 let old = tab.board.name().to_owned();
                 tab.board.rename(&words)?;
@@ -1298,20 +1317,21 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) ->
     shown(root) && note::save_key(root, window, cx)
 }
 
+fn owner(app: &crate::Splat) -> Option<Owner> {
+    let campaign = app.campaigns.campaign(app.campaigns.active_id()?)?;
+    Some((campaign.id, campaign.path.clone()))
+}
+
 pub(super) fn visit(root: &mut SplatRoot) {
-    let owner = root.app.campaigns.active_campaign().map(|c| (c.id, c.path));
     let state = &mut root.pages.canvas;
-    state.visit(owner);
+    state.visit(owner(&root.app));
     state.refresh(false);
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     let visible = shown(root);
     let state = &mut root.pages.canvas;
-    if state
-        .active_id()
-        .is_some_and(|id| Some(id) != root.app.campaigns.active_id())
-    {
+    if state.owner.is_some() && state.owner != owner(&root.app) {
         state.visit(None);
     }
     if visible {
