@@ -557,6 +557,11 @@ impl Snapshot {
         })
     }
 
+    /// The catalogue puts the campaign party first.
+    pub(super) fn party(&self) -> impl Iterator<Item = &Arc<Creature>> {
+        self.creatures.iter().take_while(|creature| creature.party)
+    }
+
     pub fn run_party(&self) -> &Arc<Vec<Arc<RunCreature>>> {
         self.run_party.get_or_init(|| {
             let party = self

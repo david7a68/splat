@@ -993,7 +993,7 @@ fn title_line(
             quiet("world-start-fight", "Start fight")
                 .icon(icons::RUN)
                 .name(format!("Start a fight with {name}"))
-                .blocked(reader.start_blocked)
+                .blocked(root.app.encounters.unplanned_blocked(fight))
         } else {
             let button = quiet("world-add-to-fight", "Add to fight")
                 .icon(icons::ADD)

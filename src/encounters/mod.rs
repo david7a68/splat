@@ -118,7 +118,7 @@ pub struct Encounters {
     waiting: BTreeMap<Uuid, Open>,
     /// What to return to after a group in a plan.
     aside: Option<Uuid>,
-    pub reveal_note: Option<Uuid>,
+    pub reveal: Option<Reveal>,
     rolls: open::Rolls,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
@@ -143,8 +143,6 @@ pub struct Encounters {
     runs_known: Option<Uuid>,
     run_facts: Revised<RunFacts>,
     pub carry: Option<crate::encounter_run::Carry>,
-    /// An ended fight to show in History.
-    pub reveal_run: Option<PathBuf>,
     history_shown: Option<Uuid>,
     history_blocked: Option<&'static str>,
     continue_key: Option<(u64, Option<Uuid>, Option<Uuid>, bool)>,
@@ -196,7 +194,7 @@ impl Encounters {
         self.ledger.forget();
         // Recovery reopens the campaign's local drafts, also after a folder change.
         self.aside = None;
-        self.reveal_note = None;
+        self.reveal = None;
         self.open = Open::default();
         self.waiting.clear();
         if !same {
@@ -211,7 +209,6 @@ impl Encounters {
                 self.parked.insert(old.id, kept);
             }
         }
-        self.reveal_run = None;
         self.snapshot = None;
         self.basis = None;
         self.active = campaign;
@@ -417,8 +414,7 @@ impl Encounters {
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
         let session = self.open.from_session.filter(|_| !self.open.in_plan);
-        self.reveal_note = self.open.id();
-        self.leave();
+        self.leave_for_list();
         self.asks.extend(session.map(Ask::BackToSession));
     }
 

@@ -289,8 +289,16 @@ fn row(
     let content = kit::v_flex().w_full().min_w_0().child(title).child(second);
 
     let act = Act::of(row, run);
-    let starts = matches!(act, Act::Continue(_) | Act::Resume(_) | Act::Start(_));
-    let held = blocked.filter(|_| starts).map(str::to_owned);
+    let held = match (&row.what, &act) {
+        (ComingWhat::Fight(id, ..), Act::Start(_)) => {
+            room.root.app.encounters.fight_blocked(*id, None)
+        }
+        (ComingWhat::Fight(id, ..), Act::Resume(target)) => {
+            room.root.app.encounters.fight_blocked(*id, Some(target))
+        }
+        (_, Act::Continue(_)) => blocked.map(str::to_owned),
+        _ => None,
+    };
     let word = act.word();
     let press = |act: Act, held: Option<String>| -> RowAct {
         Rc::new(move |root, _, _| {

@@ -852,7 +852,7 @@ impl Encounter {
     /// A new encounter with the party in its roster.
     pub(super) fn for_party(snapshot: &Snapshot) -> Self {
         let mut draft = Self::new();
-        let party = snapshot.creatures.iter().filter(|creature| creature.party);
+        let party = snapshot.party();
         let rows = party.map(|creature| Row::slot(creature.id, "party"));
         draft.rows.extend(rows);
         draft.doc.saved.rows.clone_from(&draft.doc.now.rows);

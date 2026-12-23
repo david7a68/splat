@@ -392,8 +392,7 @@ impl Encounters {
     pub fn return_to(&mut self, id: Option<Uuid>) -> bool {
         let Some(id) = id else {
             self.aside = None;
-            self.reveal_note = self.open.id();
-            self.leave();
+            self.leave_for_list();
             return true;
         };
         match self.visit(id, Destination::Page, None) {

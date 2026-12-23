@@ -1819,12 +1819,16 @@ fn every_visit_finds_one_editor() {
     let shrine = "Encounters/Shrine of Cinders.md";
     let parent = id_of(&read(shrine));
     for route in [
-        "list", "Groups", "Back", "Forward", "link", "plan", "fight", "Undo", "restart",
+        "list", "row", "Groups", "Back", "Forward", "settled", "link", "plan", "fight", "Undo",
+        "restart",
     ] {
         for state in ["clean", "active", "waiting", "inside", "replaced"] {
             let case = format!("{route} / {state}");
             let inside = state == "inside";
-            let group = matches!(route, "Groups" | "plan" | "Back" | "Forward" | "link");
+            let group = matches!(
+                route,
+                "Groups" | "plan" | "Back" | "Forward" | "settled" | "link"
+            );
             let (path, name) = if inside {
                 ("Encounter Groups/Shrine Reserve.md", "Shrine Reserve")
             } else if group {
@@ -1866,8 +1870,44 @@ fn every_visit_finds_one_editor() {
                 fs::write(campaign.path.join(path), other).unwrap();
                 shell.update_app(|app| app.encounters.refresh_now(&campaign, &[]));
             }
+            if route == "row" {
+                shell.update_and_notify(|root| {
+                    let app = &mut root.app;
+                    app.encounter_section = crate::EncounterSection::Ready;
+                    if app.encounters.editor_open() {
+                        app.encounters.back();
+                    }
+                });
+                shell.settle();
+                if state == "clean" || replaced {
+                    shell.click(&format!("id:edit:{path}"));
+                } else {
+                    shell.click(&format!("id:resume-draft:{owner}"));
+                }
+            }
+            if route == "settled" {
+                places = Places::default();
+                shell.update_and_notify(|root| {
+                    let app = &mut root.app;
+                    app.encounters.return_to(None);
+                    app.encounters.reveal = None;
+                    app.encounter_section = crate::EncounterSection::Ready;
+                    places.observe(app);
+                    assert!(app.encounters.return_to(Some(owner)), "{case}");
+                    places.observe(app);
+                    assert!(places.go(Step::Back, None, app), "{case}");
+                });
+                shell.settle();
+                shell.update_and_notify(|root| {
+                    let app = &mut root.app;
+                    places.observe(app);
+                    assert!(places.go(Step::Forward, None, app), "{case}");
+                });
+                shell.settle();
+            }
             shell.update_app(|app| {
                 match route {
+                    "row" | "settled" => {}
                     "list" => app
                         .encounters
                         .list_act(ListAction::Edit(shrine.into()), &campaign),
@@ -1914,7 +1954,7 @@ fn every_visit_finds_one_editor() {
                     page.on_page();
                 }
                 page.read_owned_groups();
-                let other = replaced && matches!(route, "list" | "Groups");
+                let other = replaced && matches!(route, "list" | "row" | "Groups");
                 let expected = if other { new } else { owner };
                 assert_eq!(page.open.id(), Some(expected), "{case}");
                 assert_eq!(

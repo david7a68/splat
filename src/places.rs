@@ -214,6 +214,13 @@ impl Places {
             let here = self.here.take();
             self.here = self.trail.go(step, here, |_| Some(())).map(|(at, ())| at);
         }
+        if let Some(Place {
+            item: Item::Ledger(section),
+            ..
+        }) = &mut self.here
+        {
+            *section = app.encounter_section;
+        }
         self.trail.retain(|place| place.title(app).is_some());
         true
     }
@@ -236,7 +243,11 @@ impl Place {
                 app.campaigns.active_campaign()?.dndbeyond_campaign_id?;
                 name("Party inventory")
             }
-            Item::Group(_) | Item::Encounter(_) if !app.encounters.is_read() => name(""),
+            Item::Group(_) | Item::Encounter(_)
+                if !app.encounters.is_read() || app.encounters.busy() =>
+            {
+                name("")
+            }
             Item::Group(id) => name(app.encounters.group_name(*id)?),
             Item::Encounter(id) => name(app.encounters.encounter_name(*id)?),
             Item::World(_) if self.card.is_some() => name(""),
@@ -332,6 +343,17 @@ impl Splat {
         true
     }
 
+    /// A return to the list visits the tab that holds the requested row.
+    pub(crate) fn reveal_encounter(&mut self) {
+        use crate::encounters::Reveal;
+        self.encounter_section = match self.encounters.reveal {
+            Some(Reveal::Note(_, section)) => section,
+            Some(Reveal::Run(_)) => EncounterSection::History,
+            None => return,
+        };
+        self.encounter_search_origin = None;
+    }
+
     fn current_item(&self) -> Item {
         let Some(page) = self.content_page() else {
             return Item::Page(self.page);
@@ -423,6 +445,7 @@ impl Splat {
                 self.encounters.return_to(None);
                 self.encounter_search_origin = None;
                 self.encounter_section = *section;
+                self.reveal_encounter();
                 true
             }
             Item::Inventory => self.open_party_inventory(),

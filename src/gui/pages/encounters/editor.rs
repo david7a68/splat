@@ -333,10 +333,10 @@ fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> D
     let first = kit::Button::secondary("encounter-start", start.word)
         .icon(icons::RUN)
         .reserve_label(start.reserve)
-        .blocked(start.blocked.clone())
+        .blocked(start.blocked())
         .hint(start.hint)
         .on_click(press(cx, false));
-    let another = start.another.clone().map(|blocked| {
+    let another = start.another().map(|blocked| {
         let longest = "Save and start another fight";
         let label = if changed {
             longest

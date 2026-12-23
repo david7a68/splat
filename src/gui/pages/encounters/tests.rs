@@ -110,6 +110,30 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
     );
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 
+    shell.expect_words("Add participants first.");
+    shell.capture("encounter-drafts__empty-start__1200x800");
+
+    let mut shell = Shell::new("duplicate-draft-start", Seed::Campaign);
+    ready(&mut shell);
+    let run = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    let copy = run.with_file_name("Conflict.json");
+    let bridge = shell.note("Encounters/Bridge Ambush.md");
+    std::fs::copy(&run, &copy).unwrap();
+    let files = || [&bridge, &run, &copy].map(|path| std::fs::read(path).unwrap());
+    let before = files();
+    reload(&mut shell);
+    open_encounter(&mut shell, "Bridge Ambush");
+    shell.replace_in("Read-aloud and notes", "Keep both.");
+    shell.click("Back to encounters");
+    shell.press("ctrl-enter");
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "resumed a duplicate"
+    );
+    assert_eq!(files(), before);
+    shell.expect_contains("Keep one file for this fight.");
+    shell.capture("encounter-drafts__duplicate-save__1200x800");
+
     let mut shell = Shell::new("another-draft-start", Seed::Campaign);
     ready(&mut shell);
     let old = shell.read_app(|app| app.encounters.paused_run().unwrap().id.unwrap());
@@ -510,6 +534,18 @@ fn history_opens_a_run_in_place() {
     shell.type_in("Search encounters, groups and fights by name", "goblin");
     assert!(!shown(&mut shell, words), "another name leaves it out");
     shell.press("escape");
+    open_encounter(&mut shell, "Goblin Crossing");
+    shell.type_in("Find a creature or party member", "wolf");
+    shell.click("Add Wolf");
+    shell.click("Back to encounters");
+    shell.click_starting("History ");
+    assert!(!shown(
+        &mut shell,
+        "You cannot start another fight. Add participants first."
+    ));
+    shell.click("Start another fight");
+    assert!(shell.read_app(|app| app.encounters.has_run()));
+
     let mut narrow = Shell::small("encounter-history", Seed::History);
     ready(&mut narrow);
     let note = narrow.campaign().path.join("Encounters/Goblin Crossing.md");
@@ -1221,12 +1257,21 @@ fn a_new_group_needs_a_creature() {
     shell.update_app(|app| app.encounters.hold_reads = true);
     shell.press("ctrl-s");
     assert_eq!(shell.group_dirty(), Some(false), "Ctrl+S saves");
-    shell.click("Back to encounters");
+    shell.press("alt-left");
     assert!(!lists(&mut shell, "Grey Pack"));
     shell.press("enter ctrl-enter");
     assert!(!shell.encounter_editor_open() && !shell.read_app(|app| app.encounters.has_run()));
     shell.update_and_notify(|root| root.app.encounters.hold_reads = false);
     shell.settle();
+    assert!(lists(&mut shell, "Grey Pack"));
+    shell.press("alt-right");
+    shell.settle();
+    assert_eq!(
+        shell.draft_name().as_deref(),
+        Some("Grey Pack"),
+        "Forward after Groups"
+    );
+    shell.click("Back to encounters");
     shell.press("enter");
     assert_eq!(shell.draft_name().as_deref(), Some("Grey Pack"));
 }

@@ -690,28 +690,27 @@ impl Draw<'_> {
 
     /// `Start another fight` and `Delete the saved run`.
     fn saved_items(
+        &self,
         saved: &SavedRunInfo,
         path: Option<&str>,
-        blocked: Option<&str>,
         cx: &Context<SplatRoot>,
     ) -> Vec<kit::MenuItem> {
         let another = path.map(|path| {
             kit::MenuItem::new(crate::encounters::START_ANOTHER_FIGHT)
                 .icon(icons::RUN)
+                .blocked((self.plan.fight_blocked)(saved.source, None))
                 .on_click(go(cx, PlanAct::StartFight(path.to_owned())))
         });
         let delete = saved.id.map(|_| {
             let run = saved.target();
             kit::MenuItem::new("Delete the saved run")
+                .blocked(self.plan.blocked.map(str::to_owned))
                 .removal()
                 .on_click(on(cx, move |sessions, book, plan| {
                     sessions.delete_run(&run, book, plan)
                 }))
         });
-        let items = another.into_iter().chain(delete);
-        items
-            .map(|item| item.blocked(blocked.map(str::to_owned)))
-            .collect()
+        another.into_iter().chain(delete).collect()
     }
 
     fn event(
@@ -764,8 +763,12 @@ impl Draw<'_> {
         if let Some(saved) = saved {
             let fight = event.run.and_then(|run| self.plan.fight_of_run.get(&run));
             let path = fight.map(|&at| self.plan.fights[at].path.as_str());
-            items.extend(Self::saved_items(saved, path, None, cx));
-            let resume = self.fight_button(&key, &label, PlanAct::Resume(saved.target()), cx);
+            items.extend(self.saved_items(saved, path, cx));
+            let target = saved.target();
+            let why = (self.plan.fight_blocked)(saved.source, Some(&target));
+            let resume = self
+                .fight_button(&key, &label, PlanAct::Resume(target), cx)
+                .blocked(why);
             actions.push(resume.into_any_element());
         } else if let Some((file, run)) = ended.and_then(|file| Some((file, file.id?))) {
             match sessions.plan_offer(&key, run, book) {
@@ -892,18 +895,18 @@ impl Draw<'_> {
             kit::text::with_strong(words, strong).into_any_element()
         };
         let path = fight.path.as_str();
-        let mut items = saved.map_or_else(Vec::new, |saved| {
-            Self::saved_items(saved, Some(path), plan.blocked, cx)
-        });
+        let mut items =
+            saved.map_or_else(Vec::new, |saved| self.saved_items(saved, Some(path), cx));
         let edit = kit::MenuItem::new("Edit encounter").icon(icons::EDIT);
         items.push(edit.on_click(go(cx, PlanAct::EditEncounter(fight.id))));
         items.push(remove);
         let start = (!running).then(|| {
+            let target = saved.map(SavedRunInfo::target);
+            let why = (plan.fight_blocked)(fight.id, target.as_ref());
             let start = || PlanAct::StartFight(path.to_owned());
-            let to = saved.map_or_else(start, |saved| PlanAct::Resume(saved.target()));
-            let button = self.fight_button(&line.key, &line.name, to, cx);
-            button
-                .blocked(plan.blocked.map(str::to_owned))
+            let to = target.map_or_else(start, PlanAct::Resume);
+            self.fight_button(&line.key, &line.name, to, cx)
+                .blocked(why)
                 .into_any_element()
         });
         let details = line.open.then(|| {

@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::encounter_run::{
-    Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, SETUP_HEADING, SavedRunInfo,
+    Participant as Fighter, Phase, PlannedGroups, Run, RunFolderFault, RunTarget, SETUP_HEADING,
+    SavedRunInfo,
 };
 use snapshot::Again;
 use splat::content::list_formats;
@@ -26,30 +27,39 @@ pub enum RunEntry {
 
 enum Fight {
     Return,
-    Resume(PathBuf),
-    New,
+    Resume(RunTarget),
+    New(Participants),
 }
+
+struct Participants {
+    rows: Vec<(Fighter, u64)>,
+    automatic_hp: Vec<usize>,
+}
+
+const EMPTY: &str = "Add participants first.";
 
 /// The start button of the open encounter, and what stands beside it.
 pub struct Start {
     pub word: &'static str,
-    fight: Fight,
+    fight: Result<Fight, String>,
     /// The longest word it can show, so that it keeps its width.
     pub reserve: &'static str,
-    pub blocked: Option<String>,
     pub hint: &'static str,
     /// `Start another fight`, with why it waits.
-    pub another: Option<Option<String>>,
+    another: Option<Result<Fight, String>>,
     pub run_state: Option<String>,
     pub help: Option<&'static str>,
 }
 
 impl Start {
-    fn decision(self, another: bool) -> Result<Fight, String> {
-        if another && let Some(blocked) = self.another {
-            return blocked.map_or(Ok(Fight::New), Err);
-        }
-        self.blocked.map_or(Ok(self.fight), Err)
+    pub fn blocked(&self) -> Option<&str> {
+        self.fight.as_ref().err().map(String::as_str)
+    }
+
+    pub fn another(&self) -> Option<Option<&str>> {
+        self.another
+            .as_ref()
+            .map(|choice| choice.as_ref().err().map(String::as_str))
     }
 }
 
@@ -175,7 +185,7 @@ impl Encounters {
     pub fn open_saved_run(&mut self, path: &Path, active: &Campaign) {
         let opened = splat_campaign::encounter_run::read_saved(path, active.id).and_then(|saved| {
             if matches!(saved.state.phase, Phase::Ended { .. }) {
-                self.reveal_run = Some(path.to_owned());
+                self.reveal = Some(Reveal::Run(path.to_owned()));
                 return Ok(());
             }
             self.open_paused(path, active)
@@ -351,11 +361,84 @@ impl Encounters {
         open.is_some_and(|open| open.covers(row))
     }
 
-    pub fn start_button(&self) -> Option<Start> {
-        self.start_for(&self.open, &self.saved_runs())
+    /// The same indexed answer for the plan, a tile and the ledger. A waiting draft
+    /// owns its roster. A paused fight owns its participants independently of the note.
+    pub fn fight_blocked(&self, id: Uuid, resume: Option<&RunTarget>) -> Option<String> {
+        if let Some(target) = resume {
+            return self.resume_blocked(target);
+        }
+        if let Some(editor) = self.editor(id).filter(|open| open.draft.is_some()) {
+            return self.new_fight(editor).err();
+        }
+        let template = self.snapshot.as_ref()?.templates.first_with_id(id)?;
+        self.saved_blocked(template).map(str::to_owned)
     }
 
-    pub(super) fn start_for(&self, editor: &Open, runs: &SavedRuns) -> Option<Start> {
+    pub(super) fn saved_blocked(&self, template: &Template) -> Option<&'static str> {
+        self.plan_blocked().or_else(|| template.start_blocked())
+    }
+
+    pub(super) fn resume_blocked(&self, target: &RunTarget) -> Option<String> {
+        if let Some(reason) = self.plan_blocked() {
+            return Some(reason.into());
+        }
+        let runs = self.saved_files();
+        let id = target.id?;
+        if runs.unique(id).is_some() {
+            return None;
+        }
+        let directory = self.run_directory(self.active.as_ref()?)?;
+        runs.resolve(&directory, id).err().map(|why| why.message())
+    }
+
+    pub fn unplanned_blocked(&self, fight: &crate::world::StartFight) -> Option<&'static str> {
+        let party = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.party().next().is_some());
+        self.plan_blocked()
+            .or((!party && fight.creature.is_none()).then_some(EMPTY))
+    }
+
+    fn new_fight(&self, editor: &Open) -> Result<Fight, String> {
+        let draft = editor.draft.as_ref().ok_or(STILL_READING)?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        if let Some(reason) = self.plan_blocked() {
+            return Err(reason.into());
+        }
+        if editor.creature.as_ref().is_some_and(CreatureDraft::dirty) {
+            return Err(BLOCKED_BY_CREATURE.into());
+        }
+        if let Some(fault) = draft.fault(snapshot) {
+            return Err(fault.words);
+        }
+        if draft.rows.is_empty() {
+            return Err(EMPTY.into());
+        }
+        let mut rows = Vec::new();
+        let mut placed = 0;
+        let mut automatic_hp = Vec::new();
+        for (index, row) in draft.rows.iter().enumerate() {
+            let named = |words| format!("Row {} ({}): {words}", index + 1, row.name(snapshot));
+            let fighter = snapshot
+                .fighter(row, draft.more.combat_sync)
+                .map_err(named)?;
+            let count = row.number();
+            let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
+            if !row.initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
+                automatic_hp.extend(placed..end);
+            }
+            placed = end;
+            rows.push((fighter, count));
+        }
+        Ok(Fight::New(Participants { rows, automatic_hp }))
+    }
+
+    pub fn start_button(&self) -> Option<Start> {
+        self.start_of(&self.open, &self.saved_runs())
+    }
+
+    pub(super) fn start_of(&self, editor: &Open, runs: &SavedRuns) -> Option<Start> {
         let draft = editor.draft.as_ref()?;
         let run = self.run.as_ref();
         let paused = runs.unfinished_of(draft.id);
@@ -384,38 +467,24 @@ impl Encounters {
                 "Start a fight from this encounter.",
             ),
         };
-        let held = self.plan_blocked();
-        let creature = editor
-            .creature
-            .as_ref()
-            .is_some_and(CreatureDraft::dirty)
-            .then_some(BLOCKED_BY_CREATURE);
-        let waits = held.or(creature);
-        let names = BTreeMap::new();
-        let names = self.snapshot.as_ref().map_or(&names, |s| &s.known_names);
-        let unread = draft.entry().ok();
-        let unread = unread.and_then(|entry| check::unread_roster(entry, names));
-        let empty = draft.rows.is_empty().then_some("Add participants first.");
-        let new = unread
-            .or_else(|| draft.empty_group())
-            .or_else(|| waits.or(empty).map(str::to_owned));
-        let blocked = match (&paused, open) {
-            (Some(_), true) => creature.map(str::to_owned),
-            (Some(_), false) => waits.map(str::to_owned),
-            (None, _) => new.clone(),
+        let creature = editor.creature.as_ref().is_some_and(CreatureDraft::dirty);
+        let fight = match paused {
+            None => self.new_fight(editor),
+            Some(_) if creature => Err(BLOCKED_BY_CREATURE.into()),
+            Some(_) if open => Ok(Fight::Return),
+            Some(run) => {
+                let target = run.target();
+                self.resume_blocked(&target)
+                    .map_or(Ok(Fight::Resume(target)), Err)
+            }
         };
         let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
             word: if draft.dirty() { saving } else { plain },
-            fight: match paused {
-                Some(_) if open => Fight::Return,
-                Some(run) => Fight::Resume(run.path.clone()),
-                None => Fight::New,
-            },
+            fight,
             reserve: saving,
-            blocked,
             hint,
-            another: paused.as_ref().map(|_| new),
+            another: paused.map(|_| self.new_fight(editor)),
             run_state: paused.as_ref().map(|run| run.state_words(!open)),
             help: paused.as_ref().map(|_| if follows {
                 "Save updates this fight’s read-aloud text and notes. Roster changes apply to the next fight."
@@ -427,45 +496,16 @@ impl Encounters {
 
     /// Save the open encounter when it has changes, then start its fight or go back to it.
     pub fn start(&mut self, another: bool, active: &Campaign) {
-        let Some(start) = self.start_button() else {
-            return;
-        };
-        let fight = match start.decision(another) {
-            Ok(fight) => fight,
-            Err(why) => {
-                if self.creature_dirty() {
-                    self.pane = NarrowPane::Add;
-                    self.open.saved = Some(Err(why));
-                } else {
-                    self.fail(why);
-                }
-                return;
-            }
-        };
-        if self.encounter_dirty() && !self.save() || self.draft_dirty() {
-            return;
-        }
-        match fight {
-            Fight::Return => self.go_to_run = Some(RunEntry::Return),
-            Fight::Resume(path) => self.open_saved_run(&path, active),
-            Fight::New => {
-                // A fault of the draft is on screen already.
-                if let Err(error) = self.open_run(active, None)
-                    && self.fault().is_none()
-                {
-                    self.fail(error);
-                }
-            }
-        }
-        if self.open.from_session.is_some() && self.go_to_run.is_some() {
-            self.leave();
-            if self.go_to_run == Some(RunEntry::Open) {
-                self.go_to_run = Some(RunEntry::FromSession);
+        if let Err(why) = self.begin(None, another, active) {
+            if self.creature_dirty() {
+                self.pane = NarrowPane::Add;
+                self.open.saved = Some(Err(why));
+            } else if self.fault().is_none() {
+                self.fail(why);
             }
         }
     }
 
-    /// Start the encounter in the file at `path`, as the list and the plan do.
     pub fn run_path(&mut self, path: &str, active: &Campaign) -> Result<(), String> {
         let draft = Encounter::open(&active.path, path)?;
         if self.has_draft(draft.id) {
@@ -473,60 +513,76 @@ impl Encounters {
             self.start(true, active);
             return Ok(());
         }
-        let editor = Open::from(draft);
-        self.start_for(&editor, &self.saved_runs())
-            .expect("read an encounter")
-            .decision(true)?;
-        let started = self.open_run(active, editor.draft.as_ref());
-        if started.is_ok() {
-            self.leave();
-        }
-        started
+        self.begin(Some(draft.into()), true, active)
     }
 
-    fn open_run(&mut self, active: &Campaign, file: Option<&Encounter>) -> Result<(), String> {
-        let run = self.start_run(active, file)?;
-        if let Err(error) = self.close_ended_run(active) {
-            let fault = run.remove_untouched_setup(false);
-            return Err(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
+    fn begin(
+        &mut self,
+        mut file: Option<Open>,
+        another: bool,
+        active: &Campaign,
+    ) -> Result<(), String> {
+        self.read_now()?;
+        let editor = file.as_ref().unwrap_or(&self.open);
+        let start = self
+            .start_of(editor, &self.saved_runs())
+            .ok_or(STILL_READING)?;
+        let ready = if another {
+            start.another.unwrap_or(start.fight)
+        } else {
+            start.fight
+        }?;
+        // Recheck the exact save on disk before writing even the encounter.
+        if let Fight::Resume(target) = &ready {
+            self.checked_run(target, active)?;
         }
-        self.install_run(run, RunEntry::Open);
+        if let Some(editor) = &mut file {
+            let draft = editor.draft.as_mut().expect("an encounter");
+            if draft.baseline.is_none() {
+                draft.save(active, self.snapshot.as_ref().ok_or(STILL_READING)?)?;
+                self.read_after_write();
+            }
+        } else if self.encounter_dirty() && !self.save() || self.draft_dirty() {
+            return Ok(());
+        }
+        match ready {
+            Fight::Return => self.go_to_run = Some(RunEntry::Return),
+            Fight::Resume(target) => self.open_paused(&target.path, active)?,
+            Fight::New(roster) => {
+                let editor = file.as_ref().unwrap_or(&self.open);
+                let draft = editor.draft.as_ref().expect("an encounter");
+                let run = self.start_run(active, draft, roster)?;
+                if let Err(error) = self.close_ended_run(active) {
+                    let fault = run.remove_untouched_setup(false);
+                    return Err(fault.map_or_else(|| error.clone(), |f| format!("{error} {f}")));
+                }
+                self.install_run(run, RunEntry::Open);
+            }
+        }
+        if file.is_some() {
+            self.leave();
+        } else if self.open.from_session.is_some() && self.go_to_run.is_some() {
+            self.leave();
+            if self.go_to_run == Some(RunEntry::Open) {
+                self.go_to_run = Some(RunEntry::FromSession);
+            }
+        }
         Ok(())
     }
 
-    fn start_run(&mut self, campaign: &Campaign, file: Option<&Encounter>) -> Result<Run, String> {
-        self.read_now()?;
+    fn start_run(
+        &self,
+        campaign: &Campaign,
+        draft: &Encounter,
+        roster: Participants,
+    ) -> Result<Run, String> {
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let draft = file
-            .or(self.open.draft.as_ref())
-            .ok_or("Select a saved encounter first.")?;
-        if draft.dirty() {
-            return Err("Save the encounter before running it.".into());
-        }
         let text = disk::read(&campaign.path, &draft.path)?;
         if text != draft.baseline {
             return Err("The encounter changed on disk. Reload it before running.".into());
         }
-        if let Some(fault) = draft.fault(snapshot) {
-            return Err(fault.words);
-        }
         let entry = draft.entry()?;
-        let mut rows = Vec::new();
-        let mut placed = 0;
-        let mut automatic_hp = Vec::new();
-        for (index, row) in draft.rows.iter().enumerate() {
-            let named = |words| format!("Row {} ({}): {words}", index + 1, row.name(snapshot));
-            let fighter = snapshot
-                .fighter(row, draft.more.combat_sync)
-                .map_err(named)?;
-            let count = row.number();
-            let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
-            if !row.initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
-                automatic_hp.extend(placed..end);
-            }
-            placed = end;
-            rows.push((fighter, count));
-        }
+        let Participants { rows, automatic_hp } = roster;
         let mut setup = draft.saved_form().clone();
         for row in &mut setup.rows {
             if let Some(reference) = &mut row.creature
@@ -561,9 +617,6 @@ impl Encounters {
     /// A fight that nobody planned: the party against one creature. The same one is used again
     /// while no fight of it is saved.
     pub fn start_fight_with(&mut self, fight: &crate::world::StartFight, active: &Campaign) {
-        if let Some(reason) = self.plan_blocked() {
-            return self.fail(reason);
-        }
         if let Err(error) = self.try_fight_with(fight, active) {
             self.fail(error);
         }
@@ -576,6 +629,9 @@ impl Encounters {
     ) -> Result<(), String> {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        if let Some(reason) = self.unplanned_blocked(fight) {
+            return Err(reason.into());
+        }
         let mut draft = Encounter::for_party(snapshot);
         if let Some(id) = fight.creature {
             let mut row = Row::slot(id, "enemies");
@@ -609,16 +665,12 @@ impl Encounters {
             Some(_) => None,
         });
         let (name, existing) = chosen.unwrap_or_default();
-        let path = match existing {
-            Some(path) => path,
-            None => {
-                draft.name = name;
-                draft.save(active, snapshot)?;
-                self.read_after_write();
-                draft.path.clone()
-            }
-        };
-        self.run_path(&path, active)?;
+        if let Some(path) = existing {
+            self.run_path(&path, active)?;
+        } else {
+            draft.name = name;
+            self.begin(Some(draft.into()), true, active)?;
+        }
         if fight.creature.is_none()
             && let Some(run) = self.run.as_mut()
         {

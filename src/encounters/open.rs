@@ -480,11 +480,15 @@ impl Encounters {
                 open.set(Some(draft));
                 return Err("This draft already has newer changes.".into());
             }
-            if draft.in_plan && !world.open.in_plan {
-                world.aside = world.open.id();
-            }
-            world.show(draft);
-            Ok(())
+            // Undo in the plan stays there. On Encounters, restore the group on that page.
+            let to = if draft.in_plan && world.open.in_plan {
+                Destination::Plan(draft.from_session)
+            } else if draft.in_plan {
+                Destination::Page
+            } else {
+                Destination::FromSession(draft.from_session)
+            };
+            world.visit(id, to, Some(draft))
         });
     }
 

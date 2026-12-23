@@ -37,7 +37,9 @@ use splat_content_ui::{
     roll_table, rolls,
 };
 pub use splat_design::{design, state_context};
-use splat_encounters_ui::{encounter_run, encounter_settings::CombatFolder, encounters};
+use splat_encounters_ui::{
+    encounter_run, encounter_settings::CombatFolder, encounters, encounters::EncounterSection,
+};
 use splat_library_page::library;
 use splat_party::party;
 use splat_sessions_ui::{credentials, processing, sessions, sessions::page::PlanAct, timeline};
@@ -344,24 +346,6 @@ impl CampaignTab {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum EncounterSection {
-    #[default]
-    Ready,
-    Groups,
-    History,
-}
-
-impl EncounterSection {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Ready => "Ready to run",
-            Self::Groups => "Groups",
-            Self::History => "History",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
 enum SettingsTab {
     #[default]
@@ -618,7 +602,6 @@ impl Splat {
             self.page == Page::Encounters && self.encounters.editor_open();
         let (played, played_id) = (self.sessions.current_link(), self.sessions.gv_played());
         let day = self.timeline.shape().day_now();
-        let start_blocked = self.encounters.plan_blocked();
         let run = self.encounters.run();
         let sides = run.map(|run| run.side_names());
         let in_run = run.map(|run| run.arrivals_in_run()).unwrap_or_default();
@@ -626,7 +609,6 @@ impl Splat {
         for reader in self.readers() {
             reader.played.clone_from(&played);
             reader.played_id = played_id;
-            reader.start_blocked = start_blocked;
             reader.day = day;
             reader.sides.clone_from(&sides);
             reader.run_owner = run_owner;
@@ -990,6 +972,9 @@ impl Splat {
         }
         if self.page == Page::Encounters {
             self.encounters.on_page();
+            if !self.encounters.editor_open() {
+                self.reveal_encounter();
+            }
         } else {
             self.encounters.end_session_route();
         }

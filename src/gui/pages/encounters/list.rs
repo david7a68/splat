@@ -318,23 +318,17 @@ fn ledger_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let reveal = root.app.encounters.reveal_run.take();
-    let mut wanted = reveal.map(|path| format!("run:{}", path.display()));
-    let page = &mut root.app.encounters;
-    let note = page.reveal_note.take();
-    if let Some(row) = note.and_then(|id| ledger.note(id)) {
-        root.app.encounter_section = match row.kind {
-            RowKind::Draft { group: true, .. } | RowKind::Group { .. } => Section::Groups,
-            RowKind::Past { .. } => Section::History,
-            _ => Section::Ready,
-        };
-        wanted = Some(row.id.clone());
-    } else if let Some(id) = &wanted {
-        root.app.encounter_section = Section::History;
-        root.pages.encounters.list.details.show_log(id);
-    }
+    use crate::encounters::Reveal;
+    let mut wanted = match root.app.encounters.reveal.take() {
+        Some(Reveal::Note(id, _)) => ledger.note(id).map(|row| row.id.clone()),
+        Some(Reveal::Run(path)) => {
+            let key = format!("run:{}", path.display());
+            root.pages.encounters.list.details.show_log(&key);
+            Some(key)
+        }
+        None => None,
+    };
     if let Some(id) = &wanted {
-        root.app.encounter_search_origin = None;
         let found = ledger.find(&root.pages.encounters.list.search);
         if !found.iter().any(|at| ledger.rows[*at].id == *id) {
             root.pages.encounters.list.search.clear();

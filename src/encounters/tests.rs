@@ -1071,6 +1071,21 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
     desk.page.new_group();
     let group = desk.alone().id;
     desk.alone().name = "Keep this".into();
+    let npc = crate::world::StartFight {
+        name: "Stella".into(),
+        creature: None,
+        npc: true,
+    };
+    desk.page.start_fight_with(&npc, &active);
+    assert!(
+        !desk.holds("Encounters/Fight with Stella.md"),
+        "wrote an empty encounter"
+    );
+    assert_eq!(
+        desk.page.take_refusal().as_deref(),
+        Some("Add participants first.")
+    );
+    assert_eq!(desk.alone().id, group);
     assert_eq!(start(&mut desk), other);
     assert_eq!(desk.page.new_from_plan(None), PlanOpen::Opened);
     assert_eq!(
@@ -1562,11 +1577,24 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     desk.alone().name = "Ash Pack".into();
     desk.page.discard();
     assert!(!desk.page.group_open_in_plan());
-    desk.page.on_page();
-    assert_eq!(desk.page.draft_name().unwrap(), "Patrol", "what was open");
     assert_eq!(desk.undo("Undo discard of Ash Pack"), None);
     assert!(desk.page.group_open_in_plan());
     assert_eq!(desk.page.draft_name().unwrap(), "Ash Pack");
+    desk.page.discard();
+    desk.page.on_page();
+    assert_eq!(desk.page.draft_name().unwrap(), "Patrol", "what was open");
+    let patrol = desk.alone().id;
+    desk.page.rename("Other words");
+    assert_eq!(desk.undo("Undo discard of Ash Pack"), None);
+    desk.page.on_page();
+    assert_eq!(
+        desk.page.draft_name().as_deref(),
+        Some("Ash Pack"),
+        "Undo on Encounters"
+    );
+    assert!(!desk.page.group_open_in_plan());
+    assert!(desk.page.resume_draft(patrol));
+    assert_eq!(desk.alone().name, "Other words");
     desk.page.discard();
     // The editor that was set aside comes back by its identity, also after a move.
     desk.page.on_page();
@@ -2019,7 +2047,7 @@ fn a_start_needs_the_saved_encounter_as_it_is_on_disk() {
     desk.open(ARENA);
     assert_eq!(desk.page.unread_rows(Table::Roster)[0].before, 1);
     let start = desk.page.start_button().unwrap();
-    assert!(start.blocked.unwrap().contains("Guard"));
+    assert!(start.blocked().unwrap().contains("Guard"));
     desk.refuses_start(&active);
     assert_eq!(desk.text(ARENA), flagged);
     // A row with missing cells, and one whose creature has no known name.
@@ -2131,7 +2159,7 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     let ended = fs::read(&path).unwrap();
     desk.page.open_saved_run(&path, &active);
     assert!(!desk.page.has_run() && desk.page.go_to_run.is_none());
-    assert_eq!(desk.page.reveal_run.as_ref(), Some(&path));
+    assert!(matches!(&desk.page.reveal, Some(Reveal::Run(p)) if *p == path));
     assert_eq!(fs::read(&path).unwrap(), ended);
 }
 

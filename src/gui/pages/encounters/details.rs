@@ -79,7 +79,12 @@ pub(super) fn pane(
             });
             body = body
                 .child(title(&row.name, &row.detail))
-                .child(actions().children(buttons));
+                .child(actions().children(buttons))
+                .children(
+                    row.items
+                        .iter()
+                        .filter_map(|item| item.blocked.clone().map(kit::secondary_text)),
+                );
         }
         RowKind::Ready {
             context,
@@ -114,11 +119,21 @@ pub(super) fn pane(
             }
             preview = Some(path);
         }
-        RowKind::Run { encounter, .. } => {
+        RowKind::Run {
+            encounter,
+            blocked,
+            open,
+            ..
+        } => {
             let line = actions().child(resume(row, true, cx));
             let line = line.children(encounter.as_ref().map(|path| edit(path, cx)));
             body = body.child(title(&row.name, &row.detail));
             body = body.child(line.child(more(row, &[], cx)));
+            if open.is_none()
+                && let Some(why) = blocked
+            {
+                body = body.child(kit::secondary_text(why.clone()));
+            }
             if encounter.is_some() {
                 let heading = "Encounter preparation";
                 body = body.child(kit::heading(theme::Type::Section, heading, true));
@@ -217,7 +232,7 @@ pub(super) fn resume(row: &ListRow, detail: bool, cx: &mut Context<SplatRoot>) -
     button(format!("{part}:{path}"), RESUME_FIGHT)
         .name(format!("{RESUME_FIGHT}, {}, {}", row.name, row.detail))
         .icon(icons::RUN)
-        .blocked(*blocked)
+        .blocked(blocked.clone())
         .on_click(act(cx, ListAction::Resume(target.clone())))
         .into_any_element()
 }
@@ -302,16 +317,20 @@ fn past_fight(
         .name(words)
         .hint(words)
         .on_click(kit::clicked(cx, toggle));
-    let start = encounter.as_ref().map(|(path, blocked)| {
-        kit::Button::quiet("history-start", START_ANOTHER_FIGHT)
-            .blocked(*blocked)
-            .on_click(act(cx, ListAction::Run(path.clone())))
+    let another = row
+        .items
+        .iter()
+        .find(|item| matches!(item.action, ListAction::Run(_)));
+    let start = another.map(|item| {
+        kit::Button::quiet("history-start", item.words)
+            .blocked(item.blocked.clone())
+            .on_click(act(cx, item.action.clone()))
     });
     let more = more(row, &[START_ANOTHER_FIGHT], cx);
     body = body
         .child(title(&row.name, &row.under))
         .child(actions().child(toggle).children(start).child(more));
-    if let Some((path, Some(words))) = encounter {
+    if let (Some(path), Some(words)) = (encounter, another.and_then(|item| item.blocked.as_ref())) {
         let words = format!("You cannot start another fight. {words}");
         let line = kit::wrapping_row().gap_x(S).items_center();
         body = body.child(line.child(kit::secondary_text(words)).child(edit(path, cx)));

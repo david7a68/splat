@@ -95,7 +95,7 @@ pub enum RowKind {
         /// The state of the fight that is open now.
         open: Option<String>,
         encounter: Option<String>,
-        blocked: Option<&'static str>,
+        blocked: Option<String>,
     },
     Unread(UnreadRunFile),
     Ready {
@@ -123,7 +123,7 @@ pub enum RowKind {
     Past {
         source: Uuid,
         target: RunTarget,
-        encounter: Option<(String, Option<&'static str>)>,
+        encounter: Option<String>,
         blocked: Option<&'static str>,
     },
 }
@@ -172,6 +172,29 @@ impl Ledger {
     pub fn row_of(&self, id: &str) -> Option<usize> {
         self.rows.iter().position(|row| row.id == id)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EncounterSection {
+    #[default]
+    Ready,
+    Groups,
+    History,
+}
+
+impl EncounterSection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready to run",
+            Self::Groups => "Groups",
+            Self::History => "History",
+        }
+    }
+}
+
+pub enum Reveal {
+    Note(Uuid, EncounterSection),
+    Run(PathBuf),
 }
 
 #[derive(Clone)]
@@ -262,8 +285,36 @@ impl Encounters {
         self.new_blocked().or(self.settings_draft_waits())
     }
 
+    /// Choose the tab while the editor still knows what it holds. A saved group
+    /// may not be in the index yet when Back leaves its editor.
+    pub(super) fn leave_for_list(&mut self) {
+        self.reveal = self.open.id().map(|id| {
+            let section = if self.open.group.is_some() {
+                EncounterSection::Groups
+            } else if !self.open.kept() && self.in_history(id) {
+                EncounterSection::History
+            } else {
+                EncounterSection::Ready
+            };
+            Reveal::Note(id, section)
+        });
+        self.leave();
+    }
+
+    fn in_history(&self, id: Uuid) -> bool {
+        let Some(template) = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.templates.first_with_id(id))
+        else {
+            return false;
+        };
+        let runs = self.saved_runs();
+        !in_ready(template, &runs) && runs.unfinished_of(id).is_none()
+    }
+
     pub fn list_body(&mut self, story: &Story<'_>) -> Body {
-        if self.reveal_note.is_some() && self.reading.busy() {
+        if matches!(self.reveal, Some(Reveal::Note(..))) && self.reading.busy() {
             return Body::Reading;
         }
         let Some(snapshot) = &self.snapshot else {
@@ -331,11 +382,13 @@ impl Encounters {
         self.run.as_ref().and_then(|run| run.path()) == Some(&target.path)
     }
 
-    fn checked_run(&self, target: &RunTarget, active: &Campaign) -> Result<&SavedRunInfo, String> {
-        let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
+    pub(super) fn checked_run(
+        &self,
+        target: &RunTarget,
+        active: &Campaign,
+    ) -> Result<&SavedRunInfo, String> {
         let folder = self.run_directory(active);
-        let rows = rows.unwrap_or(SavedRuns::none());
-        target.verify(rows, folder.as_deref(), active.id)
+        target.verify(self.saved_files(), folder.as_deref(), active.id)
     }
 
     /// The list does not follow the saves of the open fight: only another file is checked.
@@ -372,7 +425,7 @@ impl Encounters {
                 self.go_on(&target, active, Self::continue_saved_run)
             }
             ListAction::ReadHistory(path) => {
-                self.reveal_run = Some(path);
+                self.reveal = Some(Reveal::Run(path));
                 Ok(())
             }
             ListAction::Delete(target) => self.delete_run(&target, active),
@@ -553,7 +606,7 @@ impl Open {
         let mut items = vec![item("Resume", ListAction::Draft(id), None)];
         if let Some(start) = start {
             let mut action = item(start.word, ListAction::StartDraft(id), None);
-            action.blocked = start.blocked;
+            action.blocked = start.blocked().map(str::to_owned);
             items.push(action);
         }
         ListRow {
@@ -571,6 +624,16 @@ impl Open {
             kind: RowKind::Draft { id, group },
         }
     }
+}
+
+fn another_fight(page: &Encounters, id: Uuid, path: String) -> RowItem {
+    let mut action = item(START_ANOTHER_FIGHT, ListAction::Run(path), None);
+    action.blocked = page.fight_blocked(id, None);
+    action
+}
+
+fn in_ready(template: &Template, runs: &SavedRuns) -> bool {
+    template.repeatable || !runs.any_of(template.id)
 }
 
 impl Snapshot {
@@ -616,7 +679,7 @@ impl Snapshot {
             .map(|run| {
                 let twin = twins[&*run.encounter] > 1;
                 let detail = soonest(run_detail(run, is_open(run), twin, &told, now.clock));
-                self.run_row(run, is_open(run), detail, now)
+                self.run_row(run, is_open(run), detail, now, page)
             })
             .collect();
         rows.extend(self.runs.unread_files.values().map(|file| ListRow {
@@ -629,18 +692,16 @@ impl Snapshot {
             items: Vec::new(),
             kind: RowKind::Unread(file.clone()),
         }));
-        let unfinished: HashSet<_> = going.iter().map(|run| run.source).collect();
-        let played: HashSet<_> = ended.iter().map(|run| run.source).collect();
         for template in self.templates.iter() {
-            let going = unfinished.contains(&template.id);
-            if template.repeatable || !going && !played.contains(&template.id) {
+            if in_ready(template, runs) {
+                let going = runs.unfinished_of(template.id).is_some();
                 let open = open.is_some_and(|run| run.source == template.id) && going;
                 let plans =
                     story
                         .planned
                         .links_of(template.id, &template.name, &template.path, names);
                 let kept = runs.any_of(template.id);
-                rows.push(self.ready_row(template, (going, open, kept), plans, now));
+                rows.push(self.ready_row(template, (going, open, kept), plans, page));
             }
         }
         self.group_rows(&mut rows);
@@ -657,7 +718,7 @@ impl Snapshot {
                 0..0,
                 waiting
                     .iter()
-                    .map(|(&id, open)| open.list_row(id, page.start_for(open, runs))),
+                    .map(|(&id, open)| open.list_row(id, page.start_of(open, runs))),
             );
         }
         let mut past: Vec<_> = ended
@@ -672,7 +733,7 @@ impl Snapshot {
         let mut kept = false;
         for (place, run) in past {
             let under = place.map_or("No session", |(at, _)| &told.sessions[at].label);
-            let row = self.past_row(run, is_open(run), under.to_owned(), &mut soonest, now);
+            let row = self.past_row(run, is_open(run), under.to_owned(), &mut soonest, now, page);
             kept |= row
                 .items
                 .iter()
@@ -700,12 +761,20 @@ impl Snapshot {
         (ledger, until)
     }
 
-    fn run_row(&self, run: &SavedRunInfo, open: bool, detail: String, now: Now) -> ListRow {
+    fn run_row(
+        &self,
+        run: &SavedRunInfo,
+        open: bool,
+        detail: String,
+        now: Now,
+        page: &Encounters,
+    ) -> ListRow {
         let path = self.templates.of(run).map(|template| template.path.clone());
         let another = path
             .clone()
-            .map(|path| item(START_ANOTHER_FIGHT, ListAction::Run(path), now.start));
+            .map(|path| another_fight(page, run.source, path));
         let target = run.target();
+        let blocked = page.resume_blocked(&target);
         let delete = (!open).then(|| {
             item(
                 DELETE_FIGHT,
@@ -716,7 +785,7 @@ impl Snapshot {
         let enter = if open {
             Some(ListAction::BackToRun)
         } else {
-            now.start
+            blocked
                 .is_none()
                 .then(|| ListAction::Resume(target.clone()))
         };
@@ -732,7 +801,7 @@ impl Snapshot {
                 source: run.source,
                 open: open.then(|| run.state_words(false)),
                 encounter: path,
-                blocked: now.start,
+                blocked,
                 target,
             },
         }
@@ -749,7 +818,7 @@ impl Snapshot {
         template: &Template,
         (going, open, kept): (bool, bool, bool),
         (planned, plans): (Option<String>, Vec<(String, Uuid)>),
-        now: Now,
+        page: &Encounters,
     ) -> ListRow {
         let path = &template.path;
         let note = Shown {
@@ -768,10 +837,7 @@ impl Snapshot {
                 Some("This fight is unfinished."),
                 Some("This fight is unfinished. Resume it in In progress."),
             ),
-            _ => {
-                let own = template.start_blocked();
-                (own, own.or(now.start))
-            }
+            _ => (None, page.saved_blocked(template)),
         };
         let summary = template.summary.as_ref();
         let hard = &template.difficulty;
@@ -887,6 +953,7 @@ impl Snapshot {
         under: String,
         soonest: &mut impl FnMut((String, Option<u64>)) -> String,
         now: Now,
+        page: &Encounters,
     ) -> ListRow {
         let template = self.templates.of(run);
         let when = run.saved_at.map(|at| saved_time(at, now.clock));
@@ -896,19 +963,10 @@ impl Snapshot {
         } else {
             ""
         };
-        let encounter = template.map(|template| {
-            (
-                template.path.clone(),
-                now.start.or(template.start_blocked()),
-            )
-        });
         let mut items = Vec::new();
-        if let (Some(template), Some((path, blocked))) = (template, &encounter) {
-            items.push(item(
-                START_ANOTHER_FIGHT,
-                ListAction::Run(path.clone()),
-                *blocked,
-            ));
+        let encounter = template.map(|template| template.path.clone());
+        if let (Some(template), Some(path)) = (template, &encounter) {
+            items.push(another_fight(page, template.id, path.clone()));
             let mut edit = item("Edit encounter", ListAction::Edit(path.clone()), None);
             edit.key = None;
             items.push(edit);
