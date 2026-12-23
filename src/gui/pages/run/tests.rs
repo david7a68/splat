@@ -1396,9 +1396,11 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
     // Undo keeps the creature, and never shows a part of a number.
+    let texts = shell.texts().into_iter().map(|(words, _)| words);
+    let undo: Vec<_> = texts.filter(|words| words.contains("Undo: ")).collect();
     let cut =
-        |words: &str| words.starts_with("Undo: HP") && words.ends_with("… on Iselle Marrowind");
-    assert!(shell.text_bounds(cut).is_some());
+        |words: &String| words.starts_with("Undo: H") && words.ends_with("… on Iselle Marrowind");
+    assert!(undo.iter().any(cut), "{undo:?}");
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());

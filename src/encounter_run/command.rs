@@ -915,7 +915,7 @@ fn join_group(
             }
         }
         if let Joins::Member(Some(carry)) = how {
-            p.carry_over(carry);
+            p.carry_over(carry, CarryHp::Both);
         }
         p.follow_rule(rule);
     }

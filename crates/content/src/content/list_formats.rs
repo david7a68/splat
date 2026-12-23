@@ -764,14 +764,13 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                         (raw, None)
                     };
                     let role = explicit.unwrap_or_else(|| default_role(side));
-                    let side = model
+                    let keys = model
                         .field("sides")
                         .as_mapping()
                         .into_iter()
                         .flat_map(Mapping::keys)
-                        .filter_map(Value::as_str)
-                        .find(|k| k.eq_ignore_ascii_case(side))
-                        .unwrap_or(side);
+                        .filter_map(Value::as_str);
+                    let side = super::sides::key(keys, side);
                     if side.is_empty() {
                         return Err("Side not set".into());
                     }
