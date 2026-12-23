@@ -19,6 +19,7 @@ pub struct DraftComparison {
     id: ElementId,
     texts: [SharedString; 2],
     source: bool,
+    file_first: bool,
     compare: fn([&str; 2]) -> Aligned,
 }
 
@@ -32,11 +33,12 @@ impl DraftComparison {
             id: id.into(),
             texts: [draft.into(), disk.into()],
             source: false,
+            file_first: false,
             compare: aligned,
         }
     }
 
-    properties! { source, compare(fn([&str; 2]) -> Aligned), }
+    properties! { source, file_first, compare(fn([&str; 2]) -> Aligned), }
 }
 
 struct Kept {
@@ -145,7 +147,9 @@ impl RenderOnce for DraftComparison {
             summary,
         ));
         let mut headings = flex_row().gap(S).pr(SCROLL_BAR_WIDTH);
-        for (side, heading) in ["Your draft", "In the file now"].into_iter().enumerate() {
+        let order = if self.file_first { [1, 0] } else { [0, 1] };
+        for side in order {
+            let heading = ["Your draft", "In the file now"][side];
             let words = label(heading, 0).flex_1().min_w_0();
             let mut column = flex_row().flex_1().min_w_0().gap(XS);
             column = column.child(super::target(words, heading));
@@ -168,7 +172,7 @@ impl RenderOnce for DraftComparison {
         let rows = aligned.clone();
         let body =
             super::virtual_list::measured_column(child("rows"), &kept.list, move |at, _, _| {
-                row(&rows, at, current, ty)
+                row(&rows, at, current, ty, order)
             });
         v_flex()
             .size_full()
@@ -183,7 +187,13 @@ impl RenderOnce for DraftComparison {
     }
 }
 
-fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::AnyElement {
+fn row(
+    aligned: &Aligned,
+    at: usize,
+    current: Option<usize>,
+    ty: Type,
+    order: [usize; 2],
+) -> gpui::AnyElement {
     let c = colors();
     let row = &aligned.rows[at];
     let differs = row.differs;
@@ -215,7 +225,6 @@ fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::
         .w_full()
         .items_stretch()
         .gap(S)
-        .child(cell(0))
-        .child(cell(1))
+        .children(order.map(cell))
         .into_any_element()
 }
