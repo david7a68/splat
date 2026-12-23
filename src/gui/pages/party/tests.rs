@@ -1913,12 +1913,14 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         }
         shell
     };
-    let feet = [80, 84, 104].map(|height| {
-        let names = ["Chrysanthemum Vale", "Rumpelstiltskin Dunmoor"];
-        let mut shell = pair(1120., height, names);
-        shell.has_text(|text| ["Rest in Splat", "Local rest"].contains(&text))
+    // A first name of one letter has no shorter form.
+    let feet = ["Rumpelstiltskin Dunmoor", "R Dunmoor"].map(|last| {
+        [80, 84, 104].map(|height| {
+            let mut shell = pair(1120., height, ["Chrysanthemum Vale", last]);
+            shell.has_text(|text| ["Rest in Splat", "Local rest"].contains(&text))
+        })
     });
-    assert_eq!(feet, [true; 3], "a higher row takes no rests away");
+    assert_eq!(feet, [[true; 3]; 2], "a higher row takes no rests away");
     // One of the two names has room on two lines. It stays whole at each width.
     let whole = [1080., 1150., 1200.].map(|width| {
         let mut shell = pair(width, 104, ["Chrysanthemum Vale", "Oren Thistlewick"]);
@@ -1976,6 +1978,15 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         shown(&mut shell),
         1,
         "a gap before the first value takes no room"
+    );
+    let pp = shell.expect_unclipped("Kestrel Dunmoor PP");
+    let count = shell.target_starting("conditions ");
+    let count = shell.expect_unclipped(&count);
+    let words = shell.text_bounds(|text| text == "1 cond.").unwrap();
+    assert!(count.contains(&words.center()), "{count:?} {words:?}");
+    assert!(
+        pp.right() <= count.left() && pp.contains(&gpui::point(pp.left(), count.center().y)),
+        "the count stands beside passive Perception: {pp:?} {count:?}"
     );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);

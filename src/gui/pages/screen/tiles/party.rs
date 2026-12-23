@@ -133,8 +133,12 @@ impl Layout {
         });
         let cuts = Vec::from_iter(cuts);
         let table_cuts = |step: Step| {
-            let name = step.names == Names::Initial;
-            vec![Cut { name, temp: false }; rows.len()]
+            let initials = step.names == Names::Initial;
+            let cuts = rows.iter().map(|row| Cut {
+                name: initials && row.initial < row.first,
+                temp: false,
+            });
+            Vec::from_iter(cuts)
         };
         // First the form that shows passive Perception wins, then the one that shows every player,
         // the one with more whole names and the one with more values. One line for each player is
