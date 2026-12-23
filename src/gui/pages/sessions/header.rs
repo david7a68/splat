@@ -101,10 +101,8 @@ pub(super) fn render(
     let form = sessions.gv_form_heading();
     let editing = !templates && sessions.gv_editing_details();
     let locked = sessions.gv_locked();
-    let browsing = !templates
-        && !folder_missing
-        && (form.is_none() || editing)
-        && !sessions.gv_notes().is_empty();
+    let browsing =
+        !templates && !folder_missing && (form.is_none() || editing) && !super::none_yet(sessions);
     let selected = sessions.gv_selected_note();
     let selected = selected.map(|note| (note.id, note.label()));
     let id = selected.as_ref().map(|(id, _)| *id);
