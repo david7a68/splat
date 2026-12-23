@@ -1565,9 +1565,11 @@ open, the row says `Save or discard the open draft to read the package details.`
 
 **Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the words.
 New words close an About and open their best match, also when only close names match. Here and in Lookup, a
-space at an end or a capital letter makes no new words. The open entry is the active row: Enter goes to it, and
-Down goes on from it. A draft keeps the reader, and the best match is then the active row
-(`Library::leading_row`). An entry that the DM opened stays while the DM changes the section or the filters and
+space at an end or a capital letter makes no new words. Down starts from the open entry. The reader follows
+the arrows after a pause. Enter from the list goes into the reader. From Search it opens the entry and
+keeps the keyboard in Search. A form stays open through a pause. An unsaved edit keeps its reader, and the
+best match is then the active row (`Library::leading_row`). Only a press opens a comparison in Lookup.
+An entry that the DM opened stays while the DM changes the section or the filters and
 the list holds it. A change outside Splat never moves the reader to a better match. The heading is `Results`
 with a search, `Matches` with filters alone. When only close names match, say so (`matching::CLOSE_NAMES`).
 Creatures, spells, items and All kinds each keep their own filter. A search starts with the filter of the list

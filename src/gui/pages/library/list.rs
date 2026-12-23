@@ -660,6 +660,16 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     )
     .keeps_enter(|root: &mut SplatRoot| root.app.keep_library_enter())
     .start_at(open.and_then(|row| library.rows()?.id(row)))
+    .with_reader(library.form == Form::Closed, |root| {
+        let library = &mut root.app.library;
+        if library.dirty() {
+            library
+                .acts
+                .refuse("Kept the entry open because it had unsaved changes.");
+            return false;
+        }
+        true
+    })
     .rows(
         |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),
         entry_commands,

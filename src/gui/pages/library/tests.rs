@@ -1656,6 +1656,8 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
 
 #[test]
 fn library_keys() {
+    use std::time::Duration;
+    let pause = Duration::from_millis(150);
     let mut shell = Shell::new("library-keys", Seed::Campaign);
     library(&mut shell);
     assert!(shell.read_root_window(|root, window, _| root.pages.library.keys.focused(window)));
@@ -1668,12 +1670,18 @@ fn library_keys() {
     let initial = name(&mut shell, 2);
     shell.press("home down enter");
     shell.expect_entry_after(&initial, "the loaded list takes keys before a click");
+    shell.expect_focus("Read");
     scope(&mut shell, "Ashen Marches");
     let (first, second) = (name(&mut shell, 1), name(&mut shell, 2));
     shell.expect_focus("id:library-scope");
     shell.click("id:library-search");
-    shell.press("down down enter");
+    shell.press("down down");
+    shell.wait(pause);
+    shell.expect_entry_after(&second, "the reader followed Down");
+    shell.expect_focus("id:library-search");
+    shell.press("enter");
     shell.expect_entry_after(&second, "Enter opens the row Down reached");
+    shell.expect_focus("id:library-search");
     shell.capture("library-keys__01-down-and-enter__1200x800");
     assert!(!shell.has_text(|s| s.contains("before comparing it")));
     shell.press("up enter");
@@ -1709,12 +1717,12 @@ fn library_keys() {
         .read_app(|app| app.library.selected())
         .expect("an open entry");
     shell.click(&format!("id:library-row-{at}"));
-    shell.press("end enter");
+    shell.press("end space");
     let rows = shell.read(|root| root.app.library.found().map_or(0, |found| found.len()));
     assert!(rows > 2, "the search lists rows: {rows}");
     let last = name(&mut shell, rows - 1);
     shell.expect_entry_after(&last, "End reaches the last row");
-    shell.press("home enter");
+    shell.press("home space");
     assert_eq!(open_name(&mut shell), Some(name(&mut shell, 0)));
     let link = shell.read(|root| {
         let library = &root.app.library;
@@ -1760,8 +1768,21 @@ fn library_keys() {
         shell.expect_entry_after(&next, &format!("{way} of {asked}, then {keys}"));
     }
     shell.click("id:library-search");
-    shell.press("down home");
-    shell.press("pagedown pagedown enter");
+    shell.press("down enter");
+    let before = open_name(&mut shell).expect("the start of the walk");
+    shell.press("pagedown");
+    shell.wait(pause);
+    let middle = open_name(&mut shell).expect("the first pause");
+    assert_ne!(middle, before);
+    shell.press("pagedown");
+    shell.wait(pause);
+    let after = open_name(&mut shell).expect("the last pause");
+    assert_ne!(after, middle);
+    shell.press("enter alt-left");
+    shell.expect_entry_after(&before, "Back crosses both pauses");
+    shell.press("alt-right");
+    shell.expect_entry_after(&after, "Forward returns to the last pause");
+    shell.expect_focus("id:library-search");
     let top = |shell: &mut Shell| {
         shell.read(|root| {
             let scroll = root.pages.library.keys.scroll().0.borrow();
@@ -1799,6 +1820,14 @@ fn library_keys() {
     shell.expect_library_entry(&third);
     assert!(shell.read(|root| root.app.library.dirty()));
     let draft = shell.library_draft();
+    shell.click("id:library-search");
+    shell.press("up");
+    shell.wait(pause);
+    shell.expect_library_entry(&third);
+    shell.expect_words("Kept the entry open because it had unsaved changes.");
+    assert!(!shell.lookup_open(), "only a press opens the comparison");
+    assert_eq!(shell.library_draft(), draft);
+    shell.capture("library-keys__02-kept-draft__1200x800");
     shell.click("Markdown editor");
     shell.press("ctrl-n ctrl-e");
     assert_eq!(
@@ -1811,6 +1840,39 @@ fn library_keys() {
     assert_eq!(shell.library_draft(), draft);
     shell.press("alt-right");
     assert_eq!(shell.page(), crate::Page::Timeline);
+}
+
+#[test]
+fn the_library_reader_reaches_the_last_of_a_hundred_thousand_entries() {
+    use crate::gui::kit::key_list::take_visits;
+    use crate::library::{Loaded, Note, Owner, Section};
+    let mut shell = Shell::new("library-many", Seed::Empty);
+    library(&mut shell);
+    shell.update_and_notify(|root| {
+        let text = crate::library::note_text("Rule", "rule", None);
+        let rule = splat::content::Entry::parse("Rule.md", &text).unwrap();
+        let notes = (1..=100_000).map(|n| {
+            let mut entry = rule.clone();
+            entry.id = uuid::Uuid::from_u128(n);
+            entry.name = format!("Rule {n:06}");
+            entry.path = format!("{}.md", entry.name);
+            Note::from_entry(entry, "", Owner::Builtin)
+        });
+        let library = &mut root.app.library;
+        library.loaded = Some(Loaded::new(notes.collect()));
+        library.choose_section(Section::Rules);
+    });
+    shell.settle();
+    assert_eq!(
+        shell.read_app(|app| app.library.found().unwrap().len()),
+        100_000
+    );
+    take_visits();
+    shell.press("end");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_library_entry("Rule 100000");
+    let visits = take_visits();
+    assert!((1..200).contains(&visits), "made {visits} rows");
 }
 
 /// The items of the open menu with `one` in it, in their order. The items of a menu have one width.
@@ -2274,8 +2336,11 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         has_keyboard(&mut shell, &next);
         shell.press("down up");
         shell.expect_unclipped("Keyboard row");
-        shell.press("enter");
+        shell.press("space");
         has_keyboard(&mut shell, &next);
+        shell.press("enter");
+        shell.expect_library_entry(&next);
+        shell.expect_focus("Read");
         assert!(names_starting("Brannoch Vale · ").is_empty());
         if from_row {
             shell.press("alt-left");
@@ -2292,7 +2357,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
         panic!("two rows: {all:?}")
     };
     shell.tab_to_active_row("id:library-search");
-    shell.press("end enter");
+    shell.press("end space");
     has_keyboard(&mut shell, last);
     reader_action(&mut shell, "Delete entry");
     loaded(&mut shell);
@@ -2493,6 +2558,11 @@ fn a_new_entry_starts_from_its_section() {
     assert_eq!(form(&mut shell), ("item".to_owned(), "Items".to_owned()));
     shell.type_text("Grey/cloak");
     shell.expect_contains("Use a name without path separators or line breaks.");
+    shell.click("id:library-search");
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_contains("Use a name without path separators or line breaks.");
+    shell.click("id:library-new-name");
     shell.press("ctrl-a");
     shell.type_text("Grey cloak");
     shell.press("enter");
