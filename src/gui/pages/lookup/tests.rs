@@ -6,7 +6,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::npc_card::UNDO_REROLL;
-use crate::gui::theme::{MIN_TARGET, S, SCROLL_BAR_WIDTH};
+use crate::gui::theme::{ICON_SLOT, MIN_TARGET, S, SCROLL_BAR_WIDTH};
 use crate::history::Step;
 use crate::lookup::panel_view::{ResultRow, Showing};
 use crate::lookup::{Lookup, SEARCH_NAME};
@@ -981,10 +981,11 @@ fn entry_looks(shell: &mut Shell) {
         picture.right() + S + SCROLL_BAR_WIDTH <= column.right(),
         "{picture:?} {column:?}"
     );
-    let first = shell.expect_bounds("Start a fight with Adult Black Dragon", "the first action");
     // A wider column has room for the actions beside the title.
     if column.size.width < gpui::px(480.) {
-        assert_eq!(first.left(), title.left(), "an action below the title");
+        let label = shell.expect_bounds("label:Start fight", "the words of the action");
+        assert!(label.top() >= title.bottom(), "{label:?} {title:?}");
+        assert_eq!(label.left() - ICON_SLOT, title.left(), "its icon");
     }
     // The hint of an action leaves its name and its rule in view.
     let pointer = shell.scroll_into_view("Rend");

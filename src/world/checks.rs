@@ -343,7 +343,7 @@ impl Words {
                     ..found(line.words())
                 });
             }
-            if line.kind == super::lines::Kind::Heading || line.in_log() {
+            if line.level().is_some() || line.in_log() {
                 continue;
             }
             if !dated && line.has_date() {

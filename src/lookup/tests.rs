@@ -578,6 +578,10 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             "# Gate\n\n## Room #3\n\nA.\n\n## Twice\n\nB.\n\n## Twice\n\nC.\n",
         ),
         ("Rules/Tide.md", "# Tide\n\n## Low water\n\nWalk.\n"),
+        (
+            "Bell.md",
+            "# Bell\n\n## Rope\n\n## Watch\n\n## Watch\n\n### Night\n\nD.\n",
+        ),
     ]);
     let index = load(&campaign);
     for (words, path, heading, line) in [
@@ -622,17 +626,23 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             "{link}"
         );
     }
-    // Two sections with one name open by their place, and have no link of their own.
-    let mut lookup = lookup_in(index, &campaign);
-    lookup.set_query("twice");
-    for row in 0..2 {
-        lookup.preview_result(lookup.results(), row);
-        let shown = lookup.result_row(row).unwrap();
-        assert!(shown.file.is_none());
-        assert_eq!(shown.line.as_deref(), Some(["B.", "C."][row]));
-        assert!(
-            matches!(&lookup.here.seen.target, Some(Passage::Section { index, .. }) if *index == row + 1)
-        );
+    // Two sections with one name open by their place, and have no link of their own. Each says its
+    // own first words, also words under a heading in it.
+    for (words, lines) in [
+        ("twice", [Some("B."), Some("C.")]),
+        ("watch", [None, Some("D.")]),
+    ] {
+        let mut lookup = lookup_in(index.clone(), &campaign);
+        lookup.set_query(words);
+        for (row, line) in lines.into_iter().enumerate() {
+            lookup.preview_result(lookup.results(), row);
+            let shown = lookup.result_row(row).unwrap();
+            assert!(shown.file.is_none());
+            assert_eq!(shown.line.as_deref(), line, "{words} {row}");
+            assert!(
+                matches!(&lookup.here.seen.target, Some(Passage::Section { index, .. }) if *index == row + 1)
+            );
+        }
     }
 }
 
@@ -668,9 +678,22 @@ fn each_kind_of_result_has_a_second_line() {
         ("Tide.md", "# Moon Tide\n\n%%hidden%%\n\nHigh at dusk.\n"),
     ]);
     let mut lookup = lookup_in(load(&campaign), &campaign);
-    let landing = "%%\nhidden\n%%\n\n## Start\n\nThe pier.";
-    lookup.set_written(vec![written(1, "Moon Landing", landing)]);
+    let landing = "%%\nThe Moon Landing is a zarquon.\n%%\n\n## Start\n\nThe pier.";
+    let eclipse = Written {
+        detail: "Timeline · 1 hour · The pier".into(),
+        place: WrittenIn::Event("eclipse".into()),
+        ..written(2, "Moon Eclipse", "The pier\n\nAll lamps fail.")
+    };
+    lookup.set_written(vec![written(1, "Moon Landing", landing), eclipse]);
+    lookup.set_query("zarquon");
+    let found = (0..lookup.result_count()).filter_map(|row| lookup.result_row(row));
+    assert!(
+        !found
+            .map(|row| row.title)
+            .any(|title| title == "Moon Landing")
+    );
     for (title, line) in [
+        ("Moon Eclipse", "All lamps fail."),
         ("Moon Gate", "Visible clue"),
         ("Moon Landing", "The pier."),
         ("Moon Pack", "A starting setup."),

@@ -9,7 +9,7 @@ pub enum Kind {
     Paragraph,
     Item,
     Row,
-    Heading,
+    Heading(usize),
 }
 
 /// The name of an open or ticked task: its words, the headings above it, and which of the
@@ -113,6 +113,14 @@ pub struct Line {
 }
 
 impl Line {
+    /// The level of a heading. A line of words has none.
+    pub fn level(&self) -> Option<usize> {
+        match self.kind {
+            Kind::Heading(level) => Some(level),
+            _ => None,
+        }
+    }
+
     pub fn links_to(&self, keys: &[String]) -> bool {
         self.links.iter().any(|link| keys.contains(link))
     }
@@ -426,7 +434,7 @@ fn line(
         kind,
         source,
         heading: heading.clone(),
-        bare: kind == Kind::Heading || bare(raw),
+        bare: matches!(kind, Kind::Heading(_)) || bare(raw),
         label,
         text,
         lower,
@@ -440,7 +448,8 @@ fn line(
     })
 }
 
-pub(super) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
+/// The same text with spaces in place of its comments: each line keeps its number.
+pub(crate) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     let comments = crate::note_editor::comments::comments(body);
     if comments.is_empty() {
         return body.into();
@@ -557,7 +566,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 .extend(heading.0.clone().map(|name| (level, name)));
             if heading.0.is_some() {
                 found.extend(line(
-                    Kind::Heading,
+                    Kind::Heading(level),
                     passage(number, number),
                     &heading.0,
                     heading.1.is_some(),
@@ -705,7 +714,7 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
 pub fn summary(lines: &[Line]) -> &str {
     lines
         .iter()
-        .find(|line| line.kind != Kind::Heading)
+        .find(|line| line.level().is_none())
         .filter(|line| line.kind == Kind::Paragraph && line.heading.is_none())
         .map_or("", |line| line.text.as_str())
 }

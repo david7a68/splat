@@ -3,7 +3,7 @@
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;
-use crate::world::lines::{Kind, Line, lines};
+use crate::world::lines::{Line, lines};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
 
@@ -286,31 +286,32 @@ pub(super) fn result_line(item: &Item) -> String {
     }
 }
 
-/// The first words under the heading with this number. The title of a note has no line of its own:
-/// the words at the start are under it.
+/// The first words under the heading with this number: up to the next heading of its level or a
+/// higher one. The title of a note has no line of its own: the words at the start are under it.
 pub(super) fn line_under(item: &Item, heading: usize) -> Option<String> {
     let all = item.headings();
     let (words, _) = &all[heading];
     let same = all[..heading].iter().filter(|(other, _)| other == words);
-    let heads = |line: &Line| line.kind == Kind::Heading && line.text == *words;
+    let heads = |line: &Line| line.level().is_some() && line.text == *words;
     let mut places = (0..item.lines.len()).filter(|at| heads(&item.lines[*at]));
-    let (from, over) = match places.nth(same.count()) {
-        Some(at) => (at + 1, Some(words)),
-        None if heading == 0 => (0, None),
+    let (from, level) = match places.nth(same.count()) {
+        Some(at) => (at + 1, item.lines[at].level()?),
+        None if heading == 0 => (0, 1),
         None => return None,
     };
-    let under = item.lines[from..]
-        .iter()
-        .find(|line| line.kind != Kind::Heading)?;
-    (under.heading.as_ref() == over).then(|| shorten(&under.words()))
+    let inside = |line: &&Line| line.level().is_none_or(|next| next > level);
+    let mut under = item.lines[from..].iter().take_while(inside);
+    let first = under.find(|line| line.level().is_none())?;
+    Some(shorten(&first.words()))
 }
 
-/// The first words of a session note or an event.
+/// The first words of a session note or an event that the line of its facts does not say.
 pub(super) fn first_words(note: &super::Written) -> String {
     let lines = lines(&note.text, &note.title, &Default::default());
-    let mut lines = lines.iter().filter(|line| line.kind != Kind::Heading);
+    let mut lines = lines.iter().filter(|line| line.level().is_none());
+    let said = |line: &&Line| note.detail.split(" · ").any(|fact| fact == line.words());
     lines
-        .next()
+        .find(|line| !said(line))
         .map(|line| shorten(&line.words()))
         .unwrap_or_default()
 }

@@ -114,7 +114,7 @@ impl Left {
 
     fn rows(self) -> Vec<(String, String)> {
         // Splat's own words for how it keeps and counts an item are no facts of the book.
-        const OWN: [&str; 4] = ["key", "stackable", "equipment", "containment"];
+        const OWN: [&str; 6] = ["id", "key", "link", "stackable", "equipment", "containment"];
         let mut rows = Vec::new();
         let mut add = |key: &Value, value: &Value| {
             let label = display_value(key);
@@ -185,8 +185,7 @@ pub fn item_summary(entry: &Entry) -> Option<ItemSummary> {
         ("Stealth", stealth(left)),
         (
             "Weight",
-            left.take("mass", |mass| pair(mass, ["value", "unit"]).or(shown(mass)))
-                .filter(|mass| !mass.starts_with("0 ")),
+            left.take("mass", |mass| Some(weight(mass))).flatten(),
         ),
         (
             "Cost",
@@ -224,6 +223,14 @@ fn pair(value: &Value, keys: [&str; 2]) -> Option<String> {
         Some(unit) => format!("{amount} {unit}"),
         None => amount,
     })
+}
+
+/// A weight in words. The number 0 is no weight. All other words stay.
+fn weight(mass: &Value) -> Option<String> {
+    let pair = pair(mass, ["value", "unit"]);
+    let amount = if pair.is_some() { &mass["value"] } else { mass };
+    let none = shown(amount).as_deref() == Some("0");
+    pair.or_else(|| shown(mass)).filter(|_| !none)
 }
 
 fn damage(left: &mut Left) -> Option<String> {
@@ -579,6 +586,18 @@ mod tests {
                 "Weapon; Damage 1d6 + 1 Piercing; Range 80/320 ft.; Properties Ammunition, Two-Handed",
             ),
             ("{price: two gold rings}", "; Cost two gold rings"),
+            // No weight is no fact. Words that start with a 0 are one.
+            ("{mass: {value: 0, unit: lb}}", ""),
+            ("{mass: 0}", ""),
+            (
+                "{mass: '0 lb while worn, 40 lb otherwise'}",
+                "; Weight 0 lb while worn, 40 lb otherwise",
+            ),
+            // The item that a container is.
+            (
+                "{id: 00000000-0000-0000-0000-000000000001, link: '[[Backpack]]'}",
+                "",
+            ),
             // A fact in another form keeps its words.
             (
                 "{key: gear, properties: Finesse, armor: {base_ac: '14', magic: wards fire}, price: {value: 5, unit: gp, per: dozen}, charges_text: 3 at dawn}",

@@ -53,11 +53,9 @@ pub struct Written {
 
 impl Written {
     pub fn visible_words(&self) -> String {
-        self.text
-            .lines()
-            .map(world::lines::plain)
-            .collect::<Vec<_>>()
-            .join("\n")
+        let lines = world::lines::visible(&self.text);
+        let lines = lines.lines().map(world::lines::plain);
+        lines.collect::<Vec<_>>().join("\n")
     }
 }
 
