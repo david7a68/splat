@@ -277,10 +277,13 @@ encounter, you can add it to the plan.
 
 ## Set up a house rule and its trackers
 
-1. Open **Trackers** (Ctrl+T). With no house rule note, select **Make a house
-   rule note**. Splat writes `House rules.md` with an example tracker and puts
-   it in play. Select **Edit rule** on the result to change the example in
-   Library. Save the note and press Ctrl+T to return to Trackers.
+1. Open **Trackers** (Ctrl+T) and select **New tracker**. Give it a name and a
+   start. Add a goal or a reminder if you want one. The buttons add 1 and
+   subtract 1. Change the numbers or give the buttons names. Clear both
+   fields of a button to leave it out. **Save tracker** puts the tracker
+   in play. Escape keeps your changes in a draft at the top of the list.
+   Use the tracker’s menu to edit or delete it. **Open note** takes you
+   to the house rule note for tables and other effects.
 2. Or write the note yourself: a `rule` note with
    `implementation: splat:house_rules`, its trackers in a
    `splat:yaml path=splat_members` block. In **Campaign → Rules and runs**,

@@ -1,0 +1,521 @@
+//! Tracker definitions live in the rule note. Only values and rolls belong in the ledger.
+#[path = "form/note.rs"]
+mod note;
+
+use super::{
+    Amount, Definition, Does, RuleSource, Rules, Start, validate_day_mark, validate_definition,
+};
+use crate::{Splat, design, hermetic, library, persistence::Campaign};
+use note::{Members, Piece};
+use serde::{Deserialize, Serialize};
+use serde_yaml_ng::Value;
+use splat_campaign::file_batch;
+use splat_content::{
+    content::{Entry, map as mapping},
+    recovery::{Checkpoint, Drafts, Editor, key},
+};
+use uuid::Uuid;
+
+const CHANGED: &str = "The house rules changed. Check the note before you try again.";
+#[derive(Clone, Copy)]
+pub struct Field(usize, pub &'static str);
+
+pub const NAME: Field = Field(0, "Name");
+pub const START: Field = Field(1, "Start");
+pub const GOAL: Field = Field(2, "Goal");
+pub const BUTTONS: [(Field, Field); 2] = [
+    (Field(3, "Button 1"), Field(4, "Change 1")),
+    (Field(5, "Button 2"), Field(6, "Change 2")),
+];
+pub const AT: Field = Field(7, "Remind me at");
+pub const MESSAGE: Field = Field(8, "Message");
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Fields([Option<String>; 9]);
+
+impl Fields {
+    fn set(&mut self, field: Field, value: impl Into<String>) {
+        self.0[field.0] = Some(value.into());
+    }
+
+    pub fn get(&self, field: Field) -> Option<&str> {
+        self.0[field.0].as_deref()
+    }
+}
+
+#[derive(Default)]
+pub struct Forms {
+    campaign: Option<Uuid>,
+    pub drafts: Vec<Form>,
+    pub open: Option<usize>,
+    pub error: Option<String>,
+    pub acts: design::Acts<Splat>,
+    editor: Editor,
+    checkpoint: Checkpoint<u64>,
+    revision: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Form {
+    pub key: String,
+    pub original: Option<(Uuid, String)>,
+    pub fields: Fields,
+    initial: Fields,
+}
+
+impl Forms {
+    pub fn follow(&mut self, campaign: Option<&Campaign>) {
+        let id = campaign.map(|c| c.id);
+        if self.campaign != id {
+            self.acts.campaign(id);
+            *self = Self {
+                campaign: id,
+                acts: std::mem::take(&mut self.acts),
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn recover(&mut self, drafts: &mut Drafts) {
+        if self.campaign != drafts.campaign() {
+            return;
+        }
+        let (claim, saved) = drafts.claim::<Vec<Form>>(&self.editor, key::TRACKER_FORMS);
+        if let Some(saved) = saved {
+            self.drafts.extend(saved);
+        }
+        let dirty = || self.drafts.iter().filter(|form| form.dirty());
+        self.checkpoint
+            .capture(claim, drafts, dirty().next().map(|_| self.revision), || {
+                dirty().collect::<Vec<_>>()
+            });
+    }
+
+    pub fn begin(&mut self, form: Form) {
+        self.drafts.push(form);
+        self.resume(self.drafts.len() - 1);
+    }
+
+    pub fn resume(&mut self, at: usize) {
+        self.error = None;
+        self.open = Some(at);
+    }
+
+    pub fn type_in(&mut self, field: Field, words: &str) {
+        if let Some(form) = self.open.and_then(|at| self.drafts.get_mut(at)) {
+            self.error = None;
+            self.revision += 1;
+            form.fields.set(field, words);
+        }
+    }
+
+    pub fn close(&mut self, saved: bool) {
+        if let Some(at) = self.open.take()
+            && (saved || !self.drafts[at].dirty())
+        {
+            self.drafts.remove(at);
+            self.revision += 1;
+        }
+        self.error = None;
+    }
+
+    pub fn discard(&mut self) {
+        let Some(at) = self.open else { return };
+        let form = self.drafts[at].clone();
+        self.close(true);
+        self.acts.done(
+            format!("draft-{}", form.key),
+            "Discarded the tracker draft.",
+            "Undo discard tracker draft",
+            move |app| {
+                let forms = &mut app.tracker_forms;
+                if forms.drafts.iter().any(|other| other.key == form.key) {
+                    return Err("There is a newer draft.".into());
+                }
+                forms.drafts.push(form.clone());
+                forms.revision += 1;
+                Ok(())
+            },
+        );
+    }
+}
+
+impl Form {
+    pub fn new() -> Self {
+        let mut fields = Fields::default();
+        fields.set(NAME, "");
+        fields.set(START, "0");
+        fields.set(GOAL, "");
+        fields.set(AT, "");
+        fields.set(MESSAGE, "");
+        for ((label, amount), n) in BUTTONS.into_iter().zip([1, -1]) {
+            fields.set(label, "");
+            fields.set(amount, design::signed(n));
+        }
+        Self {
+            key: format!("tracker_{}", hermetic::new_uuid().simple()),
+            original: None,
+            initial: fields.clone(),
+            fields,
+        }
+    }
+
+    fn edit(key: &str, note: Uuid, piece: &Piece, def: &Definition) -> Self {
+        let mut fields = Fields::default();
+        fields.set(NAME, &def.name);
+        fields.set(GOAL, def.goal.map(|n| n.to_string()).unwrap_or_default());
+        if let Start::Value(start) = def.start {
+            fields.set(START, start.to_string());
+        }
+        let simple = |q: &super::Quick| match q.does {
+            Does::Add {
+                add: Amount::Number(n),
+                table: None,
+            } => Some(design::signed(n)),
+            _ => None,
+        };
+        if def.quick.len() <= BUTTONS.len() && def.quick.iter().all(|q| simple(q).is_some()) {
+            for (at, (label, amount)) in BUTTONS.into_iter().enumerate() {
+                let q = def.quick.get(at);
+                let number = q.and_then(simple).unwrap_or_default();
+                let name = q
+                    .filter(|q| q.label != number)
+                    .map_or("", |q| q.label.as_str());
+                fields.set(label, name);
+                fields.set(amount, number);
+            }
+        }
+        if def.marks.len() <= 1
+            && def
+                .marks
+                .iter()
+                .all(|m| m.changes.is_empty() && m.tables.is_empty() && !m.say.contains('\n'))
+        {
+            let mark = def.marks.first();
+            fields.set(AT, mark.map(|m| m.at.to_string()).unwrap_or_default());
+            fields.set(MESSAGE, mark.map(|m| m.say.as_str()).unwrap_or_default());
+        }
+        Self {
+            key: key.into(),
+            original: Some((note, piece.raw.clone())),
+            initial: fields.clone(),
+            fields,
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.fields != self.initial
+    }
+
+    pub fn name(&self) -> &str {
+        self.fields.get(NAME).unwrap_or_default().trim()
+    }
+
+    fn changes(&self) -> Result<Vec<(&'static str, Option<Value>)>, String> {
+        let text = |key| self.fields.get(key).unwrap_or_default().trim();
+        let changed =
+            |field| self.original.is_none() || self.fields.get(field) != self.initial.get(field);
+        let number = |key: Field| {
+            design::parse_signed(text(key))
+                .ok_or_else(|| format!("Enter a whole number for {}.", key.1))
+        };
+        let name = self.name();
+        if name.is_empty() {
+            return Err("Give the tracker a name.".into());
+        }
+        let mut changes = Vec::new();
+        if changed(NAME) {
+            changes.push(("name", Some(Value::from(name))));
+        }
+        if changed(START) {
+            changes.push(("start", Some(number(START)?.into())));
+        }
+        if changed(GOAL) {
+            let goal = (!text(GOAL).is_empty()).then(|| number(GOAL)).transpose()?;
+            changes.push(("goal", goal.map(Value::from)));
+        }
+        if BUTTONS.iter().any(|&(a, b)| changed(a) || changed(b)) {
+            let mut quick = Vec::new();
+            for (label, amount) in BUTTONS {
+                if text(label).is_empty() && text(amount).is_empty() {
+                    continue;
+                }
+                let n = number(amount)?;
+                let label = if text(label).is_empty() {
+                    design::signed(n)
+                } else {
+                    text(label).to_owned()
+                };
+                quick.push(mapping([("label", label.into()), ("add", n.into())]));
+            }
+            changes.push((
+                "quick",
+                (!quick.is_empty()).then_some(Value::Sequence(quick)),
+            ));
+        }
+        if changed(AT) || changed(MESSAGE) {
+            let mut marks = None;
+            if !text(AT).is_empty() || !text(MESSAGE).is_empty() {
+                let at = number(AT)?;
+                let say = if text(MESSAGE).is_empty() {
+                    format!("{name} reached {at}.")
+                } else {
+                    text(MESSAGE).to_owned()
+                };
+                let mark = mapping([("at", at.into()), ("say", say.into())]);
+                marks = Some(Value::Sequence(vec![mark]));
+            }
+            changes.push(("marks", marks));
+        }
+        Ok(changes)
+    }
+}
+
+fn check_removal(mut rules: Rules, key: &str) -> Result<(), String> {
+    rules.trackers.retain(|t| t.key != key);
+    for tracker in &rules.trackers {
+        if let Ok(def) = &tracker.def
+            && validate_definition(def, &rules).is_err()
+        {
+            return Err(format!(
+                "“{}” uses this tracker. Change that rule first.",
+                def.name
+            ));
+        }
+    }
+    for day in &rules.day_marks {
+        if let Ok(def) = &day.def
+            && validate_day_mark(def, &rules).is_err()
+        {
+            return Err(format!(
+                "“{}” uses this tracker. Change that rule first.",
+                def.title()
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl Splat {
+    fn members(&self, note: Uuid, key: &str) -> Result<Members, String> {
+        let index = self.lookup.index().ok_or(CHANGED)?;
+        let (entry, private) = index.note(note).ok_or(CHANGED)?;
+        if !private {
+            return Err(
+                "This tracker belongs to a package. Copy the rule into the campaign first.".into(),
+            );
+        }
+        let path = entry.path.clone();
+        if index.files_with_id(note).len() != 1 {
+            return Err(format!(
+                "There is another copy of {path}. Keep one copy first."
+            ));
+        }
+        if self.world_note_unsaved(note)
+            || self.library.dirty() && self.library.open_note().is_some_and(|n| n.path == path)
+        {
+            return Err(format!(
+                "Save or discard the other changes to {path} first."
+            ));
+        }
+        let campaign = self.campaigns.active_campaign().ok_or(CHANGED)?;
+        let file = library::note_path(&campaign.path, &path)?;
+        let text = std::fs::read_to_string(&file).map_err(|why| format!("{path}: {why}"))?;
+        let entry = Entry::parse(&path, &text).map_err(|why| format!("{path}: {why}"))?;
+        if entry.id != note || !super::is_house_rule_note(&entry) {
+            return Err(format!("{} changed. {CHANGED}", path));
+        }
+        Members::read(file, text, entry, key).map_err(|why| format!("{path}: {why}"))
+    }
+
+    fn checked_rules(&self) -> Result<Rules, String> {
+        let rules = self.trackers.rules_now();
+        if !rules.same_definitions(&self.trackers.rules) {
+            return Err(CHANGED.into());
+        }
+        Ok(rules)
+    }
+
+    pub(crate) fn edit_tracker(
+        &mut self,
+        note: Uuid,
+        key: &str,
+        delete: bool,
+    ) -> Result<(), String> {
+        if let Some(at) = self
+            .tracker_forms
+            .drafts
+            .iter()
+            .position(|form| form.key == key)
+        {
+            if delete {
+                return Err("Finish or discard the tracker draft first.".into());
+            }
+            self.tracker_forms.resume(at);
+            return Ok(());
+        }
+        let rules = self.checked_rules()?;
+        let def = rules.def(key).ok_or(CHANGED)?;
+        let members = self.members(note, key)?;
+        let piece = members.piece.as_ref().ok_or(CHANGED)?;
+        if delete {
+            let name = def.name.clone();
+            check_removal(rules, key)?;
+            let old = piece.clone();
+            members.write(key, None)?;
+            let result = format!("Deleted “{name}”.");
+            self.tracker_change(note, key, Some(old), None, None, result);
+        } else {
+            self.tracker_forms.begin(Form::edit(key, note, piece, def));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn save_tracker(&mut self) -> Result<String, String> {
+        let form = &self.tracker_forms.drafts[self.tracker_forms.open.ok_or(CHANGED)?];
+        let key = form.key.clone();
+        let rules = self.checked_rules()?;
+        let changes = form.changes()?;
+        if changes.is_empty() {
+            self.tracker_forms.close(true);
+            return Ok(key);
+        }
+        let index = self.lookup.index().ok_or(CHANGED)?;
+        let note = match &form.original {
+            Some((id, _)) => {
+                if !rules
+                    .trackers
+                    .iter()
+                    .any(|t| t.key == key && t.note == *id && t.def.is_ok())
+                {
+                    return Err(CHANGED.into());
+                }
+                Some(*id)
+            }
+            None => rules
+                .trackers
+                .iter()
+                .map(|t| t.note)
+                .chain(rules.empty_notes.iter().map(|(id, _)| *id))
+                .chain(rules.day_marks.iter().map(|d| d.note))
+                .find(|id| {
+                    index.note(*id).is_some_and(|(note, owned)| {
+                        owned
+                            && note
+                                .fields
+                                .get("splat_members")
+                                .and_then(Value::as_mapping)
+                                .is_some_and(|m| !m.is_empty())
+                    })
+                }),
+        };
+        let validate = |value: &Value| {
+            let def: Definition =
+                serde_yaml_ng::from_value(value.clone()).map_err(|why| why.to_string())?;
+            validate_definition(&def, &rules)
+        };
+        let (note, before, after, made) = if let Some(note) = note {
+            let members = self.members(note, &key)?;
+            let before = members.piece.clone();
+            if before.as_ref().map(|piece| &piece.raw) != form.original.as_ref().map(|(_, raw)| raw)
+            {
+                return Err(format!(
+                    "{} changed. Your draft is still here.",
+                    members.entry.path
+                ));
+            }
+            let after = match &before {
+                Some(old) => old.edit(&changes)?,
+                None => members.add(&key, new_value(changes))?,
+            };
+            validate(&after.value)?;
+            members.write(&key, Some(&after))?;
+            (note, before, after, None)
+        } else {
+            let value = new_value(changes);
+            validate(&value)?;
+            let after = Piece::new(&key, value.clone(), 2)?;
+            let data = mapping([("trackers", mapping([(&key, value)]))]);
+            let campaign = self.campaigns.active_campaign().ok_or(CHANGED)?;
+            if let Some(reason) = self.encounters.make_house_rule_blocked() {
+                return Err(reason.into());
+            }
+            let made = splat_encounters_ui::encounter_settings::make_house_rule_note(
+                &campaign,
+                Some(data),
+            )?;
+            (made.entry.id, None, after, Some(made.act))
+        };
+        let word = if before.is_some() {
+            "Updated"
+        } else {
+            "Created"
+        };
+        let message = format!("{word} “{}”.", form.name());
+        self.tracker_forms.close(true);
+        self.tracker_change(note, &key, before, Some(after), made, message);
+        Ok(key)
+    }
+
+    fn tracker_change(
+        &mut self,
+        note: Uuid,
+        key: &str,
+        before: Option<Piece>,
+        after: Option<Piece>,
+        made: Option<file_batch::FileAct>,
+        message: String,
+    ) {
+        let key = key.to_owned();
+        let undo = match (&before, &after) {
+            (None, _) => "Undo new tracker",
+            (_, None) => "Undo delete tracker",
+            _ => "Undo edit tracker",
+        };
+        self.tracker_forms
+            .acts
+            .done(key.clone(), message, undo, move |app| {
+                let members = app.members(note, &key)?;
+                if members.piece.as_ref().map(|p| &p.raw) != after.as_ref().map(|p| &p.raw) {
+                    return Err(format!(
+                        "{} changed. The tracker stayed as it is.",
+                        members.entry.path
+                    ));
+                }
+                let rules = app.checked_rules()?;
+                if before.is_none() {
+                    check_removal(rules, &key)?;
+                } else if after.is_none()
+                    && (rules.trackers.iter().any(|t| t.key == key)
+                        || rules.day_marks.iter().any(|d| d.key == key))
+                {
+                    return Err("Another rule now uses that tracker’s key.".into());
+                }
+                if let Some(made) = &made
+                    && !made.superseded()
+                    && made.verify().is_ok()
+                {
+                    made.undo()?;
+                } else {
+                    members.write(&key, before.as_ref())?;
+                }
+                app.tracker_changed();
+                Ok(())
+            });
+        self.tracker_changed();
+    }
+
+    fn tracker_changed(&mut self) {
+        self.read_files_again();
+        self.encounters.reload();
+    }
+}
+
+fn new_value(changes: Vec<(&str, Option<Value>)>) -> Value {
+    Value::Mapping(
+        changes
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.into(), v?)))
+            .collect(),
+    )
+}

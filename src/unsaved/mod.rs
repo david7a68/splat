@@ -186,6 +186,7 @@ impl Splat {
         self.party.recover(drafts);
         pages.screen.recover(drafts);
         self.trackers.recover(drafts);
+        self.tracker_forms.recover(drafts);
     }
 
     pub(crate) fn flush_for_close(&mut self) {

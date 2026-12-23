@@ -363,7 +363,7 @@ impl Trackers {
         }
     }
 
-    fn rules_now(&self) -> Rules {
+    pub fn rules_now(&self) -> Rules {
         match (&self.campaign, &self.manifest, &self.index) {
             (Some(campaign), Some(Ok(manifest)), Some(index)) => {
                 rules_on_disk(campaign, manifest, index.as_ref())

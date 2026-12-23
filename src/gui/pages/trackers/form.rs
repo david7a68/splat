@@ -1,0 +1,209 @@
+//! Make a tracker, or edit one in its house rule note.
+use super::{State, name_id, warning};
+use crate::gui::{SplatRoot, icons, kit, theme::S};
+use crate::trackers::form::{AT, BUTTONS, Field, Form, GOAL, MESSAGE, NAME, START};
+use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
+use uuid::Uuid;
+
+const NEW: &str = "tracker-new";
+
+pub(super) fn focus(root: &SplatRoot, id: ElementId) {
+    let state = &root.pages.trackers;
+    state.last.replace(Some(id));
+    state.resume.set(true);
+}
+
+pub(super) fn new(cx: &Context<SplatRoot>) -> kit::Button {
+    kit::Button::secondary(NEW, "New tracker")
+        .icon(icons::ADD)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.tracker_forms.begin(Form::new());
+            root.pages.trackers.focus_name = true;
+        }))
+}
+
+pub(super) fn drafts(
+    root: &SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    root.app
+        .tracker_forms
+        .drafts
+        .iter()
+        .enumerate()
+        .map(|(at, form)| {
+            let name = form.name();
+            let title = if name.is_empty() { "New tracker" } else { name };
+            let id = name_id(format!("tracker-draft-{}", form.key));
+            let handle = root.pages.trackers.stop(&id, window, cx);
+            let button = kit::Button::quiet(id, format!("Draft · {title}"))
+                .focus_handle(&handle)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.tracker_forms.resume(at);
+                    root.pages.trackers.focus_name = true;
+                }));
+            kit::button::line([button]).into_any_element()
+        })
+        .collect()
+}
+
+pub(super) fn trigger(key: &str) -> ElementId {
+    name_id(format!("tracker-more-{key}"))
+}
+
+pub(super) fn menu(
+    state: &State,
+    note: Uuid,
+    key: &str,
+    name: &str,
+    neighbour: Option<&String>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
+    let id = trigger(key);
+    let back = state.resume.get() && state.last.borrow().as_ref() == Some(&id);
+    let handle = state.stop(&id, window, cx);
+    let button = kit::IconButton::more(id, name).track(&handle);
+    let action = |delete| {
+        let next = neighbour.map_or_else(|| NEW.into(), |next| trigger(next));
+        let key = key.to_owned();
+        kit::clicked(cx, move |root| {
+            match root.app.edit_tracker(note, &key, delete) {
+                Err(error) => root.app.tracker_forms.acts.refuse(error),
+                Ok(()) if delete => focus(root, next.clone()),
+                Ok(()) => root.pages.trackers.focus_name = true,
+            }
+        })
+    };
+    let menu = kit::MenuButton::icon(name_id(format!("tracker-menu-{key}")), button)
+        .item(kit::MenuItem::new("Edit tracker…").on_click(action(false)))
+        .item(
+            kit::MenuItem::new("Open note")
+                .on_click(kit::clicked(cx, move |root| root.app.lookup.open_id(note))),
+        )
+        .item(
+            kit::MenuItem::new("Delete tracker")
+                .removal()
+                .on_click(action(true)),
+        );
+    div()
+        .flex_none()
+        .child(menu)
+        .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+}
+
+fn close(root: &mut SplatRoot) {
+    let forms = &mut root.app.tracker_forms;
+    let Some(at) = forms.open else {
+        return;
+    };
+    let form = &forms.drafts[at];
+    let draft = name_id(format!("tracker-draft-{}", form.key));
+    let id = if form.dirty() && root.pages.trackers.last.borrow().as_ref() == Some(&draft) {
+        draft
+    } else {
+        form.original
+            .as_ref()
+            .map_or_else(|| NEW.into(), |_| trigger(&form.key))
+    };
+    forms.close(false);
+    focus(root, id);
+}
+
+fn save(root: &mut SplatRoot) {
+    match root.app.save_tracker() {
+        Err(error) => root.app.tracker_forms.error = Some(error),
+        Ok(key) => {
+            root.pages.trackers.find.clear();
+            root.pages.trackers.more_folded = false;
+            root.pages.trackers.saved = Some(key);
+            focus(root, NEW.into());
+        }
+    }
+}
+
+pub(crate) fn dialog(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let forms = &root.app.tracker_forms;
+    let form = forms.drafts.get(forms.open?)?;
+    let focus_name = std::mem::take(&mut root.pages.trackers.focus_name);
+    let field = |field: Field, hint: &'static str| {
+        let label = field.1;
+        let input = kit::TextField::new(
+            name_id(format!("tracker-field-{label}")),
+            form.fields.get(field).unwrap_or_default().to_owned(),
+        )
+        .name(label)
+        .placeholder(hint)
+        .focus_selected(label == "Name" && focus_name)
+        .on_change(kit::on_edit(cx, move |root, text: &str| {
+            root.app.tracker_forms.type_in(field, text)
+        }))
+        .on_escape(kit::on_act(cx, close))
+        .on_enter(kit::on_act(cx, save));
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(kit::field(label, None, None, input))
+    };
+    let title = if form.original.is_none() {
+        "New tracker"
+    } else {
+        "Edit tracker"
+    };
+    let mut numbers = kit::h_flex().gap(S);
+    if form.fields.get(START).is_some() {
+        numbers = numbers.child(field(START, "0"));
+    }
+    let mut dialog = kit::Dialog::new("tracker-form", title)
+        .child(kit::h_flex().child(field(NAME, "Suspicion")))
+        .child(numbers.child(field(GOAL, "Optional")));
+    if form.fields.get(BUTTONS[0].0).is_some() {
+        for (label, amount) in BUTTONS {
+            dialog = dialog.child(
+                kit::h_flex()
+                    .gap(S)
+                    .child(field(label, "Use the number"))
+                    .child(field(amount, "Optional")),
+            );
+        }
+    }
+    if form.fields.get(AT).is_some() {
+        dialog = dialog.child(
+            kit::h_flex()
+                .gap(S)
+                .child(field(AT, "Optional"))
+                .child(field(MESSAGE, "Optional")),
+        );
+    }
+    if [START, BUTTONS[0].0, AT]
+        .iter()
+        .any(|&f| form.fields.get(f).is_none())
+    {
+        dialog = dialog.child(kit::help("Edit the other settings in the house rule note."));
+    }
+    dialog = dialog
+        .children(forms.error.clone().map(warning))
+        .on_escape(kit::on_act(cx, close))
+        .on_save(kit::on_act(cx, save))
+        .action(kit::Button::quiet("tracker-close", "Close").on_click(kit::clicked(cx, close)))
+        .action(
+            kit::Button::primary("tracker-save", "Save tracker").on_click(kit::clicked(cx, save)),
+        );
+    if form.dirty() {
+        dialog = dialog.action(
+            kit::Button::destructive("tracker-discard", "Discard draft").on_click(kit::clicked(
+                cx,
+                |root| {
+                    root.app.tracker_forms.discard();
+                    focus(root, NEW.into());
+                },
+            )),
+        );
+    }
+    Some(dialog.present(window, cx))
+}

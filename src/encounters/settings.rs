@@ -609,7 +609,7 @@ impl Encounters {
         if let Some(reason) = self.make_house_rule_blocked() {
             return Err(reason.to_owned());
         }
-        let made = crate::encounter_settings::make_house_rule_note(active)?;
+        let made = crate::encounter_settings::make_house_rule_note(active, None)?;
         let words = format!("Made {} and put it in play.", made.entry.name);
         let (act, id) = (made.act, made.entry.id);
         let undo = "Undo add house rule note";

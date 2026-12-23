@@ -2,6 +2,9 @@ use crate::{lookup::ContentIndex, persistence::Campaign, timeline::Book};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[path = "form.rs"]
+pub(crate) mod form;
+
 pub use splat_trackers::trackers::*;
 
 pub fn clock(book: &Book) -> Clock<'_> {

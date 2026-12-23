@@ -210,23 +210,39 @@ fn the_first_house_rule() {
     shell.click("id:nav-lookup");
     assert!(shell.lookup_open() && !shell.trackers_open());
     shell.press("ctrl-t");
-    expect_focus(&mut shell, MAKE_HOUSE_RULE);
+    expect_focus(&mut shell, "New tracker");
     shell.capture("trackers__00-no-house-rules__1200x800");
     let root = shell.campaign().path;
     let manifest = fs::read(root.join("Campaign.md")).unwrap();
-    shell.click(MAKE_HOUSE_RULE);
+    shell.press("enter");
+    shell.type_text("Suspicion");
+    shell.type_in("Goal", "6");
+    shell.type_in("Remind me at", "1");
+    shell.type_in("Message", "Send a guard");
+    shell.press("escape");
+    shell = shell.reopen("trackers-empty");
+    shell.open_draft("Tracker drafts");
+    shell.click("Draft · Suspicion");
+    shell.capture_step("tracker-form__resume");
+    shell.press("ctrl-s");
     assert!(shell.read_app(|app| app.trackers.in_play()));
-    shell.expect_bounds("Good deed", "Trackers shows the example tracker");
-    shell.expect_unclipped("Edit rule");
+    let note = root.join("House rules.md");
+    let words = fs::read_to_string(&note).unwrap();
+    assert!(
+        words.contains("name: Suspicion") && words.contains("goal: 6"),
+        "{words}"
+    );
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
-    shell.click("Undo add house rule note");
+    shell.click("Undo new tracker");
     assert!(!root.join("House rules.md").exists());
     assert_eq!(fs::read(root.join("Campaign.md")).unwrap(), manifest);
 
-    // The same step in Rules and runs. Switched off, the note is there to turn on.
+    // Rules and runs still offers the example. Switched off, the note is there to turn on.
     run_settings(&mut shell);
     let make = format!("id:run-make-rule-{}", shell.campaign().id);
     shell.click(&make);
+    shell.expect_bounds("Good deed", "Trackers shows the example tracker");
+    shell.expect_unclipped("Edit rule");
     assert_eq!(shell.page(), crate::Page::Campaign);
     shell.expect_bounds(
         "Undo add house rule note",
@@ -241,6 +257,61 @@ fn the_first_house_rule() {
     shell.expect_no_target(MAKE_HOUSE_RULE, "there is a note to turn on");
     shell.click(RULES_ROUTE);
     assert_eq!(shell.page(), crate::Page::Campaign);
+}
+
+#[test]
+fn change_a_tracker() {
+    let mut shell = Shell::new("tracker-changes", Seed::Campaign);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.press("ctrl-t");
+    shell.click("New tracker");
+    shell.type_text("Suspicion");
+    shell.type_in("Remind me at", "1");
+    shell.type_in("Message", "Send a guard");
+    shell.click("Save tracker");
+    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.click("+1");
+    let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), view.size.height));
+    shell.scroll(view.center(), up, gpui::Modifiers::default());
+    shell.expect_unclipped("Done: Send a guard");
+    let note = shell.campaign().path.join("House rules.md");
+    let read = || fs::read_to_string(&note).unwrap();
+    let original = read().replace("start: 0", "start: 0 # Keep the count");
+    fs::write(&note, &original).unwrap();
+    shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+    shell.type_text("Alarm");
+    shell.press("enter");
+    assert_eq!(
+        read(),
+        original.replace("Suspicion", "Alarm"),
+        "rename alone"
+    );
+    shell.click("New tracker");
+    shell.type_text("Rations");
+    shell.press("enter");
+    shell.click_through(&["1 older result", "Undo edit tracker"]);
+    let both = read();
+    assert!(
+        both.contains("name: Rations")
+            && both.contains("name: Suspicion")
+            && !both.contains("Alarm"),
+        "{both}"
+    );
+    shell.choose_menu("More actions for Rations", "Delete tracker");
+    assert_eq!(read(), original, "remove only Rations");
+    expect_focus(&mut shell, "More actions for Suspicion");
+    shell.click("Undo delete tracker");
+    assert_eq!(read(), both, "restore Rations");
+    shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+    shell.type_text("Patrols");
+    let outside = both.replace("Suspicion", "Guards");
+    fs::write(&note, &outside).unwrap();
+    shell.press("enter");
+    assert!(
+        shell.has_text(|s| s.contains("changed")) && read() == outside,
+        "outside edit wins"
+    );
 }
 
 /// Acts with their results: each tracker line keeps its own last Undo.
@@ -635,6 +706,10 @@ fn tracker_panel_layout() {
             shell.capture_step("tracker-panel__notice");
             press_in_place(shell, "Eat", 0);
             shell.capture_step("tracker-panel__held");
+            shell.choose_menu("More actions for Rations", "Edit tracker…");
+            shell.expect_unclipped("Save tracker");
+            shell.capture_step("tracker-form__edit");
+            shell.press("escape");
             // The search: a line, a tracker, a day mark, nothing.
             shell.type_in("Find a tracker", "key");
             shell.expect_unclipped("Set value: Seals · Keyring");

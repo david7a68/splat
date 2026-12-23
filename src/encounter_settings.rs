@@ -653,7 +653,7 @@ pub fn house_rule_note_text(id: Uuid, name: &str) -> String {
     format!(
         "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: rule\nsplat_name: {name}\n---\n\n\
 # {name}\n\n\
-Trackers for this campaign. Renown is an example: rename it, change its actions or add more.\n\n\
+Trackers for this campaign.\n\n\
 > [!note]- Splat data (edit in Splat)\n\
 > <!-- splat:yaml path=splat_members -->\n\
 > \n\
@@ -686,16 +686,23 @@ Trackers for this campaign. Renown is an example: rename it, change its actions 
 #[derive(Clone, Debug)]
 pub struct MadeRule {
     pub entry: Entry,
-    pub(crate) act: crate::file_batch::FileAct,
+    pub act: crate::file_batch::FileAct,
 }
 
-pub fn make_house_rule_note(campaign: &Campaign) -> Result<MadeRule, String> {
+pub fn make_house_rule_note(
+    campaign: &Campaign,
+    members: Option<Value>,
+) -> Result<MadeRule, String> {
     let id = crate::hermetic::new_uuid();
     let path = |name: &str| note_path(&campaign.path, &format!("{name}.md"));
     let taken = |name: &str| path(name).is_ok_and(|path| path.exists());
     let name = crate::encounters::matching_name(HOUSE_RULE_NOTE, taken);
     let note = path(&name)?;
-    let note_text = house_rule_note_text(id, &name);
+    let mut note_text = house_rule_note_text(id, &name);
+    if let Some(members) = members {
+        note_text =
+            splat::content::formats::patch_model(&note_text, &[("splat_members", Some(members))])?;
+    }
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
     let mut in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;

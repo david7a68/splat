@@ -187,7 +187,7 @@ pub struct Report {
     pub limitations: Vec<String>,
 }
 
-fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
+pub fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
     Value::Mapping(items.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
 
@@ -988,12 +988,18 @@ fn inline_value(line: &str, value: &Value) -> Option<String> {
 }
 
 pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
-    use std::borrow::Cow;
     let text = crate::normalise_line_endings(text);
     let raw = text.trim_start_matches('\u{feff}');
     let prefix = &text[..text.len() - raw.len()];
     let raw = raw.strip_prefix("---\n").ok_or("Missing frontmatter")?;
     let (front, _) = raw.split_once("\n---").ok_or("Missing frontmatter end")?;
+    let body = patch_mapping(front, changes)?;
+    Ok(format!("{prefix}---\n{body}{}", &raw[front.len() + 1..]))
+}
+
+/// Patch a block of YAML without reformatting the fields that did not change.
+pub fn patch_mapping(front: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
+    use std::borrow::Cow;
     let original: Value = serde_yaml_ng::from_str(front).map_err(|e| e.to_string())?;
     let source = original
         .as_mapping()
@@ -1058,16 +1064,12 @@ pub fn patch_fields(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Str
     if front == "{}" && !append.is_empty() {
         lines.clear();
     }
-    let mut output = format!("{prefix}---\n");
+    let mut output = String::new();
     for line in lines.into_iter().flatten().chain(append) {
         output.push_str(&line);
         output.push('\n');
     }
-    output.push_str(&raw[front.len() + 1..]);
-    let (next, _) = output[prefix.len() + 4..]
-        .split_once("\n---")
-        .ok_or("Missing frontmatter end")?;
-    let checked: Mapping = serde_yaml_ng::from_str(next).map_err(|e| e.to_string())?;
+    let checked: Mapping = serde_yaml_ng::from_str(&output).map_err(|e| e.to_string())?;
     if checked != expected {
         return Err("Edit changed another property. The file was kept.".into());
     }
