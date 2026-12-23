@@ -71,6 +71,9 @@ impl Input {
 pub(crate) struct Match {
     pub block: usize,
     pub place: Place,
+    /// Where its first letter stands in the source. It tells a match from the others in its row.
+    pub start: usize,
+    /// The place to scroll to. The cells of a row share it.
     pub anchor: usize,
     /// The bytes a replace changes. None when the source does not hold the words as drawn.
     pub source: Option<Range<usize>>,
@@ -80,21 +83,16 @@ impl Match {
     pub(in crate::gui::kit) fn new(
         block: usize,
         place: Place,
-        anchor: usize,
+        start: usize,
         source: Option<Range<usize>>,
     ) -> Self {
         Self {
             block,
             place,
-            anchor,
+            start,
+            anchor: start,
             source,
         }
-    }
-
-    /// Cells on one row share an anchor. This tells their matches apart.
-    pub(crate) fn start(&self) -> usize {
-        let source = self.source.as_ref();
-        source.map_or(self.anchor, |source| source.start)
     }
 }
 
@@ -188,8 +186,8 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
     let count = |words: &str| in_words(words, &[], query).len();
     let input_matches = |found: &mut Vec<Match>, block, hole: Range<usize>| {
         for (range, source) in shown.in_input(&hole, &within, query) {
-            let anchor = range.start;
-            found.push(Match::new(block, Place::Source(range), anchor, source));
+            let start = range.start;
+            found.push(Match::new(block, Place::Source(range), start, source));
         }
     };
     for (at, block) in shown.blocks.iter().enumerate() {
@@ -209,17 +207,17 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
             Block::Paragraph(paragraph) => {
                 let words = &paragraph.words;
                 for bytes in searched(words, query) {
-                    let anchor = words.source.at(bytes.start, false).filter(|at| inside(*at));
-                    let Some(anchor) = anchor else { continue };
+                    let start = words.source.at(bytes.start, false).filter(|at| inside(*at));
+                    let Some(start) = start else { continue };
                     let source =
                         exact_source(&words.source, &words.text, bytes.clone(), shown.source);
-                    found.push(Match::new(at, Place::Words(bytes), anchor, source));
+                    found.push(Match::new(at, Place::Words(bytes), start, source));
                 }
                 continue;
             }
             Block::Table(table) => {
                 let rows = source.rows.iter().enumerate();
-                for (row, start) in rows.filter(|(_, at)| inside(**at)) {
+                for (row, anchor) in rows.filter(|(_, at)| inside(**at)) {
                     for position in 0..table.columns {
                         let place = Place::Cell { row, position };
                         let open = cell.is_some_and(|cell| {
@@ -234,11 +232,14 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         let Some(cell) = table.cell(row, position) else {
                             continue;
                         };
-                        let text = &cell.words.text;
+                        let (text, map) = (&cell.words.text, &cell.words.source);
                         for bytes in in_words(text, &[], query) {
-                            let source =
-                                exact_source(&cell.words.source, text, bytes, shown.source);
-                            found.push(Match::new(at, place.clone(), *start, source));
+                            let start = map.at(bytes.start, false).unwrap_or(*anchor);
+                            let source = exact_source(map, text, bytes, shown.source);
+                            found.push(Match {
+                                anchor: *anchor,
+                                ..Match::new(at, place.clone(), start, source)
+                            });
                         }
                     }
                 }

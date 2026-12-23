@@ -1004,7 +1004,10 @@ impl Shell {
             let widths = sizes.map(|size| kit::measure::width(window, *size, label));
             widths.collect::<Vec<_>>()
         });
-        let one_line = to.size.height < px(30.) && (texts.len() > 1 || !icon);
+        // A title is as high as two small lines. Its words fit in one.
+        let title = self.in_window(|window, _| kit::measure::width(window, Type::Display, label));
+        let line = to.size.height < px(30.) || title <= last.size.width + px(5.);
+        let one_line = line && (texts.len() > 1 || !icon);
         let ends = !one_line || widths.iter().any(|width| near(to.size.width, *width));
         let ends = ends && near(to.bottom(), last.bottom());
         (texts.len() != marks.len() || !starts || !ends)

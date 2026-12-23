@@ -1464,31 +1464,6 @@ fn find_and_replace_in_the_note() {
         bench.press("escape");
         bench.expect_words(after);
     }
-    // Each cell of a row comes in turn, after a change and after a skip. Words that Replace wrote do not.
-    let table = |first: &str, last: &str| {
-        format!("Road.\n\n| A | B |\n|---|---|\n| {first} | **gate** watch |\n| {last} | x |")
-    };
-    let cell = "gate watch";
-    for (with, new, count) in [
-        ("barge", "barge", "1 of 2"),
-        ("gate watch tower", "gate watch tower", "2 of 3"),
-        ("a|b", cell, "2 of 3"),
-    ] {
-        bench.set(&format!("‸{}", table(cell, cell)));
-        bench.press("ctrl-f");
-        bench.type_text(cell);
-        bench.press("ctrl-h");
-        bench.replace_in("Replace with", with);
-        bench.click("Replace");
-        bench.click("Previous match");
-        bench.click("Next match");
-        assert!(bench.shows_text(count), "after {with}: {count}");
-        for last in [cell, new] {
-            bench.click("Replace");
-            bench.expect_words(&table(new, last));
-        }
-        bench.press("escape");
-    }
     bench.set("‸The ferry waits. The **ferry** sinks.\n\n- One ferry");
     bench.press("ctrl-h");
     bench.type_text("ferry");
@@ -1505,6 +1480,89 @@ fn find_and_replace_in_the_note() {
     bench.update(move |_, window, cx| note.focus(window, cx));
     bench.press("ctrl-z");
     bench.expect_words("The ferry waits. The **barge** sinks.\n\n- One ferry");
+}
+
+/// Each kind of words with each kind of new words. The match after Replace is the first one from the
+/// end of the new words. After a skip, it is the next one.
+#[test]
+fn replace_goes_to_the_first_match_after_its_words() {
+    // Where `gate watch` shows, by its first letter in the raw note, and whether a mark is in it.
+    let shown = |note: &str| {
+        let gates = note.match_indices("gate").map(|(at, _)| at);
+        let whole = gates.filter_map(|at| match &note[at + 4..] {
+            rest if rest.starts_with(" watch") => Some((at, false)),
+            rest if rest.starts_with("** watch") => Some((at, true)),
+            _ => None,
+        });
+        whole.collect::<Vec<_>>()
+    };
+    let row = |row: &str| format!("Road.\n\n| A | B |\n|---|---|\n{row}\n| gate watch | x |");
+    let mut bench = Bench::new("note-replace");
+    for (kind, note) in [
+        (
+            "a paragraph",
+            "The gate watch watch, a gate watch and a gate watch.".to_owned(),
+        ),
+        (
+            "two paragraphs",
+            "Road.\n\nThe gate watch watch.\n\nA gate watch.".to_owned(),
+        ),
+        ("two cells", row("| gate watch watch | gate watch |")),
+        (
+            "a cell with a mark",
+            row("| gate watch watch | **gate** watch |"),
+        ),
+        (
+            "a list",
+            "Road.\n\n- gate watch watch\n- The gate watch".to_owned(),
+        ),
+    ] {
+        for with in [
+            "barge",
+            "",
+            "gate watch tower",
+            "**gate** watch",
+            // It joins with the next word to a new match.
+            "the gate",
+            // A cell does not take a bar.
+            "a|b",
+        ] {
+            let case = format!("{kind}, {with:?}");
+            let mut note = note.clone();
+            bench.set(&format!("‸{note}"));
+            bench.press("ctrl-f");
+            bench.type_text("gate watch");
+            bench.press("ctrl-h");
+            bench.replace_in("Replace with", with);
+            let (mut next, mut presses) = (0, 0);
+            loop {
+                let found = shown(&note);
+                let current = found.iter().position(|(at, _)| *at >= next);
+                if let Some(at) = current {
+                    // A step back and forth shows the count again.
+                    bench.click("Previous match");
+                    bench.click("Next match");
+                    let count = format!("{} of {}", at + 1, found.len());
+                    assert!(bench.shows_text(&count), "{case}: {count}");
+                }
+                bench.click("Replace");
+                let Some((at, marked)) = current.map(|at| found[at]) else {
+                    break;
+                };
+                presses += 1;
+                if marked || with.contains('|') && note.contains("---") {
+                    next = at + 1;
+                } else {
+                    note.replace_range(at..at + "gate watch".len(), with);
+                    next = at + with.len();
+                }
+                assert_eq!(bench.words(), note, "{case}, press {presses}");
+            }
+            assert_eq!(bench.words(), note, "{case}: no match is left");
+            assert!(presses >= 2, "{case}: {presses}");
+            bench.press("escape");
+        }
+    }
 }
 
 /// A campaign with two notes of one name, a note with a heading, and a book's creature.
