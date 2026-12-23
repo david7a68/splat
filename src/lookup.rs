@@ -567,6 +567,19 @@ fn file_keys(path: &str) -> [String; 2] {
     [stem, path]
 }
 
+/// The shortest end of a path that only it has among `all`.
+pub fn own_end<'a>(path: &'a str, all: &[&str]) -> Option<&'a str> {
+    let only = |end: &&str| {
+        let ends = |other: &&&str| {
+            let rest = other.strip_suffix(end);
+            rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+        };
+        !end.is_empty() && all.iter().filter(ends).count() == 1
+    };
+    let starts = path.rmatch_indices('/').map(|(slash, _)| slash + 1);
+    starts.chain([0]).map(|start| &path[start..]).find(only)
+}
+
 fn in_index(entry: &Entry) -> bool {
     !["package", "campaign", "reference"].contains(&entry.kind.as_str())
 }
@@ -1203,17 +1216,7 @@ impl ContentIndex {
         if !own(&at) || folders.len() < 2 {
             return None;
         }
-        let only = |end: &&str| {
-            let ends = |other: &&&str| {
-                let rest = other.strip_suffix(end);
-                rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
-            };
-            !end.is_empty() && folders.iter().filter(ends).count() == 1
-        };
-        let here = folder(at);
-        let starts = here.rmatch_indices('/').map(|(slash, _)| slash + 1);
-        let mut ends = starts.chain([0]).map(|start| &here[start..]);
-        Some(ends.find(only).unwrap_or(path(at)))
+        Some(own_end(folder(at), &folders).unwrap_or(path(at)))
     }
     pub(crate) fn plain_properties(&self, path: &str) -> Option<&Arc<world::properties::Cached>> {
         let item = &self.items[self.position(world::note_id(path))?];

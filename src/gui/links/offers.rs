@@ -1,8 +1,9 @@
 //! The rows of a link picker. Every list that offers notes to link takes its rows from here.
-use super::{NoteKey, SPLAT_ONLY, event_row, note_key, note_row};
+use super::{NoteKey, event_row, note_key, note_row};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{PickerRow, picker::Detail};
-use crate::lookup::{ContentIndex, NoteFile, card::Destination, panel_view::Shown};
+use crate::lookup::card::{Destination, first_words};
+use crate::lookup::{ContentIndex, Item, NoteFile, own_end, panel_view::Shown};
 use crate::timeline::EventNames;
 use crate::world::{Role, visible_links};
 use std::cmp::Reverse;
@@ -108,7 +109,7 @@ impl Offers {
             match at {
                 At::Note(_, at) => {
                     notes.push(*at);
-                    offers.add(index, *at, named_row(index, *at, words));
+                    offers.rows.extend(named_row(index, *at, words));
                 }
                 At::Event(Reverse(at)) => {
                     let row = events.and_then(|events| event_row(events, *at));
@@ -125,12 +126,12 @@ impl Offers {
                     break;
                 }
                 let book = !index.items[at].is_private();
-                offers.add(index, at, note_row(index, at));
+                offers.rows.extend(note_row(index, at));
                 books.resize(offers.rows.len(), book);
             }
         }
         offers.more = books.len() > BEST;
-        offers.tell_apart(events);
+        offers.tell_apart(index, events);
         offers.rows.truncate(BEST);
         books.truncate(BEST);
         // The first part ends with the campaign's own names, else with the names of the books.
@@ -146,36 +147,33 @@ impl Offers {
         offers
     }
 
-    /// The text of a rule that a book repeats is one row. Everything else has a row of its own.
-    fn add(&mut self, index: &ContentIndex, at: usize, row: Option<PickerRow<NoteKey>>) {
-        let item = &index.items[at];
-        let rule = !item.is_private() && item.entry.kind == "rule";
-        let again = |row: &_| rule && self.rows.iter().any(|other| alike(row, other));
-        let row = row.filter(|row| !again(row));
-        self.rows.extend(row);
-    }
-
-    /// Rows that look the same show their file, or the number that the Timeline gives the event.
-    fn tell_apart(&mut self, events: Option<&EventNames>) {
-        let rows = self.rows.iter().enumerate();
-        let twin = |row| self.rows.iter().filter(|other| alike(row, other)).count() > 1;
-        let twins: Vec<_> = rows
-            .filter(|(_, row)| twin(row))
-            .map(|(at, _)| at)
-            .collect();
-        for at in twins {
-            let row = &mut self.rows[at];
-            let own = match &row.key {
-                NoteKey::File { path, .. } => Some(path.to_string()),
-                NoteKey::Event { id } => {
-                    let place = events.and_then(|events| events.place(id));
-                    place.map(|place| format!("Event {}", place + 1))
-                }
-            };
+    /// Rows that would look the same say first what differs: the number that the Timeline gives an
+    /// event, the words of a rule, the file of another entry.
+    fn tell_apart(&mut self, index: &ContentIndex, events: Option<&EventNames>) {
+        let item = |row: &PickerRow<NoteKey>| match &row.key {
+            NoteKey::File { id, path } => Some(&*index.items[index.at_file(*id, path)?]),
+            NoteKey::Event { .. } => None,
+        };
+        let own = |row: &PickerRow<NoteKey>| {
+            let look = |row: &PickerRow<NoteKey>| (row.words.clone(), row.detail.clone());
+            let all = self.rows.iter().filter(|other| look(other) == look(row));
+            if all.clone().count() < 2 {
+                return None;
+            }
+            if let NoteKey::Event { id } = &row.key {
+                return Some(format!("Event {}", events?.place(id)? + 1));
+            }
+            let (item, all) = (item(row)?, all.filter_map(item).collect::<Vec<_>>());
+            let words = (item.entry.kind == "rule").then(|| own_words(item, &all));
+            let paths: Vec<_> = all.iter().map(|item| item.entry.path.as_str()).collect();
+            let path = &item.entry.path;
+            let file = || own_end(path, &paths).unwrap_or(path).to_owned();
+            Some(words.flatten().unwrap_or_else(file))
+        };
+        let own: Vec<_> = self.rows.iter().map(own).collect();
+        for (row, own) in self.rows.iter_mut().zip(own) {
             if let (Some(own), Some(Detail::Words(detail))) = (own, &mut row.detail) {
-                let rest = detail.strip_prefix(SPLAT_ONLY);
-                let only = if rest.is_some() { SPLAT_ONLY } else { "" };
-                *detail = format!("{only}{own} · {}", rest.unwrap_or(detail)).into();
+                *detail = format!("{own} · {detail}").into();
             }
         }
     }
@@ -190,8 +188,20 @@ impl Offers {
     }
 }
 
-fn alike(row: &PickerRow<NoteKey>, other: &PickerRow<NoteKey>) -> bool {
-    (&row.words, &row.detail) == (&other.words, &other.detail)
+/// The first words of an entry, from the first one that differs from the others in `all`.
+fn own_words(item: &Item, all: &[&Item]) -> Option<String> {
+    let words = first_words(item);
+    let same = |other: &&Item| {
+        let mut both = words.char_indices().zip(first_words(other).chars());
+        let differs = both.find(|((_, own), other)| own != other);
+        differs.map(|((at, _), _)| at)
+    };
+    let others = all.iter().filter(|other| !std::ptr::eq(**other, item));
+    let same = others.map(same).collect::<Option<Vec<_>>>()?;
+    let start = words[..same.into_iter().max()?].rfind(' ');
+    Some(start.map_or(words.to_owned(), |space| {
+        format!("…{}", &words[space + 1..])
+    }))
 }
 
 fn named_row(index: &ContentIndex, at: usize, words: &str) -> Option<PickerRow<NoteKey>> {
@@ -300,14 +310,20 @@ mod tests {
             std::fs::write(path, words).unwrap();
         }
         let book = package_folder(&mut shell);
-        let guards = [(1, "Guard.md"), (2, "Night Guard.md")];
-        let guards = guards.map(|(id, file)| (uuid::Uuid::from_u128(id), file));
-        for (id, file) in guards {
-            let fields = format!(
-                "splat_id: {id}\nsplat_kind: creature\nsplat_name: Bell Guard\nsplat_creature: {{cr_text: '1 (XP 200; PB +2)'}}\n"
-            );
-            let words = splat::content::formats::fixture(file, &fields, "").unwrap();
-            std::fs::write(book.join(file), words).unwrap();
+        const NORTH: &str = "Creatures/City Watch/Northern District";
+        let guard = "splat_kind: creature\nsplat_name: Bell Guard\nsplat_creature: {cr_text: '1 (XP 200; PB +2)'}";
+        let toll = "splat_kind: rule\nsplat_name: Bell Toll\nsplat_rule: {}";
+        for (id, file, fields) in [
+            (1, format!("{NORTH}/Day.md"), guard),
+            (2, format!("{NORTH}/Night.md"), guard),
+            (3, "Rules/Toll.md".to_owned(), toll),
+            (4, "Rules/Old Toll.md".to_owned(), toll),
+        ] {
+            let fields = format!("splat_id: {}\n{fields}\n", uuid::Uuid::from_u128(id));
+            let words = splat::content::formats::fixture(&file, &fields, "The bell tolls twice.\n");
+            let path = book.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, words.unwrap()).unwrap();
         }
         shell.reload_index(None);
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
@@ -355,10 +371,12 @@ mod tests {
                 0,
                 true,
             ),
-            // A whole name comes first. A rule that a book repeats is one row.
+            // A whole name comes first. Each entry of a book has its own row.
             (
                 "ability modifier",
                 &[
+                    "Ability Modifier",
+                    "Ability Modifier",
                     "Ability Modifier",
                     "Ability Modifier Club",
                     "| Rules",
@@ -414,17 +432,59 @@ mod tests {
         for (found, expected) in found.into_iter().zip(expected) {
             assert_eq!(found, expected);
         }
-        // Two creatures of a book with one name are two rows, each with its file.
-        let rows = Offers::new(&index, None, &[], "bell guard").rows;
-        let rows = rows.into_iter().map(|row| match (row.key, row.detail) {
-            (NoteKey::File { id, .. }, Some(Detail::Words(detail))) => (id, detail.to_string()),
-            (key, _) => panic!("{key:?}"),
-        });
-        let expected = guards.map(|(id, file)| {
-            let detail = format!("Splat only · {file} · Creature · CR 1 · Ashen Marches");
-            (id, detail)
-        });
-        assert_eq!(rows.collect::<Vec<_>>(), expected);
+        // Rows that would look the same say first what differs: the words of a rule, or the file.
+        for (words, expected) in [
+            (
+                "ability modifier",
+                &[
+                    ("ability_modifier.md", "An ability check is named for"),
+                    ("ability_modifier_3.md", "The Attack Roll Abilities table"),
+                    ("ability_modifier_2.md", "Saving throws are named for"),
+                ][..],
+            ),
+            (
+                "difficulty class",
+                &[
+                    ("difficulty_class.md", "…of an ability check represents"),
+                    ("difficulty_class_2.md", "…for a saving throw is"),
+                    ("glossary/difficulty_class.md", "Splat only · Glossary"),
+                ],
+            ),
+            (
+                "bell guard",
+                &[
+                    (
+                        "Day.md",
+                        "Day.md · Splat only · Creature · CR 1 · Ashen Marches",
+                    ),
+                    ("Night.md", "Night.md · Splat only · Creature · CR 1"),
+                ],
+            ),
+            (
+                "bell toll",
+                &[
+                    ("Rules/Toll.md", "Toll.md · Splat only · Rule"),
+                    ("Rules/Old Toll.md", "Old Toll.md · Splat only · Rule"),
+                ],
+            ),
+        ] {
+            let rows = Offers::new(&index, None, &[], words).rows;
+            let rows = rows
+                .into_iter()
+                .filter(|row| row.words.eq_ignore_ascii_case(words));
+            let found = rows.map(|row| match (row.key, row.detail) {
+                (NoteKey::File { path, .. }, Some(Detail::Words(detail))) => (path, detail),
+                (key, _) => panic!("{key:?}"),
+            });
+            let found: Vec<_> = found.collect();
+            let same = found
+                .iter()
+                .zip(expected)
+                .all(|((path, detail), (file, own))| {
+                    path.ends_with(file) && detail.starts_with(own)
+                });
+            assert!(same && found.len() == expected.len(), "{words}: {found:#?}");
+        }
         // Two notes with one name: the note of tonight comes first.
         for near in ["Places/Bran", "Folk/Bran"].map(key) {
             let rows = Offers::new(&index, None, std::slice::from_ref(&near), "bran").rows;

@@ -228,7 +228,7 @@ impl Facts {
         Facts {
             kind,
             facts,
-            line: first_line(item),
+            line: shorten(first_words(item)),
             ..Self::default()
         }
     }
@@ -273,23 +273,20 @@ fn item_facts(item: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn first_line(item: &Item) -> String {
+/// The first words of an entry that a reader sees.
+pub fn first_words(item: &Item) -> &str {
     let summary = item.summary();
-    let line = if summary.is_empty() {
-        item.entry
-            .body
-            .lines()
-            .map(|line| line.trim().trim_end_matches('\\').trim())
-            .find(|line| {
-                !line.is_empty()
-                    && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
-                    && !presentation::hidden_provenance_line(line)
-            })
-            .unwrap_or_default()
-    } else {
-        summary.lines().next().unwrap_or_default()
-    };
-    shorten(line)
+    if !summary.is_empty() {
+        return summary.lines().next().unwrap_or_default();
+    }
+    let lines = item.entry.body.lines();
+    let mut lines = lines.map(|line| line.trim().trim_end_matches('\\').trim());
+    let words = lines.find(|line| {
+        !line.is_empty()
+            && !line.starts_with(['#', '|', '>', '!', '<', '-', '*', '%', '`'])
+            && !presentation::hidden_provenance_line(line)
+    });
+    words.unwrap_or_default()
 }
 
 fn shorten(line: &str) -> String {

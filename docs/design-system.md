@@ -3085,8 +3085,8 @@ never the files, and ranks only the best rows.
   - Typed words find names and aliases: the whole name, its start, the start of a later word, then a part of a
     word. The shorter name comes first, then a World note, then a note of tonight. The campaign’s own notes,
     creatures, sessions, encounters and Timeline events come before the books, under `Rules`. Only a whole
-    name of a rule comes before them. The text of a rule that a book repeats is one row. Every other entry has
-    its own. Rows that would look the same show their file, or the number of the event on the Timeline.
+    name of a rule comes before them. Rows that would look the same say first what differs: the words of a
+    rule, the file of another entry, or the number of the event on the Timeline.
   - When names leave room, notes that match by a heading or their text follow. The label says what stands
     below it: `Rules`, `Other matches`, or `Rules and other matches`. A list with only books has no label. When
     no name has the words, **Create** is active.
