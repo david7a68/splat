@@ -250,8 +250,15 @@ pub(super) fn render(
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
     if !matches!(body, Body::Empty(_)) {
-        actions.push(new("encounters-new", false, cx).into());
-        actions.push(new("encounters-new-group", true, cx).into());
+        // Ctrl+N makes what the tab shown lists.
+        let groups = root.app.encounter_section == crate::EncounterSection::Groups;
+        for (id, group) in [("encounters-new", false), ("encounters-new-group", true)] {
+            let button = new(id, group, cx);
+            actions.push(match group == groups {
+                true => button.new_key(window, cx).into(),
+                false => button.into(),
+            });
+        }
     }
     actions.push(reload.into());
     let fixed = matches!(body, Body::Ledger(_));
@@ -268,6 +275,7 @@ pub(super) fn render(
         Body::Nothing => div().into_any_element(),
         Body::Empty(found) => {
             let first = new("encounters-first", false, cx).name("Create a first encounter");
+            let first = first.new_key(window, cx);
             let steps = kit::empty::steps([first, new("encounters-first-group", true, cx)]);
             let (page, icon) = (crate::Page::Encounters, icons::ENCOUNTERS);
             let empty = crate::gui::pages::page_empty(page, icon, "No encounters yet", None, steps);
@@ -674,6 +682,13 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
                 let edit = ListAction::Edit(path.clone());
                 let id = format!("edit:{}", row.id.trim_start_matches("run:"));
                 content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
+            } else {
+                content.push(
+                    div()
+                        .w(kit::IconButton::SIZE)
+                        .flex_none()
+                        .into_any_element(),
+                );
             }
         }
         RowKind::Ready {
@@ -737,8 +752,14 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let id = format!("edit-group:{path}");
             content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
         }
-        RowKind::Past { .. } => {
-            content.push(facts.child(small(&row.detail)).into_any_element());
+        RowKind::Past { target, .. } => {
+            let runs = root.app.encounters.saved_files();
+            let detail = if target.id.is_some_and(|id| runs.duplicate_on_disk(id)) {
+                detail_line(&row.detail, false)
+            } else {
+                small(&row.detail)
+            };
+            content.push(facts.child(detail).into_any_element());
         }
     }
     if !matches!(row.kind, RowKind::Draft { .. }) {

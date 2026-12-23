@@ -70,6 +70,7 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Choose **Canvas** to arrange notes beside the draft. It shares your
   [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
   type a name and press Enter. Double-click empty space for a text card.
+  To turn it into a note, choose **Make a World note…** on the card menu.
   **Add note** finds a note by its name or text.
   To use the name for a new card, select **Create note** for a plain note
   or **Create by type** for a World entry. **Another type…** lets you find
@@ -168,12 +169,12 @@ restores the earlier values.
 
 Open **Rest** in **Events**. Each part has a short and a long rest.
 
-- **Reminder in the plan** adds a task line to the session note. Tick it there.
-- **Timeline only** adds an event to the selected session. You can also record a rest
+- **Later** adds a task line to the session note. Tick it there.
+- **Already taken** adds an event to the selected session. You can also record a rest
   on **Timeline**. To count a long rest, assign a session, open the event and
   choose **Count for starting HP**. **Ignore for starting HP** keeps the
   event without that effect. This never changes sheets.
-- **In play** applies the rest to the session in play and adds its event. The heading says whether
+- **Now** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
   Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
   number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
@@ -197,14 +198,14 @@ that has the keyboard. Press **Ctrl+E** again to return to formatted text.
 In the Notes panel or a section tile, this changes only the part of the note
 that the editor shows. You keep your place, selection and Undo history.
 Folded sections stay folded. Other editors keep their own view.
-On the Session page you can also select **Source** or **Formatted** below the draft.
+On the Session page you can also select **Markdown** or **Formatted** below the draft.
 
 **Ctrl+C** copies the selected words. Splat can also paste their formatting
 when the clipboard keeps it. **Ctrl+Shift+V** pastes plain text. **Ctrl+X**
 cuts the Markdown so you can move a sentence with its links. To keep a
 link or a style, select the whole link label or all the styled words.
 Hidden comments stay in the note. To copy the Markdown as text, switch to
-**Source** first.
+**Markdown** first.
 
 Drag an image or a Library or Lookup entry into the note. The caret shows
 where to drop it. A drop keeps selected words. A paste replaces them.
@@ -245,7 +246,7 @@ takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
 Deleting a whole bold or italic phrase also removes its formatting marks.
 Splat skips a replacement that would split a table cell or break a link.
 In Formatted, Replace leaves link destinations alone, even if you select
-the whole note. To change a destination, switch to **Source**.
+the whole note. To change a destination, switch to **Markdown**.
 
 Click a task box to tick it. Click a table cell to edit it in place.
 
@@ -272,7 +273,7 @@ look under **In a note** for these shortcuts.
 
 Press **Ctrl+B** or **Ctrl+I** again to remove that style. With no selection
 in formatted text, press the key and type. All words have the style until
-you press the key again, press **Enter** or move the caret. In **Source**,
+you press the key again, press **Enter** or move the caret. In **Markdown**,
 the keys insert the Markdown marks immediately.
 
 Type `*`, `_`, `` ` ``, `~`, `(`, `[` or `"` over selected words to put the
@@ -394,6 +395,9 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
   **Undo change to Session** below the event details.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
+  A link with a path, such as `[[./Ferry]]`, starts from the folder of the
+  Timeline file when that folder is in the campaign. `![[Ferry]]` shows the
+  words of the note in the event.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
@@ -478,7 +482,7 @@ folder before creating more files.
 ## Record and process a session
 
 1. Tell the table before you record.
-2. Select **Record** on the session. Check the microphone and folder. Choose
+2. Select **Record** on the session. Check the microphone. Choose
    **Start recording**. If a different session is in play, choose **Record
    active session** or **Switch and record**. During combat, choose **Pause
    fight** before switching. Press **Ctrl+Shift+R** on any page or select
@@ -488,8 +492,9 @@ folder before creating more files.
    needs. Select **Save settings** (Ctrl+S). Confirm any key replacements.
 4. Choose **Recordings** from the left panel menu. On the recording’s row, check which service will receive the
    audio and text before you select **Process**. You can keep working.
-5. Review the generated text and suggested events. Use **Add** beside a
-   suggestion to put it on the Timeline. You can still use **Undo add** on
+5. Select **Summary** or **Transcript** on the row to read the result. **Working files**
+   holds the raw transcript and the steps between. Review the generated text and
+   suggested events. Use **Add** beside a suggestion to put it on the Timeline. You can still use **Undo add** on
    Timeline after you leave **Recordings**, until the event changes.
 
 Splat sends audio for processing when you select **Process**. It uses

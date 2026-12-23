@@ -67,7 +67,7 @@ fn action_menu(
         .item(
             kit::MenuItem::new("New session…")
                 .icon(icons::ADD)
-                .key("Ctrl+N")
+                .key(kit::new_key::CHORD.words())
                 .blocked(blocked)
                 .on_click(kit::clicked(cx, super::new_item)),
         )
@@ -154,6 +154,7 @@ pub(super) fn render(
                 kit::Button::secondary("template-new", "New template")
                     .opens_form()
                     .icon(icons::ADD)
+                    .hint(kit::new_key::hint("New template"))
                     .blocked(no_folder)
                     .on_click(kit::clicked(cx, super::new_item))
                     .into(),

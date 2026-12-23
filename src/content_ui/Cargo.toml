@@ -22,7 +22,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
 serde_yaml_ng = "0.10"
-pulldown-cmark = "0.13"
+pulldown-cmark = "0.13.6"
 indexmap = "2"
 unicode-properties = "0.1"
 spellbook = "0.4.2"

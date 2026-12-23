@@ -585,6 +585,24 @@ fn the_global_keys_open_and_close_panels() {
     let name = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(name.as_deref(), Some("Ambush"));
 
+    // Ctrl+P and Ctrl+O search in Lookup, and Ctrl+W closes the panel that shows.
+    for key in ["ctrl-p", "ctrl-o"] {
+        shell.press(key);
+        assert!(shell.lookup_open(), "{key}");
+        shell.press("ctrl-w");
+        assert!(!shell.lookup_open(), "Ctrl+W after {key}");
+    }
+    shell.click("DM screen");
+    shell.press("ctrl-j");
+    assert!(shell.read_app(|app| app.sessions.notes_open));
+    shell.press("ctrl-w");
+    assert!(!shell.read_app(|app| app.sessions.notes_open));
+    // Before play, the DM screen has a new session.
+    shell.press("ctrl-n");
+    assert_eq!(shell.page(), Page::Sessions);
+    shell.expect_unclipped("Session title");
+    shell.press("escape");
+
     // On a page with a main act in its header, the key presses that act. Both say so.
     let help = |shell: &mut Shell, act: Option<&str>| {
         shell.press("f1");
@@ -1428,7 +1446,7 @@ fn draft_ash_rule(shell: &mut Shell, words: &str) {
     shell.click("Library");
     super::pages::library::tests::loaded(shell);
     super::pages::library::tests::scope(shell, "Ashen Marches");
-    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(words);
     assert!(shell.library_dirty());

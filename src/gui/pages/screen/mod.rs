@@ -8,6 +8,7 @@ use crate::persistence::Campaign;
 use crate::rests::AskedIn;
 use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
 use crate::screen::{View, resolved::Resolved};
+use crate::sessions::page::play::OnScreen;
 use crate::world::StartFight;
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -635,6 +636,11 @@ fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
 /// The bar over the grid. Arrange takes its height, so no tile moves when it begins.
 fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let page = root.page_width(window, cx);
+    // During play the bar offers no new session, so Ctrl+N has no act.
+    if !matches!(root.app.sessions.on_screen(), OnScreen::Playing(_)) {
+        let press = kit::on_act(cx, planner::start_new_session);
+        kit::new_key::claim("New session", press, window, cx);
+    }
     let bar = planner::play_bar(root, page, cx);
     let height = root.pages.screen.play_height.clone();
     let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));

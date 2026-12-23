@@ -86,6 +86,17 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
         .is_some_and(|row| row.step(forward, window, cx))
 }
 
+/// Step the first row of tabs inside `area`, for a keyboard that is on none.
+pub fn step_first(area: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) -> bool {
+    let inside = |row: &&Row| {
+        let mut tabs = row.focus.iter();
+        tabs.any(|tab| area.contains(tab, window))
+    };
+    let row = super::layer::get(window, cx).and_then(|state| state.tabs.iter().find(inside));
+    row.cloned()
+        .is_some_and(|row| row.step(forward, window, cx))
+}
+
 /// Keep Ctrl+Tab for a picker without building a segment for every choice.
 pub fn menu_row(
     id: impl Into<ElementId>,

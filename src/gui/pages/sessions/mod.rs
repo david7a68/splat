@@ -25,7 +25,7 @@ pub(crate) mod tests;
 use crate::encounter_run::{Run, SavedRunInfo};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
-use crate::sessions::page::{Plan, Sessions};
+use crate::sessions::page::{OpenFight, Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::ops::Range;
@@ -268,9 +268,15 @@ pub(crate) fn with_plan<R>(
         draft_fight: &|id| encounters.draft_fight(id),
         fight_blocked: &|id, target| encounters.fight_blocked(id, target),
         run_directory,
-        open_encounter: app.timeline.open_id().and_then(|_| {
-            let source = encounters.run()?.source;
-            kept.names.run_fight(source).map(|at| fights[at].id)
+        open_fight: app.timeline.open_id().and_then(|id| {
+            let run = encounters.run()?;
+            let has_event = app.timeline.of_run(id).next().is_some();
+            let planned = kept.names.run_fight(run.source);
+            Some(OpenFight {
+                planned: planned.filter(|_| !has_event),
+                words: run.state_words(false),
+                back: super::run::back_label(run),
+            })
         }),
     };
     let (sessions, settings) = (&mut app.sessions, &app.processing);
@@ -443,6 +449,7 @@ fn notes_view(
         let content = if sessions.gv_none_yet() {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
+                .hint(kit::new_key::hint("New session"))
                 .on_click(kit::clicked(cx, new_item));
             super::page_empty(
                 crate::Page::Sessions,

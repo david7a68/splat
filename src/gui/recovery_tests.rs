@@ -212,7 +212,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     const NOTE: &str = "Watch the door";
     let mut shell = Shell::new(NAME, Seed::Campaign);
     open_saved(&mut shell, RUN);
-    shell.click_through(&["Ember Cultist", "Correct"]);
+    shell.click_through(&["Ember Cultist", "Edit"]);
     shell.type_in("DM note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
@@ -240,7 +240,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.click("Library");
     loaded(&mut shell);
     scope(&mut shell, "Ashen Marches");
-    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    shell.click_through(&["Ash Exposure · Rule", "Markdown", "Markdown editor"]);
     let file = shell.read_app(|app| app.library.open_file().unwrap());
     let before = std::fs::read_to_string(&file).unwrap();
     shell.press("ctrl-end");
@@ -278,7 +278,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         assert_eq!(run.typed(&key, Field::Note), Some(NOTE));
         assert_eq!(run.state().log, log, "recovery never submits the note");
     });
-    shell.click_through(&["Ember Cultist", "Correct", "Add note"]);
+    shell.click_through(&["Ember Cultist", "Edit", "Add note"]);
     assert!(shell.read_run(|run| run.typed(&key, Field::Note).is_none()));
     // The Library has not loaded yet. Closing must retain its pending recovery.
     let mut shell = shell.reopen(NAME);

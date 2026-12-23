@@ -43,7 +43,7 @@ struct Format {
     link: bool,
 }
 
-fn menu_id(state: &Entity<NoteState>) -> ElementId {
+pub(super) fn menu_id(state: &Entity<NoteState>) -> ElementId {
     ("note-menu", state.entity_id()).into()
 }
 
@@ -74,6 +74,8 @@ impl NoteState {
         let Some(lines) = field::AreaLines::visible(input, area, view.text.len()) else {
             return;
         };
+        // The word at the caret is not finished while the DM types it.
+        let caret = model.typing().then(|| view.selection.head.get());
         let skip = |word: &Range<usize>| spelling::skipped(&self.skip_spelling, word);
         let bad = spelling::check(view.text, lines.shown.clone(), skip, window, cx);
         for range in bad {
@@ -86,9 +88,11 @@ impl NoteState {
             if model.source().get(source.clone()) != view.text.get(range.clone()) {
                 continue;
             }
+            let typing = caret.is_some_and(|at| range.start <= at && at <= range.end);
+            let marks = self.marks.hidden(typing);
             lines.each(self.input.read(cx), &range, |part| {
                 let cell = model.active_cell();
-                self.marks.draw(part, Some(source.clone()), cell, window);
+                marks.draw(part, Some(source.clone()), cell, window);
             });
         }
     }

@@ -18,14 +18,26 @@ Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
 Matches with a spelling correction come last.
 
+In the Library, and in the lists that add a creature or an item to an encounter:
+
+- An entry must have every word, each in its name, its facts or its text. `ooze that splits`
+  finds Black Pudding: Ooze is its type, and its text says `split`. Encounters does not read
+  the text.
+- `cr 3`, `level 3` and `ac 15` find the entries with that number, and the text that says it.
+  `cr 3-5` finds a range.
+- A number is whole and keeps its sign: `+1` does not find `+10`, and `15` does not find `150`.
+- Small words such as `the`, and the words of a question such as `how does`, count only when
+  the name or the text has your whole search.
+- Names come first, then facts, then text.
+
 Splat keeps a search index in its user cache, outside the campaign and package
 folders. You can delete the index with Splat closed. Splat builds it again from
 the Markdown files when you open the app.
 
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **Automatic
 and manual rules** to see which rules you must apply by hand. Open **File and source**
-to see where the entry comes from. Use **Edit Markdown** to work
-on local entries or **Source** to read the Markdown of a built-in entry.
+to see where the entry comes from. Use **Markdown** to work
+on local entries or to read the text of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 
 Readers accept links such as `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]`.

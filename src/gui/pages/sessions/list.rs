@@ -119,7 +119,7 @@ fn search(
         .opens_form()
         .name("New session")
         .icon(icons::ADD)
-        .hint("New session (Ctrl+N)")
+        .hint(kit::new_key::hint("New session"))
         .blocked(super::busy(root))
         .on_click(kit::clicked(cx, super::new_item));
     kit::h_flex()

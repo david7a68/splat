@@ -44,7 +44,7 @@ pub struct State {
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
     /// The keyboard goes back to `New character…` when the form closes.
-    form_origin: kit::pane_step::Detour<()>,
+    form_origin: Option<kit::pane_step::Origin>,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
@@ -374,13 +374,13 @@ pub(crate) fn render(
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
     let form = root.app.party.by_hand.opened_new();
-    let page = root.focus.clone();
     let add = kit::focus::own_handle(&"party-new-character".into(), window, cx);
     let state = &mut root.pages.party;
     if form {
-        state.form_origin.stands_for(&add);
+        state.form_origin = Some(kit::pane_step::Origin::control(&add));
+    } else if let Some(origin) = state.form_origin.take() {
+        origin.resume(&root.focus, window, cx);
     }
-    state.form_origin.show((), form, &page, window, cx);
     let room = root.page_width(window, cx);
     inventory::show(root, !narrow(room), window, cx);
     let showing_sheet = !reviewing
@@ -433,7 +433,11 @@ pub(crate) fn render(
     if reviewing || !empty {
         actions.push(read_sheets(root, connected, linked, cx).into());
         if !reviewing && root.app.party.has_members() {
-            actions.push(new_character("party-add", false, &add, cx).into());
+            actions.push(
+                new_character("party-add", false, &add, cx)
+                    .new_key(window, cx)
+                    .into(),
+            );
         }
     }
     actions.push(context.into());

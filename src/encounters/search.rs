@@ -3,7 +3,8 @@
 use super::*;
 use crate::content_workspace::DuplicateCopy;
 use crate::lookup::{ContentIndex, EntryFile, Folder};
-use crate::matching::{self, Postings, Rank, SearchIndex, Typed};
+use crate::matching::shelf::Shelf;
+use crate::matching::{Rank, SearchIndex, asked};
 use crate::world::IdentityNoun;
 use splat::content::creature_filter::FactIndex;
 use splat_content::matching::NameList;
@@ -31,23 +32,17 @@ impl std::ops::Deref for ResultRow {
 }
 
 /// The names and facts of the creatures. The first search after a read makes it.
-pub(super) struct Index {
-    words: SearchIndex,
-    facts: FactIndex,
-}
-
-impl Index {
-    fn new(creatures: &[Arc<Creature>]) -> Self {
-        let facets = creatures.iter().map(|creature| creature.facets.as_ref());
-        let facts = facets.enumerate();
-        Self {
-            words: SearchIndex::new(creatures.len(), |at, add| {
-                add(&creatures[at].lower);
-                let facets = creatures[at].facets.iter();
-                facets.for_each(|f| f.texts().for_each(|text| add(&text.to_lowercase())));
-            }),
-            facts: FactIndex::new(facts.filter_map(|(at, facets)| Some((at as u32, facets?)))),
-        }
+pub(super) fn shelf(creatures: &[Arc<Creature>]) -> Shelf {
+    let facets = creatures.iter().map(|creature| creature.facets.as_ref());
+    let facts = facets.enumerate();
+    Shelf {
+        lines: SearchIndex::new(creatures.len(), |at, add| {
+            add(&creatures[at].lower);
+            let facets = creatures[at].facets.iter();
+            facets.for_each(|f| f.texts().for_each(|text| add(&text.to_lowercase())));
+            add("creature monster");
+        }),
+        facts: FactIndex::new(facts.filter_map(|(at, facets)| Some((at as u32, facets?)))),
     }
 }
 
@@ -108,55 +103,41 @@ fn starting_words(after: crate::difficulty::Difficulty) -> String {
 }
 
 impl Snapshot {
-    /// The creatures that these words and facts can find, in the order of the list.
-    fn candidates(&self, typed: &Typed, query: &Query, filter: &Filter) -> Vec<&Arc<Creature>> {
-        if typed.phrase().is_empty() && !query.names_facts() && filter.is_empty() {
-            return self.creatures.iter().collect();
+    fn shelf(&self) -> &Shelf {
+        self.finder.get_or_init(|| shelf(&self.creatures))
+    }
+
+    /// The creatures that these words and facts find, best first.
+    fn ranked(&self, typed: &str, filter: &Filter) -> Vec<(Rank, &Arc<Creature>)> {
+        let words = asked::Asked::read(typed);
+        let (named, by_rank) = (words.facts.clone(), words.has_words());
+        let asks = by_rank || named.names_facts() || !filter.is_empty();
+        let found = asks.then(|| self.shelf().by_line(words, filter, true));
+        let Some(found) = found.flatten() else {
+            let all = self.creatures.iter();
+            return all.map(|creature| (Rank::typed(0), creature)).collect();
+        };
+        let found = found.into_iter();
+        let found = found.map(|(rank, at)| (rank, &self.creatures[at as usize]));
+        let mut found: Vec<_> = found
+            .filter(|(_, creature)| {
+                let facets = creature.facets.as_ref();
+                named.accepts_facts(facets)
+                    && (filter.is_empty() || facets.is_some_and(|facets| filter.matches(facets)))
+            })
+            .collect();
+        if by_rank {
+            found.sort_by_key(|(rank, creature)| (*rank, creature.origin));
         }
-        let Index { words, facts } = self.finder.get_or_init(|| Index::new(&self.creatures));
-        let filters = [
-            facts.filter_candidates(filter),
-            facts.term_candidates(query),
-        ];
-        let found = Postings::narrowest(filters, |limit| words.matching(typed, true, limit));
-        found.map_or_else(
-            || self.creatures.iter().collect(),
-            |found| {
-                found
-                    .iter()
-                    .map(|&at| &self.creatures[at as usize])
-                    .collect()
-            },
-        )
+        found
     }
 
     fn search(&self, asked: &Asked, rows: &[Row]) -> Found {
-        let query = Query::parse(&asked.words);
-        let typed = Typed::new(&query.words);
-        let offered = |creature: &Creature| {
-            let facets = creature.facets.as_ref();
+        let mut ranked = self.ranked(&asked.words, &asked.filter);
+        ranked.retain(|(_, creature)| {
             !(asked.unlinked && creature.linked)
-                && query.accepts_facts(facets)
-                && (asked.filter.is_empty() || facets.is_some_and(|f| asked.filter.matches(f)))
                 && (!asked.words.is_empty() || !creature.party || !creature.in_rows(rows, self))
-        };
-        let mut ranked: Vec<(Rank, &Arc<Creature>)> = self
-            .candidates(&typed, &query, &asked.filter)
-            .into_iter()
-            .filter(|creature| offered(creature))
-            .filter_map(|creature| {
-                if query.words.is_empty() {
-                    return Some((Rank::typed(0), creature));
-                }
-                let facets = creature.facets.as_ref();
-                let facts = facets.is_some_and(|f| query.words_in(&creature.name, f));
-                let name = typed.creature(&creature.lower, matching::words(&creature.lower));
-                Some((matching::with_other(name, facts)?, creature))
-            })
-            .collect();
-        if !query.words.is_empty() {
-            ranked.sort_by_key(|(rank, creature)| (*rank, creature.origin));
-        }
+        });
         let cr = |creature: &Creature| creature.cr.unwrap_or(f64::INFINITY);
         let seen = |creature: &Creature| {
             let place = asked.recent.iter().position(|id| *id == creature.id);
@@ -184,25 +165,9 @@ impl Snapshot {
 
     /// The creatures that can take the place of a missing one.
     fn replacements(&self, words: &str) -> Vec<Arc<Creature>> {
-        let typed = Typed::new(words);
-        let mut found: Vec<_> = self
-            .candidates(&typed, &Query::default(), &Filter::default())
-            .into_iter()
-            .filter(|creature| !creature.linked)
-            .filter_map(|creature| {
-                if words.is_empty() {
-                    return Some((None, creature));
-                }
-                let lower = &creature.lower;
-                let rank = typed.creature_as_typed(lower, matching::words(lower))?;
-                Some((Some((rank, creature.origin)), creature))
-            })
-            .collect();
-        found.sort_by_key(|(rank, _)| *rank);
-        found
-            .into_iter()
-            .map(|(_, found)| Arc::clone(found))
-            .collect()
+        let found = self.ranked(words, &Filter::default()).into_iter();
+        let found = found.filter(|(rank, creature)| !rank.typo && !creature.linked);
+        found.map(|(_, creature)| Arc::clone(creature)).collect()
     }
 
     fn creature_of_file(&self, file: &EntryFile) -> Result<&Arc<Creature>, &'static str> {
@@ -514,9 +479,9 @@ impl Encounters {
         if typed || words.is_empty() || !self.duplicate_repairs(ctx).is_empty() {
             return Vec::new();
         }
-        let query = Query::parse(&words);
+        let name = asked::Asked::read(&words).phrases.into_iter().next();
         index
-            .unused_creatures(ctx, &query.words)
+            .unused_creatures(ctx, &name.unwrap_or_default())
             .iter()
             .map(|(package, entry, name, owner)| UnusedCreature {
                 package: *package,

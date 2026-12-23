@@ -98,6 +98,15 @@ impl Section {
 
 pub use splat::content::dm_words::{NEW_KINDS, PACKAGE_MEANS, kind_help, kind_word};
 
+/// The words for what an entry is: `monster ooze` finds creatures, and `npc` finds World notes.
+pub(crate) fn kind_words(entry: &Entry) -> String {
+    match entry.kind.as_str() {
+        "creature" => "Creature Monster".into(),
+        "world" => crate::world::type_label(&crate::world::world_type(entry)),
+        _ => kind_word(category(entry)),
+    }
+}
+
 pub(crate) fn category(entry: &Entry) -> &str {
     entry
         .fields
@@ -121,7 +130,7 @@ pub fn subtitle(entry: &Entry) -> String {
     }
     if entry.kind == "world" {
         let kind = crate::world::type_label(&crate::world::world_type(entry));
-        return match crate::world::status(entry) {
+        return match &*crate::world::status_words(entry) {
             "" => kind,
             status => format!("{kind} · {status}"),
         };

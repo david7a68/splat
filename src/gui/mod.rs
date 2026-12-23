@@ -238,8 +238,8 @@ impl SplatRoot {
             if window.window_handle() != this_window {
                 return;
             }
-            let _ = root.update(cx, |root, _| root.places.pressed());
             let key = &event.keystroke;
+            let _ = root.update(cx, |root, _| root.places.pressed(kit::KeyList::moving(key)));
             if key.key != "z" || !key.modifiers.secondary(cx) || key.modifiers.alt {
                 let _ = root.update(cx, |root, cx| root.cancel_undo(cx));
             }
@@ -597,6 +597,24 @@ impl SplatRoot {
             } else {
                 self.pages.sessions.planner.notes_origin = window.focused(cx);
             }
+        }
+        cx.notify();
+    }
+
+    /// Ctrl+W, from any place. The words in the panel stay as its close button keeps them.
+    fn close_panel_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal_open(window, cx) {
+            return;
+        }
+        // The same order as `side_column`: close the panel that shows.
+        if self.lookup_beside() {
+            self.app.lookup.close();
+            window.focus(&self.focus, cx);
+        } else if self.notes_beside() {
+            self.app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
+        } else {
+            return cx.propagate();
         }
         cx.notify();
     }
@@ -1064,7 +1082,7 @@ impl Render for SplatRoot {
             .children(pages::screen::pin_footer(self, window, cx))
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
-        places::observe(self);
+        places::observe(self, window, cx);
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
@@ -1204,7 +1222,7 @@ pub(crate) const PRESSED: crate::state_context::Slot<()> =
 /// it, so a timed result that the press starts is not born old.
 fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
     let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, cx| {
-        root.places.pressed();
+        root.places.pressed(false);
         pages::sessions::note::leave_page_text(root);
         root.cancel_undo(cx);
     });
