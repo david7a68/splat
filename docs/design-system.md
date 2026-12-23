@@ -3874,8 +3874,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   under the **Add** strip in the plan. Name the rest, count the sheets, name who is skipped and say that D&D
   Beyond cannot undo it. `Cancel` comes first. When what the rest would do changed under the question, ask again.
   When the rest cannot go any more, its reason takes the place of the question, with `Cancel` only. The reason
-  goes when the rest can go again. One player's short rest also offers the choice of Hit Dice in Party. One
-  player's rest goes to that sheet only and adds no event.
+  goes when the rest can go again. One player's short rest also offers the choice of Hit Dice in Party. The
+  dice open on the Sync tab after the read that the tab waits for, unless the DM left the tab. With Combat sync
+  off the choice is off and says why. One player's rest goes to that sheet only and adds no event.
 - Block a rest with its reason during an open fight, while another rest waits for its answer, and when no sheet
   can take it. A party rest also needs players, a session in play and a readable Timeline.
 - The result says what went on the Timeline and what each sheet answered. `Undo add Long rest` removes the event
@@ -3946,7 +3947,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   their state names the one member that differs (`After the long rest, except Ana`, `Party::glance_source`). Sync
   edits the sheet's own value.
 - The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
-  page shows none of it.
+  page shows none of it. `Delete character` is off there and says that the character leaves on D&D Beyond.
 - The header has the `Combat sync` switch, `Rest`, one button for the next step to the sheets, `New character`
   and the state. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
   rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
@@ -4009,7 +4010,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   line that is there from the start (`SaveBar::steady`), so no field moves. A value that is still missing shows
   only after a Save (`ByHand::bar_state`). Enter in a field saves, as Ctrl+S does. The first save keeps the form and
   the field with the keyboard (`ByHand::opened_new`). Escape leaves a new form with no words in it, as `Cancel` does, and
-  the button that opens the form has the keyboard. A guest counts toward encounter budgets until removed.
+  the button that opens the form has the keyboard. `Guest` is only a label: a guest
+  counts as any other character until the DM deletes it. A name that another note in `Characters` has is refused
+  with words about the name, not about the file.
 - A form with changes keeps its place: opening another member or New character says
   `Save or discard this character first.` Its words survive a close or crash.
 - A save changes only the values that the DM changed and keeps every other word of the note. When Splat cannot
