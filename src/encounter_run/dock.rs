@@ -1,6 +1,7 @@
 //! Amount: what the DM types, and what it does to the targets.
+use super::rolling::{RowChoice, Share, ask_ruling};
 use super::{Command, FocusTarget, Panel, Run};
-use std::collections::btree_map::Entry;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -77,7 +78,7 @@ impl Act {
     }
 }
 
-fn amount_words(words: &str) -> String {
+pub(super) fn amount_words(words: &str) -> String {
     match Amount::read(words).and_then(|amount| amount.act(None)) {
         Ok((Act::Damage, n)) => format!("{n} damage"),
         Ok((Act::Heal, n)) => format!("{n} healing"),
@@ -86,91 +87,242 @@ fn amount_words(words: &str) -> String {
     }
 }
 
-/// Amount belongs to the targets that the panel names. Each path that names other ones goes
-/// through `leave_amount`, so a number waits on its rows until the DM applies or drops it.
+/// One number of the DM or of a roll, from its first digit until it is applied or dropped. The
+/// one in Amount is `Dock::held`; the others wait. Only `Run::end_number` and
+/// `Run::settle_numbers` end one, and they name it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Number {
+    /// The shares of one number, on several rows, have one id. A changed number is a new one.
+    #[serde(skip)]
+    pub(super) id: u64,
+    /// The key of the row that takes it. None: the DM chose no target yet.
+    #[serde(skip)]
+    pub(super) row: Option<String>,
+    pub(super) words: String,
+    #[serde(skip)]
+    typed: bool,
+    /// The save of its row is open, so the DM still decides what the row takes of it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    open: Option<OpenSave>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct OpenSave {
+    /// A made save can take half of it.
+    pub half: bool,
+}
+
 impl Run {
-    /// What each target takes of the amount, as the words that wait on its row.
-    pub(super) fn amount_shares(&self) -> Vec<(usize, String)> {
-        let words = self.dock.amount.trim();
-        let damage = Amount::read(words).ok().and_then(Amount::damage);
-        let mut rows = self.targets();
-        if rows.is_empty() && self.dock.typed {
-            rows.push(self.page.selected);
+    fn aimed(&self) -> Option<&String> {
+        let row = Some(self.page.selected).filter(|row| self.is_target(*row))?;
+        self.rows().get(row).map(|p| &p.key)
+    }
+
+    /// The number in Amount. When the panel names another row, the number is still that row's.
+    pub(super) fn held(&self) -> Option<&Number> {
+        let id = self.dock.held?;
+        let number = self.numbers.iter().find(|it| it.id == id)?;
+        (number.row.as_ref() == self.aimed()).then_some(number)
+    }
+
+    pub fn amount(&self) -> &str {
+        self.held().map_or("", |number| &number.words)
+    }
+
+    pub fn amount_typed(&self) -> bool {
+        self.held().is_some_and(|number| number.typed)
+    }
+
+    /// A new number for the row that the panel names. The one in Amount waits on its own row.
+    pub(super) fn begin_number(&mut self, words: String, typed: bool) -> u64 {
+        self.leave_amount();
+        self.next_number += 1;
+        let id = self.next_number;
+        self.dock.held = Some(id);
+        self.numbers.push(Number {
+            id,
+            row: self.aimed().cloned(),
+            words,
+            typed,
+            open: None,
+        });
+        id
+    }
+
+    /// The number was applied, dropped or replaced.
+    pub(super) fn end_number(&mut self, id: Option<u64>) {
+        self.numbers.retain(|number| Some(number.id) != id);
+    }
+
+    pub(super) fn end_roll(&mut self) {
+        let roll = self.held().filter(|number| !number.typed);
+        self.end_number(roll.map(|number| number.id));
+    }
+
+    /// The DM changes the targets of the number in Amount.
+    pub(super) fn retarget<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
+        let held = self.held().map(|number| number.id);
+        let changed = change(self);
+        let row = self.aimed().cloned();
+        let mut numbers = self.numbers.iter_mut();
+        if let Some(number) = numbers.find(|number| Some(number.id) == held) {
+            number.row = row;
         }
-        rows.retain(|row| *row < self.rows().len());
-        let share = |row: usize| match damage {
-            Some(amount) => self.damage_share(row, amount).to_string(),
-            None => words.to_owned(),
+        changed
+    }
+
+    /// What each target takes of the number in Amount.
+    pub(super) fn amount_shares(&self) -> Vec<Number> {
+        let Some(number) = self.held() else {
+            return Vec::new();
         };
-        let shares = rows.into_iter().map(|row| (row, share(row)));
-        shares
-            .filter(|(_, words)| !words.is_empty() && words != "0")
-            .collect()
+        let damage = Amount::read(&number.words).ok().and_then(Amount::damage);
+        let share = |row: usize| Number {
+            row: Some(self.rows()[row].key.clone()),
+            words: match damage {
+                Some(amount) => self.damage_share(row, amount).to_string(),
+                None => number.words.clone(),
+            },
+            open: damage.and_then(|_| self.open_save(row)),
+            ..number.clone()
+        };
+        let shares = self.targets().into_iter().map(share);
+        shares.filter(|number| number.words != "0").collect()
     }
 
+    /// The number waits on each of its rows. With no target it waits for one.
     pub fn leave_amount(&mut self) {
-        for (row, words) in self.amount_shares() {
-            let key = self.rows()[row].key.clone();
-            self.unapplied.entry(key).or_default().push(words);
+        if let Some(number) = self.held().cloned()
+            && (number.row.is_some() || !number.typed)
+        {
+            let shares = self.amount_shares();
+            self.end_number(Some(number.id));
+            self.numbers.extend(shares);
         }
-        self.dock.clear_amount();
+        self.dock.held = None;
     }
 
-    pub(super) fn waits_on(&self, row: usize) -> &[String] {
-        let waits = self.unapplied.get(&self.rows()[row].key);
-        waits.map_or(&[], Vec::as_slice)
+    pub(super) fn waits(&self) -> impl Iterator<Item = &Number> {
+        let held = self.held().map(|number| number.id);
+        let waits = move |number: &&Number| Some(number.id) != held;
+        self.numbers.iter().filter(waits)
     }
 
-    pub fn unapplied(&self, row: usize) -> Option<String> {
-        let waits = self.waits_on(row).iter();
-        let words: Vec<_> = waits.map(|it| amount_words(it)).collect();
+    /// The numbers that wait for the row with this key, or for a target.
+    pub(super) fn waits_for(&self, row: Option<&String>) -> Vec<&Number> {
+        let own = |number: &&Number| number.row.as_ref() == row;
+        self.waits().filter(own).collect()
+    }
+
+    fn unapplied_words(&self, row: Option<usize>, open: bool) -> Option<String> {
+        let waits = self.waits_for(row.map(|row| &self.rows()[row].key));
+        let waits = waits
+            .into_iter()
+            .filter(|number| number.open.is_some() == open);
+        let words: Vec<_> = waits.map(|number| amount_words(&number.words)).collect();
         let running = self.state.phase == super::Phase::Running;
         (running && !words.is_empty()).then(|| splat_campaign::and_list(&words))
     }
 
+    pub fn unapplied(&self, row: usize) -> Option<String> {
+        self.unapplied_words(Some(row), false)
+    }
+
+    /// The numbers that wait for the DM's ruling on the row's save.
+    pub fn unruled(&self, row: usize) -> Option<String> {
+        self.unapplied_words(Some(row), true)
+    }
+
     pub fn unapplied_note(&self) -> Option<String> {
-        let rows = (0..self.rows().len()).filter_map(|row| {
+        let rows = (0..self.rows().len()).flat_map(|row| {
             let name = self.rows()[row].shown_name();
-            Some(format!("{} for {name}", self.unapplied(row)?))
+            let ready = self.unapplied(row);
+            let ready = ready.map(|words| format!("{words} for {name}"));
+            let open = self.unruled(row);
+            let open = open.map(|words| format!("{words} for {name} (save needed)"));
+            [ready, open].into_iter().flatten()
         });
-        let rows: Vec<_> = rows.collect();
+        let free = self.unapplied_words(None, false);
+        let free = free.map(|words| format!("{words} with no target"));
+        let rows: Vec<_> = free.into_iter().chain(rows).collect();
         let rows: Vec<_> = rows.iter().map(String::as_str).collect();
         let words = splat_campaign::encounter_run::some_names(&rows);
         (!rows.is_empty()).then(|| format!("Not applied: {words}."))
     }
 
-    pub(super) fn take_unapplied(&mut self, row: usize, words: &str) -> bool {
-        let key = self.rows()[row].key.clone();
-        let Entry::Occupied(mut waits) = self.unapplied.entry(key) else {
-            return false;
-        };
-        let at = waits.get().iter().rposition(|it| it == words);
-        at.map(|at| waits.get_mut().remove(at));
-        if waits.get().is_empty() {
-            waits.remove();
-        }
-        at.is_some()
+    pub(super) fn untargeted(&self) -> Option<&Number> {
+        self.waits_for(None).pop()
     }
 
-    /// Another number takes the place of the roll `old`, which is in Amount or on its row.
-    pub(super) fn replace_roll(&mut self, row: usize, old: i64) {
-        if self.take_unapplied(row, &old.to_string()) || self.dock.typed {
-            self.leave_amount();
+    /// A number that has no target goes to Amount, for the row that the panel names.
+    pub(super) fn take_untargeted(&mut self) {
+        let Some(number) = self.untargeted().cloned() else {
+            return;
+        };
+        self.leave_amount();
+        self.end_number(Some(number.id));
+        self.dock.held = Some(number.id);
+        let row = self.aimed().cloned();
+        self.numbers.push(Number { row, ..number });
+        self.page.focus = Some(FocusTarget::Amount);
+    }
+
+    /// What the row's menu can do with the numbers that wait on it.
+    pub(super) fn unapplied_choices(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
+        let mut sections = Vec::new();
+        if let Some(words) = self.unapplied(row) {
+            let choice = |act, apply| (format!("{act} {words}"), RowChoice::Unapplied(apply));
+            let choices = vec![choice("Apply", true), choice("Drop", false)];
+            sections.push(("Not applied".into(), choices));
         }
-        self.dock.clear_amount();
+        for number in self.waits_for(Some(&self.rows()[row].key)) {
+            let Some((open, amount)) = number.open.zip(Amount::read(&number.words).ok()) else {
+                continue;
+            };
+            let rule = |act: &str, share: Share| {
+                let words = format!("{act} {} damage", share.of(amount.n));
+                (words, RowChoice::Rule(number.clone(), share))
+            };
+            let mut choices = vec![rule("Full: apply", Share::Full)];
+            choices.extend(open.half.then(|| rule("Half: apply", Share::Half)));
+            let words = amount_words(&number.words);
+            let none = RowChoice::Rule(number.clone(), Share::Zero);
+            choices.push((format!("Drop {words}"), none));
+            sections.push((format!("Save needed for {words}"), choices));
+        }
+        sections
     }
 
     /// One step applies all that waits on the row, or on every row.
     pub fn settle_unapplied(&mut self, row: Option<usize>, apply: bool) {
         let rows = row.map_or(0..self.rows().len(), |row| row..row + 1);
-        if apply {
+        let rows = rows.map(|row| Some(&self.rows()[row].key));
+        let free = (row.is_none() && !apply).then_some(None);
+        let waits = rows.chain(free).flat_map(|row| self.waits_for(row));
+        let mut waits: Vec<_> = waits.cloned().collect();
+        if row.is_some() {
+            waits.retain(|number| number.open.is_none());
+        } else if apply && let Some(open) = waits.iter().find(|number| number.open.is_some()) {
+            let name = self.row_of(open.row.as_deref().unwrap_or_default());
+            let name = name.map(|row| self.rows()[row].shown_name());
+            self.error = name.map(|name| ask_ruling(&name, "Save needed"));
+            return;
+        }
+        self.settle_numbers(waits, if apply { Share::Full } else { Share::Zero });
+    }
+
+    /// One step applies this share of each number. With none of it, the numbers go.
+    pub(super) fn settle_numbers(&mut self, mut numbers: Vec<Number>, share: Share) {
+        numbers.retain(|number| self.numbers.contains(number));
+        if share != Share::Zero && !numbers.is_empty() {
             let mut commands = Vec::new();
-            for row in rows.clone() {
-                for words in self.waits_on(row) {
-                    match Amount::read(words).and_then(|amount| amount.act(None)) {
-                        Ok((act, amount)) => commands.push(act.command(self, row, amount)),
-                        Err(reason) => return self.error = Some(reason),
+            for number in &numbers {
+                let row = number.row.as_deref().and_then(|key| self.row_of(key));
+                match Amount::read(&number.words).and_then(|amount| amount.act(None)) {
+                    Ok((act, amount)) => {
+                        commands.extend(row.map(|row| act.command(self, row, share.of(amount))));
                     }
+                    Err(reason) => return self.error = Some(reason),
                 }
             }
             // The action on screen goes on: this step is not its step.
@@ -181,45 +333,67 @@ impl Run {
             if !done {
                 return;
             }
+            if let Some(step) = self.steps.last_mut() {
+                step.numbers.clone_from(&numbers);
+            }
         }
-        for row in rows {
-            let key = &self.state.participants[row].key;
-            self.unapplied.remove(key);
-        }
+        self.numbers.retain(|number| !numbers.contains(number));
         self.follow_with_keyboard();
+    }
+
+    /// The numbers that a saved draft keeps for the row, or for no row.
+    pub(super) fn recover_numbers(&mut self, row: Option<&String>, saved: Vec<Number>) {
+        let known = !self.waits_for(row).is_empty();
+        for number in saved.into_iter().filter(|_| !known) {
+            self.next_number += 1;
+            self.numbers.push(Number {
+                id: self.next_number,
+                row: row.cloned(),
+                typed: true,
+                ..number
+            });
+        }
     }
 
     /// A digit goes on after what the DM typed. A sign, or a digit after a roll, starts again.
     pub fn type_amount(&mut self, key: &str) {
         let digit = key.chars().all(|c| c.is_ascii_digit());
-        let typed = digit && self.dock.typed;
+        let typed = digit && self.amount_typed();
         let before = if typed { self.amount() } else { "" };
         self.edit_amount(format!("{before}{key}"));
-        self.dock.typed = true;
         self.page.focus = Some(FocusTarget::Amount);
     }
 
-    pub fn amount_typed(&self) -> bool {
-        self.dock.typed
+    /// The number that the DM changes is no more what a roll gave or a step applied.
+    pub fn edit_amount(&mut self, words: String) {
+        if self.amount() == words {
+            return;
+        }
+        self.end_number(self.held().map(|number| number.id));
+        self.dock.forget_defended();
+        if !words.trim().is_empty() {
+            self.begin_number(words, true);
+        }
+        (self.dock.refused, self.dock.offer) = (None, None);
     }
 
     pub fn use_amount(&mut self, press: Option<Act>) {
-        if self.dock.amount.trim().is_empty() {
+        let Some(number) = self.held().cloned() else {
             return;
-        }
+        };
         if let Err(reason) = self.spend_amount(press) {
-            self.dock.refused = Some((self.dock.amount.clone(), reason));
+            self.dock.refused = Some((number.words, reason));
             self.page.focus = Some(FocusTarget::Amount);
             return;
         }
         self.dock.refused = None;
-        self.dock.clear_amount();
+        self.end_number(Some(number.id));
         self.clear_targets();
         self.follow_with_keyboard();
     }
 
     fn spend_amount(&mut self, press: Option<Act>) -> Result<(), String> {
-        let (act, amount) = Amount::read(&self.dock.amount)?.act(press)?;
+        let (act, amount) = Amount::read(self.amount())?.act(press)?;
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
         }
@@ -231,12 +405,12 @@ impl Run {
 
     pub fn amount_refusal(&self) -> Option<&str> {
         let (words, reason) = self.dock.refused.as_ref()?;
-        (*words == self.dock.amount).then_some(reason)
+        (*words == self.amount()).then_some(reason)
     }
 
     pub fn target_hint(&self, panel: Panel) -> Option<String> {
         let armed = self.armed().is_some() && panel == Panel::Reference;
-        let (row, words) = (self.page.selected, self.dock.amount.trim_start());
+        let (row, words) = (self.page.selected, self.amount().trim_start());
         let set = words.starts_with('=');
         let count = self.page.also.len() + 1;
         let many = count > 1 && !(armed && self.save_caster().is_some());
@@ -394,43 +568,26 @@ mod tests {
         assert_eq!(run.amount(), "");
     }
 
+    /// A second hit stays a second hit, with its own save, and one step applies both.
     #[test]
-    fn a_number_that_is_left_waits_on_its_row() {
-        type Leave = (&'static str, fn(&mut super::Run));
-        let ways: [Leave; 8] = [
-            ("another row", |run| run.select(2)),
-            ("the next turn", super::Run::next_turn),
-            ("Conditions of another row", |run| run.conditions_for(2)),
-            ("Correct of another row", |run| {
-                run.inspect_record(2, super::super::RowFocus::Changes);
-            }),
-            ("Escape", super::Run::leave_amount),
-            ("End fight", super::Run::ask_end),
-            ("Pause fight", |run| {
-                run.request_close();
-            }),
-            ("a conflict", |run| run.put_action_aside()),
-        ];
-        for (way, leave) in ways {
-            let mut run = started();
-            run.fixture_row(1).temporary_hp = 0;
-            run.run_command(super::Command::Concentration(1, true));
+    fn the_numbers_of_a_row_go_together() {
+        let mut run = started();
+        run.fixture_row(1).temporary_hp = 0;
+        run.run_command(super::Command::Concentration(1, true));
+        let hp = run.row(1).hp().unwrap();
+        for number in ["12", "3"] {
             run.select(1);
-            let hp = run.row(1).hp().unwrap();
-            run.edit_amount("12".into());
-            leave(&mut run);
-            let left = (run.amount(), run.unapplied(1));
-            assert_eq!(left, ("", Some("12 damage".into())), "{way}");
-            // A second hit stays a second hit, with its own save. One Undo takes both back.
-            run.select(1);
-            run.edit_amount("3".into());
+            run.edit_amount(number.into());
             run.leave_amount();
-            run.settle_unapplied(Some(1), true);
-            let saves = run.state().conc_saves_after(1);
-            let applied = (run.row(1).hp(), saves, run.unapplied_note());
-            run.undo();
-            let steps = (applied, run.row(1).hp());
-            assert_eq!(steps, ((Some(hp - 15), 1, None), Some(hp)), "{way}: apply");
         }
+        let now = |run: &super::Run| (run.row(1).hp().unwrap(), run.unapplied(1));
+        let waits = (hp, Some("12 damage and 3 damage".to_owned()));
+        assert_eq!(now(&run), waits);
+        run.settle_unapplied(Some(1), true);
+        assert_eq!(run.state().conc_saves_after(1), 1, "two saves");
+        run.undo();
+        assert_eq!(now(&run), waits, "Undo");
+        run.redo();
+        assert_eq!(now(&run), (hp - 15, None), "Redo");
     }
 }

@@ -253,13 +253,13 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     // Letters find a condition by its name. Space goes on, and Enter ends the visit.
     shell.press("c");
     assert_eq!(panel(&mut shell), Panel::Conditions);
-    shell.press("d e space p r enter");
+    shell.press("p r space p space r enter");
     let after = (
         states(&mut shell, &name),
         panel(&mut shell),
         aim(&mut shell),
     );
-    let marked = "Deafened · Prone".to_owned();
+    let marked = "Prone · Paralyzed · Restrained".to_owned();
     assert_eq!(after, (marked, Panel::Reference, held), "conditions by key");
     let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 t"].map(|keys| {
         shell.press(keys);
@@ -288,7 +288,9 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     assert_eq!(both(&mut shell), [cultist, wolf - 5], "a digit is damage");
     // The footer applies it, and so does the row. Its menu can drop it.
     shell.click("Apply");
-    shell.press("3 down");
+    // Escape empties the field, and the number waits.
+    shell.press("3 escape");
+    assert_eq!(amount(&mut shell), "");
     shell.click(&format!("Apply 3 damage to {WOLF}"));
     assert_eq!(both(&mut shell), [cultist - 8, wolf - 8], "applied");
     shell.press("6 up 2 down shift-f10");

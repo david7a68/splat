@@ -9,25 +9,41 @@ use std::time::{Duration, Instant};
 /// Letters that follow each other within this time are one word.
 const WORD: Duration = Duration::from_secs(1);
 
-/// The row whose words start with the letters typed now. One letter again and again goes through
-/// its rows.
+/// Letters that find a row, while the keyboard stays on the row that they found. A choice, a move
+/// or another list ends the word.
+struct Word {
+    letters: String,
+    until: Instant,
+    on: Option<WeakFocusHandle>,
+}
+
+pub(super) fn end_word(window: &Window, cx: &mut App) {
+    super::layer::of(window, cx).focus.word = None;
+}
+
+/// Goes to the row whose words start with the letters typed now. One letter again and again goes
+/// through its rows. The answer is whether the key was a letter.
 pub(crate) fn type_ahead<S: AsRef<str>>(
     key: &gpui::Keystroke,
     at: usize,
-    count: usize,
+    rows: &[FocusHandle],
     words: impl Fn(usize) -> S,
-    window: &Window,
+    window: &mut Window,
     cx: &mut App,
-) -> Option<usize> {
+) -> bool {
+    let kept = super::layer::of(window, cx).focus.word.take();
     let mut chars = key.key_char.as_deref().unwrap_or(&key.key).chars();
-    let typed = chars
-        .next()
-        .filter(|c| c.is_alphanumeric() && chars.next().is_none())?;
+    let typed = chars.next().filter(|c| c.is_alphanumeric());
+    let Some(typed) = typed.filter(|_| chars.next().is_none()) else {
+        return false;
+    };
     let letter: String = typed.to_lowercase().collect();
     let now = cx.background_executor().now();
-    let kept = &mut super::layer::of(window, cx).focus.word;
-    let before = kept.take().filter(|(_, until)| now < *until);
-    let before = before.map(|(word, _)| word).filter(|word| *word != letter);
+    let here = window.focused(cx).map(|focus| focus.downgrade());
+    let before = kept.filter(|word| now < word.until && word.on == here);
+    let before = before.map(|word| word.letters);
+    let before = before.filter(|word| *word != letter);
+    let count = rows.len();
     let find = |typed: &str, from: usize| {
         let starts = |&row: &usize| {
             let words = words(row).as_ref().to_lowercase();
@@ -40,9 +56,16 @@ pub(crate) fn type_ahead<S: AsRef<str>>(
     };
     let word = before.map(|word| word + &letter);
     let whole = word.and_then(|word| Some((find(&word, 0)?, word)));
-    let (row, word) = whole.unwrap_or_else(|| (find(&letter, 1).unwrap_or(at), letter));
-    *kept = Some((word, now + WORD));
-    Some(row)
+    let (row, letters) = whole.unwrap_or_else(|| (find(&letter, 1).unwrap_or(at), letter));
+    if let Some(row) = rows.get(row) {
+        window.focus(row, cx);
+    }
+    super::layer::of(window, cx).focus.word = Some(Word {
+        letters,
+        until: now + WORD,
+        on: window.focused(cx).map(|focus| focus.downgrade()),
+    });
+    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +93,7 @@ pub(super) struct Seen {
     due: bool,
     again: bool,
     page_ask: Option<(Bounds<Pixels>, Align)>,
-    /// The letters of `type_ahead`, and the end of their time.
-    word: Option<(String, Instant)>,
+    word: Option<Word>,
 }
 
 pub fn note_focus(window: &Window, cx: &mut App) {
@@ -85,6 +107,8 @@ pub fn note_focus(window: &Window, cx: &mut App) {
     let again = std::mem::take(&mut seen.again);
     seen.due = (moved || again) && now.is_some() && window.last_input_was_keyboard();
     seen.last = now.as_ref().map(FocusHandle::downgrade);
+    let keyboard = window.last_input_was_keyboard();
+    seen.word.take_if(|word| !keyboard || word.on != seen.last);
     seen.page_ask = None;
 }
 

@@ -159,10 +159,10 @@ fn grid_keys(
         key if key.chars().all(|c| c.is_ascii_digit()) => return,
         _ => {
             let words = |row: usize| CONDITIONS[row].1;
-            match kit::focus::type_ahead(key, at, CONDITIONS.len(), words, window, cx) {
-                Some(next) => next,
-                None => return,
+            if kit::focus::type_ahead(key, at, handles, words, window, cx) {
+                cx.stop_propagation();
             }
+            return;
         }
     };
     if let Some(handle) = handles.get(next) {

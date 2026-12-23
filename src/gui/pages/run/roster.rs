@@ -399,6 +399,13 @@ impl States {
                 run.settle_unapplied(Some(index), true);
             }));
         }
+        if let Some(words) = run.unruled(index) {
+            let part = Part {
+                short: Some(format!("Save: {}", words.replace(" damage", ""))),
+                ..part(format!("Save needed: {words}"), c.result.warning)
+            };
+            first.push(part.menu(format!("Decide {words} to {who}"), p));
+        }
         let turn = run.current() == Some(index);
         let mut shown: Vec<&Condition> = p.conditions.iter().collect();
         shown.retain(|condition| {

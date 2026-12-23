@@ -176,7 +176,7 @@ impl Run {
     }
 
     pub fn can_toggle_half(&self, row: usize) -> bool {
-        !self.dock.amount.trim_start().starts_with(['=', '+'])
+        !self.amount().trim_start().starts_with(['=', '+'])
             && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
             && !self.typed_for_one()
             && self.is_target(row)
@@ -184,7 +184,7 @@ impl Run {
 
     /// What the DM types for the one target of a save is what it loses.
     fn typed_for_one(&self) -> bool {
-        self.dock.typed && self.save_caster().is_some() && self.page.also.is_empty()
+        self.amount_typed() && self.save_caster().is_some() && self.page.also.is_empty()
     }
 
     pub(super) fn share(&self, row: usize) -> Share {
@@ -199,7 +199,7 @@ impl Run {
     }
 
     pub fn enter(&mut self) {
-        if self.dock.amount.trim().is_empty() && self.armed().is_some() {
+        if self.amount().is_empty() && self.armed().is_some() {
             let row = self.key_row();
             if self.save_caster().is_some() || !self.dock.badges.contains_key(&row) {
                 self.target(row, None);
@@ -315,7 +315,7 @@ impl Run {
 
     pub fn toggle_target(&mut self, index: usize) {
         if self.is_target(index) {
-            if !self.page.remove_target(index) {
+            if !self.retarget(|run| run.page.remove_target(index)) {
                 return;
             }
             self.dock.shares.remove(&index);
@@ -384,12 +384,7 @@ impl Run {
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        match self.share(row) {
-            Share::Half => amount / 2,
-            Share::Zero => 0,
-            Share::Defended(amount) => amount,
-            Share::Full => amount,
-        }
+        self.share(row).of(amount)
     }
 
     pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
@@ -412,7 +407,7 @@ impl Run {
         if self.targets() != [index] || self.save_caster().is_some() {
             self.leave_amount();
         }
-        self.dock.leave_save();
+        self.leave_save();
         self.clear_targets();
         if self.page.selected != index {
             self.page.scroll = true;
@@ -423,9 +418,12 @@ impl Run {
 
     /// Makes the panel name `row`. One of several targets comes first and leaves none out.
     pub(super) fn bring(&mut self, row: usize) {
-        if self.page.also.remove(&row) {
-            self.page.also.insert(self.page.selected);
-            self.page.select_row(row);
+        if self.page.also.contains(&row) {
+            self.retarget(|run| {
+                run.page.also.remove(&row);
+                run.page.also.insert(run.page.selected);
+                run.page.select_row(row);
+            });
         } else if self.page.selected != row {
             if self.save_caster().is_some() {
                 self.put_action_aside();

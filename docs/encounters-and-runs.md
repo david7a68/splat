@@ -125,7 +125,10 @@ Moving the current participant takes effect after **Next turn**.
 - A number that you do not apply waits for you. If you select another row or go
   to the next turn, the row shows **Apply 8 damage** and a message below the
   list says for whom it is. Select **Apply** or **Drop** there, or use the
-  row menu. The number also waits when you pause the fight.
+  row menu. The number also waits when you pause the fight. If you stop a spell
+  while a save is open, the row shows **Save needed: 9 damage**. Select it to
+  choose full or half damage, or to drop it. If you typed the number before you
+  chose a target, select the target, then **Put 9 damage in Amount**.
 - Use a row's half mark to round its damage down for a save.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
   You can include the caster. Click again to remove a target.

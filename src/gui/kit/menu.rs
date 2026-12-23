@@ -250,7 +250,10 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     use super::ListCommand;
     let to = match ListCommand::from_key(keystroke, false) {
         // GPUI sends Enter and Space to the focused row's click handler on release.
-        Some(ListCommand::Open) => return at.is_none(),
+        Some(ListCommand::Open) => {
+            super::focus::end_word(window, cx);
+            return at.is_none();
+        }
         Some(command) => {
             let view = state(window, cx).scroll.bounds().size.height;
             let page = at.map_or(0, |at| {
@@ -270,11 +273,14 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         None => {
             // With no active row the walk starts at the first one.
             let from = at.unwrap_or((count * 2).saturating_sub(1));
-            match super::focus::type_ahead(keystroke, from, count, |i| &rows[i].words, window, cx) {
-                Some(next) if next != from => next,
-                Some(_) => return true,
-                None => return false,
+            let handles: Vec<_> = rows.iter().map(|row| row.focus.clone()).collect();
+            let words = |row: usize| &rows[row].words;
+            if super::focus::type_ahead(keystroke, from, &handles, words, window, cx) {
+                state(window, cx).reveal = true;
+                window.refresh();
+                return true;
             }
+            return false;
         }
     };
     window.focus(&rows[to].focus, cx);

@@ -276,7 +276,7 @@ Read the part's doc comment and its callers. See
 | Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
 | Add a result from a list | [`Button::row_add`](../src/gui/kit/button.rs) keeps a quiet plus and Add visible on every row | Name the target and handle the press |
 | Focus a collapsible section | [`Section::focus`](../src/gui/kit/section.rs) reveals its heading and gives it the keyboard | Request focus for one frame. Choose whether the section opens |
-| Jump by letters | [`focus::type_ahead`](../src/gui/kit/focus.rs) goes to the row that starts with the letters typed within a second (`pr` for Prone). One letter again and again cycles through its rows. It consumes unmatched letters and digits | Supply each row’s words |
+| Jump by letters | [`focus::type_ahead`](../src/gui/kit/focus.rs) goes to the row that starts with the letters typed within a second (`pr` for Prone). One letter again and again cycles through its rows. A choice, a move or another list starts a new word. It consumes unmatched letters and digits | Supply each row’s words and focus handle |
 | Record a physical roll | [`field::roll`](../src/gui/kit/field.rs) names the field and `field::roll_label` changes Roll to Use roll when filled | Supply the table or check, range, typed result and press |
 | Group controls | [`group_heading`](../src/gui/kit/text.rs) keeps the title in sentence case and sets its count in muted text | Title, count and position |
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
@@ -2307,6 +2307,7 @@ sync state. The hover and the accessible name hold every word. Each part has its
 | A recharge | Marks it spent, or rolls it |
 | `save DC 12` | Rolls the concentration save, or opens the row's menu when there is no bonus |
 | `Apply 8 damage` | Applies the number that the DM left on the row |
+| `Save needed: 9 damage` | Opens the row's menu for the ruling: `Full`, `Half` or `Drop` |
 | `No initiative` | Opens the total |
 | `Conflict` | Opens the conflict on the card |
 
@@ -2376,12 +2377,21 @@ is armed, the panel stays on the actor. When the target is another row, the iden
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
 for its saves is put aside then, with `Resume <action>`.
 
-**A number is never lost.** Amount belongs to the targets beside it. When the DM goes on (another row, the next
-turn, another action or roll, Escape, `Stop`, `Pause fight`, `End fight…`), the number stays on its rows
+**A number is never lost.** A number is one object (`dock::Number`) from its first digit or its roll until the
+DM applies or drops it. It belongs to the targets beside it. When the DM goes on (another row, the next turn,
+another action or roll, Undo, Escape, `Stop`, `Pause fight`, `End fight…`), it stays on its rows
 (`Run::leave_amount`). The row shows `Apply 8 damage`, and the footer says
-`Not applied: 8 damage for Ember Cultist.` with `Apply` and `Drop`. The row's menu has both. Nothing else ends
-it, a new number adds a second hit, and the next turn does not wait for it. It is a local draft, so it comes
-back after a pause or a crash.
+`Not applied: 8 damage for Ember Cultist.` with `Apply` and `Drop`. The row's menu has both.
+
+- A new number adds a second hit, and the next turn does not wait for it. A defence, a reroll and Redo end only
+  the number that they name. Undo of `Apply` puts the number back on its row.
+- A number that has no target goes to no row. The footer names it first,
+  `Not applied: 9 damage with no target.`, and `Put 9 damage in Amount` gives it to the creature that the panel
+  names.
+- A number whose target still needs a save waits for the ruling, also after `Stop`. The row says
+  `Save needed: 9 damage`, and `Apply` in the footer refuses until the DM decides in the row's menu.
+- It is a local draft, so it comes back after a pause or a crash. A roll with no target ends with its action,
+  and the Log keeps it.
 
 **Letters and digits.** The DM looks at the table. A digit or a sign goes to Amount from every place of the
 fight that takes no words: the roster, a button, Conditions, an empty Effect field, and Lookup or Notes outside

@@ -615,6 +615,16 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__04-save");
         let log = shell.shows_text("Recent log");
         shell.click("Stop");
+        // Two more numbers wait: one with no target and one with an open save.
+        shell.press("ctrl-2 9");
+        shell.click("Stop");
+        shell.press("ctrl-2");
+        shell.click(HERO);
+        shell.press("6");
+        shell.click("Stop");
+        let decide = format!("Decide 6 damage to {HERO}");
+        shell.click(HERO);
+        whole(shell, &["Put 9 damage in Amount", &decide]);
 
         // Conditions: a long effect keeps its own row and moves no row.
         let place = shell.expect_unclipped(OTHER);

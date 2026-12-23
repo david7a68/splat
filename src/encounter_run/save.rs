@@ -326,6 +326,10 @@ impl Run {
         self.write_state(&state, step.file.clone())
             .map_err(|why| format!("“{}” was not {act}. {why}", step.label))?;
         self.unsaved = self.storage.is_none();
+        // A number stays with its row: the row can go, and Setup can choose another one.
+        if state.phase != Phase::Running || state.participants.len() < self.rows().len() {
+            self.leave_amount();
+        }
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
         let turn = step.label == NEXT_STEP;
@@ -334,6 +338,7 @@ impl Run {
         self.dock.offer = None;
         self.waiting = None;
         if forward {
+            self.numbers.retain(|it| !there.numbers.contains(it));
             self.undone.pop();
             let cast = there.cast.as_ref().map(rolling::Cast::applied);
             self.push_step(there);
@@ -341,6 +346,7 @@ impl Run {
                 self.end_cast(applied);
             }
         } else {
+            self.numbers.extend(there.numbers.iter().cloned());
             self.steps.pop();
             self.dm_steps += 1;
             self.count_step();
@@ -361,7 +367,7 @@ impl Run {
         self.forget_removed_participants();
         let untouched = self.page.follows_turn
             && self.armed().is_none()
-            && self.dock.amount.is_empty()
+            && self.amount().is_empty()
             && self.keyboard_mark().is_none()
             && self.dock.shares.is_empty();
         if (turn && (forward || untouched)) || (forward && started) {

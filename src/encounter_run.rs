@@ -276,8 +276,9 @@ pub struct Run {
     /// The last roll with no target: of the row with this key, or of the dice field.
     standalone: Option<(Option<String>, crate::rolls::Rolled)>,
     typed: BTreeMap<(String, Field), String>,
-    /// The amounts that the DM left before they were applied, by the key of their row.
-    unapplied: BTreeMap<String, Vec<String>>,
+    /// Each number that is not applied: the one in Amount and those that wait.
+    numbers: Vec<dock::Number>,
+    next_number: u64,
     pub effect_refused: Option<(String, String)>,
     pub dice: String,
     pub dice_error: Option<String>,
@@ -461,7 +462,7 @@ impl Run {
             let sync = self.syncs.get(&index);
             let rest = sync.is_some_and(|sync| sync.preparing_rest());
             let (note, effect) = (Some(RowFocus::Note), Some(RowFocus::OtherEffect));
-            let waits = !self.waits_on(index).is_empty();
+            let waits = !self.waits_for(Some(&p.key)).is_empty();
             for (_, what, panel, field) in [
                 (waits, "amount", Panel::Reference, None),
                 (typed(Field::Note), "DM note", Panel::Record, note),
@@ -830,15 +831,18 @@ impl Run {
             let words = words.filter(|words| !words.is_empty());
             claim.changes(drafts, words.is_some(), || words);
             let (claim, saved) = drafts.claim(&self.draft_editor, field("amount"));
-            if let Some(waits) = saved {
-                self.unapplied.entry(p.key.clone()).or_insert(waits);
-            }
-            let waits = self.unapplied.get(&p.key);
-            claim.changes(drafts, waits.is_some(), || waits);
+            let key = p.key.clone();
+            self.recover_numbers(Some(&key), saved.unwrap_or_default());
+            let waits = self.waits_for(Some(&key));
+            claim.changes(drafts, !waits.is_empty(), || waits);
             if let Some(sync) = self.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
             }
         }
+        let (claim, saved) = drafts.claim(&self.draft_editor, key::run(&owner, "amount"));
+        self.recover_numbers(None, saved.unwrap_or_default());
+        let free = self.waits_for(None);
+        claim.changes(drafts, !free.is_empty(), || free);
         let arrival = key::run(&owner, "arrival");
         let saved = !self.unsaved;
         self.ad_hoc
