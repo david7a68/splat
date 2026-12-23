@@ -495,10 +495,10 @@ impl Library {
     }
 
     /// A press on a row. An unsaved draft stays, and the entry opens beside it.
-    /// False when a draft holds the page, and Lookup cannot show the entry beside it.
+    /// False when the draft of another entry holds the page, and Lookup cannot show this one.
     pub fn press(&mut self, at: usize) -> bool {
         if self.dirty() {
-            return self.peek_at(at);
+            return self.peek_at(at) || self.open == Some(at);
         }
         self.form = Form::Closed;
         self.reveal = None;

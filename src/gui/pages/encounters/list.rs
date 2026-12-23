@@ -485,10 +485,12 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         |root: &mut SplatRoot, at, _, cx| {
             let column = root.pages.encounters.list.column.as_ref();
             let action = column.and_then(|column| column.row(at)?.enter.clone());
+            let acts = action.is_some();
             if let Some(action) = action {
                 run(root, action);
                 cx.notify();
             }
+            acts
         },
     )
     .rows(

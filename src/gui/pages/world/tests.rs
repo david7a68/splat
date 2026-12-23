@@ -2021,6 +2021,23 @@ fn world_broken_note_repair() {
     shell.expect_unclipped("North/Road.md");
     shell.click("South/Road.md");
     assert!(shell.read_app(|app| app.world_page.repair_open("South/Road.md")));
+    // A file that is gone cannot open: the note stays open, and the keyboard goes to its row.
+    let gone = campaign.path.join("West/Ford.md");
+    std::fs::create_dir_all(gone.parent().unwrap()).unwrap();
+    std::fs::write(&gone, "---\nsplat_kind: [\n---\n").unwrap();
+    shell.reload_index(None);
+    shell.click("Clear world search");
+    let note = shell.target_starting("Broken · ");
+    shell.click(&note);
+    std::fs::remove_file(&gone).unwrap();
+    let file = shell.target_starting("West/Ford.md");
+    shell.click(&file);
+    shell.expect_contains("West/Ford.md");
+    shell.expect_world_note(id, "the note stays open");
+    shell.press("shift-tab tab");
+    let open = shell.expect_unclipped(&note);
+    let ring = shell.expect_bounds("Keyboard row", "the keyboard is in the list");
+    assert!(open.contains(&ring.center()), "{open:?} {ring:?}");
 }
 
 #[test]

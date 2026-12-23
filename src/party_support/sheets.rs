@@ -76,7 +76,7 @@ pub struct Party {
     connected: bool,
     campaign: Option<Uuid>,
     pub sync_off: BTreeSet<Uuid>,
-    /// The member of each campaign that `current` gives, and its row in the list.
+    /// The member of each campaign that the DM chose last, and the row of `current` in the list.
     current: BTreeMap<Uuid, String>,
     row: usize,
     pub stopping: Option<Vec<String>>,
@@ -161,7 +161,10 @@ impl Party {
         let before = self.reader.revision.revision();
         self.reader
             .sync(ctx, login, campaign, current.as_deref(), visible);
-        self.keep_current();
+        if let Some(id) = self.by_hand.chosen.take() {
+            self.write_current(id.to_string());
+        }
+        self.follow_members();
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
         }
@@ -428,23 +431,29 @@ impl Party {
         })
     }
 
-    /// Keeps the answer of `current` as members come and go. The cache can lack a linked member,
-    /// so only the roster replaces one.
-    fn keep_current(&mut self) {
+    /// The DM chose this member, by a press or by the save of a character.
+    fn write_current(&mut self, id: String) {
+        if let Some(local) = self.campaign {
+            self.current.insert(local, id);
+        }
+    }
+
+    /// Follows the members as they come and go. When the roster says that the chosen one left, the
+    /// neighbour takes their place. The cache can lack a member, so it writes nothing.
+    fn follow_members(&mut self) {
         let (Some(local), Some(now)) = (self.campaign, self.current()) else {
             return;
         };
-        let saved = self.current.get(&local);
-        let gone = saved.filter(|saved| !now.is(saved));
-        let waits = gone.is_some_and(|id| id.parse::<Uuid>().is_err()) && !self.reader.has_roster();
         let row = self.everyone().position(|member| member == now);
         let (id, sheet) = (now.to_string(), matches!(now, Member::Sheet(_)));
+        let chosen = self.current.get(&local);
+        let here = chosen.is_some_and(|id| self.everyone().any(|member| member.is(id)));
         self.row = row.unwrap_or(self.row);
         if sheet {
             self.reader.keep_fresh(id.clone());
         }
-        if !waits {
-            self.current.insert(local, id);
+        if !here && self.reader.has_roster() {
+            self.write_current(id);
         }
     }
 
@@ -464,19 +473,19 @@ impl Party {
         }
     }
 
-    /// False when a form with unsaved values keeps its member.
+    /// False when a form with unsaved values keeps another member, or a new one.
     pub fn choose(&mut self, id: String) -> bool {
-        if !self.by_hand.may_leave() {
-            return false;
+        let hand = id.parse().ok();
+        if !hand.is_some_and(|id| self.by_hand.dirty_for(id)) {
+            if !self.by_hand.leave() {
+                return false;
+            }
+            match hand.filter(|id| self.by_hand.member(*id).is_some()) {
+                Some(member) => self.by_hand.open(member),
+                None => self.reader.keep_fresh(id.clone()),
+            }
         }
-        self.by_hand.form = None;
-        if let Some(local) = self.campaign {
-            self.current.insert(local, id.clone());
-        }
-        match id.parse() {
-            Ok(member) if self.by_hand.member(member).is_some() => self.by_hand.open(member),
-            _ => self.reader.keep_fresh(id),
-        }
+        self.write_current(id);
         true
     }
 }

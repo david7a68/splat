@@ -403,7 +403,12 @@ fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
 }
 
 /// Enter shows the facts of any stack. A click leaves a row with a count or a + to its controls.
-fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context<SplatRoot>) {
+fn choose(
+    root: &mut SplatRoot,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
     let reader = &mut root.app.party.reader;
     let free = reader.inventory_blocked().is_none();
     let inv = &mut reader.inventory;
@@ -416,6 +421,7 @@ fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context
         StockAct::Details.run(&item, root);
     }
     cx.notify();
+    true
 }
 
 fn stock_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {

@@ -270,8 +270,10 @@ impl Place {
                 let (timeline, at) = (&app.timeline, app.timeline.position(id)?);
                 Some(timeline.events()[at].label(timeline.shape().days[at]))
             }
-            Item::Sheet(_, false) => name(""),
-            Item::Sheet(id, true) => name(app.sheet_title(id)?),
+            Item::Sheet(id, opened) => {
+                let member = app.sheet_title(id)?;
+                name(if *opened { member } else { "" })
+            }
             Item::Run(id) => {
                 let run = app.encounters.run().filter(|run| run.id() == *id);
                 name(&run?.name)
@@ -325,8 +327,7 @@ impl Splat {
     }
 
     pub(crate) fn open_party_inventory(&mut self) -> bool {
-        self.party.by_hand.leave();
-        if self.party.by_hand.form.is_some() {
+        if !self.party.by_hand.leave() {
             return false;
         }
         self.party_sheet_open = false;
@@ -443,11 +444,11 @@ impl Splat {
             }
             Item::Inventory => self.open_party_inventory(),
             Item::Sheet(id, opened) => {
-                if !self.party.choose(id.clone()) {
+                let shown = self.party.choose(id.clone());
+                if !shown || !(*opened || self.party.by_hand.leave()) {
                     return false;
                 }
                 if !opened {
-                    self.party.by_hand.leave();
                     self.party.reader.inventory.close();
                 }
                 self.party_sheet_open = *opened && self.party.by_hand.form.is_none();

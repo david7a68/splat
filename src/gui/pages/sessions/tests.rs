@@ -1586,6 +1586,22 @@ fn templates_keep_their_words() {
     shell.click(&row("Town  notes"));
     shell.press("delete");
     assert!(!hand.exists());
+    // Until the DM chooses, the open template keeps the page. A press on another row or on its own
+    // gives it the keyboard, and Delete waits for its words.
+    shell.click_through(&[&row("Downtime"), "Template text"]);
+    shell.press("ctrl-end");
+    shell.type_text("Mist.");
+    std::fs::write(&path, "Another version.\n").unwrap();
+    shell.press("ctrl-s");
+    for pressed in ["Travel", "Downtime"] {
+        shell.click(&row("Downtime"));
+        shell.press("end");
+        shell.click(&row(pressed));
+        shell.press("delete");
+        assert!(path.with_file_name("Travel.md").exists(), "{pressed}");
+        shell.expect_contains("“Downtime” has words that are not saved.");
+    }
+    shell.click(crate::design::OVERWRITE_DRAFT);
     // A file that goes away leaves the typed words on screen, with the choices.
     shell.click_through(&[&row("Downtime"), "Template text"]);
     shell.press("ctrl-end");

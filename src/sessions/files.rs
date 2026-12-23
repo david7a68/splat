@@ -465,11 +465,11 @@ impl Sessions {
         self.view = View::Notes;
     }
 
-    /// False when the open template keeps words that it cannot save.
+    /// False when another template is open with words that it cannot save.
     pub(super) fn select_template(&mut self, name: &str) -> bool {
         self.flush();
         if self.template_draft.as_ref().is_some_and(Draft::locks) {
-            return false;
+            return self.template.as_deref() == Some(name);
         }
         self.template = Some(name.to_owned());
         let path = self
