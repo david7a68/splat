@@ -586,6 +586,9 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
         shown(&blocks),
         [format!("Roll <+6> or {} <Gone>.", icons::WARN)]
     );
+    let number = look(&blocks, "+6");
+    assert_eq!((number.color, number.underline), (colors().text, false));
+    assert!(number.fill.is_some(), "a roll has its own look");
     assert_eq!(
         links(&blocks),
         [LinkTarget::Roll(roll), Missing("Gone".into())]

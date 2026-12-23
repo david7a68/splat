@@ -552,7 +552,8 @@ impl Reader<'_> {
         let dense = self.dense();
         let (strong, emphasis) = (self.strong > 0, self.emphasis > 0);
         let missing = matches!(self.link, Some((_, LinkTarget::Missing(_), _)));
-        let linked = self.link.is_some() && !missing;
+        let roll = matches!(self.link, Some((_, LinkTarget::Roll(_), _)));
+        let linked = self.link.is_some() && !missing && !roll;
         let color = match linked {
             _ if missing => colors().muted,
             true => colors().accent,
@@ -560,6 +561,7 @@ impl Reader<'_> {
         };
         let marked = Look {
             underline: linked,
+            fill: roll.then_some(colors().raised_hover),
             struck: self.strike > 0,
             slant: emphasis,
             ..Look::plain(Type::Stat, color)

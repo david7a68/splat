@@ -147,7 +147,7 @@ fn plus(
                 button.right_0().top_0().bottom(MIN_TARGET + bar).h_auto()
             }
         })
-        .hover(move |style| style.bg(c.selected).text_color(c.accent))
+        .hover(move |style| style.bg(c.selected).text_color(c.text))
         .tooltip(kit::tooltip::tip(name.clone()))
         .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx))
         .child(mark);
@@ -383,6 +383,7 @@ pub(super) fn draw(
         let skip = spelling.then(|| map.skip_spelling.clone());
         let mut label = select::Label::new(words.clone(), styled, Some((at, index)));
         label.spelling = skip;
+        label.fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
         let shown = match content.filter(|cell| !cell.links.is_empty()) {
             Some(cell) => {
                 let label = draw.linked_words(&cell.links, &words, label, window, cx);

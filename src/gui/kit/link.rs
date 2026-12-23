@@ -1,15 +1,19 @@
 use super::{OnClick, button::Press, target, target_as};
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XL, colors};
 use gpui::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
+/// Outside running text. Links in a note are blue with a line (`markdown`).
 #[derive(IntoElement)]
 pub struct Link {
     press: Press,
     words: SharedString,
     ty: Type,
+    color: Hsla,
+    /// The words name the object that opens. Its line shows on hover and on focus only.
+    is_name: bool,
     fit: Fit,
     expanded: Option<bool>,
     opens: Option<super::link_card::Destination>,
@@ -35,6 +39,8 @@ impl Link {
             press: Press::new(id, words.clone(), gpui::Role::Link),
             words,
             ty: Type::Body,
+            color: colors().text,
+            is_name: false,
             fit: Fit::Whole,
             expanded: None,
             opens: None,
@@ -46,6 +52,18 @@ impl Link {
     pub fn small(mut self) -> Self {
         self.ty = Type::Small;
         self
+    }
+
+    /// A name beside words of the same size.
+    pub fn strong(mut self) -> Self {
+        self.ty = Type::Strong;
+        self
+    }
+
+    /// Words from the object, below its name.
+    pub fn detail(mut self) -> Self {
+        self.color = colors().muted;
+        self.small()
     }
 
     pub fn width(&self, window: &Window) -> gpui::Pixels {
@@ -71,6 +89,7 @@ impl Link {
     ) -> Self {
         Self {
             opens: to,
+            is_name: true,
             ..Self::new(id, words)
         }
     }
@@ -108,7 +127,8 @@ impl RenderOnce for Link {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let label = super::markdown::select::label(self.words.clone());
-        let label = div().underline().child(label);
+        let label = div().child(label);
+        let (_, focused) = self.press.keyboard(window, cx);
         let link = div()
             .id(self.press.id.clone())
             .flex()
@@ -117,8 +137,12 @@ impl RenderOnce for Link {
             .min_w(XL)
             .rounded(RADIUS_CONTROL)
             .ty(self.ty)
-            .text_color(c.accent)
-            .hover(|s| s.text_color(c.focus))
+            .text_color(self.color)
+            .when(!self.is_name, |link| {
+                link.underline().text_decoration_color(c.field_border)
+            })
+            .when(focused, |link| link.underline())
+            .hover(|link| link.underline())
             .when_some(self.expanded, super::menu::trigger)
             .children(self.reveal);
         let link = match self.fit {
@@ -133,11 +157,10 @@ impl RenderOnce for Link {
         let link = super::shown_text(link, &self.words);
         let link = match self.opens {
             Some(to) => {
-                let (_, keyboard) = self.press.keyboard(window, cx);
                 self.press.hint = None;
                 let card = super::link_card::Subject::Link(to.clone());
                 let link =
-                    super::link_card::with_card(link, &self.press.id, card, keyboard, window, cx);
+                    super::link_card::with_card(link, &self.press.id, card, focused, window, cx);
                 middle_click(link, to)
             }
             None => link,

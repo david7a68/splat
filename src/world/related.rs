@@ -246,6 +246,13 @@ fn page_list(index: &ContentIndex, positions: &[usize]) -> Vec<PageFacts> {
     pages
 }
 
+/// A line such as `Part of [[Emberfall]].` repeats what the list that has the note says.
+fn only_places(line: &str, names: &[String]) -> bool {
+    let line = line.trim_end_matches('.').to_lowercase();
+    let mut before = names.iter().filter_map(|name| line.strip_suffix(&**name));
+    before.any(|words| ["part of", "member of", "lives in", "in"].contains(&words.trim()))
+}
+
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     if stories::is_story(item) {
@@ -347,6 +354,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                 line.task.is_none() || index.items[source].note_role() != Some(Role::Session)
             })
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
+            .filter(|line| !(said && line.label.is_none() && only_places(&line.text, &names)))
             .collect();
         let from = &index.items[source];
         let file = crate::lookup::NoteFile::of(&from.entry);

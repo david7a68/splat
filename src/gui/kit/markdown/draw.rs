@@ -712,10 +712,7 @@ impl Draw {
         let shown = SharedString::from(text.clone());
         let styled = StyledText::new(shown.clone()).with_runs(runs(looks));
         let mut part = select::Label::new(shown.clone(), styled, Some((at, 0)));
-        let fills = looks
-            .iter()
-            .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
-        part.fills = (fills.collect(), self.grounds.clone());
+        part.fills = self.fills(looks);
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -726,6 +723,13 @@ impl Draw {
         }
         let part = self.linked_words(&paragraph.links, &shown, part, window, cx);
         kit::target(block.child(part), shown).into_any_element()
+    }
+
+    pub fn fills(&self, looks: &[(Range<usize>, parse::Look)]) -> select::Fills {
+        let fills = looks
+            .iter()
+            .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
+        (fills.collect(), self.grounds.clone())
     }
 
     pub fn linked_words(

@@ -158,6 +158,7 @@ pub(super) fn render(
                 .and_then(|index| index.destination_of(change.id));
             let link =
                 kit::Link::object(id(format!("plan-log-owner-{at}")), change.name.clone(), to)
+                    .strong()
                     .wrap()
                     .on_click(go(cx, PlanAct::ReadEntry(change.id)));
             let line = kit::wrapping_row().gap_x(S).child(link);

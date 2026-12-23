@@ -1023,7 +1023,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     let zarel = new_world(
         "Zarel",
         zarel,
-        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n",
+        "Tiefling. The Games-Master.\n\n- **Look:** Gilded [[Horn Rings|horn rings]].\n\nSee [[Horn Rings]].\n\nMember of [[Guild]].\n\nOwes [[Guild]] money.\n",
     );
     let massacre = "  type: event\n  when: about 120 years ago\n  participants: ['[[Rook]]', '[[Rook|The guard]]']";
     let revolt = "  type: war\n  when: 90 years ago";
@@ -1125,6 +1125,13 @@ fn places_groups_and_events_connect_from_both_ends() {
         ("Nobody".to_owned(), None),
     ];
     assert_eq!(groups, expected);
+    // The Members list says that Zarel is in the Guild.
+    let facts = world::related::related_facts(&index.items[at("Guild")], &index);
+    let from = facts.from.iter().flat_map(|group| &group.pages);
+    let said: Vec<_> = from
+        .flat_map(|(_, _, lines)| lines.iter().map(|line| &*line.0))
+        .collect();
+    assert_eq!(said, ["Owes Guild money."]);
     let relations = |name: &str| {
         let facts = world::related::related_facts(&index.items[at(name)], &index);
         let facts = facts.relationships.into_iter();

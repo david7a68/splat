@@ -1118,7 +1118,16 @@ impl<V: 'static> Keys<V> {
                 .child(row)
                 .child(super::row_control(end));
             if ring {
-                frame = frame.child(super::target(super::focus::stroke(c.focus), "Keyboard row"));
+                // The frame shows where the keys go. While they go to the search field, the row
+                // that Enter opens has a fill and a bar.
+                let mark = if focus.is_focused(window) {
+                    super::focus::stroke(c.focus)
+                } else {
+                    frame = frame.rounded(RADIUS_CONTROL).bg(c.selected);
+                    let mark = div().absolute().inset_0();
+                    mark.child(super::list::selected_mark().bg(c.focus))
+                };
+                frame = frame.child(super::target(mark, "Keyboard row"));
             }
             let Some(object) = object else {
                 return frame.into_any_element();
