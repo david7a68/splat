@@ -1,7 +1,9 @@
 //! The Lookup tile: the window's one Lookup, drawn in the grid in place of the side panel.
 use super::super::tile::{self, Body, Room, View};
 use super::super::{arrange, tabs};
-use crate::gui::pages::lookup::panel::{Host, history_button, open_action, open_action_width};
+use crate::gui::pages::lookup::panel::{
+    Host, history_button, open_action, open_action_width, opens,
+};
 use crate::gui::pages::{lookup, trackers};
 use crate::gui::theme::{Density, L, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, kit};
@@ -113,10 +115,10 @@ pub(super) fn view(room: &mut Room) -> View {
     }
     let found = &root.app.lookup;
     let left = room.actions - (Density::Read.control() + XS) * 2.0;
-    let label = found.open_action_label();
+    let label = opens(&root.app).map(|(words, _)| words);
     let fits = label.is_some_and(|words| open_action_width(window, words) + L <= left);
     if fits {
-        actions.extend(open_action(found, false, room.cx));
+        actions.extend(open_action(&root.app, false, room.cx));
     }
     let rows = Host::tile_rows(found, room.body_height);
     let host = Host::Tile {

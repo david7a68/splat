@@ -196,7 +196,7 @@ pub fn tile(id: ElementId, roll: Roll<'_>, find: Option<&kit::FindHandle>) -> Ti
 }
 
 pub enum SpellHost<'a> {
-    Sheet(bool),
+    Sheet(bool, Option<&'a kit::FindHandle>),
     Reader(Option<&'a kit::FindHandle>),
 }
 
@@ -209,9 +209,9 @@ pub fn spell<'a>(
     mut track: impl FnMut(Tile, &str) -> Tile,
 ) -> gpui::Div {
     let c = colors();
-    let (open, reader) = match host {
-        SpellHost::Sheet(open) => (open, false),
-        SpellHost::Reader(_) => (false, true),
+    let (open, reader, find) = match host {
+        SpellHost::Sheet(open, find) => (open, false, find),
+        SpellHost::Reader(find) => (false, true, find),
     };
     if open {
         view = view.without_spell_card();
@@ -235,7 +235,11 @@ pub fn spell<'a>(
             None => (roll.view.detail.as_str(), None),
         };
         let words = |words: String| kit::text(Type::Small, c.accent, words);
-        let label = kit::roll_link::roll_label(words(format!("{branch}{verb} {bonus}")));
+        let label = format!("{branch}{verb} {bonus}");
+        let mark = kit::find::row_mark(find, &roll_id, || {
+            format!("{label} {}", damage.as_deref().unwrap_or_default())
+        });
+        let label = kit::roll_link::roll_label(words(label));
         let line = kit::wrapping_row()
             .id(roll_id.clone())
             .min_h(MIN_TARGET)
@@ -247,6 +251,8 @@ pub fn spell<'a>(
             .hover(|s| s.bg(c.selected))
             .role(gpui::Role::Button)
             .aria_label(format!("{verb} {}", roll.view.label))
+            .relative()
+            .children(mark)
             .child(label.max_w_full())
             .children(damage.map(|damage| words(damage).max_w_full()));
         let line = kit::target(line, name.clone());
@@ -257,10 +263,6 @@ pub fn spell<'a>(
         effects.push((roll.tile(roll_id, line), name));
     }
     let fill = if open || armed { c.selected } else { c.raised };
-    let find = match host {
-        SpellHost::Reader(find) => find,
-        SpellHost::Sheet(_) => None,
-    };
     let ty = if armed { Type::Strong } else { Type::Body };
     let heading = kit::text::lines(ty, c.text, view.name.clone(), 2);
     let read = kit::v_flex()

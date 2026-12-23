@@ -232,12 +232,12 @@ the pressed number until the next press. Keep the number under the pointer or ke
 Keep the result in the rail’s status area. Name the entry with `Roll`. Let the name wrap and
 include it in the hint. Below the name,
 show the total and what it was for, and open the full roll on a click or Enter. The result belongs
-to the last press on this page. It ends on the next reader number or action tile roll, or a change
+to the last press on this page. It ends on the next reader number roll, or a change
 of page or campaign. Use the current entry, the note’s file name or `Note` for unnamed text.
-Action tiles show the last roll for that file or linked character in this window and campaign.
-Library, Lookup and pinned readers share the result for the same file. A new roll from its text,
-numbers or tiles replaces only that result. Show it under an action only while the roll definition
-matches. Only the participant’s Run controls write to the fight’s Log.
+An action shows its last roll at the right end of its first line, for that file or linked character in
+this window and campaign. Library, Lookup and pinned readers share the result for the same file. A new roll
+from its text or numbers replaces only that result. Show it at an action only while the roll definition
+matches. A roll of another character than the one selected on Party keeps its own words in the rail. Only the participant’s Run controls write to the fight’s Log.
 
 No rail target moves when a fight opens, pauses or ends. `DM screen` comes first and `Encounters` second.
 Encounters stays selected in the list, builder, initiative setup, live fight and results. From a fight,
@@ -419,7 +419,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
-| Action tile (`action_tile`) | `action_tile::tile(id, Roll, Option<&FindHandle>)` for a reader, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader(find)}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview |
+| Action tile (`action_tile`) | `action_tile::tile(id, Roll, Option<&FindHandle>)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open, find), Reader(find)}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It keeps its underline and the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. With `roller` it rolls for that run row, else it previews |
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
@@ -438,7 +438,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)` | The one way to make a Tab stop: it draws the ring and brings the control into view |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
-| Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
+| Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find`; `find::row_mark(find, id, words)` for a row of facts, and `find::fold_mark(find, id, open, words)` for a fold, open while `FindHandle::holds(id)` | Share a `FindHandle` across the documents of one pane. Every word of a reader has a mark, also in a closed fold. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, `NoteHandle::part(..)`, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.show_passage(range, window, cx)`, `.follow(&Snapshot, window, cx)`, `.focus(window, cx)` | A note editor's state that the page keeps, one per note and place, in bytes of the note's Markdown. A new handle is at rest: nothing is open and the whole note is drawn. The page writes words only to its draft |
 | Sections menu (`note_outline`) | `note_outline::button(id, trigger, word_count)`, `note_outline::choices(&headings, jump)` | Build choices when the menu opens, from the note’s current headings in order. Repeated headings show their occurrence and count |
@@ -601,8 +601,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
 - Use `Button::history` for Back and Forward in the rail and Lookup. The rail names the destination.
   Lookup names the direction and says which history it uses. A lone arrow elsewhere needs a word (the
   lint's `arrow-label`). A step up to the parent shows the back arrow before the destination, such as
-  `Recordings`, `Events` or `Party`. A control that crosses pages says `Open in Library` for an object
-  and `Open Settings` for a page. Use `Back to fight` to return to a live fight.
+  `Recordings`, `Events` or `Party`. A control that crosses pages says `Open in Library` or `Open in Party` for an
+  object and `Open Settings` for a page. Use `Back to fight` to return to a live fight.
 - An action that opens a form or a question before it can commit ends in `…` (`Button::opens_form`).
   Keep that mark off an immediate action such as Add folder. Give an overflow button the name
   `More actions for <object>`.
@@ -989,9 +989,11 @@ an input is not a key.
     matches`. **Find options** holds **Match case** and **Whole word**, for Find and Replace. Its button
     is marked while one is on.
   - **Edit match** (Ctrl+Enter) closes Find and puts the caret at the match.
-  - Find searches the words that the document shows, also in a closed callout, a folded section and an
-    embedded note. It skips comments and hidden targets. In Source it searches the Markdown. The current
-    match keeps its place when the words before it change. It comes into view a third of the way down.
+  - Find searches the words that the document shows, also in a closed callout, a folded section, an
+    embedded note and a closed spell or item of a character. The match opens its part, and the part
+    closes when Find goes on, or when the DM closes it. It skips comments and hidden targets. In Source it
+    searches the Markdown. The current match keeps its place when the words before it change. It comes into view
+    a third of the way down.
   - Escape closes the bar and gives the keyboard back. The bar keeps its words for the next time.
   - With the keyboard on no text, Ctrl+F opens the bar of the text the DM last pressed in, else the search
     field of that part of the window. While a raised layer is open, it acts only in the layer.
@@ -1369,6 +1371,17 @@ right-aligned numbers. No card surrounds it.
   original text. An absent saving throw leaves an empty cell. Unknown rows stay readable.
 - CR gives a missing XP and proficiency bonus. A value that disagrees with them gets a warning, except for
   lair values. Splat never reads a number in a link, a comment or code as one of them.
+- A party member in a reader has the Party page's numbers in place of the identity and vitals of the note:
+  HP with its source, AC, passive scores, DC and conditions, then the sheet in the order of a narrow Party page:
+  the checks and what is left, then actions, spells and traits (`party::shown_member`). A trait shows all its
+  words, so that Find marks them where they stand. More than one spell can be open. The line under the numbers
+  says where the HP is from and when Splat read the sheet. A member made by hand has initiative and Passive
+  Investigation in a line of their own. Print the DM's own words from the note after the numbers, and no text
+  that Splat made from the sheet. When the DM changed that text, print each word and table of the file, and
+  nothing of our own twice. One line above it says that its numbers are from the last save, and gives the
+  present HP. A sheet that is not in the party keeps its note, with `Character · Sheet read 3 h ago`. The
+  search leaves out only the HP sentence that Splat writes in a sheet's note (`generated::hp_sentence`). With
+  one change in it, the sentence is the DM's.
 - A new CR changes the rating, its XP and its bonus in the cell. All other words stay. When a number there can
   be the DM's own (`XP 25 more at night`), Splat keeps the note and says why. The CR field takes a rating only.
 - New creatures keep identity, CR, speed and ability scores in the table. A creature template omits HP and AC
@@ -1543,8 +1556,8 @@ Lookup closes Lookup first, also beside an open Library form.
 **The reader.** Back and Forward put back the words that stood beside the entry, its row when those words found
 it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that matches
 several notes asks, and Back, Cancel or Escape return to its source. On Session, `Keep Lookup open` keeps the
-panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open this session`
-or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
+panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open in Party`,
+`Open this session` or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
 jump keeps the heading or the found passage. While a Library draft blocks it, say why above the entry. A session
 note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
 cannot be read are one line with `Show`.
@@ -2596,10 +2609,12 @@ in two columns by their printed frequency. A press opens the spell in place, wit
 targeting button and a link to Lookup. Use the cast level for the numbers, and put the printed level before the
 rules when it differs. Pips show each use, and the arrow beside them gives all uses back.
 
-**In the other readers** an action with an attack, a save DC or damage is a tile (`kit::action_tile`), in
-printed order. A tile is 208 px wide or more, and the tiles share the line. It has the action's icon and name,
-its numbers, then its reach, range, area and what a save does. The rules show on hover and on keyboard focus. A
-press previews the roll, and the result shows under the tiles as `Preview`. A save's tile rolls the damage only.
+**Every reader prints an action whole.** One function (`stat_block.rs`, `action`) prints it for the card,
+Library, Lookup and a pin: the icon, the bold name with its recharge or uses and its number in a list, then
+the note's own paragraph with its links. The attack bonus and the dice in it are roll numbers. Find therefore
+marks the words where they stand. In a fight a press on the name arms the action, and the line shows its key.
+In the other readers a press previews the roll, a save rolls its damage only, and the result shows after
+`Preview` at the right end of that line.
 
 - A spell list shows one tile for each spell under its label. The name opens the spell. `Preview roll` stands
   below it for each effect.
@@ -3345,7 +3360,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   says `In more than one file` and cannot be pinned. An entry that the tile holds already is shown, not added
   again.
 - The body is the read-only Reader with its dice, roll tables and links. A press on a link opens it in Lookup.
-  Ctrl with the press pins it as a new tab here. **Open in Lookup** opens the pin itself.
+  Ctrl with the press pins it as a new tab here. **Open in Lookup** opens the pin itself. A pinned party
+  member has **Open in Party** in its place.
 
 ### Party tile
 

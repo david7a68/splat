@@ -12,6 +12,7 @@ use crate::design::memo::{Memo, Revision};
 use crate::design::reader::human_label;
 use crate::gui::kit;
 use crate::gui::kit::{event_handler, markdown::FOCUSED};
+use crate::gui::pages::party::Member;
 use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
 use crate::library::spells::Resolved;
 use crate::library::view::{Links, RunValues};
@@ -23,6 +24,7 @@ use gpui::{
     RenderOnce, ScrollHandle, SharedString, Styled, StyledImage, Window, div, img, prelude::*,
 };
 use splat::content::{Entry, Reference};
+use splat_party::party::fetch_age;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -71,6 +73,8 @@ pub struct EntryView {
     empty_value_block: bool,
     values: Option<RunValues>,
     combat: Option<combat::Card>,
+    /// The present numbers of a party member, in place of those that the note holds.
+    member: Option<Member>,
     related: Option<AnyElement>,
     on_open: Option<OnOpen>,
     on_fix_line: Option<OnFixLine>,
@@ -125,6 +129,7 @@ pub(crate) fn pinned(
     (scroll, find): (&ScrollHandle, &kit::FindHandle),
     follow: OnNote,
     bold: OnNamed,
+    member: Option<Member>,
 ) -> AnyElement {
     let item = &index.items[at];
     if item.is_note() {
@@ -135,6 +140,7 @@ pub(crate) fn pinned(
     }
     let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
     let mut view = EntryView::of_item(id, index, at).jump_in(scroll).find(find);
+    view = view.member(member);
     view.layout = Layout::Tile;
     view.on_note = Some(follow);
     view.on_named = Some(bold);
@@ -156,6 +162,7 @@ impl EntryView {
             empty_value_block: false,
             values: None,
             combat: None,
+            member: None,
             related: None,
             on_open: None,
             on_fix_line: None,
@@ -218,6 +225,11 @@ impl EntryView {
 
     pub fn run(mut self, values: RunValues) -> Self {
         self.values = Some(values);
+        self
+    }
+
+    pub(crate) fn member(mut self, member: Option<Member>) -> Self {
+        self.member = member;
         self
     }
 
@@ -308,6 +320,11 @@ impl EntryView {
                 }),
             _ => Arc::default(),
         };
+        let ctx = host(cx);
+        let changes = ctx.as_ref().and_then(crate::rolls::changes);
+        let id = parts::child(&self.id, format!("actions-{:?}-{changes:?}", self.words));
+        let actions = window.use_keyed_state(id, cx, |_, _| Actions::default());
+        let actions = actions.read(cx).clone();
         let keys = window
             .use_keyed_state(parts::child(&self.id, "keyboard"), cx, |_, _| {
                 Keys::default()
@@ -322,9 +339,10 @@ impl EntryView {
             app: cx,
             keys,
             links,
-            ctx: host(cx),
+            ctx,
             items: Vec::new(),
             count: 0,
+            actions,
         };
         out.flags();
         let flagged = !out.items.is_empty();
@@ -372,6 +390,9 @@ fn host(cx: &App) -> Option<StateContext> {
 }
 
 type Keys = Rc<std::cell::RefCell<HashMap<String, FocusHandle>>>;
+/// The words of each action with their roll numbers, for one version of the entry and one set of
+/// a fight's changes.
+type Actions = Rc<std::cell::RefCell<HashMap<String, SharedString>>>;
 
 struct Out<'w> {
     view: EntryView,
@@ -383,6 +404,7 @@ struct Out<'w> {
     items: Vec<AnyElement>,
     count: usize,
     keys: Keys,
+    actions: Actions,
 }
 
 struct Keyboard {
@@ -622,8 +644,30 @@ impl Out<'_> {
         }
     }
 
+    /// The DM changed the copy of a sheet, so the reader shows each word of the file. Its numbers
+    /// are not the present ones.
+    fn old_numbers(&mut self, hp: &str) {
+        let words = format!("The numbers below are from the last save of this note. Now: {hp}.");
+        let mark = self.fact_mark(|| words.clone());
+        let line = parts::item(kit::Message::new(kit::Tone::Warning, words));
+        self.push(line.relative().children(mark));
+    }
+
     fn content(&mut self, resolved: Arc<Resolved>) {
         let text = self.text;
+        let sheet = text.entry.as_ref().map(|entry| &entry.fields);
+        if sheet.is_some_and(|fields| fields.contains_key("splat_external"))
+            && let Some(member) = self.view.member.take()
+        {
+            self.push(kit::gap(S));
+            self.push(member.numbers);
+            let Some(own) = &text.own else {
+                self.push(kit::gap(S));
+                self.old_numbers(&member.hp);
+                return details::draw(self, &text.parts, resolved);
+            };
+            return details::draw(self, own, resolved);
+        }
         if let Some(summary) = &text.summary {
             self.prose(summary);
         }
@@ -753,7 +797,17 @@ pub(super) fn prose_text(text: &str) -> SharedString {
     presentation::printed_prose(text).into()
 }
 
-pub(crate) fn lookup_head(item: &Item, title: &str, cx: &App) -> AnyElement {
+/// `member` is the line of a party member. Another sheet says when Splat read it.
+pub(crate) fn lookup_head(
+    item: &Item,
+    title: &str,
+    member: Option<String>,
+    cx: &App,
+) -> AnyElement {
+    let external = item.entry.fields.get("splat_external");
+    let read = external.and_then(|sheet| sheet.get("fetched_at")?.as_u64());
+    let read = read.map(|read| crate::hermetic::now().saturating_sub(read));
+    let read = read.map(|age| format!("Character · Sheet read {}", fetch_age(age)));
     let spell = item.entry.fields.get("splat_spell");
     let mut subtitle = crate::library::rule_kind(
         &item.subtitle,
@@ -763,6 +817,7 @@ pub(crate) fn lookup_head(item: &Item, title: &str, cx: &App) -> AnyElement {
     if !item.is_builtin() && !item.owner.is_empty() {
         subtitle.push_str(&format!(" · {}", item.owner));
     }
+    let subtitle = member.or(read).unwrap_or(subtitle);
     div()
         .max_w(READER_MEASURE)
         .child(title_with_art(title, &subtitle, Some(&item.entry), cx))

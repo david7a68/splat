@@ -9,6 +9,7 @@ pub(in crate::gui::pages) mod visits;
 
 use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
+use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::card::Destination;
@@ -560,6 +561,15 @@ fn entry_text(
         own,
     );
     let links = index.clone();
+    let member = (host == Host::Lookup).then(|| {
+        let place = party::sheet::Host::Reader {
+            key: "lookup",
+            find: root.pages.lookup.jump.find.clone(),
+            open: std::rc::Rc::new(follow_destination(host, cx)),
+        };
+        let room = root.pages.lookup.room - theme::SCROLL_BAR_WIDTH;
+        party::shown_member(root, id, &place, room, cx)
+    });
     let jump = host.jump(root);
     let view = EntryView::new(
         host.id(("world-entry", id.as_u128() as u64)),
@@ -582,6 +592,7 @@ fn entry_text(
         links,
     );
     view.empty_value_block(empty_values)
+        .member(member.flatten())
         .when_some(text, |view, text| match host {
             Host::World => view.editor(text),
             Host::Lookup => view.text(text),
@@ -1033,7 +1044,8 @@ fn title_line(
     }
     let menu = super::files::title_menu(root, host, item, campaign, cx);
     let head = if host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world" {
-        entry::lookup_head(item, &facts.title, cx)
+        let member = party::member_line(root, id);
+        entry::lookup_head(item, &facts.title, member, cx)
     } else {
         entry::title_with_art(&facts.title, &facts.kind_line, Some(&item.entry), cx)
     };

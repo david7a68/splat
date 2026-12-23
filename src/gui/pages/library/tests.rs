@@ -1425,8 +1425,7 @@ fn stat_formats() {
     );
     let modifier = format!("{} +2", crate::rolls::link_label(&dexterity));
     shell.expect_bounds(&modifier, "the ability table's modifier rolls");
-    let bite = shell.expect_bounds("Bite", "Bite is an action tile");
-    assert!(bite.size.width > px(crate::rolls::plain::TILE_WIDTH * 1.5));
+    shell.expect_bounds("Bite", "Bite rolls");
     assert!(shell.has_target("File and source"));
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     shell.click(&modifier);

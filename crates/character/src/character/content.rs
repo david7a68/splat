@@ -531,6 +531,7 @@ impl EntitySnapshot {
             inspiration,
             ..
         } = &self.initial;
+        let hp = crate::content::generated::hp_sentence(*hp, *temp);
         let id = &self.source.character_id;
         let stat = |key: &str| self.stat(key).unwrap_or(0);
         let ac = stat("armor_class");
@@ -538,7 +539,7 @@ impl EntitySnapshot {
         let max = stat("max_hp");
         let inspiration = if *inspiration { "Yes" } else { "No" };
         let mut body = format!(
-            "# {name}\n\nLevel {level} {species} · {classes}. HP: {hp}; temporary HP: {temp}.\n\n[Open D&D Beyond sheet](https://www.dndbeyond.com/characters/{id})\n\nAC: {ac} · Initiative: {init:+} · Maximum HP: {max} · Inspiration: {inspiration}.\n\n"
+            "# {name}\n\nLevel {level} {species} · {classes}.{hp}\n\n[Open D&D Beyond sheet](https://www.dndbeyond.com/characters/{id})\n\nAC: {ac} · Initiative: {init:+} · Maximum HP: {max} · Inspiration: {inspiration}.\n\n"
         );
         let mut summary = vec![];
         if let Some(b) = &sheet.background {

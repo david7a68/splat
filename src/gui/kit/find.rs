@@ -158,6 +158,9 @@ struct State {
     told: Option<Told>,
     current: Option<usize>,
     held: Option<Held>,
+    /// The part of the current match, from a change of the words to the next count. Its fold does
+    /// not close for that frame.
+    last: Option<ElementId>,
     reveal: bool,
     take_keyboard: bool,
     back: Option<FocusHandle>,
@@ -206,6 +209,8 @@ impl State {
 
     fn search(&mut self, words: String, options: FindOptions) {
         let same = self.words == words && self.options == options;
+        let last = self.at_current().map(|(part, _)| part.id.clone());
+        self.last = last.or(self.last.take());
         (self.words, self.options) = (words, options);
         self.told = None;
         self.reveal = true;
@@ -219,7 +224,7 @@ impl State {
     }
 
     fn count(&mut self) -> bool {
-        self.scheduled = false;
+        (self.scheduled, self.last) = (false, None);
         let drawing = std::mem::take(&mut self.drawing);
         self.drawn = 0;
         if !self.open {
@@ -320,6 +325,7 @@ impl FindHandle {
     pub fn leave(&self) {
         let mut state = self.state();
         (state.open, state.query, state.source) = (false, None, None);
+        state.last = None;
         state.shown.clear();
     }
 
@@ -578,6 +584,19 @@ impl FindHandle {
         }
     }
 
+    /// The part with this mark has the current match. A fold is open while that is so.
+    pub(crate) fn holds(&self, id: &ElementId) -> bool {
+        let state = self.state();
+        let part = state.at_current().map(|(part, _)| &part.id);
+        part.or(state.last.as_ref()) == Some(&mark_id(id))
+    }
+
+    /// The DM closed the fold that Find holds open: no match is the current one.
+    pub(crate) fn let_go(&self) {
+        let mut state = self.state();
+        (state.current, state.held) = (None, None);
+    }
+
     pub(super) fn revealed(&self) {
         self.state().reveal = false;
     }
@@ -624,6 +643,7 @@ struct RowMark {
     find: FindHandle,
     query: Query,
     words: String,
+    folded: bool,
 }
 
 impl RenderOnce for RowMark {
@@ -640,6 +660,10 @@ impl RenderOnce for RowMark {
             }
         };
         let marks = self.find.report(&self.id, found, None, window, cx);
+        if self.folded {
+            // The next frame opens the fold and shows the match.
+            return div().absolute();
+        }
         let mark = div().absolute().top_0().left_0().size_full();
         if marks.found.is_empty() {
             return mark;
@@ -656,17 +680,33 @@ impl RenderOnce for RowMark {
     }
 }
 
+fn mark_id(id: &ElementId) -> ElementId {
+    ElementId::NamedChild(Arc::new(id.clone()), "find-row".into())
+}
+
 pub(crate) fn row_mark(
     find: Option<&FindHandle>,
     id: &ElementId,
     words: impl FnOnce() -> String,
 ) -> Option<AnyElement> {
+    fold_mark(find, id, true, words)
+}
+
+/// The mark of a fold's words, in the same order of parts and with the same words while the fold
+/// is open and while it is closed. [`FindHandle::holds`] says when Find opens the fold.
+pub(crate) fn fold_mark(
+    find: Option<&FindHandle>,
+    id: &ElementId,
+    open: bool,
+    words: impl FnOnce() -> String,
+) -> Option<AnyElement> {
     let find = find?;
     let mark = RowMark {
-        id: ElementId::NamedChild(Arc::new(id.clone()), "find-row".into()),
+        id: mark_id(id),
         query: find.query()?,
         find: find.clone(),
-        words: words(),
+        words: words().replace('\u{a0}', " "),
+        folded: !open,
     };
     Some(mark.into_any_element())
 }
