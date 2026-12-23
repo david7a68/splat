@@ -194,7 +194,9 @@ fn item(
         .with_tooltip(hover)
         .relative()
         .children(tip)
-        .on_click(cx.listener(move |root, _, _, cx| super::open_member(root, member.clone(), cx)));
+        .on_click(
+            cx.listener(move |root, _, _, cx| _ = super::open_member(root, member.clone(), cx)),
+        );
     kit::named_target(row, gpui::Role::Button, label).into_any_element()
 }
 

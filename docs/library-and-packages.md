@@ -79,10 +79,10 @@ Splat leaves the note in place until you move it.
 - Select **Copy to…** to make an independent copy. Check the destination and
   dependencies before selecting **Copy**. If a package copy requires a
   campaign entry, **Copy 2 entries** keeps the link between the copies.
-  Escape keeps your changes for the next time you copy that entry. **Discard draft**
-  resets the form and offers **Undo discard**. After you edit and save a creature,
-  use **Add to** with the name of the open encounter or group. Undo the addition
-  before you undo the copy.
+  Escape keeps your changes for the next time you copy that entry. **Clear changes**
+  resets the form and offers **Undo clear**. The copy opens in the editor, and
+  **Show the original** goes back. For a creature, use **Add to** with the name of
+  the open encounter or group. Undo the addition before you undo the copy.
 
 Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign

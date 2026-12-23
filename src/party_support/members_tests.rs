@@ -274,7 +274,11 @@ fn add(party: &mut ByHand, name: &str) -> Uuid {
         party.edit(field, words);
     }
     party.save();
-    party.selected.unwrap()
+    shown(party).unwrap()
+}
+
+fn shown(party: &ByHand) -> Option<Uuid> {
+    party.form.as_ref()?.id()
 }
 
 fn undo(party: &mut ByHand, object: impl ToString) -> Option<String> {
@@ -292,18 +296,18 @@ fn a_discard_keeps_its_values_for_undo() {
     let root = tempfile::tempdir().unwrap();
     let mut party = open(root.path());
     let (ana, bex) = (add(&mut party, "Ana"), add(&mut party, "Bex"));
-    party.select(ana);
+    party.open(ana);
     party.edit(Field::Level, "5x");
     party.discard();
     assert_eq!(typed(&party, Field::Level), "2");
-    party.select(bex);
+    party.open(bex);
     party.edit(Field::Level, "9");
     assert_eq!(undo(&mut party, ana).as_deref(), Some(SAVE_OR_DISCARD));
     assert_eq!(typed(&party, Field::Level), "9");
     party.discard();
     assert_eq!(undo(&mut party, ana), None);
     assert_eq!(
-        (typed(&party, Field::Level).as_str(), party.selected),
+        (typed(&party, Field::Level).as_str(), shown(&party)),
         ("5x", Some(ana))
     );
     party.discard();
@@ -432,11 +436,11 @@ fn a_draft_survives_a_restart() {
     party.edit(Field::MaxHp, "18");
     party.recover(&mut drafts);
     party.save();
-    let ana = party.selected.unwrap();
+    let ana = shown(&party).unwrap();
     drafts.restart();
     party = open(root.path());
     party.recover(&mut drafts);
-    assert!(!party.dirty() && party.selected == Some(ana));
+    assert!(!party.dirty() && shown(&party) == Some(ana));
     let file = root.path().join("Characters/Ana.md");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("\u{feff}{}", text.replace('\n', "\r\n"))).unwrap();

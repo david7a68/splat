@@ -18,6 +18,7 @@ pub(super) const PANE: &str = "PartyInventory";
 
 #[derive(Default)]
 pub(crate) struct State {
+    campaign: Option<uuid::Uuid>,
     /// On screen: true in the place of the sheet, false beside it.
     pub(super) shown: Option<bool>,
     pub(super) keys: kit::KeyList,
@@ -30,9 +31,13 @@ pub(crate) struct State {
 
 pub(super) fn poll(root: &mut SplatRoot) {
     let state = &mut root.pages.party.inventory;
-    if !root.app.party.reader.inventory.open {
-        *state = State::default();
-    } else if root.app.page != crate::Page::Party {
+    let reader = &root.app.party.reader;
+    if state.campaign != reader.local_scope() {
+        *state = State {
+            campaign: reader.local_scope(),
+            ..State::default()
+        };
+    } else if !reader.inventory.open || root.app.page != crate::Page::Party {
         (state.shown, state.focus, state.hovered) = (None, false, None);
     }
 }
@@ -398,7 +403,12 @@ fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
 }
 
 /// Enter shows the facts of any stack. A click leaves a row with a count or a + to its controls.
-fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context<SplatRoot>) {
+fn choose(
+    root: &mut SplatRoot,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
     let reader = &mut root.app.party.reader;
     let free = reader.inventory_blocked().is_none();
     let inv = &mut reader.inventory;
@@ -411,6 +421,7 @@ fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context
         StockAct::Details.run(&item, root);
     }
     cx.notify();
+    true
 }
 
 fn stock_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {

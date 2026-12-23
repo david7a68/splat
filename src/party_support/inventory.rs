@@ -304,7 +304,6 @@ impl Inventory {
         self.open = false;
         self.question = None;
         self.adding = None;
-        self.query.clear();
     }
 
     pub fn leave_catalog(&mut self) {

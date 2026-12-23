@@ -41,16 +41,19 @@ fn keys(
         10,
         |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
         move |root: &mut SplatRoot, row, _, cx| {
-            if let Some(id) = root.app.sessions.gv_list_id(&acted, row) {
-                super::choose_draft(root, id);
-                let words = root.app.sessions.list_search.clone();
-                root.app.sessions.gv_show_match(id, &words);
-                if temporary && root.app.sessions.gv_selected() == Some(id) {
-                    root.app.sessions.gv_hide_panel();
-                    root.app.sessions.gv_focus_words();
-                }
-            }
             cx.notify();
+            let Some(id) = root.app.sessions.gv_list_id(&acted, row) else {
+                return false;
+            };
+            super::choose_draft(root, id);
+            let words = root.app.sessions.list_search.clone();
+            root.app.sessions.gv_show_match(id, &words);
+            let taken = root.app.sessions.gv_selected() == Some(id);
+            if temporary && taken {
+                root.app.sessions.gv_hide_panel();
+                root.app.sessions.gv_focus_words();
+            }
+            taken
         },
     )
     .start_at(open)

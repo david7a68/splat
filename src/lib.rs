@@ -389,7 +389,7 @@ impl Splat {
         self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
-        self.party.opened.clone_from(&saved.party_member);
+        self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
         self.screen_kept = saved.dm_screen.clone();
         self.page = saved
@@ -426,7 +426,7 @@ impl Splat {
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
-            party_member: self.party.opened.clone(),
+            party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
             page: Some(page.name().to_owned()),
@@ -870,25 +870,34 @@ impl Splat {
         };
     }
 
-    pub(crate) fn follow_copy_dialog(&mut self, open: bool) {
-        let Some(dialog) = &mut self.copy_dialog else {
+    /// Each way to the copy dialog: an entry, and a copy that waits.
+    pub(crate) fn show_copy_dialog(&mut self, dialog: Option<copy_dialog::CopyDialog>) {
+        self.library.copy_opened();
+        self.copy_dialog = dialog;
+    }
+
+    /// Make the copy of the open dialog. A dialog that cannot make it stays open with the reason.
+    pub(crate) fn make_copy(&mut self) {
+        let dialog = self.copy_dialog.as_mut();
+        let Some(copied) = dialog.and_then(|dialog| dialog.create(&self.campaigns)) else {
             return;
         };
-        if let Some(entry) = dialog.edit_copy.take() {
-            self.library.edit_copy(entry.id);
-            self.page = Page::Library;
+        let root = copied.root.clone();
+        self.copy_dialog = None;
+        self.library.copy_made(copied, self.campaigns.active_id());
+        self.page = Page::Library;
+        self.folder_changed(&root);
+    }
+
+    /// Close the copy dialog. Changed fields wait for the next copy of the entry.
+    pub(crate) fn close_copy_dialog(&mut self) {
+        let Some(dialog) = self.copy_dialog.take() else {
+            return;
+        };
+        if dialog.changed() {
+            self.library.copy_kept(&dialog.source.entry.name);
         }
-        if let Some((made, name, destination)) = dialog.made.take() {
-            self.library.copy_made(made, name, destination);
-        }
-        let refresh = dialog.refresh.take();
-        if !open {
-            self.copy_drafts.pause(dialog);
-            self.copy_dialog = None;
-        }
-        if let Some(root) = refresh {
-            self.folder_changed(&root);
-        }
+        self.copy_drafts.pause(&dialog);
     }
 
     pub fn begin_draw(&mut self) {
@@ -996,7 +1005,7 @@ impl Splat {
             Ask::Rule(id) => {
                 if let Some(campaign) = active {
                     self.library.refresh_destination(&campaign.path);
-                    self.library.edit_copy(id);
+                    self.library.edit_copy(id, Some(campaign.id));
                     self.page = Page::Library;
                 }
             }
@@ -1046,7 +1055,7 @@ impl Splat {
             }
             Ask::Copy(source) => {
                 let dialog = self.copy_drafts.open(source, &self.campaigns, ctx);
-                self.copy_dialog = Some(dialog);
+                self.show_copy_dialog(Some(dialog));
             }
             Ask::Manifest(root) => {
                 self.campaign_content.refresh_destination(&root);

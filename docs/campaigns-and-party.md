@@ -52,7 +52,7 @@ If keyring removal fails, retry from the error.
 ## Change the party inventory
 
 Connect to D&D Beyond and open a linked campaign. In **Party**, choose **Party inventory**
-at the right end of the character ribbon. The list follows changes while it is open.
+beside the characters. In a narrow window it is above them. The list follows changes while it is open.
 **Refresh party** checks again. Splat keeps this list in memory until you disconnect or change campaigns.
 
 To change the shared items, you need permission to edit at least one character in the
