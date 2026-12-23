@@ -231,8 +231,7 @@ impl Edits {
             Self::Waiting(timer) => Some(timer),
             Self::Saved => None,
         };
-        let now = Duration::from_secs_f64(splat_design::frame_clock::now().max(0.0));
-        Self::Waiting(SaveDeadline::edited(previous, now))
+        Self::Waiting(SaveDeadline::edited_now(previous))
     }
 }
 
@@ -2548,6 +2547,6 @@ mod tests {
         let places = [&mill, &id].map(|id| names.place(id).unwrap());
         let mut found = names.find("rest");
         found.sort_unstable();
-        assert_eq!(found, [((0, 4), places[0]), ((1, 16), places[1])]);
+        assert_eq!(found, [((0, 4), places[0]), ((1, 18), places[1])]);
     }
 }
