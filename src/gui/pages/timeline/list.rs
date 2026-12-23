@@ -597,20 +597,25 @@ fn preview(root: &SplatRoot, event: &Event) -> Option<AnyElement> {
     if line.is_empty() {
         return None;
     }
-    if line.contains("[[") {
+    if line.contains("[[") || line.contains("](") {
         let key = ElementId::Name(format!("timeline-note-{}", event.id).into());
         let text = match line.char_indices().nth(180) {
             Some((end, _)) => {
                 let preview = &line[..end];
-                let cut = preview
-                    .rsplit_once("[[")
-                    .filter(|(_, tail)| !tail.contains("]]"));
+                let wiki = preview.rsplit_once("[[");
+                let wiki = wiki.filter(|(_, tail)| !tail.contains("]]"));
+                let cut = wiki.or_else(|| {
+                    preview.rsplit_once('[').filter(|(_, tail)| {
+                        !tail.contains(')') && (tail.contains("](") || !tail.contains(']'))
+                    })
+                });
                 format!("{}…", cut.map_or(preview, |(text, _)| text))
             }
             None => line.to_owned(),
         };
         return Some(
             kit::markdown(key, text)
+                .document(super::notes::document(root))
                 .in_row()
                 .fields()
                 .full_width()

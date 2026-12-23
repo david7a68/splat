@@ -92,6 +92,15 @@ impl Row {
         }
     }
 
+    fn restore_link(&mut self, file: Option<&EntryRef>) {
+        if let Some(creature) = &mut self.creature
+            && creature.link.is_none()
+            && let Some(file) = file.filter(|file| *file == creature)
+        {
+            creature.link.clone_from(&file.link);
+        }
+    }
+
     pub fn number(&self) -> u64 {
         self.count.get()
     }
@@ -149,7 +158,9 @@ pub(super) fn changed_name(overrides: &Mapping) -> Option<&str> {
 }
 
 pub(super) fn link_name(link: &str) -> Option<String> {
-    let name = crate::sessions::plain_links(link).trim().to_owned();
+    let name = crate::sessions::plain_links(list_formats::package_label(link).unwrap_or(link))
+        .trim()
+        .to_owned();
     (!name.is_empty() && Uuid::parse_str(&name).is_err() && !content::resource_key(&name))
         .then_some(name)
 }
@@ -534,9 +545,30 @@ impl<M: Kind> Doc<M> {
         list_formats::write_resolved(&text, snapshot.catalogue.links())
     }
 
-    pub(super) fn is_saved(&mut self, text: String) {
+    fn creatures(entry: &Entry) -> impl Iterator<Item = Option<EntryRef>> {
+        let rows = if M::WHAT == "group" {
+            "members"
+        } else {
+            "roster"
+        };
+        entry.fields[M::FIELD][rows]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .map(|file| serde_yaml_ng::from_value(file["creature"].clone()).ok())
+    }
+
+    pub(super) fn is_saved(&mut self, text: String, snapshot: &Snapshot) {
         self.source.clone_from(&text);
-        self.parsed.take();
+        // Resolving a creature can change its path. Keep the written reference
+        // on its row, without replacing editor keys or half-typed fields.
+        let parsed = read_entry(&self.path, &text, Some(&snapshot.group_links));
+        if let Ok(entry) = &parsed {
+            for (row, creature) in self.now.rows.iter_mut().zip(Self::creatures(entry)) {
+                row.creature = creature;
+            }
+        }
+        self.parsed = OnceCell::from(parsed);
         self.baseline = Some(text);
         self.saved = self.now.clone();
         self.saved_notes = self.notes.as_str().to_owned();
@@ -545,6 +577,21 @@ impl<M: Kind> Doc<M> {
 
     /// Meet the file as it is after a restart.
     pub(super) fn resume(&mut self, snapshot: &Snapshot) {
+        // Older drafts could keep a key without its label. Only the saved
+        // rows match the source in order. Edits move a row by its editor key.
+        if let Ok(entry) = read_entry(&self.path, &self.source, Some(&snapshot.group_links)) {
+            let saved = self.saved.rows.iter_mut().zip(Self::creatures(&entry));
+            let mut by_key = HashMap::new();
+            for (row, file) in saved {
+                row.restore_link(file.as_ref());
+                if let Some(creature) = &row.creature {
+                    by_key.insert(&row.key, creature);
+                }
+            }
+            for row in &mut self.now.rows {
+                row.restore_link(by_key.get(&row.key).copied());
+            }
+        }
         let Some((path, text)) = snapshot.own_file(self.id) else {
             return;
         };
@@ -553,7 +600,7 @@ impl<M: Kind> Doc<M> {
         }
         if self.half_typed().is_none() && self.text(snapshot).as_ref() == Ok(&text) {
             path.clone_into(&mut self.path);
-            self.is_saved(text);
+            self.is_saved(text, snapshot);
         } else if self.baseline.is_none() {
             path.clone_into(&mut self.path);
             self.baseline = Some(self.source.clone());
@@ -641,12 +688,9 @@ impl<M: Kind> Doc<M> {
         text: &str,
         links: &content::formats::Readable,
     ) -> Result<(), String> {
-        let mut entry = Entry::parse(path, text).map_err(|why| format!("{path}: {why}"))?;
+        let entry = read_entry(path, text, Some(links)).map_err(|why| format!("{path}: {why}"))?;
         if entry.id != self.id || entry.kind != M::FIELD.trim_start_matches("splat_") {
             return Err(format!("{path} holds another note now."));
-        }
-        if entry.kind == "encounter_group" {
-            list_formats::resolve(&mut entry, links, "");
         }
         let mut fresh = Self::from_file(&entry, text.to_owned())?;
         // A list can become prose (also by losing its heading), or the reverse.
@@ -726,10 +770,29 @@ impl<M: Kind> Doc<M> {
     }
 }
 
-fn read_note(root: &std::path::Path, path: &str, kind: &str) -> Result<(String, Entry), String> {
+fn read_entry(
+    path: &str,
+    text: &str,
+    links: Option<&content::formats::Readable>,
+) -> Result<Entry, String> {
+    let mut entry = Entry::parse(path, text)?;
+    if entry.kind == "encounter_group"
+        && let Some(links) = links
+    {
+        list_formats::resolve(&mut entry, links, "");
+    }
+    Ok(entry)
+}
+
+fn read_note(
+    root: &std::path::Path,
+    path: &str,
+    kind: &str,
+    links: Option<&content::formats::Readable>,
+) -> Result<(String, Entry), String> {
     let text = fs::read_to_string(note_path(root, path).map_err(|e| format!("{path}: {e}"))?)
         .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-    let entry = Entry::parse(path, &text).map_err(|e| format!("{path}: {e}"))?;
+    let entry = read_entry(path, &text, links).map_err(|e| format!("{path}: {e}"))?;
     if entry.kind != kind {
         return Err(format!("{path} holds another kind of note."));
     }
@@ -860,7 +923,7 @@ impl Encounter {
     }
 
     pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
-        let (text, entry) = read_note(root, path, "encounter")?;
+        let (text, entry) = read_note(root, path, "encounter", None)?;
         Doc::from_file(&entry, text).map(Self::with_doc)
     }
 
@@ -958,7 +1021,12 @@ impl Doc<Team> {
         path: &str,
         snapshot: Option<&Snapshot>,
     ) -> Result<Self, String> {
-        let (text, mut entry) = read_note(root, path, "encounter_group")?;
+        let (text, entry) = read_note(
+            root,
+            path,
+            "encounter_group",
+            snapshot.map(|s| &s.group_links),
+        )?;
         if let Some(snapshot) = snapshot {
             let folder = snapshot.catalogue.campaign_files.as_ref();
             if folder
@@ -969,7 +1037,6 @@ impl Doc<Team> {
                     "{path} now holds a different group. Reload the list."
                 ));
             }
-            list_formats::resolve(&mut entry, &snapshot.group_links, "");
         }
         Self::from_file(&entry, text)
     }
