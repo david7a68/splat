@@ -1001,7 +1001,7 @@ impl Render for SplatRoot {
             .flex_row()
             // First, so a touchpad's scroll has its speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
-            .child(clock_on_press(self.ctx.clone()))
+            .child(on_press(self.ctx.clone(), cx))
             .child(rail)
             .child(main)
             .children(keys::layer(self, window, cx))
@@ -1020,7 +1020,6 @@ impl SplatRoot {
         let alt = window.modifiers().alt;
         let surface = surface
             .key_context("SplatRoot")
-            .capture_any_mouse_down(cx.listener(|root, _, _, _| root.places.pressed()))
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
                 kit::link_card::pressed(window, cx);
@@ -1105,14 +1104,17 @@ impl SplatRoot {
     }
 }
 
-/// A press can come long after the last frame. The frame clock moves to it, so a timed result
-/// that the press starts is not born old.
-fn clock_on_press(ctx: StateContext) -> impl IntoElement {
+/// Each press in the window, also on a raised element (a canvas card, a menu), where a listener
+/// of the surface gets none. A press can come long after the last frame. The frame clock moves to
+/// it, so a timed result that the press starts is not born old.
+fn on_press(ctx: StateContext, cx: &Context<SplatRoot>) -> impl IntoElement {
+    let pressed = cx.listener(|root, _: &gpui::MouseDownEvent, _, _| root.places.pressed());
     let listen = move |_, _, window: &mut Window, _: &mut App| {
         let down = ctx.clone();
-        window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
             if phase == gpui::DispatchPhase::Capture {
                 down.tick_clock();
+                pressed(event, window, cx);
             }
         });
         window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {
