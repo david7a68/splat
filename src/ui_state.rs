@@ -249,15 +249,23 @@ mod tests {
         };
         assert_eq!(read(unknown), expected);
 
+        // A choice in a form that Splat does not write now is left out, and the others stay.
+        let resume = SessionPlace {
+            resume: crate::sessions::page::play::Resume {
+                session,
+                label: "Ferry".into(),
+                section: None,
+            },
+        };
         let mut file = serde_json::to_value(&state).unwrap();
         file["session_places"] = serde_json::json!({
             campaign.to_string(): {"resume": false},
-            other.to_string(): {"add_to": session},
+            other.to_string(): {"resume": {"session": session, "label": "Ferry", "section": null}},
+            session.to_string(): {"add_to": session},
         });
         fs::write(&path, file.to_string()).unwrap();
         let places = Store::at(path.clone()).load().session_places;
-        let add_to = SessionPlace::AddTo(Some(session));
-        assert_eq!(places, BTreeMap::from([(other, add_to)]));
+        assert_eq!(places, BTreeMap::from([(other, resume)]));
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());
     }

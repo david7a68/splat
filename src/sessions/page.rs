@@ -6,7 +6,7 @@ use super::{
     list_templates, parts_of, plain_links, recording_title, said_of_plan, update_details,
     without_own_heading,
 };
-use crate::design::{self, SaveWord, Status, colors, icons, memo::Changed};
+use crate::design::{self, SaveWord, Status, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
 use crate::recording::{Health, Recorder};
@@ -75,8 +75,9 @@ pub use plan::{
     fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
+pub(in crate::sessions) use recap::written_prose;
 pub use recap::{Comparison, LastTimeView};
-use recap::{excerpt_source, recorded_events, words_to_read, written_prose};
+use recap::{excerpt_source, recorded_events, words_to_read};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,
@@ -156,7 +157,6 @@ enum EventTarget {
     Latest,
     Interrupted(Option<Uuid>),
     Unassigned,
-    Chosen(Option<Uuid>),
     Playing(Uuid),
 }
 
@@ -231,12 +231,17 @@ pub struct Sessions {
     pub new_template: Option<String>,
     pub templates_list_only: bool,
 
-    today: Option<String>,
-    today_note: Option<Uuid>,
+    /// The first note of each day.
+    days: HashMap<String, Uuid>,
     pub running: Option<Uuid>,
     next_event: Option<Option<Uuid>>,
     events_to: EventTarget,
     pub places: BTreeMap<Uuid, play::SessionPlace>,
+    /// The sessions whose play ended while Splat was open.
+    ended: std::collections::HashSet<Uuid>,
+    /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
+    /// and play of another session ends it.
+    deleted_play: Option<play::Resume>,
     reopened_run: Option<play::ReopenedRun>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,
@@ -274,14 +279,6 @@ pub struct Sessions {
     wants_move_run: Option<(Uuid, Uuid)>,
     pub asks: Vec<Ask>,
     pub wants_index_refresh: bool,
-}
-
-pub fn old_session() -> Status<'static> {
-    Status {
-        icon: icons::WARN,
-        word: "Old session",
-        color: colors().result.warning,
-    }
 }
 
 fn two_names(open: &Note, other: &Note) -> (String, String) {
@@ -361,8 +358,16 @@ impl Sessions {
             }
             return;
         }
+        let gone = self.gv_selected_note().is_none();
         self.refresh();
-        let (Some(id), Some(draft)) = (self.selected, &self.draft) else {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let Some(draft) = &self.draft else {
+            // Its file came back.
+            if gone && self.place_of(id).is_some() {
+                self.select(Some(id));
+            }
             return;
         };
         if draft.unsaved() || draft.dropped.is_some() {
@@ -370,7 +375,7 @@ impl Sessions {
         }
         let Some(note) = self.notes.iter().find(|note| note.id == id) else {
             self.draft = None;
-            self.select(self.notes.first().map(|note| note.id));
+            self.select(self.opens_with());
             return;
         };
         if note.path != draft.path && !self.draft_held() {
@@ -419,10 +424,9 @@ impl Sessions {
             }
         }
         self.refresh();
-        self.today();
-        self.target(self.after_play());
+        self.target(EventTarget::Latest);
         self.notices.clear();
-        self.select(self.current().or(self.notes.first().map(|note| note.id)));
+        self.select(self.opens_with());
     }
 
     pub fn refresh(&mut self) {
@@ -435,7 +439,7 @@ impl Sessions {
                     Changed::Yes
                 });
             }
-            self.today_note = None;
+            self.days.clear();
             self.templates.clear();
             self.timeline_links = None;
             self.folder_read = super::folder_read::SessionFolder::default();
@@ -461,11 +465,10 @@ impl Sessions {
     fn take_folder_read(&mut self) {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
-        let today = self.today();
-        self.today_note = notes
-            .iter()
-            .find(|note| note.date == today)
-            .map(|note| note.id);
+        self.days.clear();
+        for note in &notes {
+            self.days.entry(note.date.clone()).or_insert(note.id);
+        }
         let named =
             |(a, b): (&Note, &Note)| a.id == b.id && a.path == b.path && a.label() == b.label();
         if notes.len() != self.notes.len() || !notes.iter().zip(self.notes.iter()).all(named) {
@@ -636,7 +639,7 @@ impl Sessions {
         if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
             self.read_file_again(&path);
         }
-        if self.notes_open && session != self.current() {
+        if self.notes_open && session != self.notes_session() {
             self.notes_open = false;
         }
         if self.selected != session {
@@ -663,11 +666,10 @@ impl Sessions {
         self.refresh_recordings();
     }
 
-    fn destination(&self) -> Option<Option<Uuid>> {
+    pub(super) fn destination(&self) -> Option<Option<Uuid>> {
         match self.events_to {
             EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
             EventTarget::Playing(id) => Some(Some(id)),
-            EventTarget::Chosen(session) => Some(session),
             EventTarget::Latest => None,
         }
     }
@@ -683,9 +685,10 @@ impl Sessions {
         self.latest_destination()
     }
 
-    fn latest_destination(&self) -> Option<Uuid> {
+    pub(super) fn latest_destination(&self) -> Option<Uuid> {
         let first = || self.notes.first().map(|note| note.id);
-        let id = self.today_note.or_else(first)?;
+        let today = self.days.get(&crate::hermetic::today()).copied();
+        let id = today.or_else(first)?;
         (!self.resume_offer().is_some_and(|place| place.session == id)).then_some(id)
     }
 
@@ -701,27 +704,9 @@ impl Sessions {
         }
     }
 
-    fn today(&mut self) -> String {
-        self.today
-            .get_or_insert_with(crate::hermetic::today)
-            .clone()
-    }
-
     pub fn party_bar_shows(&mut self) -> bool {
         self.party_bar
             .unwrap_or_else(|| self.played_session() != Played::No)
-    }
-
-    pub fn dated_before_today(&mut self, id: Uuid) -> Option<String> {
-        let today = self.today();
-        if self.explicit_play() == Some(id) {
-            return None;
-        }
-        let note = self.gv_note_of(id).filter(|note| note.date < today)?;
-        let date = &note.date;
-        Some(format!(
-            "This session is dated {date}. Play it tonight, or start a new one."
-        ))
     }
 
     pub fn set_on_page(&mut self, on_page: bool) {
@@ -731,33 +716,10 @@ impl Sessions {
         self.on_page = on_page;
     }
 
-    pub fn current_dated(&mut self) -> Option<String> {
-        let id = self.gv_list_playing()?;
-        self.dated_before_today(id)
-    }
-
-    pub fn play_current(&mut self) {
-        let current = self.current();
-        if current != self.selected {
-            self.select(current);
-        }
-        if current == self.selected {
-            self.gv_play_this_one();
-        }
-    }
-
     pub fn gv_start_new_session(&mut self) {
         self.view = View::Notes;
         self.gv_open_form();
         self.asks.push(Ask::SessionsPage);
-    }
-
-    pub fn gv_play_this_one(&mut self) {
-        if let Some(id) = self.selected
-            && self.gv_list_playing() == Some(id)
-        {
-            self.gv_start_play(id);
-        }
     }
 
     pub fn events_session(&mut self, group_open: bool) -> Option<Uuid> {
@@ -1072,6 +1034,110 @@ mod tests {
     pub(super) fn says(sessions: &Sessions, words: &str) -> bool {
         let mut acts = sessions.acts.newest_first();
         acts.any(|act| act.words.contains(words))
+    }
+
+    /// `Played` needs a record of play. A past date alone is none, and only the newest session and
+    /// those to come are planned.
+    #[test]
+    fn a_session_says_where_it_stands() {
+        use play::Stage::{InPlay, Planned, Played};
+        let (_dirs, [campaign, _]) = two_campaigns();
+        let (mut sessions, mut book) = opened(&campaign);
+        let folder = sessions.folder.clone().unwrap();
+        let mut number = 1;
+        let mut note = |date: &str, happened: &str| {
+            number += 1;
+            let new = NewNote {
+                number,
+                title: "",
+                date,
+                campaign: "Test",
+                template: &format!("## What happened\n\n{happened}\n"),
+            };
+            create_note(&folder, &new).unwrap().id
+        };
+        let linked = note("2025-10-01", "- [[Timeline#^t-1|River]]");
+        let written = note("2025-10-02", "They crossed.");
+        let recorded = note("2025-10-03", "");
+        let fought = note("2025-10-04", "");
+        let by_hand = note("2025-10-05", "");
+        let undated = note("", "They crossed.");
+        let someday = note("someday", "They crossed.");
+        let broken = note("2026-01-01", "They crossed.");
+        let tonight = note("2026-01-01", "They crossed.");
+        let [today, later, newest] =
+            ["2026-01-01", "2026-02-01", "2025-10-09"].map(|date| note(date, ""));
+        let event = book.add(Kind::Event, Some(fought));
+        book.edit_event(&event, |event| event.run = Some(Uuid::nil()));
+        let fight = book.add(Kind::Encounter, Some(by_hand));
+        sessions.refresh();
+        let path = |sessions: &mut Sessions, id| sessions.gv_note_of(id).unwrap().path.clone();
+        fs::write(path(&mut sessions, broken), [0xff]).unwrap();
+        sessions.refresh();
+        // Sync brings a recording and changes no note.
+        assert_eq!(sessions.stage(recorded, &book), None);
+        fs::create_dir_all(crate::sessions::clip::recordings_folder(&folder, recorded)).unwrap();
+        sessions.refresh();
+        for (session, expected, asks) in [
+            (linked, None, false),
+            (written, Some(Played), true),
+            (recorded, Some(Played), true),
+            (fought, Some(Played), true),
+            (by_hand, Some(Played), true),
+            (undated, Some(Played), false),
+            (someday, Some(Played), false),
+            (broken, None, false),
+            (tonight, Some(Played), false),
+            (today, Some(Planned), false),
+            (later, Some(Planned), false),
+            (newest, Some(Planned), false),
+        ] {
+            let note = sessions.gv_note_of(session).unwrap().label();
+            assert_eq!(sessions.stage(session, &book), expected, "{note}");
+            let question = sessions.play_question(session, &book);
+            assert_eq!(question.is_some(), asks, "{note}");
+        }
+        // The fight that the DM recorded goes to another session, and back.
+        let fought = |sessions: &Sessions, book: &Book| {
+            [by_hand, newest].map(|id| sessions.stage(id, book) == Some(Played))
+        };
+        book.set_session(&fight, Some(newest));
+        assert_eq!(fought(&sessions, &book), [false, true]);
+        let act = book.acts.newest_first().next().unwrap().id;
+        assert!(book.undo(act));
+        assert_eq!(fought(&sessions, &book), [true, false]);
+        let ended = |sessions: &Sessions, id: Uuid| {
+            let words = format!("Play of “{}” ended.", sessions.label_of(id).unwrap());
+            sessions.acts_here().any(|act| act.words == words)
+        };
+        sessions.select(Some(newest));
+        assert!(sessions.gv_start_play(newest));
+        assert_eq!(sessions.stage(newest, &book), Some(InPlay));
+        // Its file goes, and comes back later.
+        let file = path(&mut sessions, newest);
+        let bytes = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        sessions.refresh();
+        assert!(sessions.gv_end_play());
+        let why = undo(&mut sessions, "Resume play");
+        assert_eq!(why.as_deref(), Some("Splat cannot find this note."));
+        fs::write(&file, bytes).unwrap();
+        sessions.refresh();
+        assert!(ended(&sessions, newest));
+        assert_eq!(undo(&mut sessions, "Resume play"), None);
+        assert_eq!(sessions.gv_explicit_play(), Some(newest));
+        // Another session takes play. The first one was played.
+        sessions.select(Some(today));
+        assert!(sessions.gv_start_play(today));
+        assert_eq!(sessions.stage(newest, &book), Some(Played));
+        // The open note waits for a choice, so the page does not leave it.
+        sessions.select(Some(later));
+        sessions.gv_note_set("Mine.");
+        fs::write(path(&mut sessions, later), "Other words.").unwrap();
+        sessions.flush();
+        assert!(sessions.gv_locked() && sessions.gv_end_play());
+        assert_eq!(sessions.selected, Some(later));
+        assert!(ended(&sessions, today));
     }
 
     #[test]
@@ -1573,7 +1639,6 @@ mod tests {
                 also: Vec::new(),
             });
             let mut sessions = Sessions {
-                today: Some("2026-05-10".to_owned()),
                 notes: crate::design::memo::Revised::new(note.into_iter().collect()),
                 running: fight.then(Uuid::new_v4),
                 folder: Some(dir.path().to_owned()),

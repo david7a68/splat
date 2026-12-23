@@ -57,8 +57,10 @@ impl Change {
 
 #[derive(Clone, Default)]
 pub enum FieldState {
+    /// Nothing to save, or words that came back and wait for the DM.
     #[default]
     Idle,
+    /// The DM typed. The words save after a pause, or when the keyboard leaves the field.
     Waiting(SaveDeadline<Instant>),
     Failed(String),
     /// The file holds another value: its words.
@@ -84,6 +86,11 @@ impl FieldDraft {
             && (self.field.value(&self.words)).map_or(true, |value| {
                 self.field.words(Some(&value)).trim() != self.start.trim()
             })
+    }
+
+    /// Unsaved words that only the DM can send on.
+    fn waits(&self) -> bool {
+        self.dirty() && !matches!(self.state, FieldState::Waiting(_))
     }
 
     fn follow(&mut self, entry: &Entry) {
@@ -214,7 +221,6 @@ struct Saved {
 #[derive(Clone)]
 pub struct Picker {
     pub key: &'static str,
-    pub focus: bool,
     pub creation: Option<FieldCreation>,
 }
 
@@ -229,8 +235,6 @@ pub struct FieldCreation {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PickAct {
     Match(usize),
-    /// Takes one link out of the list that the DM saw.
-    Remove(usize, Vec<Value>),
     Clear,
     Create(FieldCreation),
 }
@@ -318,6 +322,11 @@ pub struct Reader {
     showing: Option<(Uuid, String)>,
     fields: Vec<FieldDraft>,
     pub focus_field: Option<InlineField>,
+    /// The field that has the keyboard, in this draw and in the one before.
+    typing: Option<(Uuid, InlineField)>,
+    typed: Option<(Uuid, InlineField)>,
+    /// All text fields stand open in one form.
+    pub form: bool,
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
     pub picker: Option<Picker>,
@@ -423,7 +432,7 @@ impl Reader {
             self.showing = Some((id, item.entry.path.clone()));
             return;
         }
-        self.fields.retain(FieldDraft::dirty);
+        self.form = false;
         self.logs.retain(|log| log.unsaved() || log.note == id);
         self.showing = Some((id, item.entry.path.clone()));
         self.focus_field = None;
@@ -457,11 +466,11 @@ impl Reader {
             reload: old.reload,
             draft_editor: old.draft_editor,
             fields: old.fields,
+            typed: old.typed,
             logs: old.logs,
             compact: old.compact,
             ..Self::new(self.texts.clone())
         };
-        self.fields.retain(FieldDraft::dirty);
     }
 
     pub fn recover(
@@ -1041,7 +1050,6 @@ impl Reader {
         let Some(field) = InlineField::of_key(key) else {
             self.picker = Some(Picker {
                 key,
-                focus: true,
                 creation: None,
             });
             return;
@@ -1062,8 +1070,14 @@ impl Reader {
         }
     }
 
+    /// Closes the picker, else the form.
     pub fn escape(&mut self) -> bool {
-        self.picker.take().is_some()
+        let picker = self.picker.take().is_some();
+        let form = !picker && self.form;
+        if form {
+            self.save_form(None);
+        }
+        picker || form
     }
 
     pub fn choose_place(&mut self, at: usize) {
@@ -1077,7 +1091,7 @@ impl Reader {
     }
 
     pub fn pick(&mut self, act: PickAct) {
-        let (Some((_, index, at)), Some(picker)) = (self.shown(), &self.picker) else {
+        let (Some((_, index, _)), Some(picker)) = (self.shown(), &self.picker) else {
             return;
         };
         let key = picker.key;
@@ -1086,16 +1100,26 @@ impl Reader {
                 let link = picked_link(&index, to, is_link_list(key));
                 self.change(key, Some(link), None, None)
             }
-            PickAct::Remove(at, seen) => self.change(key, None, Some((&seen, at..at + 1)), None),
-            PickAct::Clear => {
-                let seen = link_values(&index.items[at].entry, key);
-                self.change(key, None, Some((seen, 0..seen.len())), None)
-            }
+            PickAct::Clear => self.change(key, None, None, None),
             PickAct::Create(new) => self
                 .plan_creation(key, &new)
                 .and_then(|(link, plan)| self.change(key, Some(link), None, Some(plan))),
         };
         if let Err(why) = done {
+            self.acts.refuse(why);
+        }
+    }
+
+    /// Takes one link out of its list, wherever it stands there now.
+    pub fn remove_link(&mut self, key: &str, link: &Value) {
+        let Some((_, index, note)) = self.shown() else {
+            return;
+        };
+        let seen = link_values(&index.items[note].entry, key);
+        let at = seen.iter().position(|value| value == link);
+        if let Some(at) = at
+            && let Err(why) = self.change(key, None, Some((seen, at..at + 1)), None)
+        {
             self.acts.refuse(why);
         }
     }
@@ -1188,6 +1212,34 @@ impl Reader {
             }
         }
         self.focus_field = first;
+        self.form = first.is_some();
+    }
+
+    /// This draw shows `field` with the keyboard in it.
+    pub fn types_in(&mut self, field: InlineField) {
+        self.typing = self.showing().map(|note| (note, field));
+    }
+
+    pub fn types(&self) -> bool {
+        self.typing.is_some()
+    }
+
+    /// After each draw: saves what the DM typed in the field that the keyboard left. A saved field
+    /// closes, but not while the pointer is down, so that a press keeps its target. Says whether to
+    /// draw again.
+    pub fn end_draw(&mut self, pressed: bool) -> bool {
+        let now = self.typing.take();
+        let left = std::mem::replace(&mut self.typed, now).filter(|left| Some(*left) != now);
+        if let Some((note, field)) = left
+            && let Some(at) = self.field_at(note, field)
+        {
+            self.save_typed(at);
+        }
+        let count = self.fields.len();
+        if !pressed && !self.form {
+            (self.fields).retain(|draft| draft.dirty() || Some((draft.note, draft.field)) == now);
+        }
+        left.is_some() || count != self.fields.len()
     }
 
     pub fn set_field_text(&mut self, field: InlineField, words: &str) {
@@ -1204,20 +1256,14 @@ impl Reader {
             FieldState::Waiting(deadline) => Some(*deadline),
             _ => None,
         };
-        draft.state = if draft.dirty() && field.autosaves() {
+        draft.state = if draft.dirty() {
             FieldState::Waiting(SaveDeadline::edited(previous, Instant::now()))
         } else {
             FieldState::Idle
         };
     }
 
-    fn focus_next(&mut self, after: InlineField) {
-        self.focus_field = self
-            .open_fields()
-            .min_by_key(|&field| (field <= after, field));
-    }
-
-    /// Escape and Discard: a clean field closes, a changed one leaves an Undo.
+    /// Discard: a clean field closes, a changed one leaves an Undo.
     pub fn close_field(&mut self, field: InlineField) {
         if let Some(at) = self.open_at(field) {
             if self.fields[at].dirty() {
@@ -1225,7 +1271,6 @@ impl Reader {
             } else {
                 self.fields.remove(at);
             }
-            self.focus_next(field);
         }
     }
 
@@ -1263,63 +1308,121 @@ impl Reader {
         }
     }
 
-    /// Enter and Save. They wait while the file holds another value.
+    /// Saves a word from the menu of a value. The word that the note has changes nothing.
+    pub fn choose_words(&mut self, field: InlineField, words: &str) {
+        let shown = self.shown();
+        if shown.is_some_and(|(_, index, at)| field.says(&index.items[at].entry, words)) {
+            return;
+        }
+        self.press_change(field.key());
+        if !self.field_unsaved(field) {
+            self.set_field_text(field, words);
+            self.save_field(field);
+        }
+    }
+
+    /// Enter and Ctrl+S: saves the field, and closes the form that it stands in.
+    pub fn finish_field(&mut self, field: InlineField) {
+        match self.form {
+            true => self.save_form(Some(field)),
+            false => self.save_field(field),
+        }
+    }
+
+    /// Escape in a field: saves what the DM typed. Words that came back keep waiting.
+    pub fn leave_field(&mut self, field: InlineField) {
+        if self.form {
+            self.save_form(None);
+        } else if !self.field(field).is_some_and(FieldDraft::waits) {
+            self.save_field(field);
+        }
+        self.focus_field = None;
+    }
+
+    /// Saves and closes a field. It stays while the file holds another value.
     pub fn save_field(&mut self, field: InlineField) {
+        self.focus_field.take_if(|next| *next == field);
         let Some(at) = self.open_at(field) else {
             return;
         };
         if !self.fields[at].dirty() {
-            self.close_field(field);
-        } else if self.commit_field(at, false) {
-            self.focus_next(field);
+            self.fields.remove(at);
+        } else {
+            self.commit_field(at, false);
+        }
+    }
+
+    /// Closes the form, and saves what the DM typed and the words of `own`. A field that cannot be
+    /// saved stays and gets the keyboard.
+    pub fn save_form(&mut self, own: Option<InlineField>) {
+        self.form = false;
+        self.focus_field = None;
+        for field in self.open_fields().collect::<Vec<_>>() {
+            if own != Some(field) && self.field(field).is_some_and(FieldDraft::waits) {
+                continue;
+            }
+            self.save_field(field);
+            if self.field(field).is_some() {
+                self.focus_field = Some(field);
+            }
+        }
+    }
+
+    /// In play, a change of these writes a Log line, so no timer sends half a word.
+    fn saves_by_timer(&self, field: InlineField) -> bool {
+        field.autosaves() && (self.played.is_none() || !logged_in_play(field.key()))
+    }
+
+    fn save_typed(&mut self, at: usize) {
+        if let FieldState::Waiting(_) = self.fields[at].state {
+            self.fields[at].state = FieldState::Idle;
+            self.commit_field(at, true);
         }
     }
 
     pub fn next_field_save(&self) -> Option<Instant> {
-        self.fields
-            .iter()
-            .filter_map(|draft| match draft.state {
-                FieldState::Waiting(deadline) => Some(deadline.due),
-                _ => None,
-            })
-            .min()
+        let fields = self.fields.iter();
+        let fields = fields.filter(|draft| self.saves_by_timer(draft.field));
+        let due = fields.filter_map(|draft| match draft.state {
+            FieldState::Waiting(deadline) => Some(deadline.due),
+            _ => None,
+        });
+        due.min()
     }
 
     pub fn save_fields_due(&mut self, now: Instant) {
         let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
-        let mut due = Vec::new();
-        for draft in &mut self.fields {
+        for at in (0..self.fields.len()).rev() {
+            let draft = &self.fields[at];
             if Some(draft.campaign) == campaign
+                && self.saves_by_timer(draft.field)
                 && matches!(draft.state, FieldState::Waiting(deadline) if deadline.due <= now)
             {
-                draft.state = FieldState::Idle;
-                if self.played.is_none() || !logged_in_play(draft.field.key()) {
-                    due.push((draft.note, draft.field));
-                }
-            }
-        }
-        for (note, field) in due {
-            if let Some(at) = self.field_at(note, field) {
-                self.commit_field(at, true);
+                self.save_typed(at);
             }
         }
     }
 
-    fn commit_field(&mut self, at: usize, timer: bool) -> bool {
+    /// Writes the words of a field. A saved field closes, unless the note still shows it (`stays`).
+    fn commit_field(&mut self, at: usize, stays: bool) {
         let (Some(campaign), Some(index)) = (self.campaign.clone(), self.index.clone()) else {
-            return false;
+            return;
         };
         let draft = self.fields[at].clone();
         let (field, key) = (draft.field, draft.field.key());
         let Some(item) = index.position(draft.note).map(|at| &index.items[at]) else {
-            return false;
-        };
-        let Ok(value) = field.value(&draft.words) else {
-            return false;
+            return;
         };
         if !edit::editable(item, &index) || matches!(draft.state, FieldState::Conflict(_)) {
-            return false;
+            return;
         }
+        let value = match field.value(&draft.words) {
+            Ok(value) => value,
+            Err(why) => {
+                self.fields[at].state = FieldState::Failed(why);
+                return;
+            }
+        };
         let entry = &item.entry;
         let saved = field.words(Some(&value));
         let label = field_label(key, item);
@@ -1340,7 +1443,7 @@ impl Reader {
             Err(why) => {
                 self.fields[at].state =
                     conflict.map_or(FieldState::Failed(why), FieldState::Conflict);
-                return false;
+                return;
             }
             Ok(written) if written.changed() => {
                 let label = format!("Undo change to {label}");
@@ -1352,7 +1455,7 @@ impl Reader {
             Ok(_) => {}
         }
         self.acts.changed(draft.object());
-        if timer && self.showing() == Some(draft.note) {
+        if stays && self.showing() == Some(draft.note) {
             self.fields[at] = FieldDraft {
                 start: saved,
                 state: FieldState::Idle,
@@ -1361,7 +1464,6 @@ impl Reader {
         } else {
             self.fields.remove(at);
         }
-        true
     }
 }
 
@@ -1837,6 +1939,21 @@ impl Reader {
     }
 }
 
+/// The values that say who or what this is, before the others.
+const FIRST_VALUES: [&str; 11] = [
+    "category",
+    "occupation",
+    "species",
+    "pronouns",
+    "status",
+    "when",
+    "until",
+    "in",
+    "part_of",
+    "role",
+    "disposition",
+];
+
 /// What the note's body shows.
 impl Reader {
     /// What the note's words say of themselves, read once for each index.
@@ -1883,7 +2000,11 @@ impl Reader {
         let joining = self.join_form(entry.id).is_some();
         let links = std::iter::once("creature").chain(CREATION_FIELDS.iter().copied());
         let fields = InlineField::ALL.iter().map(|field| field.key());
-        let rows = links.chain(fields).filter_map(|key| {
+        let others = links
+            .chain(fields)
+            .filter(|key| !FIRST_VALUES.contains(key));
+        let rows = FIRST_VALUES.iter().copied().chain(others);
+        let rows = rows.filter_map(|key| {
             let field = InlineField::of_key(key);
             let blocked = details::unread(entry, key);
             let value = match field {
@@ -1980,8 +2101,7 @@ pub fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown 
 }
 
 pub fn accepts_members(item: &Item, index: &ContentIndex) -> bool {
-    edit::editable(item, index)
-        && matches!(world_type(&item.entry).as_str(), "organization" | "faction")
+    edit::editable(item, index) && is_group(&world_type(&item.entry))
 }
 
 #[cfg(test)]

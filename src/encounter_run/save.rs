@@ -384,13 +384,13 @@ impl Run {
         let started = was != Phase::Running && self.state.phase == Phase::Running;
         let turn = step.words == NEXT_STEP;
         self.notice = None;
-        self.dock.offer = None;
         self.waiting = None;
         self.travel_numbers(&step, forward);
         self.count_change();
         if forward {
-            if let Some(cast) = &step.cast {
-                self.end_cast(cast.number);
+            if let Some(cast) = step.cast.clone() {
+                self.resume_cast(cast);
+                self.end_cast(!step.numbers.all().is_empty());
             }
         } else {
             if started {
@@ -398,6 +398,11 @@ impl Run {
             }
             if let Some(cast) = step.cast.clone() {
                 self.resume_cast(cast);
+                if let Some(id) = self.own_number().map(|number| number.id)
+                    && self.amount().is_empty()
+                {
+                    self.take_back(id);
+                }
             }
         }
         if !forward && step.words == END_STEP {

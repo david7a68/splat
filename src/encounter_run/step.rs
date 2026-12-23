@@ -7,6 +7,8 @@ pub(super) struct Step {
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
     pub cast: Option<rolling::Cast>,
+    /// The attacks and saves whose spell is cast while this step stands.
+    pub spells: Vec<u64>,
     /// The numbers that this step applied. Undo gives them back.
     pub numbers: dock::Applied,
     pub file: Option<Arc<[u8]>>,
@@ -90,7 +92,7 @@ impl Step {
                 }
             )*};
         }
-        put!(sides random loot last_change roll_results);
+        put!(sides random loot last_change);
         let (at, lines) = &self.log;
         let gone = if forward { 0 } else { lines.len() };
         let new = lines.iter().filter(|_| forward).cloned();
