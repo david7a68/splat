@@ -2235,7 +2235,8 @@ conditions and effects, the note, the loot and, in a roster, side, initiative gr
 decides the HP of a player while the encounter syncs. The form says so.
 
 Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
-of the rows. Undo of a discard brings the draft back with them.
+of the rows. Undo of a discard brings the draft back with them. Ctrl+Z stops at a row edit without Undo.
+The DM can still use the Undo button for a different row.
 
 ### Loot lists
 

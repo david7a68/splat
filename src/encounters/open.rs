@@ -17,6 +17,9 @@ pub struct Open {
     /// Results of the rows. Each names the opening of the note that it belongs to.
     #[serde(skip)]
     pub row_acts: Acts<Encounters>,
+    /// Ctrl+Z stops at a row edit that has no Undo. Named buttons stay available.
+    #[serde(skip)]
+    pub before_edit: design::ResultOrder,
     /// How the last save ended.
     #[serde(skip)]
     pub(super) saved: Option<Result<(), String>>,

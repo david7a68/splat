@@ -863,6 +863,15 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.click("Duplicate");
     assert_eq!(roster_len(&mut shell), names.len() + 1);
     let duplicated = shell.roster_names().unwrap_or_default();
+    shell.capture("encounter-undo__01-duplicate__1200x800");
+    shell.click(&format!("id:roster-count:{key}-more"));
+    shell.press("ctrl-z");
+    shell.capture("encounter-undo__02-after-count__1200x800");
+    assert_eq!(
+        shell.roster_names().unwrap(),
+        duplicated,
+        "Ctrl+Z kept the other row"
+    );
     shell.click(&format!("Undo add {}", duplicated[monster]));
     assert_eq!(shell.roster_names().unwrap(), moved,);
     open_first_roster_menu(&mut shell);

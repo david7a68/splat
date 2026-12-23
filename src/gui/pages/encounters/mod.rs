@@ -237,11 +237,19 @@ fn results(
 ) -> Vec<AnyElement> {
     let page = &root.app.encounters;
     let world: fn(&mut SplatRoot) -> &mut Encounters = |root| &mut root.app.encounters;
-    let files = page.acts.newest_first();
-    let mut lines = kit::acts(id, scope, files, cx, world, |page| &mut page.acts);
+    let buttons = kit::UndoScope::new("encounter-buttons-only");
+    let for_results = |act: Option<&crate::design::acts::Act<Encounters>>| match act {
+        Some(act) if act.id <= page.open.before_edit => &buttons,
+        _ => scope,
+    };
+    let undo = |act: &&crate::design::acts::Act<Encounters>| act.undo.is_some();
+    let files = for_results(page.acts.newest_first().find(undo));
+    let mut lines = kit::acts(id, files, page.acts.newest_first(), cx, world, |page| {
+        &mut page.acts
+    });
     if page.editor_open() || page.open.group.is_some() {
-        let rows = page.row_results();
-        let rows = kit::acts("row-acts", scope, rows, cx, world, |page| {
+        let rows = for_results(page.row_results().find(undo));
+        let rows = kit::acts("row-acts", rows, page.row_results(), cx, world, |page| {
             &mut page.open.row_acts
         });
         lines.splice(0..0, rows);

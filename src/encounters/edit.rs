@@ -165,6 +165,17 @@ impl Encounters {
         }
     }
 
+    fn stop_undo(&mut self) {
+        let row = self.open.row_acts.newest_first().next();
+        let file = self.acts.newest_first().next();
+        self.open.before_edit = row
+            .into_iter()
+            .chain(file)
+            .map(|act| act.id)
+            .max()
+            .unwrap_or_default();
+    }
+
     pub(super) fn edit_row(&mut self, key: &str, edit: impl FnOnce(&mut Row)) {
         let Some(table) = self.table_of(key) else {
             return;
@@ -178,6 +189,7 @@ impl Encounters {
         let before = row.clone();
         edit(row);
         if *row != before {
+            self.stop_undo();
             self.row_changed(table, key);
             self.include_sides(&Sides::default());
         }
@@ -220,10 +232,15 @@ impl Encounters {
             },
         };
         let name = format!("{key}:{field}");
-        match words {
-            Some(words) => typed.insert(name, words),
-            None => typed.remove(&name),
-        };
+        if typed.get(&name) != words.as_ref() {
+            match words {
+                Some(words) => typed.insert(name, words),
+                None => typed.remove(&name),
+            };
+            if field != ROLL {
+                self.stop_undo();
+            }
+        }
         if let Some(Table::Group(id)) = self.table_of(key) {
             self.settle_group(id);
         }
@@ -736,6 +753,7 @@ impl Encounters {
     }
 
     pub fn set_hostility(&mut self, table: Table, side: &str, hostile: bool) {
+        self.stop_undo();
         match table {
             Table::Group(id) => self.edit_group(id, |group| group.more.sides.set(side, hostile)),
             Table::Roster => {
