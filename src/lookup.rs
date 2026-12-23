@@ -1889,6 +1889,9 @@ pub struct WorldLists {
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
     pub places: Arc<ChoiceList<Uuid>>,
+    /// Organizations, then the other notes.
+    pub groups: Arc<ChoiceList<Uuid>>,
+    pub group_count: usize,
     pub parents: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
 }
@@ -1912,6 +1915,9 @@ impl WorldLists {
         index.sort_positions(&mut notes);
         let mut places = notes.clone();
         places.sort_by_key(|&at| kind(at) != WorldType::LOCATION);
+        let mut groups = notes.clone();
+        groups.sort_by_key(|&at| !world::is_group(&kind(at)));
+        let group_count = groups.partition_point(|&at| world::is_group(&kind(at)));
         let list = |before: Option<&Arc<ChoiceList<Uuid>>>,
                     rows: &mut dyn Iterator<Item = usize>| {
             let rows = rows.map(|at| {
@@ -1981,6 +1987,8 @@ impl WorldLists {
                 &mut notes.iter().copied().filter(parent),
             ),
             places: list(before.map(|b| &b.places), &mut places.iter().copied()),
+            groups: list(before.map(|b| &b.groups), &mut groups.iter().copied()),
+            group_count,
             creatures: list(
                 before.map(|b| &b.creatures),
                 &mut index.tables.creatures.iter().copied(),
