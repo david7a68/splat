@@ -22,8 +22,9 @@ enum Source {
     Party,
 }
 
+#[derive(Clone)]
 enum Reading {
-    Result,
+    Result(SharedString),
     Row(String),
 }
 
@@ -74,11 +75,16 @@ pub(super) fn render(
 ) -> AnyElement {
     let focus = std::mem::take(&mut root.app.encounters.focus_search);
     let state = &mut root.pages.encounters.finder;
-    let widened = beside && matches!(state.reading, Some((Reading::Result, _)));
+    let widened = beside && matches!(state.reading, Some((Reading::Result(_), _)));
+    let focus = focus
+        || widened
+            && state
+                .reading
+                .as_ref()
+                .is_some_and(|(_, back)| back.is_focused(window) || reader_has_focus(window));
     if focus || widened {
         state.reading = None;
     }
-    let focus = focus || (widened && reader_has_focus(window));
     if !beside && state.reading.is_some() {
         return reader(root, roster, window, cx);
     }
@@ -443,6 +449,7 @@ fn result(
         None => stats(row),
     };
     let key = result_id(row);
+    let read = key.clone();
     let locate = move |root: &mut SplatRoot| {
         use kit::RowIds as _;
         let at = index(root, roster).row_of(&key)?;
@@ -458,7 +465,7 @@ fn result(
         move |root| {
             let (keys, at) = inspect(root)?;
             keys.set_active(root, at);
-            Some(Reading::Result)
+            Some(Reading::Result(read.clone()))
         },
     );
     let source = row.source.clone().map(|source| {
@@ -640,22 +647,6 @@ fn reader_has_focus(window: &Window) -> bool {
         .any(|key| key.contains(READER))
 }
 
-pub(crate) fn escape_reader(root: &mut SplatRoot, window: &Window) -> bool {
-    // Selecting text gives focus to the page. Its Results button is still on screen.
-    let shown = root
-        .pages
-        .encounters
-        .finder
-        .reading
-        .as_ref()
-        .is_some_and(|(_, back)| back.is_rendered(window));
-    if !(reader_has_focus(window) || shown && root.focus.is_focused(window)) {
-        return false;
-    }
-    back_to_results(root);
-    true
-}
-
 fn back_to_results(root: &mut SplatRoot) {
     root.pages.encounters.finder.reading = None;
     root.app.encounters.ask_focus_search();
@@ -668,17 +659,23 @@ pub(super) fn reader(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (id, row) = match &root.pages.encounters.finder.reading {
-        Some((Reading::Row(key), _)) => (root.app.encounters.row_stat(key), None),
+    use kit::RowIds as _;
+    let reading = root
+        .pages
+        .encounters
+        .finder
+        .reading
+        .as_ref()
+        .map(|(which, _)| which.clone());
+    let (id, row) = match reading {
+        Some(Reading::Row(key)) => (root.app.encounters.row_stat(&key), None),
         reading => {
-            let hidden = reading.is_some();
             let found = found(root, roster);
-            let keys = result_keys(roster, found.rows.len());
-            if hidden {
-                // Follow a moved result by id even while the list itself is hidden.
-                keys.suggest(root, None, false);
-            }
-            let row = keys.active(root).and_then(|at| found.rows.get(at)).cloned();
+            let at = match reading {
+                Some(Reading::Result(key)) => index(root, roster).row_of(&key),
+                _ => result_keys(roster, found.rows.len()).active(root),
+            };
+            let row = at.and_then(|at| found.rows.get(at)).cloned();
             (row.as_ref().map(|row| row.stat_id()), row)
         }
     };
@@ -711,7 +708,7 @@ pub(super) fn reader(
         let item = &index.items[at];
         let id = item.entry.id;
         let name = row.map_or(&item.entry.name, |row| &row.name);
-        let title = entry::lookup_head(item, name, cx);
+        let title = entry::lookup_head(item, name, None, cx);
         let title = kit::target(div().child(title), format!("Stat block for {name}"));
         let file = crate::lookup::NoteFile::of(&item.entry);
         let key = |part| (part, id.as_u128() as u64);
@@ -746,14 +743,19 @@ pub(super) fn reader(
         };
         kit::secondary_text(words).into_any_element()
     };
-    let mut pane = kit::v_flex().size_full();
-    if reading.is_some() {
-        pane = pane.key_context(READER).child(head);
+    let pane = if let Some((_, back)) = reading {
+        kit::pane_step::home(back.clone(), window, cx);
+        let context = gpui::KeyContext::parse(READER).unwrap();
+        let mut pane = kit::pane_step::form(context, kit::on_act(cx, back_to_results)).child(head);
         if let Some(after) = row.and_then(|row| projection(&root.app.encounters, roster, row)) {
             pane = pane.child(kit::secondary_text(format!("After add · {after}")).pb(XS));
         }
-    }
-    pane.child(div().flex_1().min_h_0().child(body))
+        pane
+    } else {
+        kit::v_flex()
+    };
+    pane.size_full()
+        .child(div().flex_1().min_h_0().child(body))
         .into_any_element()
 }
 

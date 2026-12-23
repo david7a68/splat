@@ -3287,9 +3287,17 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         }
     }
     shell.click("id:encounter-back");
+    let neighbour = cultist.with_file_name("Cinder Wolf.md");
+    let other = std::fs::read_to_string(&neighbour).unwrap();
+    std::fs::write(
+        &neighbour,
+        other.replace("Cinder Wolf", "Ember Cultist Guard"),
+    )
+    .unwrap();
     reload(&mut shell);
     shell.click("New encounter");
     shell.type_in("Find a creature or party member", "Ember Cultist");
+    shell.expect_unclipped("Add Ember Cultist Guard");
     shell.click(Query::child("encounter-results", "row-0", "Ember Cultist"));
     shell.expect_unclipped("Stat block for Ember Cultist");
     std::fs::remove_file(&cultist).unwrap();
@@ -3299,6 +3307,13 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     shell.expect_no_target("id:finder-add", "a removed result cannot add its neighbour");
     shell.press("escape");
     shell.expect_unclipped("Find a creature or party member");
+    shell.expect_unclipped("Add Ember Cultist Guard");
+    assert!(
+        !shell
+            .roster_lines()
+            .iter()
+            .any(|row| row.name == "Ember Cultist Guard")
+    );
 }
 
 /// The same open draft with and without Lookup.
@@ -3507,6 +3522,9 @@ fn creature_finder_layout() {
             shell.expect_unclipped("Results");
             assert_eq!(shell.expect_unclipped("Pinned difficulty"), pinned);
             shell.capture_layout("creature-finder-read");
+            shell.press("escape");
+            shell.expect_target(SEARCH, "Escape from Results closes only the reader");
+            shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
             let name = shell.bounds(title).unwrap().center();
             shell.click_at(name);
             shell.press("escape");
@@ -3573,6 +3591,7 @@ fn creature_finder_layout() {
             );
             shell.press("ctrl-c");
             shell.expect_clipboard("Goblin Boss", "the stat block owns the selection");
+            shell.expect_focus("id:finder-back");
             shell.press("escape");
             shell.expect_unclipped(SEARCH);
             shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
@@ -3582,6 +3601,10 @@ fn creature_finder_layout() {
             shell.expect_clipboard("goblin", "Add returns to the search");
         }
         if shell.size() == size(px(1920.), px(1080.)) {
+            shell.replace_in(SEARCH, "goblin");
+            shell.click(Query::child("encounter-results", "row-1", "Goblin Minion"));
+            shell.press("enter");
+            assert_eq!(shell.roster_lines().last().unwrap().name, "Goblin Minion");
             shell.replace_in(SEARCH, "dragon");
             let found = shell.update_app(|app| {
                 app.encounters
@@ -3636,6 +3659,25 @@ fn creature_finder_layout() {
                     shell.click(notes);
                     shell.press("ctrl-end");
                     assert_eq!(place(shell).0, before.0);
+                }
+            }
+            for in_notes in [true, false] {
+                shell.resize(1200., 800.);
+                shell.click(Query::child("encounter-results", "row-0", "Goblin Boss"));
+                shell.expect_unclipped("id:finder-back");
+                shell.expect_no_target(SEARCH, "the explicit reader replaces the results");
+                if in_notes {
+                    shell.click(notes);
+                    shell.press("ctrl-end");
+                }
+                shell.resize(1920., 1080.);
+                shell.expect_unclipped(SEARCH);
+                shell.expect_unclipped(title);
+                if in_notes {
+                    assert_eq!(place(shell).0, before.0);
+                } else {
+                    shell.press("ctrl-a ctrl-c");
+                    shell.expect_clipboard("goblin", "the search takes over from Results");
                 }
             }
         }

@@ -25,7 +25,6 @@ pub(crate) mod settings;
 pub(crate) mod tests;
 
 pub(crate) use editor::{lookup_width, work_limit};
-pub(crate) use finder::escape_reader;
 pub(super) use loot::reward;
 
 #[derive(Default)]
