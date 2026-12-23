@@ -350,7 +350,7 @@ impl<'a> Member<'a> {
             .gap(XS)
             .flex_none()
             .child(kit::hp::readout(g.hp, g.max_hp))
-            .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
+            .children((g.temp > 0).then(|| kit::hp::temp(g.temp, room >= px(230.))));
         let named = (g.temp == 0 && room >= px(140.)) || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
             if named {

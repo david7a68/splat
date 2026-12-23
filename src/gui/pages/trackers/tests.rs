@@ -871,6 +871,14 @@ fn a_notice_from_its_mark_to_done() {
     shell.type_in(field, "7");
     shell.press("enter");
     assert!(shell.shows_text("Enter a whole number from 1 to 6."));
+    shell.press("escape");
+    assert!(shell.trackers_open(), "Escape clears the roll first");
+    shell.press("escape");
+    assert!(
+        !shell.trackers_open(),
+        "the empty field lets the panel close"
+    );
+    shell.press("ctrl-t");
     shell.replace_in(field, "6");
     shell.press("enter");
     assert!(shell.shows_text("Next Keyring · 1 of 3 rolled"));
