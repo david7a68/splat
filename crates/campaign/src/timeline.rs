@@ -393,9 +393,20 @@ pub fn road_words(
     journey: usize,
     offset: u64,
 ) -> Option<String> {
-    let minute = starts.get(journey)?.unwrap_or(0) + offset;
+    let when = match starts.get(journey)? {
+        Some(start) => format!("Day {}", (start + offset) / DAY + 1),
+        None => journey_elapsed(offset / HOUR),
+    };
     let road = events[journey].label(0);
-    Some(format!("Day {} · {road}", minute / DAY + 1))
+    Some(format!("{when} · {road}"))
+}
+
+pub fn journey_elapsed(hours: u64) -> String {
+    match hours {
+        0 => "At departure".into(),
+        1 => "After 1 hour".into(),
+        _ => format!("After {hours} hours"),
+    }
 }
 
 pub const CHANGED_UNDER_DRAFT: &str =

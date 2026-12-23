@@ -2875,7 +2875,8 @@ one. The clock skips events before the first day and offers to add or move a day
 file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
-tables**. The form and the plan row show one line for each check: `Day 3`, or `Day 3, 08:00`. The DM rolls it,
+tables**. The form and the plan row show one line for each check. Before the first day, use
+`At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
 which adds it to the plan of the journey's session. Splat rolls and offers; it never plans or starts a fight
 itself. After a change of the length, a result with no line stays under `Outside this journey now` until the DM
@@ -2886,7 +2887,8 @@ order. While filters hide the next event, the act waits and says so. A delete ke
 lists the notes that link the event. Each act on an event has one result with an Undo. It acts only while the
 event, or for a move the order, is as the act left it.
 
-**Rename.** After a new title, the form offers to update the links that show the old one.
+**Rename.** After a new title or a change from a written day number, the form offers to update the links
+that show the old label. Links with the DM’s own words stay as written.
 
 **The file.** The page saves by itself ([Keeping a draft](#keeping-a-draft)). A file that changed on disk under
 unsaved events is a conflict, also when another event changed: Splat merges nothing, and the DM chooses the disk

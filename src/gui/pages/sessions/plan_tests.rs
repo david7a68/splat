@@ -465,6 +465,19 @@ fn plan_events_move_in_the_timeline() {
         shell.expect_no_target("Add to notes: River", &link);
         set_note(shell, &before);
     }
+
+    shell.click_through(&["id:plan-add-more-button", "Start Day 1"]);
+    shell.click_through(&["Rest", "Add long rest to Timeline"]);
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    let timed = |shell: &mut Shell| shell.shows_text("Day 1, 08:00");
+    let after_rest = timed(shell);
+    shell.capture("session-plan-events__after-rest__960x1080");
+    shell.click_through(&["More actions for Major event", "Move up"]);
+    assert_eq!(
+        (after_rest, timed(shell)),
+        (true, false),
+        "the plan follows the rest"
+    );
 }
 
 /// A frame with no change copies no saved run, and a look at the folder reads only new files.

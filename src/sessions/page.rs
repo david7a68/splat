@@ -1408,7 +1408,7 @@ mod tests {
 
     #[test]
     fn a_link_update_and_its_undo_write_only_the_links() {
-        let (_dirs, [campaign, _]) = two_campaigns();
+        let (_dirs, [campaign, other]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
         let folder = sessions.folder.clone().unwrap();
         let id = book.add(Kind::LongRest, None);
@@ -1482,6 +1482,45 @@ mod tests {
         sessions.update_event_links(&book, &id);
         assert!(says(&sessions, "No links changed."));
         assert_eq!(read(), [before[0].clone(), outside]);
+
+        // An older clock skipped the arrival day. A save for another reason fixes its
+        // heading, but the former link remains available until the DM updates it.
+        let (mut sessions, mut book) = opened(&other);
+        book.add(Kind::Day, None);
+        let road = book.add(Kind::Travel, None);
+        book.edit_event(&road, |event| event.duration = "1 day".into());
+        let day = book.add(Kind::Day, None);
+        book.save();
+        let path = book.path().unwrap();
+        let story = fs::read_to_string(path)
+            .unwrap()
+            .replace("## Day 2", "## Day 3");
+        fs::write(path, story).unwrap();
+        let links = format!("[[Timeline#^{day}|Day 3]] and [[Timeline#^{day}|Arrival]].");
+        let note = note_in(sessions.folder.as_deref().unwrap(), 2, "", &links);
+        let read = || fs::read_to_string(&note.path).unwrap();
+        let before = read();
+        sessions.refresh();
+        book.reload();
+        book.add(Kind::Event, None);
+        book.save();
+        let offer = sessions.event_link_offer(&book, &day);
+        assert_eq!(
+            offer.map(|offer| offer.label).as_deref(),
+            Some("Update 1 link")
+        );
+        sessions.update_event_links(&book, &day);
+        assert_eq!(
+            read(),
+            before.replace("|Day 3]]", "|Day 2]]"),
+            "only the old day link"
+        );
+        let refused = undo(&mut sessions, label);
+        assert_eq!(
+            (refused, read()),
+            (None, before),
+            "restore the written day link"
+        );
     }
 
     pub(super) fn bridge_fight(run: Uuid) -> timeline::RunFact {

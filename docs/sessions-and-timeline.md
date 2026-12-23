@@ -374,8 +374,9 @@ in place too.
   keys and Enter to open a result.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
   **Place after** to move it farther. You can undo a move from the plan or
-  Timeline while the event and the order are unchanged. A Day shows only its start time.
+  Timeline while the event and the order are unchanged.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
+  Before the first day, checks show the time since departure, such as **After 8 hours**.
   Choose **Roll**, or type a die result and press Enter or **Use roll**.
   **Roll empty rows** skips the results you typed. Two tables with
   the same heading show their source file. The plan and Timeline share **Undo** for the last change

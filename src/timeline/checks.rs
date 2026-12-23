@@ -157,7 +157,10 @@ pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
 }
 
 fn name(start: Option<Moment>, at: u64, per: &Per) -> String {
-    let moment = start.unwrap_or(Moment::Day(1)).after(at * HOUR);
+    let Some(start) = start else {
+        return super::journey_elapsed(at);
+    };
+    let moment = start.after(at * HOUR);
     match per {
         Per::Day | Per::NotRead(_) => format!("Day {}", moment.minute() / DAY + 1),
         Per::Watch | Per::Hours(_) => moment.words(),
@@ -461,6 +464,8 @@ mod tests {
         day.kind = Kind::Day;
         let events = [day, road];
         let starts = super::super::clock(&events);
+        let before = mark.day_words(&events, &[None, None], session);
+        assert_eq!(before.as_deref(), Some("After 24 hours · Travel"));
         let words = mark.day_words(&events, &starts, session);
         assert_eq!(words.as_deref(), Some("Day 2 · Travel"));
         let changes: [fn(&mut Event); 5] = [
@@ -490,6 +495,17 @@ mod tests {
         ] {
             assert_eq!(offsets(length, every), checks, "{length}");
         }
+        let mut road = journey("t-road", Some("road"));
+        road.duration = "2 days".into();
+        let day = Event::new("t-day".into(), Kind::Day, None);
+        let events = [day, road];
+        let checks = |events: &[Event]| {
+            let start = super::super::moments(events).last().unwrap().0;
+            let watch = |at| name(start, at, &Per::Watch);
+            [watch(0), watch(8)]
+        };
+        assert_eq!(checks(&events[1..]), ["At departure", "After 8 hours"]);
+        assert_eq!(checks(&events), ["Day 1", "Day 1, 08:00"]);
         let start = Some(Moment::At(2 * DAY + 8 * HOUR));
         assert_eq!(name(start, 24, &Per::Day), "Day 4");
         assert_eq!(name(start, 8, &Per::Watch), "Day 3, 16:00");

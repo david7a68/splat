@@ -727,8 +727,8 @@ impl Draw<'_> {
         cx: &mut Context<SplatRoot>,
     ) -> Line {
         let event = &book.events()[at];
-        let (key, day) = (event.id.clone(), book.shape().days[at]);
-        let label = event.label(day);
+        let (key, shape) = (event.id.clone(), book.shape());
+        let label = event.label(shape.days[at]);
         let status = book.fight_status(event, self.plan.saved_runs);
         let running = matches!(status, FightStatus::Live(_));
         let file = match status {
@@ -739,8 +739,11 @@ impl Draw<'_> {
         let ended = file.filter(|file| file.standing == Standing::Ended);
 
         let own = event.facts("");
-        let day = (event.kind != Kind::Day && day > 0).then(|| format!("Day {day}"));
-        let facts = day.into_iter().chain((!own.is_empty()).then_some(own));
+        let start = shape.times[at].filter(|_| event.kind != Kind::Day);
+        let facts = start
+            .map(|time| time.words())
+            .into_iter()
+            .chain((!own.is_empty()).then_some(own));
         let mut second: Vec<AnyElement> = facts.map(small).collect();
         if event.run.is_none() {
             second.extend(crate::timeline::time_warning(event).map(warning));
@@ -789,7 +792,7 @@ impl Draw<'_> {
         }
         if event.run.is_none() {
             let linked = self.rows.linked.contains(&key);
-            let link = crate::timeline::reference(event, book.shape().days[at]);
+            let link = crate::timeline::reference(event, shape.days[at]);
             let name = label.clone();
             let add = on(cx, move |sessions, _, _| {
                 sessions.add_to_note(&link, name.clone());
