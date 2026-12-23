@@ -1298,9 +1298,13 @@ fn fight_copy(words: &str, name: &str) -> String {
 
 type FightFile<'a> = (String, &'a dyn Fn(&str) -> String);
 
-/// Write these files of the campaign's `Encounters`, made of the words of `Bridge Ambush`, and
-/// read them.
 fn add_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
+    write_fights(shell, files);
+    read_fights(shell);
+}
+
+/// Write these files of the campaign's `Encounters`, made of the words of `Bridge Ambush`.
+fn write_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
     let folder = shell.campaign().path.join("Encounters");
     let words = fs::read_to_string(folder.join("Bridge Ambush.md")).unwrap();
     for (name, make) in files {
@@ -1308,7 +1312,6 @@ fn add_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, make(&words)).unwrap();
     }
-    read_fights(shell);
 }
 
 fn read_fights(shell: &mut Shell) {
@@ -1319,13 +1322,14 @@ fn read_fights(shell: &mut Shell) {
     });
 }
 
-/// `Fight 1` to `Fight 9`: the Fight menu then has a search.
-fn more_fights(shell: &mut Shell) {
-    for at in 1..=9 {
+/// `Fight 1` to `Fight {last}`. From 9 fights the Fight menu has a search.
+fn more_fights(shell: &mut Shell, last: usize) {
+    for at in 1..=last {
         let name = format!("Fight {at}");
         let make = |words: &str| fight_copy(words, &name);
-        add_fights(shell, &[(format!("{name}.md"), &make)]);
+        write_fights(shell, &[(format!("{name}.md"), &make)]);
     }
+    read_fights(shell);
 }
 
 /// The menus of a short plan open over the draft below it, clear of the splitter and the scroll
@@ -1346,7 +1350,7 @@ fn plan_add_menu_layout() {
         Seed::Campaign,
         |shell| {
             new_session_on_page(shell, TITLE);
-            more_fights(shell);
+            more_fights(shell, 9);
             let words = "## Plan for tonight\n\n- [[Bridge Ambush]]\n\n## What happened\n";
             set_note(shell, &long_note(words));
             shell.click_through(&["Events", "Add a fight"]);
@@ -1416,6 +1420,7 @@ fn plan_fight_picker_search() {
     plan_open(shell, TITLE);
     expect_fights(shell);
     let menu = "id:plan-add-fight-button";
+    let most = 6 * (crate::gui::kit::picker::PAGE + 1);
     let open = |shell: &mut Shell| {
         let start = SEARCHES.get();
         shell.click(menu);
@@ -1423,7 +1428,7 @@ fn plan_fight_picker_search() {
         shell.update(|_, _, cx| cx.notify());
         assert_eq!(SEARCHES.get(), start + 1, "one search for one open");
         let rows = ROWS_GIVEN.get() - rows;
-        assert!((1..=6 * (crate::gui::kit::picker::PAGE + 1)).contains(&rows));
+        assert!((1..=most).contains(&rows), "{rows} rows");
     };
     open(shell);
     // A row says what the fight holds, and Enter on a new name makes a fight in the plan.
@@ -1460,6 +1465,17 @@ fn plan_fight_picker_search() {
     shell.press("ctrl-shift-z");
     assert_eq!(saved(shell), planned);
     shell.expect_unclipped("Edit encounter Ash Gate");
+    // A sync brings the file back under another path. Redo then makes no second file of one id.
+    shell.press("ctrl-z");
+    shell.press("ctrl-z ctrl-z");
+    let synced = made.with_file_name("Ash Gate (synced).md");
+    fs::write(&synced, &words).unwrap();
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert!(!made.exists());
+    let why = "did not come back: Encounters/Ash Gate (synced).md has its id now.";
+    assert!(shell.has_text(|text| text.contains(why)));
+    fs::remove_file(&synced).unwrap();
+    read_fights(shell);
     // Edit opens a new fight also before the campaign is read again.
     shell.update_app(|app| app.encounters.hold_reads = true);
     shell.type_in(menu, "Ash Keep");
@@ -1469,7 +1485,8 @@ fn plan_fight_picker_search() {
     assert_eq!(edited.as_deref(), Some("Ash Keep"));
     shell.update_app(|app| app.encounters.hold_reads = false);
     shell.click("Back to session");
-    more_fights(shell);
+    // More fights than the rows that one open of the menu may ask for.
+    more_fights(shell, 60);
     open(shell);
     shell.press("down tab end");
     let list = shell.expect_bounds("Fights choices", "the list");

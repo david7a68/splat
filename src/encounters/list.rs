@@ -479,22 +479,28 @@ impl Encounters {
         let undo = format!("Undo delete {noun} {name}");
         self.acts
             .done(format!("note:{}", shown.id), words, undo, move |world| {
-                world.read_now()?;
                 let back = |why: String| format!("The {noun} did not come back: {why}");
-                let taken = world.snapshot.as_ref().is_some_and(|snapshot| {
-                    let mut entries = snapshot.catalogue.entries.values();
-                    snapshot.own_file(shown.id).is_some()
-                        || entries.any(|e| e.private && e.entry.path == shown.path)
-                });
-                if taken {
-                    let why = "a note with its id or its path is in the campaign now.";
-                    return Err(back(why.into()));
-                }
+                world.can_come_back(shown.id, &shown.path).map_err(back)?;
                 act.undo().map_err(back)?;
                 world.read_after_write();
                 Ok(())
             });
         self.read_after_write();
+        Ok(())
+    }
+
+    /// Reads the campaign, and names the file that has the id or the path of a deleted note now.
+    fn can_come_back(&mut self, id: Uuid, path: &str) -> Result<(), String> {
+        let (campaign, catalogue) = self.read_now()?;
+        let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
+        let files = disk::Files::new(&campaign.path, snapshot)?;
+        if let Some(file) = files.claiming(id).first() {
+            return Err(format!("{file} has its id now."));
+        }
+        let mut notes = catalogue.entries.values().filter(|e| e.private);
+        if notes.any(|e| e.entry.path == path) {
+            return Err(format!("{path} is another note now."));
+        }
         Ok(())
     }
 
@@ -587,14 +593,21 @@ impl Encounters {
         let mut act = made.save(&campaign, snapshot)?;
         snapshot.put_saved(&made)?;
         self.asks.push(Ask::CampaignWritten);
-        let (id, name) = (made.id, name.to_owned());
+        let link = splat_session_records::encounters::file_link(&made.path, &made.name);
+        let (id, name, path) = (made.id, name.to_owned(), made.path);
         self.acts.swap(
             format!("note:{id}"),
             format!("Made the encounter “{name}”."),
             format!("Undo create {name}"),
-            move |world| world.unmake(id, &name, || act.swap()),
+            move |world| {
+                if act.files().iter().all(|file| file.after.is_none()) {
+                    let back = |why| format!("The encounter did not come back: {why}");
+                    world.can_come_back(id, &path).map_err(back)?;
+                }
+                world.unmake(id, &name, || act.swap())
+            },
         );
-        splat_session_records::encounters::file_link(&made.path, &made.name)
+        link
     }
 
     fn keep_ready(&mut self, id: Uuid, active: &Campaign) -> Result<(), String> {
