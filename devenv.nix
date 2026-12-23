@@ -1,4 +1,5 @@
 {
+  config,
   pkgs,
   lib,
   ...
@@ -27,15 +28,36 @@
     "https://codeload.github.com/longbridge/gpui-kit/tar.gz/${kitRev}"
     "1kxkakshxzlanrqi1xxy5z3l3r64l3qhljhikwjvc6b2yv72zix4"
     ./nix/gpui-base.patch;
-  # GUI test captures (`gui::harness`) use an Intel or AMD GPU when there is one, otherwise
-  # Mesa's software Vulkan driver.
   lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
-  withSoftwareVulkan = command: ''
-    case ":$VK_DRIVER_FILES:" in
-      *":${lavapipe}:"*) ;;
-      *) export VK_DRIVER_FILES="''${VK_DRIVER_FILES:+$VK_DRIVER_FILES:}${lavapipe}" ;;
-    esac
-    ${command}
+
+  # gui-test, devenv test and direct Cargo tests all start here. Keep the app and
+  # the interactive gallery on the shell's GPU. Set these before test threads start.
+  cargo = pkgs.writeShellScriptBin "cargo" ''
+    # Skip global options. Stop at the subcommand so an app argument named "test" has no effect.
+    cargo_test() {
+      while (( $# )); do
+        case "$1" in
+          test|t) return 0 ;;
+          --color|--config|-C|-Z) shift ;;
+          -*) ;;
+          *) break ;;
+        esac
+        shift
+      done
+      return 1
+    }
+    if cargo_test "$@"; then
+      if [ "''${SPLAT_GUI_GPU:-}" != 1 ]; then
+        # GPUI prefers a hardware OpenGL adapter even over software Vulkan.
+        export VK_DRIVER_FILES="${lavapipe}" LP_NUM_THREADS=2
+        export __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null LIBGL_ALWAYS_SOFTWARE=1
+        unset GPUI_DEVICE_ID GPUI_FONTS_GAMMA
+        unset GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST
+      elif [[ ":$VK_DRIVER_FILES:" != *":${lavapipe}:"* ]]; then
+        export VK_DRIVER_FILES="''${VK_DRIVER_FILES:+$VK_DRIVER_FILES:}${lavapipe}"
+      fi
+    fi
+    exec ${config.languages.rust.toolchainPackage}/bin/cargo "$@"
   '';
 in {
   imports = [./nix/rust-toolchain.nix];
@@ -76,7 +98,7 @@ in {
   # drivers bring LLVM, about 30 MB in each process that lists them, so a driver for a GPU that is
   # not there is not listed. NVIDIA's own driver is not listed: Nix's Vulkan loader does not find
   # its library. With no Intel or AMD GPU, the shell lists Mesa's software Vulkan driver (lavapipe)
-  # in their place. The tests always list it (`withSoftwareVulkan`).
+  # in their place.
   enterShell = ''
     ln -sfn ${gpui} "$DEVENV_ROOT/.devenv/gpui"
     ln -sfn ${gpuiKit} "$DEVENV_ROOT/.devenv/gpui-kit"
@@ -85,6 +107,7 @@ in {
     if [ -n "''${OFFLOAD_INPUT_LIST:-}" ]; then
       ${pkgs.python3}/bin/python3 "$DEVENV_ROOT/scripts/build_inputs.py" || exit 1
     fi
+    ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''export PATH="${cargo}/bin:$PATH"''}
     drivers=
     for vendor in $(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u); do
       case "$vendor" in
@@ -119,7 +142,7 @@ in {
     if [ "''${1:-}" = "--" ]; then
       shift
     fi
-    ${withSoftwareVulkan ''cargo test --locked --package splat --lib -- "$filter" "$@"''}
+    cargo test --locked --package splat --lib -- "$filter" "$@"
     status=$?
     if [ "''${SPLAT_GUI_FAST:-}" = 1 ]; then
       echo "Fast run without review images. Layout findings in $PWD/artifacts/screenshots/gpui-fast"
@@ -128,5 +151,5 @@ in {
     fi
     exit "$status"
   '';
-  enterTest = withSoftwareVulkan "cargo test --locked";
+  enterTest = "cargo test --locked";
 }
