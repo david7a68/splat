@@ -947,6 +947,13 @@ impl Shell {
         find.current().is_some()
     }
 
+    /// The box of the match that is marked as the current one, from its first word to its last.
+    pub(crate) fn current_match(&mut self) -> Option<Bounds<Pixels>> {
+        self.own_frame();
+        let parts = kit::probe::find_all("Current match").into_iter();
+        parts.reduce(|all, part| all.union(&part))
+    }
+
     /// The texts that Find does not have, or whose match is not whole in view.
     pub(crate) fn not_found(
         &mut self,
@@ -960,7 +967,7 @@ impl Shell {
                 lost.push(format!("no match: {words}"));
                 continue;
             }
-            let (view, at) = (scroll.bounds(), self.bounds("Current match"));
+            let (view, at) = (scroll.bounds(), self.current_match());
             if !at.is_some_and(|at| at.intersect(&view) == at) {
                 lost.push(format!("{at:?} is not in {view:?}: {words}"));
             }

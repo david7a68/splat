@@ -59,6 +59,40 @@ fn part(id: &'static str, places: &[usize]) -> Part {
     }
 }
 
+/// Replace is on only while the reader has a text to change. Each time that it comes on, it starts
+/// at a match in the text.
+#[test]
+fn replace_is_on_while_there_is_a_text() {
+    let text = |places| Part {
+        replace: Some(Replacer {
+            editor: EntityId::from(1),
+            apply: Rc::new(|_, _, _, _, _| Replaced::Changed),
+            edit: Rc::new(|_, _, _| false),
+        }),
+        ..part("text", places)
+    };
+    let mut state = State {
+        open: true,
+        with: Some(String::new()),
+        ..State::default()
+    };
+    state.search("ash".into(), FindOptions::default());
+    let values = || part("values", &[0, 9]);
+    for (drawing, editable, current) in [
+        (vec![values(), part("rules", &[4])], false, Some(0)),
+        // The values are out from the next frame on.
+        (vec![values(), text(&[4, 40])], true, None),
+        (vec![text(&[4, 40])], true, Some(0)),
+        (vec![values()], false, Some(0)),
+        (vec![values(), text(&[])], true, None),
+        (vec![text(&[])], true, None),
+    ] {
+        state.drawing = drawing;
+        state.count(editable);
+        assert_eq!((state.replaces(), state.current), (editable, current));
+    }
+}
+
 /// The current match is the same words when the matches around it change.
 #[test]
 fn the_current_match_is_kept_by_what_it_is() {
@@ -87,12 +121,12 @@ fn the_current_match_is_kept_by_what_it_is() {
     ] {
         state.held = held.or(state.held.take());
         state.drawing = vec![part("other", drawing[0]), part("note", drawing[1])];
-        state.count();
+        state.count(false);
         assert_eq!(state.current, current, "{drawing:?}");
     }
     let reversed = vec![part("note", &[4]), part("other", &[0, 9])];
     state.held = held_after(7);
     state.drawing = reversed;
-    state.count();
+    state.count(false);
     assert_eq!(state.current, Some(1), "the next document");
 }

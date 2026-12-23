@@ -19,9 +19,6 @@ use std::sync::Arc;
 
 const ABILITY_ROW: gpui::Pixels = px(24.0);
 
-/// The marks of bold and italic words.
-const STYLE: [char; 2] = ['*', '_'];
-
 /// An action and its place among the numbered ones.
 type Action = (Option<usize>, Chip);
 
@@ -261,15 +258,17 @@ pub(super) fn action_text(
     chip: &Chip,
     name: &str,
 ) -> SharedString {
-    // The rolls are in the words without style marks. `places` leads back to the source.
-    let (mut plain, mut places) = (String::new(), Vec::new());
-    for (at, c) in source.char_indices().filter(|(_, c)| !STYLE.contains(c)) {
-        plain.push(c);
-        places.extend(at..at + c.len_utf8());
-    }
-    let title = places.get(title_of(chip).len());
-    let title = title.map_or(source.len(), |dot| dot + 1);
-    let rest = source[title..].trim_start_matches(STYLE);
+    let Some(plain::Reading {
+        plain,
+        places,
+        title,
+        rolls: read,
+    }) = plain::Reading::of(source)
+    else {
+        return source.to_owned().into();
+    };
+    let title = places.get(title).map_or(source.len(), |dot| dot + 1);
+    let rest = source[title..].trim_start_matches(plain::STYLE);
     let start = source.len() - rest.trim_start().len();
     let (mut styles, mut closed) = (Vec::new(), Vec::new());
     for (event, range) in splat::content::note_events(source) {
@@ -282,7 +281,7 @@ pub(super) fn action_text(
             _ => {}
         }
     }
-    let spans = dice_text::find(&plain, name).into_iter().map(|span| {
+    let spans = read.into_iter().map(|span| {
         let range = places[span.range.start]..places[span.range.end - 1] + 1;
         (span, range)
     });

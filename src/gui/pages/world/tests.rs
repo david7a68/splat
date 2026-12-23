@@ -3350,20 +3350,31 @@ fn ambiguous_links_end_when_either_reader_changes() {
     }
 }
 
-/// Find has the title, each value and the text of a note. Replace looks in the text only.
+/// Find has the title, each value and the text of a note. Replace looks in the text only, and it
+/// starts at a match there that is in view.
 #[test]
 fn find_reads_the_title_and_the_values_of_a_note() {
     let mut shell = world("world-find-values", small_size());
     shell.world_entry("Locations/Emberfall.md", "location", "");
     shell.world_entry("Organizations/Emberfall Watch.md", "organization", "");
+    let road = "Beside the road.\n\n".repeat(40);
+    let written = |first, second| {
+        format!(
+            "{road}The {first} sleeps. A guard hits for 7 (2d4 + 2) damage.\n\n{road}The {second} wakes.\n"
+        )
+    };
+    let (same, both) = (written("watch", "watch"), written("patrol", "patrol"));
     let pell = shell.flat_note(
         "NPCs/Captain Pell.md",
         "splat_type: npc\nsplat_status: alive\nsplat_occupation: watch captain\n\
          splat_in: '[[Emberfall]]'\nsplat_part_of: ['[[Emberfall Watch]]', '[[Lost Guild]]']\n\
          tags: [gate, toll]",
-        "The watch sleeps. A guard hits for 7 (2d4 + 2) damage.\n",
+        &same,
     );
     shell.reload_index(Some(pell));
+    let path = shell.campaign().path.join("NPCs/Captain Pell.md");
+    let file = read_note(&path);
+    let campaign = shell.campaign().id;
     for lookup in [true, false] {
         match lookup {
             true => look_up(&mut shell, "Captain Pell"),
@@ -3383,10 +3394,10 @@ fn find_reads_the_title_and_the_values_of_a_note() {
             true => Query::under(("lookup-entry", pell.as_u128() as u64), "Text"),
             false => Query::under(("world-reader", pell.as_u128() as u64), "Text"),
         };
-        let (text, view) = (shell.expect_bounds(text, "the text"), scroll.bounds());
+        let (body, view) = (shell.expect_bounds(text, "the text"), scroll.bounds());
         let buttons = ["Pin…", "Add to Log", "Add field", "Start fight"];
         let head = shell.texts().into_iter().filter(|(words, at)| {
-            let above = at.top() >= view.top() && at.bottom() <= text.top();
+            let above = at.top() >= view.top() && at.bottom() <= body.top();
             above && at.left() >= view.left() && !buttons.contains(&&**words)
         });
         let head: std::collections::BTreeSet<_> = head.map(|(words, _)| words).collect();
@@ -3409,19 +3420,86 @@ fn find_reads_the_title_and_the_values_of_a_note() {
             "a value with its label"
         );
         assert!(shell.finds(&find, "watch"));
-        shell.expect_words("1 of 3");
+        shell.expect_words("1 of 4");
         let reader = if lookup { "01-lookup" } else { "02-world" };
         shell.capture(&format!("world-find-values__{reader}__960x640"));
+        shell.press("escape");
+
+        // The words, the current match in Find and the count then. The count in Replace, and the
+        // text after one Replace.
+        for (words, at, before, after, one) in [
+            ("watch", 0, "1 of 4", "1 of 2", written("patrol", "watch")),
+            ("watch", 1, "2 of 4", "1 of 2", written("patrol", "watch")),
+            ("watch", 3, "4 of 4", "2 of 2", written("watch", "patrol")),
+            ("captain", 1, "2 of 2", "No matches", same.clone()),
+            ("zebra", 0, "No matches", "No matches", same.clone()),
+        ] {
+            let all = if one == same { &same } else { &both };
+            for (act, end) in [("Replace", &one), ("Replace all", all), ("escape", &same)] {
+                let case = format!("Lookup {lookup}, {words} {at}, {act}");
+                shell.update(|root, window, cx| {
+                    let jump = match lookup {
+                        true => &mut root.pages.lookup.jump,
+                        false => &mut root.pages.world.jump,
+                    };
+                    let editor = jump.editor(campaign, pell, window, cx);
+                    editor.focus(window, cx);
+                });
+                shell.in_window(|window, cx| find.excerpt(words, at, window, cx));
+                shell.settle();
+                assert!(shell.shows_text(before), "{case}: Find says {before}");
+                shell.press("ctrl-h");
+                assert!(shell.shows_text(after), "{case}: Replace says {after}");
+                if after != "No matches" {
+                    let (view, found) = (scroll.bounds(), shell.current_match());
+                    let found = found.expect(&case);
+                    assert!(view.intersect(&found) == found, "{case}: {found:?}");
+                }
+                match act {
+                    "escape" => shell.press("escape"),
+                    _ => {
+                        shell.replace_in("Replace with", "patrol");
+                        shell.click(act);
+                        shell.press("escape");
+                    }
+                }
+                shell.expect_no_target("Replace with", &case);
+                shell.press("ctrl-s");
+                assert_eq!(read_note(&path), file.replace(&same, end), "{case}");
+                if *end != same {
+                    shell.press("ctrl-z ctrl-s");
+                    assert_eq!(read_note(&path), file, "{case}: Undo");
+                }
+            }
+        }
     }
+
+    // A creature has no text to change: Ctrl+H does nothing, in Find and before it.
+    look_up(&mut shell, "Aboleth");
+    let find = shell.read(|root| root.pages.lookup.jump.find.clone());
+    let aboleth = shell.read_app(|app| app.lookup.current_id()).unwrap();
+    shell.in_window(|window, cx| find.focus_reader(window, cx));
     shell.press("ctrl-h");
-    shell.expect_words("1 of 1");
-    shell.replace_in("Replace with", "patrol");
-    shell.click("Replace all");
-    let campaign = shell.campaign().id;
-    let texts = shell.read_app(|app| app.lookup.reader.texts().clone());
-    let now = texts.words(campaign, pell).unwrap();
-    assert!(now.contains("The patrol sleeps."), "{now}");
-    shell.expect_words("watch captain");
+    shell.expect_no_target("Find count", "Find stays closed");
+    for (words, at) in [("history", 0), ("tentacle", 1), ("zebra", 0)] {
+        shell.in_window(|window, cx| find.excerpt(words, at, window, cx));
+        shell.settle();
+        let seen = |shell: &mut Shell| {
+            let counts = shell.visible_words();
+            let count = counts.filter(|text| text.contains(" of ") || text == "No matches");
+            (count.collect::<Vec<_>>(), shell.current_match())
+        };
+        let before = seen(&mut shell);
+        assert_eq!(before.1.is_some(), words != "zebra", "{before:?}");
+        for keys in ["ctrl-h", "ctrl-alt-enter"] {
+            shell.press(keys);
+            shell.expect_no_target("Replace with", words);
+            assert_eq!(seen(&mut shell), before, "{words}, {keys}");
+        }
+        shell.press("escape");
+        shell.expect_no_target("Find count", words);
+    }
+    assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(aboleth));
 }
 
 #[test]

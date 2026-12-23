@@ -13,7 +13,7 @@ use gpui::{
     ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, prelude::*, px, relative,
 };
 use gpui_component::input::InputState;
-use std::cell::{OnceCell, RefCell, RefMut};
+use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -118,6 +118,7 @@ struct Part {
     /// The folds that it is in.
     folds: Vec<ElementId>,
     found: Found,
+    /// The text of a note that takes a change.
     replace: Option<Replacer>,
 }
 
@@ -126,7 +127,7 @@ struct Part {
 struct Held {
     part: Owner,
     from: usize,
-    /// A replace or a search of the selection chose it; it was not drawn yet.
+    /// Replace or a search of the selection chose it; it was not drawn yet.
     moved: bool,
 }
 
@@ -134,6 +135,8 @@ struct Held {
 enum Owner {
     Part(ElementId),
     Editor(EntityId),
+    /// The first text that takes a change.
+    Text,
 }
 
 impl Owner {
@@ -146,6 +149,7 @@ impl Owner {
         match self {
             Self::Part(id) => part.id == *id,
             Self::Editor(editor) => part.replace.as_ref().is_some_and(|r| r.editor == *editor),
+            Self::Text => part.replace.is_some(),
         }
     }
 }
@@ -156,7 +160,10 @@ struct State {
     words: String,
     options: FindOptions,
     query: Option<Query>,
+    /// The words of the Replace row, from Ctrl+H until the bar closes.
     with: Option<String>,
+    /// The reader drew a text that takes a change.
+    editable: bool,
     told: Option<Told>,
     current: Option<usize>,
     held: Option<Held>,
@@ -168,7 +175,6 @@ struct State {
     reveal: bool,
     take_keyboard: bool,
     back: Option<FocusHandle>,
-    from_editor: bool,
     reader: Option<FocusHandle>,
     source: Option<(Revision, Found)>,
     shown: Vec<Part>,
@@ -186,6 +192,26 @@ struct State {
 impl State {
     fn total(&self) -> usize {
         self.shown.iter().map(|part| part.found.len()).sum()
+    }
+
+    /// Replace looks in the text of a note, and a label is not in it. A reader without such a text
+    /// has Find only.
+    fn replaces(&self) -> bool {
+        self.editable && self.with.is_some()
+    }
+
+    /// Find goes over to Replace. The current match stays when it is in the text, else the first
+    /// match there is the current one. It comes into view when the matches are counted.
+    fn start_replace(&mut self) {
+        let here = self.at_current().filter(|(part, _)| part.replace.is_some());
+        let here = here.map(|(part, found)| (Owner::Part(part.id.clone()), found.start()));
+        let (part, from) = here.unwrap_or((Owner::Text, 0));
+        self.held = Some(Held {
+            part,
+            from,
+            moved: true,
+        });
+        (self.current, self.reveal) = (None, true);
     }
 
     fn at_current(&self) -> Option<(&Part, &Match)> {
@@ -237,7 +263,8 @@ impl State {
         self.drawn_lines.clear();
     }
 
-    fn count(&mut self) -> bool {
+    /// `editable`: this frame drew a text that takes a change.
+    fn count(&mut self, editable: bool) -> bool {
         (self.scheduled, self.last) = (false, Vec::new());
         let drawing = std::mem::take(&mut self.drawing);
         self.lines = std::mem::take(&mut self.drawn_lines);
@@ -251,6 +278,11 @@ impl State {
         let mut pairs = drawing.iter().zip(&self.shown);
         let same = drawing.len() == self.shown.len() && pairs.all(same);
         self.shown = drawing;
+        let turned = std::mem::replace(&mut self.editable, editable) != editable;
+        if turned && self.replaces() {
+            self.start_replace();
+            return true;
+        }
         let held = self.held.take();
         let moved = held.as_ref().is_some_and(|held| held.moved);
         self.current = match &held {
@@ -265,7 +297,7 @@ impl State {
             from: found.start(),
             moved: false,
         });
-        moved || !same
+        moved || !same || turned
     }
 }
 
@@ -310,21 +342,34 @@ impl FindHandle {
     }
 
     pub fn open(&self, window: &mut Window, cx: &mut App) {
-        self.show(false, false, window, cx);
+        self.show(false, window, cx);
     }
 
-    fn show(&self, replace: bool, editor: bool, window: &mut Window, cx: &mut App) {
+    /// A document of this reader takes a change. Say it in each frame.
+    pub(super) fn takes_changes(&self, window: &Window, cx: &mut App) {
+        drawn(window, cx).editable.push(self.clone());
+    }
+
+    fn editable(&self, window: &Window, cx: &mut App) -> bool {
+        let here = |other: &Self| Rc::ptr_eq(&self.0, &other.0);
+        drawn(window, cx).editable.iter().any(here)
+    }
+
+    fn show(&self, replace: bool, window: &mut Window, cx: &mut App) {
+        let editable = self.editable(window, cx);
         let mut state = self.state();
         if !bar_has_keyboard(window) {
-            (state.back, state.from_editor) = (window.focused(cx), editor);
+            state.back = window.focused(cx);
         }
+        state.editable = editable;
         if !state.open {
             (state.open, state.with, state.held) = (true, None, None);
             let words = std::mem::take(&mut state.words);
             state.search(words, FindOptions::default());
         }
-        if replace {
-            state.with.get_or_insert_default();
+        if replace && state.with.is_none() {
+            state.with = Some(String::new());
+            state.start_replace();
         }
         (state.take_keyboard, state.told) = (true, None);
         window.refresh();
@@ -362,7 +407,9 @@ impl FindHandle {
         if layer_drawn(window, cx) {
             return cx.propagate();
         }
-        self.show(replace, false, window, cx);
+        if !replace || self.editable(window, cx) {
+            self.show(replace, window, cx);
+        }
     }
 
     pub(super) fn in_editor(
@@ -375,7 +422,7 @@ impl FindHandle {
         if layer_drawn(window, cx) {
             return cx.propagate();
         }
-        self.show(replace, true, window, cx);
+        self.show(replace, window, cx);
         if let Some((editor, range, words)) = editor.find_selection(cx) {
             let mut state = self.state();
             let options = state.options;
@@ -608,8 +655,7 @@ impl FindHandle {
 
     /// The matches in a line of labels. Equal lines keep them until the search changes.
     fn line(&self, words: String, window: &mut Window, cx: &mut App) -> Option<Marks> {
-        // Replace writes in the text of the note, and a label is not in it.
-        let replaces = self.state().with.is_some();
+        let replaces = self.state().replaces();
         let query = self.query().filter(|_| !replaces)?;
         self.schedule(window, cx);
         let words = SharedString::from(words);
@@ -648,8 +694,9 @@ impl FindHandle {
             return;
         }
         let handle = self.clone();
-        window.defer(cx, move |window, _| {
-            if handle.state().count() {
+        window.defer(cx, move |window, cx| {
+            let editable = handle.editable(window, cx);
+            if handle.state().count(editable) {
                 window.refresh();
             }
         });
@@ -678,19 +725,38 @@ fn found_in(
 }
 
 /// The labels that read as one line, and the matches in it.
-#[derive(Default)]
-pub(super) struct Line {
+struct Line {
+    find: FindHandle,
     words: RefCell<String>,
     marks: OnceCell<Marks>,
+    /// The box of the current match, from each label that has a part of it.
+    whole: Cell<Option<Bounds<Pixels>>>,
 }
 
 impl Line {
-    fn end(&self, find: Option<&FindHandle>, window: &mut Window, cx: &mut App) {
+    fn new(find: FindHandle) -> Rc<Self> {
+        Rc::new(Self {
+            find,
+            words: RefCell::default(),
+            marks: OnceCell::new(),
+            whole: Cell::default(),
+        })
+    }
+
+    fn end(&self, window: &mut Window, cx: &mut App) {
         let words = self.words.take();
-        if let Some(find) = find.filter(|_| !words.is_empty())
-            && let Some(marks) = find.line(words, window, cx)
+        if !words.is_empty()
+            && let Some(marks) = self.find.line(words, window, cx)
         {
             _ = self.marks.set(marks);
+        }
+    }
+
+    /// The labels are in their places: the whole match comes into view.
+    fn reveal(&self, window: &mut Window, cx: &mut App) {
+        if let Some(whole) = self.whole.take() {
+            super::reveal::ask(whole, super::reveal::Align::Least, window, cx);
+            self.find.revealed();
         }
     }
 }
@@ -698,23 +764,46 @@ impl Line {
 /// Where a label is in the line that Find looks in.
 pub(super) struct InLine {
     line: Rc<Line>,
-    from: usize,
-    pub find: FindHandle,
+    at: Range<usize>,
+    /// The block of a document that has the words.
+    block: usize,
+    alone: bool,
 }
 
 impl InLine {
-    pub fn marks(&self) -> Option<&Marks> {
-        self.line.marks.get()
+    /// The matches with a part in the label, as places in the label's own words.
+    pub fn marks(&self) -> Option<Marks> {
+        let marks = self.line.marks.get()?;
+        let (mut found, mut current) = (Vec::new(), None);
+        for (at, line) in marks.found.iter().enumerate() {
+            let Place::Words(range) = &line.place else {
+                continue;
+            };
+            let part = range.start.max(self.at.start)..range.end.min(self.at.end);
+            if part.is_empty() {
+                continue;
+            }
+            if marks.current == Some(at) {
+                current = Some(found.len());
+            }
+            let part = part.start - self.at.start..part.end - self.at.start;
+            found.push(Match::new(self.block, Place::Words(part), 0, None));
+        }
+        Some(Marks {
+            found: Rc::new(Revised::new(found)),
+            current,
+            ..marks.clone()
+        })
     }
 
-    /// The part of a match that is in the label's own `words`, and if the match starts in it.
-    pub fn part(&self, found: &Match, words: &str) -> Option<(Range<usize>, bool)> {
-        let Place::Words(range) = &found.place else {
-            return None;
-        };
-        let start = range.start.max(self.from) - self.from;
-        let end = range.end.checked_sub(self.from)?.min(words.len());
-        (start < end).then_some((start..end, range.start >= self.from))
+    /// The label has these boxes of the current match.
+    pub fn shows(&self, whole: Option<Bounds<Pixels>>, window: &mut Window, cx: &mut App) {
+        let before = self.line.whole.take();
+        let both = before.zip(whole).map(|(before, here)| before.union(&here));
+        self.line.whole.set(both.or(before).or(whole));
+        if self.alone {
+            self.line.reveal(window, cx);
+        }
     }
 }
 
@@ -732,10 +821,9 @@ fn within<R>(
 ) -> R {
     drawn(window, cx).scopes.push(scope);
     let done = lay_out(window, cx);
-    if let Some(Scope { find, line }) = drawn(window, cx).scopes.pop()
-        && let Some(line) = line
-    {
-        line.end(find.as_ref(), window, cx);
+    let line = drawn(window, cx).scopes.pop().and_then(|scope| scope.line);
+    if let Some(line) = line {
+        line.end(window, cx);
     }
     done
 }
@@ -756,33 +844,40 @@ pub(super) fn searching(window: &Window, cx: &mut App) -> Option<FindHandle> {
     find.filter(FindHandle::searches)
 }
 
-/// Gives the words of a label to the Find of its reader.
-pub(super) fn label(words: &str, window: &mut Window, cx: &mut App) -> Option<InLine> {
+/// Gives the words of a label, or of a `block` in a line, to the Find of its reader.
+pub(super) fn label(
+    words: &str,
+    block: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<InLine> {
     let find = searching(window, cx)?;
     let scope = drawn(window, cx).scopes.last()?;
     let alone = scope.line.is_none();
-    let line = scope.line.clone().unwrap_or_default();
+    let line = scope.line.clone().unwrap_or_else(|| Line::new(find));
     let mut all = line.words.borrow_mut();
     if !all.is_empty() {
         all.push(' ');
     }
     let from = all.len();
     all.push_str(words);
+    let at = from..all.len();
     drop(all);
     if alone {
-        line.end(Some(&find), window, cx);
+        line.end(window, cx);
     }
-    Some(InLine { line, from, find })
+    Some(InLine {
+        line,
+        at,
+        block,
+        alone,
+    })
 }
 
-/// The Find of the reader that a document is in. The words before the document come first.
-pub(super) fn of_reader(window: &mut Window, cx: &mut App) -> Option<FindHandle> {
-    let scope = drawn(window, cx).scopes.last_mut()?;
-    let find = scope.find.clone();
-    if let Some(line) = scope.line.as_mut().map(std::mem::take) {
-        line.end(find.as_ref(), window, cx);
-    }
-    find
+/// The Find of the reader that a document is in, and if the document is in a line of labels.
+pub(super) fn of_reader(window: &Window, cx: &mut App) -> Option<(FindHandle, bool)> {
+    let scope = drawn(window, cx).scopes.last()?;
+    Some((scope.find.clone()?, scope.line.is_some()))
 }
 
 enum Kind {
@@ -836,7 +931,7 @@ impl Searched {
 }
 
 impl Element for Searched {
-    type RequestLayoutState = ();
+    type RequestLayoutState = Option<Rc<Line>>;
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
@@ -853,13 +948,14 @@ impl Element for Searched {
         _: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, ()) {
+    ) -> (LayoutId, Option<Rc<Line>>) {
         let outer = drawn(window, cx).scopes.last();
         let outer = outer.and_then(|scope| scope.find.clone());
         let (find, line) = match &self.kind {
             Kind::Reader(find) | Kind::Fold { find, .. } => (Some(find.clone()), None),
-            Kind::Line => (outer, Some(Rc::default())),
+            Kind::Line => (outer.clone(), outer.map(Line::new)),
         };
+        let own = line.clone();
         if let Kind::Fold { find, id, .. } = &self.kind {
             find.state().folds.push(id.clone());
         }
@@ -871,13 +967,13 @@ impl Element for Searched {
             find.state().folds.pop();
         }
         if self.shows() {
-            return (layout, ());
+            return (layout, own);
         }
         let style = gpui::Style {
             position: gpui::Position::Absolute,
             ..gpui::Style::default()
         };
-        (window.request_layout(style, [], cx), ())
+        (window.request_layout(style, [], cx), own)
     }
 
     fn prepaint(
@@ -885,12 +981,15 @@ impl Element for Searched {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
-        (): &mut (),
+        line: &mut Option<Rc<Line>>,
         window: &mut Window,
         cx: &mut App,
     ) {
         if self.shows() {
             self.child.prepaint(window, cx);
+        }
+        if let Some(line) = line {
+            line.reveal(window, cx);
         }
     }
 
@@ -899,7 +998,7 @@ impl Element for Searched {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
-        (): &mut (),
+        _: &mut Option<Rc<Line>>,
         (): &mut (),
         window: &mut Window,
         cx: &mut App,
@@ -1018,9 +1117,7 @@ impl RenderOnce for FindBar {
         let mut state = handle.state();
         let take = std::mem::take(&mut state.take_keyboard);
         let (words, with) = (state.words.clone(), state.with.clone());
-        let editable = self.editable
-            || state.from_editor
-            || state.shown.iter().any(|part| part.replace.is_some());
+        let editable = state.editable;
         let options = self.options(state.options, editable);
         drop(state);
 
@@ -1045,7 +1142,7 @@ impl RenderOnce for FindBar {
             Button::quiet(self.child("show-replace"), "Replace")
                 .hint("Show Replace (Ctrl+H)")
                 .on_click(on(handle, |find, window, cx| {
-                    find.show(true, false, window, cx);
+                    find.show(true, window, cx);
                 }))
         });
         let replace = with.filter(|_| editable).map(|with| {
@@ -1129,6 +1226,8 @@ pub(super) struct Drawn {
     targets: Vec<(Target, Bounds<Pixels>)>,
     page: Option<Bounds<Pixels>>,
     layer: Option<usize>,
+    /// The readers with a text that takes a change.
+    editable: Vec<FindHandle>,
     scopes: Vec<Scope>,
 }
 

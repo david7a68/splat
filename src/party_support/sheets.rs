@@ -14,6 +14,7 @@ pub use splat::character::list as array;
 use splat::character::{self, EntitySnapshot};
 use splat::content::dice_text::{ABILITIES, D20, DamagePart, OnSave, RollLink, plain_dice};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
+use splat_content::memo::Memo;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -747,8 +748,14 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
 const NO_DESCRIPTION: &str = "No description supplied.";
 
 fn printed_words(def: &Value) -> Option<String> {
-    let words = def["description"].as_str().or(def["snippet"].as_str());
-    words.map(character::description_text)
+    // Find reads the closed folds of a sheet in each frame.
+    static WORDS: Memo<String> = Memo::new(128);
+    let words = def["description"].as_str().or(def["snippet"].as_str())?;
+    Some(WORDS.get_or(&[words.as_bytes()], || {
+        #[cfg(any(test, feature = "test-support"))]
+        splat::content::work::entry_work(splat::content::work::EntryWork::Text);
+        character::description_text(words)
+    }))
 }
 
 pub fn definition_words(def: &Value) -> String {
