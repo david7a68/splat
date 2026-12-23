@@ -726,7 +726,7 @@ impl Presses {
     }
 }
 
-pub(super) fn misspelled(
+fn misspelled(
     layout: &TextLayout,
     text: &str,
     clip: Bounds<Pixels>,

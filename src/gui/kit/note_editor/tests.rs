@@ -2592,7 +2592,8 @@ fn menus_of_a_link_and_of_selected_words() {
 #[test]
 fn spelling_marks_and_corrections() {
     let mut bench = Bench::over(Shell::new("note-spelling", Seed::Campaign));
-    let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch |\n| --- |\n| brdge |";
+    // The table with a die is only read, so its wrong word has no mark.
+    let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch |\n| --- |\n| brdge |\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |\n| --- | --- |\n| 1-6 | A pyppe |";
     bench.load(words);
     assert_eq!(wavy(&mut bench), 0, "the DM only reads");
     bench.click_word("Cross");
@@ -2607,6 +2608,10 @@ fn spelling_marks_and_corrections() {
     assert_eq!(wavy(&mut bench), 3, "also in the middle of a word");
     bench.press("left ctrl-home");
     assert_eq!(wavy(&mut bench), 4, "the caret left it");
+    // A space in the middle of the letters ends the word before it, and the one after it is whole.
+    bench.set("Cross the‸brdge");
+    bench.type_text(" ");
+    assert_eq!(wavy(&mut bench), 1, "a space parts the words");
     // A paste is finished. So is a typed word when the keyboard goes away and comes back.
     bench.set("Cross ‸");
     bench.clip(ClipboardItem::new_string("the brdge".into()));

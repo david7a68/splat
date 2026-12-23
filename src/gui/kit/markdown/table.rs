@@ -294,7 +294,7 @@ pub(super) fn draw(
     laid: &Laid,
     matched: Option<usize>,
     source: Option<(&Recorder, &BlockSource)>,
-    (editor, area, spelling): (Option<&Editor>, Option<AnyElement>, bool),
+    (editor, area): (Option<&Editor>, Option<AnyElement>),
     (window, cx): (&mut Window, &mut App),
 ) -> AnyElement {
     let c = colors();
@@ -391,9 +391,7 @@ pub(super) fn draw(
                 .children(popup.map(|popup| div().absolute().bottom_0().w_full().child(popup)));
         }
         let index = row * table.columns + position;
-        let skip = spelling.then(|| map.skip_spelling.clone());
-        let mut label = select::Label::new(words.clone(), styled, Some((at, index)));
-        label.spelling = skip;
+        let label = select::Label::new(words.clone(), styled, Some((at, index)));
         let shown = match content.filter(|cell| !cell.links.is_empty()) {
             Some(cell) => {
                 let label = draw.linked_words(&cell.links, &words, label, window, cx);

@@ -212,7 +212,7 @@ pub(super) fn check(
     bad
 }
 
-pub(super) fn underline(bounds: Bounds<Pixels>, window: &mut Window) {
+fn underline(bounds: Bounds<Pixels>, window: &mut Window) {
     let origin = point(bounds.left(), bounds.bottom() - XS);
     let style = gpui::UnderlineStyle {
         thickness: HAIRLINE_WIDTH,

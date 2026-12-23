@@ -6,6 +6,7 @@ use super::reader::{CODE, EMPHASIS, STRONG, STRUCK, accepts};
 use super::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View, ViewSelection,
     common, floor_boundary, line_end, line_start, normalise_line_endings, owner, segments_with,
+    slice,
 };
 use std::{ops::Range, sync::Arc};
 
@@ -223,8 +224,12 @@ impl NoteModel {
             .and_then(|selected| text.get(selected.start..selection.range().end));
         let marked = mark.and_then(|mark| self.surround(mark));
         marked.unwrap_or_else(|| {
+            let shown = self.display().map_or(0, |view| view.text.len());
+            let last = slice(text, 0..selection.range().end).chars().next_back();
+            // A space or a full stop ends the word before it, and the word after it is whole.
+            let word = text.len() < shown || last.is_some_and(crate::spelling::in_word);
             let taken = self.take_display(text, selection, replaced);
-            self.typing |= matches!(taken, Taken::Edited(_));
+            self.typing |= word && matches!(taken, Taken::Edited(_));
             taken
         })
     }

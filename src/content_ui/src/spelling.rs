@@ -40,9 +40,10 @@ pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
     let plural = || {
         let hisses = |one: &str| ["s", "x", "ch", "sh"].iter().any(|end| one.ends_with(end));
         let long = one.strip_suffix("es").filter(|one| hisses(one));
-        let one = long.or_else(|| one.strip_suffix('s').filter(|one| !hisses(one)));
+        let short = one.strip_suffix('s').filter(|one| !hisses(one));
         // The dictionary has the plurals of its own words: `thes` is no word.
-        one.is_some_and(|one| game(one) || (extra(one) && !dictionary().check(one, one)))
+        let has = |one: &str| game(one) || (extra(one) && !dictionary().check(one, one));
+        long.is_some_and(has) || short.is_some_and(has)
     };
     known(&lower) || known(one) || dictionary().check(word, &lower) || plural()
 }
@@ -53,17 +54,20 @@ pub fn destination(event: &Event<'_>) -> bool {
         if matches!(link_type, LinkType::WikiLink { has_pothole: false } | LinkType::Autolink | LinkType::Email))
 }
 
+/// A character that goes on with a word.
+pub(crate) fn in_word(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(c, '’' | '\'' | '_')
+        || (!c.is_ascii() && c.general_category_group() == GeneralCategoryGroup::Mark)
+}
+
 pub fn words(text: &str, mut each: impl FnMut(Range<usize>, &str)) {
     for part in text.split_whitespace() {
         let part = part.split_once("](").map_or(part, |(label, _)| label);
         if part.contains("://") || part.contains('@') || part.starts_with("www.") {
             continue;
         }
-        for word in part.split(|c: char| {
-            !(c.is_alphanumeric()
-                || matches!(c, '’' | '\'' | '_')
-                || (!c.is_ascii() && c.general_category_group() == GeneralCategoryGroup::Mark))
-        }) {
+        for word in part.split(|c| !in_word(c)) {
             let word = word.trim_matches(['’', '\'']);
             if (2..=64).contains(&word.len())
                 && word
@@ -259,6 +263,7 @@ mod tests {
             "githyanki",
             "statblocks",
             "liches",
+            "greataxes",
             "Zyrriths",
             "Zyrrith’s",
         ] {
