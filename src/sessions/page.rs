@@ -1181,6 +1181,8 @@ mod tests {
         assert!(sessions.selected == Some(later) && sessions.focus_notes.is_none());
         fs::write(&file, bytes).unwrap();
         sessions.refresh();
+        assert_eq!(undo(&mut sessions, "Resume play"), None);
+        assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // Another session takes play. The first one was played.
         sessions.select(Some(today));
         assert!(sessions.gv_start_play(today));

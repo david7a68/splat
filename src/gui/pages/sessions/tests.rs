@@ -3772,6 +3772,7 @@ fn each_way_in_shows_the_session_that_waits() {
         }
         if ["an open rename", "a new session"].contains(&state) {
             shell.click_through(&["id:nav-Session", "Continue editing"]);
+            shell.expect_no_target("Continue editing", "the form is open");
         }
         if form && !gone {
             let form = shell.session_form();

@@ -233,6 +233,8 @@ impl Sessions {
             let mut others = self.other_forms.iter();
             if let Some(at) = others.position(|form| form.owner() == session) {
                 self.form = Some(self.other_forms.swap_remove(at));
+                // The line that leads to a form after a restart ends when the form opens.
+                self.acts.changed(form_key(session));
             }
         }
         self.form.is_some()
