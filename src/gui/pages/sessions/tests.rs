@@ -2291,6 +2291,9 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     let typed = gong.replace("What happened", "XYWhat happened");
     shell.expect_note(&typed, "both letters");
     assert_eq!(panel_words(&mut shell), typed);
+    set_note(&mut shell, "## Plan\n\nAsh.");
+    shell.press("ctrl-home backspace");
+    shell.expect_note("Plan\n\nAsh.", "in a whole note no heading makes the part");
     set_note(&mut shell, &gong);
     // A load ends the panel's Undo. The app's own words are a step of it.
     shell.press("ctrl-end");
@@ -2312,6 +2315,12 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     shell.type_text("A heron.");
     let added = renamed.replace("A bell.", "A bell.\n\nA heron.");
     shell.expect_note(&added, "under What happened");
+    // Backspace leaves a line that is not written yet.
+    let ash = "## What happened\n\n- Ash";
+    set_note(&mut shell, ash);
+    shell.press("ctrl-j ctrl-j backspace");
+    shell.type_text("en");
+    shell.expect_note(&format!("{ash}en"), "at the end of the item");
     shell.press("escape escape");
     assert!(!shell.notes_open());
 }
@@ -2477,6 +2486,36 @@ fn two_editors_share_one_draft() {
     shell.capture("session-two-editors__1920x1080");
     shell.click_through(&["Hide left panel", "Show left panel"]);
     assert_eq!(shell.inspect(|cx| left.caret(cx)), edited.len());
+    // A key in one editor changes the marks of several lines. The caret of the other stays in its
+    // word: `E‸lm`, and the first `E‸cho` of two.
+    let quote = "> Ash\n>\n> Elm\n>\n> Fir";
+    let echo = "> Echo\n>\n> > Echo";
+    let (under, parted) = ("Ash\n> Echo\n>\n> > Echo", "Ash\n\nEcho\n\n> Echo");
+    let open = "Ash\n> Oak\n>";
+    let (note, plain) = (
+        "> [!note] Cave\n> Echo\n>\n> > Echo",
+        "Cave\nEcho\n\n> Echo",
+    );
+    for (words, rest, from, key, after) in [
+        (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
+        (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
+        ("> 14\n> 11", "4\n", "> ", "backspace", "14\n11"),
+        ("> 🐉🐺\n> 🐺", "🐺\n", "> ", "backspace", "🐉🐺\n🐺"),
+        (under, "cho\n", "Ash\n> ", "backspace", parted),
+        (open, "ak", "Ash\n> ", "backspace", "Ash\n\nOak\n"),
+        (note, "cho\n", "> [!note] ", "backspace", plain),
+    ] {
+        set_note(&mut shell, words);
+        let at = words.find(rest).unwrap();
+        shell.update(|_, window, cx| left.set_caret(at, window, cx));
+        shell.focus_note_at(from.len());
+        for (key, words) in [(key, after), ("ctrl-z", words), ("ctrl-y", after)] {
+            shell.press(key);
+            shell.expect_note(words, key);
+            let at = shell.inspect(|cx| left.caret(cx));
+            assert!(words[at..].starts_with(rest), "{key}: {:?}", &words[at..]);
+        }
+    }
 }
 
 fn tab_to(shell: &mut Shell, target: &str) {

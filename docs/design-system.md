@@ -3202,9 +3202,12 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Shift+Enter is always a plain line break.
 - Words typed on the line under a list, a quote or a table are a paragraph: a blank line goes in with the first
   letter. A line that starts as a new item, quote or table row goes on with the block.
-- Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes it
-  a paragraph. An item that cannot move out becomes a paragraph where it is. When other lines would change with it,
-  nothing changes, and the editor says so. Backspace never takes one letter of a hidden mark.
+- Backspace at the first letter of a block takes the mark of that block, the innermost one first. A heading becomes a
+  paragraph. A quote or a callout loses one level on all its lines, and its words stay in place. An item loses the task
+  box, then moves one level out, then becomes a paragraph. An item that cannot move out becomes a paragraph where it
+  is. When other lines would change with it, nothing changes, and the editor says so. On a later line of a quote,
+  Backspace joins the line to the one above. In a panel that shows one part of the note, the heading that makes the part
+  keeps its mark. Backspace never takes one letter of a hidden mark.
 - Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. An item that moves out takes
   the next items of its list as its own. When a paragraph would change with it, nothing changes, and the editor says
   so. Elsewhere the two keys move the keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and
@@ -3224,7 +3227,8 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
-that it had. Only Shift+Tab changes other items: the next ones become children of the item that moves out.
+that it had. Shift+Tab also changes other items: the next ones become children of the item that moves out. Backspace
+at a quote changes all blocks in that quote.
 `splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
 says why.
 
@@ -3864,6 +3868,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   why.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
+  A double click is one rest. A later press adds one more, and the result counts them:
+  `Added 2 long rests to Session 8.` Each Undo takes the last one back. An event that changed or went no longer
+  counts, and a refused Undo says why in a line of its own.
 - A rest that goes to D&D Beyond asks first where the DM chose it: in the footer of the DM screen or of Party, and
   under the **Add** strip in the plan. Name the rest, count the sheets, name who is skipped and say that D&D
   Beyond cannot undo it. `Cancel` comes first. When what the rest would do changed under the question, ask again.
