@@ -595,11 +595,15 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
-    if matches!(state.mode, Mode::Browse) && state.tab().is_some_and(|tab| !tab.labels.is_empty()) {
+    if matches!(state.mode, Mode::Browse)
+        && state
+            .labels()
+            .is_some_and(|labels| labels.iter().rev().any(Form::unfinished))
+    {
         let resume = kit::Button::quiet("resume-label", "Resume label")
             .compact()
             .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                root.pages.canvas.resume_label();
+                root.pages.canvas.resume_label(None);
             }));
         lines.push(
             kit::wrapping_row()

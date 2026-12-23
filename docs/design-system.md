@@ -1962,7 +1962,8 @@ Every arrow has a 24 px target, even without a label. Click the line or press Sp
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
 Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match.
 Escape, a click away or leaving the page closes the field. Keep unfinished words with each arrow on
-its canvas for this session. **Resume label** opens the last unfinished label, even if the arrow has gone.
+its canvas for this session. They follow a rename in Splat and return when the same file comes back
+after a reload. **Resume label** opens the last changed label, even if the arrow has gone.
 **Cancel** discards those words. Escape without a field clears the selection.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom

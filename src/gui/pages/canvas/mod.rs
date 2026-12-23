@@ -33,6 +33,7 @@ type Owner = (Uuid, PathBuf);
 #[derive(Default)]
 pub(crate) struct Workspace {
     open: HashMap<String, Tab>,
+    labels: HashMap<String, Vec<Form>>,
     current: Option<String>,
     pub(crate) acts: Acts<State>,
     editors: super::world::reader::visits::Visits<(Revision, String, Uuid)>,
@@ -98,7 +99,6 @@ struct Tab {
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
     selection: Option<Selection>,
-    labels: Vec<Form>,
     unreadable: bool,
     view: viewport::State,
     search: actions::State,
@@ -111,7 +111,6 @@ impl Tab {
             board,
             acted: None,
             selection: None,
-            labels: Vec::new(),
             unreadable: false,
             view: Default::default(),
             search: Default::default(),
@@ -213,6 +212,12 @@ struct Form {
     focus: bool,
 }
 
+impl Form {
+    fn unfinished(&self) -> bool {
+        self.words != self.was
+    }
+}
+
 #[derive(Clone)]
 enum Field {
     Name(Option<Box<Note>>),
@@ -296,32 +301,50 @@ impl State {
             was,
             focus: true,
         };
-        let Some(key) = form.field.arrow() else {
+        if form.field.arrow().is_some() {
+            self.resume_label(Some(form));
+        } else {
             self.mode = Mode::Form(form);
-            return;
-        };
-        let Some(tab) = self.tab_mut() else { return };
-        // One entry per arrow. The open field and Resume label both use the last one.
-        match tab.labels.iter().position(|f| f.field.arrow() == Some(key)) {
-            Some(i) => tab.labels[i..].rotate_left(1),
-            None => tab.labels.push(form),
         }
-        self.resume_label();
+    }
+
+    fn labels(&self) -> Option<&[Form]> {
+        self.active
+            .labels
+            .get(self.tab()?.board.name())
+            .map(Vec::as_slice)
     }
 
     fn form_mut(&mut self) -> Option<&mut Form> {
-        if matches!(self.mode, Mode::Label) {
-            return self.tab_mut()?.labels.last_mut();
-        }
         match &mut self.mode {
             Mode::Form(form) => Some(form),
+            Mode::Label => self
+                .active
+                .labels
+                .get_mut(self.active.current.as_ref()?)?
+                .last_mut(),
             _ => None,
         }
     }
 
-    fn resume_label(&mut self) {
-        let Some(tab) = self.tab_mut() else { return };
-        let Some(form) = tab.labels.last_mut() else {
+    fn resume_label(&mut self, requested: Option<Form>) {
+        let Some(name) = &self.active.current else {
+            return;
+        };
+        let Some(tab) = self.active.open.get_mut(name) else {
+            return;
+        };
+        let labels = self.active.labels.entry(name.clone()).or_default();
+        labels.retain(Form::unfinished);
+        // Reopening an arrow makes its own entry the next one to resume.
+        if let Some(form) = requested {
+            let key = form.field.arrow();
+            match labels.iter().position(|f| f.field.arrow() == key) {
+                Some(i) => labels[i..].rotate_left(1),
+                None => labels.push(form),
+            }
+        }
+        let Some(form) = labels.last_mut() else {
             return;
         };
         form.focus = true;
@@ -406,12 +429,6 @@ impl State {
     }
 
     fn reset(&mut self) {
-        if matches!(self.mode, Mode::Label)
-            && let Some(tab) = self.tab_mut()
-            && tab.labels.last().is_some_and(|form| form.words == form.was)
-        {
-            tab.labels.pop();
-        }
         self.viewport().cancel_nudge();
         self.set_editor(None);
         self.mode = Mode::Browse;
@@ -474,6 +491,13 @@ impl State {
             return;
         };
         let name = tab.board.name().to_owned();
+        if let Some(labels) = self.active.labels.remove(old) {
+            self.active
+                .labels
+                .entry(name.clone())
+                .or_default()
+                .extend(labels);
+        }
         self.active.open.insert(name.clone(), tab);
         let mut names = std::mem::take(&mut self.names);
         names.retain(|other| other != old);
@@ -661,7 +685,8 @@ impl State {
                 if let Some(why) = tab.refresh(true) {
                     return Err(why);
                 }
-                let form = tab.labels.last_mut().unwrap();
+                let labels = self.active.labels.get_mut(tab.board.name()).unwrap();
+                let form = labels.last_mut().unwrap();
                 if let (Some(id), Some(now)) = (&edge, form.field.label(&tab.board)?) {
                     if now != form.was && now != words {
                         now.clone_into(&mut form.was);
@@ -672,7 +697,7 @@ impl State {
                 } else {
                     tab.board.connect(&ends.from, &ends.to, &words)?;
                 }
-                tab.labels.pop();
+                labels.pop();
                 self.resume();
             }
         }
@@ -681,7 +706,6 @@ impl State {
     }
 
     fn refresh(&mut self, outside: bool) -> bool {
-        let labeling = matches!(self.mode, Mode::Label);
         let Some(tab) = self.tab_mut() else {
             return false;
         };
@@ -694,9 +718,9 @@ impl State {
         }
         let lost = selected && tab.selection.is_none();
         if changed
-            && labeling
-            && let Some(form) = tab.labels.last()
-            && let Err(why) = form.field.label(&tab.board)
+            && matches!(self.mode, Mode::Label)
+            && let Some(form) = self.labels().and_then(|labels| labels.last())
+            && let Err(why) = form.field.label(&self.tab().unwrap().board)
         {
             self.error = Some(why);
         }
@@ -825,9 +849,10 @@ fn cancel(root: &mut SplatRoot) {
 fn discard_form(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
     if matches!(state.mode, Mode::Label)
-        && let Some(tab) = state.tab_mut()
+        && let Some(name) = &state.active.current
+        && let Some(labels) = state.active.labels.get_mut(name)
     {
-        tab.labels.pop();
+        labels.pop();
     }
     cancel(root);
 }

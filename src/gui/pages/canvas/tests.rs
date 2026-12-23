@@ -239,11 +239,15 @@ fn arrows_on_the_board() {
             let back = shell.expect_unclipped(BACK);
             assert!(back.top() - out.top() >= px(28.) && shell.shows_text("Owes money to"));
             if shell.size().width == px(1200.) {
+                let text = shell
+                    .text_bounds(|s| s == "Owes money to")
+                    .unwrap()
+                    .inset(XS);
                 let picture = shell.screenshot();
                 let scale = picture.width() as f32 / 1200.;
                 let ink = picture.enumerate_pixels().any(|(x, y, pixel)| {
                     let at = point(px(x as f32 / scale), px(y as f32 / scale));
-                    out.contains(&at)
+                    text.contains(&at)
                         && [233, 151, 63]
                             .iter()
                             .enumerate()
@@ -261,6 +265,22 @@ fn arrows_on_the_board() {
             let blank = shell.expect_unclipped("Fallow Reach → The missing cargo");
             assert!(blank.size.width >= px(24.) && blank.size.height >= px(24.));
             if shell.size().width == px(1200.) {
+                // These two vertical lines end at the same height. Only the first has wings.
+                let picture = shell.screenshot();
+                let scale = picture.width() as f32 / 1200.;
+                for (target, head) in [
+                    ("Canvas card Old quay", true),
+                    ("Canvas card The missing cargo", false),
+                ] {
+                    let card = shell.expect_unclipped(target);
+                    let sample = |dx: f32| {
+                        let x = (f32::from(card.center().x) + dx) * scale;
+                        let y = (f32::from(card.top()) - 6.) * scale;
+                        picture.get_pixel(x as u32, y as u32)
+                    };
+                    let wing = (3..=5).any(|x| sample(x as f32) != sample(10.));
+                    assert_eq!(wing, head, "{target}");
+                }
                 let original = read(shell, BOARD);
                 shell.click_at(blank.center());
                 shell.expect_target("Remove arrow", "the blank arrow is selected");
@@ -379,15 +399,19 @@ fn arrows_on_the_board() {
                 shell.press("escape shift-f10");
                 shell.expect_unclipped(Query::menu("Edit label"));
                 shell.press("escape");
+                file["nodes"].as_array_mut().unwrap().push(json!({"id":"named","type":"text","text":"Fallow Reach (2)","x":600,"y":900,"width":180,"height":100}));
                 file["edges"] = json!([
+                    {"id":"named-edge","fromNode":"mara","toNode":"named"},
                     {"id":"first","fromNode":"mara","toNode":"reach"},
                     {"id":"second","fromNode":"mara","toNode":"reach"}
                 ]);
                 write(shell, BOARD, &file.to_string());
                 shell.focus_window_again();
                 shell.click("Card Mara Venn");
-                shell.press("shift-f10 end up up up");
+                shell.press("shift-f10");
                 shell.expect_unclipped(Query::menu("Edit label · Fallow Reach (2)"));
+                shell.press("end up up up");
+                shell.expect_unclipped(Query::menu("Edit label · Fallow Reach, arrow 2"));
                 shell.press("down down enter");
                 let board = board(shell);
                 assert!(board.edge("first").is_some() && board.edge("second").is_none());
@@ -2065,6 +2089,50 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     let mut shell = world("world-canvas-labels", 1200., 800.);
     let original = read(&mut shell, BOARD);
     let edit = "Mara Venn → Fallow Reach, Goes home?";
+    let first = shell.campaign().id;
+    let all = shell.read_app(|app| app.campaigns.all().to_vec());
+    let second = all.iter().find(|campaign| campaign.id != first).unwrap().id;
+    for leave in ["Undo rename", "campaign", "reload"] {
+        for changed in [false, true] {
+            if leave == "Undo rename" {
+                shell.choose_menu("More actions for Low water", "Rename canvas…");
+                shell.replace_in("Canvas name", "High water");
+                shell.press("enter");
+            }
+            shell.click_through(&[edit, "Edit label"]);
+            let words = format!("At dawn · {leave}");
+            if changed {
+                shell.replace_in("Arrow label (optional)", &words);
+            }
+            match leave {
+                "Undo rename" => shell.click_starting("Undo rename"),
+                "campaign" => {
+                    for id in [second, first] {
+                        shell.update_and_notify(|root| root.app.campaigns.choose(Some(id)));
+                        shell.click_through(&["World", "Canvases"]);
+                    }
+                }
+                _ => {
+                    shell.press("escape");
+                    let mut outside = board(&mut shell);
+                    outside.rename("Away").unwrap();
+                    shell.choose_menu("More actions for Low water", "Reload canvases");
+                    shell.expect_no_target("Resume label", "another file");
+                    outside.rename("Low water").unwrap();
+                    shell.choose_menu("More actions for Away", "Reload canvases");
+                }
+            }
+            shell.expect_unclipped("More actions for Low water");
+            assert_eq!(shell.has_target("Resume label"), changed, "{leave}");
+            if changed {
+                shell.click("Resume label");
+                shell.press("ctrl-a ctrl-c");
+                shell.expect_clipboard(&words, leave);
+                shell.click("Cancel");
+            }
+            assert_eq!(read(&mut shell, BOARD), original);
+        }
+    }
     Board::create(&shell.campaign().path, "Boats").unwrap();
     shell.choose_menu("More actions for Low water", "Reload canvases");
     // Leave a resumed label by each route. Only explicit Cancel discards it.
@@ -2157,6 +2225,7 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Late", "the label survives a refresh");
     shell.press("escape");
+    shell.update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into())));
     shell.click("Resume label");
     shell.press("ctrl-a ctrl-c");
     shell.expect_clipboard("Late", "the missing arrow keeps its words");

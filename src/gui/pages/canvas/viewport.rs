@@ -870,7 +870,7 @@ fn with_menu(
                 let words = if *count == 1 {
                     words
                 } else {
-                    format!("{words} ({count})")
+                    format!("{words}, arrow {count}")
                 };
                 arrows::items(revision, index, &edge.id, Some(words), cx)
             });
