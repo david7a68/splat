@@ -11,6 +11,7 @@ use crate::gui::theme::{self, Density, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, ShownGrid, TabKey};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled as _, Window};
+use splat_content_ui::note_editor::history::BodyRevision;
 use std::rc::Rc;
 
 /// A step, with its icon, its name and its key.
@@ -32,7 +33,7 @@ const OPEN: &str = "Open note";
 const NO_TILE: &str = "This grid has no Current section tile. Choose Arrange to add one.";
 
 /// The rows of the list. An open list keeps them, so a change of the note moves no row under the
-/// DM: a row of older words refuses.
+/// DM: each act of a list of older words refuses.
 #[derive(Clone)]
 pub(super) struct List {
     outline: Rc<Outline>,
@@ -101,16 +102,21 @@ pub(super) fn view(room: &mut Room) -> View {
     view
 }
 
-fn act(root: &mut SplatRoot, act: SectionAct, cx: &mut Context<SplatRoot>) -> bool {
-    let done = planner::section_act(root, act, cx).map_err(str::to_owned);
+fn act(
+    root: &mut SplatRoot,
+    act: SectionAct,
+    list: Option<BodyRevision>,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    let done = planner::section_act(root, act, list, cx).map_err(str::to_owned);
     taken(root, done).is_some()
 }
 
 type Press = Rc<dyn Fn(&SectionAct, &mut Window, &mut gpui::App)>;
 
-fn press(room: &Room) -> Press {
-    Rc::new(room.on(|root, to: &SectionAct, _, cx| {
-        act(root, *to, cx);
+fn press(room: &Room, list: Option<BodyRevision>) -> Press {
+    Rc::new(room.on(move |root, to: &SectionAct, _, cx| {
+        act(root, *to, list, cx);
     }))
 }
 
@@ -138,7 +144,7 @@ fn actions(room: &mut Room, section: &LiveSection) -> Vec<AnyElement> {
     if !wide {
         return vec![list];
     }
-    let press = press(room);
+    let press = press(room, None);
     let [previous, next] = STEPS.map(|(step, icon, name, key)| {
         let button = kit::IconButton::new(room.id(name), icon, name);
         let button = match outline.step(at, step) {
@@ -163,7 +169,7 @@ impl List {
             None => self,
         };
         *kept = open.then(|| list.clone());
-        let press = press(room);
+        let press = press(room, Some(list.outline.revision()));
         menu.items_when_open(move || list.items(&press))
             .into_any_element()
     }
@@ -187,8 +193,7 @@ impl List {
                 true => item.rule_before(),
                 false => item,
             };
-            let take = SectionAct::Take(outline.revision(), to);
-            items.push(item.on_click(pressed(press, take)));
+            items.push(item.on_click(pressed(press, SectionAct::Take(to))));
         }
         items
     }
@@ -197,7 +202,7 @@ impl List {
 pub(super) fn key(root: &mut SplatRoot, key: &str, own: bool, cx: &mut Context<SplatRoot>) -> bool {
     let opens = key == "enter" && own;
     if opens {
-        act(root, SectionAct::Open, cx);
+        act(root, SectionAct::Open, None, cx);
     }
     opens
 }
@@ -251,7 +256,7 @@ pub(crate) fn step(
     };
     // An input method that still composes a word holds its tab, and the section with it.
     let stays = !front && !tabs::can_leave(root, &tab.tile, window, cx);
-    if !stays && act(root, SectionAct::Step(step), cx) {
+    if !stays && act(root, SectionAct::Step(step), None, cx) {
         reveal(root, &tab, window, cx);
     }
 }

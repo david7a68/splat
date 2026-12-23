@@ -270,13 +270,12 @@ impl Outline {
         let Beside { before, after } = self.beside[at];
         match step {
             Step::Previous => before.ok_or("This is the first section."),
-            // The title of the note holds all of it, so the way on is into it.
+            // The title of the note comes before its sections, so the way on is into it.
             Step::Next => {
                 let headings = self.headings.as_slice();
                 let into = at == 0 && headings[at].level == 1 && headings.len() > 1;
-                after
-                    .or(into.then_some(1))
-                    .ok_or("This is the last section.")
+                let next = into.then_some(1).or(after);
+                next.ok_or("This is the last section.")
             }
         }
     }
@@ -898,8 +897,8 @@ pub(crate) enum Step {
 #[derive(Clone, Copy)]
 pub(crate) enum SectionAct {
     Step(Step),
-    /// A heading of the note as its list was drawn.
-    Take(BodyRevision, usize),
+    /// A heading of the list, by its place in the note.
+    Take(usize),
     /// The Session page, at the section. With no section it has the note, or what repairs it.
     Open,
 }
@@ -962,13 +961,20 @@ pub(crate) fn section_name(root: &mut SplatRoot) -> Option<String> {
 }
 
 /// The one way from the section on the DM screen to another one, or to its note. A refusal moves
-/// nothing and says why.
+/// nothing and says why. `list`: the words that the open list of the act was drawn from.
 pub(crate) fn section_act(
     root: &mut SplatRoot,
     act: SectionAct,
+    list: Option<BodyRevision>,
     cx: &mut Context<SplatRoot>,
 ) -> Result<(), &'static str> {
-    let (model, to) = match (live_at(root), act) {
+    let live = live_at(root);
+    if let (Ok((model, _)) | Err(LiveIssue::Lost(model)), Some(drawn)) = (&live, list)
+        && model.note.revision != drawn
+    {
+        return Err("The note changed. Open the list again.");
+    }
+    let (model, to) = match (live, act) {
         (Ok((model, at)), SectionAct::Open) => {
             let sessions = &mut root.app.sessions;
             sessions.gv_go_to_note(model.session)?;
@@ -980,12 +986,7 @@ pub(crate) fn section_act(
             show_session(root, cx);
             return Ok(());
         }
-        (Ok((model, _)) | Err(LiveIssue::Lost(model)), SectionAct::Take(base, to)) => {
-            if model.note.revision != base {
-                return Err("The note changed. Choose the section again.");
-            }
-            (model, to)
-        }
+        (Ok((model, _)) | Err(LiveIssue::Lost(model)), SectionAct::Take(to)) => (model, to),
         (Ok((model, at)), SectionAct::Step(step)) => {
             let to = model.step(at, step)?;
             (model, to)

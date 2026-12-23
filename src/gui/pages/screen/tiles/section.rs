@@ -789,8 +789,10 @@ fn open_note(
             let (found, _) = found(root, &from, &section.heading, &source, cx);
             let sessions = &mut root.app.sessions;
             let opened = sessions.gv_go_to_note(session);
-            if let (Ok(()), Found::Words(range)) = (opened, found) {
-                sessions.gv_write_under(range.start);
+            if let (Ok(()), Found::Words(Range { start, .. }) | Found::Empty { at: start, .. }) =
+                (opened, found)
+            {
+                sessions.gv_write_under(start);
             }
             let opened = opened.map_err(str::to_owned);
             if super::super::taken(root, opened).is_some() {

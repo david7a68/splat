@@ -93,7 +93,6 @@ fn current_section(
     cx: &Context<SplatRoot>,
 ) -> Option<kit::Button> {
     let (tab, front) = current::tab(root, shown)?;
-    let hidden = !front && root.pages.screen.section.is_some();
     let show = super::on_grid(cx, &shown.grid.id, false, move |root, window, cx| {
         // The button goes, so the tile takes the keyboard.
         if current::reveal(root, &tab, window, cx) {
@@ -101,7 +100,7 @@ fn current_section(
         }
     });
     let button = kit::Button::quiet("screen-show-section", "Show current section");
-    hidden.then(|| button.density(Density::Read).on_click(show))
+    (!front).then(|| button.density(Density::Read).on_click(show))
 }
 
 pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {

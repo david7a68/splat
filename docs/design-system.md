@@ -3666,8 +3666,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   sections under it are on the screen already. From the title of the note (`#`, its first heading) it goes to the
   first section in it. **Previous section** goes to the nearest heading before it of the same or a higher level. At
   an end the button says so.
-- An open list keeps its rows. When the note changes under it, a choice says `The note changed. Choose the section
-  again.`
+- An open list keeps its rows. When the note or the session changes under it, each act in it says `The note
+  changed. Open the list again.`
 - A step by key, **Show in play** and **Show current section** in the band bring the tile into view, and its tab in
   front. After a step the keyboard stays where it is. A grid with no such tile says `This grid has no Current section
   tile. Choose Arrange to add one.`, and a step does not move the section.

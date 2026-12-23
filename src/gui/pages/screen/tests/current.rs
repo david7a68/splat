@@ -19,7 +19,7 @@ const NOTE: &str = "# The crossing\n\nTwo boats.\n\n## Pier\n\nRowan waits.\n\n#
 
 /// Each section of a note, and where Previous and Next go from it. Only a title leads into itself.
 type Way = (&'static str, Option<&'static str>, Option<&'static str>);
-const WAYS: [(&str, &[Way]); 2] = [
+const WAYS: [(&str, &[Way]); 3] = [
     (
         NOTE,
         &[
@@ -34,7 +34,17 @@ const WAYS: [(&str, &[Way]); 2] = [
         "## Pier\n\nRowan waits.\n\n#### Rowan\n\nTall.\n",
         &[("Pier", None, None), ("Rowan", Some("Pier"), None)],
     ),
+    (
+        "# Session 8\n\n## Pier\n\n## Tower\n\n# Appendix\n",
+        &[
+            ("Session 8", None, Some("Pier")),
+            ("Pier", Some("Session 8"), Some("Tower")),
+            ("Tower", Some("Pier"), Some("Appendix")),
+            ("Appendix", Some("Session 8"), None),
+        ],
+    ),
 ];
+const AGAIN: &str = "The note changed. Open the list again.";
 /// The name of a step, its key and its reason at the end of the note.
 const STEPS: [(&str, &str, &str); 2] = [
     (
@@ -84,6 +94,21 @@ fn each_way_to_a_section_gives_one_answer() {
     expect_section(shell, "The crossing", "the first section");
     shell.expect_tile_text("wide", "Two boats.", "its words");
     shell.capture("section-tile__01-first__1200x800");
+
+    // A sync brings a newer session under an open list. No act of the list goes to its note.
+    shell.update_app(|app| app.sessions.flush());
+    for act in ["Previous section", "Next section", "Open note", "Tower"] {
+        take(shell, "slim", "Pier");
+        click_in(shell, "slim", "Sections");
+        let (_, newer) = synced_session(shell);
+        shell.click(Query::menu(act));
+        assert_eq!(shell.page(), Page::Screen, "{act}");
+        assert!(footer_words(shell).contains(AGAIN), "{act}");
+        expect_section(shell, "The crossing", "the newer session");
+        fs::remove_file(newer).unwrap();
+        shell.refresh_sessions();
+        expect_section(shell, "Pier", "the list moved nothing");
+    }
 
     for play in ["before play", "in play"] {
         if play == "in play" {
@@ -154,8 +179,7 @@ fn each_way_to_a_section_gives_one_answer() {
     );
     shell.press("enter");
     expect_section(shell, "Tower", "the marked row was Open threads");
-    let again = "The note changed. Choose the section again.";
-    assert!(footer_words(shell).contains(again));
+    assert!(footer_words(shell).contains(AGAIN));
     click_in(shell, "wide", "Sections");
     shell.expect_unclipped(Query::menu("Quay"));
     shell.press("down enter");
@@ -250,6 +274,17 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
         shell.type_text("Fog.");
         assert_eq!(session_words(shell), written, "{tab}");
     }
+    // The same after Write here, before a word is typed.
+    shell.click("Return to play");
+    set_note(shell, next.0);
+    shell.click("tab Open threads");
+    click_in(shell, "pins", "Write here");
+    let before = session_words(shell);
+    click_in(shell, "pins", "Open note");
+    shell.type_text("Fog.");
+    assert_eq!(session_words(shell), next.1, "the first word");
+    shell.press("ctrl-z");
+    assert_eq!(session_words(shell), before, "Undo takes only the word");
     set_note(shell, NOTE);
 
     // Behind another tab the band has the way to it, and Show in play brings it in front.
@@ -262,6 +297,22 @@ fn a_step_shows_its_tile_and_enter_opens_the_note() {
     shell.expect_tab_of("pins", "Current section", "the band shows it");
     assert!(tile_has_keyboard(shell, "pins"), "the button went");
     shell.expect_no_target(show, "it is in front");
+
+    // The list by keys: the keyboard comes back to its button.
+    tab_to(shell, "alt-2", "Sections");
+    shell.press("enter end enter");
+    assert_eq!(section(shell).as_deref(), Some("Open threads"));
+    shell.expect_focus("Sections");
+
+    // A sync takes the section behind the other tab. The band still has the way to the list.
+    take(shell, "pins", "Tower");
+    shell.click("tab Open threads");
+    load_session(shell, &NOTE.replace("## Tower\n\nWatch the hill.\n\n", ""));
+    assert_eq!(section(shell), None);
+    shell.click(show);
+    click_in(shell, "pins", "Choose section");
+    shell.click(Query::menu("Pier"));
+    shell.expect_tile_text("pins", "Rowan waits.", "another section");
 
     // A task goes with its section, and the keyboard goes to its tile.
     set_note(shell, &NOTE.replace("Rowan waits.", "- [ ] Ring the bell"));
