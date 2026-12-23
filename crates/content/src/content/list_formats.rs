@@ -503,14 +503,10 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
     Ok(values)
 }
 
-pub fn unchecked_packages(text: &str) -> Vec<Value> {
-    read_packages(text, &mut Vec::new(), false)
-}
-
-fn read_packages(text: &str, flags: &mut Vec<Flag>, enabled: bool) -> Vec<Value> {
+fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
     task_lines(text, Some(flags))
         .into_iter()
-        .filter(|task| task.enabled == enabled)
+        .filter(|task| task.enabled)
         .map(|task| {
             let reference = if task.id.is_empty() {
                 map([("link", task.name.clone().into())])
@@ -576,7 +572,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                 fields.insert(old.into(), map([("directory", value)]));
             }
         }
-        let packages = read_packages(text, flags, true);
+        let packages = read_packages(text, flags);
         fields.insert("splat_packages".into(), Value::Sequence(packages));
         let mut choices = Mapping::new();
         if let Some(table) = table(text, "Rule choices", RULES) {
@@ -1210,38 +1206,29 @@ pub(super) fn patch_parsed(
             continue;
         }
         if *key == "splat_packages" {
-            let mut wanted: Vec<_> = value
+            let wanted = value
                 .as_ref()
                 .and_then(Value::as_sequence)
                 .into_iter()
-                .flatten()
-                .enumerate()
-                .collect();
-            let mut positions = vec![usize::MAX; wanted.len()];
-            let mut tasks = task_lines(&after, Some(&mut Vec::new()));
-            // An unchecked namesake must not take a choice from an existing task.
-            tasks.sort_by_key(|task| (task.id.is_empty(), !task.enabled));
+                .flatten();
+            let mut positions = Vec::new();
+            let mut tasks = PackageChoices::read(&after);
             let mut patches = Vec::new();
-            for task in tasks {
-                let selected = wanted
-                    .iter()
-                    .position(|(_, p)| {
-                        if task.id.is_empty() {
-                            words(p, "name") == task.name
-                                || words(&p["package"], "link") == task.name
-                        } else {
-                            words(&p["package"], "id") == task.id
-                        }
-                    })
-                    .map(|at| wanted.remove(at));
-                if task.enabled != selected.is_some() {
-                    let tick = if task.enabled { " " } else { "x" };
-                    patches.push((task.tick..task.tick + 1, tick.to_owned()));
-                }
-                let Some((index, package)) = selected else {
+            let mut added = String::new();
+            for package in wanted {
+                let id = Uuid::parse_str(words(&package["package"], "id")).ok();
+                let name = package["package"]["link"]
+                    .as_str()
+                    .unwrap_or_else(|| words(package, "name"));
+                let Some(task) = tasks.take(id, name) else {
+                    positions.push(usize::MAX);
+                    added.push_str(&package_markdown(package)?);
                     continue;
                 };
-                positions[index] = task.tick;
+                if !task.enabled {
+                    patches.push((task.tick..task.tick + 1, "x".to_owned()));
+                }
+                positions.push(task.tick);
                 let id = words(&package["package"], "id");
                 if task.id.is_empty() && !id.is_empty() {
                     let at = task.label.end;
@@ -1260,12 +1247,11 @@ pub(super) fn patch_parsed(
                     patches.push((range, only_line(package)));
                 }
             }
+            for task in tasks.0.into_iter().filter(|task| task.enabled) {
+                patches.push((task.tick..task.tick + 1, " ".to_owned()));
+            }
             apply(&mut after, patches);
-            if !wanted.is_empty() {
-                let mut added = String::new();
-                for (_, package) in wanted {
-                    added.push_str(&package_markdown(package)?);
-                }
+            if !added.is_empty() {
                 after.insert_str(package_list_end(&after), &added);
             }
             if let Some(order) = package_order.as_deref_mut()
@@ -1394,6 +1380,14 @@ fn visible_target(raw: &str) -> &str {
     raw.split_once("](splat:")
         .and_then(|(_, tail)| tail.strip_suffix(')'))
         .unwrap_or(raw)
+}
+
+/// The DM can edit the visible destination without updating its ID comment.
+pub fn only_target(raw: &str) -> &str {
+    match raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+        Some(inside) => super::links::Inside::of(inside).target,
+        None => visible_target(raw),
+    }
 }
 
 fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<Uuid, String> {
@@ -1851,6 +1845,36 @@ pub struct PackageTask {
     selection: Value,
     tick: usize,
     label: std::ops::Range<usize>,
+}
+
+/// Match a choice to one task, including the Only line left behind by Clear.
+pub struct PackageChoices(Vec<PackageTask>);
+
+impl PackageChoices {
+    pub fn read(text: &str) -> Self {
+        Self(task_lines(text, Some(&mut Vec::new())))
+    }
+
+    fn take(&mut self, id: Option<Uuid>, name: &str) -> Option<PackageTask> {
+        let matches = |task: &PackageTask| {
+            if task.id.is_empty() {
+                task.name == name
+            } else {
+                id.is_some() && Uuid::parse_str(&task.id).ok() == id
+            }
+        };
+        let (index, _) = self
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| matches(task))
+            .min_by_key(|(_, task)| (task.id.is_empty(), !task.enabled))?;
+        Some(self.0.remove(index))
+    }
+
+    pub fn selection(&mut self, id: Option<Uuid>, name: &str) -> Option<Value> {
+        Some(self.take(id, name)?.selection)
+    }
 }
 
 pub fn package_tasks(text: &str) -> Vec<PackageTask> {

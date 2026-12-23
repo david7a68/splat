@@ -26,17 +26,15 @@ pub fn width(window: &Window, cx: &gpui::App) -> Pixels {
     column(window).width(window.viewport_size().width, cx)
 }
 
-/// A pointer press starts work on the page. Keyboard users can continue along the rail.
+/// Both the keyboard and a pointer press enter the chosen page.
 fn go(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut SplatRoot) -> Page + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    cx.listener(move |root, event, window, cx| {
+    cx.listener(move |root, _, window, cx| {
         let page = act(root);
         root.show_page(page, cx);
-        if !matches!(event, ClickEvent::Keyboard(_)) {
-            window.focus(&root.focus, cx);
-        }
+        window.focus(&root.focus, cx);
     })
 }
 
@@ -128,11 +126,10 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         .when_some(failed, |menu, id| {
             menu.trigger_label(Some(id), format!("Still open · {label}"))
         })
-        .one_line()
         .placeholder(label)
         .small()
         .blocked(lock.clone())
-        .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, _, cx| {
+        .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, window, cx| {
             let campaigns = &root.app.campaigns;
             let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
             if *id != campaigns.active_id()
@@ -141,6 +138,9 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
                 && root.can_leave_campaign()
             {
                 root.app.campaigns.choose(*id);
+                if root.app.campaigns.active_id() == *id {
+                    window.focus(&root.focus, cx);
+                }
             }
             cx.notify();
         }));
@@ -236,7 +236,7 @@ fn statuses(
             .when_some(hint, |line, hint| line.hint(hint));
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
-    let roll = app.rail_roll(&root.ctx);
+    let roll = app.number_preview().cloned();
     if let Some(word) = word {
         facts = facts.child(drafts(root, word, window, cx));
     }

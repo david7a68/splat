@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
-const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Reload from disk, then rename it again.";
+const LINKS_NOT_CHANGED: &str = "No links were changed. This entry changed on disk since it was renamed. Choose Reload from disk in Settings, then rename it again.";
 const SEVERAL_FILES: &str = "Several files have this entry’s ID. Choose one in Library.";
 
 /// What goes on when the file under the draft is found, or is in no folder.
@@ -264,19 +264,36 @@ impl Library {
     }
 
     pub fn set_source(&mut self, source: bool) {
-        let Some(note) = self.open_note().filter(|note| note.fault.is_none()) else {
-            return;
-        };
-        if self.source == source {
+        if self.source == source || self.open_note().is_none_or(|note| note.fault.is_some()) {
             return;
         }
-        let broken = note.error.is_some();
         self.use_reader();
         self.dismiss_links();
         self.acts.changed("scope");
-        self.source = source;
+        match source {
+            true => self.show_source(),
+            false => (self.source, self.focus) = (false, None),
+        }
+    }
+
+    /// Open the entry in the editor.
+    pub fn edit(&mut self, at: usize) {
+        if self.open != Some(at) {
+            self.press(at);
+        }
+        self.form = Form::Closed;
+        match self.source {
+            true => self.focus = Some(Focus::Kept),
+            false => self.set_source(true),
+        }
+    }
+
+    /// Show the entry as Markdown. The editor has the keyboard, at the line to repair if there is one.
+    pub(super) fn show_source(&mut self) {
+        let broken = self.open_note().is_some_and(|note| note.error.is_some());
         let line = self.problem_line().filter(|_| broken);
-        self.focus = source.then(|| line.map_or(Focus::Kept, Focus::Line));
+        self.source = true;
+        self.focus = Some(line.map_or(Focus::Kept, Focus::Line));
     }
 
     /// Go on with the draft that waits.
@@ -413,6 +430,17 @@ impl Library {
             Ok(None) if single => Some(DiskChange::Looking(then)),
             Ok(text) => Some(DiskChange::at_path(text)),
         };
+    }
+
+    /// Why nothing can add the entry: its file is not as the Library read it.
+    pub fn add_refused(&self, at: usize) -> Option<String> {
+        let note = self.note(at)?;
+        let now = read_disk(note.owner.root()?, &note.path);
+        let same = now.is_ok_and(|text| text.as_deref() == Some(note.text.as_str()));
+        (!same).then(|| {
+            let (name, path) = (note.name(), &note.path);
+            format!("Could not add “{name}”. Check {path} and try again, or reload the Library.")
+        })
     }
 
     pub fn disk_words(&self) -> Option<String> {
@@ -704,7 +732,7 @@ impl Library {
         let files: Vec<_> = files.collect();
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
         let (link, markdown) = (&by_name(old, new), None);
-        let edits = LinkEdits::plan(files, Vec::new(), Renames { link, markdown }).write();
+        let edits = LinkEdits::plan(files, Renames { link, markdown }).write();
         let details = edits.report.words();
         if edits.files() == 0 && details.is_empty() {
             let none = format!("No note links to “{old}” now.");
@@ -1100,8 +1128,8 @@ impl Library {
     }
 
     /// The entry with its saved text, to copy elsewhere.
-    pub fn copy_open(&mut self) {
-        let Some(note) = self.open_note() else { return };
+    pub fn copy(&mut self, at: usize) {
+        let Some(note) = self.note(at) else { return };
         let Some(entry) = note.entry.clone() else {
             return;
         };
@@ -1117,8 +1145,8 @@ impl Library {
         self.asks.push(Ask::Copy(source));
     }
 
-    pub fn make_npc_note(&mut self, index: Option<&crate::lookup::ContentIndex>) {
-        let Some(note) = self.open_note() else { return };
+    pub fn make_npc_note(&mut self, at: usize, index: Option<&ContentIndex>) {
+        let Some(note) = self.note(at) else { return };
         if let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) {
             let campaign = campaign.clone();
             match crate::world::make_npc_note(&campaign, index, entry) {
@@ -1132,21 +1160,22 @@ impl Library {
     }
 
     /// The button that chooses the entry or its package for the campaign.
-    pub fn choose_label(&self, campaigns: &Campaigns) -> Option<&'static str> {
-        let (at, loaded) = (self.open?, self.loaded.as_ref()?);
+    pub fn choose_label(&self, at: usize, campaigns: &Campaigns) -> Option<&'static str> {
+        let loaded = self.loaded.as_ref()?;
         let note = &loaded.notes[at];
         let package = note.owner.package_id()?;
         campaigns.active_id()?;
         loaded.chosen.as_ref()?;
         if note.entry.as_ref()?.kind == "package" {
-            return (self.about_open() && !self.dirty() && !loaded.whole.contains(&package))
+            let open = self.open == Some(at) && self.about_open();
+            return (open && !self.dirty() && !loaded.whole.contains(&package))
                 .then_some("Use whole package now");
         }
         (!loaded.in_scope(at, Scope::Uses)).then_some("Choose for this campaign")
     }
 
-    pub fn choose_open(&mut self, campaigns: &Campaigns) {
-        let (Some(note), Some(campaign)) = (self.open_note(), campaigns.active_campaign()) else {
+    pub fn choose(&mut self, at: usize, campaigns: &Campaigns) {
+        let (Some(note), Some(campaign)) = (self.note(at), campaigns.active_campaign()) else {
             return;
         };
         let (Some(package), Some(entry)) = (note.owner.package_id(), &note.entry) else {
@@ -1254,29 +1283,33 @@ impl Library {
         Ok(())
     }
 
-    /// Move the open entry of the campaign out of its folder.
-    pub fn delete_entry(&mut self) {
-        let (Some(at), Some(loaded)) = (self.open.filter(|_| !self.dirty()), &self.loaded) else {
-            return;
-        };
+    /// Move an entry of the campaign out of its folder, and open the next one of the list.
+    pub fn delete(&mut self, at: usize) -> Result<(), String> {
+        if let Some(why) = self.page_locked() {
+            return Err(why.into());
+        }
+        let loaded = self.loaded.as_ref().ok_or(NOTE_CHANGED)?;
         let note = &loaded.notes[at];
         let (Owner::Campaign(campaign), Some(file)) = (&note.owner, entry_file(note)) else {
-            return;
+            return Err("Delete an entry of a package in its own folder.".into());
         };
         let root = campaign.path.clone();
-        let path = match note_path(&root, &note.path) {
-            Ok(path) => path,
-            Err(why) => return self.acts.refuse(why),
-        };
-        if let Some(locked) = ReadOnly::of(&root, &path) {
-            return self.acts.refuse(locked.delete_reason());
-        }
+        let path = note_path(&root, &note.path)?;
+        let locked = ReadOnly::of(&root, &path);
+        locked.map_or(Ok(()), |locked| Err(locked.delete_reason()))?;
         let (name, id) = (note.name().to_owned(), campaign.id);
         let words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
-        let act = match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
-            Ok(act) => act,
-            Err(why) => return self.acts.refuse(why),
-        };
+        let act = FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()))?;
+        match self.found().and_then(|found| found.beside(at)) {
+            Some(next) => {
+                self.press(next);
+                self.reveal = Some(Reveal::Row);
+            }
+            None => self.close_entry(),
+        }
+        if let Some((_, found)) = &mut self.found {
+            Arc::make_mut(found).remove(at);
+        }
         self.wrote(root.clone());
         let label = format!("Undo delete {name}");
         self.did(
@@ -1291,6 +1324,7 @@ impl Library {
                 Ok(())
             },
         );
+        Ok(())
     }
 }
 

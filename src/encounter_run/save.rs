@@ -367,9 +367,15 @@ impl Run {
         step.travel(&mut state, forward);
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
-        if let Err(why) = self.write_state(&state, step.file.clone()) {
+        let waits = self.still_waits(&state);
+        let written = match waits.clone() {
+            Some(why) => Err(why),
+            None => self.write_state(&state, step.file.clone()),
+        };
+        if let Err(why) = written {
             let why = format!("“{}” was not {act}. {why}", step.words);
-            step.refused = Some(why.clone());
+            // Only a file refusal blocks the key. The DM ends the other one, then presses again.
+            step.refused = waits.is_none().then(|| why.clone());
             self.steps.insert(at, step);
             return Err(why);
         }
@@ -380,6 +386,7 @@ impl Run {
         if state.phase != Phase::Running || state.participants.len() < self.rows().len() {
             self.leave_amount();
         }
+        let keyboard = self.keyboard_in(&state);
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
         self.notice = None;
@@ -410,15 +417,13 @@ impl Run {
         } else {
             self.steps.insert(at, step);
         }
-        self.forget_removed_participants();
         let untouched = self.page.follows_turn
             && self.armed().is_none()
             && self.amount().is_empty()
             && self.keyboard_mark().is_none()
             && self.dock.shares.is_empty();
-        if starts_turn && (forward || (untouched && !started)) {
-            self.follow_turn();
-        }
+        let follows = starts_turn && (forward || (untouched && !started));
+        self.follow_step(follows, keyboard);
         self.error = None;
         Ok(())
     }
@@ -441,18 +446,72 @@ impl Run {
         old.phase
     }
 
-    pub(super) fn forget_removed_participants(&mut self) {
-        let count = self.rows().len();
-        let keys: BTreeSet<String> = self.rows().iter().map(|p| p.key.clone()).collect();
+    /// Why a row cannot leave the fight in `next`: something of it would be lost.
+    pub(super) fn still_waits(&self, next: &State) -> Option<String> {
+        // An arrival that Undo takes away goes with its numbers and its words, but not with a
+        // change that the sheet did not get.
+        let arrival = |row: &usize| *row >= next.participants.len();
+        let stays = |row: &usize| next.has(*row) || (arrival(row) && !self.sheet_waits(*row));
+        let row = *self.state.order.iter().find(|row| !stays(row))?;
+        let p = &self.rows()[row];
+        let mut numbers = self.waits_for(Some(&p.key));
+        let open = self.shares_to_leave();
+        numbers.extend(open.iter().filter(|it| it.row.as_ref() == Some(&p.key)));
+        // Setup shows no number. One that is left from the fight goes and comes with its creature.
+        if self.state.phase == Phase::Setup {
+            numbers.clear();
+        }
+        let typed = |field| {
+            self.typed(&p.key, field)
+                .is_some_and(|it| !it.trim().is_empty())
+        };
+        let sync = self.syncs.get(&row);
+        let what = if let Some(number) = numbers.first() {
+            format!("Apply or clear {}", dock::amount_words(&number.words))
+        } else if typed(Field::Note) {
+            "Save or clear the DM note".into()
+        } else if typed(Field::Effect) {
+            "Add or clear the effect".into()
+        } else if sync.is_some_and(|sync| sync.preparing_rest()) {
+            "Take or cancel the rest".into()
+        } else if self.sheet_waits(row) {
+            "Send or settle the D&D Beyond changes".into()
+        } else {
+            return None;
+        };
+        Some(format!("{what} for {} first.", p.shown_name()))
+    }
+
+    /// The page goes to the creature whose turn starts. When a row left (`keyboard` is where the
+    /// keyboard goes), what the DM chose stays, also when the turn left with that row.
+    pub(super) fn follow_step(&mut self, starts_turn: bool, keyboard: Option<usize>) {
+        match keyboard {
+            Some(keyboard) => self.forget_removed_participants(keyboard),
+            None if starts_turn => self.follow_turn(),
+            None => {}
+        }
+    }
+
+    fn forget_removed_participants(&mut self, keyboard: usize) {
+        let here: BTreeSet<usize> = self.state.order.iter().copied().collect();
+        let keys: BTreeSet<String> = self.state.here().map(|(_, p)| p.key.clone()).collect();
         self.page.effect_open.take_if(|key| !keys.contains(key));
         self.page
             .focus
             .take_if(|focus| matches!(focus, FocusTarget::Row(key, _) if !keys.contains(key)));
-        self.syncs.retain(|index, _| *index < count);
-        self.sync_shadows.retain(|index, _| *index < count);
-        self.page.keep_fields(count);
-        self.sheet_for = self.sheet_for.filter(|index| *index < count);
-        self.forget_removed_rollers();
+        self.syncs.retain(|row, _| here.contains(row));
+        self.sync_shadows.retain(|row, _| here.contains(row));
+        self.page.live_initiative.take_if(|row| !here.contains(row));
+        self.sheet_for.take_if(|row| !here.contains(row));
+        self.sheet_inspiration.retain(|row, _| here.contains(row));
+        self.drop_targets_that_left(&here);
+        if !here.contains(&self.page.selected) {
+            match self.current() {
+                Some(current) => self.page.follow_turn(current),
+                None => self.page.select_row(keyboard),
+            }
+        }
+        self.set_key_row(keyboard);
     }
 
     pub fn step_count(&self) -> usize {

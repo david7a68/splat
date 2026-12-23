@@ -83,10 +83,13 @@ impl Ring {
 #[derive(Default)]
 pub(super) struct Seen {
     last: Option<WeakFocusHandle>,
+    restored: Option<WeakFocusHandle>,
+    arrived: bool,
     due: bool,
     again: bool,
     page_ask: Option<(Bounds<Pixels>, Align)>,
     word: Option<Word>,
+    in_view: Option<WeakFocusHandle>,
 }
 
 pub fn note_focus(window: &Window, cx: &mut App) {
@@ -98,16 +101,30 @@ pub fn note_focus(window: &Window, cx: &mut App) {
         _ => true,
     };
     let again = std::mem::take(&mut seen.again);
-    seen.due = (moved || again) && now.is_some() && window.last_input_was_keyboard();
     seen.last = now.as_ref().map(FocusHandle::downgrade);
+    seen.arrived = moved && now.is_some();
+    let restored = seen.restored.take() == seen.last;
+    seen.due = (seen.arrived && !restored || again) && window.last_input_was_keyboard();
     let keyboard = window.last_input_was_keyboard();
     seen.word.take_if(|word| !keyboard || word.on != seen.last);
     seen.page_ask = None;
+    seen.in_view = None;
 }
 
-/// The keyboard is back on `focus`: nothing scrolls to show it.
+/// Returning to a control keeps the pane's place. A list still shows its active row.
 pub fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
-    super::layer::of(window, cx).focus.last = Some(focus.downgrade());
+    super::layer::of(window, cx).focus.restored = Some(focus.downgrade());
+}
+
+pub(super) fn arrived(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    focus.is_focused(window)
+        && super::layer::get(window, cx).is_some_and(|state| state.focus.arrived)
+}
+
+/// A jump must reveal its new control even when a mouse click sent it there.
+pub(crate) fn jump(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus(focus, cx);
+    super::layer::of(window, cx).focus.due = true;
 }
 
 pub(super) fn show_again(window: &mut Window, cx: &mut App) {
@@ -117,6 +134,12 @@ pub(super) fn show_again(window: &mut Window, cx: &mut App) {
 
 pub(super) fn note_page_ask(ask: (Bounds<Pixels>, Align), window: &Window, cx: &mut App) {
     super::layer::of(window, cx).focus.page_ask = Some(ask);
+}
+
+/// A part of `area` asks in this frame to be in view.
+pub(super) fn page_asks_in(area: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
+    let ask = super::layer::get(window, cx).and_then(|state| state.focus.page_ask);
+    ask.is_some_and(|(bounds, _)| area.intersects(&bounds))
 }
 
 pub(super) fn take_page_ask(
@@ -139,7 +162,11 @@ pub fn own_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHan
         .use_keyed_state(
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
             cx,
-            |_, cx| cx.focus_handle(),
+            |window, cx| {
+                window.with_global_id(id.clone(), |key, window| {
+                    super::pane_step::control(key, window, cx)
+                })
+            },
         )
         .read(cx)
         .clone()
@@ -147,6 +174,12 @@ pub fn own_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHan
 
 pub fn own_stop(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     own_handle(id, window, cx).tab_stop(true)
+}
+
+/// On this frame, give this stop the keyboard only if the whole control fits.
+/// The caller supplies the usual initial focus as a fallback.
+pub(crate) fn restore_if_visible(focus: &FocusHandle, window: &Window, cx: &mut App) {
+    super::layer::of(window, cx).focus.in_view = Some(focus.downgrade());
 }
 
 pub fn tab_stop<E>(element: E, focus: &FocusHandle, ring: Ring, window: &Window, cx: &App) -> E
@@ -160,6 +193,21 @@ where
         if shown { ring } else { Ring::None },
         due(focus, window, cx),
     );
+    let restore = super::layer::get(window, cx)
+        .and_then(|layer| layer.focus.in_view.as_ref())
+        .is_some_and(|wanted| wanted == focus);
+    let element = if restore {
+        let focus = focus.clone();
+        element.child(super::on_prepaint(move |bounds, window, cx| {
+            if bounds.intersect(&window.content_mask().bounds) == bounds {
+                window.focus(&focus, cx);
+                restored(&focus, window, cx);
+                super::refresh_next_frame(window);
+            }
+        }))
+    } else {
+        element
+    };
     // Tests: where the control with the keyboard is, each frame (`probe::focused`).
     #[cfg(test)]
     let element = if focus.is_focused(window) {
@@ -241,5 +289,11 @@ pub fn field_ask(focus: &FocusHandle, window: &Window, cx: &App) -> Option<impl 
 }
 
 fn ask_to_be_seen() -> impl IntoElement {
-    super::on_prepaint(|bounds, window, _| window.request_autoscroll(bounds))
+    super::on_prepaint(|bounds, window, cx| {
+        if window.last_input_was_keyboard() {
+            window.request_autoscroll(bounds);
+        } else {
+            super::reveal::ask(bounds, Align::Least, window, cx);
+        }
+    })
 }

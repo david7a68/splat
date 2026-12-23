@@ -32,6 +32,7 @@ pub struct Dialog {
     review_height: Option<gpui::Pixels>,
     body: Vec<AnyElement>,
     choices: super::message::Choices<super::Button>,
+    lead: Option<super::Button>,
     on_escape: Option<super::OnAct>,
     on_save: Option<super::OnAct>,
     initial_focus: Option<FocusHandle>,
@@ -46,6 +47,7 @@ impl Dialog {
             review_height: None,
             body: Vec::new(),
             choices: super::message::Choices::new(),
+            lead: None,
             on_escape: None,
             on_save: None,
             initial_focus: None,
@@ -71,6 +73,9 @@ impl Dialog {
         /// The body keeps this height whatever it shows.
         review_height(gpui::Pixels),
         initial_focus(FocusHandle),
+        /// A quiet action at the start of the line. The other actions stay in their places when it
+        /// comes and goes.
+        lead(super::Button),
         on_save(fn()),
         on_escape(fn()),
     }
@@ -107,9 +112,14 @@ impl RenderOnce for Dialog {
         open_layer(window, cx, escape);
         let line = choices
             .row()
+            .when(self.review_height.is_none(), |line| line.justify_end());
+        let lead = self.lead.map(super::Button::at_text_edge);
+        let line = super::h_flex()
             .flex_none()
             .pt(S)
-            .when(self.review_height.is_none(), |line| line.justify_end());
+            .gap(L)
+            .children(lead)
+            .child(line.flex_1());
         let body = super::v_flex().gap(XS).children(self.body);
         let body = super::scroll_column(child("body"), body).reading();
         let frame = div().min_h_0().flex_shrink(1.);

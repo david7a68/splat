@@ -148,9 +148,11 @@ impl Sessions {
     }
 
     pub fn toggle_agenda(&mut self) {
+        // An act that changed the rows while they were hidden asked for one of them. That is over.
+        self.scenes.reveal = None;
         self.agenda = match self.agenda {
-            Agenda::Closed => Agenda::FocusAdd,
-            Agenda::FocusAdd | Agenda::Open => Agenda::Closed,
+            Agenda::Closed => Agenda::Open,
+            Agenda::Open => Agenda::Closed,
         };
     }
 

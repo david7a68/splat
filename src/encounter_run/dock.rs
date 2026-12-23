@@ -294,10 +294,16 @@ impl Run {
         self.numbers.iter().filter(waits)
     }
 
-    /// The numbers that wait for the row with this key, or for a target.
+    /// The numbers that wait for the row with this key, or for a target. Those of a creature that
+    /// left come back with it.
     pub(super) fn waits_for(&self, row: Option<&String>) -> Vec<&Number> {
-        let own = |number: &&Number| number.row.as_ref() == row;
+        let own = |number: &&Number| number.row.as_ref() == row && !self.left_with_its_row(number);
         self.waits().filter(own).collect()
+    }
+
+    pub(super) fn left_with_its_row(&self, number: &Number) -> bool {
+        let key = number.row.as_ref();
+        key.is_some_and(|key| self.row_of(key).is_none())
     }
 
     fn unapplied_words(&self, row: Option<usize>, open: bool) -> Option<String> {

@@ -31,14 +31,17 @@ If several entries have the same name, choose one. Use Alt+Left and Alt+Right
 to go back and forward. These keys follow Lookup’s history while the keyboard
 is in Lookup. Elsewhere they follow the window’s history.
 
-Use **Open in Lookup** to keep one creature in view as you browse others
-in Library. In either place, **Start fight** starts a fight with the creature.
+Use **Open in Lookup** to keep one entry in view as you browse others
+in Library. The menu of a row (right-click or Shift+F10) has the same acts as
+the open entry. In either place, **Start fight** starts a fight with the creature.
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
 
 ## Register or create a package
 
-1. Open **Library → Manage packages…** to start a new package, or **Campaign → Packages → Add package…** to enter a folder.
+1. To start a new package, open **Library** and choose **Manage packages…** in the **⋯** menu at the end of
+   its header. With no campaign open, it stands beside **New entry…**. To enter a folder, open
+   **Campaign → Packages → Add package…**.
 2. To register a package, choose a folder with one manifest. Keep package and
    campaign folders separate.
 3. To create a package, enter its name. Check the new path or use **Browse…**
@@ -79,10 +82,10 @@ Splat leaves the note in place until you move it.
 - Select **Copy to…** to make an independent copy. Check the destination and
   dependencies before selecting **Copy**. If a package copy requires a
   campaign entry, **Copy 2 entries** keeps the link between the copies.
-  Escape keeps your changes for the next time you copy that entry. **Discard draft**
-  resets the form and offers **Undo discard**. After you edit and save a creature,
-  use **Add to** with the name of the open encounter or group. Undo the addition
-  before you undo the copy.
+  Escape keeps your changes for the next time you copy that entry. **Clear changes**
+  resets the form and offers **Undo clear**. The copy opens in the editor, and
+  **Show the original** goes back. For a creature, use **Add to** with the name of
+  the open encounter or group. Undo the addition before you undo the copy.
 
 Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign

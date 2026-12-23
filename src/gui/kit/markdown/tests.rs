@@ -9,10 +9,6 @@ use std::collections::HashMap;
 
 thread_local! {
     pub(crate) static PREPARES: Cell<usize> = const { Cell::new(0) };
-    /// The boxes painted for the selection.
-    pub(crate) static TINTED: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
-    /// The matches painted, and whether each is the current one.
-    pub(crate) static FOUND: RefCell<Vec<(Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
     pub(crate) static LAST_PLACED: RefCell<Option<PlacedReport>> = const { RefCell::new(None) };
     /// Lay every row out alone, to compare the kept heights (`PlacedReport::fresh`).
     pub(crate) static CHECK_EVERY_ROW: Cell<bool> = const { Cell::new(false) };
@@ -52,10 +48,10 @@ pub(crate) fn written_starts(
     let prepared = parse::prepare(source, &inputs);
     let blocks = prepared.blocks.iter().zip(&prepared.source);
     let blocks = blocks
-        .filter(|(block, _)| !matches!(block, parse::Block::QuoteStart | parse::Block::QuoteEnd))
+        .filter(|(block, _)| !matches!(block, parse::Block::QuoteStart(_) | parse::Block::QuoteEnd))
         .filter_map(|(block, source)| {
             let start = source.as_ref()?.range.start;
-            Some((start, matches!(block, parse::Block::Blank)))
+            Some((start, matches!(block, parse::Block::Blank(_))))
         })
         .collect();
     let rows = prepared.rows.iter().map(|row| row.source.start).collect();

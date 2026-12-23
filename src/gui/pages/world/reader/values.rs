@@ -187,7 +187,8 @@ pub(super) fn values(
         };
         line.push(fact(label, value));
     }
-    if writable {
+    let find = host.jump(root).find.clone();
+    let add = writable.then(|| {
         let edit = on_note(cx, host, id, |reader, _| reader.edit_text_fields());
         let button = kit::Button::quiet(host.id("world-add-field"), "Add field");
         let button = button.icon_after(icons::DOWN).compact().flush();
@@ -201,11 +202,13 @@ pub(super) fn values(
         for (at, item) in unset.into_iter().enumerate() {
             menu = menu.item(if at == 0 { item.rule_before() } else { item });
         }
-        line.push(fact(None, menu));
-    }
+        fact(None, menu).into_any_element()
+    });
+    let facts = line.into_iter();
+    let facts = facts.map(|fact| kit::find::searched(Some(&find), kit::find::line(fact)));
     let mut column = kit::v_flex()
         .max_w(theme::LIST_MEASURE)
-        .child(kit::fact::dotted_line(line));
+        .child(kit::fact::dotted_line(facts.chain(add)));
     if !fields.is_empty() {
         let done = kit::Button::secondary(host.id("world-fields-done"), "Done")
             .density(theme::Density::Read)
@@ -727,15 +730,17 @@ fn join_form(
     let help = SharedString::from("Leave empty to roll it.");
     let initiative = kit::field("Initiative", Some(help), error.map(Into::into), initiative);
     let missing = stat_block.is_none().then_some("Choose a stat block first.");
+    let close = |reader: &mut crate::world::reader::Reader, _: &ContentIndex| reader.adding = None;
+    let leave = on_note::<()>(cx, host, id, close);
     let cancel = kit::Button::quiet(host.id("world-join-cancel"), "Cancel")
         .density(read)
-        .on_click(on_note(cx, host, id, |reader, _| reader.adding = None));
+        .on_click(on_note(cx, host, id, close));
     let add = kit::Button::secondary(host.id("world-join-add"), "Add to fight")
         .density(read)
         .blocked(missing.or(error))
         .on_click(on_note(cx, host, id, |reader, _| reader.press_join()));
     let title = format!("Add {} to the fight", item.entry.name);
-    kit::v_flex()
+    kit::pane_step::form(Default::default(), move |window, cx| leave(&(), window, cx))
         .gap(theme::S)
         .pt(theme::M)
         .max_w(theme::FORM_WIDTH)

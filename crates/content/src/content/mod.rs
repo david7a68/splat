@@ -94,6 +94,9 @@ pub struct EntryData {
     pub inventory_containers: Vec<String>,
     #[serde(default)]
     pub flags: Vec<layout::Flag>,
+    /// Splat wrote this note from a sheet, and the DM changed nothing above their own notes.
+    #[serde(skip)]
+    pub copy: bool,
 }
 
 impl From<EntryData> for Entry {
@@ -373,6 +376,11 @@ impl Entry {
         self.fields.stat(key)
     }
 
+    /// The body as a reader shows it. What gives a number to a roll or a counter reads this.
+    pub fn shown_body(&self) -> String {
+        uses::without_comments(&self.body)
+    }
+
     pub fn parse(path: &str, text: &str) -> Result<Self, String> {
         Self::read(path, text).map_err(|failed| failed.message)
     }
@@ -435,12 +443,14 @@ impl Entry {
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }
+        let copy = fields.contains_key("splat_external") && generated::parts(&text).intact;
         let entry = Self::from(EntryData {
             path: path.into(),
             id,
             key,
             name,
             kind,
+            copy,
             fields: fields.into(),
             body_line: text[..text.len() - body.len()]
                 .bytes()

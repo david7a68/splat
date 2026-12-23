@@ -1,29 +1,12 @@
 //! Create a note or edit its header in place. Enter submits the fields. Escape keeps the draft.
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::FormField;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
-    Window, actions, div, prelude::FluentBuilder,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
+use splat_content_ui::note_template::Date;
 use theme::{Density, FORM_WIDTH, L, M, S, Type, XS};
-
-actions!(session_form, [LeaveForm]);
-
-const FORM: &str = "SessionForm";
 
 pub(super) fn owns_save(root: &SplatRoot) -> bool {
     root.pages.save.in_form(super::super::save::Single::Session)
-}
-
-pub(crate) fn editing_field(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(FORM))
-}
-
-pub(super) fn init(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new("escape", LeaveForm, Some(FORM))]);
 }
 
 fn input(
@@ -48,7 +31,8 @@ fn input(
                     _ => return,
                 };
                 let _ = step.update(cx, |root, cx| {
-                    root.app.sessions.gv_step_date(forward);
+                    let app = &mut root.app;
+                    app.sessions.gv_step_date(forward, &app.timeline);
                     cx.stop_propagation();
                     cx.notify();
                 });
@@ -63,19 +47,16 @@ fn input(
 }
 
 pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let mut context = super::super::save::scope(super::super::save::Single::Session);
-    context.add(FORM);
-    kit::v_flex()
-        .key_context(context)
-        .on_action(cx.listener(|root, _: &LeaveForm, _, cx| {
-            let sessions = &mut root.app.sessions;
-            if sessions.gv_templates_shown() {
-                sessions.new_template = None;
-            } else {
-                sessions.leave_form();
-            }
-            cx.notify();
-        }))
+    let context = super::super::save::scope(super::super::save::Single::Session);
+    let leave = kit::on_act(cx, |root: &mut SplatRoot| {
+        let sessions = &mut root.app.sessions;
+        if sessions.gv_templates_shown() {
+            sessions.new_template = None;
+        } else {
+            sessions.leave_form();
+        }
+    });
+    kit::pane_step::form(context, leave)
 }
 
 pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -100,7 +81,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .focus_selected(title_focus && whole)
         .focus(title_focus && !whole);
     let date = input(&key, FormField::Date, "Date", form.date.clone(), cx)
-        .placeholder("YYYY-MM-DD")
+        .placeholder("3 January")
         .focus_selected(wanted == Some(FormField::Date));
     let discards = !old && form.changed();
     let cancel = if discards { "Discard draft" } else { "Cancel" };
@@ -153,8 +134,11 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .into_any_element();
     }
     let number = kit::field("Number", None, None, number).w(L * 6.0).pb(S);
-    let date = kit::field("Date (YYYY-MM-DD)", None, None, date)
-        .w(L * 9.0)
+    // The line under the date always has words, so nothing moves while the DM types.
+    let day = sessions.form_day(form, &root.app.timeline).map(Date::words);
+    let day = day.unwrap_or_else(|| "3 January or 2027-01-03".to_owned());
+    let date = kit::field("Date", Some(day.into()), None, date)
+        .w(L * 12.0)
         .pb(S);
     let templates = &sessions.templates;
     let chosen = templates
@@ -178,7 +162,13 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .w(FORM_WIDTH)
         .max_w_full()
         .child(kit::field("Title (optional)", None, None, title).pb(S))
-        .child(kit::wrapping_row().gap_x(M).child(number).child(date))
+        .child(
+            kit::wrapping_row()
+                .items_start()
+                .gap_x(M)
+                .child(number)
+                .child(date),
+        )
         .children(template)
         .children(fault)
         .child(buttons)

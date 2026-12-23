@@ -19,9 +19,7 @@ impl Left {
     fn live(&self, draft: &Draft) -> bool {
         match self {
             Self::Dropped => draft.dropped.is_some(),
-            Self::Overwrote(write) => {
-                !draft.unsaved() && draft.file_text() == Some(write.written())
-            }
+            Self::Overwrote(write) => draft.as_left_by(write),
         }
     }
 
@@ -465,16 +463,18 @@ impl Sessions {
         self.view = View::Notes;
     }
 
-    pub(super) fn select_template(&mut self, name: &str) {
+    /// False when another template is open with words that it cannot save.
+    pub(super) fn select_template(&mut self, name: &str) -> bool {
         self.flush();
         if self.template_draft.as_ref().is_some_and(Draft::locks) {
-            return;
+            return self.template.as_deref() == Some(name);
         }
         self.template = Some(name.to_owned());
         let path = self
             .listed_template(name)
             .and_then(|template| template.path.as_deref());
         self.template_draft = path.and_then(|path| Draft::without_id(path).ok());
+        true
     }
 
     pub fn listed_template(&self, name: &str) -> Option<&Template> {
@@ -496,10 +496,10 @@ impl Sessions {
         self.template.clone()
     }
 
-    pub fn gv_choose_template(&mut self, name: &str) {
+    pub fn gv_choose_template(&mut self, name: &str) -> bool {
         self.templates_list_only = false;
-        self.select_template(name);
         self.new_template = None;
+        self.select_template(name)
     }
 
     pub fn gv_new_template(&mut self) {
@@ -508,9 +508,10 @@ impl Sessions {
     }
 
     pub fn gv_new_template_open(&self) -> bool {
-        self.new_template.is_some()
+        self.gv_new_template_name().is_some()
     }
 
+    /// The name in the form, while the page shows the form.
     pub fn gv_new_template_name(&self) -> Option<&str> {
         let locked = self.template_draft.as_ref().is_some_and(Draft::locks);
         self.new_template.as_deref().filter(|_| !locked)

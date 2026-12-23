@@ -170,6 +170,7 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
         inventory: Vec::new(),
         inventory_containers: Vec::new(),
         flags: Vec::new(),
+        copy: false,
     })
 }
 
@@ -467,8 +468,14 @@ impl Run {
                 Command::Join(group, total, Joins::Member(carry.cloned()))
             }
         };
+        let left = join.absent.filter(|row| !self.state.has(*row));
         if self.arrives("run", command) {
             self.take_typed(&key, Field::Total);
+        } else if let Some(row) = left {
+            // Correct needs a row for what is missing. The creature comes back absent.
+            let why = self.error.take();
+            self.run_command(Command::Presence(row, false));
+            self.error = self.error.take().or(why);
         }
     }
 }

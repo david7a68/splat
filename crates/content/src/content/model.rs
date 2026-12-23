@@ -33,6 +33,7 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
         inventory,
         inventory_containers,
         flags: Vec::new(),
+        copy: false,
     });
     if entry.kind == "encounter_group" {
         super::encounter_group::EncounterGroup::of(&entry)?;

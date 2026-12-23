@@ -5,12 +5,12 @@ use super::parse::Mode;
 use super::rows::{self, Row};
 use super::source::Placement;
 use super::{Draw, Marks};
-use crate::gui::kit::{refresh_next_frame, v_flex};
+use crate::gui::kit::{find, refresh_next_frame, reveal, v_flex};
 use crate::gui::theme::{S, Type, TypeFace, colors};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Style,
-    Styled, Window, fill, point, px, relative, size,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point,
+    Style, Styled, Window, fill, point, px, relative, size,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -75,6 +75,8 @@ pub(super) struct Layout {
     flow: Vec<usize>,
     /// The slots with a control that Tab reaches.
     stops: Vec<usize>,
+    /// The height that the covered rows have as rows of their own.
+    apart: Option<Pixels>,
     total: Pixels,
 }
 
@@ -97,6 +99,12 @@ impl Layout {
         let row = self.shown.covered.as_ref()?.start;
         let at = self.slots.partition_point(|slot| slot.row < row);
         self.slots.get(at)?.hole.then_some(at)
+    }
+
+    /// The heights that the open block's row takes.
+    pub fn open_row(&self) -> Option<Range<Pixels>> {
+        let slot = self.hole()?;
+        Some(self.slots[slot].top..self.end(slot))
     }
 
     fn slot_at(&self, rows: &[Row], at: usize) -> Option<usize> {
@@ -169,6 +177,26 @@ impl Heights {
         changed
     }
 
+    fn sum(&self, rows: Range<usize>) -> Option<Pixels> {
+        self.rows.get(rows)?.iter().map(|row| row.1).sum()
+    }
+
+    /// The height that rows have as rows of their own, for an open text that covers them.
+    pub fn apart(&mut self, rows: Range<usize>) -> Option<Pixels> {
+        if let Some(last) = &self.layout
+            && let Some(covered) = &last.shown.covered
+        {
+            if *covered == rows {
+                return last.apart;
+            }
+            // The words of a block that was open until now can be new since it was closed.
+            if covered.len() == 1 && rows.contains(&covered.start) {
+                self.rows[covered.start].1.get_or_insert(self.hole);
+            }
+        }
+        self.sum(rows)
+    }
+
     fn layout(&mut self, shown: &Shown, draw: &Draw) -> Rc<Layout> {
         if let Some(layout) = self.layout.as_ref().filter(|layout| layout.shown == *shown) {
             return layout.clone();
@@ -179,6 +207,7 @@ impl Heights {
             covered,
         } = shown;
         let (mut slots, mut flow, mut stops) = (Vec::new(), Vec::new(), Vec::new());
+        let apart = covered.clone().and_then(|covered| self.sum(covered));
         let mut top = px(0.0);
         let mut row = drawn.start;
         loop {
@@ -227,6 +256,7 @@ impl Heights {
             slots,
             flow,
             stops,
+            apart,
             total: top,
         });
         self.layout = Some(layout.clone());
@@ -246,6 +276,8 @@ pub(super) struct PlacedRows {
     pub key: MeasureKey,
     pub selection: Vec<Range<usize>>,
     pub marks: Option<Marks>,
+    /// The document is a part of a line of labels, which has the matches.
+    pub line: Option<find::InLine>,
     pub jump: Option<Jump>,
     pub focused: Option<usize>,
     pub on_width: OnWidth,
@@ -329,6 +361,9 @@ impl PlacedRows {
         // The embed's own reader reveals a match inside it.
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
         built.extend(marks.and_then(|marks| layout.slot_at(rows, marks.inner?)));
+        if self.line.is_some() {
+            built.extend(0..layout.slots.len());
+        }
         if let Some(jump) = &self.jump
             && matches!(jump.want, Target::Excerpt(_))
         {
@@ -337,11 +372,33 @@ impl PlacedRows {
         built
     }
 
-    fn reveal(&self, top: Pixels, layout: &Layout, window: &mut Window, cx: &App) {
+    /// The boxes of the matches that are drawn, and if each is of the current one.
+    fn found(&self, clip: Bounds<Pixels>, cx: &App) -> Vec<(Bounds<Pixels>, bool)> {
+        let mut boxes = Vec::new();
+        if let Some((presses, marks)) = self.draw.presses.as_ref().zip(self.marks.as_ref()) {
+            let mut mark = |at, bounds| boxes.push((bounds, marks.current == Some(at)));
+            presses.tint_found(&marks.found, clip, &mut mark);
+            if let Some(input) = &self.draw.doc.find_input {
+                input.tint(&marks.found, clip, cx, mark);
+            }
+        }
+        boxes
+    }
+
+    fn reveal(&self, bounds: Bounds<Pixels>, layout: &Layout, window: &mut Window, cx: &mut App) {
+        let (left, top) = (bounds.left(), bounds.top());
         let doc = &self.draw.doc;
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
-        let found = marks.and_then(|marks| marks.found.get(marks.current?));
-        let Some((find, found)) = doc.find.as_ref().zip(found) else {
+        let Some(found) = marks.and_then(|marks| marks.found.get(marks.current?)) else {
+            return;
+        };
+        let whole = self.found(bounds, cx).into_iter();
+        let whole = whole.filter_map(|(part, current)| current.then_some(part));
+        let whole = whole.reduce(|all, part| all.union(&part));
+        if let Some(line) = &self.line {
+            return line.shows(whole, window, cx);
+        }
+        let Some(find) = doc.find.as_ref() else {
             return;
         };
         let at = found.anchor;
@@ -349,16 +406,27 @@ impl PlacedRows {
         let presses = self.draw.presses.as_ref();
         let words = || presses.and_then(|presses| Some(presses.point_at_source(at)?.y));
         let row = || Some(top + layout.top_of(&self.draw.rows, at)?);
-        let Some(top) = input.or_else(words).or_else(row) else {
+        let (placed, line) = (input.or_else(words), Type::Prose.line_px());
+        let Some(top) = placed.or_else(row) else {
             return;
         };
+        let start = Bounds::new(point(left, top), size(line, line));
         let Some(column) = &doc.column else {
-            return find.revealed();
+            reveal::ask(whole.unwrap_or(start), reveal::Align::Least, window, cx);
+            // A row that is not drawn yet knows only where it starts.
+            if whole.or(placed.map(|_| start)).is_some() {
+                find.revealed();
+            }
+            return;
         };
-        let (line, view, offset) = (Type::Prose.line_px(), column.bounds(), column.offset());
-        let to = offset.y - (top - view.top() - view.size.height / 3.0);
+        let (view, offset) = (column.bounds(), column.offset());
+        let whole = whole.unwrap_or(start);
+        // One line of room above the match and below it.
+        let above = view.size.height - whole.size.height - line;
+        let above = above.min(view.size.height / 3.0).max(line);
+        let to = offset.y - (whole.top() - view.top() - above);
         let to = to.clamp(-column.max_offset().y, px(0.0));
-        let in_view = top >= view.top() + line && top + line * 2.0 <= view.bottom();
+        let in_view = whole.top() >= view.top() + line && whole.bottom() + line <= view.bottom();
         if in_view || (to - offset.y).abs() <= px(0.5) {
             return find.revealed();
         }
@@ -439,7 +507,7 @@ impl Element for PlacedRows {
                 None => self.row(&self.draw.rows[row], window, cx),
             };
             children.push(space(top - at, window, cx));
-            let id = element.request_layout(window, cx);
+            let id = find::apart(window, cx, |window, cx| element.request_layout(window, cx));
             children.push(id);
             flow.push((slot, id, element));
             at = layout.end(slot);
@@ -482,6 +550,18 @@ impl Element for PlacedRows {
             }
             heights.layout(&layout.shown, &self.draw)
         };
+        let apart = layout.shown.covered.clone().filter(|rows| rows.len() > 1);
+        if let Some(rows) = apart.filter(|_| complete && layout.apart.is_none()) {
+            // The words under the open text are new, or the width is.
+            let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+            for at in rows {
+                let mut row = self.row(&self.draw.rows[at], window, cx);
+                let height = row.layout_as_root(room, window, cx).height;
+                self.heights.borrow_mut().rows[at].1 = Some(height);
+            }
+            self.heights.borrow_mut().layout = None;
+            refresh_next_frame(window);
+        }
         let mask = window.content_mask().bounds;
         let visible = mask.top().max(top) - top..mask.bottom().min(bounds.bottom()) - top;
         let landing = self.draw.doc.landing.clone();
@@ -490,6 +570,7 @@ impl Element for PlacedRows {
             let settled = self.heights.borrow().settled_above(usize::MAX);
             landing.painted(self.draw.doc.note(), complete, settled, window, cx);
         }
+        self.draw.grounds.clear();
         let mut elements = Vec::new();
         let mut placement = Placement {
             top,
@@ -498,6 +579,7 @@ impl Element for PlacedRows {
             settled: complete,
             layout: layout.clone(),
             rows: self.draw.rows.clone(),
+            heights: self.heights.clone(),
         };
         let built = self.built(&layout, visible.clone(), mask.size.height);
         #[cfg(test)]
@@ -523,12 +605,15 @@ impl Element for PlacedRows {
             element.prepaint_at(point(bounds.left(), top + place.top), window, cx);
             elements.push(element);
         }
+        if let Some(line) = &self.line {
+            self.marks = line.marks();
+        }
         if complete {
             if !placement.settled {
                 refresh_next_frame(window);
             }
             self.land(top, &layout, above, window, cx);
-            self.reveal(top, &layout, window, cx);
+            self.reveal(bounds, &layout, window, cx);
         }
         if let Some(presses) = &self.draw.presses {
             presses.place(placement);
@@ -548,27 +633,28 @@ impl Element for PlacedRows {
     ) {
         let (doc, c) = (&self.draw.doc, colors());
         let presses = self.draw.presses.as_ref();
-        if let Some((presses, marks)) = presses.zip(self.marks.as_ref()) {
+        self.draw.grounds.paint(window);
+        let found = self.found(window.content_mask().bounds, cx);
+        find::tint(found.into_iter(), window);
+        if let Some((presses, bytes)) = presses.zip(doc.passage.as_ref()) {
             let clip = window.content_mask().bounds;
-            let mut mark = |at: usize, bounds: Bounds<Pixels>| {
-                let current = marks.current == Some(at);
-                #[cfg(test)]
-                super::FOUND.with_borrow_mut(|found| found.push((bounds, current)));
-                window.paint_quad(fill(
-                    bounds,
-                    if current { c.found_current } else { c.found },
-                ));
+            let input = doc.find_input.as_ref();
+            // A passage in the open cell marks its words, and not the row around them.
+            let in_cell = input.is_some_and(|input| input.has_in_cell(bytes));
+            let mut marks = match in_cell {
+                true => Vec::new(),
+                false => presses.tint(&doc.source, bytes, window),
             };
-            presses.tint_found(&marks.found, clip, &mut mark);
-            if let Some(input) = &doc.find_input {
-                input.tint(&marks.found, clip, cx, mark);
+            if let Some(input) = input {
+                input.passage(bytes, clip, cx, |part| marks.push(part));
+            }
+            for bounds in marks {
+                window.paint_quad(fill(bounds, c.found_current));
             }
         }
         if let Some(presses) = presses {
             for range in &self.selection {
                 for bounds in presses.tint(&doc.source, range, window) {
-                    #[cfg(test)]
-                    super::TINTED.with_borrow_mut(|tinted| tinted.push(bounds));
                     window.paint_quad(fill(bounds, c.selection));
                 }
             }

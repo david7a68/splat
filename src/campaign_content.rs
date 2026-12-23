@@ -144,6 +144,18 @@ pub fn load_snapshot(
     Ok(snapshot)
 }
 
+fn targets(entries: &[EntryRef]) -> Vec<String> {
+    let mut targets: Vec<_> = entries
+        .iter()
+        .map(|entry| match &entry.link {
+            Some(link) => list_formats::only_target(link).to_owned(),
+            None => entry.label(),
+        })
+        .collect();
+    targets.sort_unstable();
+    targets
+}
+
 impl Snapshot {
     fn new(file: CampaignDocument, catalogue: Arc<Catalogue>) -> Self {
         let packages = catalogue.modules.iter().filter(|module| !module.private);
@@ -201,23 +213,40 @@ impl Snapshot {
         self.replaced || self.choices.edited()
     }
 
+    // Compare just the links left on disk by a Clear or Remove. A Clear may
+    // have followed unsaved edits, so its old working choices need not match.
+    fn kept_targets(&self, choice: &PackageSelection) -> Option<Vec<String>> {
+        let mut tasks = list_formats::PackageChoices::read(&self.file.text);
+        match self.file.task_selection(&mut tasks, choice)? {
+            Selection::All => Some(Vec::new()),
+            Selection::Selected { entries } => Some(targets(&entries)),
+        }
+    }
+
+    fn check_restore(
+        &self,
+        choice: &PackageSelection,
+        kept: &Option<Vec<String>>,
+    ) -> Result<(), String> {
+        if self.kept_targets(choice) != *kept {
+            let name = choice.display_name();
+            return Err(format!("The choice for “{name}” changed in Campaign.md."));
+        }
+        Ok(())
+    }
+
     // A draft or Undo chooses entries. Their labels belong to the current file.
     fn keep_labels(&self, choices: &mut [PackageSelection]) {
-        // Clearing a package leaves its Only line in the file for a later Undo.
-        let unchecked = list_formats::unchecked_packages(&self.file.text)
-            .into_iter()
-            .filter_map(|task| serde_yaml_ng::from_value::<PackageSelection>(task).ok())
-            .collect::<Vec<_>>();
+        let mut tasks = list_formats::PackageChoices::read(&self.file.text);
         for choice in choices {
-            let Some(current) = self.file.selections.iter().chain(&unchecked).find(|p| {
-                p.package == choice.package
-                    || p.package.link.is_some() && p.package.link == choice.name
-            }) else {
-                continue;
-            };
-            if let (Selection::Selected { entries: saved }, Selection::Selected { entries }) =
-                (&current.selection, &mut choice.selection)
-            {
+            if let (Some(Selection::Selected { entries: saved }), Selection::Selected { entries }) = (
+                self.file.task_selection(&mut tasks, choice),
+                &mut choice.selection,
+            ) {
+                if targets(&saved) == targets(entries) {
+                    *entries = saved;
+                    continue;
+                }
                 let mut labels = HashMap::new();
                 for entry in saved.iter().rev() {
                     labels
@@ -840,6 +869,10 @@ impl CampaignContent {
             choice.selection = selection;
             choices.insert(at, choice);
         }
+        let kept = before
+            .as_ref()
+            .filter(|_| new.is_none())
+            .map(|old| snapshot.kept_targets(old));
         snapshot.set(choices);
         self.acts.changed("discard");
         self.acts.done(id, words, undo, move |page| {
@@ -851,6 +884,9 @@ impl CampaignContent {
             let mut choices = snapshot.choices.ordered();
             choices.retain(|choice| !is_it(snapshot, choice));
             if let Some(old) = &before {
+                if let Some(targets) = &kept {
+                    snapshot.check_restore(old, targets)?;
+                }
                 choices.insert(at.min(choices.len()), old.clone());
             }
             snapshot.set(choices);
@@ -1059,6 +1095,7 @@ impl CampaignContent {
             return;
         }
         let name = snapshot.missing_name(campaigns, &after.remove(index));
+        let kept = snapshot.kept_targets(&before[index]);
         if let Err(why) = snapshot.save(after) {
             return self.acts.refuse(why);
         }
@@ -1072,6 +1109,7 @@ impl CampaignContent {
                 if snapshot.changed() || snapshot.file.selections != after {
                     return Err(CHOICES_CHANGED.into());
                 }
+                snapshot.check_restore(&before[index], &kept)?;
                 snapshot.save(before.clone())?;
                 page.wrote_choices();
                 Ok(())
