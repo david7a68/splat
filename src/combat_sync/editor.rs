@@ -72,6 +72,15 @@ impl Step {
 }
 
 impl Field {
+    /// The level of Exhaustion is the condition itself, so both controls change one value.
+    pub fn of(step: &Step) -> Self {
+        let exhaustion = CONDITIONS.iter().find(|(id, _)| *id == 4);
+        match exhaustion.filter(|_| step.key == "conditions") {
+            Some((id, name)) => Self::Condition(*id, name),
+            None => Self::Number(step.clone()),
+        }
+    }
+
     pub fn key(&self) -> &str {
         match self {
             Self::Number(step) => &step.key,
@@ -373,6 +382,14 @@ impl CombatSync {
                 let on = self.desired.get(field.key())?["inspiration"] == true;
                 Some(on.into())
             }
+        }
+    }
+
+    /// The limit that a count is left of.
+    pub fn limit(&self, field: &Field) -> Option<i64> {
+        match field {
+            Field::Number(step) => self.count(&step.key, step.field)?.most,
+            _ => None,
         }
     }
 

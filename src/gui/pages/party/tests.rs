@@ -514,6 +514,7 @@ fn linked_sheet_layout() {
                 value.top()
             };
             shows("Change HP", "27");
+            shows("Change HP", "/38");
             let [first, second, third] = [(1, "3/4"), (2, "0/3"), (3, "2/2")]
                 .map(|(level, left)| shows(&format!("Change Level {level} spell slots"), left));
             let wide = width >= px(1920.);
@@ -1879,6 +1880,23 @@ fn party_sync_editor_edits() {
         2,
         "2 spent, as D&D Beyond says"
     );
+    // The same between a change and its Undo: 2 spent, then 2 left. The next change is another
+    // act, and the Undo of the first one refuses.
+    let charges = |shell: &mut Shell| values(shell, "item/4", "charges");
+    shell.update_app(|app| receive_wand(app, serde_json::json!({"numberUsed": 1})));
+    shell.replace_in("Wand of Web charges", "2");
+    shell.press("enter");
+    shell.update_app(|app| receive_wand(app, serde_json::json!({"numberUsed": 2})));
+    shell.update_app(|app| receive_wand(app, serde_json::json!({"maxUses": 4, "numberUsed": 2})));
+    shell.replace_in("Wand of Web charges", "1");
+    shell.press("enter escape");
+    assert_eq!(charges(&mut shell), 3, "1 of 4 left");
+    shell.press("ctrl-z");
+    assert_eq!(charges(&mut shell), 2, "2 of 4 left");
+    shell.press("ctrl-z");
+    assert_eq!(charges(&mut shell), 2, "1 spent is not 1 left");
+    shell.expect_contains("has another limit for Wand of Web charges now.");
+    shell.click("Change Wand of Web");
     read_sheet(&mut shell);
     shell.expect_words("of 3 left");
     shell.click("Decrease Wand of Web charges");
@@ -1993,6 +2011,7 @@ fn one_open_layer_is_one_act() {
             sheet["removedHitPoints"] = hurt.into();
             sheet["temporaryHitPoints"] = temp.into();
             sheet["spellSlots"] = serde_json::json!([{"level": 1, "used": 2}]);
+            sheet["conditions"] = serde_json::json!([{"id": 4, "level": 2}]);
             app.party.simulate_sheet_read(62, &sheet);
         });
     };
@@ -2037,6 +2056,19 @@ fn one_open_layer_is_one_act() {
     shell.press("escape");
     assert_eq!(values(&mut shell, "slots", "level1"), 1);
     shell.expect_words("1 spent, limit unknown");
+    // The tick and the level of Exhaustion are one value.
+    shell.click_through(&[
+        "Change conditions",
+        "Increase Exhaustion level",
+        "Exhaustion",
+    ]);
+    shell.press("escape");
+    assert_eq!(
+        values(&mut shell, "conditions", "4"),
+        serde_json::Value::Null
+    );
+    shell.press("ctrl-z");
+    assert_eq!(values(&mut shell, "conditions", "4"), 2);
 }
 
 /// The open fight holds the HP of its members, so the sheet gets nothing. After the fight each
@@ -2050,9 +2082,11 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click("Party");
     shell.click_starting("Iselle Marrowind · ");
     shell.wait_until("the editor of the sheet", sheet_ready);
+    shell.read_changed("9100002", |sheet| sheet.initial.death_saves.failures = 1);
     shell.update_app(|app| {
         let sheet = serde_json::json!({
             "id": 9100002, "canEdit": true, "removedHitPoints": 0, "temporaryHitPoints": 0,
+            "deathSaves": {"successCount": 0, "failCount": 1},
             "inspiration": false, "bonusHitPoints": 0, "conditions": []
         });
         app.party.simulate_sheet_read(38, &sheet);
@@ -2086,6 +2120,24 @@ fn the_fight_holds_the_values_until_it_ends() {
     shell.click_through(&["Change conditions", "Poisoned"]);
     shell.press("escape");
     assert!(shows_hp(&mut shell, "19"), "the sheet speaks for one value");
+    // The sheet has an old failure, which the fight does not. Undo of both saves hides it again.
+    let saves = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let record = app.party.sheet("9100002").unwrap();
+            app.party.death_saves(&Default::default(), record)
+        })
+    };
+    assert_eq!(saves(&mut shell), None);
+    let both = ["successes", "failures"].map(|save| format!("Increase Death save {save}"));
+    shell.click_through(&["Change HP", &both[0], &both[1]]);
+    shell.press("escape");
+    let both = Some("Successes 1 · Failures 2".to_owned());
+    assert_eq!(saves(&mut shell), both);
+    shell.press("ctrl-z");
+    assert_eq!(saves(&mut shell), None);
+    shell.press("ctrl-shift-z");
+    assert_eq!(saves(&mut shell), both);
+    shell.press("ctrl-z");
     shell.click("Change HP");
     shell.capture("party-values__07-after-a-fight__1200x800");
     shell.type_text("22");

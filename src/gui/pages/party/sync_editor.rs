@@ -304,7 +304,7 @@ pub(super) fn step_row_of(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let changed = Field::Number(step.clone());
+    let changed = Field::of(step);
     let digits = stepper::digits(step.value).max(3);
     let stepper = Stepper::new(
         host.id(format!("{}-{}", step.key, step.field)),

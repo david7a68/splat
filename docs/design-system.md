@@ -4121,10 +4121,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   `Connect D&D Beyond`). Such a value keeps its underline, because its press gives the reason.
 - After a fight or a long rest in Splat the page shows that HP, and the number starts from it. The sheet then
   speaks for the one value that the DM sets. The others stay as they are.
-- A change has Undo. All the changes in one open layer are one act, also of two values. A change outside Splat ends
-  the act. An unsent change goes back here, a sent one goes to D&D Beyond again. After a fight, Undo gives the sheet
-  its own old value and the page the fight's, and so does a discard of the unsent changes. Undo refuses when a value
-  changed since then.
+- A change has Undo. All the changes in one open layer are one act, also of two values. A change outside Splat, or
+  another limit of the count, ends the act. An unsent change goes back here, a sent one goes to D&D Beyond again.
+  After a fight, Undo gives the sheet its own old value and the page the fight's, and so does a discard of the
+  unsent changes. Undo refuses when a value changed since then.
 - A slot or a use that the import has no pool for, such as those of a character with two casting classes, stands with
   the others as `2 spent, limit unknown` (`Party::other_pools`).
 - A slot, a use and a charge count what is left, as the sheet does. An unsent count keeps the number that the DM set

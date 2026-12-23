@@ -81,8 +81,15 @@ pub(super) struct Editing {
     changes: Vec<Change>,
 }
 
-/// A value, and the fight or rest after which the sheet has it.
-type At = (i64, Option<Stamp>);
+/// A value as the page has it.
+#[derive(Clone, Copy, PartialEq)]
+struct At {
+    value: i64,
+    /// A count is what is left of its limit, else what is spent. Another limit is another meaning.
+    limit: Option<i64>,
+    /// The fight or rest after which the sheet has it.
+    source: Option<Stamp>,
+}
 
 type Sources = BTreeMap<Health, (Uuid, Option<Stamp>)>;
 
@@ -135,10 +142,11 @@ fn said(changes: &[Change], name: &str) -> (String, String) {
             format!("Undo {what} of {name}"),
         );
     };
-    let (what, to) = (field.name(), now.0);
+    let (what, to) = (field.name(), now.value);
     let words = match (field, to) {
         (Field::Number(_), _) => format!("Set {what} of {name} to {to}."),
         (Field::Condition(..), 0) => format!("Took {what} off {name}."),
+        (Field::Condition(4, _), _) => format!("Set {what} of {name} to level {to}."),
         (Field::Condition(..), _) => format!("Put {what} on {name}."),
         (Field::Inspiration, 0) => format!("Took Inspiration from {name}."),
         (Field::Inspiration, _) => format!("Gave Inspiration to {name}."),
@@ -321,7 +329,7 @@ impl Party {
         });
         let member = health(field).and_then(|_| self.member(owner));
         let tonight = member.and_then(|member| self.stamp(member));
-        self.put(owner, field, (to, tonight));
+        self.put(owner, field, to, tonight);
         let now = self.at(owner, field).unwrap_or(was);
         if was == now {
             return;
@@ -333,6 +341,13 @@ impl Party {
         let last = last.filter(|last| self.acts.retract(last.act));
         let mut changes = last.map_or_else(Vec::new, |last| last.changes);
         let of = |field: &Field| (field.key().to_owned(), field.part());
+        // The two death saves have one source, which goes back to the one from before the act.
+        let shared = changes.iter().find(|one| {
+            let source = health(field);
+            source.is_some() && health(&one.field) == source
+        });
+        let source = shared.map_or(was.source, |one| one.was.source);
+        let was = At { source, ..was };
         match changes.iter_mut().find(|one| of(&one.field) == of(field)) {
             Some(one) => one.now = now,
             None => changes.push(Change {
@@ -380,13 +395,17 @@ impl Party {
             let set = self.speaks.get(&(member, health)).copied();
             set.filter(|_| self.speaks(member, health))
         });
-        Some((value, mark))
+        Some(At {
+            value,
+            limit: self.linked.get(&owner)?.sync.limit(field),
+            source: mark,
+        })
     }
 
     /// The sheet gets the value, and the page its source.
-    fn put(&mut self, owner: SheetOwner, field: &Field, (to, source): At) {
+    fn put(&mut self, owner: SheetOwner, field: &Field, to: i64, source: Option<Stamp>) {
         let member = self.member(owner);
-        let from = self.at(owner, field).and_then(|at| at.1);
+        let from = self.at(owner, field).and_then(|at| at.source);
         let Some(linked) = self.linked.get_mut(&owner) else {
             return;
         };
@@ -424,8 +443,13 @@ impl Party {
             if hold == Hold::Fight {
                 return Err(format!("The open fight holds {name}’s {what} now."));
             }
-            if linked.sync.value(field) != Some(now.0) {
+            let at = self.at(owner, field).filter(|at| at.value == now.value);
+            let Some(at) = at else {
                 return Err(format!("{name}’s {what} changed since then."));
+            };
+            if at.limit != now.limit {
+                let why = format!("{name}’s sheet has another limit for {what} now.");
+                return Err(why);
             }
             // An unsent change goes back here. A sent one goes to D&D Beyond again.
             match hold {
@@ -438,7 +462,7 @@ impl Party {
             }
         }
         for one in changes {
-            self.put(owner, &one.field, one.was);
+            self.put(owner, &one.field, one.was.value, one.was.source);
         }
         self.end_edit();
         self.values_moved();
