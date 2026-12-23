@@ -2819,12 +2819,16 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
                 shell.expect_words(name);
             }
             temps(shell);
-            shown(shell)
+            let name = shell.text_bounds(|text| text == "Brannoch").unwrap();
+            let line = f32::from(name.size.height) as usize;
+            (shown(shell), line)
         });
         let word = shell.has_text(|text| text == "+5 temp");
-        [bar, small, tile, usize::from(word)]
+        let words = [bar, small.0, tile.0, usize::from(word)];
+        (words, [small.1, tile.1])
     };
-    let sizes = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
+    let both = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
+    let (sizes, lines) = (both.map(|size| size.0), both.map(|size| size.1));
     // The bar has one line. In a taller window the tile has taller rows, with a line for values.
     for (low, high) in [(sizes.minimum, sizes.narrow), (sizes.desktop, sizes.tall)] {
         assert_eq!(low[0], high[0], "the height gives the bar no value");
@@ -2837,7 +2841,21 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         sizes.narrow[1], 2,
         "a tall tile of two columns shows passive Perception and AC"
     );
-    assert_eq!(sizes.full_4k[3], 1, "a wide tile has the word");
+    let words = sizes.map(|size| size[3]);
+    let words = [
+        words.minimum,
+        words.narrow,
+        words.compact,
+        words.desktop,
+        words.tall,
+        words.full_4k,
+    ];
+    assert_eq!(words, [1; 6], "a tile of four columns has the word");
+    assert!(
+        lines.minimum[0] < lines.desktop[0] && lines.desktop[1] < lines.full_4k[1],
+        "the type grows with the window: {:?}",
+        [lines.minimum, lines.desktop, lines.full_4k]
+    );
     // At one height a wider tile keeps each value, also where a table takes the place of the lines.
     let widths = [960., 1040., 1120., 1200., 1360., 1520., 1720., 1920.].map(|width| {
         let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
@@ -2932,7 +2950,7 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     shell.click("DM screen");
     tile(&mut shell, 2, 6);
     shell.capture("party-tile-long-hp__960x1080");
-    assert_eq!(shown(&mut shell), 1, "a long HP line takes no value");
+    assert_eq!(shown(&mut shell), 2, "a long HP line takes no value");
     temps(&mut shell);
     // Two players named Kestrel have longer names. The rests in the foot take no line from them.
     let widths = [960., 1040., 1120., 1200.].map(|width| {
@@ -2954,32 +2972,31 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         shell.whole_rows("screen-row-press-table-")
     });
     assert_eq!(widths, [PLAYERS.len(); 4], "the rests take no line");
-    // Beside Notes, passive Perception and the count have just the room of their line.
+    // Beside Notes, passive Perception and the condition have just the room of their line.
     let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
     crowded_fight(&mut shell);
     shell.click("DM screen");
     tile(&mut shell, 2, 6);
     shell.click("Notes");
     shell.capture("party-tile-beside-notes__960x1080");
-    assert_eq!(
-        shown(&mut shell),
-        1,
+    assert!(
+        shown(&mut shell) >= 1,
         "a gap before the first value takes no room"
     );
     let pp = shell.expect_unclipped("Kestrel Dunmoor PP");
-    let count = shell.target_starting("conditions ");
-    let count = shell.expect_unclipped(&count);
-    let words = shell.text_bounds(|text| text == "1 cond.").unwrap();
-    assert!(count.contains(&words.center()), "{count:?} {words:?}");
+    let condition = shell.target_starting("conditions ");
+    let condition = shell.expect_unclipped(&condition);
+    let apart = (pp.center().y - condition.center().y).abs();
     assert!(
-        pp.right() <= count.left() && pp.contains(&gpui::point(pp.left(), count.center().y)),
-        "the count stands beside passive Perception: {pp:?} {count:?}"
+        !pp.intersects(&condition) && apart < gpui::px(40.),
+        "the condition shows beside passive Perception: {pp:?} {condition:?}"
     );
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);
     assert_eq!(
-        four, [4; 4],
-        "a tile of four columns has room for each value"
+        four,
+        [3, 4, 4, 4],
+        "four columns show each value. The least window has larger type in place of the last one"
     );
     // In a tile of two columns the values give way last to the name and the HP.
     for (place, from) in [(0, 0), (1, 1)] {

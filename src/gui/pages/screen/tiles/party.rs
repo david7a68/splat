@@ -67,7 +67,8 @@ struct Layout {
     line: f32,
     /// The width of the rests in a row.
     rests: Option<f32>,
-    whole_names: bool,
+    /// How many quarters of the longest name show. Four is each name whole.
+    names: u8,
 }
 
 /// How one player's state shows. Conditions that find no room take that of the player's own last
@@ -77,13 +78,23 @@ struct Live {
     words: bool,
     /// Else only the bar under the HP and the hover have the temporary HP.
     temp: bool,
-    conditions: Option<String>,
+    conditions: Option<(String, f32)>,
     /// On the line of the HP. Else they follow the scores.
     beside_hp: bool,
+    /// The conditions have no room for a word: a mark says that there are some. It stands beside
+    /// the name, or beside the HP when `beside_hp`.
+    mark: bool,
 }
 
 fn most(widths: impl Iterator<Item = f32>) -> f32 {
     widths.fold(0.0, f32::max)
+}
+
+fn quarters(room: f32, name: f32) -> u8 {
+    match room >= name {
+        true => 4,
+        false => (room / name * 4.0).max(0.0) as u8,
+    }
 }
 
 fn state_width(row: &Measured, words: bool) -> f32 {
@@ -98,7 +109,8 @@ fn stats_width(stats: &[f32], shown: usize) -> f32 {
 
 impl Layout {
     /// The largest size that shows every player with their names, passive Perception and AC. A table
-    /// comes before two lines, and two lines before three. When no size does, the one that shows the most players.
+    /// comes before two lines, and two lines before three. When no size does, the one that shows
+    /// the most whole players.
     fn new(
         widths: &[Vec<Measured>; SCALES.len()],
         (width, height): (Pixels, Pixels),
@@ -114,17 +126,14 @@ impl Layout {
         let most = widths[0].iter().map(|row| row.stats.len()).max();
         let most = most.unwrap_or(0);
         let rank = |form: &Self| {
-            let every = form.height(widths[0].len()) <= height;
-            let size = if every {
-                form.scale.row
-            } else {
-                -f32::from(form.height(1))
-            };
+            let whole = (height / form.height(1)).max(0.0) as usize;
+            let players = whole.min(widths[0].len());
+            let size = form.scale.row as i32;
             let shown = form.parts.stats;
             // One line for each player reads best, when it costs no value and no small type.
             let whole = form.stats.len() == most && form.scale.row >= theme::RUN_COMPACT.row;
-            let form = (form.whole_names, shown.min(2), form.lines == 1 && whole);
-            (every, shown > 0, form, size as i32, shown)
+            let form = (form.names, shown.min(2), form.lines == 1 && whole);
+            (players, shown > 0, form, size, shown)
         };
         // Of two that are equal, the first one wins.
         let best = forms.into_iter().rev().max_by_key(rank);
@@ -163,7 +172,7 @@ impl Layout {
                 stats: (0..count.min(parts.stats)).map(stat).collect(),
                 line,
                 rests: None,
-                whole_names: true,
+                names: 4,
             }
         };
         let fits = |form: &Self, room: f32| {
@@ -184,10 +193,11 @@ impl Layout {
             // A name that gives way still shows its player.
             let cut = [1, 0].map(|stats| {
                 let least = of(parts(stats, false, StateRoom::None));
-                let name = least.name + line - least.table_width(least.stats.len());
+                let whole = least.name;
+                let name = whole + line - least.table_width(least.stats.len());
                 let least = Self {
                     name,
-                    whole_names: false,
+                    names: quarters(name, whole),
                     ..least
                 };
                 (name >= LEAST_NAME).then_some(least)
@@ -218,7 +228,7 @@ impl Layout {
             stats: Vec::new(),
             line,
             rests: None,
-            whole_names: rows.iter().all(|row| first(row) <= line),
+            names: quarters(line, most(rows.iter().map(first))),
         }
     }
 
@@ -246,7 +256,7 @@ impl Layout {
         self.portrait() + self.name + S_F + self.hp + self.state + stats
     }
 
-    fn live(&self, row: &Measured, glance: &Glance, window: &Window) -> Live {
+    fn live(&self, row: &Measured) -> Live {
         let table = self.lines == 1;
         let shown = self.parts.stats.min(row.stats.len());
         let state_room = if table {
@@ -256,38 +266,37 @@ impl Layout {
         };
         let words = self.parts.state == StateRoom::Words && state_width(row, true) <= state_room;
         let temp = state_width(row, words) <= state_room;
-        let live = |stats, words, conditions: &String, beside_hp| Live {
+        type Form = (String, f32);
+        let live = |stats, words, conditions: &Form, beside_hp| Live {
             stats,
             words,
             temp,
             conditions: Some(conditions.clone()),
             beside_hp,
+            mark: false,
         };
-        let forms = glance.condition_forms();
-        let Some((full, names)) = forms.split_first() else {
-            return Live {
-                stats: shown,
-                words,
-                temp,
-                conditions: None,
-                beside_hp: false,
-            };
+        let plain = Live {
+            stats: shown,
+            words,
+            temp,
+            conditions: None,
+            beside_hp: false,
+            mark: false,
         };
-        let width = |words: &str| {
-            let words = bar::width_at(window, Type::Small, self.scale.condition, words);
-            S_F + f32::from(words)
+        let Some((full, names)) = row.conditions.split_first() else {
+            return plain;
         };
         // `part` is how much of the words has to show. The hover has them all.
-        let by_scores = |words: &str, stats: usize, part: f32| {
+        let by_scores = |(_, width): &Form, stats: usize, part: f32| {
             let before = match self.lines {
                 1 => self.table_width(stats),
                 2 => row.first.unwrap_or_default() + stats_width(&row.stats, stats),
                 _ => stats_width(&row.stats, stats) - S_F,
             };
-            before + width(words) * part <= self.line
+            before + S_F + width * part <= self.line
         };
-        let by_hp = |form: &String, words: bool| {
-            !table && self.hp + state_width(row, words) + width(form) <= self.line
+        let by_hp = |(_, width): &Form, words: bool| {
+            !table && self.hp + state_width(row, words) + S_F + width <= self.line
         };
         if by_hp(full, words) {
             return live(shown, words, full, true);
@@ -305,8 +314,23 @@ impl Layout {
             }
         }
         let short = names.last().unwrap_or(full);
-        let stats = usize::from(shown > 0 && by_scores(short, 1, 0.7));
-        live(stats, words, short, false)
+        let least = shown.min(1);
+        match by_scores(short, least, 0.7) {
+            true => live(least, words, short, false),
+            false => {
+                let name = row.first.unwrap_or_default() + XS_F + self.scale.condition;
+                let scores = if self.lines == 2 {
+                    stats_width(&row.stats, shown)
+                } else {
+                    0.0
+                };
+                Live {
+                    mark: true,
+                    beside_hp: !table && name + scores > self.line,
+                    ..plain
+                }
+            }
+        }
     }
 }
 
@@ -338,7 +362,7 @@ pub(super) fn view(room: &mut Room) -> View {
     if foot.is_none() {
         layout = Layout::new(&widths, (width, body), rests, room.window);
     }
-    let rest = foot.is_none() && !room.arranging && !room.actions_below;
+    let rest = foot.is_none() && !room.arranging;
     let mut actions = Vec::new();
     let mut left = room.actions - S;
     if rest && room.actions >= kit::IconButton::SIZE {
@@ -351,19 +375,10 @@ pub(super) fn view(room: &mut Room) -> View {
     actions.splice(0..0, source_status(&source, left, room.window));
     let at = SCALES.iter().position(|scale| *scale == layout.scale);
     let rows = &widths[at.expect("a size of the tile")];
-    let live = glances.iter().zip(rows);
-    let live = live.map(|(glance, row)| layout.live(row, glance, room.window));
-    let live = Vec::from_iter(live);
+    let live = Vec::from_iter(rows.iter().map(|row| layout.live(row)));
     let hover_width = layout.rests.map(|rests| {
         let shown = live.iter().filter_map(|live| live.conditions.as_ref());
-        let shown = shown.map(|words| {
-            f32::from(bar::width_at(
-                room.window,
-                Type::Small,
-                layout.scale.condition,
-                words,
-            ))
-        });
+        let shown = shown.map(|(_, width)| *width);
         let used = layout.table_width(layout.stats.len()) + S_F + most(shown);
         px(used.min(layout.line) + rests + S_F * 2.0 + XS_F * 2.0)
     });
@@ -576,7 +591,28 @@ fn item(
     }
     parts.temp = parts.temp.filter(|_| live.temp);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
-    let conditions = live.conditions.clone().map(|words| {
+    let mark = live.mark.then(|| {
+        let mark = div()
+            .icon_font(Type::Small)
+            .text_size(px(layout.scale.condition))
+            .text_color(theme::colors().participant.condition)
+            .child(icons::INFO);
+        let all = format!("conditions {}", glance.condition_words());
+        kit::target(div().flex_none().child(mark), all)
+    });
+    let (by_hp, by_name) = match live.beside_hp {
+        true => (mark, None),
+        false => (None, mark),
+    };
+    if let Some(mark) = by_name {
+        // In a table the mark stands in the space before the HP, so that a name keeps its letters.
+        let gap = if layout.lines == 1 { px(0.) } else { XS };
+        let shown = kit::h_flex().min_w_0().gap(gap);
+        let shown = shown.children(parts.name.take()).child(mark);
+        parts.name = Some(shown.into_any_element());
+    }
+    let by_hp = by_hp.map(|mark| div().ml(S).child(mark).into_any_element());
+    let conditions = live.conditions.clone().map(|(words, _)| {
         let color = theme::colors().participant.condition;
         let drawn = kit::text::one_line(Type::Small, color, words);
         let drawn = drawn.ty_at(Type::Small, layout.scale.condition);
@@ -588,6 +624,7 @@ fn item(
             .child(kit::target(drawn, all))
             .into_any_element()
     });
+    let conditions = conditions.or(by_hp);
     let target = format!("{} row {at}", key.tile.tile);
     let content = match layout.lines {
         1 => table_row(parts, layout, &target, conditions),

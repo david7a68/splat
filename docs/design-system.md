@@ -3845,19 +3845,19 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 ### Party tile
 
 - One row for each player with the party bar's parts, then the player's conditions in the run's words and colour.
-- The type grows with the tile (`RunScale`, 26 to 68 px a row). The tile shows every player first, then passive
-  Perception, whole first names and AC. Then it takes the largest type. A small tile has tight rows of 26 px.
+- The type grows with the tile (`RunScale`, 26 to 68 px a row). The tile shows every player first, or as many
+  whole players as it can, then passive Perception, the most of each first name, and AC. Then it takes the largest type. A small tile has tight rows of 26 px.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two lines, with the scores beside the name and the HP under it, or three.
 - The form follows the names, the maximum HP and the scores. It never follows the state of one player, so a hit
   or a condition moves nothing in another row. Conditions show their names and times (`Bless 10 · Prone`).
   With less room the times go, then this player's last scores, and then the last names (`Bless · Prone +1`).
-  Focus and hover name them all.
+  Where no name has room, a mark in the conditions' colour stands beside the player's name. Hover names them all.
 - Enter or a press opens the sheet in Lookup and leaves the keyboard on the row. A player that Lookup cannot
-  read opens in Party. The row's menu has **Open in Party**, **Pin…**, the player's rests when the
+  read opens in Party. When Lookup is a tab of the same tile, Back returns to the row. The row's menu has **Open in Party**, **Pin…**, the player's rests when the
   sheet can take one, and the party's rests. When no party rest can start, one **Rest party** says why.
 - The end of the title gives the HP source and its age, with the whole status in hover. In a narrow tile this
-  line stands under the title and starts where the title starts. A small tile leaves it out before a player.
+  line stands under the title, with **Rest party** first in its room. A small tile leaves it out before a player.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it. **Short rest** and
   **Long rest** for the party stand under the last player, and the hint says who rests and where the rest goes:
   `D&D Beyond and Splat` or `Splat only`. In a small tile the players come first: both rests then go into one

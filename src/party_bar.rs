@@ -249,6 +249,8 @@ pub struct Measured {
     pub full_word: Option<f32>,
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
+    /// The forms of the conditions, each with its width.
+    pub conditions: Vec<(String, f32)>,
     /// The name and the HP, for a member that the bar has no room for.
     pub words: String,
 }

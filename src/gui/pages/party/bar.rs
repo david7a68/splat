@@ -55,7 +55,13 @@ pub(crate) fn measure(window: &Window, glance: &Glance, scale: &RunScale) -> Mea
     let state = kit::hp::word(glance.hp, glance.max_hp);
     let temp = |word| (glance.temp > 0).then(|| small(&kit::hp::temp_words(glance.temp, word)));
     let stats = glance.stats().into_iter();
+    let conditions = glance.condition_forms().into_iter();
+    let conditions = conditions.map(|form| {
+        let width = small(&form);
+        (form, width)
+    });
     Measured {
+        conditions: conditions.collect(),
         first: named.then(|| name(&glance.first_name)),
         initial: named.then(|| name(&glance.short_name)),
         hp: f32::from(hp_width(window, glance, scale)),
