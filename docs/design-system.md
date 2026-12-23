@@ -1353,8 +1353,9 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   the keyboard, and while the DM writes the heading. A fold hides everything down to the next heading of the
   same or a higher level. A folded child stays closed when its parent opens.
 - **Folds in general.** Each view keeps its own. A fold ends when its marker changes, the view shows other
-  words, or the view closes. Folding never writes the file. Tab and Copy skip hidden words. Find opens the
-  parts that hold a match, and closes them again with its bar. A jump opens the sections above its place.
+  words, or the view closes. Folding never writes the file. Tab skips hidden words, and so does Copy in a view
+  that only reads. Find opens the parts that hold a match, and closes them again with its bar. A jump opens
+  the sections above its place.
 - **Embeds.** A paragraph that holds only `![[Note]]` or `![[Note#Heading]]` shows a read-only preview, inset
   by `S` from a hairline, with a `From` link and `Read only`. When the note or heading is missing, the name is
   ambiguous or the note already stands around the preview, a warning says so and names the correction. Embeds
@@ -3258,11 +3259,12 @@ says why.
 scrolls the note at its edge. In formatted text a selection over several blocks changes no block to Markdown: each
 stays as the page draws it, with a tint, until the DM types or deletes. It takes both marks of a pair, or neither.
 Shift with an arrow goes over a link, a pair of marks or a table row in one step. Copy gives the words as shown, and
-Markdown when they are pasted in Splat; over several blocks it gives the Markdown. Cut gives the Markdown. A drag
-over a folded section leaves the hidden words out of a copy, and a cut takes them along. A web address pasted over
-selected words makes them a link. When it cannot, nothing changes, and the editor says why. Rich text becomes
-Markdown where the clipboard offers HTML. Ctrl+Shift+V always pastes plain words, in place of the selected ones. Outside the editor's menu, a press on
-a link, a task box or a **Roll** button acts at its release.
+Markdown when they are pasted in Splat; over several blocks it gives the Markdown. Cut gives the Markdown. A copy
+also has the words of a closed section in the selection. A key that would take them away opens the section and
+changes nothing, and the next press acts. A web address pasted over selected words makes them a link. When it
+cannot, nothing changes, and the editor says why. Rich text becomes Markdown where the clipboard offers HTML.
+Ctrl+Shift+V always pastes plain words, in place of the selected ones. Outside the editor's menu, a press on a
+link, a task box or a **Roll** button acts at its release.
 
 **Menu.** A right click or Shift+F10 opens the one menu of a place: **Edit label**, **Open beside**, **Follow
 link**, **Change link** and **Remove link** on a link; **Bold**, **Italic** and **Link** on selected words;

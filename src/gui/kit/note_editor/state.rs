@@ -11,7 +11,7 @@ use crate::gui::theme::{S, Type, TypeFace as _, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _,
     FocusHandle, Focusable as _, Pixels, Point, ScrollHandle, SharedString, Subscription, Window,
-    div, point, prelude::*, px,
+    div, point, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, TextDecoration, TextareaState};
 use splat_content_ui::note_editor::history::{
@@ -307,9 +307,14 @@ impl NoteState {
         (ty, ty.line_px())
     }
 
+    /// The block that the page shows as the text area.
+    pub(super) fn open_seat(&self) -> Option<Seat> {
+        self.model.seat().filter(|_| !self.model.covered())
+    }
+
     fn hole(&self) -> Option<Range<usize>> {
         let (model, source) = (&self.model, self.model.source());
-        let seat = model.seat()?.range();
+        let seat = self.open_seat()?.range();
         let Range { start, end } = model.active_table().unwrap_or(seat);
         let fresh = model
             .fresh_line()
@@ -362,7 +367,7 @@ impl NoteState {
 
     pub(super) fn find_input(&self) -> Option<found::Input> {
         Some(found::Input {
-            range: self.model.seat()?.range(),
+            range: self.open_seat()?.range(),
             cell: self.model.active_cell(),
             projection: self.model.projection().cloned(),
             editor: self.input.clone(),
@@ -390,7 +395,7 @@ impl NoteState {
         if !model.window().holds(at) {
             return None;
         }
-        let at = model.shown(model.seat()?.seat(model.byte(at))?);
+        let at = model.shown(self.open_seat()?.seat(model.byte(at))?);
         self.input.read(cx).range_to_bounds(&(at..at))
     }
 
@@ -445,6 +450,10 @@ impl NoteState {
     }
 
     pub(super) fn caret_line(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        if self.model.head_apart() {
+            let at = self.probe.point(self.model.selection()?.head.get())?;
+            return Some(Bounds::new(at, size(px(0.), Type::Prose.line_px())));
+        }
         let head = self.model.display()?.selection.head.get();
         self.input.read(cx).range_to_bounds(&(head..head))
     }
@@ -477,7 +486,7 @@ impl NoteState {
         let view = self
             .model
             .display()
-            .filter(|_| !self.shown_links.is_empty());
+            .filter(|_| !self.shown_links.is_empty() && !self.model.covered());
         let (input, column) = (self.input.read(cx), self.scroll.bounds());
         let lines = view.and_then(|view| field::AreaLines::visible(input, column, view.text.len()));
         let Some(lines) = lines else { return hints };
@@ -594,6 +603,9 @@ impl Ed<'_, '_> {
     /// Words typed over drawn blocks go in place of all that is selected.
     pub(super) fn type_over(&mut self, words: &str) {
         self.settle();
+        if self.shows_hidden() {
+            return;
+        }
         self.area(|input, window, cx| input.replace_text_in_range(None, words, window, cx));
         self.take(true);
     }
@@ -641,7 +653,6 @@ impl Ed<'_, '_> {
         self.dm(|_| ());
         if held {
             self.pointer = Pointer::Idle;
-            self.remember_drag_folds();
         }
         held
     }

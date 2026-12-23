@@ -1738,6 +1738,69 @@ fn sections_fold() {
     bench.press("escape");
     assert!(bench.focused());
     bench.expect_words(words);
+    // A copy has the words of a closed section. No act takes them away before they show.
+    let end = words.find("bells").unwrap();
+    let drawn = |words: &str| Some(words.replace('#', "").replace("\n ", "\n"));
+    for act in ["ctrl-v", "ctrl-x", "delete", "backspace", "enter", "x"] {
+        let press = |bench: &mut Bench| match act {
+            "x" => bench.type_text(act),
+            _ => bench.press(act),
+        };
+        bench.load(words);
+        bench.select(0..0, false);
+        bench.click("Section: First");
+        let (from, to) = (bench.at(1), bench.at(end));
+        bench.drag(from, to);
+        bench.press("ctrl-c");
+        assert_eq!(bench.clipboard_text(), drawn(&words[1..end]));
+        assert!(!bench.painted("One lantern"), "the page stays as it is");
+        press(&mut bench);
+        assert_eq!((bench.words(), bench.selection()), (words.into(), 1..end));
+        assert!(bench.painted("One lantern") && bench.painted("Two oars"));
+        press(&mut bench);
+        let now = bench.words();
+        assert_eq!(now.contains("One lantern"), act == "ctrl-v", "{act}: {now}");
+    }
+    bench.load(words);
+    bench.select(0..0, false);
+    bench.click("Section: First");
+    let (from, to) = (bench.at(0), bench.at(end));
+    bench.drag(from, to);
+    bench.press("ctrl-a ctrl-c");
+    assert_eq!(bench.clipboard_text(), drawn(words));
+}
+
+/// The blocks that the text area shows as Markdown stay as the page draws them.
+#[test]
+fn a_selection_opens_no_callout_and_no_code() {
+    let mut bench = Bench::new("note-selection-drawn");
+    let words = "First words.\n\n> [!warning] Ice\n> The ice is thin.\n\nLast words.";
+    bench.load(words);
+    for (from, to) in [("First", "thin"), ("Last", "thin")] {
+        let [from, to] = [from, to].map(|words| bench.of(words));
+        let [from, to] = [from, to].map(|at| bench.at(at));
+        bench.drag(from, to);
+        assert!(bench.painted("Ice") && !bench.painted("[!warning]"));
+    }
+    bench.capture("note-editor__22-selection-callout__1200x800");
+    let code = "```\nAsh\n```\n```\nElm\n```";
+    for keys in ["ctrl-c", "backspace", "ctrl-x"] {
+        bench.load(code);
+        bench.select(0..0, false);
+        bench.press("ctrl-a");
+        assert!(bench.painted("Ash") && bench.painted("Elm") && !bench.painted("```"));
+        assert!(bench.focused());
+        bench.press("ctrl-c");
+        assert_eq!(bench.clipboard_text().as_deref(), Some(code));
+        bench.press(keys);
+        bench.type_text("x");
+        bench.type_text("y");
+        bench.expect_words("xy");
+    }
+    // Words of several blocks are no phrase for Find.
+    bench.set("«Ash\n\nElm»");
+    bench.press("ctrl-f");
+    assert!(!bench.shows_text("1 of 1"));
 }
 
 /// A view of one section, and a block that Splat writes, leave the words around them.

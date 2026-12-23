@@ -1063,6 +1063,12 @@ fn a_hold_keeps_the_seat_until_it_ends() {
     model.set_selection(Selection::caret(three + 1));
     model.hold(NoteByte(five + 1), NoteByte(1));
     assert_eq!(model.drawn_selection(), [1..three, three + 11..five + 1]);
+    // At rest with no block to open, the page draws all of them, and the next frame has no work.
+    let code = "```\nAsh\n```\n```\nElm\n```";
+    let mut resting = NoteModel::new(code);
+    resting.set_selection(resting.select(0..code.len(), false));
+    assert!(resting.rest() && resting.covered() && !resting.rest());
+    assert_eq!(resting.drawn_selection().first(), Some(&(0..code.len())));
     // From rest or another block a drag takes a link whole. In the open block or in Source it
     // keeps its exact bytes.
     let label = at("the ford") + 2;

@@ -302,6 +302,8 @@ impl NoteEditor {
     fn area(&self, state: &Entity<NoteState>, frame: &Frame, cx: &mut App) -> AnyElement {
         let editor = state.read(cx);
         let (input, line) = (editor.input.clone(), frame.line);
+        // A selection at rest can have its head outside the text area.
+        let mark = (!editor.model.head_apart()).then(|| field::caret_mark(input.clone()));
         let side = gpui_component::Size::XSmall.input_px();
         let textarea = Textarea::new(&input)
             .appearance(false)
@@ -329,7 +331,7 @@ impl NoteEditor {
             .child(super::on_paint(move |_, window, cx| {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
             }))
-            .child(field::caret_mark(input.clone()))
+            .children(mark)
             .capture_any_mouse_down(move |down, window, cx| {
                 if presses.read(cx).off_open_row(down.position.y) {
                     return window.prevent_default();
@@ -472,6 +474,14 @@ impl NoteEditor {
             reader = reader.on_own_note(move |note, window, cx| on_note(note, window, cx));
         }
         match (seat, area) {
+            // The text area has the keys, and the page draws its block.
+            (None, Some(area)) if model.covered() => {
+                let keys = div().absolute().w_full().h_0().overflow_hidden();
+                let page = div().relative().w_full();
+                page.child(keys.child(area))
+                    .child(reader)
+                    .into_any_element()
+            }
             (None, Some(area)) => {
                 let column = super::v_flex().w_full();
                 let line = div().w_full().max_w(self.prose_measure).child(area);
@@ -695,8 +705,8 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let find = self.find.clone().unwrap_or(editor.search.clone());
         let scroll = editor.scroll.clone();
-        let empty = editor.words.is_empty() && frame.hole.is_none();
-        let (focused, at_rest) = (editor.owns_keys(window, cx), frame.hole.is_none());
+        let (focused, at_rest) = (editor.owns_keys(window, cx), editor.model.seat().is_none());
+        let empty = editor.words.is_empty() && at_rest;
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
         let in_page = self.scroll.is_some() && !scrolls;
         let line = Type::Prose.line_px();

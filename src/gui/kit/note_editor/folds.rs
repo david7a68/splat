@@ -18,9 +18,9 @@ pub(super) struct Kept {
     snapshot: Option<Snapshot>,
     hidden: HiddenSections,
     seen: Option<Seen>,
-    /// What a drag selected over folded sections: a copy leaves these out.
-    drag: Option<(Stamped<Selection>, HiddenSections)>,
 }
+
+const HELD_WORDS: &str = "The selection had a closed section. It is open now. Press again.";
 
 #[cfg(test)]
 impl Kept {
@@ -30,17 +30,6 @@ impl Kept {
 }
 
 impl NoteState {
-    pub(super) fn remember_drag_folds(&mut self) {
-        let hidden = Some(self.folded.hidden.clone()).filter(|hidden| !hidden.is_empty());
-        let selection = self.model.selection().map(|now| self.model.stamp(now));
-        self.folded.drag = selection.zip(hidden);
-    }
-
-    pub(super) fn drag_folds(&self) -> Option<&HiddenSections> {
-        let (selected, hidden) = self.folded.drag.as_ref()?;
-        (self.model.read(selected).copied() == self.model.selection()).then_some(hidden)
-    }
-
     /// The note the folds are for, while the editor holds the same words.
     fn folded_note(&self) -> Option<&Snapshot> {
         self.folded.snapshot.as_ref().filter(|now| {
@@ -107,9 +96,6 @@ impl Ed<'_, '_> {
             self.hide();
             self.folded.seen = Some(self.seen());
         }
-        if self.drag_folds().is_none() {
-            self.folded.drag = None;
-        }
         let (presses, opens) = (self.cx.entity(), self.cx.entity());
         HeadingFolds {
             owner,
@@ -134,6 +120,20 @@ impl Ed<'_, '_> {
                 });
             }),
         }
+    }
+
+    /// For an act that takes the selected words away. `true`: a closed section hid some of them.
+    /// It opens, and the act waits for the next press.
+    pub(super) fn shows_hidden(&mut self) -> bool {
+        let range = self.model.selection().map(Selection::range);
+        let range = range.unwrap_or_default();
+        let hides = |body: &Range<usize>| body.start < range.end && range.start < body.end;
+        let hidden = self.folded.hidden.iter().any(|(_, body)| hides(body));
+        if hidden {
+            self.change_folds(|folds, now, drawn| folds.open_at(range, now.words.len(), drawn));
+            self.say_at_caret(HELD_WORDS);
+        }
+        hidden
     }
 
     fn change_folds(

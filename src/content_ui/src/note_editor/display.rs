@@ -1,7 +1,7 @@
 //! The text area holds displayed text. All else holds bytes of the note's Markdown.
 use super::history::{Edit, Joining, LinkEdit};
 use super::markdown_keys::{Declared, Proposal, bare_line};
-use super::projection::{Projection, copy_except};
+use super::projection::Projection;
 use super::reader::{CODE, EMPHASIS, STRONG, STRUCK, accepts};
 use super::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View, ViewSelection,
@@ -36,7 +36,7 @@ impl<'a> CopiedNote<'a> {
             return NotePaste::Link(edit);
         }
         let same = model
-            .copied(std::iter::empty())
+            .copied()
             .is_some_and(|(text, markdown)| self.text == Some(&text) && self.markdown == markdown);
         NotePaste::Words(self.text.filter(|_| same).unwrap_or(self.markdown))
     }
@@ -370,36 +370,22 @@ impl NoteModel {
         }))
     }
 
-    pub fn copy_with_metadata(
-        &self,
-        hidden: impl Iterator<Item = Range<usize>>,
-    ) -> Option<(String, String)> {
-        let (text, markdown) = self.copied(hidden)?;
+    pub fn copy_with_metadata(&self) -> Option<(String, String)> {
+        let (text, markdown) = self.copied()?;
         Some((text, format!("{NOTE_CLIPBOARD}{markdown}")))
     }
 
     pub fn cut_markdown(&self) -> Option<String> {
-        let (_, markdown) = self.copied(std::iter::empty())?;
+        let (_, markdown) = self.copied()?;
         Some(markdown)
     }
 
-    fn copied(&self, hidden: impl Iterator<Item = Range<usize>>) -> Option<(String, String)> {
-        let view = self.view()?;
+    fn copied(&self) -> Option<(String, String)> {
+        let (view, map) = (self.view()?, self.projection()?);
         let range = view.selection.range();
-        let start = self.seat()?.start.0;
-        let omit: Vec<_> = hidden
-            .map(|body| body.start.saturating_sub(start)..body.end.saturating_sub(start))
-            .filter(|body| body.start < range.end && range.start < body.end)
-            .collect();
-        let folded = !omit.is_empty();
-        let Some(map) = self.projection() else {
-            let text = folded.then(|| copy_except(view.text, range, omit))?;
-            return Some((text.clone(), text));
-        };
-        let shown = |r: &Range<usize>| map.shown(r.start)..map.shown(r.end);
-        let text = copy_except(map.text(), shown(&range), omit.iter().map(shown));
-        let markdown = map.copied(view.text, range, omit);
-        (folded || (!text.is_empty() && markdown != text)).then_some((text, markdown))
+        let text = map.text()[map.shown(range.start)..map.shown(range.end)].to_owned();
+        let markdown = map.copied(view.text, range);
+        (!text.is_empty() && markdown != text).then_some((text, markdown))
     }
 
     pub(super) fn take_display(

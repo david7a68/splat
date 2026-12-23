@@ -626,7 +626,8 @@ impl NoteModel {
             return Vec::new();
         };
         let selection = open.selection.range();
-        let seat = open.seat.map_or(selection.end..selection.end, Seat::range);
+        let seat = open.seat.filter(|_| !self.covered());
+        let seat = seat.map_or(selection.end..selection.end, Seat::range);
         [
             selection.start..selection.end.min(seat.start),
             selection.start.max(seat.end)..selection.end,

@@ -79,7 +79,7 @@ impl NoteState {
 
     /// The heights at which the text area has the byte.
     pub(super) fn open_heights(&self, cx: &App) -> Option<Range<Pixels>> {
-        self.model.seat()?;
+        self.open_seat()?;
         let area = self.input.read(cx).input_bounds();
         let (top, bottom) = (area.top(), area.bottom());
         let row = self.probe.open_row().unwrap_or(top..bottom);
@@ -126,7 +126,7 @@ impl NoteState {
     /// The byte of the note under a point: of the open block, else of the drawn block nearest.
     fn pointed(&self, position: Point<Pixels>, cx: &App) -> Option<Hit> {
         let (model, input, column) = (&self.model, self.input.read(cx), self.scroll.bounds());
-        let area = model.seat().map(|seat| (seat, input.input_bounds()));
+        let area = self.open_seat().map(|seat| (seat, input.input_bounds()));
         let open = self.open_heights(cx);
         let (top, bottom) = self.extent(self.probe.document_extent(), cx)?;
         if position.y < top {
@@ -193,7 +193,7 @@ impl NoteState {
             return Some((self.now(at)?, mark(caret)));
         }
         let at = *model.read(&hit.at)?;
-        if let Some(offset) = model.seat().and_then(|seat| seat.seat(at)) {
+        if let Some(offset) = self.open_seat().and_then(|seat| seat.seat(at)) {
             let (offset, input) = (model.shown(offset), self.input.read(cx));
             // The end of a wrapped row has the byte of the next row's start.
             if hit.line_end

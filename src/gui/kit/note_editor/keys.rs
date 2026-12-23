@@ -41,6 +41,7 @@ pub(super) enum Key {
     Menu,
     Table(Insert),
     Native,
+    Line,
     Edge(Toward, Reach, Over),
     Backspace(Reach),
     LineStart,
@@ -88,6 +89,19 @@ impl Ed<'_, '_> {
             _ => self.settle(),
         }
         self.pointer = Pointer::Idle;
+        let takes = matches!(
+            key,
+            Key::Cut
+                | Key::Paste
+                | Key::PastePlain
+                | Key::Backspace(_)
+                | Key::Edge(_, _, Over::Delete)
+                | Key::Line
+                | Key::Markdown(MarkdownKey::Enter)
+        );
+        if takes && self.shows_hidden() {
+            return true;
+        }
         let cell = self.model.active_cell();
         let out = matches!(
             key,
@@ -115,7 +129,7 @@ impl Ed<'_, '_> {
                 self.fold_key(fold);
                 true
             }
-            Key::Native => {
+            Key::Native | Key::Line => {
                 self.dm(NoteModel::stop_waiting);
                 false
             }
@@ -192,11 +206,7 @@ impl Ed<'_, '_> {
             }
             Key::Swallow => true,
             Key::Copy => {
-                let hidden = self.drag_folds().into_iter().flat_map(|sections| {
-                    let bodies = sections.iter().map(|(_, body)| body.clone());
-                    bodies.collect::<Vec<_>>()
-                });
-                let Some((text, metadata)) = self.model.copy_with_metadata(hidden) else {
+                let Some((text, metadata)) = self.model.copy_with_metadata() else {
                     return false;
                 };
                 let item = ClipboardItem::new_string_with_metadata(text, metadata);
@@ -727,7 +737,7 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>, in_tile: bool) -> Div 
         .capture_action(move |action: &library::Enter, window, cx| {
             let key = match action {
                 action if action.secondary => Key::FollowLink,
-                action if action.shift => Key::Native,
+                action if action.shift => Key::Line,
                 _ => Key::Markdown(MarkdownKey::Enter),
             };
             on_key(&enters, key, window, cx);

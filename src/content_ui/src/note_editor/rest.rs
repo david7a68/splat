@@ -1,12 +1,9 @@
 //! A selection over several blocks at rest: each block stays as the page draws it, and the text
 //! area holds the block of the selection's head.
-use super::{BlockKind, Hold, NoteByte, NoteModel, Open, Seat, Selection, Toward, derived, owner};
-
-/// The text area shows such a block as its Markdown.
-const fn literal(kind: BlockKind) -> bool {
-    use BlockKind::{Code, Html, Managed, Rule, Table};
-    matches!(kind, Code | Html | Managed | Rule | Table)
-}
+use super::callout::callout;
+use super::{
+    BlockKind, Hold, NoteByte, NoteModel, Open, Seat, Segment, Selection, Toward, derived, owner,
+};
 
 impl NoteModel {
     /// The next act opens the selected blocks again (`settle`). `true`: they rest from now on.
@@ -22,9 +19,7 @@ impl NoteModel {
         }
         // An act on the selection takes both marks of a pair, or neither.
         let selection = self.drawn_range(selection.anchor.0, selection.head.0, None);
-        let Some(seat) = self.rest_seat(selection) else {
-            return false;
-        };
+        let seat = self.rest_seat(selection);
         if self.seat() != Some(seat) {
             self.projection.take();
         }
@@ -36,29 +31,45 @@ impl NoteModel {
         true
     }
 
+    /// The text area shows this block as its Markdown.
+    fn shows_marks(&self, block: &Segment) -> bool {
+        use BlockKind::{Code, Html, Managed, Rule, Table};
+        matches!(block.kind, Code | Html | Managed | Rule | Table)
+            || callout(&self.source[block.text.clone()]).is_some()
+    }
+
     /// The block of the head, or the block nearest to it that has the same look when it is open.
-    fn rest_seat(&self, selection: Selection) -> Option<Seat> {
+    fn rest_seat(&self, selection: Selection) -> Seat {
         let segments = &self.split.segments;
         let [first, last] = [selection.anchor, selection.head].map(|at| owner(segments, at.0));
         let mut blocks = segments[first.min(last)..=first.max(last)].iter();
-        let drawn = |block: &&super::Segment| !literal(block.kind);
+        let drawn = |block: &&Segment| !self.shows_marks(block);
         let block = match selection.reversed() {
             true => blocks.find(drawn),
             false => blocks.rfind(drawn),
-        }?;
+        };
+        let block = block.unwrap_or(&segments[last]);
         let caret = selection.head.0.clamp(block.words_start(), block.text.end);
-        Some(derived(segments, Selection::caret(caret)))
+        derived(segments, Selection::caret(caret))
+    }
+
+    /// At rest, the page draws the block of the text area too: no selected block has the same look
+    /// when it is open.
+    pub fn covered(&self) -> bool {
+        let seat = self.seat().filter(|_| self.resting());
+        seat.is_some_and(|seat| self.shows_marks(self.owner(seat.start.0)))
     }
 
     pub fn resting(&self) -> bool {
         self.open.is_some_and(|open| open.hold == Hold::Rest)
     }
 
-    /// At rest, the head is in a block that has no text area.
+    /// At rest, the text area does not show the head.
     pub fn head_apart(&self) -> bool {
         let block = |at: NoteByte| owner(&self.split.segments, at.0);
         let ends = self.seat().zip(self.selection());
-        self.resting() && ends.is_some_and(|(seat, now)| block(seat.start) != block(now.head))
+        let other = |(seat, now): (Seat, Selection)| block(seat.start) != block(now.head);
+        self.resting() && (self.covered() || ends.is_some_and(other))
     }
 
     /// The resting selection with its head one letter or one word on. A pair of marks, a row of a
@@ -81,7 +92,7 @@ impl NoteModel {
             Toward::Start => at.checked_sub(1).map_or(0, |at| segments[at].text.end),
             Toward::End => segments
                 .get(at + 1)
-                .map_or(self.source.len(), super::Segment::words_start),
+                .map_or(self.source.len(), Segment::words_start),
         });
         let next = self.byte(next).0;
         let over = self.drawn_range(now.head.0, next, None).range();
