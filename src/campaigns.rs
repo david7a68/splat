@@ -205,13 +205,6 @@ impl Campaigns {
         self.manifest_errors.get(&id).map(String::as_str)
     }
 
-    /// The fault of the settings file, then of each `Campaign.md`, in the order of the list.
-    pub fn read_faults(&self) -> impl Iterator<Item = &str> {
-        let campaigns = self.data.campaigns.iter();
-        let manifests = campaigns.filter_map(|campaign| self.manifest_error(campaign.id));
-        self.error.as_deref().into_iter().chain(manifests)
-    }
-
     pub fn editing(&self) -> Option<Uuid> {
         match self.owner {
             FormOwner::Details(id) => Some(id),

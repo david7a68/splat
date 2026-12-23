@@ -22,11 +22,11 @@ pub struct State {
     pub(crate) reveal: Option<Reveal>,
     pub(crate) recording: recording::State,
 }
-/// The DM asked for Reload from disk. What came of it is read from the app at each draw.
+/// The DM asked for Reload from disk.
 struct Reload {
     campaign: Option<uuid::Uuid>,
-    /// Splat has still to read the list of campaigns.
-    list_waits: bool,
+    /// `Splat read the files again at 13:02.`, or what it did not read.
+    done: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,11 +67,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     let here = tab == Some(crate::SettingsTab::Account);
     let asked = &mut root.pages.settings.reload;
     asked.take_if(|asked| !here || asked.campaign != open);
-    let waits = asked.as_ref().is_some_and(|asked| asked.list_waits);
-    if waits && root.app.blocked_switch().is_none() {
-        reload(root);
-        kit::refresh_next_frame(window);
-    }
     root.app.campaigns.poll_folder();
     archives::poll(root, kit::menu::any_open(window, cx));
 }
@@ -218,34 +213,33 @@ pub(crate) fn render_account(
 }
 
 fn reload(root: &mut SplatRoot) {
-    let list_waits = root.app.reload_from_disk();
+    let done = match root.app.reload_from_disk() {
+        Some(held) => format!(
+            "Splat read the files of the open campaign, but not the list of campaigns. \
+             {held} Then reload again."
+        ),
+        None => {
+            let minute: String = crate::hermetic::local_clock().chars().take(5).collect();
+            format!("Splat read the files again at {minute}.")
+        }
+    };
     archives::rescan(root);
     root.pages.settings.reload = Some(Reload {
         campaign: root.app.campaigns.active_id(),
-        list_waits,
+        done,
     });
 }
 
-/// The line under Reload from disk: the faults that stand now, and success only without one.
-fn reload_words(root: &SplatRoot) -> String {
-    let Some(asked) = &root.pages.settings.reload else {
-        return "Splat reads changed files again when you come back to its window. \
-                Use this if a change does not show."
-            .into();
-    };
-    if root.app.lookup.updating_index() {
-        return "Reading the files…".into();
-    }
-    match root.app.read_faults().as_slice() {
-        [] if asked.list_waits => format!(
-            "Splat read the files of the open campaign, but not the list of campaigns. {}",
-            root.app.blocked_switch().unwrap_or_default()
-        ),
-        [] => "Splat read the files again.".into(),
-        [fault] => (*fault).to_owned(),
-        [fault, more @ ..] => {
-            format!("{}. And {} more.", fault.trim_end_matches('.'), more.len())
+/// The line under Reload from disk. A file that Splat cannot read is named at its own place.
+fn reload_words(root: &SplatRoot) -> &str {
+    let lookup = &root.app.lookup;
+    match &root.pages.settings.reload {
+        None => {
+            "Splat reads changed files again when you come back to its window. \
+             Use this if a change does not show."
         }
+        Some(_) if lookup.updating_index() => "Reading the files…",
+        Some(asked) => lookup.error.as_ref().unwrap_or(&asked.done),
     }
 }
 
@@ -267,7 +261,7 @@ fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
         .child(root.touchpad_control(cx))
         .child(kit::gap(S))
         .child(kit::button::line([reload]))
-        .child(kit::help(reload_words(root)))
+        .child(kit::help(reload_words(root).to_owned()))
 }
 
 fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {

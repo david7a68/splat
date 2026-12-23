@@ -2067,10 +2067,10 @@ fn package_about() {
     let broken = manifest.replace("splat_kind: package", "splat_kind: [");
     std::fs::write(&path, &broken).unwrap();
     shell.focus_window_again();
-    let answer = shell.reload_from_disk();
-    assert!(answer.contains("Package.md"), "{answer}");
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     shell.click("Campaign");
     shell.expect_campaign_content();
+    shell.expect_contains("Emberfall Watch: Package.md cannot be read");
     let open = "Open Emberfall Watch in Library";
     shell.click(open);
     loaded(&mut shell);
@@ -2089,7 +2089,7 @@ fn package_about() {
     shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(!shell.has_target(open));
-    assert_eq!(shell.reload_from_disk(), "Splat read the files again.");
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     shell.press("alt-left alt-left");
     shell.click("Undo write Package.md");
     loaded(&mut shell);

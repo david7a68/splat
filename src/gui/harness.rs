@@ -1515,6 +1515,8 @@ impl Shell {
         );
     }
 
+    pub(crate) const RELOADED: &str = "Splat read the files again at 19:00.";
+
     /// Press Reload from disk in Settings. Gives the line under it.
     #[track_caller]
     pub(crate) fn reload_from_disk(&mut self) -> String {

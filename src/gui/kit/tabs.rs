@@ -156,15 +156,18 @@ impl Segmented {
         self.list_button().width(window)
     }
 
-    fn list(&self, chosen: Option<&FocusHandle>) -> super::MenuButton {
+    fn list(&self, focus: &[FocusHandle]) -> super::MenuButton {
         let mut button = self.list_button();
-        button.press.keyboard = chosen.cloned();
+        button.press.keyboard = focus.get(self.chosen).or(focus.first()).cloned();
         let list = super::MenuButton::new((self.id.clone(), "list"), button);
         let tabs = self.options.iter().enumerate().map(|(at, (key, words))| {
             let select = self.on_select.clone().filter(|_| at != self.chosen);
+            let tab = focus[at].clone();
             super::MenuItem::keyed(key.clone(), words.clone())
                 .checked(at == self.chosen)
                 .on_click(move |_, window, cx| {
+                    // Also after a click, as on a tab in the row.
+                    window.focus(&tab, cx);
                     if let Some(select) = &select {
                         select(&at, window, cx);
                     }
@@ -278,8 +281,7 @@ impl RenderOnce for Segmented {
             .flex_wrap()
             .on_key_down(keys);
         if self.listed {
-            let chosen = focus.get(self.chosen).or(focus.first());
-            return frame.child(self.list(chosen));
+            return frame.child(self.list(&focus));
         }
         let segments = self
             .options

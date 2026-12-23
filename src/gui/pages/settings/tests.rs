@@ -68,16 +68,14 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     shell.click("id:active-campaign");
     shell.click(crate::gui::harness::Query::menu("Back to fight"));
     assert_eq!(shell.page(), Page::Run);
-    // The fight holds the list of campaigns. When it ends, Splat reads the list without a press.
+    // The fight holds the list of campaigns.
     let other = shell.read_app(|app| app.campaigns.all()[1].clone());
     let manifest = other.path.join("Campaign.md");
     let words = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, words.replace(&other.name, "Renamed outside")).unwrap();
     let answer = shell.reload_from_disk();
-    assert!(
-        answer.contains("but not the list of campaigns.") && answer.ends_with(reason),
-        "{answer}"
-    );
+    let held = format!("but not the list of campaigns. {reason} Then reload again.");
+    assert!(answer.ends_with(&held), "{answer}");
     let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all()[1].name.clone());
     assert_eq!(name(&mut shell), other.name);
     shell.update(|root, _, cx| {
@@ -85,8 +83,15 @@ fn switcher_and_folder_locks_name_the_available_exit() {
         root.app.close_shown_run(&campaign);
         cx.notify();
     });
-    shell.expect_words("Splat read the files again.");
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     assert_eq!(name(&mut shell), "Renamed outside");
+    assert!(!shell.shows_text("Folder missing"));
+    std::fs::rename(&other.path, other.path.with_extension("away")).unwrap();
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
+    assert!(
+        shell.shows_text("Folder missing"),
+        "in the row of the campaign"
+    );
 }
 
 fn after_the_account_steps(shell: &mut Shell) {

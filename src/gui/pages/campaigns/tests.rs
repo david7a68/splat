@@ -109,9 +109,9 @@ fn link_and_folder() {
         (Some(other), "Leave this draft".to_owned())
     );
     std::fs::write(moved.join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
-    let answer = shell.reload_from_disk();
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     let fault = shell.read_app(|app| app.campaigns.manifest_error(first).unwrap().to_owned());
-    assert_eq!(answer, fault, "one fault, once");
+    assert!(shell.shows_text(&fault), "in the row of the campaign");
     shell.click("Campaign");
     assert!(shell.shows_text(&fault));
 }
@@ -546,10 +546,9 @@ fn packages_repair_an_invalid_note() {
     std::fs::write(&file, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
     shell.click(&format!("id:content-use-{marches}"));
-    // Splat stays in front, as when a sync writes. The choices stay. They hold the list of
-    // campaigns, and a file that Splat cannot read comes before that.
-    let answer = shell.reload_from_disk();
-    assert!(answer.contains(BROKEN), "{answer}");
+    // Splat stays in front, as when a sync writes. The choices stay.
+    let held = "but not the list of campaigns.";
+    assert!(shell.reload_from_disk().contains(held));
     let away = active.path.with_extension("away");
     std::fs::rename(&active.path, &away).unwrap();
     let answer = shell.reload_from_disk();
@@ -557,8 +556,9 @@ fn packages_repair_an_invalid_note() {
         answer.ends_with("It was moved or deleted outside Splat."),
         "{answer}"
     );
+    assert!(shell.shows_text("Folder missing"));
     std::fs::rename(&away, &active.path).unwrap();
-    assert!(shell.reload_from_disk().contains(BROKEN));
+    assert!(shell.reload_from_disk().contains(held));
     shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(shell.read_app(|app| app.campaign_content.dirty()));
@@ -583,7 +583,7 @@ fn packages_repair_an_invalid_note() {
     shell.click("Campaign");
     shell.expect_campaign_content();
     assert!(!shell.has_target("Repair Broken.md in Library"));
-    assert_eq!(shell.reload_from_disk(), "Splat read the files again.");
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
 }
 
 fn checked(shell: &mut Shell) {

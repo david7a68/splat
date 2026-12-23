@@ -649,6 +649,7 @@ fn the_pages_share_one_header() {
         shell.click_through(&["id:active-campaign", "Close campaign"]);
         shell.show_page(Page::World);
         header(shell, "no campaign", "No campaign open");
+        shell.expect_unclipped("Open a campaign");
         shown
     });
     let all = [(true, true); 2];
@@ -658,12 +659,12 @@ fn the_pages_share_one_header() {
     let mut shell = Shell::sized("gpui-header-forms", Seed::Campaign, 1060., 640.);
     shell.press("ctrl-k");
     let rows = walk_settings_tabs(&mut shell);
-    assert_eq!(rows, [true, false, true, false, true, false]);
+    assert_eq!(rows, [true, false, true, false, true, false, true, false]);
 }
 
 /// Each way to the other tab, from a field and from a tab, takes the keyboard to the chosen tab.
 /// Gives where the tabs are a row, and not a drop-down.
-fn walk_settings_tabs(shell: &mut Shell) -> [bool; 6] {
+fn walk_settings_tabs(shell: &mut Shell) -> [bool; 8] {
     const LIST: &str = "id:settings-tabs-list-button";
     shell.click_through(&["Settings", "Add another campaign"]);
     let [account, recording] = [SettingsTab::Account, SettingsTab::Recording];
@@ -674,16 +675,21 @@ fn walk_settings_tabs(shell: &mut Shell) -> [bool; 6] {
         ("left", account),
         ("enter down enter", recording),
         ("left", account),
+        ("mouse", recording),
+        ("left", account),
     ];
     let rows = walk.map(|(keys, tab)| {
-        // Enter opens the drop-down. A row has the arrows alone.
-        let opens = keys.starts_with("enter") && shell.has_target(LIST);
-        let keys = if keys.starts_with("enter") && !opens {
-            "right"
-        } else {
-            keys
-        };
-        shell.press(keys);
+        let list = shell.has_target(LIST);
+        match keys {
+            "mouse" if list => {
+                shell.click(LIST);
+                shell.click(Query::menu(tab.label()));
+            }
+            "mouse" => shell.click(Query::under("settings-tabs", tab.label())),
+            // Enter opens the drop-down. A row has the arrows alone.
+            "enter down enter" if !list => shell.press("right"),
+            _ => shell.press(keys),
+        }
         assert!(shell.read_app(|app| app.settings_tab) == tab, "{keys}");
         let row = !shell.has_target(LIST);
         let at = match row {
@@ -841,15 +847,18 @@ fn the_switcher_lists_and_changes_the_campaign() {
     let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.form_words().0.to_owned());
     assert_eq!(name(&mut shell), "Harbor draft");
     shell.click("Discard");
-    let success = "Splat read the files again.";
-    assert_eq!(shell.reload_from_disk(), success);
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     assert!(!shell.has_target("Switch failed"));
     shell.replace_in("Campaign name", "Second draft");
     shell.click("Discard");
-    assert_eq!(shell.reload_line(), success);
+    assert_eq!(shell.reload_line(), Shell::RELOADED);
     let emberfall = switch(&mut shell, EMBERFALL);
     assert_eq!(shell.page(), Page::Settings);
-    assert_ne!(shell.reload_line(), success, "that was the other campaign");
+    assert_ne!(
+        shell.reload_line(),
+        Shell::RELOADED,
+        "that was the other campaign"
+    );
     data.active_campaign_id = Some(emberfall);
     assert_eq!(read(&settings), data);
     shell.click_through(&["id:active-campaign", "Close campaign"]);

@@ -684,29 +684,16 @@ impl Splat {
     }
 
     /// Reads every file again, as **Reload from disk** in Settings asks. Drafts stay. The list of
-    /// campaigns can change the open one, so it waits while something holds that campaign. Then
-    /// the answer is true.
-    fn reload_from_disk(&mut self) -> bool {
-        let list_waits = self.blocked_switch().is_some();
-        if !list_waits {
+    /// campaigns can change the open one, so what holds that campaign keeps the list from being
+    /// read. The answer says what.
+    fn reload_from_disk(&mut self) -> Option<&'static str> {
+        let held = self.blocked_switch();
+        if held.is_none() {
             self.campaigns.reload_from_disk();
         }
         self.check_files();
         self.read_files_again();
-        list_waits
-    }
-
-    /// What Splat cannot read now, each fault once: the list of campaigns, then the notes.
-    fn read_faults(&self) -> Vec<&str> {
-        let mut faults: Vec<_> = self.campaigns.read_faults().collect();
-        let list = faults.len();
-        for fault in self.lookup.read_faults() {
-            // The list of campaigns puts the folder before the words of the same file.
-            if !faults[..list].iter().any(|known| known.ends_with(fault)) {
-                faults.push(fault);
-            }
-        }
-        faults
+        held
     }
 
     fn read_files_again(&mut self) {
