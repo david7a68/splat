@@ -585,16 +585,28 @@ fn last_time(
 
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let name = root.app.sessions.note_name();
-    let status = root.app.sessions.gv_note_status();
+    let sessions = &root.app.sessions;
+    let name = sessions.note_name();
+    let status = sessions.gv_note_status();
     let status = status.map(|status| kit::status(&kit::Status::of(&status)));
-    let title = kit::h_flex()
-        .gap(L)
+    let has_draft = sessions.gv_has_draft();
+    // The offer to resume names its own session and says the same.
+    let offered = sessions.resume_offer().map(|offer| offer.session);
+    let missing = sessions.gv_selected().filter(|_| !has_draft);
+    let missing = missing.filter(|id| offered != Some(*id)).map(|id| {
+        let name = sessions.gv_name_of(id).map(|name| format!("“{name}”"));
+        let name = name.unwrap_or_else(|| "this session".to_owned());
+        let words = format!("Splat cannot find the note of {name}.");
+        kit::Message::new(kit::Tone::Warning, words)
+    });
+    let title = kit::wrapping_row()
+        .gap_x(L)
+        .gap_y(XS)
         .flex_1()
         .children(name.map(|name| kit::text(Type::Title, c.text, name)))
         .children(status)
+        .children(missing)
         .children(super::planner::resume_message(root, cx));
-    let has_draft = root.app.sessions.gv_has_draft();
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx).0);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     let body = div().size_full().children(editor);

@@ -1158,7 +1158,7 @@ impl CampaignLinks {
             (drafts.names.clone(), (host.clone(), kind, task))
         });
         let shown = kit::world_type::Place::Id(place.get());
-        let choices = super::pages::world::reader::place_choices(Uuid::nil());
+        let choices = super::pages::world::reader::new_place_choices(Uuid::nil());
         let choose = move |_: &mut SplatRoot, picked| {
             place.set(picked);
             if let Some((names, key)) = &saved
@@ -1175,10 +1175,7 @@ impl CampaignLinks {
 
     pub fn destination(&self, name: &str, kind: &WorldType) -> Result<String, String> {
         let index = self.loaded()?;
-        let path = crate::world::new_entry_path(Some(&index), name, kind);
-        if let Some(problem) = crate::world::entry_path_problem(&index, &path) {
-            return Err(problem);
-        }
+        let path = crate::world::destination(&index, name, kind)?;
         Ok(match crate::world::template_hint(&index, kind) {
             Some(template) => format!("{path} · {template}"),
             None => path,

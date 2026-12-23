@@ -98,6 +98,24 @@ impl RenderOnce for NavItem {
         } else {
             item
         };
+        // A press hides the hint until the pointer leaves, so it never covers the page it opened.
+        let quiet = ElementId::from((self.press.id.clone(), "quiet"));
+        let quiet = window.use_keyed_state(quiet, cx, |_, _| false);
+        if *quiet.read(cx) {
+            self.press.hint = None;
+        }
+        if let Some(click) = self.press.on_click.take() {
+            let quiet = quiet.clone();
+            self.press.on_click = Some(std::rc::Rc::new(move |event, window, cx| {
+                quiet.write(cx, event.mouse_position().is_some());
+                click(event, window, cx);
+            }));
+        }
+        let item = item.on_hover(move |over, _, cx| {
+            if !over {
+                quiet.write(cx, false);
+            }
+        });
         let item = self.press.on(item, window, cx);
         match self.count {
             Some(count) => h_flex()

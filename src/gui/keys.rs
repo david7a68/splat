@@ -7,8 +7,8 @@ use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, Surface, pages, places};
 use crate::{CloseState, Page};
 use gpui::{
-    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
-    Window, actions, div, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Window, actions, div, px,
 };
 
 actions!(app_keys, [NewItem, EntrySource]);
@@ -52,7 +52,7 @@ kit::key_table::actions! {
     }
 }
 
-const NEW: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("n")], "Open the New form");
+const NEW: KeyRow<()> = KeyRow::new((), &[kit::new_key::CHORD], "Press New");
 const SOURCE: KeyRow<()> = KeyRow::new((), &[Chord::Ctrl("e")], "Switch between Read and Source");
 
 /// The pages in the rail's order. Ctrl+digit and Alt+digit are the DM screen's and the run's.
@@ -129,7 +129,8 @@ pub(crate) fn bind(cx: &mut App) {
     cx.bind_keys(all);
 }
 
-pub(crate) fn page_sections(page: Page) -> Vec<Section> {
+/// `new` is what Ctrl+N does on the page, if it does something.
+fn page_sections(page: Page, new: Option<SharedString>) -> Vec<Section> {
     use kit::key_list::{ORDER_KEYS, TREE_KEYS};
     let mut sections = match page {
         Page::Run => pages::run::key_sections(),
@@ -156,17 +157,16 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
     if matches!(page, Page::World | Page::Sessions) {
         sections.push(pages::canvas::key_section());
     }
-    if let Some(action) = pages::new_item(page) {
-        let words = action.label;
-        let new = KeyRow { words, ..NEW };
-        match page {
-            Page::Sessions => sections[0].push(&new),
-            Page::Library => sections.push(Section::new("In the Library", &[new, SOURCE])),
-            Page::Encounters => sections.push(Section::new("On Encounters", &[new])),
-            Page::World => sections.push(Section::new("On World", &[new])),
-            Page::Timeline => sections.push(Section::new("On Timeline", &[new])),
-            _ => sections.push(Section::new("On Party", &[new])),
-        }
+    let mut own = match page {
+        Page::Screen | Page::Sessions => sections.remove(0),
+        Page::Library => Section::new("In the Library", &[SOURCE]),
+        page => Section::new::<()>(format!("On {}", page.name()), &[]),
+    };
+    if let Some(words) = new {
+        own.push_words(&NEW, words);
+    }
+    if own.lines().next().is_some() {
+        sections.insert(0, own);
     }
     sections
 }
@@ -175,15 +175,20 @@ pub(super) const NOTES_SETUP: &str = "Open or add a campaign to take notes";
 
 #[cfg(test)]
 pub(crate) fn sections(page: Page) -> Vec<Section> {
-    panel_sections(Some(page), true)
+    panel_sections(Some(page), Some("New".into()), true)
 }
 
-fn panel_sections(page: Option<Page>, campaign_open: bool) -> Vec<Section> {
+fn panel_sections(
+    page: Option<Page>,
+    new: Option<SharedString>,
+    campaign_open: bool,
+) -> Vec<Section> {
     let mut common = APP_KEYS.to_vec();
     if !campaign_open && let Some(row) = common.iter_mut().find(|row| row.action == AppKey::Notes) {
         row.words = NOTES_SETUP;
     }
-    let mut all = page.map(page_sections).unwrap_or_default();
+    let own = page.map(|page| page_sections(page, new));
+    let mut all = own.unwrap_or_default();
     all.push(
         Section::new("On every page", &common)
             .orders(ORDERED)
@@ -301,16 +306,22 @@ pub(crate) fn layer(
         return None;
     }
     let left = root.rail_width(window, cx);
-    let panel = panel(root, window.viewport_size().width - left, cx);
+    let new = kit::new_key::words(window, cx);
+    let panel = panel(root, new, window.viewport_size().width - left, cx);
     let id = PANEL.into();
     let layer = kit::menu::layer_for(&id, panel, window, cx);
     let origin = div().absolute().left(left).top(S * 2.0).w(px(0.0));
     Some(origin.child(layer).into_any_element())
 }
 
-fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn panel(
+    root: &SplatRoot,
+    new: Option<SharedString>,
+    room: gpui::Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let campaign = root.app.campaigns.active_id().is_some();
-    let mut keys = panel_sections(root.app.content_page(), campaign);
+    let mut keys = panel_sections(root.app.content_page(), new, campaign);
     let note = keys
         .iter()
         .position(|section| section.heading == "In a note");
