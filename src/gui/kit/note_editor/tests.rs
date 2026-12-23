@@ -2535,7 +2535,7 @@ fn tables_by_the_mouse() {
             assert_eq!(bench.cell(), Some(cell), "{row}");
         }
     }
-    // A drag from there, or to there, has the whole row.
+    // A drag from there has the whole row.
     bench.select(0..0, false);
     let y = bench.cell_at("Bell").y;
     let frame = bench.expect_bounds("Note editor", "the frame");
@@ -2546,15 +2546,38 @@ fn tables_by_the_mouse() {
     let (left, right) = (point(frame.left() + px(3.), y), point(margin, y));
     for (side, open) in [(left, false), (left, true), (right, false), (right, true)] {
         for (outside, selected) in [(above, tonight..next), (below, row..at_dawn)] {
-            for (from, to) in [(side, outside), (outside, side)] {
-                bench.select(0..0, false);
-                bench.click_at(if open { gate } else { dawn });
-                bench.drag(from, to);
-                assert_eq!(bench.selection(), selected, "{open}: {from:?} to {to:?}");
-            }
+            bench.select(0..0, false);
+            bench.click_at(if open { gate } else { dawn });
+            bench.drag(side, outside);
+            assert_eq!(
+                bench.selection(),
+                selected,
+                "{open}: {side:?} to {outside:?}"
+            );
         }
     }
     bench.select(0..0, false);
+    // A drag ends at the letter of the open heading directly above a table.
+    let bells = "Ring the bell and wait. ".repeat(12);
+    let mut tall = linked("note-table-tall-row", 960., 800.);
+    tall.load(&format!(
+        "## Tonight\n| Post | Signal |\n| --- | --- |\n| North gate | {bells}|\n\nAt dawn"
+    ));
+    tall.click_word("Tonight");
+    let [tonight, at_dawn] = ["night", "dawn"].map(|words| tall.of(words));
+    let [above, below] = [tonight, at_dawn].map(|at| tall.at(at));
+    tall.drag(below, above);
+    assert_eq!(tall.selection(), tonight..at_dawn);
+    // One out of the open cell, down to the last line of its neighbour, goes to the end of the cell.
+    tall.select(0..0, false);
+    let [post, bell] =
+        ["North gate", bells.trim_end()].map(|words| tall.text_bounds(|drawn| drawn == words));
+    let post = post.expect("the open cell").origin + point(px(12.), px(8.));
+    let bell = bell.expect("the tall cell").bottom_right() - point(px(20.), px(4.));
+    tall.click_at(post);
+    let (from, end) = (tall.selection().start, tall.of(" | Ring"));
+    tall.drag(post, bell);
+    assert_eq!((from < end, tall.selection()), (true, from..end));
     // The open cell counts only on its own row.
     let mut short = linked("note-table-short-row", 960., 800.);
     short.load("| Watch | Post |\n| --- | --- |\n| First |\n| Second | East |");

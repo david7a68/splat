@@ -2483,13 +2483,14 @@ fn two_editors_share_one_draft() {
         shell.expect_note(&format!("{title}{after}"), keys);
     }
     // Other words come in with the end of their own title.
-    let dated = format!("{title}{}\n\nAsh and elm.", note.date);
-    for words in [format!("{title}Ash and elm."), dated] {
+    // Nothing of the old words is left, so the caret is after the new ones. Then only the date is new.
+    let ash = "Ash and elm.";
+    let dated = format!("{title}{}\n\n{ash}", note.date);
+    for (words, rest) in [(format!("{title}{ash}"), ""), (dated, ash)] {
         set_note(&mut shell, &words);
-        let start = words.len() - "Ash and elm.".len();
-        assert!(shell.inspect(|cx| page.caret(cx)) >= start);
+        assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], rest);
         shell.press("ctrl-home");
-        assert_eq!(shell.inspect(|cx| page.caret(cx)), start);
+        assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], ash);
     }
 }
 

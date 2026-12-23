@@ -416,7 +416,15 @@ impl Presses {
         position: Point<Pixels>,
         open: Option<Bounds<Pixels>>,
     ) -> Option<Point<Pixels>> {
-        let line = self.source_at_point(position)?;
+        let hits = self.hits.borrow();
+        let line = hits.iter().find_map(|hit| match &hit.kind {
+            Kind::Row(row, Look::Table(_))
+                if (hit.bounds.top()..hit.bounds.bottom()).contains(&position.y) =>
+            {
+                Some(row.start)
+            }
+            _ => None,
+        })?;
         let away = |bounds: &Bounds<Pixels>| {
             let (left, right) = (bounds.left() - position.x, position.x - bounds.right());
             f32::from(left.max(right).max(px(0.0)))

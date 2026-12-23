@@ -114,15 +114,6 @@ impl NoteState {
         self.probe.in_cell(position, open).unwrap_or(position)
     }
 
-    /// The byte under a point. Beside the cells of a table row, it is in the nearest cell.
-    fn pointed_cell(&self, position: Point<Pixels>, cx: &App) -> Option<Hit> {
-        let position = self.in_cell(position, cx);
-        match self.probe.cell(position) {
-            Some((_, at)) => Some(self.hit(self.now(at)?.get())),
-            None => self.pointed(position, cx),
-        }
-    }
-
     /// The heights of the `drawn` rows, with the open block.
     fn extent(&self, drawn: Option<(Pixels, Pixels)>, cx: &App) -> Option<(Pixels, Pixels)> {
         let open = self.open_heights(cx).map(|open| (open.start, open.end));
@@ -251,9 +242,10 @@ impl Ed<'_, '_> {
         let again = again.and_then(|(_, at)| self.model.read(&at).copied());
         let clicks = again.map_or(1, |_| event.click_count);
         let at = self.in_cell(origin, self.cx);
-        let hit = match again {
+        let cell = || self.now(self.probe.cell(at)?.1);
+        let hit = match again.or_else(cell) {
             Some(at) => Some(self.hit(at.get())),
-            None => self.pointed_cell(at, self.cx),
+            None => self.pointed(at, self.cx),
         };
         let mut hit = hit.unwrap_or_else(|| self.hit(self.model.source().len()));
         if press != Press::Control {
@@ -345,17 +337,7 @@ impl Ed<'_, '_> {
 
     fn drag_to(&mut self, grip: Stamped<Grip>, at: Point<Pixels>, frame: Option<Instant>) {
         let before = (self.model.revision(), self.model.selection());
-        // A drag out of the open cell, to its side, goes to the end of the cell.
-        let own = self.model.active_cell().and(self.model.seat());
-        let own = own.zip(self.model.read(&grip)).is_some_and(|(cell, grip)| {
-            let heights = self.open_heights(self.cx);
-            cell.seat(grip.selection.anchor).is_some()
-                && heights.is_some_and(|open| open.contains(&at.y))
-        });
-        let hit = match own {
-            true => self.pointed(at, self.cx),
-            false => self.pointed_cell(at, self.cx),
-        };
+        let hit = self.pointed(at, self.cx);
         let head = hit.and_then(|hit| self.model.carry(&hit.at));
         if hold_to(&mut self.model, &grip, head).is_none() {
             return self.cancel_pointer();
