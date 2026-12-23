@@ -402,8 +402,9 @@ fn encounter_list() {
     let line = "The cultists retreat once the signal fire goes out.";
     let row = shell.expect_bounds("Select Shrine of Cinders", "the notes find it");
     let texts = shell.texts();
-    let within =
-        |(text, at): &(String, gpui::Bounds<Pixels>)| text == line && row.contains(&at.center());
+    let within = |(text, at): &(String, gpui::Bounds<gpui::Pixels>)| {
+        text == line && row.contains(&at.center())
+    };
     assert!(
         texts.iter().any(within),
         "the row shows the line of the notes"
