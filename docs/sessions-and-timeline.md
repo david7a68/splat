@@ -453,8 +453,8 @@ either side of the comparison.
   again. **Overwrite with my draft** asks first, because you cannot undo this write.
   The open fight's own updates never ask: after a change or a repair, Splat
   reads the file again. It updates an empty **Result**, “Round 2” or “Ended in round 2”
-  for any round number. For “Party won, round 2”, the outcome must match the
-  fight’s previous outcome. Splat keeps other words, extra lines under **Result**
+  for any round number. For “Party won, round 2”, the outcome must match
+  an earlier ending of that fight. Splat keeps other words, extra lines under **Result**
   and repeated **Result** fields, even when you undo the start of the fight.
 
 Timeline saves keep unknown properties, fields and your own lines, around and

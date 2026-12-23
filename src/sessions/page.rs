@@ -1637,6 +1637,7 @@ mod tests {
             name: "Bridge Ambush".into(),
             round: 2,
             state: timeline::RunState::Running,
+            past_outcomes: Default::default(),
             steps: 1,
         }
     }

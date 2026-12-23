@@ -438,10 +438,14 @@ impl Run {
                 self.typed.remove(&total);
             }
         }
-        if let (Phase::Ended { outcome }, Phase::Running) = (&old.phase, &self.state.phase)
-            && self.outcome.is_empty()
-        {
-            self.outcome.clone_from(outcome);
+        if let (Phase::Ended { outcome }, Phase::Running) = (&old.phase, &self.state.phase) {
+            // Undo End also removes the log entry. Keep its words for the Timeline.
+            if !outcome.is_empty() {
+                Arc::make_mut(&mut self.past_outcomes).insert(outcome.clone());
+            }
+            if self.outcome.is_empty() {
+                self.outcome.clone_from(outcome);
+            }
         }
         old.phase
     }

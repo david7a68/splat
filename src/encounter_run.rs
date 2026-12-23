@@ -250,6 +250,7 @@ pub struct Run {
     steps: Vec<RunStep>,
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
+    past_outcomes: Arc<BTreeSet<String>>,
     revision: Revised<u64>,
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
     spent_inspiration: BTreeSet<String>,
@@ -415,6 +416,7 @@ impl Run {
     fn from_state(id: Uuid, source: Uuid, name: String, state: State, details: String) -> Self {
         Self {
             page: RunPage::new(&state.phase),
+            past_outcomes: Arc::new(state.past_outcomes()),
             state,
             unsaved: true,
             name,
@@ -961,6 +963,7 @@ impl Run {
                 Phase::Ended { outcome } => RunState::Ended(outcome.clone()),
             },
             steps: self.dm_steps,
+            past_outcomes: self.past_outcomes.clone(),
         }
     }
 
@@ -4665,6 +4668,48 @@ mod tests {
             Standing::Ended
         );
         assert_eq!(result(&book, &run), "Won, round 1");
+
+        // Sync brings back an ending after Continue has already saved the round.
+        let path = temp.path().join(FILE);
+        let ended = fs::read_to_string(&path).unwrap();
+        let saved = fs::read(&b).unwrap();
+        for restart in [false, true] {
+            for (old, automatic) in [("Won", true), ("The orcs fled", false)] {
+                for end in [None, Some("Won"), Some("Fled")] {
+                    let mut book = open();
+                    let mut run = Run::open(&b, campaign).unwrap();
+                    let mut said = run.timeline_fact();
+                    run.unend(&mut book);
+                    tell(&mut book, &mut said, &mut run);
+                    assert_eq!(result(&open(), &run), "Round 1");
+                    if restart {
+                        run = Run::open(&b, campaign).unwrap();
+                        book = open();
+                        said = run.timeline_fact();
+                    }
+                    let (before, after) = ended.rsplit_once("Result: Won, round 1").unwrap();
+                    let synced = format!("{before}Result: {old}, round 1{after}");
+                    fs::write(&path, synced).unwrap();
+                    assert!(book.read_if_changed());
+                    assert_eq!(result(&book, &run), format!("{old}, round 1"));
+                    while run.state().round < 2 {
+                        run.play(Command::Next);
+                    }
+                    if let Some(words) = end {
+                        run.play(Command::End(words.into()));
+                    }
+                    tell(&mut book, &mut said, &mut run);
+                    let expected = if automatic {
+                        end.map_or_else(|| "Round 2".into(), |words| format!("{words}, round 2"))
+                    } else {
+                        format!("{old}, round 1")
+                    };
+                    assert_eq!(result(&open(), &run), expected, "{restart} {old} {end:?}");
+                    fs::write(&b, &saved).unwrap();
+                    fs::write(&path, &ended).unwrap();
+                }
+            }
+        }
 
         // Another copy of Splat rules a long rest after B. The act reads the file first.
         let mut noted = open();

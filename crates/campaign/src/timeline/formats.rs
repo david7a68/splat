@@ -508,7 +508,7 @@ pub struct Piece {
 impl Piece {
     /// Splat owns only the single Result line it wrote. A second field can
     /// hide the first one's words in the parsed event.
-    pub fn automatic_result(&self, previous_outcome: Option<&str>) -> Option<&str> {
+    pub fn automatic_result(&self, past_outcomes: &BTreeSet<String>) -> Option<&str> {
         let result = self.event.result.as_str();
         let (rows, ..) = rows(&self.words);
         let mut fields = rows.first()?.owned(Field::Result);
@@ -528,9 +528,9 @@ impl Piece {
         }
         // Sync or a missed save can leave the Timeline several rounds behind.
         let automatic = matches!(words, "Round" | "Ended in round")
-            || previous_outcome.is_some_and(|outcome| {
-                !outcome.trim().is_empty() && words.strip_suffix(", round") == Some(outcome)
-            });
+            || words
+                .strip_suffix(", round")
+                .is_some_and(|outcome| past_outcomes.contains(outcome));
         automatic.then_some(result)
     }
 }

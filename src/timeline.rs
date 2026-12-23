@@ -218,7 +218,6 @@ pub struct Book {
 #[derive(Clone)]
 struct RunUpdate {
     fact: RunFact,
-    previous_outcome: Option<String>,
     session: Option<Uuid>,
     played: bool,
     road: Option<Within>,
@@ -1638,24 +1637,19 @@ impl Book {
     pub fn record_run(&mut self, fact: &RunFact, session: Option<Uuid>, played: bool) {
         self.record_update(RunUpdate {
             fact: fact.clone(),
-            previous_outcome: None,
             session,
             played,
             road: None,
         });
     }
 
-    fn record_update(&mut self, mut update: RunUpdate) {
-        let waiting = self.run.take();
-        let alone = !self.unsaved() || waiting.is_some();
+    fn record_update(&mut self, update: RunUpdate) {
+        let alone = !self.unsaved() || self.run.is_some();
+        self.run = None;
         if self.unreadable().is_none() {
             self.apply_run(update.clone());
         }
         if alone && (self.unsaved() || self.unreadable().is_some()) {
-            // A retry reads the saved round, even after several unsaved turns.
-            if let Some(old) = waiting.filter(|old| old.fact.id == update.fact.id) {
-                update.previous_outcome = old.previous_outcome;
-            }
             self.run = Some(update);
         }
     }
@@ -1673,13 +1667,8 @@ impl Book {
             return;
         }
         let played = !history && before.is_some_and(|old| fact.played_since(old));
-        let previous = before.filter(|old| old.id == fact.id || Some(old.id) == fact.copied_from);
         self.record_update(RunUpdate {
             fact: fact.clone(),
-            previous_outcome: previous.and_then(|old| match &old.state {
-                RunState::Ended(outcome) => Some(outcome.clone()),
-                _ => None,
-            }),
             session,
             played,
             road: road.cloned(),
@@ -1710,7 +1699,7 @@ impl Book {
                 return;
             }
             let automatic = if setup || event.result != result {
-                piece.automatic_result(update.previous_outcome.as_deref())
+                piece.automatic_result(&fact.past_outcomes)
             } else {
                 None
             };
@@ -1857,6 +1846,7 @@ mod tests {
             id: Uuid::from_u128(7),
             copied_from: None,
             name: "Bridge Ambush".into(),
+            past_outcomes: Default::default(),
             round: 3,
             state,
             steps: 1,
@@ -2201,7 +2191,11 @@ mod tests {
 
         campaign.replace("- Event: **Ferry** ^t-ferry\n", "");
         book.record_change(Some(&next), &ended, session, None);
-        book.record_change(Some(&ended), &running, session, None);
+        let after_end = |fact: &RunFact| RunFact {
+            past_outcomes: Arc::new(BTreeSet::from(["Party won".into()])),
+            ..fact.clone()
+        };
+        book.record_change(Some(&ended), &after_end(&running), session, None);
         book.save();
         assert!(!book.conflict(), "a round is made again on the new file");
         assert!(book.position("t-ferry").is_none());
@@ -2210,7 +2204,7 @@ mod tests {
         book.record_change(Some(&running), &ended, session, None);
         assert_eq!(get(&book, &id).title, "The bridge at dusk");
         assert_eq!(get(&book, &id).result, "Party won, round 3");
-        book.record_change(Some(&ended), &setup, session, None);
+        book.record_change(Some(&ended), &after_end(&setup), session, None);
         assert_eq!(get(&book, &id).result, "", "the DM's words keep the event");
         let copy = RunFact {
             id: Uuid::new_v4(),
@@ -2270,7 +2264,13 @@ mod tests {
                     let mut book = campaign.book();
                     campaign.write(&written);
                     assert!(book.read_if_changed());
-                    book.record_change(previous, change, session, None);
+                    let continued = (previous == Some(&ended)).then(|| after_end(change));
+                    book.record_change(
+                        previous,
+                        continued.as_ref().unwrap_or(change),
+                        session,
+                        None,
+                    );
                     book.save();
                     let mut expected = if automatic {
                         written.replace(old, after)

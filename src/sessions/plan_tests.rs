@@ -647,6 +647,7 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         name: "Bridge".into(),
         round: 1,
         state: timeline::RunState::Setup,
+        past_outcomes: Default::default(),
         steps: 1,
     };
     let mut running = setup.clone();

@@ -230,6 +230,7 @@ pub struct RunFact {
     pub round: u64,
     pub state: RunState,
     pub steps: usize,
+    pub past_outcomes: std::sync::Arc<BTreeSet<String>>,
 }
 
 impl RunFact {
