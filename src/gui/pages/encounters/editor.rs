@@ -611,7 +611,8 @@ fn roster(
 }
 
 fn party_label(party: &[&RowLine]) -> String {
-    let count = crate::design::count(party.len(), "member", "members");
+    let members = party.iter().map(|line| line.count as usize).sum();
+    let count = crate::design::count(members, "member", "members");
     let levels: Option<Vec<_>> = party.iter().map(|line| line.level).collect();
     let range = levels.and_then(|levels| {
         let (low, high) = (levels.iter().min().copied()?, levels.iter().max().copied()?);

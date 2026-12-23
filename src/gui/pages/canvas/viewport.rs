@@ -19,6 +19,8 @@ use std::rc::Rc;
 pub(super) const CARD_WIDTH: i32 = 276;
 pub(super) const CARD_HEIGHT: i32 = 280;
 const GAP: i32 = 36;
+// GPUI's div starts a drag above this distance. Its DRAG_THRESHOLD is private.
+const DRAG_THRESHOLD: f64 = 2.;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -39,6 +41,7 @@ pub(super) struct State {
 enum Focus {
     Board,
     Card(String),
+    Removed(String),
 }
 
 #[derive(Clone)]
@@ -110,6 +113,10 @@ impl State {
 
     pub(super) fn focus_board(&mut self) {
         self.keyboard = Some(Focus::Board);
+    }
+
+    pub(super) fn removed(&mut self, id: String) {
+        self.keyboard = Some(Focus::Removed(id));
     }
 
     pub(super) fn cancel_nudge(&mut self) -> bool {
@@ -226,6 +233,10 @@ fn card_key_down(
     let busy = super::connect_mode(root) || cx.has_active_drag();
     let steps = match action {
         _ if busy => return true,
+        // Tab only moves focus. Selecting here would move the card to the end of the tab order.
+        _ if super::selected(root) != Some(id) && !matches!(action, CardKey::Neighbour) => {
+            return true;
+        }
         CardKey::Arrow | CardKey::Remove if event.is_held => return true,
         CardKey::Arrow => {
             super::controls::draw_arrow(root, id, true, window, cx);
@@ -261,7 +272,7 @@ fn card_key_down(
     ) else {
         return true;
     };
-    if super::selected(root) != Some(id) || matches!(root.pages.canvas.mode, Mode::Search(..)) {
+    if matches!(root.pages.canvas.mode, Mode::Search(..)) {
         super::go_to(root, id);
     }
     let state = root.pages.canvas.viewport();
@@ -887,6 +898,10 @@ fn render_card(
     if !connecting {
         frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
     }
+    if drawn.chosen {
+        let group = kit::focus::own_handle(&named("card", id), window, cx);
+        frame = kit::focus::tab_stop(frame, &group, kit::focus::Ring::None, window, cx);
+    }
     let header = header(root, &drawn, layout.revision, window, cx);
     frame = frame.px(S).py(XS).child(header);
     if drawn.compact {
@@ -972,7 +987,7 @@ fn background(
             super::search(root, Placement::Add(Some(layout.position(point))));
             cx.notify();
         } else if matches!(state.mode, Mode::Browse)
-            && matches!(event, gpui::ClickEvent::Mouse(click) if click.down.position == click.up.position)
+            && matches!(event, gpui::ClickEvent::Mouse(click) if (click.up.position - click.down.position).magnitude() <= DRAG_THRESHOLD)
         {
             state.select(None);
             cx.notify();
@@ -1119,9 +1134,15 @@ pub(super) fn render(
     );
     let focus = kit::focus::own_handle(&"canvas-area".into(), window, cx);
     let state = root.pages.canvas.viewport();
-    if matches!(state.keyboard, Some(Focus::Board)) {
-        state.keyboard = None;
-        window.focus(&focus, cx);
+    match state.keyboard.take() {
+        Some(Focus::Board) => window.focus(&focus, cx),
+        Some(Focus::Removed(id)) => {
+            let lost = kit::focus::own_handle(&named("card", &id), window, cx);
+            if lost.contains_focused(window, cx) {
+                window.focus(&focus, cx);
+            }
+        }
+        pending => state.keyboard = pending,
     }
     let board_focus = focus.clone();
     let area = div()

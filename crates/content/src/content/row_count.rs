@@ -16,8 +16,8 @@ impl RowCount {
         self.0 == 1
     }
 
-    pub fn brings(self, side: &str) -> u64 {
-        if is_party(side) { 1 } else { self.0 }
+    pub fn get(self) -> u64 {
+        self.0
     }
 }
 
@@ -37,20 +37,12 @@ pub fn is_party(side: &str) -> bool {
     side.trim() == "party"
 }
 
-pub fn side_of(slot: &Value) -> &str {
-    slot.get("overrides")
-        .and_then(|overrides| overrides.get("side"))
-        .or_else(|| slot.get("side"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-}
-
 pub fn participants(roster: &[Value]) -> u64 {
     roster
         .iter()
         .map(|slot| {
             let count = slot["count"].as_u64().map_or(RowCount::ONE, RowCount::new);
-            count.brings(side_of(slot))
+            count.get()
         })
         .sum()
 }

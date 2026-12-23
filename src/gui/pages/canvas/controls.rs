@@ -206,29 +206,21 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     }
     let name = title(root, id);
     let state = &mut root.pages.canvas;
-    let Some(removed) = state.change(|board| board.remove_card(id)) else {
-        return;
-    };
-    let Some(tab) = state.tab() else { return };
-    let key = tab.removal_key();
-    let object = format!("{key}/{id}");
-    let words = match removed {
-        0 => format!("Removed “{name}”."),
-        1 => format!("Removed “{name}” and 1 arrow."),
-        n => format!("Removed “{name}” and {n} arrows."),
-    };
-    let undo = format!("Undo remove “{name}”");
-    let id = id.to_owned();
-    let owner = tab.opened;
-    state.active.acts.done(object, words, undo, move |state| {
-        let tab = state.tab_mut().filter(|tab| tab.opened == owner);
-        let tab = tab.ok_or("The canvas changed. Open it again.")?;
-        tab.board.restore(&id)?;
-        state.select(Some(id.clone()));
+    let removed = state.change(|board| {
+        let count = board.remove_card(id)?;
+        if let Some(wrote) = &mut board.wrote {
+            wrote.words = match count {
+                0 => format!("Removed “{name}”."),
+                1 => format!("Removed “{name}” and 1 arrow."),
+                n => format!("Removed “{name}” and {n} arrows."),
+            };
+            wrote.undo = format!("Undo remove “{name}”");
+        }
         Ok(())
     });
-    state.active.acts.owned_by(key);
-    state.select(None);
+    if removed.is_some() {
+        state.select(None);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -569,14 +561,8 @@ pub(super) fn footer(
     let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
     let here = here.map(super::Tab::key);
     let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let removed = state.tab().map(super::Tab::removal_key);
-    let acts = state.active.acts.shown(|owner| {
-        if owner.starts_with("removed/") {
-            removed.as_deref() == Some(owner)
-        } else {
-            here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner)
-        }
-    });
+    let acts = (state.active.acts)
+        .shown(|owner| here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner));
     lines.extend(kit::acts(
         "canvas-acts",
         scope,

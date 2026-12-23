@@ -685,6 +685,111 @@ fn a_double_click_places_a_card() {
 }
 
 #[test]
+fn canvas_selection_keyboard_and_file() {
+    use crate::gui::pages::sessions::note::visible_editor;
+    let mut shell = world("canvas-selection", 1920., 1080.);
+    new_session_on_page(&mut shell, "The crossing");
+    shell.choose_menu("Left panel view", "Canvas");
+    let original = read(&mut shell, BOARD);
+    let mut removed: serde_json::Value = serde_json::from_str(&original).unwrap();
+    removed["nodes"].as_array_mut().unwrap().remove(0);
+    removed["edges"] = json!([]);
+    // The fixture writes each node on one line. Removal preserves those bytes.
+    let removed = format!(
+        "{{\n  \"edges\": [],\n  \"nodes\": {}\n}}\n",
+        removed["nodes"]
+    );
+    let focused = |shell: &mut Shell| {
+        if shell.read_root_window(|root, window, cx| {
+            visible_editor(root).is_some_and(|editor| editor.focused(window, cx))
+        }) {
+            return "draft";
+        }
+        for (title, place) in [
+            ("Canvas area", "board"),
+            ("Card Mara Venn", "chosen"),
+            ("Card Fallow Reach", "other"),
+        ] {
+            if let Some(bounds) = shell.bounds(title)
+                && probe::focused().is_some_and(|(at, _)| at == bounds)
+            {
+                return place;
+            }
+        }
+        "elsewhere"
+    };
+    let mut errors = Vec::new();
+    for place in ["chosen", "other", "board", "draft"] {
+        for act in ["delete", "escape", "click", "wobble", "refresh", "pan"] {
+            shell.click("Card Mara Venn");
+            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(9.));
+            if matches!(place, "other" | "board") {
+                // At the left limit a pan puts the keyboard on the board without scrolling.
+                shell.drag(gap, gap + point(px(12.), px(0.)));
+                if place == "other" {
+                    shell.press("tab");
+                }
+            } else if place == "draft" {
+                shell.click("Note text");
+            }
+            assert_eq!(
+                (selected(&mut shell).as_deref(), focused(&mut shell)),
+                (Some("mara"), place),
+                "setup for {act}"
+            );
+            let (selection, keyboard, file) = match act {
+                "click" | "wobble" => {
+                    let dx = if act == "click" { 0. } else { 1. };
+                    shell.drag(gap, gap + point(px(dx), px(0.)));
+                    (None, "board", &original)
+                }
+                "pan" => {
+                    shell.drag(gap, gap - point(px(12.), px(0.)));
+                    (Some("mara"), "board", &original)
+                }
+                "refresh" => {
+                    write(&mut shell, BOARD, &removed);
+                    shell.focus_window_again();
+                    (
+                        None,
+                        if place == "chosen" { "board" } else { place },
+                        &removed,
+                    )
+                }
+                key => {
+                    shell.press(key);
+                    match (key, place) {
+                        ("delete", "chosen") => (None, "board", &removed),
+                        ("escape", "chosen" | "other" | "board") => (None, "board", &original),
+                        _ => (Some("mara"), place, &original),
+                    }
+                }
+            };
+            let got = selected(&mut shell);
+            let focus = focused(&mut shell);
+            let saved = read(&mut shell, BOARD);
+            if got.as_deref() != selection || focus != keyboard || saved != *file {
+                errors.push(format!(
+                    "{place} / {act}: selection {got:?}, keyboard {focus}, file matches {}",
+                    saved == *file
+                ));
+            }
+            if saved != original {
+                write(&mut shell, BOARD, &original);
+                shell.focus_window_again();
+            }
+            if act == "pan" {
+                shell.drag(gap - point(px(12.), px(0.)), gap);
+            }
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "selection, keyboard and canvas file: {errors:#?}"
+    );
+}
+
+#[test]
 fn cards_and_arrows_by_key_and_menu() {
     let mut shell = world("world-canvas-navigation", 1200., 800.);
     let mut outside = board(&mut shell);
@@ -727,12 +832,15 @@ fn cards_and_arrows_by_key_and_menu() {
         if keys == "delete" {
             shell.capture("world-canvas__removed__1200x800");
         }
-        shell.click("Card Fallow Reach");
-        shell.press("delete ctrl-z ctrl-z");
+        assert!(
+            shell.has_text(|text| text.contains("Removed “Mara Venn” and 2 arrows.")),
+            "the result names the card and counts the arrows"
+        );
+        shell.press("ctrl-z");
         assert_eq!(
             read(&mut shell, BOARD),
             original,
-            "both cards and labelled arrows return"
+            "Undo restores the whole canvas"
         );
         if keys == "delete" {
             shell.capture("world-canvas__restored__1200x800");

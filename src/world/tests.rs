@@ -883,7 +883,7 @@ fn canvas_writes_keep_the_source_of_untouched_items() {
         ("new note", true, true),
         ("new arrow", true, true),
         ("remove", true, true),
-        ("remove and rename", true, false),
+        ("remove and rename", false, false),
         ("reconnect", false, true),
         ("rename", true, false),
     ] {
@@ -899,116 +899,28 @@ fn canvas_writes_keep_the_source_of_untouched_items() {
             "rename" => desk.rename(HOB, "Rook", true).unwrap(),
             _ => {
                 board.remove_card("a").unwrap();
+                let undo = board.wrote.take().unwrap().act;
                 if act == "remove and rename" {
                     desk.rename(HOB, "Rook", true).unwrap();
+                    let before = desk.read(MAP);
+                    assert!(
+                        undo.undo().is_err() && desk.read(MAP) == before,
+                        "a World rename stops file Undo"
+                    );
+                } else {
+                    undo.undo().unwrap();
                 }
-                board.restore("a").unwrap();
             }
         }
         let saved = desk.read(MAP);
+        let removed = act == "remove and rename";
         assert!(
             saved.contains(text)
-                && saved.contains(&arrow)
+                && saved.contains(&arrow) != removed
                 && saved.contains(&a) == keep_a
                 && saved.contains(&b) == keep_b
-                && saved.matches(plugin).count() == 4,
+                && saved.matches(plugin).count() == if removed { 2 } else { 4 },
             "each untouched item keeps its source after {act}: {saved}"
-        );
-    }
-}
-
-#[test]
-fn canvas_undo_only_adds_missing_items() {
-    use serde_json::{Value, json};
-    const MAP: &str = "Canvases/Map.canvas";
-    let cards = ["a", "b", "c", "d"].map(|id| {
-        let file = if id == "c" { HOB } else { "Other.md" };
-        json!({"type":"file","file":file,"id":id,"x":0,"y":0,"width":240,"height":180})
-    });
-    let arrows = ["cd", "ab", "dc", "ba"]
-        .map(|id| json!({"id":id,"fromNode":&id[..1],"toNode":&id[1..],"label":id}));
-    let all = json!({"nodes":cards,"edges":arrows});
-    let items = |doc: &Value| {
-        ["nodes", "edges"]
-            .into_iter()
-            .flat_map(|k| doc[k].as_array().unwrap())
-            .cloned()
-            .collect::<std::collections::HashSet<_>>()
-    };
-    for (between, first, live_after_first) in [
-        ("latest first", "b", "b c d cd dc"),
-        ("oldest first", "a", "a c d cd dc"),
-        ("remove cd", "a", "a c d dc"),
-        ("rename", "b", "b c d cd dc"),
-        ("sync", "a", "a c d cd dc"),
-        ("again", "a", "a c d cd dc"),
-        ("live arrow", "b", "b c d cd dc ab"),
-        ("text", "a", "a c d t cd dc"),
-    ] {
-        let mut desk = Desk::hob(&[(MAP, &all.to_string())]);
-        let mut board = crate::canvas::Board::open(desk.dir.path(), "Map").unwrap();
-        let mut expected = items(&all);
-        board.remove_card("a").unwrap();
-        match between {
-            "remove cd" => {
-                board.remove_edge("cd").unwrap();
-                expected.remove(&arrows[0]);
-            }
-            "rename" => {
-                desk.rename(HOB, "Rook", true).unwrap();
-                expected.remove(&cards[2]);
-                let mut renamed = cards[2].clone();
-                renamed["file"] = "NPCs/Rook.md".into();
-                expected.insert(renamed);
-            }
-            "sync" | "again" | "text" => {
-                let mut now: Value = serde_json::from_str(&desk.read(MAP)).unwrap();
-                let mut new = json!({"type":"text","id":"t","text":"Tide","x":0,"y":0,"width":60,"height":40});
-                if between != "text" {
-                    expected.remove(&cards[0]);
-                    new = cards[0].clone();
-                    new["x"] = 99.into();
-                    // The arrow comes back too, with a label from the other computer.
-                    let mut arrow = arrows[1].clone();
-                    arrow["label"] = "tide".into();
-                    expected.remove(&arrows[1]);
-                    expected.insert(arrow.clone());
-                    now["edges"].as_array_mut().unwrap().push(arrow);
-                }
-                expected.insert(new.clone());
-                now["nodes"].as_array_mut().unwrap().push(new);
-                desk.put(MAP, &now.to_string());
-            }
-            _ => {}
-        }
-        board.refresh().unwrap();
-        if between == "again" {
-            board.remove_card("a").unwrap();
-        }
-        board.remove_card("b").unwrap();
-        if between == "live arrow" {
-            let mut now: Value = serde_json::from_str(&desk.read(MAP)).unwrap();
-            now["edges"].as_array_mut().unwrap().push(arrows[1].clone());
-            desk.put(MAP, &now.to_string());
-        }
-        let before = desk.read(MAP);
-        let restored = board.restore(first);
-        let read = || items(&serde_json::from_str(&desk.read(MAP)).unwrap());
-        let mut part = expected.clone();
-        part.retain(|v| live_after_first.split_whitespace().any(|id| v["id"] == id));
-        let outcome = if between == "sync" {
-            restored.is_err() && desk.read(MAP) == before
-        } else {
-            restored.is_ok()
-        };
-        assert!(
-            outcome && read() == part,
-            "no other live item changed: {between}"
-        );
-        let last = board.restore(if first == "a" { "b" } else { "a" });
-        assert!(
-            last.is_ok() && read() == expected,
-            "after all Undos the same items and arrows are there: {between}"
         );
     }
 }
