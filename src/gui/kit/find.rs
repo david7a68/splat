@@ -217,9 +217,7 @@ impl State {
 
     fn search(&mut self, words: String, options: FindOptions) {
         let same = self.words == words && self.options == options;
-        if let Some((part, _)) = self.at_current() {
-            self.last = part.folds.clone();
-        }
+        let folds = self.at_current().map(|(part, _)| part.folds.clone());
         (self.words, self.options) = (words, options);
         self.told = None;
         self.reveal = true;
@@ -229,6 +227,7 @@ impl State {
             self.query = (!self.words.is_empty()).then(|| Rc::new(Revised::new(needle())));
             // A key before the next frame must not edit the old matches.
             (self.source, self.shown) = (None, Vec::new());
+            self.last = folds.unwrap_or_default();
             self.forget_lines();
         }
     }
@@ -590,6 +589,8 @@ impl FindHandle {
         let current = state.current.filter(|_| state.open && !wait);
         let current = current.and_then(|at| at.checked_sub(before));
         let current = current.filter(|at| *at < found.len());
+        // The match moves when the folds of the last one close.
+        let settled = state.last.is_empty();
         let part = Part {
             id: id.clone(),
             folds: state.folds.clone(),
@@ -600,7 +601,7 @@ impl FindHandle {
         Marks {
             found,
             current,
-            reveal: state.reveal && current.is_some(),
+            reveal: state.reveal && settled && current.is_some(),
             inner: None,
         }
     }

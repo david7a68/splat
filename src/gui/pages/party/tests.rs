@@ -1868,13 +1868,7 @@ fn the_party_shows_the_fights_values_until_it_ends() {
 /// Asks Find in Lookup for these words. The first match is the current one.
 fn finds(shell: &mut Shell, words: &str) -> bool {
     let find = shell.read(|root| root.pages.lookup.jump.find.clone());
-    // What the DM types: no icon, no hair space, and a plain space.
-    let typed = |letter: &char| !matches!(letter, '\u{200a}' | '\u{e000}'..='\u{f8ff}');
-    let words: String = words.chars().filter(typed).collect();
-    let words = words.replace('\u{a0}', " ");
-    shell.in_window(|window, cx| find.excerpt(words.trim(), 0, window, cx));
-    shell.settle();
-    find.current().is_some()
+    shell.finds(&find, words)
 }
 
 fn reader_scroll(shell: &mut Shell) -> gpui::ScrollHandle {
@@ -1908,22 +1902,10 @@ fn reader_texts(shell: &mut Shell) -> std::collections::BTreeSet<String> {
     texts
 }
 
-/// The texts that Find does not have, or whose match is not whole in view.
 fn not_found(shell: &mut Shell, texts: &std::collections::BTreeSet<String>) -> Vec<String> {
     let scroll = reader_scroll(shell);
-    let mut lost = Vec::new();
-    for words in texts {
-        if !finds(shell, words) {
-            lost.push(format!("no match: {words}"));
-            continue;
-        }
-        let (view, at) = (scroll.bounds(), shell.bounds("Current match"));
-        let whole = at.is_some_and(|at| at.intersect(&view) == at);
-        if !whole {
-            lost.push(format!("{at:?} is not in {view:?}: {words}"));
-        }
-    }
-    lost
+    let find = shell.read(|root| root.pages.lookup.jump.find.clone());
+    shell.not_found(&find, &scroll, texts)
 }
 
 /// Find has each text that a member's reader draws, with its folds open and closed. It opens the
@@ -1997,7 +1979,8 @@ fn find_knows_every_word_of_a_member() {
             shell.click(**fold);
         }
         let closed = reader_texts(&mut shell);
-        assert!(closed.len() + 10 < texts.len(), "the folds are closed");
+        let hidden: Vec<_> = texts.difference(&closed).collect();
+        assert!(hidden.len() >= folds.len(), "closed: {hidden:?}");
         assert_eq!(
             not_found(&mut shell, &texts),
             Vec::<String>::new(),

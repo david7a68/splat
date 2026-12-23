@@ -3350,6 +3350,78 @@ fn ambiguous_links_end_when_either_reader_changes() {
     }
 }
 
+/// Find has the title, each value and the text of a note. Replace looks in the text only.
+#[test]
+fn find_reads_the_title_and_the_values_of_a_note() {
+    let mut shell = world("world-find-values", small_size());
+    shell.world_entry("Locations/Emberfall.md", "location", "");
+    shell.world_entry("Organizations/Emberfall Watch.md", "organization", "");
+    let pell = shell.flat_note(
+        "NPCs/Captain Pell.md",
+        "splat_type: npc\nsplat_status: alive\nsplat_occupation: watch captain\n\
+         splat_in: '[[Emberfall]]'\nsplat_part_of: ['[[Emberfall Watch]]', '[[Lost Guild]]']\n\
+         tags: [gate, toll]",
+        "The watch sleeps. A guard hits for 7 (2d4 + 2) damage.\n",
+    );
+    shell.reload_index(Some(pell));
+    for lookup in [true, false] {
+        match lookup {
+            true => look_up(&mut shell, "Captain Pell"),
+            false => {
+                shell.click("Close Lookup");
+                shell.show_note(pell);
+            }
+        }
+        let (find, scroll) = shell.update(|root, _, _| {
+            let jump = match lookup {
+                true => &mut root.pages.lookup.jump,
+                false => &mut root.pages.world.jump,
+            };
+            (jump.find.clone(), jump.scroll(pell))
+        });
+        let text = match lookup {
+            true => Query::under(("lookup-entry", pell.as_u128() as u64), "Text"),
+            false => Query::under(("world-reader", pell.as_u128() as u64), "Text"),
+        };
+        let (text, view) = (shell.expect_bounds(text, "the text"), scroll.bounds());
+        let buttons = ["Pin…", "Add to Log", "Add field", "Start fight"];
+        let head = shell.texts().into_iter().filter(|(words, at)| {
+            let above = at.top() >= view.top() && at.bottom() <= text.top();
+            above && at.left() >= view.left() && !buttons.contains(&&**words)
+        });
+        let head: std::collections::BTreeSet<_> = head.map(|(words, _)| words).collect();
+        for words in [
+            "Captain Pell",
+            "NPC",
+            "alive",
+            "watch captain",
+            "Emberfall Watch",
+        ] {
+            assert!(head.contains(words), "{words} among {head:?}");
+        }
+        assert_eq!(
+            shell.not_found(&find, &scroll, &head),
+            Vec::<String>::new(),
+            "Lookup {lookup}"
+        );
+        assert!(
+            shell.finds(&find, "Member of Emberfall Watch"),
+            "a value with its label"
+        );
+        assert!(shell.finds(&find, "watch"));
+        shell.expect_words("1 of 3");
+    }
+    shell.press("ctrl-h");
+    shell.expect_words("1 of 1");
+    shell.replace_in("Replace with", "patrol");
+    shell.click("Replace all");
+    let campaign = shell.campaign().id;
+    let texts = shell.read_app(|app| app.lookup.reader.texts().clone());
+    let now = texts.words(campaign, pell).unwrap();
+    assert!(now.contains("The patrol sleeps."), "{now}");
+    shell.expect_words("watch captain");
+}
+
 #[test]
 fn a_search_excerpt_keeps_its_occurrence_in_world() {
     for lookup in [false, true] {

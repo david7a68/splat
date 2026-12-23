@@ -337,13 +337,7 @@ impl PlacedRows {
         built
     }
 
-    fn reveal(
-        &self,
-        bounds: Bounds<Pixels>,
-        layout: &Layout,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn reveal(&self, bounds: Bounds<Pixels>, layout: &Layout, window: &mut Window, cx: &mut App) {
         let (left, top) = (bounds.left(), bounds.top());
         let doc = &self.draw.doc;
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
