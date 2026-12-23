@@ -810,7 +810,8 @@ fn quick_actions_amounts_and_values() {
     shell.type_text("9");
     fs::write(&ledger, "unreadable ledger").unwrap();
     shell.press("tab");
-    shell.expect_contains("Nothing was recorded for Crowd Favor");
+    let why = "Nothing was recorded for Crowd Favor. Trackers.md cannot be read: Trackers.md has no properties block at its top.";
+    shell.expect_text(Query::under("trackers-scroll", why));
     fs::write(&ledger, &before).unwrap();
     shell.click("Try again");
     assert_eq!(typed(&mut shell).as_deref(), Some("9"));
@@ -1218,7 +1219,14 @@ fn tracker_panel_layout() {
                 root.app.trackers.rules.def("supply_79").is_some()
             });
             shell.capture_step("tracker-panel__supplies");
-            (panel, shell.whole_rows("tracker-more-supply_"))
+            let rows = shell.whole_rows("tracker-more-supply_");
+            let menu = "More actions for Supply 79";
+            shell.type_in("Find a tracker", "Supply 79");
+            shell.choose_menu(menu, "Edit tracker…");
+            shell.click("Save tracker");
+            shell.expect_no_target("Clear tracker search", "Save clears the filter");
+            expect_focus(shell, menu);
+            (panel, rows)
         },
     );
     assert!(sizes.narrow.0.width < sizes.desktop.0.width);

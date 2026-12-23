@@ -222,7 +222,7 @@ impl Trackers {
     }
 
     fn change_campaign(&mut self, campaign: Option<&Campaign>) {
-        self.finish(Finish::Lost("The campaign changed."));
+        self.finish(Finish::Cancel);
         let id = campaign.map(|campaign| campaign.id);
         self.acts.campaign(id);
         self.deleted.campaign(id);

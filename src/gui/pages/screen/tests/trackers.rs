@@ -513,6 +513,8 @@ fn trackers_in_the_lookup_tile_and_the_timeline_result() {
     shell.press("ctrl-j");
     assert!(shell.notes_open());
     shell.click("History of Elapsed race time");
+    shell.press("alt-4");
+    assert!(tile_has_keyboard(&mut shell, "none"));
     shell.press("escape");
     expect_focus(&mut shell, "History of Elapsed race time");
     assert!(shell.notes_open(), "the history took Escape first");
