@@ -405,6 +405,7 @@ impl NoteEditor {
             .fresh_line()
             .filter(|line| line.at == start && start < end);
         let seat = frame.hole.filter(|_| fresh.is_none());
+        let nested = model.is_nested();
         let (repairs, presses, ticks) = (state.clone(), state.clone(), state.clone());
         let (replacing, editing) = (state.downgrade(), state.downgrade());
         let links = &self.host.links;
@@ -478,7 +479,7 @@ impl NoteEditor {
                 let column = super::v_flex().w_full();
                 column.child(area).child(reader).into_any_element()
             }
-            (Some(seat), Some(area)) => reader.hole(seat, area).into_any_element(),
+            (Some(seat), Some(area)) => reader.hole(seat, area, nested).into_any_element(),
             _ => reader.into_any_element(),
         }
     }
