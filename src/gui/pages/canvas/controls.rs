@@ -204,28 +204,22 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     if !super::at_revision(root, revision) {
         return;
     }
+    let name = title(root, id);
     let state = &mut root.pages.canvas;
-    let mut ends = match &state.mode {
-        Mode::Form(Form {
-            field: Field::Arrow { from, to, .. },
-            ..
-        }) => from == id || to == id,
-        Mode::Search(super::Placement::Reconnect(card), _) => card == id,
-        _ => false,
-    };
-    let Some(tab) = state.tab() else { return };
-    let next = super::viewport::neighbour(&tab.board, id, None);
-    let other = tab.selection.clone().filter(|selected| selected != id);
-    ends |= other.is_none();
-    if state.change(|board| board.remove_card(id)).is_none() {
-        return;
-    }
-    match other {
-        _ if ends => state.select(next),
-        Some(other) if matches!(state.mode, Mode::Browse | Mode::Editing(_)) => {
-            state.reading().return_to(&other);
+    let removed = state.change(|board| {
+        let count = board.remove_card(id)?;
+        if let Some(wrote) = &mut board.wrote {
+            wrote.words = match count {
+                0 => format!("Removed “{name}”."),
+                1 => format!("Removed “{name}” and 1 arrow."),
+                n => format!("Removed “{name}” and {n} arrows."),
+            };
+            wrote.undo = format!("Undo remove “{name}”");
         }
-        _ => {}
+        Ok(())
+    });
+    if removed.is_some() {
+        state.select(None);
     }
 }
 
@@ -274,6 +268,7 @@ pub(super) fn card_menu(
     menu: gpui::ElementId,
     id: &str,
     revision: Revision,
+    actions: impl Iterator<Item = kit::MenuItem>,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
@@ -295,6 +290,9 @@ pub(super) fn card_menu(
             None => item.blocked(Some("Reconnect the note first.")),
         });
     }
+    for action in actions {
+        layer = layer.item(action);
+    }
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
     let remove = kit::MenuItem::new(REMOVE).removal().rule_before();
@@ -310,10 +308,10 @@ pub(super) fn draw_arrow(
 ) {
     let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
-    if tab.board.card(id).is_none() || tab.board.cards().len() < 2 {
+    if !tab.board.card(id).is_some_and(crate::canvas::Card::note) || tab.board.cards().len() < 2 {
         return;
     }
-    tab.selection = Some(id.to_owned());
+    tab.selection = Some(super::Selection::new(id.to_owned()));
     state.reset();
     state.mode = Mode::Target;
     if keyboard {
@@ -357,12 +355,7 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         })
 }
 
-fn card_controls(
-    root: &mut SplatRoot,
-    width: Pixels,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn card_controls(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let picking = super::connect_mode(root);
     let searching = matches!(root.pages.canvas.mode, Mode::Search(..));
     let overview = matches!(root.pages.canvas.mode, Mode::Overview(_));
@@ -372,12 +365,7 @@ fn card_controls(
             .reserve_label("Add note")
             .on_click(kit::clicked(cx, super::cancel))
     } else {
-        let focus = kit::focus::own_stop(&"canvas-add".into(), window, cx);
-        if root.pages.canvas.reading().take_add() {
-            window.focus(&focus, cx);
-        }
         kit::Button::quiet("canvas-add", "Add note")
-            .track(&focus)
             .reserve_label("Cancel")
             .icon(icons::ADD)
             .hint("Double-click empty space to choose where the card goes.")
@@ -401,7 +389,12 @@ fn card_controls(
     let words = ("canvas-overview", icons::SCREEN, "Overview");
     let toggle = small_button(words, hint, (width < px(320.), Some(overview)), toggle);
     row = row.child(card_picker(root, picking, cx)).child(toggle);
-    let id = tab.selection.clone().filter(|_| !overview && !searching);
+    let id = tab
+        .selected()
+        .filter(|id| {
+            !overview && !searching && tab.board.card(id).is_some_and(crate::canvas::Card::note)
+        })
+        .map(str::to_owned);
     let Some(id) = id else {
         return row.into_any_element();
     };
@@ -547,7 +540,7 @@ pub(super) fn render(
     if kit::menu::is_open(&CARDS.into(), window, cx) {
         index_cards(root);
     }
-    let cards = card_controls(root, width, window, cx);
+    let cards = card_controls(root, width, cx);
     let controls = kit::v_flex().gap(XS).flex_none().child(head.child(menu));
     controls.child(cards).into_any_element()
 }

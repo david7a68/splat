@@ -66,6 +66,7 @@ fn choose(
         reader.pick(pick);
         let changed = std::mem::take(&mut reader.reload);
         root.app.world_page.reload.add(changed);
+        root.pages.canvas.resume();
     }
 }
 

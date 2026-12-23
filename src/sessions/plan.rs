@@ -8,15 +8,15 @@ use crate::{
     design::memo::Revision,
     encounter_run::{DeletedRun, FightSummary, RunTarget},
     encounters::PlanFight,
-    lookup::{ContentIndex, NoteFile},
+    lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
     sessions::{
-        ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, TaskLine, add_scene, bare,
-        change_line, each_linked_name, plain_links, plan_entries_in, ticked, xp_in_note,
+        ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, add_scene, bare, change_line,
+        plain_links, plan_entries_in, ticked, xp_in_note,
     },
     timeline::{self, Book, Kind, checks},
-    world::StartFight,
+    world::SceneSession,
 };
 use splat::content::links::same_name;
 use splat_content::matching::choices::ChoiceList;
@@ -143,27 +143,16 @@ pub struct Row {
     /// `None` for a row that cannot move.
     pub id: Option<RowId>,
     pub item: Item,
-    /// `None` for a scene.
-    link: Option<PlanLink>,
+    link: PlanLink,
 }
 
 pub enum What {
-    Scene(Scene),
     /// The place in `Plan::fights`, and the day on a journey that the line was planned for.
     Fight(usize, Option<String>),
     /// The place in `Plan::groups`.
     Group(usize),
     /// The files that the name can be, and whether they are groups.
     Many(Vec<String>, bool),
-}
-
-/// A task line of the plan that names no fight and no group first.
-pub struct Scene {
-    pub task: TaskLine,
-    pub detail: Option<String>,
-    pub not_found: bool,
-    pub fights: Vec<(StartFight, String)>,
-    pub logs: Vec<(Uuid, String)>,
 }
 
 /// A line that this session wrote in the Log of a World entry.
@@ -223,77 +212,43 @@ impl timeline::page::PlanNames {
     }
 }
 
-fn world_detail(index: &ContentIndex, at: usize) -> String {
-    let item = &index.items[at];
-    let npc = crate::world::world_type(&item.entry) == crate::world::WorldType::NPC;
-    let kind = if npc { "NPC" } else { &item.subtitle };
-    let place = index.place_of(item.entry.id);
-    let place = place.map_or("", |place| &index.items[place].entry.name);
-    let facts = [kind, crate::world::status(&item.entry), place];
-    let facts = facts.into_iter().filter(|part| !part.trim().is_empty());
-    facts.collect::<Vec<_>>().join(" · ")
-}
-
-impl Scene {
-    fn read(
-        task: TaskLine,
-        source: Option<&NoteFile>,
-        index: Option<&ContentIndex>,
-        logged: &HashSet<Uuid>,
-    ) -> Self {
-        let names = each_linked_name(&task.words);
-        let mut scene = Self {
-            task,
-            detail: None,
-            not_found: false,
-            fights: Vec::new(),
-            logs: Vec::new(),
-        };
-        let Some(index) = index else { return scene };
-        let mut found = Vec::new();
-        let mut missing = 0;
-        for name in &names {
-            match index.resolve_link(name, source) {
-                crate::world::Go::Item(at, _) if !found.contains(&at) => found.push(at),
-                crate::world::Go::Missing(_) => missing += 1,
-                _ => {}
-            }
+/// The Logs that a task of the note can go to: one for each World entry that its `words` link.
+/// The words outside the links start the line.
+pub fn scene_logs(
+    words: &str,
+    links: &[(Range<usize>, Destination)],
+    session: &SceneSession,
+    index: &ContentIndex,
+) -> Vec<SceneLog> {
+    let (mut found, mut line, mut end) = (Vec::new(), String::new(), 0);
+    for (range, to) in links {
+        line += &words[end..range.start];
+        end = range.end;
+        if let Destination::Object { id, path, .. } = to
+            && let Some(at) = index.at_file(*id, path)
+            && !found.contains(&at)
+            && crate::world::edit::editable(&index.items[at], index)
+        {
+            found.push(at);
         }
-        scene.not_found = !names.is_empty() && missing == names.len();
-        let mut facts = Vec::new();
-        for &at in &found {
-            let (item, entry) = (&index.items[at], &index.items[at].entry);
-            let same = |other: &&usize| index.items[**other].entry.name == entry.name;
-            let label = match found.iter().filter(same).count() {
+    }
+    line += &words[end..];
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
+    let log = |at: &usize| {
+        let entry = &index.items[*at].entry;
+        let same = |other: &&usize| index.items[**other].entry.name == entry.name;
+        SceneLog {
+            entry: entry.id,
+            name: match found.iter().filter(same).count() {
                 1 => entry.name.clone(),
                 _ => format!("{} · {}", entry.name, entry.path),
-            };
-            if crate::world::is_world(item) {
-                let detail = world_detail(index, at);
-                facts.push(match (logged.contains(&entry.id), names.len()) {
-                    (true, _) => format!("{label} · {detail} · Logged this session"),
-                    (false, 1) => detail,
-                    _ => format!("{label} · {detail}"),
-                });
-            }
-            if let Some(fight) = crate::world::start_fight(item, index) {
-                scene.fights.push((fight, label.clone()));
-            }
-            if crate::world::edit::editable(item, index) {
-                scene.logs.push((entry.id, label));
-            }
+            },
+            words: line.trim_matches(ends).to_owned(),
+            session: session.clone(),
         }
-        scene.detail = (!facts.is_empty()).then(|| facts.join("  /  "));
-        scene
-    }
-
-    /// The words outside the links, which start the field of `Add to Log`.
-    fn log_words(&self) -> String {
-        let words = splat_content::content::uses::map_link_words(&self.task.words, |_| "");
-        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
-        words.trim_matches(ends).to_owned()
-    }
+    };
+    found.iter().map(log).collect()
 }
 
 impl crate::sessions::PlanEntry {
@@ -349,21 +304,17 @@ impl Rows {
         let body = note.headings.body();
         let lines: Vec<&str> = body.split('\n').collect();
 
-        let mut logged = HashSet::new();
         let mut changes = Vec::new();
         for (source, line) in index.zip(note.path).into_iter().flat_map(|(i, p)| {
             let lines = i.world_changes(p).into_iter();
             lines.map(move |(source, line)| (&i.items[source].entry, line))
         }) {
-            logged.insert(source.id);
             changes.push(LogLine {
                 id: source.id,
                 name: source.name.clone(),
                 words: line.words(),
             });
         }
-        let source =
-            index.and_then(|i| Some(NoteFile::session(&i.campaign.as_ref()?.path, note.path?)));
 
         let mut played = played_in(events, note.session, runs, false);
         // A group has one row, however often the plan links it.
@@ -402,15 +353,8 @@ impl Rows {
             let item = Item::read(&lines, entry.at);
             let id = item.id(&mut seen);
             let mut rows = Vec::new();
-            let mut scene = false;
-            if !entry.is_fight_line(targets)
-                && let PlanLine::Task(task) = entry.line
-            {
-                scene = true;
-                let name = plain_links(&task.words);
-                let read = Scene::read(task, source.as_ref(), index, &logged);
-                rows.push((name, What::Scene(read), None));
-            }
+            // A task that does not start with a fight is a scene: the note shows it.
+            let scene = matches!(entry.line, PlanLine::Task(_)) && !entry.is_fight_line(targets);
             for link in entry.links {
                 let Some((name, mut what)) = read(&link.name, scene) else {
                     continue;
@@ -419,7 +363,7 @@ impl Rows {
                     let mark = checks::marked(&link.words).1;
                     *day = mark.and_then(|mark| mark.day_words(events, starts, note.session));
                 }
-                rows.push((name, what, Some(link)));
+                rows.push((name, what, link));
             }
             let moves = item_span(&lines, item.at).is_some();
             list.extend(rows.into_iter().enumerate().map(|(nth, row)| Row {
@@ -431,7 +375,6 @@ impl Rows {
                 link: row.2,
             }));
         }
-        number_scenes(&mut list);
 
         let last = timeline::last_play(events);
         let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
@@ -443,10 +386,6 @@ impl Rows {
             xp: None,
             targets: targets.clone(),
         }
-    }
-
-    pub fn scenes(&self) -> usize {
-        self.list.iter().filter(|row| row.is_scene()).count()
     }
 
     /// Whether the fight or group that `name` links is still to come. `None` when `name` is not
@@ -467,33 +406,7 @@ impl Rows {
             What::Fight(at, _) => fight.is_none_or(|fight| fight == at),
             _ => false,
         };
-        self.list.iter().find(planned)?.link.as_ref()
-    }
-}
-
-impl Row {
-    pub fn is_scene(&self) -> bool {
-        matches!(self.what, What::Scene(_))
-    }
-}
-
-/// Scenes of the same words show their number.
-fn number_scenes(list: &mut [Row]) {
-    let mut names = HashMap::<String, (usize, usize)>::new();
-    for row in list.iter().filter(|row| row.is_scene()) {
-        names.entry(row.name.clone()).or_default().1 += 1;
-    }
-    for row in list {
-        let What::Scene(scene) = &mut row.what else {
-            continue;
-        };
-        if let Some((nth, total @ 2..)) = names.get_mut(&row.name) {
-            *nth += 1;
-            let place = format!("{nth} of {total}");
-            row.name = format!("{} · {place}", row.name);
-            let detail = scene.detail.iter();
-            scene.detail = Some(detail.fold(place, |all, detail| format!("{all} · {detail}")));
-        }
+        Some(&self.list.iter().find(planned)?.link)
     }
 }
 
@@ -696,8 +609,6 @@ pub struct Scenes {
     pub show_changes: bool,
     pub show_log: bool,
     pub link_error: Option<String>,
-    /// The DM's choice for the scenes; `None` folds them when the rows do not fit.
-    pub folded: Option<bool>,
     /// The Scene field takes the keyboard on its next draw.
     pub focus_now: bool,
     /// The key of the open row: an event's id, or `Row::key`.
@@ -1002,48 +913,33 @@ impl Sessions {
             _ => "Reminder added.",
         };
         let undo = format!("Undo add {kind} “{name}”");
-        let added = self.insert_planned(said.to_owned(), undo, |body| {
-            *body = add_scene(body, words)?;
-            Ok(())
-        });
+        let added = self.insert_planned(said.to_owned(), undo, |body| add_scene(body, words));
         if let Err(why) = &added {
             self.acts.refuse(format!("“{name}” was not added. {why}"));
             return false;
         }
-        self.scenes.folded = Some(false);
         true
     }
 
-    pub(super) fn reveal_added(&mut self) {
-        self.scenes.reveal = Some(Reveal::Added);
-    }
-
-    pub fn tick(&mut self, task: &TaskLine) {
-        let Some(note) = self.selected else { return };
-        let line = ticked(&task.line, !task.done);
-        let done = self.with_note(note, |draft| {
-            draft.insert(note, |text| {
-                change_line(text, task.at, &task.line, Some(&line)).ok_or(ActFault::LineChanged)
-            })
-        });
-        if let Err(fault) = done {
-            let (name, why) = (plain_links(&task.words), fault.words());
-            self.acts.refuse(format!("“{name}” was not changed. {why}"));
-        }
-    }
-
-    /// A rest of the party ticks its reminder in the open plan.
+    /// A rest of the party ticks its reminder in the plan.
     pub fn complete_rest(&mut self, session: Uuid, rest: &str) {
-        let Some(draft) = self.session_draft(session) else {
-            return;
-        };
-        let mut lines = crate::sessions::plan_lines(&draft.body).into_iter();
+        self.words_revision(session);
+        let words = self.words_of(session).unwrap_or_default();
+        let mut lines = crate::sessions::plan_lines(words).into_iter();
         let task = lines.find_map(|line| match line {
             PlanLine::Task(task) if !task.done && task.words == rest => Some(task),
             _ => None,
         });
-        if let Some(task) = task {
-            self.tick(&task);
+        let Some(task) = task else { return };
+        let line = ticked(&task.line, true);
+        let done = self.with_note(session, |draft| {
+            draft.insert(session, |text| {
+                change_line(text, task.at, &task.line, &line).ok_or(ActFault::LineChanged)
+            })
+        });
+        if let Err(fault) = done {
+            let why = fault.words();
+            self.acts.refuse(format!("“{rest}” was not changed. {why}"));
         }
     }
 
@@ -1055,29 +951,14 @@ impl Sessions {
             format!("“{name}” was not removed."),
         ];
         self.change_plan(words, |body| {
-            if let Some(link) = &row.link {
-                return link.stands_in(body).then(|| unlink(body, link));
-            }
-            let mut lines: Vec<_> = body.split('\n').collect();
-            lines.drain(row.item.stands_in(&lines)?);
-            Some(lines.join("\n"))
+            row.link.stands_in(body).then(|| unlink(body, &row.link))
         });
     }
 
-    pub fn log_scene(&mut self, scene: &Scene, at: usize) {
-        let Some((entry, name)) = scene.logs.get(at).cloned() else {
-            return;
-        };
-        let session = self.selected.and_then(|id| {
-            let link = self.link_to(id)?;
-            Some(crate::world::SceneSession { id, link })
-        });
-        self.asks.push(Ask::SceneLog(SceneLog {
-            entry,
-            name,
-            words: scene.log_words(),
-            session,
-        }));
+    /// The stamp of a Log line that is written from the note of `session`.
+    pub fn scene_session(&mut self, session: Uuid) -> Option<SceneSession> {
+        let link = self.link_to(session)?;
+        Some(SceneSession { id: session, link })
     }
 
     pub fn delete_run(&mut self, target: &RunTarget, book: &Book, plan: &Plan<'_>) {

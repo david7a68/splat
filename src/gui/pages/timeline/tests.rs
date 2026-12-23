@@ -240,7 +240,7 @@ fn session_notes_link_to_events() {
     new_session(&mut shell, "Ash on the Road");
     let session = shell.selected_session().unwrap();
     shell.click_through(&[
-        "Plan",
+        "Events",
         "Rest",
         "Add long rest to Timeline",
         "Add to notes: Long rest",

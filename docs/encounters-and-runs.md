@@ -70,7 +70,7 @@ in the builder to find a shared group. **Add** uses all members who can join
 now. **For later** copies a group for this fight only. If a member cannot
 join, repair the group before copying it.
 
-- Select **New group** in Encounters, or in the Session plan under **Group**. Add creatures and set their counts and changes.
+- Select **New group** in Encounters, or on Session in **Events** under **Group**. Add creatures and set their counts and changes.
 - Use **Belongs to** to assign the group to one encounter or make it available
   to any encounter. A group added to the plan stays linked there.
 - If some members are missing or invalid, the group names each of them with the reason and a
@@ -259,10 +259,10 @@ Undo removes a group as one step.
   In the results, select a linked reward to open the item in Lookup.
   **Close fight** returns to the page where you opened the fight.
 - Select a fight in **History** to see the final state. Choose **Log and rewards**
-  to review the saved XP and loot, or follow **Whole run** from the Session plan.
+  to review the saved XP and loot, or follow **Whole run** from **Events** on Session.
   Use **Copy rewards** here or after you end a fight to copy XP and loot without changing a note.
   If the fight has no session, choose **Open in Timeline** to assign one.
-- To record the award from the results, History or the Session plan, check the destination and
+- To record the award from the results, History or **Events** on Session, check the destination and
   **Include XP**, then select **Add rewards**. If the fight spans game nights,
   use **Choose session** first. Later rolls leave the note unchanged.
   **Undo** on the result removes just that award.

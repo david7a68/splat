@@ -388,7 +388,7 @@ from. A long rest the DM counts for starting HP starts everyone at full instead.
 sheet took from Party or the DM screen replaces that player's value until a later fight.
 
 **Party rest**:
-A short or long rest the DM takes in play, from the DM screen or the plan of the session being played.
+A short or long rest the DM takes in play, from the DM screen or **Events** of the session being played.
 It adds a Timeline event and a long rest counts for starting HP. With a connection it asks before
 sending the rest once to each eligible sheet on D&D Beyond. A rest for one player goes to that sheet
 only. Planning a rest adds a scene reminder. Recording a rest adds a historical event, with a separate

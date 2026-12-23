@@ -105,10 +105,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   `Scenes`. The first one is the plan. It ends where another section starts, such as
   **Secrets and clues** or **Open threads**, also at a lower level. A fight or group that you
   link elsewhere in the note is not planned. If the note has none, Splat adds
-  `Plan for tonight` when you add a fight or a scene, and says so.
-- Select **Plan** above the draft to see its rows and the session’s events. It stays open
+  `Plan for tonight` when you add a fight or a scene, and says so. Tick, change and
+  move the scenes in the note.
+- Select **Events** above the draft to see the session’s events and planned fights. It stays open
   when you change sessions. With an event open, choose **More note space**
-  to make room for writing, or **More plan space** to restore the split.
+  to make room for writing, or **More event space** to restore the split.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,
@@ -116,14 +117,13 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Select **Start fight** to enter setup or **Resume fight** to open a paused fight.
   **Pause fight** on the run page returns to the page where you opened it.
   In setup or after the fight ends, choose **Close fight**.
-- Open a plan row to read the event's title, length, place and notes or the
+- Open a row to read the event's title, length, place and notes or the
   fight's final HP and log.
-- Select **Scene** to add a task line. Escape keeps unfinished words for later.
-  Checking a scene saves the note. Use **Edit scene** in the row menu to change
-  the words. For a completed scene that links one World entry, choose **Add to Log**
-  to review a new line before adding it.
+- Select **Scene** to add a task line to the plan. Escape keeps unfinished words for later.
+  When a completed scene links a World entry, choose **Add to Log** at the end of its line
+  to review a new Log line before you add it.
 
-The plan's add row has **Fight**, **Group**, **Scene** and **Rest**.
+The add row of **Events** has **Fight**, **Group**, **Scene** and **Rest**.
 Its menu has **Day**, **Travel** and **Major event**.
 
 **Last time** opens the previous session. It shows a plain text excerpt from
@@ -153,9 +153,9 @@ If you switch sessions with a new Setup open and sync off, automatic HP
 follows the new session. Setup keeps HP you set or corrected, and Undo
 restores the earlier values.
 
-Open **Rest** in the plan. Each part has a short and a long rest.
+Open **Rest** in **Events**. Each part has a short and a long rest.
 
-- **Reminder in the plan** adds a line to the session note. Check it off like any other scene.
+- **Reminder in the plan** adds a task line to the session note. Tick it there.
 - **Timeline only** adds an event to the selected session. You can also record a rest
   on **Timeline**. To count a long rest, assign a session, open the event and
   choose **Count for starting HP**. **Ignore for starting HP** keeps the
@@ -342,7 +342,7 @@ name and all the details. A new roll in that note ends this Undo.
 Use **Resume fight** to reopen a saved run. Its menu offers **Start another fight**
 and **Delete the saved run**, with Undo for deletion. **Remove from plan**
 removes the plan link and keeps the words around it. To put the fight or group
-back, use **Undo** below the plan before you edit that session's note.
+back, use **Undo** below the rows before you edit that session's note.
 Open a played fight for
 its final HP, **Log**, **Whole run** and **Timeline** links.
 
@@ -358,8 +358,8 @@ Use a duration such as `3 days` or `an hour` to set another length. An unreadabl
 length shows a warning and leaves the clock in place. A fight leaves the clock
 in place too.
 
-- Open an event in the plan to edit **Title** and **Notes**, or follow
-  **Timeline** to edit **How long** and **Where**. A new plan event starts closed
+- Open an event in **Events** to edit **Title** and **Notes**, or follow
+  **Timeline** to edit **How long** and **Where**. A new event there starts closed
   and shows its current kind until you give it a title. A new Timeline event opens with **Title** focused.
 - In **Where**, type a place or select a suggestion. Press **Ctrl+Z** to undo
   the selection and return to the words you typed. Press **Ctrl+Shift+Z** to redo it.
@@ -375,13 +375,13 @@ in place too.
   Choose **Unassigned** to find events without a session. Use the arrow
   keys and Enter to open a result.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
-  **Place after** to move it farther. You can undo a move from the plan or
+  **Place after** to move it farther. You can undo a move from **Events** or
   Timeline while the event and the order are unchanged.
 - For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
   Before the first day, checks show the time since departure, such as **After 8 hours**.
   Choose **Roll**, or type a die result and press Enter or **Use roll**.
   **Roll empty rows** skips the results you typed. Two tables with
-  the same heading show their source file. The plan and Timeline share **Undo** for the last change
+  the same heading show their source file. **Events** and Timeline share **Undo** for the last change
   to encounter checks. This includes picking a table and choosing **No checks**.
   If you have no tables, open a table in World and choose **Add to roll tables**.
   If a roll links to an encounter or group, use **Assign session** to choose a

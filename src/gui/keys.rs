@@ -402,7 +402,7 @@ mod tests {
             Page::Screen => &["On the DM screen", "In a tile", "In Arrange"],
             Page::Library => &["In the Library list", "In the Library"],
             Page::Timeline => &["On Timeline", "In event details", "In the event list"],
-            Page::Sessions => &["On the Session page", "On a row of the plan", "In a list"],
+            Page::Sessions => &["On the Session page", "On a row of Events", "In a list"],
             Page::Encounters => &["On Encounters", "In a roster or group", "In a list"],
             Page::World => &["On World", "In a list"],
             Page::Party => &["On Party", "In a list"],

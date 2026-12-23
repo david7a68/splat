@@ -1,15 +1,14 @@
-//! The plan of a session: the Add strip, the session's events, then its fights, scenes and
-//! groups in the order of the note.
+//! What the session's note cannot do in its own lines: the Add strip, the session's events, then
+//! the fights and groups of its plan, in the order of the note.
 use super::with_plan;
 use crate::encounter_run::{SavedRunInfo, Standing};
 use crate::gui::pages::timeline::{self, checks, detail, notes};
 use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::lookup::NoteFile;
 use crate::rests::{AskedIn, Rest, Who};
 use crate::sessions::page::{
-    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, Reveal, Row, RowId, Rows, Scene, Sessions, What,
-    fight_words, in_party_order,
+    AddFile, FIGHT_SEARCH_FROM, Plan, PlanAct, Reveal, RowId, Rows, Sessions, What, fight_words,
+    in_party_order,
 };
 use crate::timeline::{Book, FightStatus, Kind, checks as travel};
 use gpui::{
@@ -35,8 +34,6 @@ pub(crate) struct State {
     pub(super) more_note: bool,
     /// The height of the place that the plan shares with the note, as last drawn.
     height: Rc<Cell<Option<Pixels>>>,
-    /// The plan opened: it goes to its first open scene when its height is known.
-    to_first: bool,
     /// The menu button's keyboard of each row that can move: a moved row keeps it.
     pub(super) row_focus: HashMap<RowId, FocusHandle>,
 }
@@ -153,8 +150,7 @@ pub(super) fn render(
     let Some(rows) = rows else { return div() };
     let details = event_details(root, &rows, window, cx);
     let strip = add_strip(root, width >= ICONS_FROM, opening, window, cx);
-    let room = limit(false).map(|limit| limit - LEAD - XS * 2.);
-    let (fold, lines) = plan_rows(root, &rows, details, (opening, room), window, cx);
+    let lines = plan_rows(root, &rows, details, window, cx);
     let footer = footer(root, cx);
     let played = root.app.plan_in_play();
     let rests = played.map(|id| {
@@ -189,13 +185,13 @@ pub(super) fn render(
     let empty = empty.then(|| {
         let first = match carry {
             true => "Choose Carry over to bring in last time’s notes.",
-            false => "Nothing planned yet.",
+            false => "No fights or events yet.",
         };
         [first, PLAN_HEADINGS].map(kit::secondary_text)
     });
     let shares = placement == Placement::Above && root.app.sessions.gv_event_open();
     let share = shares.then(|| {
-        let label = ["More note space", "More plan space"][usize::from(more)];
+        let label = ["More note space", "More event space"][usize::from(more)];
         action("plan-share", label).on_click(kit::clicked(cx, move |root| {
             root.pages.sessions.plan.more_note = !more;
         }))
@@ -205,7 +201,7 @@ pub(super) fn render(
         .justify_between()
         .child(strip)
         .children(share);
-    let header = kit::v_flex().children(fold).child(strip).children(rests);
+    let header = kit::v_flex().child(strip).children(rests);
     let content = kit::v_flex()
         .w_full()
         .children(changes)
@@ -666,12 +662,8 @@ struct Draw<'a> {
     details: Option<AnyElement>,
     /// The first Start or Resume of the plan is its primary action.
     primary: bool,
-    /// Whether a fight is open.
-    live: bool,
     /// Why a group's editor did not open.
     refused: Option<Uuid>,
-    from: Option<NoteFile>,
-    scroll: &'a ScrollHandle,
 }
 
 impl Draw<'_> {
@@ -862,7 +854,6 @@ impl Draw<'_> {
             ..Line::default()
         };
         match &row.what {
-            What::Scene(scene) => self.scene(line, scene, at, remove, cx),
             What::Fight(at, day) => self.fight(line, *at, day.as_deref(), remove, cx),
             What::Group(at) => self.group(line, *at, remove, cx),
             What::Many(paths, group) => {
@@ -993,154 +984,27 @@ impl Draw<'_> {
             ..line
         }
     }
-
-    fn scene(
-        &self,
-        line: Line,
-        scene: &Scene,
-        at: usize,
-        remove: kit::MenuItem,
-        cx: &Context<SplatRoot>,
-    ) -> Line {
-        let (key, name, task) = (&line.key, &line.name, scene.task.clone());
-        let done = task.done;
-        let state = if done { "Done" } else { "Not done" };
-        let ticked = task.clone();
-        let lead = kit::Checkbox::new(id(format!("plan-scene-box-{key}")), "", done)
-            .name(format!("{state}: {name}"))
-            .on_click(on(cx, move |sessions, _, _| sessions.tick(&ticked)));
-        let title = kit::markdown(id(format!("plan-scene-{key}")), task.words.clone())
-            .row_words(done)
-            .document(self.from.clone())
-            .jump_in(self.scroll)
-            .on_note(kit::on_edit(cx, |root: &mut SplatRoot, to| {
-                root.app.sessions.gv_open_destination(to)
-            }));
-        let not_found = scene.not_found.then(|| warning("Not found"));
-
-        let mut items = Vec::new();
-        for (fight, label) in scene.fights.iter().filter(|_| !self.live) {
-            let one = scene.fights.len() == 1 && (!done || scene.logs.len() <= 1);
-            let words = match one {
-                true => "Start fight".to_owned(),
-                false => format!("Start fight with {label}"),
-            };
-            let fight = fight.clone();
-            let start = kit::MenuItem::new(words)
-                .icon(icons::RUN)
-                .blocked(self.plan.blocked.map(str::to_owned));
-            items.push(start.on_click(on(cx, move |sessions, _, _| {
-                let fight = crate::requests::Ask::StartFight(fight.clone());
-                sessions.asks.push(fight);
-            })));
-        }
-        let mut actions = Vec::new();
-        if done && !scene.logs.is_empty() {
-            let log = |which: usize| {
-                let rows = self.rows.clone();
-                on(cx, move |sessions, _, _| {
-                    if let What::Scene(scene) = &rows.list[at].what {
-                        sessions.log_scene(scene, which);
-                    }
-                })
-            };
-            let button = action(format!("plan-scene-log-{key}"), "Add to Log")
-                .name(format!("Add to Log: {name}"));
-            actions.push(match scene.logs.len() {
-                1 => button.on_click(log(0)).into_any_element(),
-                _ => {
-                    let button = button.icon_after(icons::DOWN);
-                    let menu = kit::MenuButton::new(id(format!("scene-log-choice-{key}")), button);
-                    let choices = scene.logs.iter().enumerate();
-                    let menu = choices.fold(menu, |menu, (at, (_, name))| {
-                        menu.item(kit::MenuItem::new(name.clone()).on_click(log(at)))
-                    });
-                    menu.into_any_element()
-                }
-            });
-        }
-        let edit = cx.listener(move |root, _, window, cx| {
-            let words = root.app.sessions.gv_note_snapshot();
-            let words = words.and_then(|snapshot| task.edit_in(&snapshot.words));
-            if let Some((note, words)) = super::note::page_editor(root).zip(words) {
-                note.focus(window, cx);
-                note.select(words, window, cx);
-                cx.notify();
-            }
-        });
-        let item = kit::MenuItem::new("Edit scene").icon(icons::EDIT);
-        items.push(item.on_click(edit));
-        items.push(match self.rows.list[at].item.nested_lines() {
-            0 => remove,
-            nested => {
-                let lines = crate::design::count(nested, "nested line", "nested lines");
-                remove.detail(format!("Includes {lines}"))
-            }
-        });
-        Line {
-            lead: Some(lead.into_any_element()),
-            title: Some(title.into_any_element()),
-            second: scene
-                .detail
-                .clone()
-                .map(small)
-                .into_iter()
-                .chain(not_found)
-                .collect(),
-            actions,
-            items,
-            ..line
-        }
-    }
 }
 
-/// The heading over the scenes when they can fold, and the rows.
+/// The rows of the events, then of the fights and groups.
 fn plan_rows(
     root: &mut SplatRoot,
     rows: &Rc<Rows>,
     details: Option<AnyElement>,
-    (opening, room): (bool, Option<Pixels>),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (Option<AnyElement>, Vec<AnyElement>) {
-    let state = &mut root.pages.sessions.plan;
-    let scroll = state.scroll.clone();
-    state.to_first |= opening;
-    let opening = room.is_some() && std::mem::take(&mut state.to_first);
-    let mut focus = std::mem::take(&mut state.row_focus);
-    let note = root.app.sessions.gv_selected_note();
-    let from = note.and_then(|note| super::note::document(&root.app.campaigns, &note.path));
+) -> Vec<AnyElement> {
+    let mut focus = std::mem::take(&mut root.pages.sessions.plan.row_focus);
     let drawn = with_plan(root, |sessions, _, book, plan| {
         let session = sessions.gv_selected();
-        let (primary, field) = (!sessions.asks_to_record, sessions.scene_field().is_some());
+        let primary = !sessions.asks_to_record;
         let refused = sessions.plan_group_refused;
         let view = sessions.plan_view();
         let shape = book.shape();
         let events = shape.of_session(session);
 
-        // The scenes fold when all rows do not fit, unless the DM chose.
-        let height = |row: &Row| match &row.what {
-            What::Scene(scene) if scene.detail.is_none() && !scene.not_found => LEAD + XS * 2.,
-            _ => LEAD + XS * 2. + Type::Small.line_px(),
-        };
-        let event = LEAD + XS * 2. + Type::Small.line_px();
-        let all = rows.list.iter().map(height);
-        let all = all.fold(event * events.len() as f32, |sum, row| sum + row);
-        let overflow = room.is_some_and(|room| all > room);
-        let scenes = rows.scenes();
-        let folds = scenes > 0 && events.len() + rows.list.len() > scenes;
         let reveal = view.reveal.take();
         let last = rows.list.len().checked_sub(1);
-        let folded = folds && view.folded.unwrap_or(overflow && !field);
-        let fold = (folds && (overflow || view.folded.is_some())).then(|| {
-            let words = crate::design::count(scenes, "scene", "scenes");
-            kit::FoldHeading::new("plan-scene-fold", words.clone(), !folded)
-                .child(kit::body_text(words))
-                .on_toggle(kit::on_edit(cx, |root: &mut SplatRoot, open: &bool| {
-                    root.app.sessions.plan_view().folded = Some(!open);
-                }))
-                .into_any_element()
-        });
 
         let mut draw = Draw {
             rows,
@@ -1148,14 +1012,11 @@ fn plan_rows(
             open: view.open.clone(),
             details,
             primary,
-            live: book.open_id().is_some(),
             refused: refused.and_then(|(at, group)| (at == session).then_some(group)),
-            from,
-            scroll: &scroll,
         };
         let mut handles = HashMap::new();
-        let mut place = |ids: &Rc<[RowId]>, id: &RowId, name: &str, cx: &mut Context<SplatRoot>| {
-            let at = ids.iter().position(|other| other == id)?;
+        let mut place = |ids: &Rc<[RowId]>, at: usize, name: &str, cx: &mut Context<SplatRoot>| {
+            let id = ids.get(at)?;
             let kept = handles.entry(id.clone());
             let kept =
                 kept.or_insert_with(|| focus.remove(id).unwrap_or_else(|| cx.focus_handle()));
@@ -1182,36 +1043,30 @@ fn plan_rows(
         let ids: Rc<[RowId]> = ids
             .map(|at| RowId::Event(book.events()[*at].id.clone()))
             .collect();
-        for at in events {
-            let line = draw.event(*at, sessions, book, cx);
-            let place = place(&ids, &RowId::Event(line.key.clone()), &line.name, cx);
+        for (at, event) in events.iter().enumerate() {
+            let line = draw.event(*event, sessions, book, cx);
+            let place = place(&ids, at, &line.name, cx);
             out.push(show(line, place, false, cx));
         }
-        let shown = |row: &Row| !(folded && row.is_scene());
-        let ids = rows.list.iter().filter(|row| shown(row));
+        let ids = rows.list.iter();
         let mut ids: Vec<RowId> = ids.filter_map(|row| row.id.clone()).collect();
         ids.dedup();
         let ids: Rc<[RowId]> = ids.into();
-        let unfinished = |row: &Row| matches!(&row.what, What::Scene(scene) if !scene.task.done);
-        let first = rows.list.iter().position(unfinished);
-        let first = first.filter(|_| opening && !folds);
-        for (at, row) in rows.list.iter().enumerate().filter(|(_, row)| shown(row)) {
-            let place = row
-                .id
-                .as_ref()
-                .and_then(|id| place(&ids, id, &row.name, cx));
-            let row = show(draw.planned(at, cx), place, last == Some(at), cx);
-            out.push(match first == Some(at) {
-                true => kit::reveal::revealed(row, Some(kit::reveal::Align::Top)),
-                false => row,
+        // The rows of one line of the note follow each other and move together.
+        let mut nth = 0;
+        for (at, row) in rows.list.iter().enumerate() {
+            let place = row.id.as_ref().and_then(|id| {
+                nth += usize::from(ids[nth] != *id);
+                place(&ids, nth, &row.name, cx)
             });
+            out.push(show(draw.planned(at, cx), place, last == Some(at), cx));
         }
         if let Some(row) = sessions.gv_take_plan_row_focus()
             && let Some(handle) = handles.get(&row)
         {
             window.focus(handle, cx);
         }
-        ((fold, out), handles)
+        (out, handles)
     });
     let (drawn, handles) = drawn.unwrap_or_default();
     root.pages.sessions.plan.row_focus = handles;
