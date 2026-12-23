@@ -2520,7 +2520,7 @@ Splat cannot read stays under In progress with its file, and History names it on
 same name, each shows its folder or file everywhere it is named.
 
 The search finds encounters, groups and fights by name, creature, session and note. Each word can be in another
-of these. Ready to run puts a match of the name before a match of a creature, and the notes last. When the row
+of these. A saved fight is found by who fought in it, also when its encounter has other creatures now. Ready to run puts a match of the name before a match of a creature, and the notes last. When the row
 does not show the found words, a line below the name shows them in their place. The search opens the first tab
 with a match when the open tab has none. New words choose the best match, so the pane shows it and Enter acts on
 it. Clear returns to the
@@ -2546,7 +2546,8 @@ its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by
 edit button’s place beside Resume even when the note is gone. For two saves with one fight ID, each
 row names its own file relative to the campaign folder. A creature opens in Lookup. A group names each
 member that cannot join, and says `Cannot join` only when none can. `Groups that can join` lists the
-groups of an encounter, each with the XP and the rating of the fight with it. A fight in progress shows
+groups of an encounter, each with the XP and the rating of the fight with it. A group on the side of the
+party or on a neutral side adds no XP. A fight in progress shows
 `Now` first: each combatant with HP and conditions, and `Its turn` on the active one. What the encounter
 was before the fight stays in the closed section `Encounter preparation`. An ended fight shows its final
 state, read-only. Its log and rewards open below. `Continue fight` or its reason shows before the log, so

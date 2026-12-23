@@ -50,6 +50,11 @@ impl NameList {
         }
     }
 
+    /// Whether the words at `place` hold this part, in lower case.
+    pub fn holds(&self, place: usize, part: &str) -> bool {
+        place < self.len() && self.words.text(place).contains(part)
+    }
+
     pub fn name_fit(&self, place: usize, words: &str) -> Option<(u8, usize)> {
         if place >= self.len() {
             return None;

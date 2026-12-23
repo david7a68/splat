@@ -441,7 +441,7 @@ fn fight_rows(heading: &'static str, rows: &[FightLine], window: &Window) -> Div
     let rows = rows.iter().map(|row| {
         let word = |(at, (words, color)): (usize, &(String, crate::design::Color))| {
             let dot = (at > 0).then(|| div().text_color(c.muted).child(" · "));
-            let words = div().text_color(theme::color(*color)).child(words.clone());
+            let words = kit::text(Type::Small, theme::color(*color), words.clone());
             kit::flex_row().children(dot).child(words)
         };
         let rest = kit::flex_row().flex_wrap().items_baseline();
@@ -450,12 +450,12 @@ fn fight_rows(heading: &'static str, rows: &[FightLine], window: &Window) -> Div
         let values = kit::flex_row()
             .flex_wrap()
             .items_baseline()
-            .gap(M)
+            .gap_x(M)
             .ty(Type::Small)
             .flex_1()
             .min_w_0()
-            .child(div().text_color(c.text).child(row.hp.clone()))
-            .children(temporary.map(|words| div().text_color(c.hp.temp).child(words)))
+            .child(kit::text(Type::Small, c.text, row.hp.clone()))
+            .children(temporary.map(|words| kit::text(Type::Small, c.hp.temp, words)))
             .child(rest);
         let name = kit::body_text(row.name.clone());
         kit::flex_row()

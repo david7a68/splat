@@ -198,7 +198,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
         let back = shell.has_target(&format!("Back to {step} for {SHRINE}"));
         assert_eq!(back, step == "setup", "{step}");
         shell.expect_unclipped(&format!("Start fight for {SHRINE}"));
-        shell.expect_tile_text(TILE, ") · 4 × Ember Cultist", step);
+        shell.expect_tile_text(TILE, "Low · 4 × Ember Cultist", step);
     }
 
     // With no line left: the empty state.

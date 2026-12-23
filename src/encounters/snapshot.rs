@@ -173,6 +173,8 @@ pub struct Preview {
     pub roster: Vec<(u64, Participant)>,
     pub notes: Arc<str>,
     pub loot: Vec<String>,
+    /// The sides of the encounter, as its file has them.
+    pub(super) sides: Mapping,
 }
 
 #[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,6 +234,8 @@ pub(super) struct Snapshot {
     pub templates: Templates,
     pub encounter_names: NameIndex,
     pub previews: HashMap<String, Preview>,
+    /// The first read makes them beside the page. A later one follows those of the page.
+    pub note_words: Option<super::list::NoteWords>,
     pub issues: Vec<String>,
     pub options: crate::encounter_settings::Options,
     pub campaign_text: String,
@@ -262,10 +266,11 @@ fn creature_detail(entry: &Entry, member: Option<&Source>) -> String {
 }
 
 impl Snapshot {
-    pub fn load(campaign: &Campaign, modules: &[Module], runs: bool) -> Result<Self, String> {
+    pub fn load(campaign: &Campaign, modules: &[Module], first: bool) -> Result<Self, String> {
         let (document, catalogue) = Catalogue::load_with_document(modules, campaign)?;
         let mut snapshot = Self::of(campaign, document, catalogue)?;
-        if runs {
+        if first {
+            snapshot.note_words = Some(super::list::NoteWords::new(&snapshot));
             snapshot.read_runs(campaign, Again::First);
         }
         Ok(snapshot)
@@ -334,6 +339,7 @@ impl Snapshot {
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
             previews: HashMap::new(),
+            note_words: None,
             issues: catalogue
                 .errors
                 .iter()
@@ -405,6 +411,7 @@ impl Snapshot {
             roster,
             notes: notes.trim_end().into(),
             loot,
+            sides: plan.sides.clone(),
         };
         (preview, summary)
     }
@@ -481,6 +488,7 @@ impl Snapshot {
                 roster: members.collect(),
                 notes: group.notes.trim_end().into(),
                 loot: Vec::new(),
+                sides: Mapping::new(),
             };
             (group.path.clone(), preview)
         });

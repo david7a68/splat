@@ -231,6 +231,9 @@ impl Encounters {
         }
         let entry = draft.entry()?;
         let row = snapshot.template(entry, Some(&draft.source));
+        let notes = snapshot.previews.get(&row.path);
+        let notes = notes.map_or("", |preview| &*preview.notes);
+        self.note_words.put(&row.path, row.seen, notes);
         snapshot.templates.put(row);
         snapshot.revision = Revised::new(()).revision();
         if let Some(run) = &mut self.run

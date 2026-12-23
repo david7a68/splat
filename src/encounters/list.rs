@@ -71,14 +71,16 @@ fn item(words: &'static str, action: ListAction, blocked: Option<&str>) -> RowIt
 }
 
 pub struct ListRow {
-    /// `run:`, `encounter:` or `group:`, then the path.
+    /// `encounter:` or `group:` and the path, or a [`run_row_id`].
     pub id: String,
     pub name: String,
     /// The name alone, when `name` also shows the folder.
     plain_name: Option<String>,
     pub detail: String,
-    /// The creatures of its encounter or group, for the search.
+    /// The creatures of its encounter or group, or those that fought, for the search.
     pub creatures: String,
+    /// The sessions that plan it or that played it, for the search.
+    pub sessions: String,
     /// The heading it stands under.
     pub under: String,
     pub enter: Option<ListAction>,
@@ -168,7 +170,7 @@ pub struct Ledger {
     pub history_empty: Option<&'static str>,
     /// A played encounter could be kept in Ready.
     pub played: bool,
-    /// The name, the creatures and the plan of each row.
+    /// The name, the creatures and the sessions of each row.
     words: NameList,
     by_note: HashMap<String, Vec<usize>>,
 }
@@ -188,6 +190,15 @@ impl Ledger {
                         | RowKind::Past { source, .. } if source == id)
                 })
             })
+    }
+
+    /// The fight in a file: the ended one that the list shows, else the one in progress.
+    pub fn run(&self, path: &Path) -> Option<&ListRow> {
+        let at = |row: &&ListRow| match &row.kind {
+            RowKind::Run { target, .. } | RowKind::Past { target, .. } => target.path == path,
+            _ => false,
+        };
+        self.rows.iter().rfind(at)
     }
 
     pub fn row_of(&self, id: &str) -> Option<usize> {
@@ -261,6 +272,55 @@ pub struct FightLine {
     pub hp: String,
     pub temp: Option<String>,
     pub rest: Vec<(String, crate::design::Color)>,
+}
+
+/// One file can hold another fight later, so a row also has the id of its fight.
+pub fn run_row_id(target: &RunTarget) -> String {
+    let id = target.id.map(|id| format!(":{id}")).unwrap_or_default();
+    format!("run:{}{id}", target.path.display())
+}
+
+/// The text of each encounter and group, by path, for the search of the list. It follows the notes
+/// at each read and save, so a search never reads them all.
+#[derive(Default)]
+pub(super) struct NoteWords {
+    seen: HashMap<Box<str>, Option<Print>>,
+    texts: KeyedNames<Box<str>>,
+}
+
+impl NoteWords {
+    pub fn new(snapshot: &Snapshot) -> Self {
+        let notes = snapshot.note_texts();
+        let seen = notes.map(|(path, print, _)| (path.into(), print));
+        let texts = snapshot.note_texts();
+        Self {
+            seen: seen.collect(),
+            texts: KeyedNames::new(texts.map(|(path, _, text)| (path.into(), text))),
+        }
+    }
+
+    /// Take the notes whose file changed.
+    pub fn follow(&mut self, snapshot: &Snapshot) {
+        let mut old = std::mem::take(&mut self.seen);
+        for (path, print, text) in snapshot.note_texts() {
+            let same = old
+                .remove(path)
+                .flatten()
+                .is_some_and(|old| print == Some(old));
+            if !same {
+                self.texts.put(path.into(), text);
+            }
+            self.seen.insert(path.into(), print);
+        }
+        for path in old.keys() {
+            self.texts.remove(path);
+        }
+    }
+
+    pub fn put(&mut self, path: &str, print: Option<Print>, text: &str) {
+        self.texts.put(path.into(), text);
+        self.seen.insert(path.into(), print);
+    }
 }
 
 struct Told<'a> {
@@ -386,49 +446,44 @@ impl Encounters {
         Body::Ledger(Arc::clone(self.ledger.get_or(key, || Arc::new(ledger))))
     }
 
-    /// The rows of the list that hold each of `words`: in the name, the creatures and the plan, or
-    /// in the name and the text of the note. In the order of the list.
-    pub fn find_rows(&mut self, ledger: &Ledger, words: &str) -> BTreeMap<usize, FoundBy> {
+    /// The rows of the list that hold each of `words`, in the order of the list. One word can be in
+    /// the name, the creatures or the sessions, and another in the text of the note.
+    pub fn find_rows(&self, ledger: &Ledger, words: &str) -> BTreeMap<usize, FoundBy> {
         let phrase = words.trim().to_lowercase();
         if phrase.is_empty() {
-            return (0..ledger.rows.len())
-                .map(|at| (at, FoundBy::Phrase))
-                .collect();
+            let all = 0..ledger.rows.len();
+            return all.map(|at| (at, FoundBy::Phrase)).collect();
         }
+        let terms: Vec<_> = phrase.split_whitespace().collect();
         let by_name = |at: usize| {
             let row = &ledger.rows[at];
             let name = row.plain_name.as_ref().unwrap_or(&row.name).to_lowercase();
             if name.contains(&phrase) {
                 FoundBy::Phrase
-            } else if phrase.split_whitespace().all(|word| name.contains(word)) {
+            } else if terms.iter().all(|term| name.contains(term)) {
                 FoundBy::Name
             } else {
                 FoundBy::Creature
             }
         };
-        let shown = ledger.words.holding_each(phrase.split_whitespace());
+        let shown = ledger.words.holding_each(terms.iter().copied());
         let mut found: BTreeMap<_, _> = (0..shown.len())
             .filter_map(|row| shown.at(row))
             .map(|at| (at, by_name(at)))
             .collect();
-        let Some(snapshot) = &self.snapshot else {
-            return found;
-        };
-        let (read, notes) = &mut self.note_words;
-        if *read != Some(snapshot.revision) {
-            let texts: Vec<_> = snapshot
-                .note_names()
-                .filter_map(|(path, name)| {
-                    let notes = &snapshot.previews.get(path)?.notes;
-                    Some((path, format!("{name}\n{notes}")))
-                })
-                .collect();
-            notes.sync(texts.iter().map(|(path, text)| ((*path).into(), &**text)));
-            *read = Some(snapshot.revision);
+        // Which of the terms the note of a row holds.
+        let mut noted: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+        for (nth, term) in terms.iter().enumerate() {
+            for path in self.note_words.texts.holding(term) {
+                for at in ledger.by_note.get(&**path).into_iter().flatten() {
+                    noted.entry(*at).or_insert_with(|| vec![false; terms.len()])[nth] = true;
+                }
+            }
         }
-        for path in notes.holding_each(phrase.split_whitespace()) {
-            for at in ledger.by_note.get(&**path).into_iter().flatten() {
-                found.entry(*at).or_insert(FoundBy::Notes);
+        for (at, noted) in noted {
+            let mut terms = terms.iter().zip(noted);
+            if terms.all(|(term, noted)| noted || ledger.words.holds(at, term)) {
+                found.entry(at).or_insert(FoundBy::Notes);
             }
         }
         found
@@ -466,6 +521,11 @@ impl Encounters {
     }
 
     pub(super) fn is_open(&self, target: &RunTarget) -> bool {
+        let run = self.run.as_ref();
+        run.is_some_and(|run| self.is_open_file(target) && Some(run.id()) == target.id)
+    }
+
+    fn is_open_file(&self, target: &RunTarget) -> bool {
         self.run.as_ref().and_then(|run| run.path()) == Some(&target.path)
     }
 
@@ -526,7 +586,7 @@ impl Encounters {
     }
 
     fn delete_run(&mut self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
-        if self.is_open(target) {
+        if self.is_open_file(target) {
             return Err("Close this fight before deleting its save.".into());
         }
         let deleted = DeletedRun::delete(self.checked_run(target, active)?)?;
@@ -706,6 +766,7 @@ impl Open {
             plain_name: None,
             detail: detail.into(),
             creatures: String::new(),
+            sessions: String::new(),
             under: String::new(),
             enter: Some(ListAction::Draft(id)),
             items,
@@ -777,7 +838,12 @@ impl Snapshot {
             .map(|run| {
                 let twin = twins[&*run.encounter] > 1;
                 let detail = soonest(run_detail(run, is_open(run), twin, &told, now.clock));
-                self.run_row(run, is_open(run), detail, now, page)
+                let session = told.session_of(run);
+                let session = session.map(|(at, _)| told.sessions[at].label.clone());
+                ListRow {
+                    sessions: session.unwrap_or_default(),
+                    ..self.run_row(run, is_open(run), detail, now, page)
+                }
             })
             .collect();
         rows.extend(self.runs.unread_files.values().map(|file| ListRow {
@@ -786,6 +852,7 @@ impl Snapshot {
             plain_name: None,
             detail: String::new(),
             creatures: String::new(),
+            sessions: String::new(),
             under: String::new(),
             enter: None,
             items: Vec::new(),
@@ -807,6 +874,13 @@ impl Snapshot {
         let waiting = &page.waiting;
         if !waiting.is_empty() {
             let owned: HashSet<_> = waiting.values().flat_map(Open::owned_edits).collect();
+            let plans = rows.iter().filter_map(|row| match &row.kind {
+                RowKind::Ready { note, .. } if waiting.contains_key(&note.id) => {
+                    Some((note.id, row.sessions.clone()))
+                }
+                _ => None,
+            });
+            let plans: HashMap<_, _> = plans.collect();
             rows.retain(|row| match &row.kind {
                 RowKind::Ready { note, .. } | RowKind::Group { note, .. } => {
                     !waiting.contains_key(&note.id) && !owned.contains(&note.id)
@@ -815,6 +889,7 @@ impl Snapshot {
             });
             let drafts = waiting.iter().map(|(&id, open)| ListRow {
                 creatures: self.creatures_of(id),
+                sessions: plans.get(&id).cloned().unwrap_or_default(),
                 ..open.list_row(id, page.start_of(open, runs))
             });
             rows.splice(0..0, drafts);
@@ -831,7 +906,11 @@ impl Snapshot {
         let mut kept = false;
         for (place, run) in past {
             let under = place.map_or("No session", |(at, _)| &told.sessions[at].label);
-            let row = self.past_row(run, is_open(run), under.to_owned(), &mut soonest, now, page);
+            let mut row =
+                self.past_row(run, is_open(run), under.to_owned(), &mut soonest, now, page);
+            if place.is_some() {
+                row.sessions = under.to_owned();
+            }
             kept |= row
                 .items
                 .iter()
@@ -841,12 +920,8 @@ impl Snapshot {
         let closed = going.iter().filter(|run| !is_open(run)).count();
         let unread = self.runs.unread.as_ref();
         let words = rows.iter().map(|row| {
-            let planned = match &row.kind {
-                RowKind::Ready { planned, .. } => planned.as_deref().unwrap_or_default(),
-                _ => "",
-            };
             let name = row.plain_name.as_ref().unwrap_or(&row.name);
-            format!("{name}\n{}\n{planned}", row.creatures)
+            format!("{name}\n{}\n{}", row.creatures, row.sessions)
         });
         let words: Vec<_> = words.collect();
         let mut by_note: HashMap<_, Vec<_>> = HashMap::new();
@@ -872,11 +947,15 @@ impl Snapshot {
         (ledger, until)
     }
 
-    /// The paths and the names of the encounters and the groups.
-    fn note_names(&self) -> impl Iterator<Item = (&str, &str)> {
-        let templates = self.templates.iter().map(|t| (&*t.path, &*t.name));
+    /// The path, the print and the text of each encounter and group.
+    fn note_texts(&self) -> impl Iterator<Item = (&str, Option<Print>, &str)> {
+        let templates = self.templates.iter().map(|t| (&*t.path, t.seen));
         let groups = self.groups.shared().iter();
-        templates.chain(groups.map(|group| (&*group.path, &*group.name)))
+        let groups = groups.map(|group| (&*group.path, self.groups.print(group.id)));
+        templates.chain(groups).map(|(path, print)| {
+            let text = self.previews.get(path);
+            (path, print, text.map_or("", |preview| &*preview.notes))
+        })
     }
 
     /// The note that a row stands for, also when it shows a draft or a fight.
@@ -909,20 +988,44 @@ impl Snapshot {
         all.join(", ")
     }
 
+    /// The groups that can join, each rated as the fight rates it: only a side against the party
+    /// adds XP.
     fn waves(&self, template: &Template) -> Vec<Wave> {
         let rating = template.difficulty.rating.as_ref();
+        let sides = self.previews.get(&template.path).map(|p| &p.sides);
         let groups = self.groups.of(Some(template.id));
         groups
             .map(|group| {
-                let parts = [group.member_summary(), group.xp_label()];
+                let rows = edit::group_rows(group);
+                let mut plan = Plan {
+                    sides: sides.cloned().unwrap_or_default(),
+                    ..Plan::default()
+                };
+                plan.include_sides(&rows, &group.sides);
+                let hard = self.difficulty(&rows, &plan.sides, None);
+                // A character that joins the party changes its budget, which this rating keeps.
+                let grows_party = |row: &Row| {
+                    let entry = row.entry(&self.catalogue);
+                    sides::encounter(&plan.sides, row.side_now("")) == Role::Party
+                        && entry.and_then(crate::difficulty::character_level).is_some()
+                };
+                let known = hard.unknown == 0
+                    && group.unavailable == 0
+                    && !rows.is_empty()
+                    && !rows.iter().any(grows_party);
+                let xp = match hard.xp {
+                    _ if !known => group.xp_label(),
+                    0 => String::new(),
+                    xp => crate::difficulty::xp_words(xp),
+                };
+                let parts = [group.member_summary(), xp];
                 let parts = parts.into_iter().filter(|part| !part.is_empty());
-                let known = group.xp_unknown.is_empty() && group.xp > 0;
                 Wave {
                     name: group.name.clone(),
                     detail: parts.collect::<Vec<_>>().join(" · "),
                     after: rating
                         .filter(|_| known)
-                        .map(|rating| rating.after(group.xp).form()),
+                        .map(|rating| rating.after(hard.xp).form()),
                 }
             })
             .collect()
@@ -957,11 +1060,12 @@ impl Snapshot {
                 .then(|| ListAction::Resume(target.clone()))
         };
         ListRow {
-            id: format!("run:{}", run.path.display()),
+            id: run_row_id(&run.target()),
             name: run.encounter.clone(),
             plain_name: None,
             detail,
-            creatures: self.creatures_of(run.source),
+            creatures: run.creatures.clone(),
+            sessions: String::new(),
             under: "In progress".into(),
             enter,
             items: another.into_iter().chain(delete).collect(),
@@ -989,6 +1093,8 @@ impl Snapshot {
         page: &Encounters,
     ) -> ListRow {
         let path = &template.path;
+        let sessions: Vec<_> = plans.iter().map(|(label, _)| label.as_str()).collect();
+        let sessions = sessions.join(", ");
         let note = Shown {
             path: path.clone(),
             id: template.id,
@@ -1045,6 +1151,7 @@ impl Snapshot {
             name: label.unwrap_or_else(|| template.name.clone()),
             detail,
             creatures: self.creatures_of(template.id),
+            sessions,
             under: String::new(),
             enter: Some(ListAction::Edit(path.clone())),
             items,
@@ -1111,6 +1218,7 @@ impl Snapshot {
                 plain_name: None,
                 detail: format!("{lost}{}", group.heading()),
                 creatures: group.member_summary(),
+                sessions: String::new(),
                 under,
                 enter: Some(ListAction::OpenGroup(path.clone())),
                 items: vec![
@@ -1166,11 +1274,12 @@ impl Snapshot {
         let closed = open.then_some("Close this fight before deleting its save.");
         items.push(item(DELETE_FIGHT, ListAction::Delete(run.target()), closed));
         ListRow {
-            id: format!("run:{}", run.path.display()),
+            id: run_row_id(&run.target()),
             name: run.encounter.clone(),
             plain_name: None,
             detail: format!("{} · {when}{gone}", run.label),
-            creatures: self.creatures_of(run.source),
+            creatures: run.creatures.clone(),
+            sessions: String::new(),
             under,
             enter: Some(ListAction::ReadHistory(run.path.clone())),
             items,

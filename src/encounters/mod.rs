@@ -154,8 +154,7 @@ pub struct Encounters {
     ledger_inputs: Revised<Option<list::LedgerInputs>>,
     ledger: Memo<Revision, Arc<Ledger>>,
     ledger_clock: crate::encounter_run::WordsClock,
-    /// The name and the text of each encounter and group, by path, for the search of the list.
-    note_words: (Option<Revision>, KeyedNames<Box<str>>),
+    note_words: list::NoteWords,
 
     settings: settings::Settings,
     run_folder_focus: bool,
@@ -326,6 +325,10 @@ impl Encounters {
             }
         }
         self.settings.read(&new.options);
+        match new.note_words.take() {
+            Some(words) => self.note_words = words,
+            None => self.note_words.follow(&new),
+        }
         self.snapshot = Some(new);
         self.basis = Some(basis);
         self.note_run_folder();

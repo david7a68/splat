@@ -205,11 +205,16 @@ impl Column {
                 holds(&row.name, term) || shown.iter().any(|words| holds(words, term))
             };
             let term = terms.iter().find(|term| !told(term))?;
-            if by == FoundBy::Notes {
-                let (_, line) = crate::sessions::folder_read::excerpt(notes?, term)?;
-                return Some(line.into());
-            }
-            Some(around(&row.creatures, std::slice::from_ref(term)))
+            let line = |words: &str| {
+                let one = std::slice::from_ref(term);
+                holds(words, term).then(|| around(words, one))
+            };
+            line(&row.creatures)
+                .or_else(|| line(&row.sessions))
+                .or_else(|| {
+                    let (_, line) = crate::sessions::folder_read::excerpt(notes?, term)?;
+                    Some(line.into())
+                })
         });
         line.clone()
     }
@@ -395,9 +400,11 @@ fn ledger_body(
     let mut wanted = match root.app.encounters.reveal.take() {
         Some(Reveal::Note(id, _)) => ledger.note(id).map(|row| row.id.clone()),
         Some(Reveal::Run(path)) => {
-            let key = format!("run:{}", path.display());
-            root.pages.encounters.list.details.show_log(&key);
-            Some(key)
+            let key = ledger.run(&path).map(|row| row.id.clone());
+            if let Some(key) = &key {
+                root.pages.encounters.list.details.show_log(key);
+            }
+            key
         }
         None => None,
     };
@@ -699,7 +706,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         Some(Line::NewGroup) => {
             let new = new_button(root, "encounters-tab-group", true, cx);
             let new = new.name("Create a first group");
-            return kit::button::line([new]).into_any_element();
+            return kit::button::flush_line([new]).into_any_element();
         }
         Some(Line::Divider) => return div().pt(S).pb(L).child(kit::rule()).into_any_element(),
         Some(Line::Row(at)) => &ledger.rows[*at],
@@ -752,7 +759,9 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
                 .on_click(act(cx, ListAction::Draft(*id)));
             content.push(resume.into_any_element());
         }
-        RowKind::Run { encounter, .. } => {
+        RowKind::Run {
+            encounter, target, ..
+        } => {
             let detail = detail_line(&row.detail, true);
             let detail = detail
                 .id(("run-detail", at))
@@ -770,7 +779,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             if let Some(path) = encounter {
                 let words = format!("Edit {}", row.name);
                 let edit = ListAction::Edit(path.clone());
-                let id = format!("edit:{}", row.id.trim_start_matches("run:"));
+                let id = format!("edit:{}", target.path.display());
                 content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
             } else {
                 content.push(

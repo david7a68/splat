@@ -1194,10 +1194,21 @@ impl Run {
             .as_ref()
             .and_then(|file| file.baseline.as_ref());
         let unsent = self.state.here().filter(|(row, _)| self.sheet_waits(*row));
+        let mut creatures: Vec<&str> = Vec::new();
+        for p in &state.participants {
+            let kind = &*p.definition.name;
+            let own = Some(&*p.name).filter(|name| !name.contains(kind));
+            for name in [kind].into_iter().chain(own) {
+                if !creatures.contains(&name) {
+                    creatures.push(name);
+                }
+            }
+        }
         SavedRunInfo {
             id: Some(self.id),
             source: self.source,
             encounter: self.name.clone(),
+            creatures: creatures.join(", "),
             label,
             standing,
             outcome,
