@@ -1268,6 +1268,7 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
         "unfinished words follow the loot line through removal and Undo"
     );
     desk.page.type_in(&guard, "loot line 1", None);
+    desk.saves();
 
     // A group of a session plan goes back to its plan.
     assert_eq!(desk.page.new_group_in_plan(), PlanOpen::Opened);
