@@ -2077,7 +2077,8 @@ Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores
 **Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
-An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when
+An Undo of an added card keeps the note. Redo first checks that its file still exists and a typed note
+still has the same ID. An Undo of a new note also removes its unchanged card, and refuses when
 another canvas uses the note. A rename in World updates the file cards on every canvas.
 
 ### Storylines

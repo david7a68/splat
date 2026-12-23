@@ -475,7 +475,9 @@ impl State {
             }
         }
         let names = &self.names;
-        self.active.open.retain(|name, _| names.contains(name));
+        for (_, tab) in self.active.open.extract_if(|name, _| !names.contains(name)) {
+            self.active.acts.changed(tab.key());
+        }
         let current = self.active.current.clone();
         let current = current.filter(|name| names.contains(name));
         match current.or_else(|| names.first().cloned()) {
@@ -520,13 +522,15 @@ impl State {
         }
     }
 
-    fn wrote(&mut self) {
+    fn wrote(&mut self, placed: Option<(String, Option<Uuid>)>) {
         let Some(tab) = self.tab_mut() else { return };
         let Some(wrote) = tab.board.wrote.take() else {
             return;
         };
         tab.acted = Some(tab.board.revision());
         let (key, opened) = (tab.key(), tab.opened);
+        // Only the side that puts the card on the board needs the note.
+        let mut notes = [None, placed];
         let mut act = wrote.act;
         let mut kept = act
             .files()
@@ -536,7 +540,16 @@ impl State {
         self.active
             .acts
             .swap(key, wrote.words, wrote.undo, move |state| {
-                state.swap_board(opened, &mut act, &mut kept)
+                if let Some((file, id)) = &notes[0] {
+                    let (_, root) = state.owner.as_ref().expect("a canvas campaign");
+                    let text = crate::world::file_fault::read_note(root, file)?;
+                    if id.is_some() && splat::content::file_id(&text).whole() != *id {
+                        return Err(format!("{file} no longer holds the same note."));
+                    }
+                }
+                state.swap_board(opened, &mut act, &mut kept)?;
+                notes.reverse();
+                Ok(())
             });
     }
 
@@ -545,7 +558,7 @@ impl State {
         match write(&mut self.tab_mut()?.board) {
             Ok(did) => {
                 self.error = None;
-                self.wrote();
+                self.wrote(None);
                 Some(did)
             }
             Err(why) => {
@@ -678,7 +691,7 @@ impl State {
                 self.active.open.insert(name.clone(), Tab::new(board));
                 self.switch(Some(name));
                 self.viewport().focus_board();
-                self.wrote();
+                self.wrote(None);
                 return Ok(note);
             }
             (_, None) => return Err("Open the canvas again.".into()),
@@ -706,7 +719,7 @@ impl State {
                 self.resume();
             }
         }
-        self.wrote();
+        self.wrote(None);
         Ok(None)
     }
 
@@ -1132,7 +1145,7 @@ fn put(
     let undo = tab.board.placement_undo();
     match done {
         Ok(id) => {
-            state.wrote();
+            state.wrote(Some((file.to_owned(), note)));
             Ok((id, undo))
         }
         Err(why) => {

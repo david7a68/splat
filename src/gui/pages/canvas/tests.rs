@@ -1165,6 +1165,20 @@ fn new_notes_start_in_their_world_template() {
     assert!(!shell.campaign().path.join(file).exists());
     assert_eq!(read(&mut shell, BOARD), before);
     shell.expect_no_target("Undo add card", "the card went with its note");
+
+    // Undo the placement and its note separately. Redo cannot bring back a broken card.
+    shell.type_in("Add note", "South jetty");
+    shell.choose_menu("Create by type", "Location");
+    let (file, ..) = last_card(&mut shell);
+    shell.click("Undo add card");
+    assert_eq!(read(&mut shell, BOARD), before);
+    shell.press("ctrl-z");
+    shell.expect_contains("Press again to undo.");
+    shell.press("ctrl-z");
+    assert!(!shell.campaign().path.join(&file).exists());
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), before, "Redo needs the note");
+    shell.expect_contains(&format!("Splat cannot find {file}."));
 }
 
 #[test]
@@ -1257,7 +1271,12 @@ fn a_double_click_places_a_card() {
     assert_eq!(at, (936, 312));
     assert!(text.contains("Old quay]]'"), "{text}");
     assert!(text.contains("## Description\n\nVisible at low tide.\n"));
+    let placed = read(&mut shell, BOARD);
     shell.click("Undo add card");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), placed, "the note still exists");
+    shell.press("ctrl-z");
     assert_eq!(read(&mut shell, BOARD), original);
     assert_eq!(
         read(&mut shell, &file),
