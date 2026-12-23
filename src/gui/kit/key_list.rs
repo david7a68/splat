@@ -899,7 +899,13 @@ impl<V: 'static> Keys<V> {
         if items.is_empty() {
             return false;
         }
-        self.set_active(view, row);
+        // A list that opens each row it moves to marks the open one, and its keys act on that row.
+        // The menu of another row leaves the mark there.
+        if self.live.is_none() {
+            self.set_active(view, row);
+        } else if from_key {
+            (self.owner)(view).reveal(row);
+        }
         if let Some(list) = &(self.owner)(view).id {
             super::menu::open_row(menu_id(list, &id), items, window, cx);
         }

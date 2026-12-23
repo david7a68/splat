@@ -223,7 +223,8 @@ mod tests {
             },
             lookup_recent: {
                 use crate::lookup::Kept::{Entry, Event, Session};
-                let recent = vec![Entry(session), Session(session), Event("e1".to_owned())];
+                let entry = Entry(session, "NPCs/Rook Ambry.md".to_owned());
+                let recent = vec![entry, Session(session), Event("e1".to_owned())];
                 [(campaign, recent)].into()
             },
             window: Some(WindowPlace {

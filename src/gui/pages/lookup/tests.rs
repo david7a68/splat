@@ -9,11 +9,43 @@ use crate::gui::kit::npc_card::UNDO_REROLL;
 use crate::gui::theme::{ICON_SLOT, MIN_TARGET, S, SCROLL_BAR_WIDTH};
 use crate::history::Step;
 use crate::lookup::panel_view::{ResultRow, Showing};
-use crate::lookup::{Lookup, SEARCH_NAME};
+use crate::lookup::{EntryFile, Lookup, SEARCH_NAME};
 
 fn rows(lookup: &Lookup) -> Vec<ResultRow> {
     let rows = 0..lookup.result_count();
     rows.map(|row| lookup.result_row(row).unwrap()).collect()
+}
+
+/// The file of the open entry.
+fn open_file(shell: &mut Shell) -> Option<EntryFile> {
+    shell.read_app(|app| match app.lookup.showing() {
+        Showing::Entry(at) => app.lookup.index()?.entry_file(at),
+        _ => None,
+    })
+}
+
+/// Two files of one creature of the campaign, as a sync conflict leaves them, with other HP.
+fn conflict_wolf(shell: &mut Shell) -> (uuid::Uuid, std::path::PathBuf) {
+    let package = crate::gui::pages::library::tests::package_folder(shell);
+    let text = std::fs::read_to_string(package.join("Creatures/Cinder Wolf.md")).unwrap();
+    let own = splat::content::Entry::parse("Wolf.md", &text).unwrap().id;
+    let id = uuid::Uuid::from_u128(0xA5);
+    let text = text.replace(&own.to_string(), &id.to_string());
+    let text = text.replace("Cinder Wolf", "Ash Wolf");
+    let lines = text.split_inclusive('\n');
+    let text: String = lines
+        .filter(|line| !line.starts_with("splat_key:"))
+        .collect();
+    let other = text.replace("22 (4d8 + 4)", "90 (12d8 + 36)");
+    assert_ne!(other, text);
+    let folder = shell.campaign().path;
+    let first = folder.join("Ash Wolf.md");
+    std::fs::write(&first, text).unwrap();
+    std::fs::write(folder.join("Ash Wolf (conflict).md"), other).unwrap();
+    shell.reload_index(None);
+    let files = shell.read_app(|app| app.lookup.index().unwrap().files_with_id(id).len());
+    assert_eq!(files, 2);
+    (id, first)
 }
 
 fn undo_create(name: &str) -> String {
@@ -78,12 +110,12 @@ fn a_search_by_keys_and_the_way_back() {
     ] {
         shell.resize(width, height);
         // The kinds have one line, so the entry keeps more than half of the height. The kinds with no
-        // room are in a menu.
+        // room are in a menu: all of them beside `New note` in a small window.
         let all = shell.expect_unclipped("id:lookup-show-all");
         let menu = shell.expect_unclipped("Other kinds");
         let (line, rest): (Vec<_>, Vec<_>) = kinds.iter().partition(|kind| shell.has_target(kind));
         assert!(
-            !line.is_empty() && !rest.is_empty(),
+            (width < 1_920. || !line.is_empty()) && !rest.is_empty(),
             "{size}: {line:?} {rest:?}"
         );
         fit.push(line.len());
@@ -264,6 +296,14 @@ fn a_search_by_keys_and_the_way_back() {
     shell.expect_index();
     assert!(shell.read_app(|app| app.lookup.error.is_none()));
     let home = shell.campaign().id;
+    // Of two files with one id, Recent keeps the one that the DM opened.
+    let (wolf, _) = conflict_wolf(&mut shell);
+    shell.update_and_notify(|root| {
+        let lookup = &mut root.app.lookup;
+        let at = lookup.index().unwrap().files_with_id(wolf)[0];
+        lookup.open_position(at);
+    });
+    let opened = open_file(&mut shell);
     let open = shell.lookup_entry_name();
     let recent = shell.read_app(|app| app.lookup.recent());
     let recent = open.into_iter().chain(recent.into_iter().map(|row| row.1));
@@ -290,6 +330,7 @@ fn a_search_by_keys_and_the_way_back() {
     shell.capture("run-lookup__06-recent-after-a-restart__1200x800");
     shell.click("id:lookup-recent-0");
     assert_eq!(shell.lookup_entry_name().as_ref(), recent.first());
+    assert_eq!(open_file(&mut shell), opened);
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its
@@ -423,7 +464,9 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     // The entry that the DM chose comes back without the list. The next Ctrl+K opens the list.
     shell.press("escape ctrl-k");
     let list = "id:lookup-result-12";
-    shell.expect_no_target(list, "the DM chose this entry");
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    let open = open_file(&mut shell).map(|open| (open.id, open.path));
+    assert_eq!(open, file.clone().map(|file| (file.id, file.path)));
     shell.press("ctrl-k");
     shell.expect_unclipped(list);
     shell.update(|root, _, _| {
@@ -458,16 +501,25 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     shell.right_click("id:lookup-result-1");
     shell.click(Query::menu("Copy link"));
     assert_eq!(shell.read_app(|app| app.lookup.showing()), preview);
-    let link = shell.read_app(|app| {
-        let id = app.lookup.result_row(1).unwrap().event.unwrap();
-        let at = app.timeline.position(&id).unwrap();
-        crate::timeline::reference(&app.timeline.events()[at], app.timeline.shape().days[at])
-    });
-    assert_eq!(
-        shell.clipboard_text(),
-        Some(link),
-        "the row copies its own event"
-    );
+    let link = |shell: &mut Shell, row| {
+        shell.read_app(|app| {
+            let id = app.lookup.result_row(row).unwrap().event.unwrap();
+            let at = app.timeline.position(&id).unwrap();
+            crate::timeline::reference(&app.timeline.events()[at], app.timeline.shape().days[at])
+        })
+    };
+    let own = link(&mut shell, 1);
+    shell.expect_clipboard(&own, "the row copies its own event");
+    // The open entry has the mark, also after the menu of another row. Ctrl+C copies the marked row.
+    shell.right_click("id:lookup-result-1");
+    shell.press("escape");
+    shell.click(SEARCH_NAME);
+    shell.press("ctrl-c");
+    let marked = shell.read_app(|app| rows(&app.lookup).iter().position(|row| row.selected));
+    assert_eq!(marked, Some(0));
+    let marked = link(&mut shell, 0);
+    assert_ne!(marked, own);
+    shell.expect_clipboard(&marked, "the marked row");
     let shown = |shell: &mut Shell, place: &str| {
         shell.has_text(|text| text.starts_with(" · ") && text.contains(place))
     };
@@ -478,6 +530,47 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     shell.press("ctrl-k");
     assert_eq!(shell.lookup_query(), "Watchfire");
     assert!(shown(&mut shell, "Ford") && !shown(&mut shell, "Mill"));
+    // The entry keeps its place while more words leave fewer rows. A choice gives it the room.
+    for name in ["Bridge", "Gate", "Mill", "Moor", "Well"] {
+        shell.world_entry(&format!("Locations/Quillford {name}.md"), "location", "");
+    }
+    shell.reload_index(None);
+    let found = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let id = root.app.lookup.current_id().expect("the open entry");
+            let top = root.pages.lookup.jump.scroll(id).bounds().top();
+            (root.app.lookup.match_count(), top)
+        })
+    };
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.)] {
+        shell.resize(width, height);
+        shell.press("ctrl-k ctrl-a");
+        shell.type_text("Quillford");
+        let (five, top) = found(&mut shell);
+        shell.type_text(" M");
+        assert_eq!((five, found(&mut shell)), (5, (2, top)), "{width}x{height}");
+        shell.capture(&format!("lookup-escape__01-fewer-rows__{width}x{height}"));
+        shell.press("enter");
+        assert!(found(&mut shell).1 < top, "{width}x{height}");
+    }
+    // A closed panel opens again with the chosen entry, its unsaved words and no list.
+    let mill = open_file(&mut shell).expect("the chosen note");
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text(" The wheel turns.");
+    shell.click("Close Lookup");
+    assert!(!shell.lookup_open());
+    shell.press("ctrl-k");
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    assert_eq!(open_file(&mut shell).as_ref(), Some(&mill));
+    let campaign = shell.campaign().id;
+    let words = shell.read_app(|app| app.lookup.reader.texts().words(campaign, mill.id));
+    assert!(words.is_some_and(|words| words.contains("The wheel turns.")));
+    let shown = shell.update(|root, window, cx| {
+        let editor = root.pages.lookup.jump.editor(campaign, mill.id, window, cx);
+        editor.read(cx).words.to_string()
+    });
+    assert!(shown.contains("The wheel turns."), "{shown}");
 }
 
 /// Only Save, Discard or a new roll ends the unsaved NPC, and each has its way back.
@@ -842,6 +935,7 @@ fn npc_in_lookup() {
     shell.world_entry("Locations/North Gate.md", "location", "");
     let fields = format!("  creature: {{id: {guard}}}\n  in: {{id: {place}}}\n");
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", &fields);
+    shell.world_entry("NPCs/Tam Rook.md", "npc", "");
     // A package's entry at the same path is another note.
     let twin = shell.read_app(|app| app.campaigns.modules()[0].path.join("NPCs/Rook Ambry.md"));
     std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
@@ -886,6 +980,72 @@ fn npc_in_lookup() {
     shell.capture("npc-in-lookup__05-row-menu-in-a-fight__1200x800");
     shell.click(Query::menu("Add to fight"));
     assert_eq!(fighters(&mut shell), before + 1);
+    // It makes the choice of the reader: a person is in the fight one time, and one with no stat
+    // block opens the form.
+    shell.press("ctrl-k");
+    shell.type_text("Rook");
+    let row = |shell: &mut Shell, name: &str| {
+        let row = shell.read_app(|app| rows(&app.lookup).iter().position(|row| row.title == name));
+        format!("id:lookup-result-{}", row.expect(name))
+    };
+    let person = row(&mut shell, "Rook Ambry");
+    shell.right_click(&person);
+    shell.expect_unclipped(Query::menu("Copy link"));
+    assert_eq!(Query::menu("Add to fight").starting(), None);
+    shell.press("escape");
+    let person = row(&mut shell, "Tam Rook");
+    shell.right_click(&person);
+    shell.click(Query::menu("Add to fight…"));
+    assert!(!shell.read_app(|app| app.lookup.results_shown()));
+    shell.expect_words("Add Tam Rook to the fight");
+    shell.capture("npc-in-lookup__06-form-from-the-row-menu__1200x800");
+    shell.click("Cancel");
+    // Two files of one creature have other HP. No fight takes one of them by chance.
+    let (wolf, first) = conflict_wolf(&mut shell);
+    let wolves = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            let all = run.state().participants.iter();
+            let all = all.filter(|one| one.name.starts_with("Ash Wolf"));
+            all.map(|one| one.max_hp).collect::<Vec<_>>()
+        })
+    };
+    let before = wolves(&mut shell);
+    shell.press("ctrl-k");
+    shell.type_text("Ash Wolf");
+    const WHY: &str = "Several files have the id of Ash Wolf: ";
+    for at in 0..2 {
+        let title = shell.read_app(|app| app.lookup.result_row(at).unwrap().title);
+        assert_eq!(title, "Ash Wolf");
+        shell.right_click(&format!("id:lookup-result-{at}"));
+        assert!(shell.has_text(|text| text.starts_with(WHY)), "file {at}");
+        shell.click(Query::menu("Add to fight"));
+        shell.press("escape");
+    }
+    shell.click("Add Ash Wolf to the fight");
+    let refused = shell.update_app(|app| {
+        let (index, npc) = (app.lookup.index().unwrap(), false);
+        let (entry, stat_block) = (wolf, wolf);
+        let add = crate::world::AddToFight {
+            entry,
+            stat_block,
+            npc,
+        };
+        app.add_from_reader(&index, &add).unwrap_err()
+    });
+    for file in ["Ash Wolf.md", "Ash Wolf (conflict).md"] {
+        assert!(
+            refused.starts_with(WHY) && refused.contains(file),
+            "{refused}"
+        );
+    }
+    assert_eq!(wolves(&mut shell), before);
+    // The file that stays gives its own HP.
+    std::fs::remove_file(first).unwrap();
+    shell.reload_index(None);
+    shell.click("Add Ash Wolf to the fight");
+    let after = wolves(&mut shell);
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(after.contains(&Some(90)) && !before.contains(&Some(90)));
     // A control that goes away leaves the keyboard in Lookup. No key runs the fight behind it.
     shell.press("ctrl-k");
     shell.type_text("dragon");

@@ -37,7 +37,8 @@ pub enum Shown {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kept {
-    Entry(Uuid),
+    /// The path says which file it was when two have one id.
+    Entry(Uuid, String),
     Session(Uuid),
     Event(String),
 }
@@ -45,7 +46,7 @@ pub enum Kept {
 impl Kept {
     fn of(place: &Shown) -> Option<Self> {
         Some(match place {
-            Shown::Entry(file) => Self::Entry(file.id),
+            Shown::Entry(file) => Self::Entry(file.id, file.path.clone()),
             Shown::Written(WrittenIn::Session(id)) => Self::Session(*id),
             Shown::Written(WrittenIn::Event(id)) => Self::Event(id.clone()),
             Shown::Tracker(..) | Shown::Card => return None,
@@ -791,9 +792,11 @@ impl Lookup {
 
     fn shown(&self, kept: &Kept) -> Option<Shown> {
         Some(match kept {
-            Kept::Entry(id) => {
+            Kept::Entry(id, path) => {
                 let index = self.index.as_ref()?;
-                Shown::Entry(index.entry_file(index.position(*id)?)?)
+                let renamed = || index.one_file(*id).ok();
+                let at = index.at_file(*id, path).or_else(renamed)?;
+                Shown::Entry(index.entry_file(at)?)
             }
             Kept::Session(id) => Shown::Written(WrittenIn::Session(*id)),
             Kept::Event(id) => Shown::Written(WrittenIn::Event(id.clone())),
@@ -843,6 +846,14 @@ impl Lookup {
         match showing {
             Showing::Entry(at) => self.index.as_ref()?.items.get(at),
             _ => None,
+        }
+    }
+
+    /// The reader’s `Add to fight` for the open entry, before the reader draws it.
+    pub fn press_fight(&mut self) {
+        if let Some(item) = self.open_item().cloned() {
+            self.reader.open_item(&item);
+            self.reader.press_fight();
         }
     }
 

@@ -1904,8 +1904,15 @@ fn the_list_finds_and_opens_sessions() {
     assert_eq!(caret, words.find(twice).unwrap() + marked[0].start);
     shell.replace_in(field, "nothing here");
     shell.expect_words("No sessions match “nothing here”.");
-    shell.click("Clear the search");
-    assert!(shell.read_app(|app| app.sessions.list_search.is_empty()));
+    for clear in ["the button", "Escape"] {
+        shell.replace_in(field, "nothing here");
+        match clear {
+            "Escape" => shell.press("escape"),
+            _ => shell.click("Clear the search"),
+        }
+        let search = shell.read_app(|app| app.sessions.list_search.clone());
+        assert_eq!(search, "", "{clear}");
+    }
     shell.type_text("session 70");
     let copy = uuid::Uuid::from_u128(71);
     shell.click(&format!("id:session-row-{copy}"));

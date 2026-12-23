@@ -525,7 +525,11 @@ impl Library {
                     Scope::All => String::new(),
                     _ => format!(" in {}", scope_words(campaigns, scope)),
                 };
-                format!("No {entries} match these filters{place}. Remove a filter.")
+                let words = match view.searching() {
+                    true => format!("“{}” and ", view.search.trim()),
+                    false => String::new(),
+                };
+                format!("No {entries} match {words}these filters{place}. Remove a filter.")
             }
             None if view.searching() => {
                 let things = match self.hidden() {

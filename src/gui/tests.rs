@@ -2029,9 +2029,16 @@ fn a_search_with_no_match_is_cleared_under_its_line() {
             shell.expect_unclipped("Clear the search");
             shell.capture(&format!("gpui-no-match__{things}__{width}x{height}"));
         }
-        shell.click("Clear the search");
-        shell.expect_no_target("Clear the search", "the search is empty");
-        shell.expect_focus(field);
+        // The button, or the first Escape, empties the search. The next Escape goes to the list.
+        for clear in ["the button", "Escape"] {
+            shell.replace_in(field, "zzqq");
+            match clear {
+                "Escape" => shell.press("escape"),
+                _ => shell.click("Clear the search"),
+            }
+            shell.expect_no_target("Clear the search", clear);
+            shell.expect_focus(field);
+        }
         shell.press("escape");
         let field = shell.expect_unclipped(field);
         let focused = super::kit::probe::focused();

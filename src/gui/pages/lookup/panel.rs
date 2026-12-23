@@ -180,8 +180,17 @@ pub(crate) fn view(
     let has_words = !lookup.query().is_empty();
     // Beside results, the last line of the list offers a new note.
     let creates = has_words && lookup.match_count() == 0;
-    if lookup.search_pending() {
-        column = column.child(kit::searching());
+    let pending = lookup.search_pending();
+    if !pending && !lookup.results_shown() {
+        root.pages.lookup.listed = 0;
+    }
+    if pending {
+        let line = Density::Read.control();
+        let room = match root.pages.lookup.listed {
+            0 => line,
+            rows => kit::KeyList::height_for_rows(RESULT_ROW, rows) + line,
+        };
+        column = column.child(div().min_h(room).child(kit::searching()));
     } else if lookup.results_shown() {
         column = column.child(results(root, host, &keys, page, width, window, cx));
     } else if matches!(lookup.showing(), Showing::Entry(_) | Showing::Written(_))
@@ -480,6 +489,10 @@ fn results(
         |root, at, window, _| result_row(root, at, window),
         cx,
     );
+    let room = &mut root.pages.lookup.listed;
+    *room = count.max(*room).min(page);
+    let room = kit::KeyList::height_for_rows(RESULT_ROW, *room);
+    let list = div().min_h(room).child(list);
     let lookup = &root.app.lookup;
     let one = page == 1 && count > 1 && !lookup.here.seen.show_all;
     let more = one || count < lookup.match_count();
@@ -819,12 +832,21 @@ fn result_commands(
             move |root: &mut SplatRoot, window, cx| placement::pin_file(root, &file, window, cx)
         });
         commands.push(pin.blocked(blocked));
-        if let Some((add, blocked)) = fight_adds(root, &file) {
-            let join = kit::RowCommand::menu("Add to fight", move |root: &mut SplatRoot, _, cx| {
-                let reader = &mut root.app.lookup.reader;
-                reader
-                    .asks
-                    .push(crate::requests::Ask::AddToFight(add.clone()));
+        if let Some((fight, blocked)) = fight_adds(root, &file) {
+            let add = fight.addition(file.id);
+            let label = match add {
+                Some(_) => "Add to fight",
+                None => "Add to fight…",
+            };
+            let join = kit::RowCommand::menu(label, move |root: &mut SplatRoot, _, cx| {
+                let lookup = &mut root.app.lookup;
+                if let Some(add) = &add {
+                    let ask = crate::requests::Ask::AddToFight(*add);
+                    lookup.reader.asks.push(ask);
+                } else if lookup.open_result(shown, at) {
+                    // The form of a person with no stat block is in the reader.
+                    lookup.press_fight();
+                }
                 cx.notify();
             });
             commands.push(join.blocked(blocked));
@@ -872,18 +894,22 @@ fn result_commands(
     commands
 }
 
-/// The creature of a result, or the one that an NPC uses, for the open fight, and why it waits.
+/// What the reader adds to the open fight for the same entry, and why it waits.
 fn fight_adds(
     root: &SplatRoot,
     file: &kit::drag::Entry,
-) -> Option<(crate::world::AddToFight, Option<String>)> {
+) -> Option<(crate::world::StartFight, Option<String>)> {
     root.app.campaigns.active_id()?;
     let run = root.app.encounters.run()?;
     let index = root.app.lookup.index()?;
     let item = &index.items[index.at_entry_file(file).ok()?];
-    let add = crate::world::start_fight(item, &index)?.addition(file.id)?;
-    let creature = &index.items[index.position(add.stat_block)?].entry;
-    Some((add, run.add_to_fight_reason(creature)))
+    let fight = root.app.lookup.reader.title_facts(item, &index).fight?;
+    let creature = fight.creature.map(|id| index.one_file(id)).transpose();
+    let blocked = match creature {
+        Err(why) => Some(why),
+        Ok(at) => at.and_then(|at| run.add_to_fight_reason(&index.items[at].entry)),
+    };
+    Some((fight, blocked))
 }
 
 fn event_kind(root: &SplatRoot, id: &str) -> Option<crate::timeline::Kind> {

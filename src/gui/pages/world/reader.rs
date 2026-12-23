@@ -1055,15 +1055,17 @@ fn title_line(
     let mut actions = Vec::new();
     if let Some(fight) = &facts.fight {
         let name = &fight.name;
+        let refused = fight.refused(index);
         let button = if reader.sides.is_none() {
             quiet("world-start-fight", "Start fight")
                 .icon(icons::RUN)
                 .name(format!("Start a fight with {name}"))
-                .blocked(root.app.encounters.unplanned_blocked(fight))
+                .blocked(refused.or_else(|| root.app.encounters.unplanned_blocked(fight)))
         } else {
             let button = quiet("world-add-to-fight", "Add to fight")
                 .icon(icons::ADD)
-                .name(format!("Add {name} to the fight"));
+                .name(format!("Add {name} to the fight"))
+                .blocked(refused);
             match fight.addition(id) {
                 Some(_) => button,
                 None => button.opens_form(),

@@ -1632,6 +1632,8 @@ fn a_members_changes_and_its_replacement() {
     shell.type_in("Replacement creature", "not a creature anywhere");
     shell.expect_words("No creatures match “not a creature anywhere”.");
     shell.click("Clear the search");
+    shell.type_in("Replacement creature", "not a creature anywhere");
+    shell.click("Clear replacement search");
     shell.click_through(&["Next replacements", "Previous replacements"]);
     shell.type_in("Replacement creature", "Ember");
     shell.expect_bounds("Use Ember Cultist", "the picker offers it");

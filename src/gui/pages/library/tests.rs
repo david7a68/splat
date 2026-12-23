@@ -2996,6 +2996,12 @@ fn creature_filter() {
 
     shell.click("Items");
     assert!(shell.has_target("Remove filter Rarity: Legendary"));
+    search(&mut shell, "zzqq");
+    let line = "No entries match “zzqq” and these filters";
+    assert!(shell.has_text(|text| text.starts_with(line)));
+    shell.click("Clear the search");
+    assert_eq!(shell.library_search(), "");
+    assert!(shell.has_target("Remove filter Rarity: Legendary"));
     search(&mut shell, "sword");
     assert!(shell.has_target("Remove filter Rarity: Legendary"));
     shell.press("escape");

@@ -661,16 +661,14 @@ impl Splat {
         &mut self,
         index: &lookup::ContentIndex,
         add: &world::AddToFight,
-    ) -> Option<String> {
-        let stat_block = &index.items[index.position(add.stat_block)?].entry;
-        let npc = add
-            .npc
-            .then(|| index.position(add.entry))
-            .flatten()
-            .map(|position| &index.items[position].entry);
-        let run = self.encounters.run_mut()?;
-        run.add_entry_to_fight(std::sync::Arc::new(stat_block.clone()), npc)
-            .err()
+    ) -> Result<(), String> {
+        let entry = |id| Ok::<_, String>(&index.items[index.one_file(id)?].entry);
+        let stat_block = entry(add.stat_block)?.clone();
+        let npc = add.npc.then(|| entry(add.entry)).transpose()?;
+        let Some(run) = self.encounters.run_mut() else {
+            return Ok(());
+        };
+        run.add_entry_to_fight(std::sync::Arc::new(stat_block), npc)
     }
 
     fn make_house_rule_note(&mut self) -> Option<design::ResultOrder> {
@@ -1014,7 +1012,7 @@ impl Splat {
             }
             Ask::AddToFight(add) => {
                 if let Some(index) = self.lookup.index()
-                    && let Some(why) = self.add_from_reader(&index, &add)
+                    && let Err(why) = self.add_from_reader(&index, &add)
                 {
                     let run = self.encounters.run();
                     return Err(run.map_or(why.clone(), |run| refused_join(run, why)));

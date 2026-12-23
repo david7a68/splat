@@ -1723,7 +1723,9 @@ the history. A press or Enter closes the list and gives the keyboard to the read
 search that is not ready. A closed list has `Show <N> results`; a list of one has a down arrow beside
 Search, so that its row can still be dragged. An open note that an edit took out of the results stays, with
 `Outside these results`. The row menu has what the reader offers for the same entry: `Open in <page>`, `Pin…`,
-`Add to fight` during a fight, `Copy link`, and `Add to <name>` for the open encounter or group. A
+`Add to fight` during a fight, `Copy link`, and `Add to <name>` for the open encounter or group. `Add to fight`
+waits while several files have the id of the creature, and its reason names them. The menu leaves the mark on
+the open row, and Ctrl+C copies the marked row. A
 drop and the copy both check the file and the heading again.
 
 The words stay until the DM changes them. A link leaves them with `Show <N> results`, and Enter in the search
@@ -1750,8 +1752,8 @@ cannot be read are one line with `Show`.
 
 **New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a
 menu of every type, with `Plain note`, under the name. When other notes match, the line under the list has
-`New note`, and a press shows these under it. That line keeps its height, so the entry under it stays
-in its place while the DM types. Offer `Place for new note`; new words clear it. A search with a filter offers no new note. The
+`New note`, and a press shows these under it. The list keeps its room and that line its height, so the
+entry under them stays in its place while more words leave fewer rows. A choice gives the room to the entry. Offer `Place for new note`; new words clear it. A search with a filter offers no new note. The
 result is World's own ([Messages and results](#messages-and-results)).
 
 `Generate NPC` stands with an empty search while no NPC is held: a quiet button under the help, or after

@@ -472,16 +472,14 @@ pub(super) fn render(
     let create = root.app.world_page.search_name(index).map(|name| {
         let name = name.to_owned();
         let label = format!("Create “{name}”…");
-        let create =
-            kit::Button::quiet("world-search-new", label).on_click(kit::clicked(cx, move |root| {
-                let page = &mut root.app.world_page;
-                if let Some(index) = root.app.lookup.index()
-                    && page.search_name(&index) == Some(name.as_str())
-                {
-                    page.press_new("note", Some(&index));
-                }
-            }));
-        create
+        kit::Button::quiet("world-search-new", label).on_click(kit::clicked(cx, move |root| {
+            let page = &mut root.app.world_page;
+            if let Some(index) = root.app.lookup.index()
+                && page.search_name(&index) == Some(name.as_str())
+            {
+                page.press_new("note", Some(&index));
+            }
+        }))
     });
     let create = match none {
         Some(none) => none.act(create).into_any_element(),
