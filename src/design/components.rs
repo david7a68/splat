@@ -185,6 +185,9 @@ impl ResultOrder {
 }
 
 pub const RELOAD_DRAFT: &str = "Use disk version";
+
+/// The one command that reads every file again.
+pub const RELOAD: &str = "Choose Reload from disk in Settings";
 pub const OVERWRITE_DRAFT: &str = "Overwrite with my draft";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

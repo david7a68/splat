@@ -889,7 +889,8 @@ impl Campaigns {
     pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<ManifestWrite, String> {
         self.check_manifest_target(campaign)?;
         if CampaignDocument::discover(&campaign.path)?.is_some() {
-            return Err("The campaign already has a manifest. Reload before writing.".into());
+            let reload = crate::design::RELOAD;
+            return Err(format!("The campaign already has a Campaign.md. {reload}."));
         }
         let held = self.held_manifests.get_mut().get(&campaign.id).cloned();
         let (path, text) = match held {

@@ -1613,6 +1613,29 @@ impl Shell {
         );
     }
 
+    pub(crate) const RELOADED: &str = "Splat read the files again.";
+
+    /// Press Reload from disk in Settings. Gives the line under it.
+    #[track_caller]
+    pub(crate) fn reload_from_disk(&mut self) -> String {
+        if self.page() != crate::Page::Settings {
+            self.click("Settings");
+        }
+        self.click("id:settings-reload");
+        self.reload_line()
+    }
+
+    #[track_caller]
+    pub(crate) fn reload_line(&mut self) -> String {
+        // The next control below the line.
+        self.scroll_into_view("id:settings-keys");
+        let button = self.expect_bounds("id:settings-reload", "the command");
+        let under = |at: &Bounds<Pixels>| at.top() >= button.bottom() && at.right() > button.left();
+        let lines = self.texts().into_iter().filter(|(_, at)| under(at));
+        let line = lines.min_by_key(|(_, at)| at.top());
+        line.expect("a line under Reload from disk").0
+    }
+
     /// Read the campaign again after a fixture edit.
     #[track_caller]
     pub(crate) fn reload_index(&mut self, id: Option<uuid::Uuid>) {

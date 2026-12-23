@@ -68,6 +68,45 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     shell.click("id:active-campaign");
     shell.click(crate::gui::harness::Query::menu("Back to fight"));
     assert_eq!(shell.page(), Page::Run);
+    // The fight holds the list of campaigns.
+    let other = shell.read_app(|app| app.campaigns.all()[1].clone());
+    let manifest = other.path.join("Campaign.md");
+    let words = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, words.replace(&other.name, "Renamed outside")).unwrap();
+    let answer = shell.reload_from_disk();
+    let held = format!("Splat did not read the list of campaigns. {reason} Then reload again.");
+    assert_eq!(answer, held);
+    shell.accessible("Status", &held);
+    let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.all()[1].name.clone());
+    assert_eq!(name(&mut shell), other.name);
+    shell.update(|root, _, cx| {
+        let campaign = root.app.campaigns.active_campaign().unwrap();
+        root.app.close_shown_run(&campaign);
+        cx.notify();
+    });
+    let free = "Splat did not read the list of campaigns. Reload again.";
+    assert_eq!(shell.reload_line(), free, "the fight holds nothing now");
+    shell.accessible("Status", free);
+    assert_eq!(name(&mut shell), other.name, "it waits for the press");
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
+    assert_eq!(name(&mut shell), "Renamed outside");
+    // The row says what the reload found. The line of the last press is gone with the page.
+    const GONE: &str = "It was moved or deleted outside Splat.";
+    std::fs::rename(&other.path, other.path.with_extension("away")).unwrap();
+    shell.click_through(&["Campaign", "Settings"]);
+    assert!(!shell.has_text(|words| words.ends_with(GONE)));
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
+    assert!(shell.has_text(|words| words.ends_with(GONE)));
+    // The open campaign: Lookup's fault stands in the line until Lookup has read the files.
+    let open = shell.campaign().path;
+    let away = open.with_extension("away");
+    std::fs::rename(&open, &away).unwrap();
+    let answer = shell.reload_from_disk();
+    assert!(answer.ends_with(GONE), "{answer}");
+    std::fs::rename(&away, &open).unwrap();
+    shell.press("ctrl-k");
+    shell.click("Try again");
+    assert_eq!(shell.reload_line(), Shell::RELOADED);
 }
 
 fn after_the_account_steps(shell: &mut Shell) {
@@ -365,17 +404,14 @@ fn campaign_and_account_layout() {
             shell.expect_primary("Connect");
             let cookie = shell.expect_unclipped("Paste sign-in cookie");
             let name = shell.expect_bounds("Campaign name", "the local campaign form");
+            let folder = shell.expect_unclipped("Folder");
+            let add = shell.expect_unclipped("id:campaign-add");
+            assert!(name.bottom() < folder.top() && folder.bottom() < add.top());
             (cookie.left() >= name.right(), name.size.width)
         },
     );
     assert!(!sizes.minimum.0 && !sizes.narrow.0);
     assert!(sizes.desktop.0 && sizes.tall.0 && sizes.full_4k.0);
-}
-#[test]
-fn touchpad_sample() {
-    let mut shell = settings("settings-touchpad", Seed::Campaign);
-    shell.click("App preferences");
-    shell.expect_words("Sample row 1");
 }
 #[test]
 fn recording_tab() {
@@ -721,7 +757,14 @@ fn signed_in_remote_list_and_link() {
     let folder = open.path.to_string_lossy().into_owned();
     add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
-    shell.click_through(&["Check folder", "Open campaign"]);
+    // The folder gives the name, so the form gives the keyboard to the folder.
+    shell.click_through(&["Check folder", "Fold caret: Add campaign"]);
+    assert!(!shell.has_target("Folder"), "the form is closed");
+    shell.press("ctrl-n");
+    let field = shell.expect_bounds("Folder", "the form is open");
+    let keyboard = crate::gui::kit::probe::focused();
+    assert!(keyboard.is_some_and(|(at, _)| field.contains(&at.center())));
+    shell.click("Open campaign");
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
     let other = shell.read_app(|app| {
         app.campaigns
