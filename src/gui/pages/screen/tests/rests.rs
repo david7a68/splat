@@ -12,6 +12,13 @@ const REFUSED: &str = "This sign-in cannot edit this character on D&D Beyond.";
 /// Signed in to D&D Beyond with every sheet read, tonight's session in play and no fight open.
 fn resting(name: &str) -> Shell {
     let mut shell = at(name, SIZES[1]);
+    connect(&mut shell);
+    new_session(&mut shell);
+    write_screen(&mut shell, FILE);
+    shell
+}
+
+fn connect(shell: &mut Shell) {
     shell.update_app(|app| app.settings.simulate(Connected));
     shell.wait_until("the party's sheets", |root| {
         let reader = &root.app.party.reader;
@@ -20,9 +27,6 @@ fn resting(name: &str) -> Shell {
             && !reader.members.is_empty()
             && members.all(|member| reader.sheets.contains_key(&member.id))
     });
-    new_session(&mut shell);
-    write_screen(&mut shell, FILE);
-    shell
 }
 
 fn members(shell: &mut Shell) -> Vec<(String, String)> {
@@ -241,10 +245,12 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
 }
 
 /// `Choose Hit Dice…` goes to an editor that has not started. The dice open after its first read,
-/// but not after the DM has left the tab.
+/// but not after the DM has left the tab or turned Combat sync off. A rest that a restart brings
+/// back keeps its amounts.
 #[test]
 fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
-    let mut shell = resting("screen-rest-dice");
+    let name = "screen-rest-dice";
+    let mut shell = resting(name);
     let party = members(&mut shell);
     let ask = |shell: &mut Shell, at: usize| {
         shell.click("DM screen");
@@ -261,26 +267,43 @@ fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
         shell.expect_no_target("Take short rest", "the sheet is not read yet");
         shell.update_app(crate::gui::pages::party::tests::receive_sheet);
     };
-    for at in [1, 2] {
+    let ways: [&[&str]; 3] = [&[], &["Background"], &["Combat sync", "Combat sync"]];
+    for (at, leave) in (1..).zip(ways) {
         let id = &party[at].0;
         assert!(shell.read_app(|app| app.party.combat_for(id).is_none()));
         ask(&mut shell, at);
         shell.click("Choose Hit Dice…");
         assert_eq!(shell.page(), Page::Party);
-        if at == 2 {
-            shell.click("Background");
-        }
+        shell.click_through(leave);
         read(&mut shell, at);
-        if at == 1 {
+        if leave.is_empty() {
             shell.expect_unclipped("Increase Fighter (d10)");
             shell.expect_unclipped("Take short rest");
             shell.capture("screen-rest-dice__01-dice__1920x1080");
             shell.click("Cancel");
         } else {
             shell.click("Sync");
-            shell.expect_no_target("Take short rest", "the DM left the tab");
+            shell.expect_no_target("Take short rest", "the wait ended");
         }
     }
+    shell.click("Short rest…");
+    shell.replace_in("Fighter (d10)", "12");
+    let drafts = |shell: &mut Shell| {
+        shell.advance_clock(std::time::Duration::from_secs(2));
+        shell.settle();
+    };
+    drafts(&mut shell);
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    connect(&mut shell);
+    ask(&mut shell, 3);
+    shell.click("Choose Hit Dice…");
+    read(&mut shell, 3);
+    drafts(&mut shell);
+    shell.expect_words("Enter 0 to 4.");
+    let blocker = shell.read_app(|app| app.party.combat().unwrap().form_blocker());
+    let wrong = "Correct the Hit Dice amounts or cancel this rest.";
+    assert_eq!(blocker, Some(wrong), "the amount stays wrong");
     // The editor of a sheet does not start while Combat sync is off.
     shell.update_app(|app| app.party.request_combat_sync(false));
     ask(&mut shell, 3);

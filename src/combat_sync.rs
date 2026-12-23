@@ -76,6 +76,11 @@ impl SheetAction {
             }
         }
     }
+
+    /// A rest form as it opens, before the DM chose anything in it.
+    fn is_new_rest(&self) -> bool {
+        [false, true].iter().any(|long| *self == Self::rest(*long))
+    }
 }
 
 struct Pending {

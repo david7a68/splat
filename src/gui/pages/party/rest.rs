@@ -113,13 +113,16 @@ fn answer(root: &mut SplatRoot, choose_dice: bool, cx: &mut Context<SplatRoot>) 
 }
 
 /// The Hit Dice that the DM chose to spend open on the Sync tab, after the read that the tab
-/// waits for. The wait ends when the DM leaves the tab.
+/// waits for. The wait ends when the DM leaves the tab, opens the unsent changes in its place or
+/// turns Combat sync off.
 pub(super) fn open_dice(root: &mut SplatRoot) {
     let Some(owner) = root.pages.party.dice_for else {
         return;
     };
     let here = root.app.page == crate::Page::Party
         && root.app.party_sheet_open
+        && !root.pages.party.reviewing
+        && root.app.party.combat_sync()
         && root.pages.party.page == super::sheet::SYNC_PAGE
         && root.app.party.selected_owner() == Some(owner);
     let ready = |sync: &CombatSync| sync.ready() && !sync.busy();
