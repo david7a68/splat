@@ -64,6 +64,8 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     ]
 }
 
+const SEARCH: &str = "timeline-search";
+
 fn focus_list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let focus = root.pages.timeline.list.focus_handle(cx);
     window.focus(&focus, cx);
@@ -916,7 +918,7 @@ fn filters(
     let beside = width - tabs.width(window) - L - reserved;
     let inline = beside >= crate::gui::theme::READER_MEASURE / 2.;
     let search_width = if inline { beside } else { width - reserved };
-    let search = kit::TextField::new("timeline-search", filters.search.clone())
+    let search = kit::TextField::new(SEARCH, filters.search.clone())
         .search()
         .clearable("timeline-clear", "Clear timeline search")
         .placeholder("Find an event…")

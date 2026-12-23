@@ -95,17 +95,23 @@ fn a_search_by_keys_and_the_way_back() {
         (5, count),
         "Down goes on past the first rows"
     );
-    let link = shell.read_app(|app| {
-        let file = app.lookup.result_row(chosen).unwrap().file.unwrap();
-        let index = app.lookup.index().unwrap();
-        index.link_to(index.at_entry_file(&file).unwrap())
-    });
-    shell.press("shift-f10 enter");
-    assert_eq!(
-        shell.clipboard_text(),
-        Some(link),
-        "the row's menu copies its link"
-    );
+    let link = |shell: &mut Shell, row| {
+        shell.read_app(|app| {
+            let file = app.lookup.result_row(row).unwrap().file.unwrap();
+            let index = app.lookup.index().unwrap();
+            index.link_to(index.at_entry_file(&file).unwrap())
+        })
+    };
+    shell.press("shift-f10");
+    shell.expect_unclipped(Query::menu("Open in Library"));
+    shell.click(Query::menu("Copy link"));
+    let copied = link(&mut shell, chosen);
+    shell.expect_clipboard(&copied, "the row's menu copies its link");
+    // With no selected words, Ctrl+C in the search copies the link of the chosen row.
+    shell.click(SEARCH_NAME);
+    shell.press("end up ctrl-c");
+    let copied = link(&mut shell, chosen - 1);
+    shell.expect_clipboard(&copied, "Ctrl+C copies the row");
     shell.click("id:lookup-result-0");
     assert_eq!(shell.lookup_entry_name(), first);
     assert!(!shell.read_app(|app| app.lookup.results_shown()));
@@ -213,6 +219,12 @@ fn a_search_by_keys_and_the_way_back() {
     shell.click("Try again");
     shell.expect_index();
     assert!(shell.read_app(|app| app.lookup.error.is_none()));
+    let home = shell.campaign().id;
+    let open = shell.lookup_entry_name();
+    let recent = shell.read_app(|app| app.lookup.recent());
+    let recent = open.into_iter().chain(recent.into_iter().map(|row| row.1));
+    let recent: Vec<String> = recent.take(5).collect();
+    assert!(!recent.is_empty());
     choose_other_campaign(&mut shell);
     assert!(shell.lookup_query().is_empty());
     assert!(shell.read_app(|app| app.lookup.recent().is_empty()
@@ -221,6 +233,19 @@ fn a_search_by_keys_and_the_way_back() {
     shell.click(SEARCH_NAME);
     shell.press("escape");
     assert!(!shell.lookup_open());
+    // Recent is there again after a restart, in its own campaign.
+    let mut shell = shell.reopen("run-lookup");
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.expect_no_target("id:lookup-recent-0", "it belongs to the other campaign");
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(home)));
+    shell.expect_index();
+    let kept = shell.read_app(|app| app.lookup.recent()).into_iter();
+    assert_eq!(kept.map(|row| row.1).collect::<Vec<_>>(), recent);
+    shell.expect_unclipped("Generate NPC");
+    shell.capture("run-lookup__06-recent-after-a-restart__1200x800");
+    shell.click("id:lookup-recent-0");
+    assert_eq!(shell.lookup_entry_name().as_ref(), recent.first());
 }
 
 /// Each way to an entry, and what the DM then sees: the words in the search, the open entry, its
@@ -351,8 +376,12 @@ fn a_long_list_keeps_its_choice_and_its_place() {
         lookup.open_result(lookup.results(), 12);
     });
     let file = shell.read_app(|app| app.lookup.result_row(12).unwrap().file);
+    // The entry that the DM chose comes back without the list. The next Ctrl+K opens the list.
     shell.press("escape ctrl-k");
-    shell.expect_unclipped("id:lookup-result-12");
+    let list = "id:lookup-result-12";
+    shell.expect_no_target(list, "the DM chose this entry");
+    shell.press("ctrl-k");
+    shell.expect_unclipped(list);
     shell.update(|root, _, _| {
         let scroll = root.pages.lookup.result_keys.scroll();
         scroll.scroll_to_item_strict(50, gpui::ScrollStrategy::Top);
@@ -566,7 +595,7 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     let name = "Zzyzx Qwerty of the Long Grey Marches";
     shell.type_text(name);
     shell.press("enter");
-    shell.expect_contains("No entries or notes match. Try fewer words.");
+    shell.expect_words(&format!("No entries or notes match “{name}”."));
     for action in [
         format!("New NPC “{name}”"),
         format!("New location “{name}”"),
@@ -578,6 +607,13 @@ fn a_new_note_keeps_its_place_and_its_undo() {
         shell.replace_in(SEARCH_NAME, query);
         shell.expect_no_target("id:lookup-new-0", query);
     }
+    // Beside results, the last line of the list offers the note.
+    shell.replace_in(SEARCH_NAME, "goblin w");
+    shell.expect_no_target("id:lookup-new-0", "the form waits for a press");
+    shell.click("Create a new note");
+    shell.expect_unclipped("New NPC “Goblin w”");
+    shell.capture("lookup-new__04-beside-results__960x1080");
+    shell.click("Create a new note");
     shell.replace_in(SEARCH_NAME, "Twilight Guild");
     shell.type_in("Place for new note", "Moor");
     shell.press("enter");
@@ -796,6 +832,16 @@ fn npc_in_lookup() {
     shell.click("Guard");
     shell.press("ctrl-k enter");
     shell.expect_entry("Rook Ambry", "Enter opens the match of the kept words");
+    // The menu of a row has the acts of its entry.
+    let fighters = |shell: &mut Shell| shell.read_run(|run| run.state().participants.len());
+    shell.press("ctrl-k");
+    shell.type_text("Goblin Warrior");
+    let before = fighters(&mut shell);
+    shell.right_click("id:lookup-result-0");
+    shell.expect_unclipped(Query::menu("Pin…"));
+    shell.capture("npc-in-lookup__05-row-menu-in-a-fight__1200x800");
+    shell.click(Query::menu("Add to fight"));
+    assert_eq!(fighters(&mut shell), before + 1);
     // A control that goes away leaves the keyboard in Lookup. No key runs the fight behind it.
     shell.press("ctrl-k");
     shell.type_text("dragon");

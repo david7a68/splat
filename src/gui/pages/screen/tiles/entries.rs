@@ -347,8 +347,8 @@ fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> 
     let mut layer = layer.children(refused);
     let rows = search.rows(&index).to_vec();
     if rows.is_empty() {
-        let none = crate::design::no_matches("entries");
-        layer = layer.child(kit::text(Type::Body, c.muted, none));
+        let none = kit::NoMatches::new(id(key, "search"), "entries", &search.words);
+        layer = layer.child(none);
     }
     for item in rows {
         let entry = &index.items[item].entry;

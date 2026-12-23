@@ -168,10 +168,10 @@ fn packages_choose_and_discard() {
     shell.click_starting("D&D 2024 · SRD");
     shell.capture("campaign-content__01-packages-tab__1200x800");
     shell.type_in("Find an entry in this package", "zzzznotfound");
-    assert!(shell.shows_text(&crate::design::no_matches("entries")));
+    assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
     shell.click_starting("Included automatically");
     assert!(shell.read_app(|app| app.campaign_content.module.is_none()));
-    assert!(shell.shows_text(&crate::design::no_matches("entries")));
+    assert!(shell.shows_text(&crate::design::none_match("entries", "zzzznotfound")));
     shell.click("Find a needed entry");
     shell.press("ctrl-a backspace");
     shell.capture("campaign-content__02-required-dependencies__1200x800");

@@ -1303,7 +1303,7 @@ fn tracker_panel_layout() {
             shell.expect_no_target("Set value: Seals · Party", "only the line that matches");
             shell.expect_no_target("History of Market", "the search includes day marks");
             shell.replace_in("Find a tracker", "xyz");
-            assert!(shell.shows_text(&crate::design::no_matches("trackers")));
+            shell.expect_words("No trackers match “xyz”.");
             shell.press("escape");
             assert!(shell.trackers_open(), "Escape clears the search first");
             // Two days of one mark are due.

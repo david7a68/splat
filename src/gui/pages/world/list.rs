@@ -19,9 +19,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
 
+const SEARCH: &str = "world-search";
+
 #[derive(Clone, PartialEq)]
 enum Flat {
-    Nothing(String),
+    Nothing(&'static str),
+    /// The search found nothing. The part for it stands over the list, with what makes a note.
+    NoMatches,
     Check(View, &'static str, String),
     Heading {
         key: GroupKey,
@@ -64,7 +68,7 @@ impl Flat {
         match self {
             Self::Note { id, .. } => kit::RowKey::of(id),
             Self::Heading { key, .. } => kit::RowKey::of(&("heading", key)),
-            Self::Nothing(_) => kit::RowKey::of(&"nothing"),
+            Self::Nothing(_) | Self::NoMatches => kit::RowKey::of(&"nothing"),
             row => kit::RowKey::of(&row.id()),
         }
     }
@@ -249,19 +253,20 @@ fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
         && !file
         && (key.repairs.is_empty() || searching || !key.filter.is_empty() || stories)
     {
-        rows.push(Flat::Nothing(if searching {
-            filters::empty(&key.search, Some(index), "notes")
-        } else if !key.filter.is_empty() {
-            "No notes match. Clear the filters to see all notes.".into()
-        } else {
-            match key.layout {
+        let next = filters::next_step(&key.search, Some(index)).filter(|_| searching);
+        rows.push(match next {
+            Some(words) => Flat::Nothing(words),
+            None if searching => Flat::NoMatches,
+            None if !key.filter.is_empty() => {
+                Flat::Nothing("No notes match. Clear the filters to see all notes.")
+            }
+            None => Flat::Nothing(match key.layout {
                 Layout::Storylines => "No storylines yet.",
                 Layout::Reminders => "No reminders yet.",
                 Layout::Directory(Some(_)) => "No notes in this place.",
                 _ => "No world notes yet.",
-            }
-            .into()
-        }));
+            }),
+        });
     }
     for (at, (group, notes)) in groups.iter().enumerate() {
         let heading = page.has_heading(&groups, group);
@@ -451,7 +456,11 @@ pub(super) fn render(
     let beside = kit::FilterBar::room_beside(room, window);
     let (tools, fits) = tools(root, index, beside, window, cx);
     let filter_bar = filter_bar.beside(tools).keeps_room(fits);
-    let field = kit::TextField::new("world-search", search)
+    let above = |row: &&Flat| matches!(row, Flat::Check(..) | Flat::NoMatches);
+    let mut above = rows.all.iter().take_while(above);
+    let none = above.any(|row| matches!(row, Flat::NoMatches));
+    let none = none.then(|| kit::NoMatches::new(SEARCH, "notes", &search));
+    let field = kit::TextField::new(SEARCH, search)
         .search()
         .clearable("world-search-clear", "Clear world search")
         .placeholder("Find a note…")
@@ -472,8 +481,12 @@ pub(super) fn render(
                     page.press_new("note", Some(&index));
                 }
             }));
-        kit::button::flush_line([create])
+        create
     });
+    let create = match none {
+        Some(none) => none.act(create).into_any_element(),
+        None => kit::button::flush_line(create).into_any_element(),
+    };
     let widened = root.app.world_page.widened.as_ref().map(|name| {
         let words = format!("Filter widened to show {name}.");
         kit::text::one_line(theme::Type::Small, theme::colors().muted, words).pb(theme::XS)
@@ -511,7 +524,7 @@ pub(super) fn render(
         }))
         .child(div().pb(theme::XS).child(search))
         .child(div().pb(theme::XS).child(filter_bar))
-        .children(create)
+        .child(create)
         .children(widened)
         .child(div().flex_1().min_h_0().child(list))
         .into_any_element()
@@ -695,11 +708,10 @@ fn draw(
 ) -> AnyElement {
     let page = &root.app.world_page;
     match &rows.all[at] {
-        Flat::Nothing(message) => {
-            kit::text(theme::Type::Body, theme::colors().muted, message.clone())
-                .py(theme::XS)
-                .into_any_element()
-        }
+        Flat::Nothing(message) => kit::text(theme::Type::Body, theme::colors().muted, *message)
+            .py(theme::XS)
+            .into_any_element(),
+        Flat::NoMatches => div().into_any_element(),
         Flat::Check(view, title, detail) => {
             let open = page.view() == *view;
             kit::two_line_row(("world-check", at), *title, detail.clone(), open)

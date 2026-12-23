@@ -25,6 +25,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 const HERE: AskedIn = AskedIn::Trackers;
+/// The field that finds a tracker.
+const SEARCH: &str = "trackers-find";
 
 enum Jump {
     Notice(NoticeRef),
@@ -294,7 +296,7 @@ pub(crate) fn render_view(
     let body = render_body(root, sides, window, cx);
     root.pages.trackers.hold.opening.set(false);
     let search = kit::TextField::search_for(
-        "trackers-find",
+        SEARCH,
         root.pages.trackers.find.clone(),
         "Find a tracker",
         "Find a tracker…",
@@ -635,7 +637,8 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .collect();
     let empty = pinned.is_empty() && more.is_empty() && due.is_empty() && scheduled.is_empty();
     if empty && !query.is_empty() {
-        column = column.child(kit::secondary_text(crate::design::no_matches("trackers")).pt(S));
+        let none = kit::NoMatches::new(SEARCH, "trackers", &root.pages.trackers.find);
+        column = column.child(div().pt(S).child(none));
     } else if empty && first && !trackers.due_incomplete() {
         column = column.child(kit::body_text("Nothing is due"));
     }

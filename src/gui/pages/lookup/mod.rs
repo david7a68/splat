@@ -28,6 +28,8 @@ pub struct State {
     result_index: Option<Results>,
     pub(super) recent_keys: kit::KeyList,
     pub(super) expanded_recent: Option<Showing>,
+    /// The form of a new note shows under the results.
+    pub(super) creating: bool,
     pub(crate) written: Option<WrittenView>,
     written_read: Option<crate::sessions::page::WrittenRead>,
     written_scrolls: Vec<((WrittenIn, u64), gpui::ScrollHandle)>,

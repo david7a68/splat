@@ -58,6 +58,9 @@ pub struct UiState {
     #[serde(deserialize_with = "entries")]
     pub notebooks: BTreeMap<Uuid, Notebook>,
     pub dm_screen: crate::screen::Kept,
+    /// The entries that Lookup showed last in each campaign.
+    #[serde(deserialize_with = "entries")]
+    pub lookup_recent: crate::lookup::KeptRecent,
     #[serde(deserialize_with = "or_default")]
     pub window: Option<WindowPlace>,
 }
@@ -217,6 +220,11 @@ mod tests {
                 row_height: Some(96),
                 shown: [(Uuid::from_u128(7), "notes".to_owned())].into(),
                 ..Default::default()
+            },
+            lookup_recent: {
+                use crate::lookup::Kept::{Entry, Event, Session};
+                let recent = vec![Entry(session), Session(session), Event("e1".to_owned())];
+                [(campaign, recent)].into()
             },
             window: Some(WindowPlace {
                 x: 40.0,

@@ -527,7 +527,7 @@ pub(super) fn spells(
 ) -> gpui::Div {
     let sheet = Sheet::new(root, record, host);
     let spells = entries(root, record, SPELLS_PAGE);
-    let none = || kit::secondary_text(crate::design::no_matches("spells"));
+    let none = || div().child(none_found(root, record, host, "spells"));
     let casting = sheet.casting(sheet.groups(&spells).1, cx);
     casting.unwrap_or_else(none)
 }
@@ -573,8 +573,7 @@ pub(super) fn body(
     let column = || kit::v_flex().flex_1().min_w_0().gap(M);
     let mut content = kit::flex_row().gap(L);
     if none {
-        let words = crate::design::no_matches(searches);
-        content = content.child(kit::secondary_text(words));
+        content = content.child(none_found(root, record, host, searches));
     } else {
         let columns = columns.into_iter();
         content =

@@ -273,7 +273,8 @@ fn world_list_and_new_npc() {
     shell.reload_index(None);
     let custom = note_id(&mut shell, "The guild");
     shell.type_in("Search the world", "absent");
-    shell.expect_words("No notes match. Try fewer words.");
+    shell.expect_words("No notes match “absent”.");
+    shell.expect_unclipped("Clear the search");
     shell.expect_unclipped("Create “absent”…");
     shell.press("ctrl-n");
     assert!(shell.read_app(|app| new_fields(app) == ("absent", "")));
@@ -2120,7 +2121,7 @@ fn world_broken_note_repair() {
     shell.type_in("Search the world", "broken");
     let row = shell.target_starting("NPCs/Broken.md · ");
     shell.expect_unclipped(&row);
-    assert!(!shell.shows_text("No notes match. Try fewer words."));
+    assert!(!shell.shows_text("No notes match “broken”."));
     shell.expect_no_target("Create “broken”…", "the file has this name");
     shell.press("enter");
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));

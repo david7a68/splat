@@ -1068,10 +1068,11 @@ fn library_scope() {
     );
     assert_eq!(shell.library_search(), "fireball");
     shell.expect_library_entry("Fireball");
-    let total = shell.read_app(|app| crate::design::count(app.library.total(), "", ""));
+    let total = shell.read_app(|app| app.library.found()?.in_kind(crate::library::Section::All));
+    let total = crate::design::count(total.expect("a search"), "", "");
     shell.expect_bounds(
         &format!("All kinds {total}"),
-        "Browse keeps the scope total in the row’s accessible name during a search",
+        "during a search the row’s accessible name has the matches of all kinds",
     );
     shell.capture("library-scope__02-scope-everything__1200x800");
     let rows = names_starting("Fireball · Spell · Level 3 · ");
@@ -1146,7 +1147,7 @@ fn library_scope() {
     shell.click("About Ashen Marches");
     assert_eq!(open_name(&mut shell), Some("Ashen Marches".to_owned()));
     shell.capture("library-scope__04-package-about-title__1200x800");
-    shell.expect_words("No matches in Ashen Marches.");
+    shell.expect_words("No entries in Ashen Marches match “fireball”.");
     shell.click("id:library-show-hidden");
     let place = shell.read_app(|app| (app.library.view.scope, app.library.view.search.clone()));
     assert!(place == (crate::library::Scope::All, "fireball".to_owned()));
@@ -1176,13 +1177,22 @@ fn library_scope() {
     assert_eq!((here.0, everywhere), (2, 3), "one is in the package");
     shell.click("Items");
     assert_eq!(shown_as(&mut shell).0, 0, "the filter holds in each kind");
+    // Each section counts its matches, and a section with none keeps its row, without a number.
+    let matches = |shell: &mut Shell, section: &str| {
+        let row = shell.expect_unclipped(section);
+        let texts = shell.texts().into_iter();
+        let mut texts = texts.filter(|(text, at)| text != section && row.contains(&at.center()));
+        Some(texts.next()?.0)
+    };
+    let counts = ["Spells", "Items"].map(|section| matches(&mut shell, section));
+    assert_eq!(counts, [Some(here.0.to_string()), None]);
     shell.click(&format!("{} matches in other kinds", here.0));
     assert_eq!(shown_as(&mut shell), here);
     // A fact by name counts the other sources, also when these sources have no such entry.
     scope(&mut shell, "Cinder Rites");
     search(&mut shell, "cr:3");
     assert_eq!(shown_as(&mut shell).0, 0);
-    shell.expect_words("No matches in Cinder Rites.");
+    shell.expect_words("No entries in Cinder Rites match “cr:3”.");
     shell.click("id:library-show-hidden");
     assert!(shown_as(&mut shell).0 > 0);
     scope(&mut shell, "Everything on this computer");

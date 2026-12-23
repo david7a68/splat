@@ -44,17 +44,14 @@ fn pending(query: &Query, index: Option<&ContentIndex>) -> Option<usize> {
     (!resolved).then_some(at)
 }
 
-pub(super) fn empty(words: &str, index: Option<&ContentIndex>, things: &str) -> String {
+/// What the DM does next in a search that shows nothing because its filter has no value yet.
+pub(super) fn next_step(words: &str, index: Option<&ContentIndex>) -> Option<&'static str> {
     let query = Query::parse(words);
-    if let Some(at) = pending(&query, index) {
-        return match query.filters[at].op {
-            Op::In => "Choose a place.",
-            Op::Type => "Choose a type.",
-            Op::Mentions => "Choose a note.",
-        }
-        .to_owned();
-    }
-    crate::design::no_matches(things)
+    Some(match query.filters[pending(&query, index)?].op {
+        Op::In => "Choose a place.",
+        Op::Type => "Choose a type.",
+        Op::Mentions => "Choose a note.",
+    })
 }
 
 /// Only a World note has a place or a mention. A type can be of any entry.
@@ -106,13 +103,15 @@ pub(super) fn world(
         );
     }
     (
-        controls(Host::World, field, edit, Some(keys), width, cx),
+        controls(Host::World, &[], field, edit, Some(keys), width, cx),
         bar.search_actions(menu, query.filters.len()),
     )
 }
 
+/// `ops` are the filters that the menu offers.
 pub(super) fn search(
     host: Host,
+    ops: &'static [Op],
     mut field: kit::TextField,
     keys: Option<&kit::Keys<SplatRoot>>,
     width: Pixels,
@@ -120,11 +119,12 @@ pub(super) fn search(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let edit = field.search_edit(window, cx);
-    controls(host, field, edit, keys, width, cx)
+    controls(host, ops, field, edit, keys, width, cx)
 }
 
 fn controls(
     host: Host,
+    ops: &'static [Op],
     mut field: kit::TextField,
     edit: SearchEdit,
     keys: Option<&kit::Keys<SplatRoot>>,
@@ -159,14 +159,16 @@ fn controls(
                 let input = input.clone();
                 item.on_click(move |_, window, cx| input.replace(words.clone(), window, cx))
             };
-            let adding = Op::ALL.map(|op| item(kit::MenuItem::new(op.label()), parsed.adding(op)));
+            let adding = ops
+                .iter()
+                .map(|&op| item(kit::MenuItem::new(op.label()), parsed.adding(op)));
             let filters = parsed.filters.iter().enumerate().filter(|_| in_menu);
             let removing = filters.map(|(at, filter)| {
                 let label = creature_filter::remove_label(&filter.label());
                 let label = kit::MenuItem::keyed(format!("remove-{at}"), label);
                 item(label.icon(icons::CLOSE), parsed.without(at))
             });
-            adding.into_iter().chain(removing).collect()
+            adding.chain(removing).collect()
         });
         field = field.trailing(button);
     }

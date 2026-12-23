@@ -392,6 +392,7 @@ impl Splat {
         self.party.restore_current(saved.party_member.clone());
         self.sessions.notebooks.clone_from(&saved.notebooks);
         self.screen_kept = saved.dm_screen.clone();
+        self.lookup.restore_recent(&saved.lookup_recent);
         self.page = saved
             .page
             .as_deref()
@@ -429,6 +430,7 @@ impl Splat {
             party_member: self.party.current_members().clone(),
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
+            lookup_recent: self.lookup.recent_to_keep(),
             page: Some(page.name().to_owned()),
             session_places: self.sessions.places.clone(),
             open_run: run.and_then(|run| {

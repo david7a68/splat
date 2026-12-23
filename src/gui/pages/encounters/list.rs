@@ -52,6 +52,8 @@ pub(crate) enum Line {
         count: usize,
     },
     Words(String),
+    /// The words of the search that found nothing here.
+    NoMatches(String),
     /// The names of the number columns.
     Columns,
     Divider,
@@ -106,12 +108,10 @@ impl Column {
         }
         let rows = &sections[section as usize];
         let searched = !words.trim().is_empty();
-        if counts[section as usize] == 0 {
-            lines.extend(
-                nothing(&ledger, section, searched)
-                    .into_iter()
-                    .map(Line::Words),
-            );
+        if counts[section as usize] == 0 && searched {
+            lines.push(Line::NoMatches(words.clone()));
+        } else if counts[section as usize] == 0 {
+            lines.extend(nothing(&ledger, section).into_iter().map(Line::Words));
         } else if !rows.is_empty() && section != Section::History {
             lines.push(Line::Columns);
         }
@@ -165,11 +165,8 @@ impl Column {
 }
 
 /// Why a section has no rows, and what to do.
-fn nothing(ledger: &Ledger, section: Section, searched: bool) -> Vec<String> {
-    let things = ["encounters", "groups", "fights"][section as usize];
-    let none = crate::design::no_matches(things);
+fn nothing(ledger: &Ledger, section: Section) -> Vec<String> {
     match section {
-        _ if searched => vec![none],
         Section::Ready => {
             let played = "Played encounters are in History. Choose Keep in Ready to reuse one.";
             let played = ledger.played.then(|| played.to_owned());
@@ -574,9 +571,11 @@ fn tabs(section: Section, counts: [usize; 3], cx: &mut Context<SplatRoot>) -> Di
     kit::v_flex().pt(S).pb(S).child(tabs).child(kit::rule())
 }
 
+const SEARCH: &str = "encounters-list-search";
+
 fn search(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatRoot>) -> Div {
     let field = kit::TextField::search_for(
-        "encounters-list-search",
+        SEARCH,
         words.to_owned(),
         "Search encounters, groups and fights by name",
         "Find an encounter, group or fight by name…",
@@ -618,6 +617,10 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             return kit::group_heading(title, *count, at == 0).into_any_element();
         }
         Some(Line::Words(words)) => return kit::secondary_text(words.clone()).into_any_element(),
+        Some(Line::NoMatches(words)) => {
+            let things = ["encounters", "groups", "fights"][column.section as usize];
+            return kit::NoMatches::new(SEARCH, things, words).into_any_element();
+        }
         Some(Line::Columns) => return column_names(column.section, compact).into_any_element(),
         Some(Line::Divider) => return div().pt(S).pb(L).child(kit::rule()).into_any_element(),
         Some(Line::Row(at)) => &ledger.rows[*at],

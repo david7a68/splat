@@ -11,8 +11,11 @@ use std::sync::mpsc::{self, TryRecvError};
 const RESULTS_SHOWN: usize = 5;
 const RECENT_SHOWN: usize = 5;
 const RECENT_LOOKS: usize = 50;
+/// More than the list shows, because a note can go away.
+const RECENT_KEPT: usize = 10;
 pub const RESULTS_LISTED: usize = 8;
-pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
+pub const SEARCH_HELP: &str = "Rules, spells, creatures, items and your notes.";
+pub const SEARCH_HELP_ALONE: &str = "Rules, spells, creatures and items.";
 pub const SEARCH_HINT: &str = "Search…";
 pub const PANEL_CLOSES: &str = "Press Escape to close.";
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
@@ -29,6 +32,29 @@ pub enum Shown {
     Written(WrittenIn),
     Card,
 }
+
+/// A place of `Recent` in the saved UI state.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    Entry(Uuid),
+    Session(Uuid),
+    Event(String),
+}
+
+impl Kept {
+    fn of(place: &Shown) -> Option<Self> {
+        Some(match place {
+            Shown::Entry(file) => Self::Entry(file.id),
+            Shown::Written(WrittenIn::Session(id)) => Self::Session(*id),
+            Shown::Written(WrittenIn::Event(id)) => Self::Event(id.clone()),
+            Shown::Tracker(..) | Shown::Card => return None,
+        })
+    }
+}
+
+/// What `Recent` had in each campaign.
+pub type KeptRecent = std::collections::BTreeMap<Uuid, Vec<Kept>>;
 
 /// What the reader shows, as positions in the index and the written notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +75,8 @@ pub struct Seen {
     /// The words found the entry. A link did not use them.
     found: bool,
     results_open: bool,
+    /// The DM chose the entry, which closed the list. The entry comes back without the list.
+    chosen: bool,
     pub show_all: bool,
     pub passage: u64,
     target: Option<Passage>,
@@ -227,6 +255,8 @@ pub struct Lookup {
     load: Load,
     pub here: Here,
     visits: world::passage::Visits,
+    /// `Recent` of the last time, and of the other campaigns.
+    kept: KeptRecent,
     // What the app does next.
     pub files_changed: bool,
     pub library_draft: bool,
@@ -382,6 +412,7 @@ impl Lookup {
     }
 
     fn leave_campaign(&mut self, next: Option<Uuid>) {
+        self.kept = self.recent_to_keep();
         self.acts.campaign(next);
         if self.load.scope.is_some() {
             self.index = None;
@@ -477,13 +508,16 @@ impl Lookup {
     /// Shows Lookup, with the keyboard in the search and its words selected.
     pub fn take_keyboard(&mut self) {
         let resume = self.view == View::Interrupted;
+        let closed = self.place() == Place::Closed;
         self.show();
         self.back_from_trackers();
-        if resume {
+        let chosen = self.here.seen.chosen;
+        if resume || closed && chosen {
             return;
         }
         if self.here.open == Showing::Nothing || !self.here.query.is_empty() {
             self.open_results();
+            self.here.seen.chosen = chosen;
         } else {
             self.close_results();
         }
@@ -608,9 +642,11 @@ impl Lookup {
     }
 
     fn visit(&self) -> Option<Visit> {
+        let mut seen = self.here.seen.clone();
+        seen.results_open &= !seen.chosen;
         Some(Visit {
             shown: self.place_of(self.showing())?,
-            seen: self.here.seen.clone(),
+            seen,
         })
     }
 
@@ -717,12 +753,12 @@ impl Lookup {
     pub fn recent(&self) -> Vec<(Shown, String, String)> {
         let here = self.place_of(self.showing());
         let mut found: Vec<(Shown, String, String)> = Vec::new();
-        for visit in self.here.trail.ahead(Step::Back).take(RECENT_LOOKS) {
-            let place = &visit.shown;
-            if Some(place) == here.as_ref() || found.iter().any(|(other, ..)| other == place) {
+        let kept = self.kept_here().iter().filter_map(|kept| self.shown(kept));
+        for place in self.left().cloned().chain(kept) {
+            if Some(&place) == here.as_ref() || found.iter().any(|(other, ..)| *other == place) {
                 continue;
             }
-            let (title, detail) = match (self.find(place), &self.index) {
+            let (title, detail) = match (self.find(&place), &self.index) {
                 (Some(Showing::Entry(at)), Some(index)) => {
                     let title = index.name_of(&index.items[at]).to_owned();
                     (title, index.result_detail(at))
@@ -733,12 +769,62 @@ impl Lookup {
                 }
                 _ => continue,
             };
-            found.push((place.clone(), title, detail));
+            found.push((place, title, detail));
             if found.len() == RECENT_SHOWN {
                 break;
             }
         }
         found
+    }
+
+    /// The places of the history, the last one first.
+    fn left(&self) -> impl Iterator<Item = &Shown> {
+        let visits = self.here.trail.ahead(Step::Back).take(RECENT_LOOKS);
+        visits.map(|visit| &visit.shown)
+    }
+
+    fn kept_here(&self) -> &[Kept] {
+        let campaign = self.campaign.as_ref();
+        let kept = campaign.and_then(|campaign| self.kept.get(&campaign.id));
+        kept.map_or(&[], Vec::as_slice)
+    }
+
+    fn shown(&self, kept: &Kept) -> Option<Shown> {
+        Some(match kept {
+            Kept::Entry(id) => {
+                let index = self.index.as_ref()?;
+                Shown::Entry(index.entry_file(index.position(*id)?)?)
+            }
+            Kept::Session(id) => Shown::Written(WrittenIn::Session(*id)),
+            Kept::Event(id) => Shown::Written(WrittenIn::Event(id.clone())),
+        })
+    }
+
+    pub fn restore_recent(&mut self, kept: &KeptRecent) {
+        self.kept.clone_from(kept);
+    }
+
+    /// `Recent` of each campaign for the saved UI state, with what is open first.
+    pub fn recent_to_keep(&self) -> KeptRecent {
+        let mut all = self.kept.clone();
+        let Some(campaign) = &self.campaign else {
+            return all;
+        };
+        let open = self.place_of(self.here.open);
+        let places = open.iter().chain(self.left()).filter_map(Kept::of);
+        let mut recent: Vec<Kept> = Vec::new();
+        for place in places.chain(self.kept_here().iter().cloned()) {
+            if recent.len() == RECENT_KEPT {
+                break;
+            }
+            if !recent.contains(&place) {
+                recent.push(place);
+            }
+        }
+        if !recent.is_empty() {
+            all.insert(campaign.id, recent);
+        }
+        all
     }
 
     pub fn open_recent(&mut self, recent: &Shown) {
@@ -753,11 +839,15 @@ impl Lookup {
         self.here.seen.results_open = false;
     }
 
-    fn open_item(&self) -> Option<&Arc<Item>> {
-        match self.here.open {
+    fn item_of(&self, showing: Showing) -> Option<&Arc<Item>> {
+        match showing {
             Showing::Entry(at) => self.index.as_ref()?.items.get(at),
             _ => None,
         }
+    }
+
+    fn open_item(&self) -> Option<&Arc<Item>> {
+        self.item_of(self.here.open)
     }
 
     pub fn current_id(&self) -> Option<Uuid> {
@@ -957,13 +1047,18 @@ impl Lookup {
     }
 
     pub fn open_action_label(&self) -> Option<&'static str> {
-        match self.showing() {
+        self.open_label(self.showing())
+    }
+
+    /// The page that has this entry or note, as the words of an action.
+    pub fn open_label(&self, showing: Showing) -> Option<&'static str> {
+        match showing {
             Showing::Written(at) => Some(match self.written_at(at)?.place {
                 WrittenIn::Session(_) => "Open this session",
                 WrittenIn::Event(_) => "Open on the timeline",
             }),
             Showing::Entry(_) => {
-                let item = self.open_item()?;
+                let item = self.item_of(showing)?;
                 match item.note_role() {
                     _ if item.in_world() => Some("Open in World"),
                     None => Some("Open in Library"),
@@ -974,8 +1069,8 @@ impl Lookup {
         }
     }
 
-    pub fn open_reason(&self) -> Option<String> {
-        (self.library_draft && self.open_action_label() == Some("Open in Library"))
+    pub fn open_reason(&self, label: &str) -> Option<String> {
+        (self.library_draft && label == "Open in Library")
             .then(|| "To open this in Library, save or discard the Library draft first.".to_owned())
     }
 
@@ -1222,6 +1317,17 @@ impl Lookup {
         opened
     }
 
+    /// What a row of the results opens, and the id of its entry.
+    pub fn result_opens(&self, row: usize) -> Option<(Showing, Option<Uuid>)> {
+        let (_, hit) = self.hit(row)?;
+        let showing = match hit {
+            Hit::Entry(at) | Hit::Heading(at, _) => Showing::Entry(at),
+            Hit::Written(at) => Showing::Written(at),
+        };
+        let id = self.item_of(showing).map(|item| item.entry.id);
+        Some((showing, id))
+    }
+
     pub fn match_count(&self) -> usize {
         self.matches().map_or(0, |found| found.hits.len())
     }
@@ -1259,6 +1365,7 @@ impl Lookup {
 
     pub fn open_results(&mut self) {
         self.here.seen.results_open = true;
+        self.here.seen.chosen = false;
         self.here.requested = true;
     }
 
@@ -1267,6 +1374,7 @@ impl Lookup {
         if self.match_count() != 0 && (self.here.highlight.is_some() || !ambiguous) {
             self.here.typed = false;
             self.here.seen.results_open = false;
+            self.here.seen.chosen = true;
         }
     }
 

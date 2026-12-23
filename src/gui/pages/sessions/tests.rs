@@ -1886,8 +1886,8 @@ fn the_list_finds_and_opens_sessions() {
     let caret = shell.inspect(|cx| note.caret(cx));
     assert_eq!(caret, words.find(twice).unwrap() + marked[0].start);
     shell.replace_in(field, "nothing here");
-    shell.expect_words("No sessions match. Try fewer words.");
-    shell.press("escape");
+    shell.expect_words("No sessions match “nothing here”.");
+    shell.click("Clear the search");
     assert!(shell.read_app(|app| app.sessions.list_search.is_empty()));
     shell.type_text("session 70");
     let copy = uuid::Uuid::from_u128(71);

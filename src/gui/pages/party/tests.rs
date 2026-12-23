@@ -252,10 +252,9 @@ fn list_and_sheet() {
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "a negative concentration fact is not a match");
     shell.replace_in("Filter this page", "not on this sheet");
-    shell.expect_words("No actions, spells or traits match. Try fewer words.");
+    shell.expect_words("No actions, spells or traits match “not on this sheet”.");
     shell.expect_unclipped("Clear sheet search");
-    shell.click("Filter this page");
-    shell.press("ctrl-a backspace");
+    shell.click("Clear the search");
     attacks(&mut shell, "clearing restores the available tiles");
     shell.click("Stat block");
     // Offline, the connection link replaces Refresh.
@@ -673,7 +672,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("ctrl-k");
     shell.expect_unclipped("Sheet comparisons");
     shell.type_in("Filter this page", "absent");
-    shell.expect_words(&crate::design::no_matches("actions, spells or traits"));
+    shell.expect_words("No actions, spells or traits match “absent”.");
     shell.capture("party-ribbon__lookup-empty__960x640");
     shell.click("Clear sheet search");
     shell.press("ctrl-k escape");
@@ -3519,5 +3518,5 @@ fn shared_inventory_container_actions() {
     shell.settle();
     shell.expect_no_target("id:inventory-row-203", "the empty pouch was removed");
     shell.type_in("Filter party inventory", "absent");
-    shell.expect_words("No items match. Try fewer words.");
+    shell.expect_words("No items match “absent”.");
 }

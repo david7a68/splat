@@ -527,14 +527,17 @@ impl Library {
                 };
                 format!("No {entries} match these filters{place}. Remove a filter.")
             }
-            None => match self.hidden() {
-                Some((index::HiddenBy::Kind, _)) => {
-                    format!("No matches in {}.", view.section.label())
-                }
-                Some(_) => format!("No matches in {}.", scope_words(campaigns, scope)),
-                None if view.searching() => design::no_matches("entries"),
-                None => "No entries in this section.".into(),
-            },
+            None if view.searching() => {
+                let things = match self.hidden() {
+                    Some((index::HiddenBy::Kind, _)) => {
+                        format!("entries in {}", view.section.label())
+                    }
+                    Some(_) => format!("entries in {}", scope_words(campaigns, scope)),
+                    None => "entries".to_owned(),
+                };
+                design::none_match(&things, &view.search)
+            }
+            None => "No entries in this section.".into(),
         }
     }
 

@@ -76,7 +76,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     .clearable("g-clear", "Clear search");
     let search = keys.field(search, cx);
     let rows = if count == 0 {
-        kit::secondary_text("No sessions match.").into_any_element()
+        kit::NoMatches::new("g-find", "sessions", &samples.query).into_any_element()
     } else {
         let row_keys = keys.clone();
         let rows = kit::virtual_list::visible_rows(cx, move |root, at, _, cx| {

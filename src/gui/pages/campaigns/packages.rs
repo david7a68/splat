@@ -728,6 +728,7 @@ fn entries(
         content(root).search = words.to_owned();
         root.pages.campaigns.entries.reset();
     };
+    let none = (total > 0).then(|| kit::NoMatches::new(field.clone(), "entries", &search));
     let field = TextField::search_for(field, search, find, "Find entries…", cx, typed)
         .clearable(clear, "Clear package search");
     let column = kit::v_flex()
@@ -737,11 +738,8 @@ fn entries(
         .child(head)
         .child(keys.field(field, cx));
     if ids.is_empty() {
-        let words = match total {
-            0 => empty.to_owned(),
-            _ => crate::design::no_matches("entries"),
-        };
-        return column.child(kit::help(words)).into_any_element();
+        let empty = none.is_none().then(|| kit::help(empty.to_owned()));
+        return column.children(empty).children(none).into_any_element();
     }
     let row_keys = keys.clone();
     let show_source = width >= crate::gui::theme::LIST_MEASURE;

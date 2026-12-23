@@ -6,7 +6,10 @@ use crate::gui::pages::filters;
 use crate::gui::pages::sessions::note::visible_editor;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::lookup::{ContentIndex, filters::Query};
+use crate::lookup::{
+    ContentIndex,
+    filters::{Op, Query},
+};
 use crate::world::{self, WorldType};
 use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -102,6 +105,8 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
     }
 }
 
+const SEARCH: &str = "canvas-find";
+
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
@@ -156,7 +161,7 @@ pub(super) fn render(
         "Find a World note"
     };
     let field = kit::TextField::search_for(
-        "canvas-find",
+        SEARCH,
         words.clone(),
         prompt,
         format!("{prompt}…"),
@@ -165,15 +170,12 @@ pub(super) fn render(
     )
     .focus(focus);
     let host = filters::Host::Canvas;
-    let field = filters::search(host, field, Some(&keys), width, window, cx);
+    let field = filters::search(host, &Op::ALL, field, Some(&keys), width, window, cx);
     let create = creation_actions(root, &index, window, cx);
     let hint = if !matches.rows.is_empty() {
         (!name.is_empty() && !clear).then(|| "Press Down to choose, then Enter.".to_owned())
     } else if !words.trim().is_empty() {
-        Some(match create {
-            Some(_) => "No matches. Create a note above.".to_owned(),
-            None => filters::empty(&words, Some(&index), "notes"),
-        })
+        filters::next_step(&words, Some(&index)).map(str::to_owned)
     } else if adding {
         Some("Type a name to create your first note.".to_owned())
     } else {
@@ -184,9 +186,11 @@ pub(super) fn render(
         .gap(S)
         .child(field)
         .children(create)
-        .children(hint.map(kit::secondary_text));
+        .children(hint.clone().map(kit::secondary_text));
     if matches.rows.is_empty() {
-        return content.into_any_element();
+        let none = hint.is_none();
+        let none = none.then(|| kit::NoMatches::new(SEARCH, "notes", &words));
+        return content.children(none).into_any_element();
     }
     let rows = keys.clone();
     let list = keys.fill(

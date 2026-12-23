@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 const FILTER: Slot<Filter> = Slot::new("creature_search_filter");
 const PAGE: usize = 8;
+const SEARCH: &str = "encounter-search";
 const HP_NOT_SET: &str = "HP not set";
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -168,7 +169,7 @@ fn search(
         words.clone_into(&mut root.app.encounters.search);
         root.pages.encounters.finder.keys.reset();
     };
-    let field = kit::TextField::search_for("encounter-search", words, name, hint, cx, typed)
+    let field = kit::TextField::search_for(SEARCH, words, name, hint, cx, typed)
         .focus_selected(focus)
         .on_enter(kit::on_act(cx, move |root: &mut SplatRoot| {
             root.app.encounters.add_best_match(roster);
@@ -341,22 +342,20 @@ fn results(
         if offered {
             return div().into_any_element();
         }
-        let words = if filter.is_empty() {
-            concat!(
-                crate::design::no_matches!(advice),
-                " Check the spelling or choose"
-            )
-        } else {
-            concat!(
-                crate::design::no_matches!(advice),
-                " Remove a filter or choose"
-            )
-        };
-        let title = crate::design::no_matches!(heading "creatures");
         let link = row::packages_link("encounter-packages".into(), cx);
-        let advice = (words, link, ".");
-        let empty = kit::empty::with_link(icons::SEARCH, title, advice, None::<AnyElement>);
-        return kit::target(empty, title).into_any_element();
+        let words = &root.app.encounters.search;
+        if words.trim().is_empty() {
+            let title = crate::design::no_matches!(heading "creatures");
+            let advice = ("Remove a filter or choose", link, ".");
+            return kit::empty::with_link(icons::SEARCH, title, advice, None::<AnyElement>)
+                .into_any_element();
+        }
+        let none = kit::NoMatches::new(SEARCH, "creatures", words).link(Some(link));
+        let filtered = format!("No creatures match “{}” and the filters.", words.trim());
+        return match filter.is_empty() {
+            true => none.into_any_element(),
+            false => none.line(filtered).into_any_element(),
+        };
     }
     let rows = Arc::clone(&found);
     let draw = kit::virtual_list::visible_rows(cx, move |root, at, window, cx| {
@@ -509,6 +508,10 @@ pub(super) fn creature_link(
     kit::Link::object(id, name, to).on_click(peek)
 }
 
+/// The name of a search is its id too.
+const FIND_MEMBER: &str = "Find a party member";
+const FIND_GROUP: &str = "Find a group";
+
 fn other_search(
     root: &SplatRoot,
     name: &'static str,
@@ -540,10 +543,10 @@ fn other_keys(count: usize, add: impl Fn(&mut SplatRoot, usize) + 'static) -> ki
     )
 }
 
-fn nothing(words: &str, none: &'static str, things: &str) -> gpui::Div {
+fn nothing(field: &'static str, words: &str, none: &'static str, things: &str) -> AnyElement {
     match words.trim() {
-        "" => kit::secondary_text(none),
-        _ => kit::secondary_text(crate::design::no_matches(things)),
+        "" => kit::secondary_text(none).into_any_element(),
+        _ => kit::NoMatches::new(field, things, words).into_any_element(),
     }
 }
 
@@ -576,12 +579,12 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
     let panel = kit::v_flex()
         .size_full()
         .gap(S)
-        .child(other_search(root, "Find a party member", &keys, focus, cx))
+        .child(other_search(root, FIND_MEMBER, &keys, focus, cx))
         .child(kit::help(splat_encounters_ui::encounters::PARTY_SOURCE))
         .child(all);
     if rows.is_empty() {
         let none = "No party members yet. Add a character in Party.";
-        return panel.child(nothing(&words, none, "party members"));
+        return panel.child(nothing(FIND_MEMBER, &words, none, "party members"));
     }
     let draw = kit::virtual_list::visible_rows(cx, move |_, at, _, cx| {
         let row = rows.get(at)?;
@@ -651,11 +654,11 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     let panel = kit::v_flex()
         .size_full()
         .gap(S)
-        .child(other_search(root, "Find a group", &keys, focus, cx))
+        .child(other_search(root, FIND_GROUP, &keys, focus, cx))
         .child(kit::help(help));
     if found.is_empty() {
         let none = "No shared groups yet. Make one in Encounters → Groups.";
-        return panel.child(nothing(&words, none, "groups"));
+        return panel.child(nothing(FIND_GROUP, &words, none, "groups"));
     }
     let state = root
         .pages

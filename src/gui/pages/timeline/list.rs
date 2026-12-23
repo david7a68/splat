@@ -197,10 +197,17 @@ pub(crate) fn render(
                 root.app.timeline_page.filters = Default::default();
             },
         ));
+        let filters = &root.app.timeline_page.filters;
+        if !filters.search.trim().is_empty() {
+            let more = filters.kind != 0 || filters.session.is_some();
+            return kit::NoMatches::new(super::SEARCH, "events", &filters.search)
+                .link(more.then_some(all))
+                .into_any_element();
+        }
         return kit::empty_state(
             icons::TIMELINE,
             crate::design::no_matches!(heading "events"),
-            "Clear the search and filters to see the whole timeline.",
+            "Clear the filters to see the whole timeline.",
             Some(all),
         )
         .into_any_element();
