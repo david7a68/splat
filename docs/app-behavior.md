@@ -30,12 +30,13 @@ This reference describes how Splat behaves across pages. The
   work.
 - **Lookup** (Ctrl+K) opens beside any page. In a note, Ctrl+K links the words selected on one
   line, changes the link at the caret, or resumes an unfinished `[[` link or a Create command.
-  When Lookup is open, Ctrl+K from another pane selects the search text, and from inside Lookup it
-  closes the panel. From Trackers, Ctrl+K returns to Lookup. If Notes is waiting, closing Lookup
-  brings Notes back.
+  Everywhere else, Ctrl+K goes to the search with its words selected, so your next words are a new
+  search. Escape or the **Close** button closes the panel. From Trackers, Ctrl+K returns to Lookup.
+  If Notes is waiting, closing Lookup brings Notes back.
 - Lookup shows five results above the reader, or all six if exactly six match. Choose **Show all**
   or press Down past the last result for the rest. Each result marks the search's words and shows
-  the words around them in its text. One Latin letter finds only names that start with it. With no
+  the words around them in its text. One Latin letter finds only names that start with it. Your
+  words stay when you follow a link: choose **Show results** or press Ctrl+K for the list. With no
   words, Lookup lists the entries you opened last in this window. If a name or a link matches
   several notes, choose one by its type and path.
 - Alt+Left and Alt+Right, or the mouse Back and Forward buttons, return to pages, World notes,

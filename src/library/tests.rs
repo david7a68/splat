@@ -5,6 +5,7 @@
 )]
 use super::*;
 use crate::content_workspace::{CampaignDocument, Catalogue, note_id, patch_fields};
+use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::Drafts;
 use splat_content_ui::persistence::Campaign;
 use std::collections::BTreeMap;
@@ -1255,7 +1256,43 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
             "{words}: the list already has the notes of its scope"
         );
     }
+    // The other kinds hold the rest of the whole list. To count them reads none of their notes,
+    // but for words that stand apart in a name or are close to one.
+    let mut wizard = Filter::default();
+    wizard.toggle(Facet::SpellClass, "Wizard");
+    let mut found = |words: &str, filter: &Filter, section: Section| {
+        bench.library.choose_section(section);
+        bench.library.set_search(words);
+        bench.library.view.search_filter = filter.clone();
+        let ranks = || view::entry_work_done()[view::EntryWork::Rank as usize];
+        let before = ranks();
+        bench.frame();
+        let hidden = bench.library.found().unwrap().hidden;
+        let hidden = hidden.map_or(0, |(_, count)| count);
+        let rows = bench.library.found().unwrap().len();
+        (rows, hidden, ranks() - before, bench.library.count(section))
+    };
+    for (words, filter) in [
+        ("spells", Filter::default()),
+        ("s", Filter::default()),
+        ("dragon", Filter::default()),
+        ("class:wizard", Filter::default()),
+        ("spells", wizard.clone()),
+        ("fire", wizard),
+        ("black adult", Filter::default()),
+        ("dragn", Filter::default()),
+    ] {
+        let (all, ..) = found(words, &filter, Section::All);
+        let (own, hidden, ranked, listed) = found(words, &filter, Section::Glossary);
+        assert!(hidden > 0, "{words}: the other kinds have matches");
+        assert_eq!(own + hidden, all, "{words}");
+        assert!(
+            ranked <= listed,
+            "{words}: read {ranked} notes for {listed} rows"
+        );
+    }
     // The index follows a save.
+    bench.library.choose_section(Section::All);
     find(&mut bench, "");
     bench.draft("Lantern.md", "It shines on the bridge.");
     bench.library.save();

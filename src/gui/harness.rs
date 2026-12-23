@@ -834,6 +834,11 @@ impl Shell {
         self.read_app(|app| read(app.encounters.run().expect("an open run")))
     }
 
+    #[track_caller]
+    pub(crate) fn expect_entry(&mut self, name: &str, why: &str) {
+        assert_eq!(self.lookup_entry_name().as_deref(), Some(name), "{why}");
+    }
+
     pub(crate) fn lookup_entry_name(&mut self) -> Option<String> {
         self.read_app(|app| {
             let crate::lookup::panel_view::Showing::Entry(at) = app.lookup.showing() else {

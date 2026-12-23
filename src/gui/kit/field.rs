@@ -109,8 +109,8 @@ struct FieldSettings {
     text_type: Option<Type>,
     search: bool,
     tight: bool,
-    /// An act of the page's own in place of an empty field, which Clear then always offers.
-    on_clear: Option<super::OnAct>,
+    /// Escape belongs to the panel around the search, and leaves the words.
+    keeps_on_escape: bool,
     trailing: Option<AnyElement>,
     list_keys: Option<OnKey>,
 }
@@ -208,6 +208,7 @@ impl TextField {
         search,
         tight,
         masked,
+        keeps_on_escape,
         name(text),
         warning(Option<SharedString>),
         disabled(bool),
@@ -217,7 +218,6 @@ impl TextField {
         text_type(Type),
         placeholder(impl Into<SharedString>),
         list_keys(fn(&gpui::KeyDownEvent)),
-        on_clear(fn()),
         on_change(fn(&str)),
         on_enter(fn()),
         on_escape(fn()),
@@ -321,23 +321,19 @@ impl RenderOnce for TextField {
             let slot = div()
                 .flex_none()
                 .w(crate::gui::theme::Density::Read.control());
-            if set.disabled || value.is_empty() && set.on_clear.is_none() {
+            if set.disabled || value.is_empty() {
                 return slot;
             }
             let field = input.clone();
-            let own = set.on_clear.clone();
             let clear: super::OnAct = Rc::new(move |window, cx| {
                 field.update(cx, |input, cx| {
-                    if own.is_none() && !input.is_composing() && input.is_editable() {
+                    if !input.is_composing() && input.is_editable() {
                         input.replace_all(SharedString::default(), window, cx);
                     }
                     input.focus(window, cx);
                 });
-                if let Some(own) = &own {
-                    own(window, cx);
-                }
             });
-            if set.on_clear.is_none() {
+            if !set.keeps_on_escape {
                 escape = Some(clear.clone());
             }
             slot.child(
@@ -345,7 +341,7 @@ impl RenderOnce for TextField {
                     .on_click(move |_, window, cx| clear(window, cx)),
             )
         });
-        if set.search && set.on_clear.is_none() && !set.disabled && !value.is_empty() {
+        if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
             frame = frame.key_context("SplatTextField FilledSearch");
         }
         let words = div().flex_1().min_w_0().child(element);

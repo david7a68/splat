@@ -127,6 +127,8 @@ pub struct Library {
 
     open: Option<usize>,
     opened_by: OpenedBy,
+    /// The DM asked for other rows: the best match opens when the search has its answer.
+    best_opens: bool,
     /// The entry shows as Markdown.
     pub source: bool,
     pub draft: TextDraft,
@@ -481,6 +483,7 @@ impl Library {
         };
         self.open = Some(at);
         self.opened_by = by;
+        self.best_opens = false;
         self.source = false;
         self.disk = None;
         self.parsed.take();

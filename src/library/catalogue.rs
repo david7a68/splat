@@ -285,21 +285,10 @@ impl Note {
             .map_or(Section::Unreadable, Section::for_entry)
     }
 
-    fn search_rank(
-        &self,
-        section: Section,
-        query: &Query,
-        typed: &Typed,
-        facets: Option<&Facets>,
-    ) -> Option<Rank> {
+    fn search_rank(&self, query: &Query, typed: &Typed, facets: Option<&Facets>) -> Option<Rank> {
         let words = query.words.as_str();
-        if words.is_empty() && !query.names_facts() {
-            let listed = section == Section::All || self.section() == section;
-            return listed.then_some(Rank::typed(0));
-        }
-        if !query.accepts_facts(facets) {
-            return None;
-        }
+        #[cfg(any(test, feature = "test-support"))]
+        splat::content::work::entry_work(splat::content::work::EntryWork::Rank);
         if words.is_empty() {
             return Some(Rank::typed(0));
         }
