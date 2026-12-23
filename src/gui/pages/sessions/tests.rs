@@ -2465,6 +2465,10 @@ fn two_editors_share_one_draft() {
     let echo = "> Echo\n>\n> > Echo";
     let (under, parted) = ("Ash\n> Echo\n>\n> > Echo", "Ash\n\nEcho\n\n> Echo");
     let open = "Ash\n> Oak\n>";
+    let (note, plain) = (
+        "> [!note] Cave\n> Echo\n>\n> > Echo",
+        "Cave\nEcho\n\n> Echo",
+    );
     for (words, rest, from, key, after) in [
         (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
         (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
@@ -2472,6 +2476,7 @@ fn two_editors_share_one_draft() {
         ("> 🐉🐺\n> 🐺", "🐺\n", "> ", "backspace", "🐉🐺\n🐺"),
         (under, "cho\n", "Ash\n> ", "backspace", parted),
         (open, "ak", "Ash\n> ", "backspace", "Ash\n\nOak\n"),
+        (note, "cho\n", "> [!note] ", "backspace", plain),
     ] {
         set_note(&mut shell, words);
         let at = words.find(rest).unwrap();

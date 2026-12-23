@@ -115,29 +115,42 @@ pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
     changes
 }
 
-/// The same for a key. One that takes or gives the marks of a quote keeps each letter in its order, so
-/// only what stands between two letters can change.
+/// The same for a key. The letters that are equal from the start and from the end stay, so there only
+/// what stands between two letters can change. The words in the middle are compared.
 pub fn changes_of_key(old: &str, new: &str) -> Vec<Change> {
     let letter = |c: char| c != '>' && !c.is_whitespace();
-    if !old.matches(letter).eq(new.matches(letter)) {
-        return changes_between(old, new);
+    let [mut a, mut b] = [old, new].map(|text| text.match_indices(letter).collect::<Vec<_>>());
+    let alike = |(a, b): &(&(usize, &str), &(usize, &str))| a.1 == b.1;
+    let first = a.iter().zip(&b).take_while(alike).count();
+    let rest = a[first..].iter().rev().zip(b[first..].iter().rev());
+    let last = rest.take_while(alike).count();
+    a.drain(first..a.len() - last);
+    b.drain(first..b.len() - last);
+    a.push((old.len(), ""));
+    b.push((new.len(), ""));
+
+    let (mut changes, mut was, mut now) = (Vec::new(), 0, 0);
+    for ((old_at, kept), (new_at, _)) in a.into_iter().zip(b) {
+        let (gone, put) = (&old[was..old_at], &new[now..new_at]);
+        if gone.contains(letter) && put.contains(letter) {
+            let words = changes_between(gone, put).into_iter();
+            changes.extend(words.map(|change| Change {
+                at: now + change.at,
+                ..change
+            }));
+        } else if gone != put {
+            let (prefix, suffix) = common(gone, put);
+            // A caret before a letter stays there, also when something only goes in before it.
+            let prefix = if prefix < gone.len() { prefix } else { 0 };
+            changes.push(Change {
+                at: now + prefix,
+                old: gone.len() - prefix - suffix,
+                new: put.len() - prefix - suffix,
+            });
+        }
+        (was, now) = (old_at + kept.len(), new_at + kept.len());
     }
-    let gaps = old.split(letter).zip(new.split(letter));
-    let letters = new.matches(letter).chain([""]);
-    let mut end = 0;
-    let changes = gaps.zip(letters).filter_map(|((was, now), letter)| {
-        let start = end;
-        end += now.len() + letter.len();
-        let (prefix, suffix) = common(was, now);
-        // A caret before a letter stays there, also when marks only go in before it.
-        let prefix = if prefix < was.len() { prefix } else { 0 };
-        (was != now).then(|| Change {
-            at: start + prefix,
-            old: was.len() - prefix - suffix,
-            new: now.len() - prefix - suffix,
-        })
-    });
-    changes.collect()
+    changes
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
