@@ -34,18 +34,15 @@ pub(crate) fn folder_status(path: &std::path::Path) -> Status {
     }
 }
 
-pub(crate) fn reload(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<kit::Button> {
-    let campaigns = &root.app.campaigns;
-    (!campaigns.all().is_empty() || !campaigns.writable).then(|| {
-        let act = kit::clicked(cx, |root| {
-            if root.can_leave_campaign() {
-                root.app.campaigns.reload_from_disk();
-                super::archives::rescan(root);
-            }
-        });
-        let hint = "Reload campaign settings from disk";
-        kit::title::reload("campaigns-reload", hint, act).blocked(root.app.blocked_switch())
-    })
+/// The main act of the page. Before the first campaign, the page shows its form.
+pub(crate) fn add_campaign(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<Button> {
+    let add = Button::secondary("settings-add-campaign", "Add campaign")
+        .opens_form()
+        .name("Add another campaign")
+        .icon(icons::ADD)
+        .blocked(list_lock(root))
+        .on_click(kit::clicked(cx, |root| root.app.campaigns.focus_add()));
+    (!root.app.campaigns.all().is_empty()).then_some(add)
 }
 
 pub(super) fn list(
@@ -103,7 +100,7 @@ fn row(
     let is_active = campaigns.active_id() == Some(campaign_id);
     let name = kit::wrapping_row()
         .gap(S)
-        .child(kit::text(Type::Name, c.text, label.to_owned()))
+        .child(kit::text(Type::Name, c.text, label.to_owned()).max_w_full())
         .children(is_active.then(|| kit::status(&Status::new(icons::OK, "Current", c.text))));
     let missing = (!campaign.path.is_dir()).then(|| {
         div()
@@ -255,6 +252,7 @@ pub(crate) fn campaign_form(
         .w_full()
         .max_w(FORM_WIDTH)
         .pt(XS);
+    let mut actions = None;
     if editing.is_some() {
         let state = crate::design::Save {
             changed: !c.form_unchanged(),
@@ -268,7 +266,8 @@ pub(crate) fn campaign_form(
             .on_cancel(kit::clicked(cx, |r| r.app.campaigns.cancel_form()));
         form = form
             .key_context(super::super::save::scope(CampaignDetails))
-            .child(save);
+            .child(save)
+            .child(kit::gap(S));
     } else {
         let action = c.add_action();
         let remote = c.import_id().map(str::to_owned);
@@ -313,7 +312,11 @@ pub(crate) fn campaign_form(
                     .into_any_element()
             })
         };
-        form = form.child(kit::button::form_with_hint(exit, hint, create).w_full());
+        actions = Some(
+            kit::button::form_with_hint(exit, hint, create)
+                .pt(S)
+                .w_full(),
+        );
     }
     let browse = kit::clicked(cx, |r| {
         if r.app.campaigns.browse_folder() {
@@ -324,13 +327,25 @@ pub(crate) fn campaign_form(
         b.density(Density::Read).on_click(browse)
     });
     form = form
-        .child(kit::gap(S))
         .child(kit::field("Campaign name", None, None, title).pb(S))
         .child(kit::field("Folder", None, None, folder).pb(XS));
     if editing.is_some() {
         return form.child(kit::help("If you moved this campaign, choose the folder that now contains its Campaign.md file.")).children(focus.then(||kit::reveal::reveal(kit::reveal::Align::Least))).into_any_element();
     }
-    form = form.child(kit::help(crate::campaigns::FOLDER_HELP));
+    let saved = c.existing_name().map(|name| {
+        kit::help(match c.open_link() {
+            Some(remote) => {
+                format!("Open “{name}” and link it to “{remote}” on D&D Beyond.")
+            }
+            None => format!(
+                "Campaign.md names this campaign {name}. Rename it later with Edit details."
+            ),
+        })
+    });
+    form = form
+        .child(kit::help(crate::campaigns::FOLDER_HELP))
+        .children(saved)
+        .children(actions);
     if !c.import_open() {
         let scope = kit::PaneStop::new("local-campaign-add");
         let clear = kit::acts(
@@ -342,17 +357,7 @@ pub(crate) fn campaign_form(
         );
         form = scope.surface(form).children(clear);
     }
-    form.children(c.existing_name().map(|name| {
-        kit::help(match c.open_link() {
-            Some(remote) => {
-                format!("Open “{name}” and link it to “{remote}” on D&D Beyond.")
-            }
-            None => format!(
-                "Campaign.md names this campaign {name}. Rename it later with Edit details."
-            ),
-        })
-    }))
-    .into_any_element()
+    form.into_any_element()
 }
 
 pub(crate) fn list_lock(root: &SplatRoot) -> Option<&'static str> {

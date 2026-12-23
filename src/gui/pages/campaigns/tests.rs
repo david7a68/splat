@@ -520,7 +520,6 @@ fn packages_repair_an_invalid_note() {
     shell.expect_campaign_content();
     let active = shell.campaign();
     shell.update_and_notify(|root| root.app.campaign_content.stop_initial_load());
-    shell.expect_no_target("Reload from disk", "no snapshot");
     shell.click("Try again");
     shell.expect_campaign_content();
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
@@ -528,7 +527,7 @@ fn packages_repair_an_invalid_note() {
     std::fs::write(&file, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
     shell.click(&format!("id:content-use-{marches}"));
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     assert!(shell.read_app(|app| app.campaign_content.dirty()));
     shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
@@ -617,7 +616,8 @@ fn packages_review_and_apply() {
         ),
     )
     .unwrap();
-    shell.click("Reload from disk");
+    // Splat stays in front, as when a sync writes: the command in Settings reads the files.
+    shell.click_through(&["Settings", "id:settings-reload", "Campaign"]);
     shell.expect_campaign_content();
     recheck(&mut shell);
     shell.click_through(&["Link and folder", "1 to review"]);
@@ -898,7 +898,7 @@ fn list_formats_campaign() {
     fs::write(&path, &after).unwrap();
     shell.click("Campaign");
     shell.expect_campaign_content();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     assert!(shell.has_target("Use Ashen Marches"));
     expect_mixed_package(shell);
@@ -915,7 +915,7 @@ fn list_formats_campaign() {
         1,
     );
     fs::write(&path, extra).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.expect_unclipped("Remove from this campaign");
     shell.expect_contains("Lost Patrol needs entries that Splat cannot find.");
@@ -937,10 +937,10 @@ fn list_formats_campaign() {
             .contains("- [x] Missing ^")
     );
     fs::write(&path, &after).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     fs::write(&path, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.capture("campaign-content__21-broken-manifest__1200x800");
     shell.click("Repair Campaign.md in Library");
@@ -952,14 +952,14 @@ fn list_formats_campaign() {
     shell.expect_campaign_content();
     let broken = shell.campaign().path.join("Broken.md");
     fs::write(&broken, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.expect_unclipped("Repair Broken.md in Library");
     shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
     fs::remove_file(broken).unwrap();
     let flagged = flagged_manifest(&after);
     fs::write(&path, &flagged).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     assert!(shell.has_target("Choose in Rules and runs"));
     shell.click("Choose in Rules and runs");
@@ -976,7 +976,8 @@ fn list_formats_campaign() {
     });
     fs::rename(&wolf, wolf.with_extension("aside")).unwrap();
     fs::write(&path, &flagged).unwrap();
-    shell.click_through(&["Packages", "Reload from disk"]);
+    shell.click("Packages");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     shell.press("ctrl-k");
     shell.replace_in("Find a needed entry", "Ember Cultist");
@@ -1008,7 +1009,7 @@ fn list_formats_campaign() {
             .join("Creatures/Ember Cultist.md")
     });
     fs::rename(&file, file.with_extension("aside")).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     let issues = shell.update_app(|app| app.campaign_content.issues(&app.campaigns).unwrap());
     let repairs = issues.rows.iter().flat_map(|issue| &issue.repairs);

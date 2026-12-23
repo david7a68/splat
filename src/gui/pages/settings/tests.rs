@@ -365,17 +365,14 @@ fn campaign_and_account_layout() {
             shell.expect_primary("Connect");
             let cookie = shell.expect_unclipped("Paste sign-in cookie");
             let name = shell.expect_bounds("Campaign name", "the local campaign form");
+            let folder = shell.expect_unclipped("Folder");
+            let add = shell.expect_unclipped("id:campaign-add");
+            assert!(name.bottom() < folder.top() && folder.bottom() < add.top());
             (cookie.left() >= name.right(), name.size.width)
         },
     );
     assert!(!sizes.minimum.0 && !sizes.narrow.0);
     assert!(sizes.desktop.0 && sizes.tall.0 && sizes.full_4k.0);
-}
-#[test]
-fn touchpad_sample() {
-    let mut shell = settings("settings-touchpad", Seed::Campaign);
-    shell.click("App preferences");
-    shell.expect_words("Sample row 1");
 }
 #[test]
 fn recording_tab() {

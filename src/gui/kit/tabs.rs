@@ -124,6 +124,35 @@ impl Segmented {
         self.register(Vec::new(), window, cx);
     }
 
+    fn list_button(&self) -> super::Button {
+        let chosen = self.options.get(self.chosen).or(self.options.first());
+        let words = chosen.map(|(_, words)| words.clone()).unwrap_or_default();
+        super::Button::quiet((self.id.clone(), "list-button"), words)
+            .icon_after(crate::gui::icons::DOWN)
+    }
+
+    pub(super) fn list_width(&self, window: &Window) -> gpui::Pixels {
+        self.list_button().width(window)
+    }
+
+    /// One button in place of the row. It shows the chosen tab, and its menu has them all.
+    pub(super) fn into_list(self, window: &Window, cx: &mut App) -> super::MenuButton {
+        let list = super::MenuButton::new((self.id.clone(), "list"), self.list_button());
+        let tabs = self.options.iter().enumerate().map(|(at, (key, words))| {
+            let select = self.on_select.clone().filter(|_| at != self.chosen);
+            super::MenuItem::keyed(key.clone(), words.clone())
+                .checked(at == self.chosen)
+                .on_click(move |_, window, cx| {
+                    if let Some(select) = &select {
+                        select(&at, window, cx);
+                    }
+                })
+        });
+        let list = tabs.fold(list, super::MenuButton::item);
+        self.in_menu(window, cx);
+        list
+    }
+
     fn register(&self, focus: Vec<FocusHandle>, window: &Window, cx: &mut App) -> Row {
         let row = Row {
             id: self.id.to_string().into(),

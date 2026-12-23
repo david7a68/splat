@@ -5,7 +5,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::gallery::Gallery;
-use super::harness::Shell;
+use super::harness::{Query, Shell};
 use super::kit;
 use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
@@ -270,8 +270,19 @@ fn the_rail_and_the_tabs_change_the_page() {
         shell.press(&format!("ctrl-alt-{}", at + 1));
         assert_eq!(shell.page(), page, "keys follow rail order");
     }
+    // A press hides the hint of the rail item until the pointer comes back.
+    let hint = "Go to Timeline (Ctrl+Alt+4)";
+    let timeline = shell.expect_unclipped("id:nav-Timeline").center();
+    shell.hint_at(timeline, hint);
+    shell.click("id:nav-Timeline");
+    shell.wait(std::time::Duration::from_secs(1));
+    assert!(!shell.shows_text(hint));
+    let world = shell.expect_unclipped("id:nav-World").center();
+    shell.hint_at(world, "Go to World (Ctrl+Alt+5)");
+    shell.hint_at(timeline, hint);
+    assert!(shell.shows_text(hint), "the whole hint");
     let tab = |shell: &mut Shell| shell.read_app(|app| app.settings_tab);
-    shell.click_through(&["Settings", "Touchpad", "Scrolling speed", "8×"]);
+    shell.click_through(&["Settings", "Scrolling speed", "8×"]);
     let eight = crate::touchpad::TouchpadSpeed::Eight;
     assert!(shell.read_app(|app| app.touchpad_speed) == eight);
     // The speed is a choice in the page, not a row of tabs.
@@ -524,6 +535,96 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("ctrl-n");
     let name = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(name.as_deref(), Some("Ambush"));
+
+    // On a page with a main act in its header, the key presses that act. Both say so.
+    let help = |shell: &mut Shell, act: &str| {
+        shell.press("f1");
+        shell.expect_words(act);
+        shell.press("escape");
+    };
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    let add = shell.expect_unclipped("Add package…").center();
+    shell.hint_at(add, "Manage packages in the Library (Ctrl+N)");
+    help(&mut shell, "Add package…");
+    let press = |shell: &mut Shell, by_key: bool, act: &str| match by_key {
+        true => shell.press("ctrl-n"),
+        false => shell.click(act),
+    };
+    for by_key in [true, false] {
+        shell.click("Campaign");
+        press(&mut shell, by_key, "Add package…");
+        assert_eq!(shell.page(), Page::Library);
+        assert!(form(&mut shell) == crate::library::Form::Packages);
+        shell.click("Settings");
+        help(&mut shell, "Add another campaign");
+        press(&mut shell, by_key, "Add another campaign");
+        let words = if by_key { "Salt" } else { "Road" };
+        shell.type_text(words);
+        let name = shell.read_app(|app| app.campaigns.form_words().0.to_owned());
+        assert!(
+            name.ends_with(words),
+            "the keyboard is in the form: {name:?}"
+        );
+    }
+    shell.click("Recording and processing");
+    shell.press("ctrl-n");
+    assert!(shell.read_app(|app| app.settings_tab) == SettingsTab::Recording);
+}
+
+/// One line, at one place and of one height, on each page and beside a side panel.
+#[test]
+fn the_pages_share_one_header() {
+    let shown = super::harness::layouts("gpui-header", Seed::Campaign, |shell| {
+        shell.expect_index();
+        let mut place = None;
+        [false, true].map(|lookup| {
+            if lookup {
+                shell.press("ctrl-k");
+            }
+            for page in [Page::Timeline, Page::Settings, Page::Campaign] {
+                shell.show_page(page);
+                let row = shell.expect_unclipped("Page header");
+                let here = (row.top(), row.size.height);
+                assert_eq!(*place.get_or_insert(here), here, "{page:?}");
+                if lookup {
+                    let slug = page.name().to_lowercase();
+                    shell.capture_layout(&format!("gpui-header-{slug}"));
+                }
+            }
+            shell.expect_campaign_content();
+            let menu = "id:page-more-button-Campaign";
+            let add = shell.expect_unclipped("Add package…");
+            let quiet = shell.has_target("Open campaign entries");
+            assert_eq!(quiet, !shell.has_target(menu), "in the row or in the menu");
+            if !quiet {
+                assert!(shell.expect_unclipped(menu).left() >= add.right());
+                shell.click(menu);
+                shell.expect_unclipped("Open campaign entries");
+                shell.press("escape");
+            }
+            // The views change from the row and from the drop-down.
+            let list = "id:campaign-tabs-list-button";
+            let row = !shell.has_target(list);
+            for (word, tab) in [
+                ("Rules and runs", CampaignTab::RunSettings),
+                ("Packages", CampaignTab::Packages),
+            ] {
+                if !row {
+                    shell.click(list);
+                }
+                shell.click(match row {
+                    true => Query::under("campaign-tabs", word),
+                    false => Query::menu(word),
+                });
+                assert!(shell.read_app(|app| app.campaign_tab()) == tab);
+            }
+            (quiet, row)
+        })
+    });
+    let all = [(true, true); 2];
+    assert_eq!(shown.minimum[1], (false, false), "Lookup leaves 454 px");
+    assert!(shown.compact[0] == all[0] && shown.desktop == all && shown.full_4k == all);
 }
 
 /// Escape goes from the innermost layer out, and never loses the typed title.
@@ -654,13 +755,20 @@ fn the_switcher_lists_and_changes_the_campaign() {
     let why = shell.read_app(|app| app.campaigns.switch_error.clone());
     assert!(why.is_some_and(|why| why.contains(EMBERFALL) && why.contains(HARBOR)));
     shell.capture("gpui-switcher__02-switch-failed__960x640");
+    let name = shell.expect_text(LONG.into());
+    let open = shell.expect_unclipped(&format!("Open {LONG}"));
+    assert!(
+        name.right() <= open.left(),
+        "a long name clears its actions"
+    );
     shell.click("Switch failed");
     shell.expect_contains("Settings changed outside this window");
     shell.click(undo);
     let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.form_words().0.to_owned());
     assert_eq!(name(&mut shell), "Harbor draft");
-    shell.click_through(&["Discard", "id:campaigns-reload"]);
+    shell.click_through(&["Discard", "id:settings-reload"]);
     assert!(!shell.has_target("Switch failed"));
+    shell.expect_words("Splat read the files again.");
     shell.replace_in("Campaign name", "Second draft");
     shell.click("Discard");
     let emberfall = switch(&mut shell, EMBERFALL);

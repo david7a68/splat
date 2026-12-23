@@ -7,7 +7,20 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         shell.capture_layout("gallery-controls");
-        shell.expect_unclipped("Open dialog");
+        let header = shell.expect_unclipped("Page header");
+        for part in [
+            "Open dialog",
+            "id:page-more-button-Kit gallery",
+            "id:g-sort-button",
+        ] {
+            let part = shell.expect_unclipped(part);
+            assert!(header.top() <= part.top() && part.bottom() <= header.bottom());
+        }
+        let row = shell.has_target("Quiet act");
+        if !row {
+            shell.click("id:page-more-button-Kit gallery");
+            shell.click("Quiet act");
+        }
         shell.expect_unclipped("id:g-picker-rematch");
         shell.click("List and editor");
         shell.capture_layout("gallery-editor");

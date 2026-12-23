@@ -2066,7 +2066,7 @@ fn package_about() {
     shell.expect_campaign_content();
     let broken = manifest.replace("splat_kind: package", "splat_kind: [");
     std::fs::write(&path, &broken).unwrap();
-    shell.click("Reload from disk");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     let open = "Open Emberfall Watch in Library";
     shell.click(open);
@@ -2188,7 +2188,7 @@ fn package_rename() {
     std::fs::rename(&package, &moved).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
     shell.expect_campaign_content();
-    shell.click("id:content-reload");
+    shell.focus_window_again();
     shell.expect_campaign_content();
     let warning = "Ashen Marches moved from modules/ashen-marches/ to modules/watch-package/.";
     assert!(

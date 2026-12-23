@@ -6,8 +6,8 @@ mod recording;
 mod tests;
 use crate::gui::SplatRoot;
 use crate::gui::kit;
-use crate::gui::theme::{FORM_WIDTH, L, READER_MEASURE, SCROLL_BAR_WIDTH, XL};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use crate::gui::theme::{Density, FORM_WIDTH, L, READER_MEASURE, S, SCROLL_BAR_WIDTH, XL, XS};
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, div};
 #[derive(Default)]
 pub struct State {
     archives: Option<archives::Cleanup>,
@@ -15,7 +15,8 @@ pub struct State {
     account_question: Option<account::Question>,
 
     pub(crate) cookie_help_open: bool,
-    touchpad_open: bool,
+    /// The DM pressed Reload from disk, and the page still shows.
+    reloaded: bool,
 
     pub(crate) import_open: Option<bool>,
     pub(crate) scroll: gpui::ScrollHandle,
@@ -27,7 +28,6 @@ pub(crate) enum Reveal {
     Import,
     Connect,
     CampaignResults,
-    Touchpad,
     Instructions,
     SavedKeys,
 }
@@ -52,12 +52,12 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.app.page != crate::Page::Settings
-        || root.app.settings_tab != crate::SettingsTab::Recording
-    {
+    let tab = (root.app.page == crate::Page::Settings).then_some(root.app.settings_tab);
+    if tab != Some(crate::SettingsTab::Recording) {
         root.pages.settings.recording.shown = false;
         root.app.processing.clear_focus();
     }
+    root.pages.settings.reloaded &= tab == Some(crate::SettingsTab::Account);
     root.app.campaigns.poll_folder();
     archives::poll(root, kit::menu::any_open(window, cx));
 }
@@ -166,12 +166,15 @@ pub(crate) fn render_account(
         Reveal::CampaignResults,
         kit::v_flex()
             .w_full()
-            .pl(crate::gui::theme::S)
+            .pl(S)
             .children(results)
             .into_any_element(),
     );
     let campaigns = kit::v_flex().child(list).child(results);
-    let account = kit::v_flex().child(account).child(about(root, cx));
+    let account = kit::v_flex()
+        .child(account)
+        .child(this_computer(root, cx))
+        .child(about(root, cx));
     let pane = kit::Pane::form("settings-campaigns").scroll(&root.pages.settings.scroll);
     let body = if split {
         let half = || div().flex_1().min_w_0().h_full();
@@ -200,32 +203,43 @@ pub(crate) fn render_account(
         .into_any_element()
 }
 
-pub(crate) fn preferences(cx: &Context<SplatRoot>) -> kit::Button {
-    kit::Button::quiet("settings-preferences", "App preferences")
-        .hint("Touchpad scrolling speed and sample")
+/// What holds on this computer, for every campaign.
+fn this_computer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
+    let reload = kit::Button::secondary("settings-reload", "Reload from disk")
+        .density(Density::Read)
+        .icon(crate::gui::icons::REFRESH)
+        .blocked(root.app.blocked_switch())
         .on_click(kit::clicked(cx, |root| {
-            root.app.settings_tab = crate::SettingsTab::Account;
-            root.pages.settings.touchpad_open = true;
-            root.pages.settings.reveal = Some(Reveal::Touchpad);
-        }))
+            if root.can_leave_campaign() {
+                root.app.reload_from_disk();
+                root.pages.settings.reloaded = root.app.campaigns.writable;
+                archives::rescan(root);
+            }
+        }));
+    let help = if !root.pages.settings.reloaded {
+        "Splat reads changed files again when you come back to its window. \
+         Use this if a change does not show."
+    } else if root.app.lookup.busy() {
+        "Reading the files…"
+    } else {
+        "Splat read the files again."
+    };
+    kit::v_flex()
+        .pl(S)
+        .pt(L)
+        .gap(S)
+        .child(kit::group_heading("This computer", 0, true))
+        .child(root.touchpad_control(cx))
+        .child(kit::gap(S))
+        .child(kit::button::line([reload]))
+        .child(kit::help(help))
 }
 
-fn about(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let open = root.pages.settings.touchpad_open;
-    let mut touchpad = kit::Section::new("settings-touchpad", "Touchpad", open).on_toggle(
-        kit::on_edit(cx, |root, open: &bool| {
-            root.pages.settings.touchpad_open = *open;
-            root.pages.settings.reveal = open.then_some(Reveal::Touchpad);
-        }),
-    );
-    if open {
-        touchpad = touchpad.child(root.touchpad_control(cx));
-    }
-    let touchpad = revealed(root, Reveal::Touchpad, touchpad.into_any_element());
+fn about(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     kit::v_flex()
-        .pl(crate::gui::theme::S)
+        .pl(S)
         .pt(L)
-        .gap(crate::gui::theme::XS)
+        .gap(XS)
         .child(kit::group_heading("About Splat", 0, true))
         .child(kit::body_text(format!(
             "Splat {}",
@@ -234,7 +248,7 @@ fn about(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .child(
             kit::button::toolbar(
                 kit::Button::quiet("settings-keys", "Keys")
-                    .density(crate::gui::theme::Density::Read)
+                    .density(Density::Read)
                     .key("F1")
                     .hint("The keys of each page and of every page")
                     .on_click(cx.listener(|root, _, window, cx| {
@@ -250,7 +264,6 @@ fn about(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 cx,
             )),
         )
-        .child(touchpad)
         .into_any_element()
 }
 pub(crate) use recording::render as render_recording;
@@ -267,7 +280,7 @@ pub(crate) fn render_add_campaign_form(
     let error = campaign_list::form_error_inline(root, cx);
     kit::v_flex()
         .w_full()
-        .pl(crate::gui::theme::S)
+        .pl(S)
         .child(form)
         .children(error)
         .into_any_element()

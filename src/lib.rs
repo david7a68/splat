@@ -683,6 +683,13 @@ impl Splat {
         }
     }
 
+    /// Reads the settings and every file again, as **Reload from disk** in Settings asks.
+    fn reload_from_disk(&mut self) {
+        self.campaigns.reload_from_disk();
+        self.check_files();
+        self.read_files_again();
+    }
+
     fn read_files_again(&mut self) {
         self.lookup.refresh();
         self.lookup.files_changed = true;

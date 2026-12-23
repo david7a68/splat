@@ -8,7 +8,7 @@ use crate::gui::SplatRoot;
 use crate::sessions::page::FolderAct;
 use crate::{CampaignTab, SettingsForm};
 pub(crate) use link::render as render_link;
-pub(crate) use packages::{State, render as render_packages};
+pub(crate) use packages::{State, add_package, render as render_packages};
 pub(crate) use run_settings::render as render_run_settings;
 
 pub(crate) fn save_key(root: &mut SplatRoot) {
