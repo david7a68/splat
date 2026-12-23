@@ -268,7 +268,8 @@ impl State {
                 field: None,
                 note: None,
                 path: format!("Canvases/{name}.canvas"),
-                words: form.words.clone(),
+                // With the saved words: an emptied label is an edit too.
+                words: format!("{}\n{}", form.was, form.words),
             })
         })
     }

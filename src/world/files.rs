@@ -994,6 +994,9 @@ fn plan_timeline(
         if after.is_some() || day_stays {
             timeline::parse(&before)?;
         }
+        if after.as_ref().is_some_and(|after| timeline::parse(after).is_err()) {
+            return Err("Splat could not read it with the new name, so its links stay. Change them in Obsidian.".into());
+        }
         if day_stays {
             stays.push("The title of a day keeps the old link. Save the Timeline in Splat, then change the title.".into());
         }

@@ -739,7 +739,8 @@ impl Encounters {
         self.editors().any(|open| open.uses(id, None))
     }
 
-    /// The unsaved words of the open encounter and of the groups, with the creatures they name.
+    /// The unsaved words of the open encounter and of the groups, with the creatures they name, and
+    /// of the open creature.
     pub fn draft_uses(&self) -> Vec<crate::world::texts::DraftUse> {
         fn words<M: Kind>(doc: &Doc<M>) -> crate::world::texts::DraftUse {
             let rows = doc.rows.iter().filter_map(|row| row.creature.as_ref()?.id);
@@ -761,8 +762,17 @@ impl Encounters {
             .editors()
             .flat_map(Open::groups)
             .filter(|group| group.dirty());
+        let creatures = self.editors().filter_map(|open| open.creature.as_ref());
+        let creatures = creatures.filter(|form| form.dirty());
+        let creatures = creatures.map(|form| crate::world::texts::DraftUse {
+            field: None,
+            note: None,
+            path: form.path.clone(),
+            words: format!("{}\n{}", form.fields.name, form.fields.body),
+        });
         own.map(|draft| words(&draft.doc))
             .chain(groups.map(words))
+            .chain(creatures)
             .collect()
     }
 }

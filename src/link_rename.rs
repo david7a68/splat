@@ -86,7 +86,7 @@ impl Renames<'_> {
         }
         let marks = Marks::of(words);
         let place = Place { path, key: None };
-        let mut edits = link_edits(words, &marks.code, |name| {
+        let mut edits = link_edits(words, &marks.without_links(), |name| {
             Self::ask((self.link)(place, name), stays)
         });
         if let Some(markdown) = self.markdown {
@@ -108,7 +108,7 @@ impl Renames<'_> {
                 let key = Some(key.as_deref().unwrap_or_default());
                 let mut marks = Marks::default();
                 marks.read(line, line.len() - line.trim_start().len()..line.len());
-                let found = link_edits(line, &marks.code, |name| {
+                let found = link_edits(line, &marks.without_links(), |name| {
                     Self::ask((self.link)(Place { path, key }, name), stays)
                 });
                 let moved = |(at, new): Edit| (start + at.start..start + at.end, new);
@@ -137,6 +137,14 @@ impl Marks {
         let mut marks = Self::default();
         marks.read(words, 0..words.len());
         marks
+    }
+
+    /// The parts where `[[…]]` is no link: code, and the destination of a Markdown link.
+    fn without_links(&self) -> Vec<Range<usize>> {
+        let destinations = self.destinations.values().map(|(at, _)| at.clone());
+        let mut parts: Vec<_> = self.code.iter().cloned().chain(destinations).collect();
+        parts.sort_by_key(|at| at.start);
+        parts
     }
 
     fn read(&mut self, words: &str, part: Range<usize>) {
@@ -170,21 +178,29 @@ impl Marks {
     }
 }
 
-/// The edits that give each `[[link]]` outside `code` another name. The rest of a link stays.
+/// The edits that give each `[[link]]` outside `skip` another name. The rest of a link stays, and
+/// so does `\[[text]]`.
 fn link_edits(
     words: &str,
-    code: &[Range<usize>],
+    skip: &[Range<usize>],
     mut new_name: impl FnMut(&str) -> Option<String>,
 ) -> Vec<Edit> {
+    let escaped = |at: usize| {
+        let before = words[..at].bytes().rev();
+        before.take_while(|&byte| byte == b'\\').count() % 2 == 1
+    };
     let mut edits = Vec::new();
     let mut from = 0;
     let end = words.len();
-    for code in code.iter().chain([&(end..end)]) {
+    for skipped in skip.iter().chain([&(end..end)]) {
         let mut start = from;
-        for line in words[from..code.start.max(from)].split_inclusive('\n') {
+        for line in words[from..skipped.start.max(from)].split_inclusive('\n') {
             for (at, inside) in link_spans(line, "[[") {
                 let target = Inside::of(inside).target;
-                if target.trim().is_empty() || LinkText::of(target).event().is_some() {
+                if escaped(start + at.start)
+                    || target.trim().is_empty()
+                    || LinkText::of(target).event().is_some()
+                {
                     continue;
                 }
                 let name = target.split('#').next().unwrap_or_default();
@@ -194,7 +210,7 @@ fn link_edits(
             }
             start += line.len();
         }
-        from = from.max(code.end);
+        from = from.max(skipped.end);
     }
     edits
 }
@@ -204,7 +220,7 @@ pub fn rename_links_with(
     words: &str,
     new_name: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
-    let edits = link_edits(words, &Marks::of(words).code, new_name);
+    let edits = link_edits(words, &Marks::of(words).without_links(), new_name);
     (with_edits(words, &edits), edits.len())
 }
 

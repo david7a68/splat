@@ -167,7 +167,8 @@ This reference describes how Splat behaves across pages. The
   puts back each note that holds what the rename wrote. It keeps a note that
   holds other words, and names it. When a property or an event names the note
   without a link, **Rename** refuses and names that file. It also refuses, as
-  does its Undo, while a file that it would write has unsaved words.
+  does its Undo, while a file that it would write has unsaved words. A scene or
+  session form that you left and did not save does not count.
 - **Rename the file** first saves typed words and reads the campaign's files
   again, then follows each link as the reader does. It changes a link that
   names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
@@ -176,14 +177,16 @@ This reference describes how Splat behaves across pages. The
   session notes also when their folder is outside the campaign, and a relative
   Markdown link to the file (`[map](Old.md#Door)`, `[map][m]` with
   `[m]: Old.md`). A link in a comment (`%% … %%`, `<!-- … -->`) changes too; a
-  link in code stays. The new link leads to the file: when the new name leads
-  to another file from there, the link gets the path from the root of the
-  campaign. A bare link that also means another note stays as it is; a link by
-  an alias stays. In a World field, `[[Old]]` leads to the World note also when
-  the Library has an entry with that name. Properties that would not read after
-  the change stay, and so does a property that names the note without a link; a
-  file or a session folder that cannot be read stays. The result names each of
-  them. A package beside the session notes never changes.
+  link in code stays, and so does escaped text (`\[[Old]]`). A Markdown link
+  that has a backslash in its file name (`Gate\(East\).md`) stays too. The new
+  link leads to the file: when the new name leads to another file from there,
+  the link gets the path from the root of the campaign. A bare link that also
+  means another note stays as it is; a link by an alias stays. In a World
+  field, `[[Old]]` leads to the World note also when the Library has an entry
+  with that name. Properties that would not read after the change stay, and so
+  does a property that names the note without a link; a file or a session
+  folder that cannot be read stays. The result names each of them. A package
+  beside the session notes never changes.
 - Both renames change only the link in a Timeline check, and keep the rest of
   its line. An event with no id that has the link in its title gets its id in
   the same write. The title of a day that has no `%% splat … %%` line stays,

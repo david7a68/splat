@@ -84,6 +84,8 @@ pub struct PlainNote {
     pub body: String,
     pub(crate) source_text: u64,
     pub(crate) session_front: Option<u64>,
+    /// The properties of a session note that hold a link.
+    pub(crate) session_links: Option<String>,
     pub(crate) properties: Option<Arc<properties::Cached>>,
 }
 
@@ -322,6 +324,9 @@ pub(crate) fn plain_note(
         session_front: front
             .filter(|_| role == Role::Session)
             .map(crate::lookup::text_hash),
+        session_links: front
+            .filter(|front| role == Role::Session && front.contains("[["))
+            .map(str::to_lowercase),
         properties,
     })
 }
