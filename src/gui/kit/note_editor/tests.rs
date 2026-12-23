@@ -490,6 +490,17 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     }
     bench.press("ctrl-shift-z ctrl-y ctrl-y");
     bench.expect("- Count oaks\n- Sit‸");
+    // The DM's numbers are rounds. They stay, also when a new item makes one of them its place.
+    let rounds = "3. Guards arrive\n5. Dragon lands";
+    bench.set(&format!("1. Alarm‸\n{rounds}"));
+    bench.press("enter");
+    bench.type_text("Smoke");
+    bench.press("enter");
+    bench.expect(&format!("1. Alarm\n2. Smoke\n3. ‸\n{rounds}"));
+    for back in ["1. Alarm\n2. Smoke‸", "1. Alarm\n2. ‸", "1. Alarm‸"] {
+        bench.press("ctrl-z");
+        bench.expect(&format!("{back}\n{rounds}"));
+    }
     // A style with no words selected takes the words typed until the same key, and says so at the
     // caret.
     for (before, typed, after) in [

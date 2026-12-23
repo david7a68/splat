@@ -3209,10 +3209,11 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Backspace joins the line to the one above. In a panel that shows one part of the note, the heading that makes the part
   keeps its mark. Backspace never takes one letter of a hidden mark.
 - After Enter, Tab or Shift+Tab in an item, or Backspace at its first letter, the items of a list have in the file
-  the number that the page shows. A number that the DM wrote in another way (`1.` on each line) stays, also when its
-  item moves. A new list right under words starts at 1, because Markdown needs that. So does a new list whose own
-  number would push the lines under an item outside it. When only a later number would do that, the later numbers
-  stay as they are. Pasted words keep their own numbers.
+  the number that the page shows. A list with one other number (`1.` on each line; the rounds 1, 3, 5) is the DM's:
+  the keys change no number in it, also when an item moves. When new items fill its gaps, it counts on from then.
+  A new list right under words starts at 1, because Markdown needs that. So does a new list whose own number would
+  push the lines under an item outside it. When only a later number would do that, the later numbers stay as they
+  are. Pasted words keep their own numbers.
 - Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. An item that moves out takes
   the next items of its list as its own. When a paragraph would change with it, nothing changes, and the editor says
   so. Elsewhere the two keys move the keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and

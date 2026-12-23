@@ -7,7 +7,7 @@ use super::{
     Selection, callout::callout, common, floor_boundary, is_block, line_end, line_start, parse,
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::iter::successors;
 use std::ops::Range;
 
@@ -675,10 +675,10 @@ fn unquote(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     Some((made, Declared::QuoteGone { inside, mark }))
 }
 
-/// The edit with the numbers that the note shows. A number that the DM wrote in another way stays,
-/// also when its item moves. Right under words Markdown takes only a list that starts at 1, and a
-/// wider number can put the lines under an item outside it. Then fewer numbers change: the first
-/// way that keeps each item in its place.
+/// The edit with the numbers that the note shows. A list that held another number is the DM's: its
+/// items keep their numbers, also where they move. Right under words Markdown takes only a list that
+/// starts at 1, and a wider number can put the lines under an item outside it. Then fewer numbers
+/// change: the first way that keeps each item in its place.
 pub(super) fn numbered(words: &str, edit: &Edit) -> Option<Edit> {
     let after = applied(words, edit);
     let from = edit.range.start;
@@ -689,8 +689,10 @@ pub(super) fn numbered(words: &str, edit: &Edit) -> Option<Edit> {
         shown
     };
     let placed = place(&after);
-    // `first`: the first item of a new list keeps the number of the DM too. `others`: the numbers
-    // that the DM did not choose count on.
+    let chosen = old.iter().filter(|item| item.number != item.shown);
+    let chosen: HashSet<_> = chosen.map(|item| item.list).collect();
+    // `first`: the first item of a new list keeps the DM's number too. `others`: the other lists
+    // count on.
     let ways = [(true, true), (true, false), (false, true), (false, false)];
     ways.into_iter().find_map(|(first, others)| {
         let (mut lists, mut wrong) = (HashMap::new(), Vec::new());
@@ -699,7 +701,7 @@ pub(super) fn numbered(words: &str, edit: &Edit) -> Option<Edit> {
             let was = old.iter().rev().nth(left);
             let was = was.filter(|was| was.digits.start >= from);
             let next: Option<u64> = lists.get(&item.list).copied();
-            let own = was.filter(|was| was.number != was.shown && (first || next.is_some()));
+            let own = was.filter(|was| chosen.contains(&was.list) && (first || next.is_some()));
             let number = match own.map(|own| own.number).or(next.filter(|_| others)) {
                 Some(number) if item.digits.start >= from => number,
                 _ => item.number,

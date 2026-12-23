@@ -43,8 +43,13 @@ fn keys_change_only_what_they_say() {
         (Enter, "7. ‸\n1. Go south", Some("‸\n\n1. Go south")),
         (Enter, "> - a\n> - ‸", Some("> - a\n>\n> ‸")),
         (Enter, "3) three‸\n4) four", Some("3) three\n4) ‸\n5) four")),
-        // Each item has the number that the note shows, unless the DM wrote another one.
-        (Enter, "1. a‸\n1. b\n3. c", Some("1. a\n2. ‸\n1. b\n4. c")),
+        // A list counts on. Where the DM wrote one other number, all its numbers stay.
+        (Enter, "1. a‸\n1. b\n3. c", Some("1. a\n2. ‸\n1. b\n3. c")),
+        (
+            Enter,
+            "1. Alarm\n2. Smoke‸\n3. Guards arrive\n5. Dragon lands",
+            Some("1. Alarm\n2. Smoke\n3. ‸\n3. Guards arrive\n5. Dragon lands"),
+        ),
         (
             Enter,
             "8. a‸\n9. b\n   - c",
@@ -72,7 +77,7 @@ fn keys_change_only_what_they_say() {
         (
             Nest,
             "1. a\n7. b‸\n3. c\n9. d",
-            Some("1. a\n   1. b‸\n2. c\n9. d"),
+            Some("1. a\n   1. b‸\n3. c\n9. d"),
         ),
         (
             Nest,
@@ -82,7 +87,7 @@ fn keys_change_only_what_they_say() {
         (
             Nest,
             "1. ash\n2. birch‸\n3. fir\n\n3. oak",
-            Some("1. ash\n   1. birch‸\n2. fir\n\n3. oak"),
+            Some("1. ash\n   1. birch‸\n3. fir\n\n3. oak"),
         ),
         (
             Nest,
