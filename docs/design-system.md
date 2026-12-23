@@ -1600,8 +1600,9 @@ notes`.
 **Results.** List five results, or all six when exactly six match. `Show all <N>`, Down or Page Down past
 the end lists every match in place, eight rows tall. New words return to five. The rows are 40 px: the name
 and muted details, then an excerpt with the found words marked (`kit::marked`). A row that matched by its name
-has its summary there: a note's own, the facts of a creature or an item, or the first line of a rule. Search what
-the reader shows, never hidden data, comments or source metadata. Exact titles and aliases come first, across entries,
+has its summary there: a note's own, the facts of a creature or an item, the first line of a rule or a session
+note, or the first words under a heading. The row's accessible name says both lines. Search what the reader
+shows, never hidden data, comments or source metadata. Exact titles and aliases come first, across entries,
 sessions and events, then headings and text. A heading has a row of its own with the file's path. Two World
 notes with the exact name show their types and paths, and none opens until the DM picks one.
 

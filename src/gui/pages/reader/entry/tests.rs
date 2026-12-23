@@ -127,8 +127,10 @@ fn creature_stat_block_and_its_dice() {
         .link
         .clone();
     let skill = RollLink::d20(D20::Skill, 11, "Perception");
+    let save = RollLink::d20(D20::Save, 7, "Dexterity");
     for (link, name) in [
         (&check, format!("{} +6", crate::rolls::link_label(&check))),
+        (&save, "Dexterity save +7".to_owned()),
         (&action, crate::rolls::link_label(&action).to_owned()),
         (&skill, "Perception +11".to_owned()),
     ] {
@@ -387,8 +389,14 @@ fn the_reader_hides_storage_and_machine_lines() {
     for (kind, fields, facts) in [
         (
             "item",
-            "splat_item: {category: wondrous_item, rarity: uncommon, equipment: {attunement: required}}",
-            &["Wondrous Item, Uncommon (Requires Attunement)"][..],
+            "splat_item: {category: wondrous_item, rarity: uncommon, mass: {value: 3, unit: lb}, properties: Finesse, equipment: {attunement: required, attunement_requirement_text: a Druid}}",
+            &[
+                "Wondrous Item, Uncommon (Requires Attunement by a Druid)",
+                "Properties",
+                "Finesse",
+                "Weight",
+                "3 lb",
+            ][..],
         ),
         (
             "spell",

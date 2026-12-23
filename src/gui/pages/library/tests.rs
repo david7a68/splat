@@ -1920,6 +1920,17 @@ fn creature_filter() {
     search(&mut shell, "sword");
     assert!(shell.has_target("Remove filter Rarity: Legendary"));
     shell.press("escape");
+    // The search reads the facts that the reader shows, and no word of the file's own fields.
+    shell.click("Remove filter Rarity: Legendary");
+    for (words, shown) in [
+        ("stealth_disadvantage false", false),
+        ("14 + dex (max 2)", true),
+    ] {
+        search(&mut shell, words);
+        let (_, count) = list_heading(&mut shell);
+        assert_eq!(count > 0, shown, "{words}: {count}");
+    }
+    shell.press("escape");
     shell.click("Spells");
     assert!(shell.has_target("Remove filter Level: 3"));
     assert!(!shell.has_target("Remove filter Class: Ranger"));
@@ -3509,7 +3520,8 @@ fn package_to_table() {
         "the reader lays out the spell's words in view: {:?}",
         shell.visible_words().collect::<Vec<_>>()
     );
-    shell.expect_words("60 feet");
+    let range = ["Range", "60 feet"].map(|part| shell.expect_text(part.into()));
+    assert!(range[0].right() <= range[1].left() && range[0].center().y == range[1].center().y);
     assert!(!shell.shows_text("Spell · Level 1 Evocation"));
     shell.click("id:nav-Encounters");
     shell.replace_in("Encounter name", "Copper Coast patrol");

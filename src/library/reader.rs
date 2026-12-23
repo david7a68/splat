@@ -75,153 +75,261 @@ pub struct ItemSummary {
     pub facts: Vec<(String, String)>,
 }
 
+/// The fields of an item that no line has yet. At the end each of them gets a line of its own, so a
+/// fact in a form that Splat does not know stays on the page.
+struct Left(Value);
+
+impl Left {
+    /// What `read` makes of this field. A field that it does not know stays.
+    fn take<T>(&mut self, place: &str, read: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
+        let mut keys = place.split('/');
+        let field = keys.try_fold(&mut self.0, |at, key| at.get_mut(key))?;
+        let read = read(field)?;
+        *field = Value::Null;
+        Some(read)
+    }
+
+    /// The first of these fields that has words. A second one with the same words is no other fact.
+    fn first(
+        &mut self,
+        places: &[&str],
+        read: impl Fn(&Value) -> Option<String>,
+    ) -> Option<String> {
+        let plain = |words: &str| words.to_lowercase().replace('_', " ");
+        let mut found: Option<String> = None;
+        for place in places {
+            let new = self.take(place, |field| {
+                let words = read(field)?;
+                let same = |found: &String| plain(found) == plain(&words);
+                found.as_ref().is_none_or(same).then_some(words)
+            });
+            found = found.or(new);
+        }
+        found
+    }
+
+    fn number(&mut self, places: &[&str]) -> Option<i64> {
+        places.iter().find_map(|place| self.take(place, number))
+    }
+
+    fn rows(self) -> Vec<(String, String)> {
+        // Splat's own words for how it keeps and counts an item are no facts of the book.
+        const OWN: [&str; 4] = ["key", "stackable", "equipment", "containment"];
+        let mut rows = Vec::new();
+        let mut add = |key: &Value, value: &Value| {
+            let label = display_value(key);
+            let label = label.trim_end_matches("_text").replace('_', " ");
+            rows.extend(shown(value).map(|words| (label, words)));
+        };
+        for (key, value) in self.0.as_mapping().into_iter().flatten() {
+            let name = key.as_str().unwrap_or_default();
+            match value.as_mapping() {
+                _ if OWN.contains(&name) => {}
+                Some(fields) if ["armor", "weapon"].contains(&name) => {
+                    fields.iter().for_each(|(key, value)| add(key, value));
+                }
+                _ => add(key, value),
+            }
+        }
+        rows
+    }
+}
+
 /// An item's identity line and its facts, as the book prints them.
 pub fn item_summary(entry: &Entry) -> Option<ItemSummary> {
     let fields = entry.fields.get("splat_item")?;
-    let item = fields.as_mapping()?;
-    let (armor, weapon) = (&fields["armor"], &fields["weapon"]);
-    let first = |values: &[&Value]| values.iter().find_map(|value| shown(value));
+    fields.as_mapping()?;
+    let left = &mut Left(fields.clone());
     let cased = |words: Option<String>| words.map(|words| presentation::book_case(&words));
-    let kind = cased(shown(&fields["category"]));
-    let group = cased(first(&[
-        &armor["category"],
-        &fields["weapon_category"],
-        &weapon["category"],
-    ]));
-    let kind = match (group, kind) {
+    let kind = cased(left.take("category", shown));
+    let groups = ["armor/category", "weapon_category", "weapon/category"];
+    let kind = match (cased(left.first(&groups, shown)), kind) {
         (Some(group), Some(kind)) if group == "Shield" => Some(format!("{kind} ({group})")),
         (Some(group), Some(kind)) if !group.ends_with(&kind) => Some(format!("{group} {kind}")),
         (group, kind) => group.or(kind),
     };
-    let rarity = cased(shown(&fields["rarity"]));
-    let mut identity = [kind, rarity]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(", ");
+    let rarity = cased(left.take("rarity", shown));
+    let identity = [kind, rarity].into_iter().flatten().collect::<Vec<_>>();
+    let mut identity = identity.join(", ");
     match fields["equipment"]["attunement"].as_str() {
         None | Some("none" | "") => {}
-        Some("required") => identity.push_str(" (Requires Attunement)"),
+        Some("required") => {
+            let by = shown(&fields["equipment"]["attunement_requirement_text"]);
+            let by = by.map(|who| format!(" by {who}")).unwrap_or_default();
+            identity.push_str(&format!(" (Requires Attunement{by})"));
+        }
         Some(value) => {
             let value = style::human_label(value);
             identity.push_str(&format!(" (Requires Attunement {value})"));
         }
     }
-    let stealth = armor["stealth_disadvantage"] == true || armor["stealth"] == "disadvantage";
-    let feet = |key: &str| weapon[key].as_u64().filter(|feet| *feet > 0);
-    let range = feet("range_feet").zip(feet("long_range_feet"));
-    let names = fields["properties"].as_sequence().map(|properties| {
-        let names = properties
-            .iter()
-            .filter_map(|property| shown(&property["name"]));
-        names.collect::<Vec<_>>().join(", ")
-    });
-    let properties = first(&[&fields["properties_text"]]).or(names);
-    let price = measured(&fields["price"]).map(|price| match shown(&fields["price"]["unit"]) {
-        Some(_) => price.to_uppercase(),
-        None => price,
-    });
     let facts = [
-        ("Damage", damage(fields)),
-        (
-            "Range",
-            range.map(|(near, far)| format!("{near}/{far} ft.")),
-        ),
-        (
-            "Properties",
-            properties.filter(|words| !matches!(words.as_str(), "" | "—")),
-        ),
+        ("Damage", damage(left)),
+        ("Range", range(left)),
+        ("Properties", properties(left)),
         (
             "Mastery",
-            cased(first(&[&fields["mastery"], &weapon["mastery"]])),
+            cased(left.first(&["mastery", "weapon/mastery"], shown)),
         ),
-        ("AC", armor_class(armor).or(shown(&fields["armor_class"]))),
+        (
+            "AC",
+            armor_class(left).or_else(|| left.take("armor_class", shown)),
+        ),
         (
             "Strength",
-            first(&[&armor["strength_minimum"], &armor["strength_requirement"]]),
+            left.first(
+                &["armor/strength_minimum", "armor/strength_requirement"],
+                shown,
+            ),
         ),
-        ("Stealth", stealth.then(|| "Disadvantage".into())),
+        ("Stealth", stealth(left)),
         (
             "Weight",
-            measured(&fields["mass"]).filter(|mass| !mass.starts_with("0 ")),
+            left.take("mass", |mass| pair(mass, ["value", "unit"]).or(shown(mass)))
+                .filter(|mass| !mass.starts_with("0 ")),
         ),
-        ("Cost", price),
+        (
+            "Cost",
+            left.take("price", |price| {
+                let coins = pair(price, ["value", "unit"]).map(|words| words.to_uppercase());
+                coins.or(shown(price))
+            }),
+        ),
     ];
-    // Splat's own words for how it keeps and counts an item are no facts of the book.
-    const KNOWN: [&str; 11] = [
-        "damage",
-        "armor_class",
-        "price",
-        "mass",
-        "category",
-        "rarity",
-        "weapon_category",
-        "properties_text",
-        "mastery",
-        "stackable",
-        "properties",
-    ];
-    let more = item.iter().filter_map(|(key, value)| {
-        let key = key.as_str().filter(|key| !KNOWN.contains(key))?;
-        let scalar = !value.is_mapping() && !value.is_sequence();
-        scalar.then(|| Some((key.replace('_', " "), shown(value)?)))?
-    });
     let facts = facts.into_iter();
     let facts = facts.filter_map(|(label, value)| Some((label.to_owned(), value?)));
-    Some(ItemSummary {
-        identity,
-        facts: facts.chain(more).collect(),
+    let mut facts: Vec<_> = facts.collect();
+    let left = std::mem::replace(left, Left(Value::Null));
+    facts.extend(left.rows());
+    Some(ItemSummary { identity, facts })
+}
+
+/// A number, also one that is written as text.
+fn number(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+}
+
+/// `2 lb`, from the two fields of a value. Nothing when the value says more than these two.
+fn pair(value: &Value, keys: [&str; 2]) -> Option<String> {
+    let more = |(key, value): (&Value, &Value)| {
+        !blank(value) && !keys.iter().any(|known| key.as_str() == Some(known))
+    };
+    if value.as_mapping()?.iter().any(more) {
+        return None;
+    }
+    let amount = shown(&value[keys[0]])?;
+    Some(match shown(&value[keys[1]]) {
+        Some(unit) => format!("{amount} {unit}"),
+        None => amount,
     })
 }
 
-/// `2 lb`, `10 gp`. A value in another form keeps its own words.
-fn measured(value: &Value) -> Option<String> {
-    let amount = value.get("value").and_then(shown);
-    let unit = value.get("unit").and_then(shown);
-    match amount.zip(unit) {
-        Some((amount, unit)) => Some(format!("{amount} {unit}")),
-        None => shown(value),
-    }
-}
-
-fn damage(item: &Value) -> Option<String> {
-    let weapon = &item["weapon"];
-    let typed = |dice: String, kind: &Value| match shown(kind) {
-        Some(kind) => format!("{dice} {}", presentation::book_case(&kind)),
-        None => dice,
+fn damage(left: &mut Left) -> Option<String> {
+    let typed = |value: &Value| {
+        let kind = shown(&value["type"]).map(|kind| presentation::book_case(&kind));
+        let words = pair(value, ["expression", "type"])?;
+        let dice = shown(&value["expression"])?;
+        Some(kind.map_or(words, |kind| format!("{dice} {kind}")))
     };
-    for value in [&item["damage"], &weapon["damage"]] {
-        match shown(&value["expression"]) {
-            Some(dice) => return Some(typed(dice, &value["type"])),
-            None if !blank(value) => return shown(value),
-            None => {}
-        }
+    let places = ["damage", "weapon/damage"];
+    if let Some(damage) = left.first(&places, |value| typed(value).or_else(|| shown(value))) {
+        return Some(damage);
     }
-    let mut dice = shown(&weapon["damage_dice"]).or(shown(&weapon["damage_fixed"]))?;
-    let bonus = weapon["damage_modifier"].as_i64().unwrap_or_default();
+    let mut dice = left.first(&["weapon/damage_dice", "weapon/damage_fixed"], shown)?;
+    let bonus = left.number(&["weapon/damage_modifier"]).unwrap_or_default();
     if bonus != 0 && !dice.contains(['+', '-', '\u{2212}']) {
         let sign = if bonus < 0 { '\u{2212}' } else { '+' };
         dice.push_str(&format!(" {sign} {}", bonus.abs()));
     }
-    Some(typed(dice, &weapon["damage_type"]))
+    Some(match left.take("weapon/damage_type", shown) {
+        Some(kind) => format!("{dice} {}", presentation::book_case(&kind)),
+        None => dice,
+    })
+}
+
+fn range(left: &mut Left) -> Option<String> {
+    let places = ["weapon/range_feet", "weapon/long_range_feet"];
+    let [near, far] = places.map(|place| left.number(&[place]).filter(|feet| *feet > 0));
+    match (near, far) {
+        (Some(near), Some(far)) if near != far => Some(format!("{near}/{far} ft.")),
+        (near, far) => near.or(far).map(|feet| format!("{feet} ft.")),
+    }
+}
+
+/// The names of the properties. The numbers of a throw and of two hands stand in them, as in the book.
+fn properties(left: &mut Left) -> Option<String> {
+    let name = |property: &Value| {
+        let known = |(key, value): (&Value, &Value)| {
+            blank(value) || matches!(key.as_str(), Some("name" | "description"))
+        };
+        let named = property
+            .as_mapping()
+            .is_some_and(|fields| fields.iter().all(known));
+        let name = shown(&property["name"]).filter(|_| named);
+        name.or_else(|| shown(property))
+    };
+    let names = left.first(&["properties_text", "properties"], |value| {
+        let Some(all) = value.as_sequence() else {
+            return shown(value);
+        };
+        let names = all.iter().filter_map(name).collect::<Vec<_>>().join(", ");
+        (!names.is_empty()).then_some(names)
+    });
+    let mut names = names.filter(|names| names != "—").unwrap_or_default();
+    let thrown = left.take("weapon/thrown", |thrown| {
+        let [near, far] = ["normal_feet", "long_feet"].map(|key| number(&thrown[key]));
+        let range = format!("Thrown (Range {}/{})", near?, far?);
+        pair(thrown, ["normal_feet", "long_feet"]).map(|_| range)
+    });
+    let versatile = left.take("weapon/versatile", |versatile| {
+        let two = blank(&versatile["hands"]) || number(&versatile["hands"]) == Some(2);
+        pair(versatile, ["expression", "hands"]).filter(|_| two)?;
+        Some(format!("Versatile ({})", shown(&versatile["expression"])?))
+    });
+    for property in [thrown, versatile].into_iter().flatten() {
+        if !names.contains(&property) {
+            let comma = if names.is_empty() { "" } else { ", " };
+            names.push_str(&format!("{comma}{property}"));
+        }
+    }
+    (!names.is_empty()).then_some(names)
 }
 
 /// `14 + Dex (max 2)` for armor, and `+2` for a shield.
-fn armor_class(armor: &Value) -> Option<String> {
-    let number = |keys: &[&str]| keys.iter().find_map(|key| armor[*key].as_i64());
-    let bonus = armor["contribution"] == "bonus";
-    let imported = number(&["value"]);
-    if let Some(bonus) = number(&["ac_bonus", "shield_bonus"]).or(imported.filter(|_| bonus)) {
+fn armor_class(left: &mut Left) -> Option<String> {
+    let bonus = left.take("armor/contribution", |value| match value.as_str()? {
+        "bonus" => Some(true),
+        "base" => Some(false),
+        _ => None,
+    });
+    let bonuses = ["armor/ac_bonus", "armor/shield_bonus", "armor/value"];
+    let known = if bonus == Some(true) { 3 } else { 2 };
+    if let Some(bonus) = left.number(&bonuses[..known]) {
         return Some(crate::design::signed(bonus));
     }
-    let base = number(&["base_ac"]).or(imported)?;
-    let most = number(&["dexterity_modifier_max", "dexterity_cap"]);
+    let base = left.number(&["armor/base_ac", "armor/value"])?;
+    let most = left.number(&["armor/dexterity_modifier_max", "armor/dexterity_cap"]);
+    let added = left.take("armor/add_dexterity_modifier", Value::as_bool);
     Some(match most {
         Some(0) => base.to_string(),
         Some(most) => format!("{base} + Dex (max {most})"),
-        None if armor["add_dexterity_modifier"] == true => format!("{base} + Dex"),
+        None if added == Some(true) => format!("{base} + Dex"),
         None => base.to_string(),
     })
+}
+
+fn stealth(left: &mut Left) -> Option<String> {
+    let bad = left.take("armor/stealth_disadvantage", Value::as_bool);
+    let said = |value: &Value| {
+        value
+            .as_str()
+            .filter(|words| *words == "disadvantage")
+            .map(drop)
+    };
+    let said = left.take("armor/stealth", said);
+    (bad == Some(true) || said.is_some()).then(|| "Disadvantage".into())
 }
 
 pub fn blank(value: &Value) -> bool {
@@ -316,7 +424,7 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
 pub(crate) fn facts_search(entry: &Entry) -> String {
     let (identity, facts) = match entry.fields.get("splat_spell") {
         Some(casting) if entry.kind == "spell" => (spell_identity(casting), spell_facts(casting)),
-        _ => match item_summary(entry).filter(|_| entry.kind == "item") {
+        _ => match item_summary(entry) {
             Some(item) => (item.identity, item.facts),
             None => return String::new(),
         },
@@ -471,6 +579,20 @@ mod tests {
                 "Weapon; Damage 1d6 + 1 Piercing; Range 80/320 ft.; Properties Ammunition, Two-Handed",
             ),
             ("{price: two gold rings}", "; Cost two gold rings"),
+            // A fact in another form keeps its words.
+            (
+                "{key: gear, properties: Finesse, armor: {base_ac: '14', magic: wards fire}, price: {value: 5, unit: gp, per: dozen}, charges_text: 3 at dawn}",
+                "; Properties Finesse; AC 14; Cost value: 5 · unit: gp · per: dozen; magic wards fire; charges 3 at dawn",
+            ),
+            (
+                "{properties: [Light, {name: Reach, feet: 10}], armor: {base_ac: 13 or more, stealth: advantage}, weapon: {damage: {expression: 1d6, type: fire, when: lit}, range_feet: 30}}",
+                "; Damage expression: 1d6 · type: fire · when: lit; Range 30 ft.; Properties Light, name: Reach · feet: 10; base ac 13 or more; stealth advantage",
+            ),
+            // The weapon of an example package: its throw and its two hands are properties.
+            (
+                "{weapon: {category: simple_melee, damage: {expression: 1d6, type: piercing}, versatile: {expression: 1d8, hands: 2}, thrown: {normal_feet: 20, long_feet: 60}, mastery: sap}, mass: {value: 3, unit: lb}, stackable: false}",
+                "Simple Melee; Damage 1d6 Piercing; Properties Thrown (Range 20/60), Versatile (1d8); Mastery Sap; Weight 3 lb",
+            ),
         ] {
             let fields: Value = serde_yaml_ng::from_str(fields).unwrap();
             gear.fields.insert("splat_item".into(), fields);

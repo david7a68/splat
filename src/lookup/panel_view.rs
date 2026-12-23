@@ -1281,7 +1281,7 @@ impl Lookup {
         let mut shown = ResultRow {
             title: String::new(),
             detail: String::new(),
-            line: found.excerpt(row).map(|(words, _)| words),
+            line: found.second_line(row),
             folder: false,
             terms: found.terms.clone(),
             selected: Some(row) == self.here.highlight,
@@ -1306,10 +1306,6 @@ impl Lookup {
                     && let Some(rest) = shown.detail.strip_suffix(summary)
                 {
                     shown.detail = rest.trim_end_matches(" · ").to_owned();
-                }
-                if shown.line.is_none() {
-                    let line = super::card::result_line(item);
-                    shown.line = Some(line).filter(|line| !line.is_empty());
                 }
             }
             Hit::Heading(at, n) => {

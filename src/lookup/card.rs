@@ -3,6 +3,7 @@
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;
+use crate::world::lines::{Kind, Line, lines};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
 
@@ -204,16 +205,11 @@ impl Facts {
                 )
             };
         }
-        let magic = entry.fields.get("splat_item");
         let (kind, facts) = if let Some(creature) = creature.filter(|_| entry.kind == "creature") {
             ("Creature".to_owned(), creature_facts(entry, creature))
-        } else if let Some(magic) = magic {
-            let kind = if magic.get("rarity").is_some() {
-                "Magic item"
-            } else {
-                "Item"
-            };
-            (kind.to_owned(), item_facts(magic))
+        } else if let Some(item) = crate::library::reader::item_summary(entry) {
+            let kind = Some(item.identity).filter(|words| !words.is_empty());
+            (kind.unwrap_or_else(|| "Item".to_owned()), item.facts)
         } else if item.in_world() {
             (
                 crate::world::type_label(&crate::world::world_type(entry)),
@@ -263,14 +259,6 @@ fn creature_facts(entry: &splat::content::Entry, creature: &Value) -> Vec<(Strin
     .collect()
 }
 
-fn item_facts(item: &Value) -> Vec<(String, String)> {
-    let kind = shown(item.get("weapon_category")).or_else(|| shown(item.get("category")));
-    [("Kind", kind), ("Rarity", shown(item.get("rarity")))]
-        .into_iter()
-        .filter_map(|(label, value)| Some((label.to_owned(), presentation::book_case(&value?))))
-        .collect()
-}
-
 /// The second line of a result that has no match in its text: an item's or a creature's facts, else
 /// the first line of the words. A sheet's own HP is not in its note, so a sheet gives its words.
 pub(super) fn result_line(item: &Item) -> String {
@@ -298,6 +286,35 @@ pub(super) fn result_line(item: &Item) -> String {
     }
 }
 
+/// The first words under the heading with this number. The title of a note has no line of its own:
+/// the words at the start are under it.
+pub(super) fn line_under(item: &Item, heading: usize) -> Option<String> {
+    let all = item.headings();
+    let (words, _) = &all[heading];
+    let same = all[..heading].iter().filter(|(other, _)| other == words);
+    let heads = |line: &Line| line.kind == Kind::Heading && line.text == *words;
+    let mut places = (0..item.lines.len()).filter(|at| heads(&item.lines[*at]));
+    let (from, over) = match places.nth(same.count()) {
+        Some(at) => (at + 1, Some(words)),
+        None if heading == 0 => (0, None),
+        None => return None,
+    };
+    let under = item.lines[from..]
+        .iter()
+        .find(|line| line.kind != Kind::Heading)?;
+    (under.heading.as_ref() == over).then(|| shorten(&under.words()))
+}
+
+/// The first words of a session note or an event.
+pub(super) fn first_words(note: &super::Written) -> String {
+    let lines = lines(&note.text, &note.title, &Default::default());
+    let mut lines = lines.iter().filter(|line| line.kind != Kind::Heading);
+    lines
+        .next()
+        .map(|line| shorten(&line.words()))
+        .unwrap_or_default()
+}
+
 fn spell_line(description: &str) -> String {
     let words = crate::note_editor::comments::without_comments(description);
     shorten(words.trim().lines().next().unwrap_or_default())
@@ -305,7 +322,7 @@ fn spell_line(description: &str) -> String {
 
 fn first_line(item: &Item) -> String {
     let summary = item.summary();
-    let body = splat::content::generated::searched_body(&item.entry);
+    let body = crate::body_search::visible_body(&item.entry);
     let line = if summary.is_empty() {
         body.lines()
             .map(|line| line.trim().trim_end_matches('\\').trim())

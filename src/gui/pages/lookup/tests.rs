@@ -6,6 +6,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::npc_card::UNDO_REROLL;
+use crate::gui::theme::{MIN_TARGET, S, SCROLL_BAR_WIDTH};
 use crate::history::Step;
 use crate::lookup::panel_view::{ResultRow, Showing};
 use crate::lookup::{Lookup, SEARCH_NAME};
@@ -952,8 +953,39 @@ fn entry_looks(shell: &mut Shell) {
         }
         assert!(!shell.has_text(|text| text == "Stackable"), "{name}");
     }
-    // The hint of an action leaves its name and its rule in view.
+    // The traits have no headings, so no empty row stands below their title.
+    let table = ["Core Wizard Traits", "Primary Ability"];
+    let [title, first] = table.map(|text| shell.expect_text(text.into()));
+    assert!(
+        first.top() - title.bottom() < MIN_TARGET,
+        "{title:?} {first:?}"
+    );
+    // The actions start at the edge of the title, and the picture stays clear of the scroll bar.
+    let art = tempfile::tempdir().unwrap();
+    let picture = image::DynamicImage::new_rgb8(4, 4);
+    picture.save(art.path().join("dragon.png")).unwrap();
+    let types = r#"{"splat_art":1,"creature_types":{"dragon":"dragon.png"}}"#;
+    let file = art.path().join(splat::content::art::ART_FILE);
+    std::fs::write(file, format!("```json\n{types}\n```\n")).unwrap();
+    let index = splat::content::art::ArtIndex::load([art.path()]);
+    shell.update_and_notify(|root| crate::art::use_index(&root.ctx, index.into()));
     read(shell, "Adult Black Dragon");
+    let title = shell.expect_text("Adult Black Dragon".into());
+    let picture = shell.expect_bounds("Adult Black Dragon", "the picture");
+    let column = shell.update(|root, _, _| {
+        let id = root.app.lookup.current_id().unwrap();
+        root.pages.lookup.jump.scroll(id).bounds()
+    });
+    assert!(
+        picture.right() + S + SCROLL_BAR_WIDTH <= column.right(),
+        "{picture:?} {column:?}"
+    );
+    let first = shell.expect_bounds("Start a fight with Adult Black Dragon", "the first action");
+    // A wider column has room for the actions beside the title.
+    if column.size.width < gpui::px(480.) {
+        assert_eq!(first.left(), title.left(), "an action below the title");
+    }
+    // The hint of an action leaves its name and its rule in view.
     let pointer = shell.scroll_into_view("Rend");
     let tile = shell.expect_bounds("Rend", "an action");
     rest_pointer(shell, pointer);
@@ -968,10 +1000,23 @@ fn entry_looks(shell: &mut Shell) {
     let texts = shell.texts();
     for row in 0..5 {
         let at = shell.expect_bounds(&format!("id:lookup-result-{row}"), "a result");
-        let second = |(words, text): &(String, gpui::Bounds<_>)| {
-            at.contains(&text.center()) && text.top() >= at.center().y && !words.is_empty()
+        let inside = texts.iter().filter(|(_, text)| at.contains(&text.center()));
+        let (above, below): (Vec<_>, Vec<_>) =
+            inside.partition(|(_, text)| text.top() < at.center().y);
+        let [(second, _)] = below[..] else {
+            panic!("row {row} has its second line: {below:?}");
         };
-        assert!(texts.iter().any(second), "row {row} has its second line");
+        // A screen reader says both lines, each one time.
+        let first: String = above.iter().map(|(words, _)| words.as_str()).collect();
+        shell.expect_target(&format!("{first} · {second}"), "the name of the row");
+    }
+    for (words, shown) in [
+        ("stealth_disadvantage false", false),
+        ("14 + dex (max 2)", true),
+    ] {
+        shell.replace_in(SEARCH_NAME, words);
+        let count = shell.read_app(|app| app.lookup.match_count());
+        assert_eq!(count > 0, shown, "{words}: {count}");
     }
     shell.press("escape");
 }

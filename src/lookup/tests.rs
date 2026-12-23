@@ -580,18 +580,24 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         ("Rules/Tide.md", "# Tide\n\n## Low water\n\nWalk.\n"),
     ]);
     let index = load(&campaign);
-    for (words, path, heading) in [
-        ("lantern bridge", "Sessions/Session 1.md", "Lantern bridge"),
-        ("floodgate", "Keep.md", "Floodgate"),
-        ("flodgate", "Keep.md", "Floodgate"),
-        ("room #3", "Gate.md", "Room #3"),
-        ("low water", "Rules/Tide.md", "Low water"),
+    for (words, path, heading, line) in [
+        (
+            "lantern bridge",
+            "Sessions/Session 1.md",
+            "Lantern bridge",
+            "Dark.",
+        ),
+        ("floodgate", "Keep.md", "Floodgate", "Rust."),
+        ("flodgate", "Keep.md", "Floodgate", "Rust."),
+        ("room #3", "Gate.md", "Room #3", "A."),
+        ("low water", "Rules/Tide.md", "Low water", "Walk."),
     ] {
         let mut lookup = lookup_in(index.clone(), &campaign);
         lookup.set_query(words);
         let row = lookup.result_row(0).unwrap();
         assert_eq!(row.title, heading);
         assert_eq!(row.detail, format!("Heading in {path}"));
+        assert_eq!(row.line.as_deref(), Some(line), "{words}");
         let open = lookup.reading_file().unwrap();
         assert_eq!(
             (open.path.as_str(), open.heading.as_deref()),
@@ -621,11 +627,79 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
     lookup.set_query("twice");
     for row in 0..2 {
         lookup.preview_result(lookup.results(), row);
-        assert!(lookup.result_row(row).unwrap().file.is_none());
+        let shown = lookup.result_row(row).unwrap();
+        assert!(shown.file.is_none());
+        assert_eq!(shown.line.as_deref(), Some(["B.", "C."][row]));
         assert!(
             matches!(&lookup.here.seen.target, Some(Passage::Section { index, .. }) if *index == row + 1)
         );
     }
+}
+
+/// The second line is what the reader shows: no comment, and no word of Splat's own fields.
+#[test]
+fn each_kind_of_result_has_a_second_line() {
+    let written_as = |kind: &str, name: &str, fields: &str, body: &str| {
+        let id = Uuid::new_v4();
+        let fields = format!("splat_id: {id}\nsplat_kind: {kind}\nsplat_name: {name}\n{fields}\n");
+        splat::content::formats::fixture("Fixture.md", &fields, &format!("\n{body}\n")).unwrap()
+    };
+    let shield =
+        "splat_item: {category: armor, armor: {base_ac: '14'}, mass: {value: 3, unit: lb}}";
+    let pack = "splat_item: {key: 'my_homebrew:items/backpack'}";
+    let secret = "Visible clue %%secret name%%\n\n%%\nMore secrets.\n%%";
+    let (_dir, campaign) = campaign_with(&[
+        (
+            "Rules/Gate.md",
+            &written_as("rule", "Moon Gate", "splat_rule: {}", secret),
+        ),
+        (
+            "Items/Shield.md",
+            &written_as("item", "Moon Shield", shield, "Bright."),
+        ),
+        (
+            "Items/Pack.md",
+            &written_as("container", "Moon Pack", pack, "A starting setup."),
+        ),
+        (
+            "NPCs/Warden.md",
+            &new_world("Moon Warden", "  type: npc", "Keeps the gate.\n\nOld.\n"),
+        ),
+        ("Tide.md", "# Moon Tide\n\n%%hidden%%\n\nHigh at dusk.\n"),
+    ]);
+    let mut lookup = lookup_in(load(&campaign), &campaign);
+    let landing = "%%\nhidden\n%%\n\n## Start\n\nThe pier.";
+    lookup.set_written(vec![written(1, "Moon Landing", landing)]);
+    for (title, line) in [
+        ("Moon Gate", "Visible clue"),
+        ("Moon Landing", "The pier."),
+        ("Moon Pack", "A starting setup."),
+        ("Moon Shield", "Armor · AC 14 · Weight 3 lb"),
+        ("Moon Tide", "High at dusk."),
+        ("Moon Warden", "Keeps the gate."),
+    ] {
+        lookup.set_query(title);
+        let row = lookup.result_row(0).unwrap();
+        assert_eq!(
+            (row.title.as_str(), row.line.as_deref()),
+            (title, Some(line))
+        );
+        assert!(!row.detail.contains(line), "{title}: {}", row.detail);
+    }
+    // The card of a link has the same facts.
+    let index = lookup.index().unwrap();
+    let shield = index.at_path("Items/Shield.md").unwrap();
+    let Some(card::Card::Object(card)) = index.card(&index.object_at(shield, None)) else {
+        panic!("the card of the shield");
+    };
+    let facts = card
+        .facts()
+        .iter()
+        .map(|(label, value)| format!("{label} {value}"));
+    let said = std::iter::once(card.kind.clone())
+        .chain(facts)
+        .collect::<Vec<_>>();
+    assert_eq!(said.join(" · "), "Armor · AC 14 · Weight 3 lb");
 }
 
 /// Where a link leads, in words: a path with its heading, or what else it is.
