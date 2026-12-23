@@ -944,12 +944,32 @@ impl SavedRun {
             return Err("Saved run state is invalid; its file has not been changed.".into());
         }
         let state = &mut saved.state;
-        // A run saved before outcomes were kept still has its current ending.
-        if let Phase::Ended { outcome } = &state.phase
-            && !outcome.is_empty()
-            && state.past_outcomes.is_empty()
-        {
-            Arc::make_mut(&mut state.past_outcomes).insert(outcome.clone());
+        // Before runs kept outcomes, only the log held the earlier endings.
+        if state.past_outcomes.is_empty() {
+            let outcomes = Arc::make_mut(&mut state.past_outcomes);
+            if let Phase::Ended { outcome } = &state.phase
+                && !outcome.is_empty()
+            {
+                outcomes.insert(outcome.clone());
+            }
+            for line in &state.log {
+                let Some((round, words)) = line
+                    .strip_prefix("Ended in round ")
+                    .and_then(|rest| rest.split_once(". Outcome: "))
+                else {
+                    continue;
+                };
+                if round.parse::<u64>().is_err() || words.is_empty() {
+                    continue;
+                }
+                outcomes.insert(words.to_owned());
+                // The log could have supplied the final period.
+                if let Some(bare) = words.strip_suffix('.')
+                    && !bare.is_empty()
+                {
+                    outcomes.insert(bare.to_owned());
+                }
+            }
         }
         if state.phase != Phase::Setup && state.count.is_none() {
             state.count = Some(state.total(state.order[state.cursor]));

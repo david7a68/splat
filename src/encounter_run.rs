@@ -4689,6 +4689,29 @@ mod tests {
         let path = temp.path().join(FILE);
         let ended = fs::read_to_string(&path).unwrap();
         let saved = fs::read(&b).unwrap();
+        // Before runs kept outcomes, only the last ending was in the phase.
+        let mut older = Run::open(&b, campaign).unwrap();
+        assert_eq!(
+            older.state.log.pop().unwrap(),
+            "Ended in round 1. Outcome: Won."
+        );
+        older.state.phase = Phase::Running;
+        older.play(Command::End("Victory!".into()));
+        older.unend(&mut book);
+        assert!(!older.ended());
+        while older.state().round < 2 {
+            older.play(Command::Next);
+        }
+        older.play(Command::End("Truce".into()));
+        let mut file = older.saved_form(campaign, older.state());
+        file.state.past_outcomes = Default::default();
+        let older = serde_json::to_vec(&file).unwrap();
+        // After Continue, the period in the log is the only trace of the bare “Truce”.
+        let line = file.state.continue_fight().unwrap();
+        file.state.log.push(line);
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let continued = SavedRun::reopen(&bytes, Some(campaign)).unwrap();
+        assert!(continued.state.past_outcomes.contains("Truce"));
         #[derive(Debug, PartialEq)]
         enum Way {
             Continue,
@@ -4706,7 +4729,12 @@ mod tests {
             OlderFile,
         ] {
             let undo = matches!(way, UndoEnd | UndoEndThenUndoRedoContinue);
-            let outcome = if undo { "Truce" } else { "Won" };
+            let outcome = match way {
+                OlderFile => "Victory!",
+                _ if undo => "Truce",
+                _ => "Won",
+            };
+            let round = if way == OlderFile { 2 } else { 1 };
             let punctuated = format!("{outcome}.");
             for (old, automatic) in [
                 (outcome, true),
@@ -4715,19 +4743,15 @@ mod tests {
             ] {
                 for end in [None, Some(outcome), Some("Fled")] {
                     if way == OlderFile {
-                        let mut file: serde_json::Value = serde_json::from_slice(&saved).unwrap();
-                        file["state"]
-                            .as_object_mut()
-                            .unwrap()
-                            .remove("past_outcomes");
-                        fs::write(&b, serde_json::to_vec(&file).unwrap()).unwrap();
+                        fs::write(&b, &older).unwrap();
+                        fs::write(&path, ended.replace("Won, round 1", "Truce, round 2")).unwrap();
                     }
                     let mut book = open();
                     let mut run = Run::open(&b, campaign).unwrap();
                     let mut said = run.timeline_fact();
                     run.unend(&mut book);
                     tell(&mut book, &mut said, &mut run);
-                    assert_eq!(result(&open(), &run), "Round 1");
+                    assert_eq!(result(&open(), &run), format!("Round {round}"));
                     if undo {
                         run.play(Command::End(outcome.into()));
                         tell(&mut book, &mut said, &mut run);
@@ -4754,7 +4778,8 @@ mod tests {
                     fs::write(&path, synced).unwrap();
                     assert!(book.read_if_changed());
                     assert_eq!(result(&book, &run), format!("{old}, round 1"));
-                    while run.state().round < 2 {
+                    let next = round + 1;
+                    while run.state().round < next {
                         run.play(Command::Next);
                     }
                     if let Some(words) = end {
@@ -4762,11 +4787,20 @@ mod tests {
                     }
                     tell(&mut book, &mut said, &mut run);
                     let expected = if automatic {
-                        end.map_or_else(|| "Round 2".into(), |words| format!("{words}, round 2"))
+                        end.map_or_else(
+                            || format!("Round {next}"),
+                            |words| format!("{words}, round {next}"),
+                        )
                     } else {
                         format!("{old}, round 1")
                     };
                     assert_eq!(result(&open(), &run), expected, "{way:?} {old} {end:?}");
+                    if way == OlderFile {
+                        let read = Run::open(&b, campaign).unwrap();
+                        for ending in ["Victory!", "Truce", "Truce."] {
+                            assert!(read.state().past_outcomes.contains(ending), "{ending}");
+                        }
+                    }
                     fs::write(&b, &saved).unwrap();
                     fs::write(&path, &ended).unwrap();
                 }
