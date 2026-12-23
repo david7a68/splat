@@ -471,9 +471,10 @@ fn result_line(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::Div> {
-    let more = || {
-        Button::quiet("lookup-more-kinds", "More")
-            .name("More kinds")
+    let more = |shown| {
+        let words = if shown { "More" } else { "Kinds" };
+        Button::quiet("lookup-more-kinds", words)
+            .name("Other kinds")
             .icon_after(icons::DOWN)
             .density(Density::Read)
     };
@@ -497,7 +498,7 @@ fn result_line(
         let kept = if last {
             gpui::px(0.0)
         } else {
-            more().width(window)
+            more(at > 0).width(window)
         };
         if menu.is_none() && room >= kept {
             acts.push(button);
@@ -506,7 +507,7 @@ fn result_line(
         let show = kit::clicked(cx, move |root: &mut SplatRoot| {
             root.app.lookup.show_kind(kind)
         });
-        let rest = menu.unwrap_or_else(|| kit::MenuButton::new("lookup-kinds", more()));
+        let rest = menu.unwrap_or_else(|| kit::MenuButton::new("lookup-kinds", more(at > 0)));
         menu = Some(rest.item(kit::MenuItem::keyed(id, words).on_click(show)));
     }
     if acts.is_empty() && menu.is_none() {

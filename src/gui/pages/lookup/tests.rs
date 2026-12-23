@@ -330,7 +330,9 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     shell.press("ctrl-k");
     shell.expect_index();
     shell.type_text("spell");
-    // One press shows one kind. The chip takes the kind out again.
+    // A kind shows only its own. The chip takes the kind out again. The kinds with no room on the
+    // line are in its menu.
+    shell.click("Other kinds");
     let spells = shell.target_starting("Spells ");
     shell.click(&spells);
     let found = shell.read_app(|app| (app.lookup.query().to_owned(), app.lookup.match_count()));

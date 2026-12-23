@@ -1703,7 +1703,7 @@ notes`.
 **Results.** List five results, or all six when exactly six match. `Show all <N>`, Down or Page Down past
 the end lists every match in place, eight rows tall. New words return to five. Beside `Show all <N>` each kind
 has its count (`Creatures 12`, `Spells 3`). A press puts its `type:` in the search, and the chip takes it out.
-They have one line, and the kinds that do not fit are in its menu `More`. The rows are 40 px: the name
+They have one line, and the kinds that do not fit are in its menu `More` (`Kinds` when none fits). The rows are 40 px: the name
 and muted details, then an excerpt with the found words marked (`kit::marked`). A row that matched by its name
 has its summary there: a note's own, the facts of a creature or an item, the first line of a rule or a session
 note, or the first words under a heading. The row's accessible name says both lines. Search what the reader
