@@ -416,7 +416,11 @@ fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str,
             case,
             "by name" | "namesake" | "added" | "removed" | "retargeted"
         );
-        if refused {
+        if matches!(case, "by name" | "namesake") {
+            shell.expect_contains(&format!(
+                "Campaign.md has two tasks for “{name}”. Keep one, then try again."
+            ));
+        } else if refused {
             shell.expect_contains(&format!("The choice for “{name}” changed in Campaign.md."));
         }
         if clear {

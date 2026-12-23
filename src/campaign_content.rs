@@ -235,8 +235,14 @@ impl Snapshot {
         choice: &PackageSelection,
         kept: &Result<Option<Vec<String>>, ()>,
     ) -> Result<(), String> {
-        if kept.is_err() || self.kept_targets(choice) != *kept {
-            let name = choice.display_name();
+        let name = choice.display_name();
+        let now = self.kept_targets(choice);
+        if now.is_err() {
+            return Err(format!(
+                "Campaign.md has two tasks for “{name}”. Keep one, then try again."
+            ));
+        }
+        if now != *kept {
             return Err(format!("The choice for “{name}” changed in Campaign.md."));
         }
         Ok(())
@@ -886,6 +892,9 @@ impl CampaignContent {
             .as_ref()
             .filter(|_| new.is_none())
             .map(|old| snapshot.kept_targets(old));
+        // A second Clear can make the draft look clean. Its Undo still belongs
+        // to the file the restored choices were made against.
+        let conflict = snapshot.conflict.clone();
         snapshot.set(choices);
         self.acts.changed("discard");
         self.acts.done(id, words, undo, move |page| {
@@ -902,7 +911,8 @@ impl CampaignContent {
                 }
                 choices.insert(at.min(choices.len()), old.clone());
             }
-            snapshot.set(choices);
+            let base = conflict.clone().unwrap_or_else(|| snapshot.choice_base());
+            snapshot.restore(base, choices);
             Ok(())
         });
     }

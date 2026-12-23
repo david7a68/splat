@@ -197,3 +197,133 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     assert!(!page.finish_check());
     assert!(page.review.failure.is_some());
 }
+
+/// Walk up to seven steps, then try Save. A package choice has one-way Undo.
+#[test]
+fn an_outside_link_survives_package_choices() {
+    use crate::content_workspace::{IndexedEntry, builtin_manifest};
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Step {
+        Clear,
+        Undo,
+        Save,
+        Discard,
+        UndoDiscard,
+        Outside,
+        Reload,
+    }
+    use Step::*;
+    const GUIDE: &str = "[The guide](splat:dnd2024:creatures/goblin_boss)";
+    let (dir, campaign) = splat_content_ui::test_support::temp_campaign(|root| {
+        Campaign::local(Uuid::new_v4(), "Test", root)
+    });
+    let path = dir.path().join("Campaign.md");
+    let entry = builtin_manifest();
+    let id = entry.id;
+    let mut catalogue = Catalogue::default();
+    catalogue.modules.push(ModuleIndex {
+        id,
+        name: entry.name.clone(),
+        entries: vec![],
+        private: false,
+    });
+    catalogue.entries.insert(
+        id,
+        IndexedEntry {
+            entry,
+            owner: id,
+            private: false,
+        },
+    );
+    let catalogue = Arc::new(catalogue);
+    let start = CampaignDocument::new(&campaign).unwrap().text.replace(
+        &format!("^{id}"),
+        &format!("^{id}\n  - Only: [The spy](splat:dnd2024:creatures/goblin_warrior)"),
+    );
+    let read = || {
+        Snapshot::new(
+            CampaignDocument::load(&campaign).unwrap(),
+            catalogue.clone(),
+        )
+    };
+    let file = || fs::read_to_string(&path).unwrap();
+    let mut todo = vec![vec![]];
+    let mut count = 0;
+    let mut outside = 0;
+    let mut lost = Vec::new();
+    while let Some(steps) = todo.pop() {
+        fs::write(&path, &start).unwrap();
+        let mut page = CampaignContent {
+            snapshot: Some(read()),
+            ..Default::default()
+        };
+        for &step in &steps {
+            match step {
+                Clear => page.toggle_package(id, false),
+                Undo | UndoDiscard => {
+                    let object = if step == Undo {
+                        id.to_string()
+                    } else {
+                        "discard".into()
+                    };
+                    let act = page.acts.of(object).unwrap().id;
+                    design::acts::undo(&mut page, |p| &mut p.acts, act);
+                }
+                Save => page.save_now(),
+                Discard => page.discard_choices(),
+                Outside => {
+                    let text =
+                        file().replace("goblin_warrior)", &format!("goblin_warrior), {GUIDE}"));
+                    assert!(text.contains(GUIDE));
+                    fs::write(&path, text).unwrap();
+                }
+                Reload => {
+                    let (send, load) = mpsc::channel();
+                    send.send(Ok(read())).unwrap();
+                    page.pending = Some(load);
+                    assert!(page.take_load(&Campaigns::default()));
+                }
+            }
+        }
+        count += 1;
+        if steps.len() < 7 {
+            let mut offer = |step| {
+                let mut more = steps.clone();
+                more.push(step);
+                todo.push(more);
+            };
+            offer(Reload);
+            if page.snapshot.as_ref().unwrap().choices.chosen(id).is_some() {
+                offer(Clear);
+            }
+            if page.acts.of(id).is_some() {
+                offer(Undo);
+            }
+            if page.dirty() {
+                offer(Discard);
+            }
+            if page.acts.of("discard").is_some() {
+                offer(UndoDiscard);
+            }
+            if page.save_state().unwrap().can_save() {
+                offer(Save);
+            }
+            if !steps.contains(&Outside) && file().contains("- [ ]") {
+                offer(Outside);
+            }
+        }
+        if steps.contains(&Outside) {
+            outside += 1;
+            page.save_now();
+            if !file().contains(GUIDE) {
+                lost.push(steps);
+            }
+        }
+    }
+    eprintln!("{count} package paths, {outside} with outside edits");
+    assert!(
+        outside >= 658,
+        "the walk must reach all known outside edits"
+    );
+    assert!(lost.is_empty(), "lost The guide after {lost:?} then Save");
+}
