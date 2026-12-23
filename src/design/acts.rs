@@ -183,6 +183,12 @@ impl<W: ?Sized> Acts<W> {
         });
     }
 
+    /// Saving ends the edits and refusals, but leaves notices for the DM to dismiss.
+    pub fn saved(&mut self) {
+        self.here
+            .retain(|act| act.undo.is_none() && !Self::is_refusal(act));
+    }
+
     /// Every object of the open campaign changed by other means.
     pub fn clear(&mut self) {
         self.here.clear();

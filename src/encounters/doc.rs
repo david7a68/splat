@@ -509,12 +509,22 @@ impl<M: Kind> Doc<M> {
     pub(super) fn text(&self, snapshot: &Snapshot) -> Result<String, String> {
         let mut source = self.source.clone();
         if self.notes_changed() || self.loot_changed() {
-            let prose = if self.loot_owned {
+            let prose = if !self.loot_owned {
+                self.notes.as_str()
+            } else if self.loot_changed() {
                 &loot::with(&self.notes, &self.now.loot, self.loot_before.as_deref())
             } else {
-                self.notes.as_str()
+                &loot::with_original(&self.notes, &list_formats::prose(self.entry()?))
             };
             source = list_formats::with_prose(&source, prose)?;
+        }
+        // Rewriting an untouched roster would add slots to handwritten rows.
+        if self.baseline.is_some() && !self.rows_changed() && self.now.more == self.saved.more {
+            if self.now.name != self.saved.name {
+                let name = Some(self.now.name.as_str().into());
+                return splat::content::formats::patch_model(&source, &[("splat_name", name)]);
+            }
+            return Ok(source);
         }
         let setup = M::setup(&self.now).map_err(|e| e.to_string())?;
         let text = splat::content::formats::patch_model(
@@ -603,6 +613,29 @@ impl<M: Kind> Doc<M> {
         self.now.loot != self.saved.loot
     }
 
+    /// A file slot identifies its row across reads. A group member or a slotless
+    /// row has only its position. Reuse its editor key only for the same contents.
+    fn follow_rows(&mut self, previous: &[Row]) {
+        let group = M::WHAT == "group";
+        let slots = self
+            .source
+            .lines()
+            .filter_map(|line| list_formats::machine(line, "slot"));
+        let slots: HashSet<_> = slots.collect();
+        for (at, row) in self.now.rows.iter_mut().enumerate() {
+            if !group && (!row.key.starts_with("actor_line_") || slots.contains(&row.key)) {
+                continue;
+            }
+            let old = previous.get(at).filter(|old| !slots.contains(&old.key));
+            let new = if group { member_key } else { actor_key };
+            row.key = old.map_or_else(new, |old| old.key.clone());
+            if old.is_some_and(|old| old != row) {
+                row.key = new();
+            }
+        }
+        self.saved.rows.clone_from(&self.now.rows);
+    }
+
     /// Read exactly the version on which the next edit will be based. Only the parts
     /// changed in this draft replace the file when the DM confirms Overwrite.
     fn take_source(
@@ -619,16 +652,22 @@ impl<M: Kind> Doc<M> {
             list_formats::resolve(&mut entry, links, "");
         }
         let mut fresh = Self::from_file(&entry, text.to_owned())?;
+        // A list can become prose (also by losing its heading), or the reverse.
+        // Refuse before moving any edits out of the draft.
+        let lost_list = !self.saved.loot.is_empty()
+            && fresh.loot.is_empty()
+            && self.saved_notes != fresh.saved_notes;
+        if (self.notes_changed() || self.loot_changed()) && self.loot_owned != fresh.loot_owned
+            || self.notes_changed() && lost_list
+        {
+            return Err(format!(
+                "{path} changed. Splat cannot safely separate Loot from notes. Copy your draft before using the file."
+            ));
+        }
         if self.rows_changed() {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
-        } else if entry.kind == "encounter_group" {
-            // Group keys live only in the editor. Keep the open form on its row.
-            for (old, row) in self.now.rows.iter().zip(&mut fresh.now.rows) {
-                if old.creature == row.creature {
-                    row.key.clone_from(&old.key);
-                }
-            }
-            fresh.saved.rows.clone_from(&fresh.now.rows);
+        } else {
+            fresh.follow_rows(&self.now.rows);
         }
         fresh.now.more.take_edits(&self.saved.more, &self.now.more);
         take_edit(&mut fresh.now.name, &self.saved.name, &self.now.name);
@@ -637,7 +676,6 @@ impl<M: Kind> Doc<M> {
         }
         if self.loot_changed() {
             fresh.now.loot = std::mem::take(&mut self.now.loot);
-            fresh.loot_owned = self.loot_owned;
         }
         fresh.key = self.key;
         fresh.typed = std::mem::take(&mut self.typed);

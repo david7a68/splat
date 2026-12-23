@@ -1819,6 +1819,21 @@ fn the_encounters_loot_list() {
         "the focused loot line continues from the refreshed words"
     );
 
+    shell.click(&line);
+    shell.press("ctrl-a backspace tab");
+    assert_eq!(loot(&mut shell), left);
+    shell.click("Undo remove loot");
+    shell.click(&line);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("A pearl ring"),
+        "Undo must restore the description, not the deletion"
+    );
+    assert!(
+        !shell.encounter_dirty(),
+        "no empty description left to correct"
+    );
     shell.click("Add item to the encounter");
     shell.expect_unclipped("Back to participants");
     let prose = std::fs::read_to_string(&path)
@@ -1970,6 +1985,50 @@ fn walk_md(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// The creature form: a copy, a made-up creature and its CR, kept as a draft until Save.
 #[test]
 fn a_creature_made_yours_is_edited_beside_the_roster() {
+    // A handwritten roster can have two rows of one creature and no slot comments.
+    let mut shell = Shell::new("encounter-copy-position", Seed::Campaign);
+    ready(&mut shell);
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let west = original
+        .replace("%% splat slot=actor_cultist_1 %%", "West")
+        .replace("%% splat slot=actor_cultist_2 %%", "East");
+    assert!(west.contains("West") && west.contains("East"), "{west}");
+    std::fs::write(&path, &west).unwrap();
+    reload(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let rows = shell.roster_lines();
+    let key = &rows[rows.len() - 2].key;
+    shell.click_through(&[&format!("id:roster-menu:{key}-button"), "Make it yours"]);
+    shell.type_text("77");
+    let rename = west.replace("Shrine of Cinders", "The shrine");
+    splat_campaign::file_batch::outside::write(&path, rename.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    assert!(
+        shown(&mut shell, "Copy goes here"),
+        "a change to the name leaves the row alone"
+    );
+    let swap = west
+        .replace("West", "Other")
+        .replace("East", "West")
+        .replace("Other", "East");
+    splat_campaign::file_batch::outside::write(&path, swap.as_bytes()).unwrap();
+    shell.update_and_notify(|root| root.app.encounters.reload());
+    shell.settle();
+    assert!(
+        shell.has_target("Use a new row"),
+        "a line number must not select the other cultist"
+    );
+    assert_eq!(shell.creature_form().unwrap().0.hp, "77");
+    shell.click_through(&["Use a new row", "Save creature"]);
+    let names = shell.roster_names().unwrap();
+    assert_eq!(
+        &names[names.len() - 3..],
+        ["Ember Cultist", "Ember Cultist", "Ember Cultist copy"]
+    );
+    drop(shell);
+
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
@@ -2237,6 +2296,26 @@ fn a_changed_file_shows_the_draft_beside_it() {
         Some(repaired),
         "retry shows the repaired file before writing"
     );
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    shell.type_in("Add loot to the encounter", "30 gp");
+    shell.press("enter");
+    shell.click("Save encounter");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let outside = saved.replace("- 30 gp", "In the chest:\n- 30 gp");
+    assert!(outside.contains("In the chest:"));
+    shell.replace_in("Read-aloud and notes", "The door creaks.");
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.click("Save encounter");
+    shell.capture("encounter-conflict__03-loot-in-notes__1200x800");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    assert!(shell.has_text(|s| s.contains("cannot safely separate Loot from notes")));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    shell.click("Copy my draft");
+    assert!(shell.clipboard_text().unwrap().contains("The door creaks."));
+    if !shell.shows_text("In the file now") {
+        shell.click("Compare source text");
+    }
+    shell.capture("encounter-conflict__04-kept-both__1200x800");
 }
 
 #[test]

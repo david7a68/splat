@@ -2238,11 +2238,13 @@ decides the HP of a player while the encounter syncs. The form says so.
 
 A clean encounter or group follows changes to its file in place. Copy gives the original draft. Under the
 summary, name the parts that Overwrite takes from the draft. It keeps the other parts from the file.
+If Splat cannot separate Loot from notes safely, keep both versions and explain why.
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.
 
 Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
-of the rows. Undo of a discard brings the draft back with them.
+of the rows. Keep a notice about cleared rolls through file comparisons and saves until the DM
+dismisses it or leaves the editor. Undo of a discard brings the draft back with its row results.
 
 ### Loot lists
 
