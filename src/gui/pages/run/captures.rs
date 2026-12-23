@@ -243,9 +243,9 @@ fn a_save_hits_each_target_by_its_own_result() {
     shell.click("Roll damage");
     shell.press("enter");
     let asks = shell.texts().into_iter();
-    let asks: Vec<_> = asks.filter(|words| words.contains("Save needed")).collect();
+    let asks: Vec<_> = asks.filter(|(words, _)| words.contains("Save needed")).collect();
     assert_eq!(asks.len(), 1, "one refusal names them: {asks:?}");
-    assert!(asks[0].ends_with(" and 1 more."), "{asks:?}");
+    assert!(asks[0].0.ends_with(" and 1 more."), "{asks:?}");
     shell.capture("run-rolls__07e-four-saves__1200x800");
     shell.press("f h");
     let open = shell.read_run(|run| run.open_saves());
