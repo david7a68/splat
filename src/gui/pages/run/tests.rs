@@ -890,13 +890,15 @@ fn the_strip_runs_the_fight_from_other_pages() {
     for words in ["Bless 10 rounds".into(), format!("Lair action at {total}")] {
         play(&mut shell, Command::Condition(at, words));
     }
+    let bearer = shell.read_run(|run| run.rows()[at].name.clone());
+    let both = format!("Bless 10 · Lair action at {total}");
     shell.show_page(Page::Library);
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert_eq!(shell.expect_unclipped("id:nav-Encounters"), rail);
     shell.expect_no_target("id:run-strip-undo", "it takes back only a Next turn");
     shell.press("ctrl-z");
     shell.expect_contains("Press again to undo.");
-    assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
+    assert_eq!(states(&mut shell, &bearer), both);
     let next = shell.expect_unclipped("id:run-strip-next-turn");
     shell.click("id:run-strip-next-turn");
     assert_ne!(turn(&mut shell).unwrap(), current);
@@ -932,7 +934,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.press("ctrl-shift-z");
     assert_ne!(turn(&mut shell).unwrap(), current);
     shell.click("id:run-strip-undo");
-    assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
+    assert_eq!(states(&mut shell, &bearer), both);
     connected(&mut shell);
     shell.update_app(|app| app.encounters.simulate_sync_state(SABLE, SyncState::Error));
     shell.click("id:run-strip-conflict");
