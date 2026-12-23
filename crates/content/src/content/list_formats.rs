@@ -296,6 +296,10 @@ fn change_text(overrides: &Value, start: Option<i64>) -> String {
     terms.join(", ")
 }
 fn reference(text: &str) -> Result<Value, String> {
+    read_reference(text, true)
+}
+
+fn read_reference(text: &str, table: bool) -> Result<Value, String> {
     let raw = visible(text);
     if let Some((_, tail)) = raw.split_once("](splat:") {
         let key = tail.strip_suffix(')').ok_or("Creature: invalid link")?;
@@ -304,6 +308,10 @@ fn reference(text: &str) -> Result<Value, String> {
         }
         if let Some(id) = machine(text, "id") {
             return Ok(map([("id", id.into()), ("link", raw.into())]));
+        }
+        // Package choices carry the key alone. Their draft must not replay an old label.
+        if !table {
+            return Ok(map([("key", key.into())]));
         }
         return Ok(map([("key", key.into()), ("link", raw.into())]));
     }
@@ -488,7 +496,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
             '(' if square == 0 => round += 1,
             ')' if square == 0 => round = round.saturating_sub(1),
             ',' if square == 0 && round == 0 => {
-                values.push(reference(raw[start..at].trim())?);
+                values.push(read_reference(raw[start..at].trim(), false)?);
                 start = at + 1;
             }
             _ => {}
@@ -498,7 +506,7 @@ fn only_references(raw: &str) -> Result<Vec<Value>, String> {
         return Err("Only: link not closed".into());
     }
     if !raw.trim().is_empty() {
-        values.push(reference(raw[start..].trim())?);
+        values.push(read_reference(raw[start..].trim(), false)?);
     }
     Ok(values)
 }
@@ -1442,7 +1450,11 @@ pub fn package_label(raw: &str) -> Option<&str> {
 }
 
 fn resolved_link(target: &Entry, reference: &Value, table: bool) -> String {
-    let label = custom_label(words(reference, "link"), &target.name).unwrap_or(&target.name);
+    let label = if table {
+        custom_label(words(reference, "link"), &target.name).unwrap_or(&target.name)
+    } else {
+        &target.name
+    };
     let mut shown = if let Some(key) = &target.key {
         format!("[{label}](splat:{key})")
     } else {
@@ -1558,7 +1570,9 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                     if !m.contains_key("id")
                         && let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
                     {
-                        if !raw.starts_with("[[") && package_label(&raw).is_none() {
+                        if kind != Some("creature")
+                            || !raw.starts_with("[[") && package_label(&raw).is_none()
+                        {
                             m.remove("link");
                         }
                         m.insert("key".into(), key.clone().into());
