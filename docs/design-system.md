@@ -1574,9 +1574,15 @@ action shows all its lines, else only the lines that match. The order is `Due`, 
 `More trackers` only when both groups have a tracker and the filter is empty. A tracker that cannot be read
 is one of the problems, with its reason; the others go on.
 
-With no campaign, say `No campaign open` and offer the way to one. With no house rule note, offer `Make a
-house rule note`, which writes a new note with an invented tracker and puts it in play. The result offers
-`Edit rule` and `Undo add house rule note`. With notes but none in play, offer `Campaign → Rules and runs`.
+With no campaign, say `No campaign open` and offer the way to one. Offer `New tracker` at the foot of
+Trackers or in its empty state. Ask for a name, start, optional goal, up to two buttons and an optional
+reminder. Use a campaign house rule note in play, or make one and put it in play. Each tracker has one
+menu with `Edit tracker…`, `Open note` and `Delete tracker`. Keep advanced rules in the note. Show unfinished
+drafts above the trackers. A draft blocks Delete and Undo for its own note and tracker key.
+If the tracker data block has a YAML comment, leave the whole block alone on create, edit, delete
+and Undo. Name the file, block `Save tracker` and make `Open note` the main action as soon as
+the form opens. Offer the same link when Delete or Undo cannot change the block.
+With notes but none in play, also offer `Campaign → Rules and runs`.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.
 

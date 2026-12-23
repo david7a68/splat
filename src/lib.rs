@@ -108,6 +108,7 @@ struct Splat {
     encounters: encounters::Encounters,
     lookup: lookup::Lookup,
     trackers: trackers::Trackers,
+    tracker_forms: trackers::form::Forms,
     tracker_events: design::Acts<Splat>,
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
@@ -175,6 +176,7 @@ impl Default for Splat {
             encounters: encounters::Encounters::with_world_notes(&world_notes),
             lookup: lookup::Lookup::with_world_notes(&world_notes),
             trackers: trackers::Trackers::with_ids(hermetic::new_uuid),
+            tracker_forms: Default::default(),
             tracker_events: Default::default(),
             sessions: Default::default(),
             timeline: Default::default(),
@@ -1399,7 +1401,13 @@ impl Splat {
         let trackers = &mut self.trackers;
         self.tracker_events
             .campaign(open.as_ref().map(|open| open.id));
-        trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        self.tracker_forms
+            .acts
+            .campaign(open.as_ref().map(|open| open.id));
+        let again = trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        if again && self.tracker_forms.blocked().is_some() {
+            self.tracker_forms.error = self.tracker_comment();
+        }
         self.old_session = self.sessions.current_dated().is_some();
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);

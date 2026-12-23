@@ -871,6 +871,7 @@ impl SplatRoot {
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let copy = self.app.copy_dialog.is_some();
         let dialogs = [
+            pages::trackers::form::dialog(self, window, cx),
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
