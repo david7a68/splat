@@ -356,11 +356,11 @@ fn keys_move_between_tiles_and_grids() {
     };
     shell.press("alt-1 shift-f6 shift-f6");
     for want in [
-        "run-strip",
+        "screen-page",
         "screen-tile-table-party-pane",
         "screen-tile-table-fight-pane",
-        "screen-page",
         "column-navigation",
+        "run-strip",
     ] {
         shell.press("f6");
         assert_eq!(pane(&mut shell).as_deref(), Some(want));

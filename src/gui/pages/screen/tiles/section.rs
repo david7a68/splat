@@ -289,12 +289,15 @@ const LOOKUP_ONLY: &str = "This section is read-only. Open the note in Lookup.";
 fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
     let arranging = root.pages.screen.arranging;
     let sessions = &mut root.app.sessions;
-    let on = sessions.on_screen();
-    let session = on.session().ok_or(Stop::NoSession)?;
-    let read_only = match on {
-        OnScreen::Playing(_) if arranging || sessions.gv_open_played().is_some() => None,
-        OnScreen::Playing(_) => Some(NOTE_WAITS),
-        _ => Some(PLAY_FIRST),
+    let (session, read_only) = match sessions.on_screen() {
+        OnScreen::Nothing => return Err(Stop::NoSession),
+        OnScreen::Next(next) => (next, Some(PLAY_FIRST)),
+        OnScreen::Playing(playing) if arranging => (playing, None),
+        OnScreen::Playing(playing) => match sessions.gv_open_played() {
+            // An input method keeps the note that its text began in.
+            Some(open) => (open, None),
+            None => (playing, Some(NOTE_WAITS)),
+        },
     };
     let words = match sessions.gv_selected() == Some(session) {
         true => sessions.gv_note_snapshot(),

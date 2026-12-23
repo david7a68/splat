@@ -338,7 +338,7 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     load_session(&mut shell, words);
     let session = shell.selected_session();
     let path = session_file(&mut shell);
-    shell.click("End play");
+    shell.click_through(&["id:play-current", "Dock", "End play"]);
     shell.update_and_notify(|root| root.app.sessions.select(None));
     shell.click("DM screen");
     let file = fs::read(&path).unwrap();

@@ -2989,11 +2989,12 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.expect_no_target("Resume session", "the other campaign has no offer");
     campaign(&mut shell, first);
     shell.expect_words("Last played");
-    let title = shell.expect_unclipped("id:play-current");
-    let bar = |words: &str, at: gpui::Bounds<gpui::Pixels>| {
-        words == "Session 1: Ferry" && at.center().y > title.top() && at.center().y < title.bottom()
-    };
-    assert!(shell.unique_text(bar).is_some(), "the title is said once");
+    let bar = shell.expect_unclipped("Session 1: Ferry").bottom();
+    let twice = shell
+        .texts()
+        .into_iter()
+        .any(|(words, at)| words == "Session 1: Ferry" && at.top() < bar);
+    assert!(!twice, "the title is said once");
     shell.open_session(station);
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record", "Start recording"]);
