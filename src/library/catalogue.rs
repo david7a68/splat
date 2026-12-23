@@ -236,6 +236,8 @@ pub struct RowLine {
     /// What is wrong with the file.
     pub mark: Option<String>,
     pub facts: String,
+    /// The facts that the line has no room for.
+    pub rest: String,
     /// What tells it from another entry of its name: a heading near it, or its source.
     pub source: String,
     /// The same for two entries of one source.
@@ -248,7 +250,8 @@ impl RowLine {
     pub fn whole(&self) -> String {
         let folder = self.folder.iter().map(|folder| format!(" · {folder}"));
         let folder: String = folder.collect();
-        self.marked(&format!("{}{}{folder}", self.facts, self.source))
+        let words = [&self.facts, &self.rest, &self.source, &folder];
+        self.marked(&words.map(String::as_str).concat())
     }
 
     /// The words after what is wrong with the file.
@@ -734,7 +737,8 @@ impl Loaded {
 
     /// The note's kind and facts, then its source unless `scope` says it, then its place.
     pub fn subtitle(&self, at: usize, scope: Option<Scope>) -> String {
-        let line = self.described(at, scope, |_, entry| presentation::subtitle(entry));
+        let facts = |_, entry: &Entry| (presentation::subtitle(entry), String::new());
+        let line = self.described(at, scope, facts);
         line.whole()
     }
 
@@ -742,7 +746,7 @@ impl Loaded {
         &self,
         at: usize,
         scope: Option<Scope>,
-        facts: impl Fn(usize, &Entry) -> String,
+        facts: impl Fn(usize, &Entry) -> (String, String),
     ) -> RowLine {
         let note = &self.notes[at];
         let named = |other: &&Note| other.name().to_lowercase() == note.name().to_lowercase();
@@ -760,8 +764,13 @@ impl Loaded {
             Owner::Campaign(_) if scope == Some(Scope::Campaign) => None,
             owner => Some(owner.source()),
         };
+        let mut rest = String::new();
         let words = match (&note.entry, &note.fault) {
-            (Some(entry), _) => facts(at, entry),
+            (Some(entry), _) => {
+                let (words, more) = facts(at, entry);
+                rest = more;
+                words
+            }
             (None, Some(fault)) => format!("{} {}", icons::ERROR, fault.cause()),
             (None, None) => {
                 let (_, line) = crate::content_workspace::repair_problem(&note.path, &note.text);
@@ -791,12 +800,13 @@ impl Loaded {
         let twins = self.at(What::Name, &note.name().to_lowercase()).iter();
         let twins = twins.filter(|&&twin| twin != at && self.notes[twin].owner == note.owner);
         let mut twins = twins.filter_map(|&twin| Some((twin, self.notes[twin].entry.as_ref()?)));
-        let same = twins.any(|(twin, entry)| facts(twin, entry) == words);
+        let same = twins.any(|(twin, entry)| facts(twin, entry).0 == words);
         let near = same.then(|| self.near_heading(at)).flatten();
         let source = source.map(|source| format!(" · {source}"));
         RowLine {
             mark: None,
             facts: words,
+            rest,
             source: near.into_iter().chain(source).collect(),
             folder,
             shared,
@@ -815,7 +825,7 @@ impl Loaded {
             let facts = self.index().facets(at);
             facts
                 .and_then(|facets| facts::line(entry, facets, named, sorted))
-                .unwrap_or_else(|| presentation::subtitle(entry))
+                .unwrap_or_else(|| (presentation::subtitle(entry), String::new()))
         });
         let mark = self.row_mark(at, index);
         RowLine { mark, ..line }

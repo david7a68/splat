@@ -424,7 +424,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. Every list of a page, and a long list with a search. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The list shows its active row when it takes the keyboard. Every list of a page, and a long list with a search. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
@@ -808,8 +808,12 @@ shows them. A page keeps no second active row or scroll for such a list.
 - From the list's search field, Up, Down and Enter move and open as in the list, and only the Menu key
   and Ctrl+Enter reach the row's commands. The other keys edit the words.
 - The active row follows its object. When rows move after a fold or a sync, the keyboard stays on the
-  object and the list does not scroll. When the object goes, no row is active. Only a new search, a key
-  or an explicit open scrolls to a row. A row with no object, such as a heading, is not a stop.
+  object and the list does not scroll. When the object goes, no row is active. Only a new search, a key,
+  an explicit open or the arrival of the keyboard scrolls to a row. A row with no object, such as a heading,
+  is not a stop.
+- When a list takes the keyboard, its active row comes into view. The wheel, a narrower pane or a save can
+  have moved it away. A row that is whole in view does not move. A key also shows the row that it acts on.
+  The frame of the list does this (`KeyList::enter`), so a page adds nothing.
 - `.start_at(id)` puts the first step at the open object. `.opens_as_it_moves(total, f)` opens each row
   that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source restores
   the chosen row from new results. A resize that changes the column count keeps the active row in view.
@@ -1396,7 +1400,7 @@ campaign`, which opens the rail's switcher.
 
 **Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
 this computer` or one package changes the list, never the active campaign. The menu gives each choice its
-count, and the closed menu has the same words. Another scope starts at `All kinds`. Keep the search and the
+count, also `(0)`, and the closed menu has the same words. Another scope starts at `All kinds`. Keep the search and the
 open entry. In the interface say package, never module. At 900 px and more the sections have a column, with
 the scope menu above them. In a narrower page the scope and section menus stand above Search, and stack when
 the scope would get less than its width in the sections column. Hide the entry list when it would crowd the
@@ -1434,11 +1438,12 @@ Find in that entry.
 one line for each row, so a wider list never shows fewer facts. `Fact::of` has the facts of each kind in their
 order. The fact that sorts the list stays when others go (`facts::kept`). A missing value is `—`, and of a yes
 or no only the `Yes` shows. The source follows unless the scope says it (in a table only when two entries have
-one name), and then the folder that tells two files apart. The facts are cut first. When a filter fact
-matched, show it (`Class: Wizard`). When only the text matched, the second line is the kind and a short
+one name), and then the folder that tells two files apart. The facts are cut first, and in a table the name
+gives way to the folder. When a filter fact matched, show it (`Class: Wizard`). When only the text matched, the second line is the kind and a short
 excerpt. A fault, or a folder that tells two entries apart, takes precedence over the excerpt. The folder
-comes last and is never cut. Hover gives the name, the details, the path and the excerpt. A built-in entry
-says `SRD` when a package or campaign entry has its name.
+comes last. Hover gives the name, every fact in full, also those that the row has no room for, the path and
+the excerpt. A built-in entry says `SRD` when a package or campaign entry has its name. An item whose source
+says nothing about attunement needs none.
 
 The names of the facts stand above the rows and sort them: one press sorts, one more turns the order around,
 and the arrow shows it. Entries without the fact come last in both orders, and equal ones go by name. Each

@@ -451,9 +451,9 @@ fn field_words(facet: Facet, value: Option<&Value>) -> Vec<String> {
         (Facet::Concentration | Facet::Ritual, Some(on)) => {
             return on.as_bool().map(yes).unwrap_or_default();
         }
-        (Facet::Attunement, Some(equipment)) => {
-            let needs = equipment.get("attunement").and_then(Value::as_str);
-            return needs.map(|needs| yes(needs != "none")).unwrap_or_default();
+        (Facet::Attunement, equipment) => {
+            let needs = equipment.and_then(|equipment| equipment.get("attunement")?.as_str());
+            return yes(needs.is_some_and(|needs| needs != "none"));
         }
         _ => {}
     }

@@ -258,7 +258,10 @@ impl Library {
     }
 
     /// The scopes to choose from, each with its count, and where the group of packages starts.
-    pub fn scope_choices(&self, campaigns: &Campaigns) -> (Vec<(Scope, String, usize)>, usize) {
+    pub fn scope_choices(
+        &self,
+        campaigns: &Campaigns,
+    ) -> (Vec<(Scope, String, Option<usize>)>, usize) {
         let campaign = campaigns.active_id().is_some();
         let own = [Scope::Uses, Scope::Campaign].into_iter();
         let mut choices: Vec<_> = own.filter(|_| campaign).chain([Scope::All]).collect();
@@ -269,7 +272,7 @@ impl Library {
         let packages = packages.map(|(module, label)| (Scope::Package(module.id), label));
         let index = self.loaded.as_ref().map(|loaded| loaded.index());
         let counted = |(scope, label)| {
-            let count = index.map_or(0, |index| index.count(scope, Section::All));
+            let count = index.map(|index| index.count(scope, Section::All));
             (scope, label, count)
         };
         let choices = choices.into_iter().map(named).chain(packages);
@@ -475,6 +478,7 @@ impl Library {
         if let Some((kept, words)) = words.filter(|_| !stays) {
             let facts = line.facts.split(" · ").take(kept).chain([&*words]);
             line.facts = facts.collect::<Vec<_>>().join(" · ");
+            line.rest.clear();
             if excerpt.is_some() {
                 line.source.clear();
             }

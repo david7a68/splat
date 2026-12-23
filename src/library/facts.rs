@@ -119,17 +119,20 @@ pub fn kept(facts: &[Fact], sorted: Option<Fact>) -> impl Iterator<Item = Fact> 
     sorted.into_iter().chain(others)
 }
 
-/// `CR 3 · AC 15 · HP 52 · Monstrosity · Large`, after the kind when `named`.
+/// `CR 3 · AC 15 · HP 52 · Monstrosity · Large`, after the kind when `named`, and the facts that the
+/// line has no room for.
 pub(super) fn line(
     entry: &Entry,
     facets: &Facets,
     named: bool,
     sorted: Option<Fact>,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let kind = Section::for_entry(entry).filtered()?;
-    let facts = kept(Fact::of(kind), sorted).take(IN_LINE);
-    let facts = facts.filter_map(|fact| fact.words(fact.value(entry, facets)?));
-    let mut facts: Vec<_> = facts.collect();
+    let words = |fact: Fact| fact.words(fact.value(entry, facets)?);
+    let mut all = kept(Fact::of(kind), sorted);
+    let mut facts: Vec<_> = all.by_ref().take(IN_LINE).filter_map(words).collect();
+    let rest = all.filter_map(words).map(|fact| format!(" · {fact}"));
+    let rest = rest.collect();
     if named || facts.is_empty() {
         let word = facets.values(Facet::ItemKind).next();
         facts.insert(
@@ -137,7 +140,7 @@ pub(super) fn line(
             word.map_or_else(|| kind_word(&entry.kind), str::to_owned),
         );
     }
-    Some(facts.join(" · "))
+    Some((facts.join(" · "), rest))
 }
 
 /// The order of a list. `by` is empty for the name.

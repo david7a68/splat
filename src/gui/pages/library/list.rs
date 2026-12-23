@@ -23,15 +23,11 @@ fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement
         .or_else(|| label(Scope::All))
         .expect("every source");
     let (chosen, label) = (*chosen, label.clone());
-    let choices = choices
-        .into_iter()
-        .map(|(scope, label, count)| match count {
-            0 => (scope, label),
-            _ => (
-                scope,
-                format!("{label} ({})", crate::design::count(count, "", "")),
-            ),
-        });
+    let choices = choices.into_iter().map(|(scope, label, count)| {
+        let count = count.map(crate::design::grouped_number);
+        let count = count.map(|count| format!(" ({count})"));
+        (scope, label + &count.unwrap_or_default())
+    });
     let name = "What the Library shows";
     kit::Dropdown::keyed("library-scope", name, choices, Some(chosen))
         .group_at(group)
@@ -232,15 +228,26 @@ fn subtitle(line: &RowLine) -> Div {
     })
 }
 
-/// Beside a name in a table: its fault, and what tells it from another entry of its name.
-fn beside(line: &RowLine) -> Option<Div> {
+/// A name in a table, its fault, and what tells it from another entry of its name. The name gives
+/// way to a folder.
+fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
+    let folder = line.folder.as_ref().filter(|_| line.shared);
     let source = line.source.trim_start_matches(" · ");
-    let from = line.folder.as_deref().unwrap_or(source);
-    let words = line.marked(if line.shared { from } else { "" });
-    let beside = kit::list::detail(&words, |rest, color| {
-        kit::text::one_line(Type::Small, color, rest.to_owned())
+    let sourced = line.shared && folder.is_none();
+    let words = line.marked(if sourced { source } else { "" });
+    let beside = (!words.is_empty()).then(|| {
+        let line = |rest: &str, color| kit::text::one_line(Type::Small, color, rest.to_owned());
+        kit::list::detail(&words, line).flex_1()
     });
-    (!words.is_empty()).then(|| beside.flex_1())
+    let title = title.when(folder.is_none() && beside.is_some(), |title| {
+        title.flex_none().max_w(relative(0.7))
+    });
+    let folder = folder.map(|folder| {
+        let folder = kit::text::path_line(Type::Small, colors().muted, folder.clone());
+        folder.flex_none().max_w(relative(0.8))
+    });
+    let name = kit::h_flex().gap(S).child(title).children(mark);
+    name.children(beside).children(folder)
 }
 
 /// How the rows of one kind show its facts.
@@ -434,7 +441,7 @@ pub(super) fn entries_column(
     let columns = Columns::new(&root.app.library, gutters, width, window);
     let count = root.app.library.found().map_or(0, |found| found.len());
     let reveal = root.app.library.take_reveal();
-    let keys = entry_keys(root, count, reveal == Some(Reveal::Start));
+    let keys = entry_keys(root, count, reveal.as_ref());
     let mut column = kit::v_flex()
         .size_full()
         .when(compact, |column| column.child(browse_controls(root, cx)))
@@ -537,12 +544,7 @@ pub(super) fn entries_column(
         let unsaved = open && library.dirty();
         let content = if columns.table {
             let mark = unsaved.then(|| kit::unsaved_mark(id("unsaved")));
-            let beside = beside(&entry.line);
-            let title = title.when(beside.is_some(), |title| {
-                title.flex_none().max_w(relative(0.7))
-            });
-            let name = kit::h_flex().gap(S).child(title).children(mark);
-            columns.name(name.children(beside))
+            columns.name(named(title, mark, &entry.line))
         } else {
             kit::list::two_lines(title, subtitle(&entry.line))
         };
@@ -581,14 +583,14 @@ impl kit::RowIds for EntryIds {
     }
 }
 
-/// At the start of a new order the first row is active, as the row in view.
-fn entry_keys(root: &mut SplatRoot, count: usize, start: bool) -> kit::Keys<SplatRoot> {
+/// The list shows a row for the DM (`reveal`): that row is active then.
+fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> kit::Keys<SplatRoot> {
     let library = &root.app.library;
     let asked = Some((library.query(), library.searching_bodies()));
     let old = std::mem::replace(&mut root.pages.library.query, asked.clone());
     let answered = old != asked;
     let changed = old.map(|old| old.0) != asked.map(|asked| asked.0);
-    if changed {
+    if changed || reveal.is_some() {
         root.pages.library.keys.reset();
     }
     let lead = library.leading_row().filter(|row| *row < count);
@@ -614,7 +616,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, start: bool) -> kit::Keys<Spla
     // The leading row is active until the DM moves to another one.
     let active = keys.active(root);
     let leads = active.is_none() || root.pages.library.keys.suggested();
-    if start && count > 0 {
+    if reveal == Some(&Reveal::Start) && count > 0 {
         keys.track_active(root, 0);
     } else if changed || leads && (answered || active != lead) {
         keys.suggest(root, lead, answered);

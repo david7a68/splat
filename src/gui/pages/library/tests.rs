@@ -27,7 +27,7 @@ pub(crate) fn loaded(shell: &mut Shell) {
     assert!(shell.read_app(|app| app.library.loaded.is_some() && !app.library.loading()));
 }
 
-fn scope(shell: &mut Shell, words: &str) {
+pub(crate) fn scope(shell: &mut Shell, words: &str) {
     shell.click("id:library-scope");
     // The choice ends with its count.
     let choice = shell.target_starting(Query::menu(words));
@@ -220,6 +220,16 @@ fn top_row(shell: &mut Shell) -> String {
 
 /// The words of a row, each of them whole.
 fn row_words(shell: &mut Shell, matches: impl Fn(&str) -> bool) -> Vec<String> {
+    let texts = row_texts(shell, matches).into_iter();
+    let whole = |(text, whole): (String, bool)| {
+        assert!(whole, "{text} is cut");
+        text
+    };
+    texts.map(whole).collect()
+}
+
+/// The words of a row, and whether each of them is whole.
+fn row_texts(shell: &mut Shell, matches: impl Fn(&str) -> bool) -> Vec<(String, bool)> {
     let row = crate::gui::kit::probe::unique_name(matches).expect("one row");
     let row = shell.expect_unclipped(&row);
     let mut words = Vec::new();
@@ -228,8 +238,8 @@ fn row_words(shell: &mut Shell, matches: impl Fn(&str) -> bool) -> Vec<String> {
             let width = shell.read_window(|window, _| {
                 crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &text)
             });
-            assert!(at.size.width >= width, "{text} is cut");
-            words.push(text.trim_start_matches(" · ").to_owned());
+            let words_of = text.trim_start_matches(" · ").to_owned();
+            words.push((words_of, at.size.width >= width));
         }
     }
     words
@@ -926,10 +936,9 @@ fn library_scope() {
     let mut shell = Shell::new("library-scope", Seed::Campaign);
     library(&mut shell);
     search(&mut shell, "fireball");
-    open_row(
-        &mut shell,
-        "Fireball · Spell · Level 3 · Evocation · Action · SRD",
-    );
+    let rows = names_starting("Fireball · Spell · Level 3 · Evocation · Action · ");
+    let own = rows.iter().find(|row| row.ends_with(" · SRD"));
+    shell.click(own.expect("the built-in Fireball").as_str());
     shell.expect_library_entry("Fireball");
     shell.expect_no_target(
         "Show file",
@@ -1099,6 +1108,10 @@ fn library_scope() {
     // With two packages of one name, the closed menu says which one the list shows.
     let first = package_folder(&mut shell);
     let (second, _) = same_name_package(&mut shell);
+    shell.click("id:library-scope");
+    let empty = second.file_name().unwrap().to_string_lossy();
+    shell.expect_unclipped(Query::menu(&format!("{empty} · Ashen Marches (0)")));
+    shell.press("escape");
     for package in [second, first] {
         let folder = package.file_name().unwrap().to_string_lossy();
         let label = format!("{folder} · Ashen Marches");
@@ -1672,6 +1685,89 @@ fn stat_formats() {
     shell.capture("stat-formats__04-item-facts__1200x800");
 }
 
+/// When the list takes the keyboard its active row comes into view, whatever moved it away.
+#[test]
+fn the_active_row_shows_when_the_keyboard_comes() {
+    let mut shell = Shell::sized("library-active-row", Seed::Campaign, 1920., 1080.);
+    let root = shell.campaign().path;
+    for n in 1..=60 {
+        let name = format!("Ash Warden {n:02}");
+        let text = crate::library::note_text(&name, "creature", None);
+        std::fs::write(root.join(format!("{name}.md")), text).unwrap();
+    }
+    library(&mut shell);
+    scope(&mut shell, "Made for this campaign");
+    shell.click("Creatures");
+    let row_of = |shell: &mut Shell, name: &str| {
+        let row = shell.read_app(|app| {
+            let rows = 0..app.library.found().unwrap().len();
+            let mut rows = rows.filter_map(|row| app.library.entry_row(row, None, &[]));
+            rows.find(|row| row.name == name).expect("the row").at
+        });
+        format!("id:library-row-{row}")
+    };
+    let open = |shell: &mut Shell, name: &str| {
+        let row = row_of(shell, name);
+        shell.click(&row);
+        assert_eq!(open_name(shell).as_deref(), Some(name));
+    };
+    type Way<'a> = (&'a str, &'a str, &'a dyn Fn(&mut Shell));
+    let ways: [Way; 4] = [
+        ("the wheel", "Ash Warden 03", &|shell| {
+            scroll_over(shell, "Entries", px(-300.));
+        }),
+        ("a narrower pane", "Ash Warden 22", &|shell| {
+            let splitter = shell.expect_bounds("Resize Library entries column", "the splitter");
+            let from = splitter.center();
+            let left = shell.expect_bounds("Entries", "the list").left();
+            shell.drag(from, gpui::point(left + px(320.), from.y));
+        }),
+        ("a save", "Ash Warden 04", &|shell| {
+            shell.click_through(&["Edit Markdown", "Markdown editor"]);
+            let text = shell.library_draft();
+            let raised = text.replace("1 (XP 200; PB +2)", "30 (XP 155,000; PB +9)");
+            assert_ne!(raised, text);
+            shell.press("ctrl-a");
+            shell.insert_text(&raised);
+            shell.press("ctrl-s");
+            loaded(shell);
+            assert!(!shell.library_dirty());
+        }),
+        ("Back", "Ash Warden 05", &|shell| {
+            scroll_over(shell, "Entries", px(-150.));
+            open(shell, "Ash Warden 40");
+            scroll_over(shell, "Entries", px(-150.));
+            shell.press("alt-left");
+        }),
+    ];
+    shell.click("Sort by CR");
+    for (way, name, act) in ways {
+        shell.update(|root, _, cx| {
+            use crate::gui::kit::edge;
+            edge::set_column_width(edge::ENTRIES.key(), None, cx);
+            let scroll = root.pages.library.keys.scroll();
+            scroll.scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            cx.notify();
+        });
+        open(&mut shell, name);
+        act(&mut shell);
+        assert_eq!(open_name(&mut shell).as_deref(), Some(name), "{way}");
+        let row = row_of(&mut shell, name);
+        assert_eq!(shell.bounds(&row).is_some(), way == "Back", "{way}");
+        let ring = shell.tab_to_active_row("id:library-search");
+        let shown = shell.expect_unclipped(row.as_str());
+        assert!(
+            ring.contains(&shown.center()),
+            "{way}: the ring is on {name}"
+        );
+        shell.press("delete");
+        loaded(&mut shell);
+        shell.expect_contains(&format!("Deleted “{name}”."));
+        shell.click(&format!("Undo delete {name}"));
+        loaded(&mut shell);
+    }
+}
+
 fn scroll_over(shell: &mut Shell, name: &str, dy: gpui::Pixels) {
     let at = shell
         .bounds(name)
@@ -1800,6 +1896,12 @@ fn creature_filter() {
     shell.click_through(&["Filter Attunement: No", "Filter items"]);
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 66));
     shell.capture("creature-filter__05-items__1200x800");
+    // The source of a sword has no word about attunement.
+    shell.click_through(&["Remove filter Type: Wondrous Item", "Filter items"]);
+    open_fact(&mut shell, "Kind (1)");
+    shell.click_through(&["Filter Kind: Magic item", "Filter Kind: Equipment"]);
+    shell.click("Filter items");
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 157));
     shell.click_through(&["Clear filters", "Filter items"]);
     open_fact(&mut shell, "Rarity");
     shell.click_through(&["Filter Rarity: Legendary", "Filter items"]);
@@ -3220,6 +3322,28 @@ fn copy_to_two_folders() {
     });
     reader_action(&mut shell, "Make NPC note");
     assert!(shell.page() == Page::World && shell.has_target("Undo create Aboleth"));
+
+    // In a table the name gives way, so the folder still tells one copy from the other.
+    let folders = ["Northern Reach/East", "Northern Reach/West"];
+    let long = "Adult Black Dragon of the Drowned Watchtower";
+    let copy = String::from_utf8(saved).unwrap().replace("Aboleth", long);
+    for folder in folders {
+        let id = crate::hermetic::new_uuid().to_string();
+        let copy = copy.replace(&creature.id.to_string(), &id);
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::write(root.join(folder).join("Dragon.md"), copy).unwrap();
+    }
+    assert!(shell.close_window());
+    let mut wide = shell.restart_after_close("copy-two-folders", gpui::size(px(1920.), px(1080.)));
+    library(&mut wide);
+    wide.click("Creatures");
+    wide.capture("copy-two-folders__02-table__1920x1080");
+    for folder in folders {
+        let folder = format!("{folder}/");
+        let row = |row: &str| row.starts_with(long) && row.ends_with(&folder);
+        let texts = row_texts(&mut wide, row);
+        assert!(texts.contains(&(folder.clone(), true)), "{texts:?}");
+    }
 }
 
 fn wait_for_copy(shell: &mut Shell) {

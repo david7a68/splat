@@ -33,7 +33,7 @@ fn any_dice(shell: &mut Shell) {
 fn library_entry(shell: &mut Shell, name: &str) {
     shell.show_page(Page::Library);
     crate::gui::pages::library::tests::loaded(shell);
-    shell.click_through(&["id:library-scope", "Ashen Marches"]);
+    crate::gui::pages::library::tests::scope(shell, "Ashen Marches");
     shell.click_starting(&format!("{name} · "));
 }
 

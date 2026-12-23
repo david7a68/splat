@@ -1268,7 +1268,13 @@ fn a_sorted_list_keeps_what_the_dm_reads_and_puts_a_missing_fact_last() {
         let rows = 0..bench.library.found().unwrap().len();
         let mut rows = rows.filter_map(|row| bench.library.entry_row(row, None, &[]));
         let row = rows.find(|row| row.name == "Awakened Shrub");
-        row.unwrap().line.facts
+        let row = row.unwrap();
+        let hover = row.line.whole();
+        assert!(
+            hover.contains("Small") && hover.contains("Forest"),
+            "{hover}"
+        );
+        row.line.facts
     };
     assert_eq!(shrub(&mut bench), "CR 0 · AC 9 · HP 10 · Plant · Small");
     bench.library.sort_by(Some(Fact::Of(Facet::Habitat)));

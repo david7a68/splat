@@ -799,7 +799,15 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     );
     shell.click("Undo delete Stop 35");
     assert_eq!(self::ids(&mut shell), ids);
-    shell.expect_unclipped(&row(&ids[35]));
+    let list = shell.expect_unclipped(&row(&ids[35])).center();
+    shell.click_at(list);
+    shell.update(super::close_details);
+    let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(900.)));
+    shell.scroll(list, up, gpui::Modifiers::default());
+    assert!(shell.bounds(&row(&ids[35])).is_none());
+    let ring = shell.tab_to_active_row("Search the timeline");
+    let active = shell.expect_unclipped(&row(&ids[35]));
+    assert!(ring.contains(&active.center()), "the active row shows");
 
     shell.press("ctrl-s");
     let path = file(&mut shell);
