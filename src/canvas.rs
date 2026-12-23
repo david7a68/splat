@@ -109,7 +109,34 @@ impl Document {
     }
 
     fn read(bytes: &[u8]) -> serde_json::Result<Self> {
-        let source: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(bytes)?;
+        // Collecting straight into a map would discard all but the last copy of a field.
+        struct Fields;
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = BTreeMap<String, Box<RawValue>>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a canvas object")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut fields = BTreeMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if fields.contains_key(&key) {
+                        return Err(serde::de::Error::custom(format!(
+                            "Duplicate field “{key}”."
+                        )));
+                    }
+                    fields.insert(key, map.next_value()?);
+                }
+                Ok(fields)
+            }
+        }
+        let mut reader = serde_json::Deserializer::from_slice(bytes);
+        let source = serde::Deserializer::deserialize_map(&mut reader, Fields)?;
+        reader.end()?;
         let items = |key: &str| serde_json::from_str(source.get(key).map_or("[]", |raw| raw.get()));
         Ok(Self {
             nodes: items("nodes")?,
@@ -832,6 +859,17 @@ mod tests {
     fn malformed_items_name_the_canvas_and_the_fault() {
         let root = tempfile::tempdir().unwrap();
         let board = Board::create(root.path(), "Bridge").unwrap();
+        for field in ["nodes", "edges"] {
+            let text = format!(r#"{{"{field}":[{{"id":"first"}}],"{field}":[]}}"#);
+            outside::write(&board.path, &text).unwrap();
+            let error = Board::open(root.path(), "Bridge").err().unwrap_or_default();
+            assert!(
+                error.contains("Bridge.canvas")
+                    && error.contains(field)
+                    && fs::read_to_string(&board.path).unwrap() == text,
+                "duplicate canvas arrays are refused without losing either copy: {error}"
+            );
+        }
         for (nodes, fault) in [
             (json!([{"type":"text"}]), "text ID"),
             (json!([{"id":"a"},{"id":"a"}]), "Several items"),

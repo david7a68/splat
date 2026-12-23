@@ -1856,10 +1856,13 @@ title edits the note, and **Done** or Escape returns to the title. The card owns
 owns the words. **Open in World** opens that exact file, and Back returns to the card. Show **Insert link** only
 beside the session draft.
 
-**JSON Canvas.** Draw each item at its saved position and size. Keep a short or narrow file card to its
-title and open it in World on Enter. Draw groups behind their contents. Keep text, web links, pictures,
-other files and references to part of a note on the board and in Overview. They have no note editor,
-Reconnect or removal action. Use the colours in the file. Add note leaves space for all these items.
+**JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
+than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
+Keep Edit label and Remove arrow in its menu. Draw groups behind their contents. Keep text, web links,
+pictures, other files and references to part of a note on the board and in Overview. They have no note
+editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
+colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
+Tab into long text to use the reading keys.
 
 Drag the title to move a card. Save one move on release, and cancel on Escape or a release outside the canvas.
 Keys act on the title: arrows move the card, Shift+arrows move it five steps, Ctrl+Alt+arrows go to the next

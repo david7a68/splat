@@ -274,6 +274,7 @@ pub(super) fn card_menu(
     menu: gpui::ElementId,
     id: &str,
     revision: Revision,
+    arrows: impl Iterator<Item = kit::MenuItem>,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
@@ -294,6 +295,9 @@ pub(super) fn card_menu(
             })),
             None => item.blocked(Some("Reconnect the note first.")),
         });
+    }
+    for action in arrows {
+        layer = layer.item(action);
     }
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));

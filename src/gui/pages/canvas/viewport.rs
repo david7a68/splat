@@ -2,7 +2,7 @@
 mod geometry;
 
 use super::{Mode, Placement};
-use crate::canvas::{Board, Card, Content};
+use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
@@ -55,6 +55,15 @@ struct Motion {
 }
 
 impl State {
+    #[cfg(test)]
+    pub(super) fn examined(&self) -> usize {
+        let view = Bounds::new(
+            Point::default() - self.scroll.offset(),
+            self.scroll.bounds().size,
+        );
+        self.layout.as_ref().unwrap().candidates(view).len()
+    }
+
     pub(super) fn width(&self) -> Pixels {
         self.scroll.bounds().size.width
     }
@@ -190,7 +199,7 @@ key_table::actions! {
 pub(crate) fn key_section() -> key_table::Section {
     let place = "the card title has the keyboard";
     key_table::Section::in_mode("On a canvas card", place, CARD_KEYS).note(
-        "Enter edits the note or reconnects a missing note. Escape returns to its title or cancels a move. Drag empty space to pan.",
+        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. Escape returns to the title or cancels a move. Drag empty space to pan.",
     )
 }
 
@@ -199,7 +208,7 @@ fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
     key_table::find(CARD_KEYS, key, held, held.secondary(cx))
 }
 
-fn header_key(
+fn card_key_down(
     root: &mut SplatRoot,
     drag: &Drag,
     event: &gpui::KeyDownEvent,
@@ -213,6 +222,13 @@ fn header_key(
     }
     let action = card_key(event, cx).filter(|action| !matches!(action, CardKey::Menu));
     let Some(action) = action else { return false };
+    if !matches!(action, CardKey::Neighbour)
+        && !super::board(root)
+            .and_then(|board| board.card(id))
+            .is_some_and(Card::note)
+    {
+        return false;
+    }
     let busy = super::connect_mode(root) || cx.has_active_drag();
     let steps = match action {
         _ if busy => return true,
@@ -271,6 +287,18 @@ fn header_key(
     true
 }
 
+fn card_keys(
+    key: Drag,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root, event, window, cx| {
+        if card_key_down(root, &key, event, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    })
+}
+
 fn key_release(
     root: &mut SplatRoot,
     event: &gpui::KeyUpEvent,
@@ -301,6 +329,7 @@ struct Drawn<'a> {
     note: Option<usize>,
     chosen: bool,
     editing: bool,
+    compact: bool,
 }
 
 fn header(
@@ -339,21 +368,20 @@ fn header(
     } else {
         let enter = match drawn.note {
             None => "opens Reconnect",
-            Some(_) if compact(drawn.card) => "opens in World",
+            Some(_) if drawn.compact => "opens in World",
             Some(_) => "edits",
         };
         (!still).then(|| format!(
             "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter {enter}. Right-click or Shift+F10 for more."
         ))
     };
-    let open_note = owner.clone().filter(|_| compact(drawn.card));
+    let open_note = owner.clone().filter(|_| drawn.compact);
     let (pressed, click) = (focus.clone(), id.clone());
     let at = point(px(drawn.card.x as f32), px(drawn.card.y as f32));
     let drag = Drag {
         revision,
         id: id.clone(),
     };
-    let key = drag.clone();
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         window.focus(&pressed, cx);
         let state = root.pages.canvas.viewport();
@@ -372,12 +400,6 @@ fn header(
             super::reconnect(root, &click);
         }
         cx.notify();
-    });
-    let keys = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
-        if header_key(root, &key, event, window, cx) {
-            cx.stop_propagation();
-            cx.notify();
-        }
     });
     let hover = cx.listener(|root, hovered: &bool, _, cx| {
         if !hovered && root.pages.canvas.viewport().dropped.take().is_some() {
@@ -398,7 +420,7 @@ fn header(
         .child(kit::text::one_line(Type::Strong, c.text, words).min_w_0())
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
-        .on_key_down(keys)
+        .on_key_down(card_keys(drag.clone(), cx))
         .on_hover(hover);
     let handle = match hint {
         Some(hint) => handle.with_tooltip(hint),
@@ -463,6 +485,37 @@ fn seen(
     })
 }
 
+fn arrow_actions(
+    root: &SplatRoot,
+    edge: &Edge,
+) -> (
+    String,
+    impl Fn(&mut SplatRoot) + use<>,
+    impl Fn(&mut SplatRoot) + use<>,
+) {
+    let target = super::title(root, &edge.to);
+    let words = match edge.label.as_str() {
+        "" => target,
+        label => format!("{label} · {target}"),
+    };
+    let (label, removed) = (edge.clone(), edge.clone());
+    let edit = move |root: &mut SplatRoot| {
+        let field = super::Field::Arrow {
+            from: label.from.clone(),
+            to: label.to.clone(),
+            edge: Some(label.id.clone()),
+        };
+        root.pages.canvas.open_form(field, label.label.clone());
+    };
+    let remove = move |root: &mut SplatRoot| {
+        super::go_to(root, &removed.from);
+        root.pages
+            .canvas
+            .change(|board| board.remove_edge(&removed.id));
+    };
+    (words, edit, remove)
+}
+
 fn outgoing(
     root: &SplatRoot,
     layout: &geometry::Layout,
@@ -477,11 +530,7 @@ fn outgoing(
     let revision = layout.revision;
     for edge in layout.outgoing(board, id).cloned() {
         count += 1;
-        let target = super::title(root, &edge.to);
-        let words = match edge.label.as_str() {
-            "" => target,
-            label => format!("{label} · {target}"),
-        };
+        let (words, edit, remove) = arrow_actions(root, &edge);
         let show = edge.clone();
         let show = seen(cx, revision, move |root| {
             super::jump(root, Some(&show.from), &show.to);
@@ -491,26 +540,12 @@ fn outgoing(
             .cut()
             .hint(format!("Show card · {words}"))
             .on_click(show);
-        let (label, removed) = (edge.clone(), edge.clone());
-        let edit = seen(cx, revision, move |root| {
-            let field = super::Field::Arrow {
-                from: label.from.clone(),
-                to: label.to.clone(),
-                edge: Some(label.id.clone()),
-            };
-            root.pages.canvas.open_form(field, label.label.clone());
-        });
         let name = format!("Edit label · {words}");
         let button = kit::IconButton::new(named("label", &edge.id), icons::EDIT, name);
-        let edit = button.on_click(edit);
-        let remove = seen(cx, revision, move |root| {
-            super::go_to(root, &removed.from);
-            let canvas = &mut root.pages.canvas;
-            canvas.change(|board| board.remove_edge(&removed.id));
-        });
+        let edit = button.on_click(seen(cx, revision, edit));
         let name = format!("Remove arrow · {words}");
         let button = kit::IconButton::new(named("remove-edge", &edge.id), icons::CLOSE, name);
-        let remove = button.on_click(remove);
+        let remove = button.on_click(seen(cx, revision, remove));
         let arrow = kit::icon(icons::phosphor::ARROW_RIGHT, Type::Body, colors().accent);
         let row = kit::h_flex().w_full().gap(XS).child(arrow);
         let link = div().min_w_0().flex_1().child(link);
@@ -582,12 +617,13 @@ fn overview_card(
 fn with_menu(
     root: &mut SplatRoot,
     frame: Stateful<Div>,
-    id: &str,
+    drawn: &Drawn<'_>,
     layout: &geometry::Layout,
     origin: Point<Pixels>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Stateful<Div> {
+    let id = &drawn.card.id;
     let menu = named(&format!("menu-{:?}", layout.revision), id);
     let (pointer, keys) = (menu.clone(), menu.clone());
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
@@ -605,7 +641,23 @@ fn with_menu(
     });
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
-        super::controls::card_menu(root, menu, id, layout.revision, cx).at(at)
+        let revision = layout.revision;
+        let arrows = super::board(root)
+            .filter(|_| drawn.compact)
+            .into_iter()
+            .flat_map(|board| layout.outgoing(board, id))
+            .flat_map(|edge| {
+                let (words, edit, remove) = arrow_actions(root, edge);
+                [
+                    kit::MenuItem::new(format!("Edit label · {words}"))
+                        .rule_before()
+                        .on_click(seen(cx, revision, edit)),
+                    kit::MenuItem::new(format!("Remove arrow · {words}"))
+                        .removal()
+                        .on_click(seen(cx, revision, remove)),
+                ]
+            });
+        super::controls::card_menu(root, menu, id, revision, arrows, cx).at(at)
     });
     let frame = frame.on_mouse_down(MouseButton::Right, press);
     frame.on_key_down(key).children(open)
@@ -622,14 +674,11 @@ fn missing_note(card: &Card, cx: &Context<SplatRoot>) -> AnyElement {
     column.child(path).child(reconnect).into_any_element()
 }
 
-fn compact(card: &Card) -> bool {
-    card.height < 120 || card.width < 160
-}
-
 fn imported(
     root: &mut SplatRoot,
     frame: Stateful<Div>,
     card: &Card,
+    revision: Revision,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -641,6 +690,11 @@ fn imported(
         let crate::world::ImageFound::Found(path) = found else {
             return None;
         };
+        // Markdown allows a unique suffix. JSON Canvas names a file from the campaign root.
+        let (_, folder) = root.pages.canvas.owner.as_ref()?;
+        if path.strip_prefix(folder).ok()? != std::path::Path::new(file) {
+            return None;
+        }
         let path = path.to_owned();
         Some(
             if choosing || matches!(card.content, Content::Group { .. }) {
@@ -682,9 +736,11 @@ fn imported(
         }
         Content::Text(text) if !choosing => {
             let words = kit::body_text(text.clone());
+            #[cfg(test)]
+            let words = kit::target(words, format!("Canvas text {id}"));
             frame
                 .p(S)
-                .child(kit::scroll_column(named("text", id), words))
+                .child(kit::scroll_column(named("text", id), words).reading())
         }
         _ => frame.px(XS).justify_center().child(kit::text::one_line(
             Type::Small,
@@ -692,6 +748,11 @@ fn imported(
             card.caption().to_owned(),
         )),
     };
+    let key = Drag {
+        revision,
+        id: id.clone(),
+    };
+    let frame = frame.on_key_down(card_keys(key, cx));
     let handle = named("import", id);
     let focus = if choosing {
         kit::focus::own_stop(&handle, window, cx)
@@ -731,12 +792,13 @@ fn render_card(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = &card.id;
-    let drawn = Drawn {
+    let mut drawn = Drawn {
         card,
         title: super::title(root, id),
         note: super::resolved(root, id),
         chosen: super::selected(root) == Some(id.as_str()),
         editing: super::editing(root, id),
+        compact: false,
     };
     let mode = |root: &SplatRoot, new: bool| match &root.pages.canvas.mode {
         Mode::Editing(super::note::State::New) => new,
@@ -770,29 +832,43 @@ fn render_card(
     }
     let shown = || kit::reveal::reveal(kit::reveal::Align::Least);
     if !card.note() {
-        return imported(root, frame.children(reveal.then(shown)), card, window, cx);
-    }
-    if !connecting {
-        frame = with_menu(root, frame, id, layout, rect.origin, window, cx);
+        return imported(
+            root,
+            frame.children(reveal.then(shown)),
+            card,
+            layout.revision,
+            window,
+            cx,
+        );
     }
     if matches!(layout.view, geometry::View::Overview(_)) {
+        drawn.compact = true;
         let frame = frame.children(reveal.then(shown));
+        let frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
         return overview_card(root, frame, &drawn, layout, window, cx);
+    }
+    let (arrows, arrows_height) = outgoing(root, layout, id, cx);
+    let kind = super::note::card_type(root, id);
+    let (fields, above) = super::properties::render(root, id, kind, drawn.chosen, cx);
+    let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
+    let around = (XS + theme::FOCUS_WIDTH) * 2. + Density::Read.control() + XS;
+    let height = rect.size.height - around - above - arrows_height;
+    drawn.compact = card.width < 160 || height < Type::Prose.line_px() * 4.;
+    if drawn.compact && drawn.editing {
+        super::cancel(root);
+        drawn.editing = false;
+    }
+    if !connecting {
+        frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
     }
     let header = header(root, &drawn, layout.revision, window, cx);
     frame = frame.px(S).py(XS).child(header);
-    if compact(card) {
+    if drawn.compact {
         let frame = frame.children(reveal.then(shown));
         return kit::target(frame, format!("Canvas card {}", drawn.title)).into_any_element();
     }
-    let (arrows, arrows_height) = outgoing(root, layout, id, cx);
     let body = if let Some(at) = drawn.note {
-        let kind = super::note::card_type(root, id);
-        let (fields, above) = super::properties::render(root, id, kind, drawn.chosen, cx);
         frame = frame.children(fields);
-        let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
-        let around = (XS + theme::FOCUS_WIDTH) * 2. + Density::Read.control() + XS;
-        let height = rect.size.height - around - above - arrows_height;
         let mut hits = kit::markdown::CardHits::default();
         let note = super::note::render(root, id, at, (width, height), &mut hits, window, cx);
         let body = div()

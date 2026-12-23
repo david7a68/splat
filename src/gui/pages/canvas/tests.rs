@@ -217,7 +217,10 @@ fn obsidian_canvas_layout() {
                     [109, 132, 97]
                 })
             });
-            map.save(shell.campaign().path.join("River.png")).unwrap();
+            let folder = shell.campaign().path;
+            map.save(folder.join("River.png")).unwrap();
+            fs::create_dir_all(folder.join("Old")).unwrap();
+            map.save(folder.join("Old/Canal.png")).unwrap();
             let mut nodes = vec![
                 json!({"id":"bank","type":"group","label":"North bank","color":"4","x":0,"y":0,"width":680,"height":360}),
                 json!({"id":"tide","type":"text","text":"The tide turns at midnight.","color":"#db9d6a","x":20,"y":48,"width":260,"height":90}),
@@ -263,6 +266,82 @@ fn obsidian_canvas_layout() {
             let count = whole_targets("Canvas item ", area);
             shell.click("Overview");
             shell.capture_step("world-canvas-obsidian__overview");
+            if shell.size() == gpui::size(px(960.), px(640.)) {
+                shell.click("Overview");
+                shell.click("Card Setting");
+                shell.press("shift-f10");
+                shell.capture("world-canvas-obsidian__compact-menu__960x640");
+                assert!(
+                    shell.has_target("Edit label · Verori")
+                        && shell.has_target("Remove arrow · Verori"),
+                    "a short card keeps both arrow actions in its menu"
+                );
+                shell.press("escape");
+                let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+                let nodes = &mut doc["nodes"];
+                nodes[0]["background"] = json!("Canal.png");
+                nodes[1]["text"] = json!(format!(
+                    "{}The ferry leaves.",
+                    "Wait for the tide.\n".repeat(12)
+                ));
+                nodes[2]["file"] = json!("Canal.png");
+                nodes[4]["height"] = json!(120);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                assert!(
+                    shell.has_text(|text| text.contains("Image not found: Canal.png"))
+                        && !shell.has_target("Canal.png"),
+                    "a picture in another folder cannot replace a missing picture"
+                );
+                shell.click("Card Setting");
+                shell.press("ctrl-alt-up ctrl-alt-up");
+                assert_eq!(
+                    selected(shell).as_deref(),
+                    Some("tide"),
+                    "navigation continues through a web card"
+                );
+                let before = shell.expect_bounds("Canvas text tide", "the full passage");
+                shell.press("tab end");
+                let after = shell.expect_bounds("Canvas text tide", "the full passage");
+                let text = shell.expect_unclipped("Canvas item Wait for the tide.");
+                shell.capture("world-canvas-obsidian__reading__960x640");
+                assert!(
+                    before.bottom() > text.bottom()
+                        && after.bottom() <= text.bottom()
+                        && after.bottom() > text.top(),
+                    "the reading keys reveal the end of the imported text: {before:?} {after:?} {text:?}"
+                );
+                shell.click("Card Setting");
+                shell.press("enter");
+                assert!(
+                    shell.has_target("More actions for Setting")
+                        && !shell.has_target("Canvas note text"),
+                    "when the arrow takes the editor space Enter opens World"
+                );
+                shell.press("alt-left");
+                let examined = |shell: &mut Shell| {
+                    shell.read(|root| root.pages.canvas.tab().unwrap().view.examined())
+                };
+                doc["nodes"][0]["width"] = json!(50000);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                let before = examined(shell);
+                for i in 0..100 {
+                    doc["nodes"].as_array_mut().unwrap().push(json!({
+                        "id":format!("far{i}"), "type":"text", "text":"Far away", "x": 4000+300*i,
+                        "y":0, "width":200, "height":80
+                    }));
+                }
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                assert!(
+                    before > 1
+                        && before == examined(shell)
+                        && shell.read(|root| super::board(root).unwrap().cards().len()) == 110,
+                    "a large group does not add distant cards to the view search: {before} {}",
+                    examined(shell)
+                );
+            }
             count
         },
     );
