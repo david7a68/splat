@@ -2120,7 +2120,7 @@ fn world_broken_note_repair() {
     shell.type_in("Search the world", "broken");
     let row = shell.target_starting("NPCs/Broken.md · ");
     shell.expect_unclipped(&row);
-    assert!(!drawn(&mut shell, "No notes match. Try fewer words."));
+    assert!(!shell.shows_text("No notes match. Try fewer words."));
     shell.expect_no_target("Create “broken”…", "the file has this name");
     shell.press("enter");
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
