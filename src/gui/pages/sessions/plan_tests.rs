@@ -1045,8 +1045,6 @@ fn plan_group_assembly() {
     shell.type_in("Session picker", "The Crossing");
     shell.press("enter");
     shell.expect_unclipped("Back to the plan");
-    shell.click("id:group-back");
-    assert!(is_open(shell), "an unsaved group holds Back");
     shell.press("ctrl-s");
     assert!(!is_open(shell));
     shell.expect_in_note("Ash Pack", "the saved group joins the plan");
@@ -1057,6 +1055,16 @@ fn plan_group_assembly() {
     assert!(!shell.shows_text("2 × Wolf"));
     shell.click_through(&["Edit group Ash Pack", "id:group-back"]);
     assert!(!is_open(shell), "a saved group lets Back go");
+    shell.click("Edit group Ash Pack");
+    shell.replace_in("Group name", "Grey Pack");
+    shell.click("Back to the plan");
+    assert!(!is_open(shell), "the edit waits without changing the plan");
+    shell.click("Edit group Ash Pack");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("Grey Pack")
+    );
+    shell.click_through(&["Discard", "Back to the plan"]);
 
     // The group of the plan takes the keyboard in the fight, and joins only at Enter there.
     let group = crate::fixtures::GROUP_GOBLINS;

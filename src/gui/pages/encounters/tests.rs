@@ -2238,7 +2238,13 @@ fn compare_outside_edit(shell: &mut Shell) -> std::path::PathBuf {
 fn a_changed_file_shows_the_draft_beside_it() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     let path = compare_outside_edit(&mut shell);
-    assert!(shell.encounter_disk().is_some(),);
+    shell.click("Back to encounters");
+    shell.expect_words("Draft · File changed");
+    shell.press("ctrl-enter");
+    assert!(
+        shell.encounter_disk().is_some(),
+        "Save and start shows the conflict"
+    );
     assert!(shell.has_target("Overwrite with my draft"));
     assert!(shell.has_target("Use disk version"));
     shell.capture("encounter-build__16-encounter-changed-on-disk__1200x800");
