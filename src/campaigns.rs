@@ -1423,28 +1423,16 @@ mod tests {
             words.replace("splat_schema: 2", "splat_schema: 2\ntags: [keep]")
         };
         let kept = |campaigns: &Campaigns| ids.map(|id| campaigns.acts.of(id).is_some());
+        let broken = "---\nsplat_id: [\n---\n".to_owned();
+        let of_south = std::fs::read_to_string(&other).unwrap();
+        let linked = named("Linked").replace("campaign_id: null", "campaign_id: '12'");
         for (change, text, list, undo) in [
             ("other words", named("North"), "North, South", [true; 2]),
             ("a name", named("Outside"), "Outside, South", [false, true]),
-            (
-                "a fault",
-                "---\nsplat_id: [\n---\n".into(),
-                "Outside, South",
-                [true; 2],
-            ),
+            ("a fault", broken, "Outside, South", [true; 2]),
             ("no name", named("''"), "Outside, South", [true; 2]),
-            (
-                "the file of another campaign",
-                std::fs::read_to_string(&other).unwrap(),
-                "Outside, South",
-                [true; 2],
-            ),
-            (
-                "a name and a link",
-                named("Linked").replace("campaign_id: null", "campaign_id: '12'"),
-                "Linked, South",
-                [false, true],
-            ),
+            ("another id", of_south, "Outside, South", [true; 2]),
+            ("name and link", linked, "Linked, South", [false, true]),
         ] {
             for id in ids {
                 let undo = |_: &mut Campaigns| Ok(());

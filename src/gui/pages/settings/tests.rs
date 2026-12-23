@@ -226,10 +226,7 @@ fn edit_details_discard_and_undo() {
     // Another program gives the open campaign a name. The rail and a new session use it.
     let file = first.path.join("Campaign.md");
     let words = std::fs::read_to_string(&file).unwrap();
-    let words = words.replace(
-        &format!("splat_name: {}", first.name),
-        "splat_name: Ash Coast",
-    );
+    let words = words.replace(&*first.name, "Ash Coast");
     shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
         root.app.campaigns.switcher_label() == "Ash Coast"
     });
