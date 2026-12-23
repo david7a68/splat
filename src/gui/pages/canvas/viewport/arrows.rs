@@ -193,6 +193,7 @@ pub(super) struct Line {
     label: Rect,
     show: bool,
     tint: gpui::Hsla,
+    head: bool,
 }
 
 impl Line {
@@ -270,6 +271,7 @@ pub(super) fn visible(
             label: Rect::default(),
             show,
             tint,
+            head: edge.to_end.as_deref() != Some("none"),
         };
         line.label = line.label_box(view);
         lines.push(line);
@@ -292,17 +294,19 @@ pub(super) fn visible(
     Rc::new(lines)
 }
 
-fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, window: &mut Window) {
+fn stroke([a, p, q, b]: [P; 4], offset: P, tint: gpui::Hsla, head: bool, window: &mut Window) {
     let mut path = gpui::PathBuilder::stroke(theme::FOCUS_WIDTH);
     path.move_to(a + offset);
     let tip = b + offset;
     path.cubic_bezier_to(tip, p + offset, q + offset);
-    let d = b - q;
-    let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
-    let wing = point(-back.y, back.x) * 0.6;
-    path.move_to(tip - back + wing);
-    path.line_to(tip);
-    path.line_to(tip - back - wing);
+    if head {
+        let d = b - q;
+        let back = d * (f32::from(S) / (d.magnitude() as f32).max(0.01));
+        let wing = point(-back.y, back.x) * 0.6;
+        path.move_to(tip - back + wing);
+        path.line_to(tip);
+        path.line_to(tip - back - wing);
+    }
     if let Ok(path) = path.build() {
         window.paint_path(path, tint);
     }
@@ -317,6 +321,7 @@ pub(super) fn paint(lines: Rc<Vec<Line>>, source: Option<Rect>) -> impl IntoElem
                 [points[0], p, q, points[16]],
                 bounds.origin,
                 line.tint,
+                line.head,
                 window,
             );
         }
@@ -327,6 +332,7 @@ pub(super) fn paint(lines: Rc<Vec<Line>>, source: Option<Rect>) -> impl IntoElem
                 [start, start, start, mouse],
                 bounds.origin,
                 colors().accent,
+                true,
                 window,
             );
         }
@@ -368,13 +374,16 @@ const ACTIONS: [(&str, &str, Action); 3] = [
 pub(super) fn items(
     revision: Revision,
     index: usize,
+    id: &str,
     detail: Option<String>,
     cx: &Context<SplatRoot>,
 ) -> [kit::MenuItem; 3] {
     ACTIONS.map(|(label, _, action)| {
         let mut item = match &detail {
             None => kit::MenuItem::new(label),
-            Some(words) => kit::MenuItem::new(format!("{label} · {words}")),
+            Some(words) => {
+                kit::MenuItem::keyed(format!("{label}-{id}"), format!("{label} · {words}"))
+            }
         };
         if matches!(action, Action::Remove) {
             item = item.removal();
@@ -410,11 +419,15 @@ pub(super) fn act(
     };
     let edge = board.edges()[index].clone();
     let id = &edge.id;
+    let ends = page::Ends {
+        from: edge.from,
+        to: edge.to,
+    };
     let state = &mut root.pages.canvas;
-    if !matches!(action, Action::Remove | Action::Follow) {
+    if matches!(action, Action::Select | Action::Menu(_)) {
         state.tab_mut().unwrap().selection = Some(page::Selection {
             id: id.clone(),
-            mode: page::Selected::Arrow,
+            mode: page::Selected::Arrow(ends.clone()),
         });
     }
     match action {
@@ -423,15 +436,14 @@ pub(super) fn act(
             state.reset();
             state.viewport().keyboard = Some(Focus::ArrowMenu(id.clone(), at));
         }
-        Action::Follow => page::jump(root, Some(&edge.from), &edge.to),
+        Action::Follow => page::jump(root, Some(&ends.from), &ends.to),
         Action::Remove => {
             state.select(None);
             state.change(|board| board.remove_edge(id));
         }
         Action::Edit => {
             let field = page::Field::Arrow {
-                from: edge.from,
-                to: edge.to,
+                ends,
                 edge: Some(edge.id),
             };
             state.open_form(field, edge.label);
@@ -459,6 +471,7 @@ pub(super) fn hit(lines: &[Line], at: P) -> Option<usize> {
 pub(super) fn target(
     root: &mut SplatRoot,
     line: &Line,
+    view: Rect,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<AnyElement>) {
@@ -488,16 +501,25 @@ pub(super) fn target(
     if let Some(request) = asked {
         window.focus(&focus, cx);
         if let Focus::ArrowMenu(_, at) = request {
-            state.menu_at = at
-                .map(|p| state.point(p) - line.label.origin)
-                .unwrap_or(point(px(0.), theme::MIN_TARGET));
+            let anchor = at.map(|p| state.point(p)).unwrap_or_else(|| {
+                let room = view.inset(S);
+                let middle = line.label.center();
+                line.route
+                    .points
+                    .iter()
+                    .copied()
+                    .filter(|p| room.contains(p))
+                    .min_by_key(|p| (*p - middle).magnitude() as u32)
+                    .unwrap_or_else(|| middle.clamp(&room.origin, &room.bottom_right()))
+            });
+            state.menu_at = anchor - line.label.origin;
             kit::menu::open_popup(menu.clone(), window, cx);
         }
     }
     let at = state.menu_at;
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let mut list = kit::LayerMenu::new(menu);
-        for item in items(revision, index, None, cx) {
+        for item in items(revision, index, &id, None, cx) {
             list = list.item(item);
         }
         list.at(at)
@@ -585,7 +607,7 @@ pub(super) fn bar(
     let selected = tab
         .arrow()
         .and_then(|id| lines.iter().find(|l| l.edge(&tab.board).id == id));
-    let (at, buttons) = if let Some(line) = selected {
+    let (at, (slot, buttons)) = if let Some(line) = selected {
         let revision = layout.revision;
         let index = line.route.edge;
         let buttons = ACTIONS.map(|(label, icon, action)| {
@@ -595,7 +617,7 @@ pub(super) fn bar(
                     act(root, revision, index, action, window, cx)
                 }))
         });
-        (line.label, Vec::from(buttons))
+        (line.label, (None, Vec::from(buttons)))
     } else {
         let id = tab.selected()?;
         let card = tab.board.card(id).filter(|c| c.note())?;
@@ -610,7 +632,9 @@ pub(super) fn bar(
             page::controls::card_actions(root, id, room.size.width, cx),
         )
     };
-    let width = buttons.iter().map(|b| b.width(window)).sum::<Pixels>()
+    let reserve = slot.as_ref().map_or(px(0.), |_| kit::IconButton::SIZE + XS);
+    let width = reserve
+        + buttons.iter().map(|b| b.width(window)).sum::<Pixels>()
         + XS * (buttons.len() - 1) as f32
         + theme::HAIRLINE_WIDTH * 2.;
     let size = size(width, kit::IconButton::SIZE + theme::HAIRLINE_WIDTH * 2.);
@@ -655,6 +679,6 @@ pub(super) fn bar(
         .top(origin.y)
         .w(width)
         .occlude()
-        .child(kit::h_flex().gap(XS).children(buttons));
+        .child(kit::h_flex().gap(XS).children(slot).children(buttons));
     Some(kit::target(bar, "Canvas actions").into_any_element())
 }

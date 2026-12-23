@@ -101,6 +101,8 @@ pub struct Edge {
     pub from_side: Option<Side>,
     #[serde(default, rename = "toSide", deserialize_with = "optional")]
     pub to_side: Option<Side>,
+    #[serde(default, rename = "toEnd", deserialize_with = "optional")]
+    pub to_end: Option<String>,
     #[serde(default, deserialize_with = "optional")]
     color: Option<String>,
 }

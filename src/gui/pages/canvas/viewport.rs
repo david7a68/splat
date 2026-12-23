@@ -855,6 +855,7 @@ fn with_menu(
         let actions = note_actions(root, drawn, revision, cx)
             .into_iter()
             .map(|(item, _)| item);
+        let mut seen = std::collections::HashMap::new();
         let arrows = super::board(root)
             .into_iter()
             .flat_map(|board| layout.outgoing(board, id))
@@ -864,7 +865,14 @@ fn with_menu(
                     "" => target,
                     label => format!("{label} · {target}"),
                 };
-                arrows::items(revision, index, Some(words), cx)
+                let count = seen.entry(words.clone()).or_insert(0);
+                *count += 1;
+                let words = if *count == 1 {
+                    words
+                } else {
+                    format!("{words} ({count})")
+                };
+                arrows::items(revision, index, &edge.id, Some(words), cx)
             });
         super::controls::card_menu(root, menu, id, revision, actions.chain(arrows), cx).at(at)
     });
@@ -1184,7 +1192,7 @@ fn background(
                 Hand::Pan(event.position)
             },
         ));
-        if matches!(root.pages.canvas.mode, Mode::Form(_)) {
+        if matches!(root.pages.canvas.mode, Mode::Form(_) | Mode::Label) {
             super::cancel(root);
             cx.notify();
         }
@@ -1369,7 +1377,7 @@ pub(super) fn render(
     if matches!(root.pages.canvas.mode, Mode::Browse) {
         for line in lines.iter() {
             let from = line.edge(super::board(root).unwrap()).from.clone();
-            let (stop, label) = arrows::target(root, line, window, cx);
+            let (stop, label) = arrows::target(root, line, view, window, cx);
             targets.entry(from).or_default().push(stop);
             labels.extend(label);
         }

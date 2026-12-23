@@ -64,7 +64,7 @@ struct Selection {
 }
 
 enum Selected {
-    Arrow,
+    Arrow(Ends),
     Cards(HashSet<String>),
     Editing(note::State),
 }
@@ -123,7 +123,7 @@ impl Tab {
     }
 
     fn cards(selection: Option<&Selection>) -> Option<&Selection> {
-        selection.filter(|s| !matches!(s.mode, Selected::Arrow))
+        selection.filter(|s| !matches!(s.mode, Selected::Arrow(_)))
     }
 
     fn selected(&self) -> Option<&str> {
@@ -132,7 +132,7 @@ impl Tab {
 
     fn arrow(&self) -> Option<&str> {
         let selection = self.selection.as_ref()?;
-        matches!(selection.mode, Selected::Arrow).then_some(&selection.id)
+        matches!(selection.mode, Selected::Arrow(_)).then_some(&selection.id)
     }
 
     fn suggest(&mut self, shifted: gpui::Point<Pixels>) -> Placement {
@@ -149,7 +149,7 @@ impl Tab {
         };
         let missing = |id: &String| !self.board.card(id).is_some_and(canvas::Card::note);
         match &selection.mode {
-            Selected::Arrow => self.board.edge(&selection.id).is_none(),
+            Selected::Arrow(ends) => ends.edge(&self.board, &selection.id).is_none(),
             Selected::Cards(ids) if !ids.is_empty() => {
                 missing(&selection.id) || ids.iter().any(missing)
             }
@@ -187,6 +187,7 @@ enum Mode {
         focus: bool,
     },
     Form(Form),
+    Label,
 }
 
 #[derive(Clone)]
@@ -216,29 +217,39 @@ struct Form {
 enum Field {
     Name(Option<Box<Note>>),
     Rename,
-    Arrow {
-        from: String,
-        to: String,
-        edge: Option<String>,
-    },
+    Arrow { ends: Ends, edge: Option<String> },
+}
+
+#[derive(Clone, PartialEq)]
+struct Ends {
+    from: String,
+    to: String,
+}
+
+impl Ends {
+    fn edge<'a>(&self, board: &'a Board, id: &str) -> Option<&'a canvas::Edge> {
+        board
+            .edge(id)
+            .filter(|e| e.from == self.from && e.to == self.to)
+    }
 }
 
 impl Field {
-    fn arrow(&self) -> Option<(&str, &str, Option<&str>)> {
+    fn arrow(&self) -> Option<(&Ends, Option<&str>)> {
         match self {
-            Self::Arrow { from, to, edge } => Some((from, to, edge.as_deref())),
+            Self::Arrow { ends, edge } => Some((ends, edge.as_deref())),
             _ => None,
         }
     }
 
     fn label<'a>(&self, board: &'a Board) -> Result<Option<&'a str>, String> {
-        let Some((from, to, Some(id))) = self.arrow() else {
+        let Some((ends, Some(id))) = self.arrow() else {
             return Ok(None);
         };
-        let edge = board.edge(id).filter(|e| e.from == from && e.to == to);
-        Ok(Some(
-            &edge.ok_or("The arrow is no longer on this canvas.")?.label,
-        ))
+        let edge = ends
+            .edge(board, id)
+            .ok_or("The arrow is no longer on this canvas.")?;
+        Ok(Some(&edge.label))
     }
 }
 
@@ -278,43 +289,57 @@ impl State {
     }
 
     fn open_form(&mut self, field: Field, was: String) {
-        if let Some(key) = field.arrow()
-            && let Some(tab) = self.tab_mut()
-            && let Some(i) = tab
-                .labels
-                .iter()
-                .position(|form| form.field.arrow() == Some(key))
-        {
-            self.resume_label(i);
-            return;
-        }
         self.reset();
-        let words = was.clone();
-        self.mode = Mode::Form(Form {
+        let form = Form {
             field,
-            words,
+            words: was.clone(),
             was,
             focus: true,
-        });
+        };
+        let Some(key) = form.field.arrow() else {
+            self.mode = Mode::Form(form);
+            return;
+        };
+        let Some(tab) = self.tab_mut() else { return };
+        // One entry per arrow. The open field and Resume label both use the last one.
+        match tab.labels.iter().position(|f| f.field.arrow() == Some(key)) {
+            Some(i) => tab.labels[i..].rotate_left(1),
+            None => tab.labels.push(form),
+        }
+        self.resume_label();
     }
 
-    fn resume_label(&mut self, i: usize) {
-        self.reset();
-        let tab = self.tab_mut().unwrap();
-        let form = tab.labels.remove(i);
+    fn form_mut(&mut self) -> Option<&mut Form> {
+        if matches!(self.mode, Mode::Label) {
+            return self.tab_mut()?.labels.last_mut();
+        }
+        match &mut self.mode {
+            Mode::Form(form) => Some(form),
+            _ => None,
+        }
+    }
+
+    fn resume_label(&mut self) {
+        let Some(tab) = self.tab_mut() else { return };
+        let Some(form) = tab.labels.last_mut() else {
+            return;
+        };
+        form.focus = true;
         let error = form.field.label(&tab.board).err();
-        if let Some((from, _, id)) = form.field.arrow() {
+        if let Some((ends, id)) = form.field.arrow() {
             tab.selection = match id {
                 Some(id) if error.is_none() => Some(Selection {
                     id: id.to_owned(),
-                    mode: Selected::Arrow,
+                    mode: Selected::Arrow(ends.clone()),
                 }),
-                None if tab.board.card(from).is_some() => Some(Selection::new(from.to_owned())),
+                None if tab.board.card(&ends.from).is_some() => {
+                    Some(Selection::new(ends.from.clone()))
+                }
                 _ => None,
             };
         }
         self.error = error;
-        self.mode = Mode::Form(form);
+        self.mode = Mode::Label;
     }
 
     pub(crate) fn property_reader(&mut self) -> Option<&mut crate::world::Reader> {
@@ -381,6 +406,12 @@ impl State {
     }
 
     fn reset(&mut self) {
+        if matches!(self.mode, Mode::Label)
+            && let Some(tab) = self.tab_mut()
+            && tab.labels.last().is_some_and(|form| form.words == form.was)
+        {
+            tab.labels.pop();
+        }
         self.viewport().cancel_nudge();
         self.set_editor(None);
         self.mode = Mode::Browse;
@@ -598,7 +629,7 @@ impl State {
     }
 
     fn submit(&mut self) -> Result<Option<Box<Note>>, String> {
-        let Mode::Form(form) = &mut self.mode else {
+        let Some(form) = self.form_mut() else {
             return Ok(None);
         };
         let (field, words) = (form.field.clone(), form.words.clone());
@@ -626,10 +657,11 @@ impl State {
                 tab.board.rename(&words)?;
                 self.renamed(&old);
             }
-            (Field::Arrow { from, to, edge }, Some(tab)) => {
+            (Field::Arrow { ends, edge }, Some(tab)) => {
                 if let Some(why) = tab.refresh(true) {
                     return Err(why);
                 }
+                let form = tab.labels.last_mut().unwrap();
                 if let (Some(id), Some(now)) = (&edge, form.field.label(&tab.board)?) {
                     if now != form.was && now != words {
                         now.clone_into(&mut form.was);
@@ -638,8 +670,9 @@ impl State {
                     }
                     tab.board.label(id, &words)?;
                 } else {
-                    tab.board.connect(&from, &to, &words)?;
+                    tab.board.connect(&ends.from, &ends.to, &words)?;
                 }
+                tab.labels.pop();
                 self.resume();
             }
         }
@@ -648,6 +681,7 @@ impl State {
     }
 
     fn refresh(&mut self, outside: bool) -> bool {
+        let labeling = matches!(self.mode, Mode::Label);
         let Some(tab) = self.tab_mut() else {
             return false;
         };
@@ -660,8 +694,9 @@ impl State {
         }
         let lost = selected && tab.selection.is_none();
         if changed
-            && let Mode::Form(form) = &self.mode
-            && let Err(why) = form.field.label(&self.tab().unwrap().board)
+            && labeling
+            && let Some(form) = tab.labels.last()
+            && let Err(why) = form.field.label(&tab.board)
         {
             self.error = Some(why);
         }
@@ -787,28 +822,19 @@ fn cancel(root: &mut SplatRoot) {
     state.resume();
 }
 
-fn escape(root: &mut SplatRoot) {
+fn discard_form(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
-    if let Mode::Form(form) = &state.mode
-        && form.field.arrow().is_some()
-        && form.words != form.was
-        && let Mode::Form(mut form) = std::mem::take(&mut state.mode)
+    if matches!(state.mode, Mode::Label)
+        && let Some(tab) = state.tab_mut()
     {
-        form.focus = true;
-        state.tab_mut().unwrap().labels.push(form);
+        tab.labels.pop();
     }
     cancel(root);
 }
 
 pub(crate) fn takes_escape(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    matches!(
-        root.pages.canvas.mode,
-        Mode::Target
-            | Mode::Form(Form {
-                field: Field::Arrow { .. },
-                ..
-            })
-    ) && board_focus(root).is_some_and(|f| f.contains_focused(window, cx))
+    matches!(root.pages.canvas.mode, Mode::Target | Mode::Label)
+        && board_focus(root).is_some_and(|f| f.contains_focused(window, cx))
 }
 
 fn connect_mode(root: &SplatRoot) -> bool {
@@ -831,8 +857,10 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
         }
         Some(from) => {
             let field = Field::Arrow {
-                from,
-                to: id.to_owned(),
+                ends: Ends {
+                    from,
+                    to: id.to_owned(),
+                },
                 edge: None,
             };
             state.open_form(field, String::new());
@@ -1135,7 +1163,7 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     }
     if !visible {
         state.follow = Default::default();
-        if matches!(state.mode, Mode::Form(_)) {
+        if matches!(state.mode, Mode::Form(_) | Mode::Label) {
             state.reset();
         }
     } else if state.follow.due(true, activated, &root.ctx) && state.refresh(true) {
@@ -1214,7 +1242,7 @@ pub(super) fn render(
         .on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape"
                 && !cx.has_active_drag()
-                && !matches!(&root.pages.canvas.mode, Mode::Form(f) if f.field.arrow().is_none())
+                && !matches!(root.pages.canvas.mode, Mode::Form(_))
             {
                 if root.pages.canvas.viewport().cancel_box() {
                     cx.stop_propagation();
@@ -1232,7 +1260,7 @@ pub(super) fn render(
                     }
                     root.pages.canvas.select(None);
                 } else {
-                    escape(root);
+                    cancel(root);
                 }
                 cx.stop_propagation();
                 cx.notify();

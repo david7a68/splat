@@ -223,7 +223,7 @@ fn arrows_on_the_board() {
                 {"id":"out","fromNode":"mara","toNode":"reach","label":"Owes money to","color":"2"},
                 {"id":"back","fromNode":"reach","toNode":"mara","label":"Visits"},
                 {"id":"lost","fromNode":"mara","toNode":"quay","fromSide":"bottom","toSide":"top","label":"Lost the key to the customs house here"},
-                {"id":"map","fromNode":"reach","toNode":"ledger"},
+                {"id":"map","fromNode":"reach","toNode":"ledger","toEnd":"none"},
                 {"id":"claim","fromNode":"vote","toNode":"guild","label":"Called by"},
                 {"id":"ledger","fromNode":"quay","toNode":"ledger","label":"Holds"},
                 {"id":"sails","fromNode":"ledger","toNode":"ferry","label":"Leaves on"},
@@ -238,6 +238,19 @@ fn arrows_on_the_board() {
             let out = shell.expect_unclipped(OUT);
             let back = shell.expect_unclipped(BACK);
             assert!(back.top() - out.top() >= px(28.) && shell.shows_text("Owes money to"));
+            if shell.size().width == px(1200.) {
+                let picture = shell.screenshot();
+                let scale = picture.width() as f32 / 1200.;
+                let ink = picture.enumerate_pixels().any(|(x, y, pixel)| {
+                    let at = point(px(x as f32 / scale), px(y as f32 / scale));
+                    out.contains(&at)
+                        && [233, 151, 63]
+                            .iter()
+                            .enumerate()
+                            .all(|(i, channel)| pixel[i].abs_diff(*channel) <= 8)
+                });
+                assert!(ink, "the label uses the saved orange");
+            }
             shell.click(OUT);
             let bar = shell.expect_unclipped("Canvas actions");
             assert!(bar.bottom() <= out.top() && !bar.intersects(&back));
@@ -363,7 +376,21 @@ fn arrows_on_the_board() {
                 shell.button_at(at, gpui::MouseButton::Right, Default::default());
                 shell.expect_target("Remove arrow", "the right press chose the visible stroke");
                 shell.expect_unclipped(Query::menu("Edit label"));
+                shell.press("escape shift-f10");
+                shell.expect_unclipped(Query::menu("Edit label"));
                 shell.press("escape");
+                file["edges"] = json!([
+                    {"id":"first","fromNode":"mara","toNode":"reach"},
+                    {"id":"second","fromNode":"mara","toNode":"reach"}
+                ]);
+                write(shell, BOARD, &file.to_string());
+                shell.focus_window_again();
+                shell.click("Card Mara Venn");
+                shell.press("shift-f10 end up up up");
+                shell.expect_unclipped(Query::menu("Edit label · Fallow Reach (2)"));
+                shell.press("down down enter");
+                let board = board(shell);
+                assert!(board.edge("first").is_some() && board.edge("second").is_none());
             }
             count
         },
@@ -2038,10 +2065,12 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     let mut shell = world("world-canvas-labels", 1200., 800.);
     let original = read(&mut shell, BOARD);
     let edit = "Mara Venn → Fallow Reach, Goes home?";
-    // Escape, Cancel, a press on the canvas and another page end the form and write nothing.
+    Board::create(&shell.campaign().path, "Boats").unwrap();
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    // Leave a resumed label by each route. Only explicit Cancel discards it.
     let ends: [fn(&mut Shell); 5] = [
         |shell| shell.press("escape"),
-        |shell| shell.click("Cancel"),
+        |shell| shell.click_through(&["Boats", "Low water"]),
         |shell| shell.click("Card Mara Venn"),
         |shell| {
             let card = shell.expect_unclipped("Card Mara Venn").origin;
@@ -2049,11 +2078,19 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
         },
         |shell| shell.click_through(&["Party", "World"]),
     ];
-    for end in ends {
+    for (i, end) in ends.into_iter().enumerate() {
         shell.click_through(&[edit, "Edit label"]);
-        shell.replace_in("Arrow label (optional)", "Went home");
+        let words = format!("Went home · {i}");
+        shell.replace_in("Arrow label (optional)", &words);
+        shell.press("escape");
+        shell.click("Resume label");
         end(&mut shell);
         shell.expect_no_target("Save label", "the form ends");
+        shell.click_through(&[edit, "Edit label"]);
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard(&words, "the arrow keeps its own words");
+        shell.click("Cancel");
+        shell.expect_no_target("Resume label", "Cancel discards the label");
         assert_eq!(read(&mut shell, BOARD), original);
     }
     for key in ["escape", "tab tab escape", "shift-escape"] {
@@ -2067,6 +2104,23 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
         shell.click("Cancel");
         assert_eq!(read(&mut shell, BOARD), original);
     }
+    // Two unfinished labels, one for an existing arrow and one for a new arrow.
+    shell.click_through(&[edit, "Edit label"]);
+    shell.replace_in("Arrow label (optional)", "At sunrise");
+    shell.press("escape");
+    shell.click_through(&["Card Mara Venn", "Draw arrow", "Card Fallow Reach"]);
+    shell.insert_text("At dusk");
+    shell.press("escape");
+    for (open, words) in [
+        (&[edit, "Edit label"][..], "At sunrise"),
+        (&["Resume label"][..], "At dusk"),
+    ] {
+        shell.click_through(open);
+        shell.press("ctrl-a ctrl-c");
+        shell.expect_clipboard(words, "two arrows with the same ends");
+        shell.click("Cancel");
+    }
+    shell.expect_no_target("Resume label", "both labels were cancelled");
     // The label changes outside while the DM types: Save shows it and keeps the DM's words.
     shell.click_through(&[edit, "Edit label"]);
     shell.replace_in("Arrow label (optional)", "Went home");
@@ -2083,6 +2137,16 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
     assert_eq!(ends, ("mara", "reach", "Went home"));
     shell.click("Undo change to arrow label");
     assert_eq!(read(&mut shell, BOARD), outside);
+    // Reusing an id with a different end must not arm Delete on that connection.
+    shell.click_through(&["Mara Venn → Fallow Reach, Paid in full", "Edit label"]);
+    let changed = outside.replace("\"toNode\":\"reach\"", "\"toNode\":\"quay\"");
+    write(&mut shell, BOARD, &changed);
+    shell.focus_window_again();
+    shell.expect_contains("The arrow is no longer on this canvas.");
+    shell.press("escape delete");
+    assert_eq!(read(&mut shell, BOARD), changed);
+    write(&mut shell, BOARD, &outside);
+    shell.focus_window_again();
     // The arrow goes away outside.
     shell.click_through(&["Mara Venn → Fallow Reach, Paid in full", "Edit label"]);
     shell.replace_in("Arrow label (optional)", "Late");
@@ -2106,6 +2170,15 @@ fn an_arrow_label_is_never_written_over_an_outside_change() {
 fn an_outside_change_of_the_canvas_shows() {
     let mut shell = world("world-canvas-refresh", 960., 640.);
     let original = read(&mut shell, BOARD);
+    shell.click("Card Fallow Reach");
+    let actions = |shell: &mut Shell| {
+        ["Draw arrow", "Remove from canvas"].map(|name| shell.expect_unclipped(name).left())
+    };
+    let before = actions(&mut shell);
+    pan(&mut shell, 0., -60.);
+    shell.expect_unclipped("Show selected card · Fallow Reach");
+    assert_eq!(actions(&mut shell), before);
+    pan(&mut shell, 0., 60.);
     shell.click("Card Mara Venn");
     let area = shell.expect_unclipped("Canvas area");
     pan(&mut shell, 0., -310.);

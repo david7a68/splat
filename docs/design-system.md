@@ -1953,20 +1953,23 @@ the selected title or the keyboard on **Draw arrow** opens the card list. Escape
 space cancels. Put the optional label field near the target. Keep typed words if the file changes.
 Say when the arrow is gone, or show the new label before a second save.
 
-Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink. Use the
+Draw a curve from the sides in the file, or the facing sides, in the file colour or muted ink.
+Omit the arrowhead for `toEnd: "none"`. Use the
 accent for the selected arrow, the one under the pointer and the arrows of selected cards. Separate
 parallel arrows. Centre the label on the curve in Small at every zoom, including Fit. When the curve
 is shorter than the label and arrowhead together, show the label only on hover or selection.
 Every arrow has a 24 px target, even without a label. Click the line or press Space to select it.
 Double-click or Enter edits the label. The bar and menu also offer **Go to target** and **Remove arrow**.
-Delete removes the selected arrow. Escape closes the field. Keep unfinished words with the arrow for
-this session. **Resume label** opens the last unfinished label on this canvas, even if the arrow has gone.
+Delete removes the selected arrow. An arrow keeps its identity only while its ID and both ends match.
+Escape, a click away or leaving the page closes the field. Keep unfinished words with each arrow on
+its canvas for this session. **Resume label** opens the last unfinished label, even if the arrow has gone.
 **Cancel** discards those words. Escape without a field clears the selection.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
 or deliberate jump moves the view. **Cards**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
 Opening the other page goes to the selected card with the least movement needed.
-When the selected title is out of view, the return button in the bar goes back to it. Show a newly added
+When the selected title is out of view, the return button in the bar goes back to it. Reserve its
+space so the other actions stay still. Show a newly added
 card if it is wholly outside the view. Leave the board still for a drop, an edit, Escape, Undo and a
 change on disk. At the edge, bring the open editor inside the view. Keep the other cards in place.
 
