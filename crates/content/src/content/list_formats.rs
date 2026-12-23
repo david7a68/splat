@@ -1440,11 +1440,19 @@ fn resolved_link(target: &Entry, reference: &Value, original: Option<&str>) -> S
             .unwrap_or(&target.name);
         format!("[{label}](splat:{key})")
     } else {
-        format!(
-            "[[{}|{}]]",
-            target.path.trim_end_matches(".md"),
-            target.name
-        )
+        // Compare with the old path so a generated label follows a rename.
+        let label = words(reference, "link")
+            .strip_prefix("[[")
+            .and_then(|link| link.strip_suffix("]]"))
+            .and_then(|inside| {
+                let link = super::links::Inside::of(inside);
+                let path = super::links::LinkText::of(link.target).name;
+                let stem = path.trim_end_matches(".md").rsplit('/').next()?;
+                link.label
+                    .filter(|label| !label.is_empty() && *label != stem)
+            })
+            .unwrap_or(&target.name);
+        format!("[[{}|{label}]]", target.path.trim_end_matches(".md"))
     };
     let backup = if original.is_some() {
         target.key.is_none() || reference.get("key").is_none()
