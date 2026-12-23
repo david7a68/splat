@@ -610,6 +610,43 @@ fn a_cleared_roll_still_has_its_notice_after_the_second_comparison() {
 
 #[test]
 fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
+    // A reload can move the group out of this list. Only its file says what changed since.
+    for (owner, changed_again) in [(None, false), (Some("Gate"), false), (None, true)] {
+        let mut desk = Desk::arena();
+        let (arena, group) = (desk.draft().id, desk.group().id);
+        let gate = Uuid::new_v4();
+        let other = desk
+            .text(ARENA)
+            .replace(&arena.to_string(), &gate.to_string());
+        desk.write("Encounters/Gate.md", &other.replace("Arena", "Gate"));
+        let file = desk.text(RIVALS);
+        let at = file.find("splat_encounter:").unwrap();
+        let link = file[at..].lines().next().unwrap();
+        let new = owner.map_or_else(String::new, |name| format!("splat_encounter: '[[{name}]]'"));
+        let outside = file.replace(link, &new);
+        desk.group().notes.loaded("At the north gate.");
+        desk.write(RIVALS, &outside);
+        desk.refuses();
+        desk.page.disk_choice(group, false);
+        assert_eq!(desk.group().owner(), owner.map(|_| gate));
+        desk.page.back();
+        if changed_again {
+            desk.write(RIVALS, &(outside.clone() + "\nMore words.\n"));
+            assert_eq!(
+                desk.undo("Undo discard of Rivals"),
+                Some(format!(
+                    "{RIVALS} changed again. Check the file before undoing."
+                ))
+            );
+            assert!(desk.text(RIVALS).ends_with("More words.\n"));
+            desk.write(RIVALS, &outside);
+        }
+        assert_eq!(desk.undo("Undo discard of Rivals"), None);
+        assert_eq!(desk.draft().id, arena);
+        assert_eq!(desk.group().notes.as_str(), "At the north gate.");
+        assert_eq!(desk.text(RIVALS), outside);
+    }
+
     for group_first in [true, false] {
         let mut desk = Desk::arena();
         let (arena, group) = (desk.draft().id, desk.group().id);
@@ -864,6 +901,7 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
             let (mut desk, path) = editor.open();
             let id = editor.id(&mut desk);
             let name = editor.doc(&mut desk, |doc| doc.name.clone(), |doc| doc.name.clone());
+            let original = desk.text(path);
             desk.remove(path);
             editor.edit(&mut desk, "My words");
             assert!(!desk.page.save(), "{editor:?}");
@@ -880,6 +918,10 @@ fn a_draft_whose_file_is_gone_can_be_saved_again_or_removed_with_undo() {
                 Editor::Owned => {
                     assert!(desk.draft().groups.is_empty());
                     desk.draft().name = "Pit".into();
+                    desk.write(path, &original);
+                    assert!(desk.undo(&format!("Undo remove {name}")).is_some());
+                    assert!(desk.draft().groups.is_empty());
+                    desk.remove(path);
                 }
                 _ => assert!(!desk.page.editor_open()),
             }

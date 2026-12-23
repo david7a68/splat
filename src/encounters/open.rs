@@ -82,21 +82,22 @@ impl Open {
         group.or_else(|| draft.map(|draft| (draft.key, draft.name.clone())))
     }
 
-    /// A reload can come back only over the clean version it left.
-    fn version(&self, id: Uuid) -> Result<Option<(String, Print)>, String> {
-        fn seen<M: super::Kind>(doc: &Doc<M>) -> Result<(String, Print), String> {
-            if doc.dirty() {
-                return Err("This draft already has newer changes.".into());
-            }
-            Ok((doc.path.clone(), Print::of(doc.source.as_bytes())))
-        }
-        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.id == id) {
-            return seen(&draft.doc).map(Some);
-        }
-        self.groups()
-            .find(|group| group.id == id)
-            .map(seen)
-            .transpose()
+    fn dirty_notes(&self) -> impl Iterator<Item = Uuid> {
+        let own = self.draft.iter().filter(|d| d.doc.dirty()).map(|d| d.id);
+        let groups = self
+            .groups()
+            .filter(|group| group.dirty())
+            .map(|group| group.id);
+        own.chain(groups)
+    }
+
+    fn changed(&self, id: Uuid) -> bool {
+        self.dirty_notes().any(|note| note == id)
+            || self
+                .draft
+                .iter()
+                .flat_map(|d| &d.deleted)
+                .any(|g| g.id == id)
     }
 
     /// `other` holds just the document being exchanged. An absent owned group
@@ -507,6 +508,25 @@ impl Encounters {
         }
     }
 
+    /// A group may have left this encounter when it was reloaded. Check the
+    /// file itself, even if no open editor lists it.
+    fn check_reload(&self, id: Uuid, path: &str, expected: Option<Print>) -> Result<(), String> {
+        let root = &self.active.as_ref().ok_or("Open a campaign first.")?.path;
+        let mut now = disk::read(root, path)?;
+        if now.is_none()
+            && let Some((moved, _)) = self.snapshot.as_ref().and_then(|s| s.own_file(id))
+            && moved != path
+        {
+            now = disk::read(root, moved)?;
+        }
+        if now.map(|text| Print::of(text.as_bytes())) != expected {
+            return Err(format!(
+                "{path} changed again. Check the file before undoing."
+            ));
+        }
+        Ok(())
+    }
+
     /// A disk choice applies to one file. The other forms keep their edits and baselines.
     pub(super) fn take_disk_note(&mut self, id: Uuid) -> Result<(), String> {
         let owner = self.open.id().ok_or("Open the original note first.")?;
@@ -521,23 +541,33 @@ impl Encounters {
             return Ok(());
         }
         let mut old = read.unwrap_or_default();
-        let expected = old.version(id)?;
+        let (path, source) = match (&old.draft, &old.group) {
+            (Some(draft), _) => (&draft.path, Some(&draft.source)),
+            (_, Some(group)) => (&group.path, Some(&group.source)),
+            _ => (
+                &self.group(id).ok_or("Open the original note first.")?.path,
+                None,
+            ),
+        };
+        let path = path.clone();
+        let expected = source.map(|text| Print::of(text.as_bytes()));
         self.open.swap_note(id, &mut old)?;
         let (_, name) = old.title().expect("the note just read");
         let (words, label) = save::discarded(&name, expected.is_none());
         self.acts
             .done(format!("reload:{id}"), words, label, move |world| {
-                if world.owner(id).is_some_and(|who| who != owner) {
+                if world.editors().any(|open| open.changed(id)) {
                     return Err("This draft already has newer changes.".into());
                 }
+                world.check_reload(id, &path, expected)?;
                 if world.open.id() != Some(owner) {
                     world.visit(owner, old.destination(world.open.in_plan), None)?;
                 }
                 if owner != id {
                     world.read_owned_groups();
                 }
-                if world.open.id() != Some(owner) || world.open.version(id)? != expected {
-                    return Err("This note changed again. Open the original version first.".into());
+                if world.open.id() != Some(owner) {
+                    return Err("Open the original note first.".into());
                 }
                 world.open.swap_note(id, &mut old)
             });
@@ -610,18 +640,7 @@ impl Encounters {
 
     /// A change of a draft ends the Undo of its last discard.
     pub(super) fn end_discards(&mut self) {
-        let own = self
-            .open
-            .draft
-            .iter()
-            .filter(|d| d.doc.dirty())
-            .map(|d| d.id);
-        let groups = self
-            .open
-            .groups()
-            .filter(|group| group.dirty())
-            .map(|group| group.id);
-        for id in own.chain(groups) {
+        for id in self.open.dirty_notes() {
             self.acts.changed(format!("reload:{id}"));
         }
         let open = self.open.object().filter(|_| self.open.dirty());
