@@ -627,6 +627,22 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
         "Level 1: 4 of 4 left, Level 2: 2 of 2 left",
     ];
     assert_eq!(asked(&sync), [sides.map(str::to_owned).into()]);
+
+    // Discard takes each level back, so the review names each one, also after its Undo.
+    let level = sync.editor().unwrap().sections[0].things[0].1[0].clone();
+    sync.step(&level, 2);
+    let edited = "Spell slots: Level 1: 2 of 4 left, Level 2: 3 left";
+    assert_eq!(sync.unsent_lines().unwrap(), [edited]);
+    sync.stop();
+    let edits = sync.sheet_edits().unwrap();
+    sync.discard_edits();
+    assert_eq!(sync.unsent_lines(), None);
+    sync.restore_edits(edits);
+    let lines = sync.unsent_lines().unwrap();
+    assert!(
+        lines.len() == 1 && lines[0].starts_with(edited),
+        "{lines:?}"
+    );
 }
 #[test]
 fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {

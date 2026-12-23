@@ -3941,7 +3941,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   `Keep Splat’s value here` when the sheet cannot take it. An unsent count also conflicts when D&D Beyond has
   another limit for it, or none (`Remote::moved_limit`). The question shows the DM's own number (`1 left`) beside
   the sheet's (`2 of 4 left`). Of the slot levels it names each one that the choice settles: another count, or a
-  count that the DM set against another limit. Only the choice sets it against the new limit. A value that D&D
+  count that the DM set against another limit. The list of unsent changes does the same, and names every level
+  after an Undo, until the next read. Only the choice sets the count against the new limit. A value that D&D
   Beyond sends in a wrong form has no control and is named.
 - `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
   that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button
