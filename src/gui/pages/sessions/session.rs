@@ -102,16 +102,17 @@ pub(super) fn render(
     let before = L * if aside { 12. } else { 23. };
     let shares = available - before >= theme::PANEL_MIN_WIDTH;
     let room = if shares { available - before } else { edge };
-    let fault = root.app.sessions.details_fault();
-    let mut last = match fault {
-        // Under the fields, in the place of `Last time`: nothing moves.
-        Some(why) => {
-            let why = kit::text::one_line(Type::Small, colors().result.warning, why);
-            let line = kit::h_flex().min_h(Density::Read.control());
-            Some(line.flex_1().min_w_0().child(why).into_any_element())
-        }
-        None => last.map(|last| last_time(root, last, room, cx)),
-    };
+    // A fault of the fields in the header stands over `Last time`. The line has its room also
+    // without the two, so nothing moves.
+    let fault = root.app.sessions.details_fault().map(|why| {
+        let why = kit::text::one_line(Type::Small, colors().result.warning, why);
+        kit::h_flex().absolute().inset_0().child(why)
+    });
+    let last = last.map(|last| last_time(root, last, room, cx));
+    let last = last.map(|line| line.when(fault.is_some(), |line| line.invisible()));
+    let line = kit::h_flex().relative().min_h(Density::Read.control());
+    let line = line.flex_1().min_w_0().children(last).children(fault);
+    let mut line = Some(line);
     let recordings = recordings_button(root, cx);
     let toolbar = kit::wrapping_row()
         .gap_x(S)
@@ -126,7 +127,7 @@ pub(super) fn render(
         )
         .child(events)
         .children(recordings)
-        .children(last.take_if(|_| shares));
+        .children(line.take_if(|_| shares));
     let top = kit::v_flex().flex_none().w_full().child(toolbar);
     let content_width = if stacked { edge } else { left_width - S };
     let plan_width = if beside { READER_MEASURE } else { edge };
@@ -187,7 +188,7 @@ pub(super) fn render(
     let draft = kit::v_flex()
         .size_full()
         .gap(XS)
-        .children(last.map(|line| kit::flex_row().flex_none().child(line)))
+        .children(line.map(|line| kit::flex_row().flex_none().child(line)))
         .child(writing)
         .child(note_tools(root, NoteView::Page, window, cx));
     let draft = kit::Pane::new("session-draft")
@@ -330,6 +331,11 @@ pub(super) fn note_tools(
 }
 
 const RECORD_POPUP: &str = "record-consent";
+
+/// The question before a recording is open, or opens in this frame.
+pub(super) fn asks_to_record(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    root.app.sessions.asks_to_record || kit::menu::is_open(&RECORD_POPUP.into(), window, cx)
+}
 
 pub(super) fn record_control(
     root: &mut SplatRoot,
@@ -551,7 +557,7 @@ fn last_time(
     last: LastTimeView,
     width: Pixels,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
     let id = last.id;
     let label = last.label;
     let locked = super::locked(root);
@@ -611,7 +617,7 @@ fn last_time(
         false => kit::h_flex().gap_x(if narrow { S } else { L }),
     };
     let line = line.flex_1().min_w_0();
-    line.child(words).children(carry).into_any_element()
+    line.child(words).children(carry)
 }
 
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {

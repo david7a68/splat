@@ -1386,6 +1386,22 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
             shell.press("alt-left");
         }
     }
+    // Forward gives the keyboard back to the field and to the text that had it.
+    shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
+    shell.type_text("Dung");
+    shell.press("alt-left alt-right");
+    shell.type_text("eon");
+    let name = |app: &crate::Splat| app.sessions.gv_new_template_name().map(str::to_owned);
+    assert_eq!(shell.read_app(name).as_deref(), Some("Dungeon"));
+    shell.press("escape");
+    assert_eq!(shell.read_app(name), None, "Escape leaves the form");
+    shell.click_through(&["Customize this template", "Template text"]);
+    shell.press("ctrl-end alt-left alt-right");
+    shell.type_text("Rain");
+    assert!(shell.read_app(|app| {
+        let draft = app.sessions.editor_draft(true).unwrap();
+        draft.body.as_str().contains("Rain")
+    }));
     // Another page keeps no Templates: Session is the note again.
     shell.click_through(&["id:session-actions-button", "Templates", "World", "Session"]);
     assert!(!templates(&mut shell));
@@ -1434,6 +1450,20 @@ fn the_header_keeps_its_place_in_each_state() {
             assert!(full || title.size.width + px(1.) >= whole, "{view}: cut");
             shell.capture_step(&format!("session-header__{view}"));
         };
+        // The first session has no `Last time`, and the line under the date has its room.
+        for list in [false, true] {
+            if list {
+                shell.press("ctrl-\\");
+            }
+            let top = shell.expect_unclipped("Note text").top();
+            shell.click("Edit date");
+            assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
+            shell.replace_in("Date", "wrong");
+            shell.expect_words("Enter a valid date as YYYY-MM-DD.");
+            assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
+            shell.click("Cancel");
+        }
+        shell.press("ctrl-\\");
         state(
             &mut shell,
             "planned",
@@ -1580,6 +1610,7 @@ fn the_list_finds_and_opens_sessions() {
     shell.expect_unclipped(&copy);
     shell.replace_in(field, "ferryman");
     shell.expect_no_target(&copy, "it has other words");
+    shell.expect_unclipped(&format!("{row} · The ferryman · North"));
     shell.capture("session-list__01-search__1200x800");
     shell.press("down enter");
     let ferry = Some(uuid::Uuid::from_u128(70));
@@ -1592,14 +1623,17 @@ fn the_list_finds_and_opens_sessions() {
         80,
         80,
         "Session 80.md",
-        "The [[Reeds|ferryman]] **sleeps**.",
+        "The night guard and the [[Reeds|ferryman]] **sleep**.",
     );
     write(71, 70, "Session 70 (copy).md", "The ferryman rows back.");
     shell.refresh_sessions();
-    shell.expect_unclipped("Session 80: Mill · 2026-02-01 · The ferryman sleeps.");
+    let guard = "Session 80: Mill · 2026-02-01 · …guard and the";
+    shell.expect_unclipped(&format!("{guard} ferryman sleep."));
     shell.expect_unclipped(&format!("{copy} · The ferryman rows back."));
     shell.press("enter");
     assert_eq!(shell.selected_session(), ferry);
+    shell.replace_in(field, "reeds");
+    shell.expect_unclipped(&format!("{guard} Reeds (ferryman) sleep."));
     shell.replace_in(field, "nothing here");
     shell.expect_words("No sessions match. Try fewer words.");
     shell.press("escape");
@@ -2261,13 +2295,19 @@ fn a_live_recording_survives_outside_changes() {
 
 #[test]
 fn a_recorder_that_stops_says_why() {
-    let mut shell = Shell::new("recorder-stops", Seed::Campaign);
+    let mut shell = Shell::small("recorder-stops", Seed::Campaign);
     new_session_on_page(&mut shell, "Camp");
     shell.click_through(&["Record", "Start recording"]);
     shell.choose_menu("Left panel view", "Recordings");
     recorder_health(&mut shell, Health::Stopped("device busy".to_owned()));
     let retry = shell.target_starting("Record again:");
-    shell.click(&retry);
+    // The details form has the header, and the question has its place there too.
+    shell.click_through(&["id:session-actions-button", "Rename…", &retry]);
+    shell.expect_unclipped("Start recording");
+    shell.capture("recording__07-again-during-rename__960x640");
+    shell.click("Not now");
+    shell.expect_no_target("Record this session", "the form has the header again");
+    shell.click_through(&["Cancel", &retry]);
     assert!(!is_recording(&mut shell), "it asks first");
     shell.click_through(&["Start recording", "Stop recording"]);
     shell.expect_no_target(&retry, "the later recording settled it");

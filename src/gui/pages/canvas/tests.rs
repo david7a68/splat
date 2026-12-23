@@ -6,7 +6,9 @@ use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
 };
-use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS,
+};
 use gpui::{point, px};
 use serde_json::json;
 use splat::character::stable_id;
@@ -146,6 +148,9 @@ fn canvas_layout() {
             shell.insert_text("faction");
             let field = shell.expect_unclipped("Find by name, type or file");
             assert!(field.right() < area.right() - SCROLL_BAR_WIDTH);
+            let row = shell.target_starting("Iron Factors · ");
+            let row = shell.expect_unclipped(&row).size.height;
+            assert_eq!(row, Density::Glance.row(), "a row of two lines");
             shell.capture_step("world-canvas__cards");
             shell.press("escape escape");
             shell.click("Add note");

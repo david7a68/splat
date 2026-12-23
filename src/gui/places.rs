@@ -1,23 +1,25 @@
-//! The window's Back and Forward, and the place of the keyboard in each note visited.
+//! The window's Back and Forward, and the place of the keyboard in each visit.
+use crate::Page;
 use crate::gui::{SplatRoot, Surface, kit, pages};
 use crate::history::Step;
 use crate::places::Place;
-use crate::{Page, world::page::View};
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, MouseButton, NavigationDirection, Window, actions};
-use uuid::Uuid;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Visit {
-    page: Page,
-    campaign: Uuid,
-    note: Option<Uuid>,
-    world_view: Option<View>,
-    passage: u64,
+/// A place of the history, as the owner of the keyboard in it.
+#[derive(Clone)]
+struct Visit(Place);
+
+impl PartialEq for Visit {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.is(&other.0)
+    }
 }
 
+/// Where the keyboard was in a visit.
 enum At {
-    WorldText,
+    /// In the text that the page makes anew each time it opens the place: see `focus_text`.
+    Text,
     Control(kit::pane_step::Origin),
 }
 
@@ -28,34 +30,37 @@ pub(super) struct Keyboard {
     lookup: kit::pane_step::Detour<Option<Visit>>,
 }
 
+fn text_has_keyboard(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> bool {
+    match root.app.page {
+        Page::World => root.pages.world.jump.writing(window, cx).is_some(),
+        _ => root.app.sessions.gv_templates_shown() && kit::field::typing(window),
+    }
+}
+
+fn focus_text(root: &mut SplatRoot) {
+    match root.app.page {
+        Page::World => root.pages.world.jump.resume_text = root.app.world_page.selected(),
+        _ => root.pages.sessions.focus_template = true,
+    }
+}
+
 /// Only a page change or a history step gives the keyboard back to where it was in a visit.
 pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let app = &root.app;
-    let (page, world) = (app.page, app.page == Page::World);
-    let here = app.campaigns.active_id().map(|campaign| Visit {
-        campaign,
-        page,
-        note: match page {
-            Page::World => app.world_page.selected(),
-            Page::Sessions => app.sessions.gv_selected(),
-            _ => None,
-        },
-        world_view: world.then(|| app.world_page.view()),
-        passage: if world { app.world_page.passage() } else { 0 },
-    });
+    let here = root.app.place().map(Visit);
     let beside = root.lookup_beside();
     let keyboard = &mut root.keyboard;
-    keyboard.lookup.show(here, beside, &root.focus, window, cx);
-    let last = std::mem::replace(&mut keyboard.last, here);
-    let Some(visit) = here.filter(|_| matches!(page, Page::World | Page::Sessions)) else {
+    let owner = here.clone();
+    keyboard.lookup.show(owner, beside, &root.focus, window, cx);
+    let last = std::mem::replace(&mut keyboard.last, here.clone());
+    let restores = matches!(root.app.page, Page::World | Page::Sessions);
+    let Some(visit) = here.clone().filter(|_| restores) else {
         return;
     };
     let on_page = root.focus.is_focused(window);
-    let recent = &mut keyboard.recent;
     if last != here {
-        let target = recent.iter().find(|(key, _)| *key == visit);
-        match target.filter(|_| on_page) {
-            Some((_, At::WorldText)) => root.pages.world.jump.resume_text = visit.note,
+        let mut recent = keyboard.recent.iter();
+        match recent.find(|(key, _)| *key == visit && on_page) {
+            Some((_, At::Text)) => focus_text(root),
             Some((_, At::Control(origin))) => origin.clone().resume(&root.focus, window, cx),
             None => {}
         }
@@ -64,8 +69,8 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
     if on_page || !root.focus.contains_focused(window, cx) {
         return;
     }
-    let target = if world && root.pages.world.jump.writing(window, cx).is_some() {
-        Some(At::WorldText)
+    let target = if text_has_keyboard(root, window, cx) {
+        Some(At::Text)
     } else if window.last_input_was_keyboard() || kit::field::typing(window) {
         kit::pane_step::Origin::here(window, cx).map(At::Control)
     } else {
@@ -73,6 +78,7 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
         None
     };
     if let Some(target) = target {
+        let recent = &mut root.keyboard.recent;
         recent.retain(|(key, _)| *key != visit);
         if recent.len() > crate::places::KEPT {
             recent.remove(0);

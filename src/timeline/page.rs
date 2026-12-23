@@ -94,7 +94,7 @@ pub fn matching_passage(event: &Event, needle: &str) -> Option<(DetailReveal, St
         return None;
     }
     passages(event).find_map(|(field, text)| {
-        let (at, line) = crate::sessions::folder_read::matching_passage(text, needle, 7)?;
+        let (at, line) = crate::sessions::folder_read::excerpt(text, needle, 7)?;
         let field = match field {
             DetailReveal::Notes(_) => DetailReveal::Notes(at),
             other => other,

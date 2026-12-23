@@ -94,22 +94,34 @@ pub fn search_terms(query: &str, phrase: bool) -> Vec<String> {
     query.split_whitespace().map(str::to_owned).collect()
 }
 
-/// About `width` characters of `words` around the byte `at`, from a word's start, with `…` where
-/// it cuts the words.
+/// About `width` characters of `words` around the byte `at`, with `…` where it cuts the words.
 pub fn cut_around(words: &str, at: usize, width: usize) -> String {
-    if words.chars().count() <= width {
-        return words.to_owned();
+    match words.chars().count() <= width {
+        true => words.to_owned(),
+        false => cut_from(words, at, width / 3, width),
     }
+}
+
+/// About `width` characters of `words`, from `lead` characters or less before the byte `at`. It
+/// starts and ends at a word, and the word at `at` is whole.
+pub fn cut_from(words: &str, at: usize, lead: usize, width: usize) -> String {
     let at = words.floor_char_boundary(at);
-    let before = words[..at].char_indices().rev().nth(width / 3);
+    let before = words[..at].char_indices().rev().nth(lead);
     let start = before.map_or(0, |(back, _)| {
-        let space = words[back..at].find(' ').map_or(0, |space| space + 1);
-        if back > 0 { back + space } else { 0 }
+        let space = words[back..at].find(' ').map(|space| back + space);
+        let space = space.or_else(|| words[..back].rfind(' '));
+        space.map_or(0, |space| space + 1)
     });
-    let shown: String = words[start..].chars().take(width).collect();
+    let limit = words[start..].char_indices().nth(width);
+    let end = limit.map_or(words.len(), |(limit, _)| {
+        let space = words[..start + limit].rfind(' ');
+        let space = space.filter(|space| *space > at);
+        let space = space.or_else(|| Some(at + words[at..].find(' ')?));
+        space.unwrap_or(words.len())
+    });
     let mark = |cut: bool| if cut { "…" } else { "" };
-    let more = start + shown.len() < words.len();
-    format!("{}{}{}", mark(start > 0), shown.trim_end(), mark(more))
+    let shown = words[start..end].trim_end();
+    format!("{}{shown}{}", mark(start > 0), mark(end < words.len()))
 }
 
 pub fn first_found(words: &str, terms: &[String]) -> Option<Range<usize>> {

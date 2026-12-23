@@ -83,7 +83,7 @@ pub(crate) struct Detour<K> {
     open: Option<(K, Option<Origin>)>,
 }
 
-impl<K: Eq> Detour<K> {
+impl<K: PartialEq> Detour<K> {
     pub(crate) fn show(
         &mut self,
         owner: K,

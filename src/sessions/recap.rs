@@ -99,18 +99,40 @@ pub(super) fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
 }
 
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
-    let shown = plain_words(&recap_prose(body, processed)?);
+    let prose = recap_prose(body, processed)?;
+    let shown = plain_words(&prose, 0..prose.len(), false);
     (!shown.is_empty()).then_some(shown)
 }
 
-/// The words that a reader of the Markdown sees.
-pub(in crate::sessions) fn plain_words(markdown: &str) -> String {
-    use pulldown_cmark::{Event, TagEnd};
+/// The words that a reader of the Markdown sees in the bytes `within`. With `targets`, a link that
+/// hides its target names it too: `Reeds (ferryman)`.
+pub(in crate::sessions) fn plain_words(
+    markdown: &str,
+    within: std::ops::Range<usize>,
+    targets: bool,
+) -> String {
+    use pulldown_cmark::{Event, Tag, TagEnd};
 
-    let mut shown = String::new();
-    for (event, _) in splat::content::note_events(markdown) {
+    const CELL: &str = " · ";
+    let (mut shown, mut link) = (String::new(), None);
+    let events = splat::content::note_events(markdown);
+    for (event, _) in events.filter(|(_, at)| within.contains(&at.start)) {
         match event {
             Event::Text(text) | Event::Code(text) => shown.push_str(&text),
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) if targets => {
+                link = Some((shown.len(), dest_url));
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                if let Some((from, target)) = link.take()
+                    && shown[from..] != *target
+                {
+                    shown.insert_str(from, &format!("{target} ("));
+                    shown.push(')');
+                }
+            }
+            Event::End(TagEnd::TableCell) if !shown.is_empty() && !shown.ends_with(CELL) => {
+                shown.push_str(CELL)
+            }
             Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item)
                 if !shown.ends_with('\n') =>
             {
@@ -119,6 +141,7 @@ pub(in crate::sessions) fn plain_words(markdown: &str) -> String {
             _ => {}
         }
     }
+    let shown = shown.trim_end_matches(CELL);
     shown.trim().to_owned()
 }
 
@@ -305,6 +328,53 @@ mod tests {
         }
         let context = recording_context("Session 1", secret, &["- Bridge Ambush".into()]);
         assert!(!context.contains("miller") && context.contains("- Bridge Ambush"));
+    }
+
+    #[test]
+    fn an_excerpt_shows_the_match_in_whole_words_without_marks() {
+        let table = "| Who | Where |\n| --- | --- |\n| @ | North |\n";
+        let long = "Bell ".repeat(40);
+        for (body, needle, shown) in [
+            (
+                "The night guard horse bolts.",
+                "horse",
+                "…night guard horse bolts.",
+            ),
+            ("The lighthousekeeper.", "keeper", "The lighthousekeeper."),
+            (
+                &table.replace('@', "The ferryman"),
+                "ferryman",
+                "The ferryman · North",
+            ),
+            (
+                &table.replace('@', "[[Reeds\\|ferryman]]"),
+                "reeds",
+                "Reeds (ferryman) · North",
+            ),
+            ("> - [ ] **Feed** the horse", "horse", "Feed the horse"),
+            ("# The _horse_", "horse", "The horse"),
+            (
+                "See [[Mill]] and [[Reeds|him]].",
+                "reeds",
+                "…Mill and Reeds (him).",
+            ),
+            (
+                "Ask [him](World/Reeds.md) and [[Reeds]].",
+                "reeds",
+                "Ask him and Reeds.",
+            ),
+            (
+                "Ask [him](World/Reeds.md).",
+                "reeds",
+                "Ask World/Reeds.md (him).",
+            ),
+            ("<!-- horse -->", "horse", "<!-- horse -->"),
+        ] {
+            let found = crate::sessions::folder_read::excerpt(body, needle, 12);
+            assert_eq!(found.unwrap().1, shown, "{body}");
+        }
+        let (at, shown) = crate::sessions::folder_read::excerpt(&long, "bell", 12).unwrap();
+        assert!(at == 0 && shown.ends_with("Bell…"), "{shown}");
     }
 
     #[test]

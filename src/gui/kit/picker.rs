@@ -233,6 +233,16 @@ pub enum Answer {
 type OnPick<V, K> = Rc<dyn Fn(&mut V, Pick<K>, &str, &mut Window, &mut Context<V>) -> Answer>;
 type Alternate<V> = Rc<dyn Fn(&mut V, &str, &mut Window, &mut Context<V>)>;
 
+/// What a row holds. With the density it gives the height of the row, see `Choices::row_height`.
+#[derive(Clone, Copy, PartialEq)]
+enum RowForm {
+    Line,
+    /// One line with its sides, and as many rows as the window has room for.
+    Wide,
+    TwoLines,
+    Command,
+}
+
 /// What a list of choices offers, and what a choice does.
 struct Choices<V: 'static, S: PickerSource<V>> {
     id: ElementId,
@@ -244,10 +254,8 @@ struct Choices<V: 'static, S: PickerSource<V>> {
     alternate: Option<(SharedString, Alternate<V>)>,
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
-    row_height: Pixels,
-    stacked: bool,
-    /// One line for each row, with its sides, and as many rows as the window has room for.
-    wide: bool,
+    density: Density,
+    form: RowForm,
     popup: bool,
 }
 
@@ -263,16 +271,18 @@ impl<V: 'static, S: PickerSource<V>> Choices<V, S> {
             alternate: None,
             start: None,
             on_pick: None,
-            row_height: Density::Read.control(),
-            stacked: false,
-            wide: false,
+            density: Density::Read,
+            form: RowForm::Line,
             popup: false,
         }
     }
 
-    fn stack(&mut self) {
-        self.stacked = true;
-        self.row_height = Density::Glance.row();
+    fn row_height(&self) -> Pixels {
+        match self.form {
+            RowForm::Line | RowForm::Wide => self.density.control(),
+            RowForm::TwoLines => Density::Glance.row(),
+            RowForm::Command => MIN_TARGET,
+        }
     }
 }
 
@@ -326,7 +336,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 
     pub fn density(mut self, density: Density) -> Self {
         self.frame.density = density;
-        self.choices.row_height = density.control();
+        self.choices.density = density;
         self
     }
 
@@ -343,14 +353,14 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     /// Choices of two lines.
     pub fn choices_width(mut self, width: Pixels) -> Self {
         self.choices_width = Some(width);
-        self.choices.stack();
+        self.choices.form = RowForm::TwoLines;
         self
     }
 
     /// Choices of one line with their `sides`, as many as the free height gives.
     pub fn wide_rows(mut self, width: Pixels) -> Self {
         self.choices_width = Some(width);
-        self.choices.wide = true;
+        self.choices.form = RowForm::Wide;
         self
     }
 
@@ -611,7 +621,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             let view = choices.view.read(cx);
             let changed = state.refresh(choices, view);
             let count = state.layout.count();
-            let page = state.list.page(choices.row_height, PAGE);
+            let page = state.list.page(choices.row_height(), PAGE);
             let command = state.list.key(keystroke, count, page, from_field);
             if command.is_some_and(|key| key != ListCommand::Open)
                 && let Some(row) = state.list.active(count)
@@ -704,7 +714,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             })
         };
         let sides = |row: usize| match (layout.slot(row)?, &state.found) {
-            (Slot::Row(at), Some(found)) if choices.wide => {
+            (Slot::Row(at), Some(found)) if choices.form == RowForm::Wide => {
                 Some(choices.source.sides(view, &found.matches, at))
             }
             _ => None,
@@ -747,7 +757,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
         let title = super::text::one_line(Type::Body, c.text, words);
-        let layout = if self.choices.stacked {
+        let layout = if self.choices.form == RowForm::TwoLines {
             v_flex().child(title)
         } else {
             let title = title.when(detail.is_some(), |title| {
@@ -759,7 +769,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         let item = Row::new(child(&self.choices.id, &id), name.clone())
             .raised()
             .listed(super::list::Listed::by_hand())
-            .height(self.choices.row_height)
+            .height(self.choices.row_height())
             .selected(active)
             .on_click(move |_, window, cx| {
                 press.choose(choice.clone(), window, cx);
@@ -899,11 +909,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     }
 
     pub fn stacked(self) -> Self {
-        self.with(Choices::stack)
+        self.with(|choices| choices.form = RowForm::TwoLines)
     }
 
     pub fn compact(self) -> Self {
-        self.with(|choices| choices.row_height = MIN_TARGET)
+        self.with(|choices| choices.form = RowForm::Command)
     }
 
     pub fn wrap_arrows(self, cx: &mut App) -> Self {
@@ -984,15 +994,16 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             return refused;
         }
         let (rows, keys) = (self.clone(), self.clone());
-        let page = match (self.choices.popup, self.choices.wide) {
-            (true, true) => usize::MAX,
-            (true, false) => PAGE,
-            _ => (Density::Read.control() * PAGE as f32 / self.choices.row_height) as usize,
+        let height = self.choices.row_height();
+        let page = match (self.choices.popup, self.choices.form) {
+            (true, RowForm::Wide) => usize::MAX,
+            (true, _) => PAGE,
+            _ => (Density::Read.control() * PAGE as f32 / height) as usize,
         };
         let list = self.state.read(cx).list.draw(
             child(&self.choices.id, "list"),
             format!("{} choices", self.choices.name),
-            self.choices.row_height,
+            height,
             (count, page),
             move |range, _, cx| rows.rows(range, cx),
             move |event, window, cx| {

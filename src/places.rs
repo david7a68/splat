@@ -85,7 +85,7 @@ impl Item {
 }
 
 impl Place {
-    fn is(&self, other: &Self) -> bool {
+    pub(crate) fn is(&self, other: &Self) -> bool {
         self.campaign == other.campaign && self.item.same(&other.item)
     }
 

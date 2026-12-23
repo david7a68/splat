@@ -90,7 +90,7 @@ pub(super) fn render(
     let settings = &root.app.processing;
     let quiet = sessions.stalled_elsewhere().is_some()
         || sessions.notices_elsewhere().next().is_some()
-        || kit::menu::is_open(&"record-consent".into(), window, cx);
+        || super::session::asks_to_record(root, window, cx);
     let recovered = rows.iter().position(|row| sessions.recovers(&row.path));
     let ready = |row: &Recording| {
         !row.has(Made::Summary) && sessions.processing_blocked(row, settings).is_none()

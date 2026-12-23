@@ -146,9 +146,9 @@ pub(super) fn render(
     let open = selected.as_ref().map(|(id, _)| *id).filter(|_| browsing);
     let can_play = sessions.gv_has_draft();
     let compact = page < if live { px(1200.) } else { px(760.) };
-    // The form has the header to itself, but for a live recording.
+    // The form has the header to itself, but for a recording and the question before one.
     let acts = open.filter(|_| !editing);
-    let record = (live || acts.is_some())
+    let record = (live || acts.is_some() || session::asks_to_record(root, window, cx))
         .then(|| kit::title::Action::from(session::record_control(root, compact, window, cx)));
     let mut actions = Vec::new();
     if templates {
