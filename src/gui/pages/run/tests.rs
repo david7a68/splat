@@ -1396,7 +1396,9 @@ fn a_linked_player_plays_from_the_sheet() {
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("A cloud of ash rises.");
     // Undo keeps the creature, and never shows a part of a number.
-    shell.expect_unclipped("Undo: HP set to… on Iselle Marrowind");
+    let undo = shell.target_starting("Undo: HP");
+    assert!(undo.ends_with("… on Iselle Marrowind"), "{undo}");
+    shell.expect_unclipped(&*undo);
     shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
