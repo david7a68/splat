@@ -170,7 +170,7 @@ pub(crate) fn plan_travel_on_new_day(shell: &mut Shell) {
     shell.click("Events");
     shell.click_through(&[
         "id:plan-add-more-button",
-        "Day",
+        "Start Day 1",
         "id:plan-add-more-button",
         "Travel",
     ]);

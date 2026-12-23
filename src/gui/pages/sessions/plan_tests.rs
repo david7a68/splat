@@ -168,9 +168,16 @@ fn the_note_shows_its_plan() {
 fn plan_add_reveals_its_row() {
     let mut shell = Shell::sized("session-plan-reveal", Seed::Campaign, SMALL.0, SMALL.1);
     plan_open(&mut shell, TITLE);
+    for day in 1..=4 {
+        shell.click("id:plan-add-more-button");
+        if day == 1 {
+            shell.capture("session-plan-reveal__00-start-day__960x640");
+        }
+        shell.click(&format!("Start Day {day}"));
+    }
     shell.update_and_notify(|root| {
         let session = root.app.sessions.gv_selected();
-        for _ in 0..12 {
+        for _ in 0..8 {
             root.app.timeline.add(crate::timeline::Kind::Day, session);
         }
     });
@@ -456,6 +463,35 @@ fn plan_events_move_in_the_timeline() {
         shell.expect_no_target("Add to notes: River", &link);
         set_note(shell, &before);
     }
+
+    shell.click_through(&["id:plan-add-more-button", "Start Day 1"]);
+    shell.click_through(&["Rest", "Add long rest to Timeline"]);
+    shell.click_through(&["id:plan-add-more-button", "Major event"]);
+    let timed = |shell: &mut Shell| shell.shows_text("Day 1, 08:00");
+    let after_rest = timed(shell);
+    shell.capture("session-plan-events__after-rest__960x1080");
+    shell.click_through(&["More actions for Major event", "Move up"]);
+    assert_eq!(
+        (after_rest, timed(shell)),
+        (true, false),
+        "the plan follows the rest"
+    );
+
+    let mut narrow = Shell::sized("session-plan-long-day", Seed::Campaign, SMALL.0, SMALL.1);
+    plan_open(&mut narrow, TITLE);
+    let session = narrow.selected_session();
+    narrow.update_app(|app| {
+        use crate::timeline::Kind;
+        let book = &mut app.timeline;
+        book.add(Kind::Day, session);
+        let road = book.add(Kind::Travel, session);
+        book.edit_event(&road, |event| event.duration = "12344 days".into());
+        book.add(Kind::LongRest, session);
+        let id = book.add(Kind::Event, session);
+        book.edit_event(&id, |event| event.title = "Reach the gates".into());
+    });
+    narrow.scroll_into_view("More actions for Reach the gates");
+    narrow.capture("session-plan-long-day__after-rest__960x640");
 }
 
 /// A frame with no change copies no saved run, and a look at the folder reads only new files.

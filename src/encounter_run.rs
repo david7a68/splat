@@ -4243,6 +4243,20 @@ mod tests {
             ("Ashori Deepcut", "Guard")
         );
         assert!(p.named_stat_block() && !p.stat_changes());
+        // An NPC with the numbers of a hero, by hand or linked, is no second player.
+        for fields in [&["splat_party", "splat_character"][..], &["splat_external"]] {
+            let mut hero = creature();
+            for field in fields {
+                hero.fields.insert((*field).into(), "dndbeyond:1".into());
+            }
+            run.add_entry_to_fight(Arc::new(hero), Some(&npc)).unwrap();
+            let p = run.rows().last().unwrap();
+            assert_eq!(
+                (is_player(p), p.max_hp),
+                (false, run.row(3).max_hp),
+                "{fields:?}"
+            );
+        }
     }
 
     #[test]

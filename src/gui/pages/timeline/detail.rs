@@ -5,7 +5,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{DetailReveal, PlaceHelp, Session, saving, short_session};
-use crate::timeline::{Event, Kind, TIME_REPAIR, clock_words, time_warning};
+use crate::timeline::{Event, Kind, Moment, TIME_REPAIR, time_warning};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -171,7 +171,7 @@ fn form(
     let c = colors();
     let focus_title = std::mem::take(&mut root.app.timeline_page.focus_title);
     let event = root.app.timeline.events()[index].clone();
-    let start = root.app.timeline.shape().starts[index];
+    let start = root.app.timeline.shape().times[index];
     let words = event.title.clone();
     let title = event_field(id, "Title", |event| &mut event.title, words, cx)
         .focus(focus_title)
@@ -181,7 +181,7 @@ fn form(
         .w_full()
         .max_w(FORM_WIDTH)
         .child(kit::field("Title", numbered, None, title));
-    let kind = kind_field(root, &event, start, cx);
+    let kind = kind_field(root, &event, cx);
     if event.kind == Kind::Day {
         form = form.child(kind);
     } else {
@@ -259,16 +259,9 @@ fn form(
     form
 }
 
-fn kind_field(
-    root: &mut SplatRoot,
-    event: &Event,
-    start: Option<u64>,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
+fn kind_field(root: &mut SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let owner = event.id.clone();
     if event.run.is_none() {
-        let start = start.filter(|_| event.kind == Kind::Day);
-        let start = start.map(|start| format!("Starts: {}", clock_words(start)).into());
         let kinds = Kind::ALL.iter().map(|kind| (*kind, kind.word()));
         let key = part(&owner, "kind");
         let choice = kit::Dropdown::keyed(key, "Kind of event", kinds, Some(event.kind)).on_select(
@@ -276,7 +269,7 @@ fn kind_field(
                 root.app.timeline.set_kind(&owner, *kind);
             }),
         );
-        return kit::field("Kind", start, None, choice);
+        return kit::field("Kind", None, None, choice);
     }
     let continued = event.sessions().nth(1).is_some();
     let session = match continued {
@@ -305,27 +298,28 @@ fn clock(
     root: &SplatRoot,
     event: &Event,
     index: usize,
-    start: Option<u64>,
+    start: Option<Moment>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::Div> {
     let (day, id) = (event.kind == Kind::Day, event.id.clone());
     if let Some(start) = start.filter(|_| !day) {
-        let starts = kit::secondary_text(format!("Starts: {}", clock_words(start)));
-        let end = match time_warning(event) {
-            Some(warning) => div()
+        let starts = kit::secondary_text(format!("Starts: {}", start.words()));
+        let end = match (time_warning(event), event.minutes()) {
+            (Some(warning), _) => div()
                 .id(part(&id, "time-warning"))
                 .child(kit::text(Type::Small, colors().result.warning, warning))
                 .tooltip(kit::tooltip::tip(TIME_REPAIR.into()))
                 .into_any_element(),
-            None => {
-                let end = clock_words(start.saturating_add(event.minutes()));
+            (None, 0) => return Some(starts.pb(L)),
+            (None, minutes) => {
+                let end = start.after(minutes).words();
                 kit::secondary_text(format!("Ends: {end}")).into_any_element()
             }
         };
         let line = kit::flex_row().flex_wrap().gap(S).pb(L);
         return Some(line.child(starts).child(end));
     }
-    if day && (index == 0 || start != Some(0)) {
+    if day && (index == 0 || start != Some(Moment::Day(1))) {
         return None;
     }
     let book = &root.app.timeline;
