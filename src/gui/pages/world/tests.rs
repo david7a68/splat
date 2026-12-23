@@ -394,6 +394,12 @@ fn world_location_folds_keep_the_list_in_place() {
     shell.expect_unclipped("Expand Town 17");
     assert!(!row_shown(&mut shell, "Keeper 17"));
     assert_eq!(shell.selected_world_note(), Some(child));
+    shell.wait(std::time::Duration::from_millis(150));
+    assert_eq!(
+        shell.selected_world_note(),
+        Some(selected),
+        "folding the parent keeps the step"
+    );
     shell.press("right right");
     let keeper = shell.target_starting("Keeper 17 ·");
     assert_eq!(
@@ -4226,7 +4232,7 @@ fn world_answers_stay_with_their_questions() {
     shell.click("Search the world");
     shell.press("down");
     shell.wait(std::time::Duration::from_millis(150));
-    shell.expect_words("The open draft has unsaved changes.");
+    shell.expect_words("Kept the draft open because it had unsaved changes.");
     shell.expect_unclipped("Save answer to Has Esen arrived?");
     let mut shell = shell.reopen(NAME);
     shell.show_page(Page::World);

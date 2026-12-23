@@ -167,7 +167,9 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
             .as_ref()
             .is_some_and(|id| app.timeline.event_unsaved(id))
         {
-            app.timeline.acts.refuse("This event has unsaved changes.");
+            app.timeline
+                .acts
+                .refuse("Kept the event open because it had unsaved changes.");
             return false;
         }
         true

@@ -631,12 +631,7 @@ fn may_leave(root: &mut SplatRoot) -> bool {
             let id = index.items[at].entry.id;
             page.reader.unsaved(id)
                 || root.pages.world.threads.has_draft(campaign.id, id)
-                || index
-                    .world_checks
-                    .questions
-                    .on(at)
-                    .iter()
-                    .any(|q| page.answer_for(&index, q).is_some())
+                || super::reader::answering(page, &index, at)
         }
         Pane::Checks(View::Questions) => page.has_answers(),
         Pane::Repair => page.open_repair().is_some_and(|repair| repair.dirty()),
@@ -646,7 +641,8 @@ fn may_leave(root: &mut SplatRoot) -> bool {
         _ => false,
     };
     if draft {
-        page.acts.refuse("The open draft has unsaved changes.");
+        page.acts
+            .refuse("Kept the draft open because it had unsaved changes.");
     }
     !draft
 }

@@ -1034,9 +1034,8 @@ impl<V: 'static> Keys<V> {
             && let Some(key) =
                 super::key_table::find(TREE_KEYS, &keystroke.key, keystroke.modifiers, false)
         {
-            let before = self.active(view);
             let taken = self.tree_key(view, tree, key);
-            if self.active(view) != before {
+            if taken {
                 self.after_move(view, window, cx);
             }
             return taken;

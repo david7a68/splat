@@ -19,7 +19,7 @@ use crate::world::reader::LogView;
 use crate::world::texts::{Place, TextState, TextView};
 use crate::world::{InlineField, Nav, Passage, Reader, edit, stories};
 pub(crate) use choices::{creation_place, new_place_choices, place_choices};
-pub(super) use connections::{CONNECTIONS_WIDTH, connections, connections_width};
+pub(super) use connections::{CONNECTIONS_WIDTH, answering, connections, connections_width};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
     px,

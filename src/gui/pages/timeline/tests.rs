@@ -665,7 +665,7 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
         assert_eq!(selected(shell), open);
         let first = ids(shell)[0].clone();
         expect_active(shell, &first);
-        shell.expect_words("This event has unsaved changes.");
+        shell.expect_words("Kept the event open because it had unsaved changes.");
         shell.press("ctrl-s");
     });
     let failed = |shell: &mut Shell| shell.read_app(|app| app.timeline.not_saved());
