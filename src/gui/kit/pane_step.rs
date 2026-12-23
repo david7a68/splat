@@ -49,12 +49,20 @@ const WALK: usize = 4096;
 #[derive(Clone)]
 pub(crate) struct Origin {
     focus: FocusHandle,
+    field: Option<ElementId>,
     writing: bool,
 }
 
 impl Origin {
     pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
         window.focused(cx).map(|focus| Self {
+            field: super::layer::get(window, cx).and_then(|layer| {
+                layer
+                    .panes
+                    .fields
+                    .iter()
+                    .find_map(|(id, field)| (field.focus == focus).then(|| id.clone()))
+            }),
             // A restored form can open before the first frame has a key context.
             writing: focus.is_rendered(window) && super::field::typing(window),
             focus,
@@ -75,7 +83,9 @@ impl Origin {
     }
 
     pub(crate) fn resume(self, page: &FocusHandle, window: &Window, cx: &mut App) {
-        drawn(window, cx, |d| d.back.push((page.clone(), self.focus)));
+        drawn(window, cx, |d| {
+            d.back.push((page.clone(), self.focus, self.field))
+        });
     }
 }
 
@@ -110,6 +120,7 @@ impl<K: PartialEq> Detour<K> {
     pub(crate) fn stands_for(&mut self, control: &FocusHandle) {
         self.control = Some(Origin {
             focus: control.clone(),
+            field: None,
             writing: false,
         });
     }
@@ -153,7 +164,7 @@ struct Field {
 
 #[derive(Default)]
 pub(super) struct Drawn {
-    back: Vec<(FocusHandle, FocusHandle)>,
+    back: Vec<(FocusHandle, FocusHandle, Option<ElementId>)>,
     home: Option<Home>,
     next: Option<ElementId>,
     // A return can outlive the element, for example a value button replaced by its field.
@@ -224,17 +235,17 @@ pub(super) fn field(
             focus: handle.downgrade(),
             caret,
         };
+        for (_, target, name) in &mut d.back {
+            if name.as_ref() == Some(id) {
+                *target = handle.clone();
+            }
+        }
         let old = d.fields.insert(id.clone(), field)?;
         if old.focus == *handle {
             return None;
         }
-        for (_, target) in &mut d.back {
-            if old.focus == *target {
-                *target = handle.clone();
-            }
-        }
         let holder = holder.filter(|holder| old.focus == *holder)?;
-        d.back.push((holder, handle.clone()));
+        d.back.push((holder, handle.clone(), None));
         Some(old.caret)
     })
 }
@@ -270,10 +281,10 @@ pub(crate) fn back(window: &Window, cx: &mut App) -> Option<FocusHandle> {
     let target = drawn(window, cx, |d| {
         d.back
             .iter()
-            .find(|(owner, to)| {
+            .find(|(owner, to, _)| {
                 now.as_ref().is_none_or(|now| now == owner) && to.is_rendered(window)
             })
-            .map(|(_, to)| to.clone())
+            .map(|(_, to, _)| to.clone())
     })?;
     super::focus::restored(&target, window, cx);
     Some(target)

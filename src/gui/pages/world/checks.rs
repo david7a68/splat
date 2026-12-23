@@ -352,8 +352,8 @@ fn found_lines(
     let slot = |line: &Found| (line.page << 32) | line.source.number;
     for (at, line) in lines.iter().enumerate() {
         let excerpt = line.source;
-        let place = slot(line);
-        let link = kit::Link::new(("world-check-line", place), line.words.clone())
+        let place = ("world-check-line", slot(line));
+        let link = kit::Link::new(place, line.words.clone())
             .wrap()
             .on_click(act(cx, move |root, _, index, _, _| {
                 if index.position(id).is_some() {
@@ -530,7 +530,7 @@ fn after_question(next: QuestionStop, window: &gpui::Window, cx: &mut gpui::App)
 
 fn answer_editor(
     draft: &AnswerDraft,
-    (back, next): (QuestionStop, QuestionStop),
+    (question, next): (QuestionStop, QuestionStop),
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
@@ -546,7 +546,7 @@ fn answer_editor(
     let discard =
         move |root: &mut SplatRoot, window: &mut gpui::Window, cx: &mut Context<SplatRoot>| {
             root.app.world_page.discard_answer(id);
-            after_question(back, window, cx);
+            after_question(question.map(|(_, at)| ("world-answer", at)), window, cx);
             cx.notify();
         };
     let empty = words.is_empty();
@@ -564,7 +564,11 @@ fn answer_editor(
         if empty {
             discard(root, window, cx);
         } else {
-            kit::pane_step::request(part("save").into(), window, cx);
+            if kit::field::typing(window) {
+                kit::pane_step::request(part("save").into(), window, cx);
+            } else {
+                after_question(question, window, cx);
+            }
             cx.notify();
         }
     });
@@ -591,7 +595,7 @@ pub(super) fn question_row(
     page: &WorldPage,
     index: &ContentIndex,
     line: &Found,
-    (at, next): (usize, QuestionStop),
+    (question @ (_, at), next): ((&'static str, usize), QuestionStop),
     words: impl IntoElement,
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
@@ -627,12 +631,7 @@ pub(super) fn question_row(
     match answer {
         Some(draft) => kit::v_flex()
             .child(row)
-            .child(answer_editor(
-                draft,
-                (Some(("world-answer", at)), next),
-                focus,
-                cx,
-            ))
+            .child(answer_editor(draft, (Some(question), next), focus, cx))
             .into_any_element(),
         None => row.into_any_element(),
     }

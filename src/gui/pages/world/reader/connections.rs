@@ -75,7 +75,8 @@ pub(super) fn note_questions(
     let title = format!("Answer questions ({})", questions.len());
     let mut section = kit::QuietSection::new(key, title);
     for (row, question) in questions.iter().take(8).enumerate() {
-        let words = kit::Link::new(("world-note-question", row), question.words.clone())
+        let place = ("world-note-question", row);
+        let words = kit::Link::new(place, question.words.clone())
             .wrap()
             .on_click(on_note(
                 cx,
@@ -89,7 +90,7 @@ pub(super) fn note_questions(
             page,
             index,
             question,
-            (row, next),
+            (place, next),
             words,
             focus,
             cx,

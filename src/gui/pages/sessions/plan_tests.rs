@@ -590,6 +590,17 @@ fn plan_events_move_in_the_timeline() {
     shell.click("Undo delete River");
     shell.click("id:nav-Session");
 
+    // The two pages draw the same event field. Each visit keeps its own keyboard.
+    if !shell.has_target("Title") {
+        shell.click(&format!("id:plan-row-{river}"));
+    }
+    shell.click_through(&["Title", "id:nav-Timeline"]);
+    if !shell.has_target("Title") {
+        shell.click(&format!("id:timeline-row-{river}"));
+    }
+    shell.click_through(&["Title", "id:nav-Session"]);
+    shell.expect_focus("Title");
+
     focus_row(shell, &RowId::Event(river.clone()), 0);
     shell.press("alt-up");
     assert_eq!(titles(shell), "River Inn Road");

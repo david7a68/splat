@@ -272,7 +272,7 @@ pub(super) fn list(
         .gap(S)
         .child(kit::text::group_label("Loot", lines.len()))
         .child(actions);
-    let mut body = if mode == Mode::Quick || beside {
+    let mut body = if mode == Mode::Quick {
         kit::v_flex()
     } else {
         list.form(cx)
@@ -389,7 +389,8 @@ fn row(
         .encounters
         .typed(&list.key, &field)
         .map(str::to_owned);
-    let item = matches!(parsed, Loot::Text(_))
+    let item = pending.is_none()
+        && matches!(parsed, Loot::Text(_))
         && catalogue.is_some_and(|catalogue| {
             let one = reward.line(1);
             catalogue.item(&one).is_some() || loot_editor::single_target(&one).is_some()
@@ -475,6 +476,7 @@ fn row(
                 .child(row_menu(id("menu"), &name, items));
         }
         _ => {
+            let active = editing.is_some();
             let (_, count, words) = editing.unwrap_or_else(|| (at, reward.count, reward.line(1)));
             let change = list.edit(cx, move |root, list, words: &str| {
                 let state = list.state(root);
@@ -491,24 +493,27 @@ fn row(
                 page.type_in(&list.key, &field, (!added).then(|| words.to_owned()));
             });
             let leaving = list.clone();
-            let blur = kit::on_act(cx, move |root: &mut SplatRoot| {
+            let finish = move |root: &mut SplatRoot| {
                 let edited = leaving.state(root).editing.take();
                 if edited.is_some_and(|(row, _, words)| row == at && words.trim().is_empty()) {
                     leaving.remove(root, at, "Removed an empty line.".to_owned());
                 }
-            });
+            };
             let mut field = kit::TextField::new(id("line"), words)
                 .name(name.clone())
                 .placeholder("What the party finds")
                 .focus_selected(list.state(root).focus_line.take())
                 .on_change(change)
-                .on_blur(blur);
-            if item {
-                let list = list.clone();
-                let menu = row_menu_button(id("menu"));
+                .on_blur(kit::on_act(cx, finish.clone()));
+            if active {
+                let back = if item {
+                    row_menu_button(id("menu"))
+                } else {
+                    list.id("items")
+                };
                 field = field.on_escape(kit::on_window_act(cx, move |root, window, cx| {
-                    list.state(root).editing = None;
-                    kit::pane_step::request(menu.clone(), window, cx);
+                    finish(root);
+                    kit::pane_step::request(back.clone(), window, cx);
                     cx.notify();
                 }));
             }

@@ -228,12 +228,14 @@ fn close(title: &str, cx: &mut Context<SplatRoot>) -> kit::IconButton {
     .on_click(on_run(cx, leave))
 }
 
-fn leave(run: &mut Run) {
+pub(super) fn leave(run: &mut Run) {
     match run.page.panel {
         Panel::Groups => run.close_arrivals(),
         panel => {
             if panel == Panel::Record {
                 run.follow_with_keyboard();
+            } else if panel == Panel::Conditions {
+                run.page.focus = Some(crate::encounter_run::FocusTarget::Amount);
             }
             run.page.show(Panel::Reference);
         }

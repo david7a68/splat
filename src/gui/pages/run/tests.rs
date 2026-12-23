@@ -186,6 +186,10 @@ fn an_amount_hits_heals_halves_and_comes_back() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("7 ctrl-z");
     assert_eq!(amount(&mut shell), "", "Undo also edits a redirected digit");
+    shell.press("9 c down escape");
+    shell.expect_focus("Amount");
+    assert_eq!(amount(&mut shell), "9");
+    shell.press("ctrl-a backspace");
     assert_eq!(shell.read_run(Run::step_count), steps);
     // Words that do not read stay, with the reason beside them, and change nothing.
     for words in ["1.5", "1 2", "\u{ff11}2", "5-"] {

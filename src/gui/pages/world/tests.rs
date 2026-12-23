@@ -4051,6 +4051,9 @@ fn world_answers_stay_with_their_questions() {
         shell.insert_text(words);
         shell.press("escape");
         shell.expect_focus(&format!("Save answer to {question}"));
+        shell.press("escape");
+        shell.expect_focus(question);
+        shell.expect_unclipped(&format!("Save answer to {question}"));
     }
     shell.expect_no_target("Answer Who sent Ira?", "an answer opens once");
     shell.click("Discard answer to Has Esen arrived?");
