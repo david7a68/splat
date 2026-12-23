@@ -4239,7 +4239,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     let file = session_file(&mut shell);
     let source = crate::world::note_id(&crate::world::indexed_path(&shell.campaign().path, &file));
     let body = format!(
-        "# The crossing\n\n## What happened\n\n[[Quay|The pier]] was empty.\n\n{}[[Quay|The pier]] was empty.\n\nA vesperbell rang.\n\n{}The foxfireglyph glowed.\n\nBeyond the ford.\n\n{}",
+        "# The crossing\n\n## What happened\n\nSilver coins fell.\n\n[[Quay|The pier]] was empty.\n\n{}[[Quay|The pier]] was empty.\n\nA vesperbell rang.\n\n{}The silver key glowed.\n\nBeyond the ford.\n\n{}",
         "Along the road.\n\n".repeat(70),
         "The road grew dark. ".repeat(180),
         "After the crossing.\n\n".repeat(60)
@@ -4309,6 +4309,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     shell.expect_contains("The passage changed.");
 
     // Lookup leaves out the line of the template. It read the note before the campaign got another name.
+    // The row and the reader show the place with all the words, and the session opens there.
     let campaign = shell.campaign();
     let headed = shell.read_app(|app| {
         let note = app.sessions.gv_selected_note().unwrap();
@@ -4322,7 +4323,10 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     });
     shell.show_page(Page::World);
     shell.press("ctrl-k");
-    shell.type_text("foxfireglyph");
+    shell.type_text("silver key");
+    let row = shell.read_app(|app| app.lookup.result_row(0).unwrap());
+    assert!(row.title.ends_with("The crossing"), "{}", row.title);
+    assert!(row.line.unwrap().ends_with("The silver key glowed."));
     let words = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
     let words = words.replace(&*campaign.name, "Ash Coast");
     shell.outside_change_of("Campaign.md", words.as_bytes(), |root| {
@@ -4334,7 +4338,7 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
         let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
         editor.caret(cx)
     });
-    assert_eq!(caret, headed.find("foxfireglyph").unwrap());
+    assert_eq!(caret, headed.find("silver key").unwrap());
 }
 
 fn links_to_missing_headings_end_at_once() {

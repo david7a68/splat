@@ -403,6 +403,22 @@ mod tests {
         entry
     }
 
+    /// The rows of one store.
+    struct Rows<'a>(&'a Store);
+
+    impl Texts for Rows<'_> {
+        fn holding(&self, forms: &[Form], _: Option<&RoaringBitmap>) -> RoaringBitmap {
+            let mut found = RoaringBitmap::new();
+            let add = |id: i64| found.extend(u32::try_from(id));
+            fts::holding(&self.0.db, forms, add).unwrap();
+            found
+        }
+
+        fn vocabulary(&self, read: &mut dyn FnMut(&fts::Vocabulary)) {
+            read(&self.0.vocab);
+        }
+    }
+
     #[test]
     fn a_reopened_store_keeps_its_rows_and_drops_old_words() {
         let dir = tempfile::tempdir().unwrap();
@@ -420,9 +436,9 @@ mod tests {
         let changed = entry("A spell of forgetfulness.");
         let (store, positions) = Store::open(Some(&path), &[(1, &first), (2, &changed)]).unwrap();
         let mut ids = Vec::new();
-        for word in ["result", "forgetfulness"] {
-            let form = Form::Word(word.into());
-            fts::holding(&store.db, &[form], |id| ids.push(id)).unwrap();
+        for query in ["result", "forgetfulenss"] {
+            let found = Shelf::default().search(Asked::read(query), &Rows(&store));
+            ids.extend(found.found().map(i64::from));
         }
         assert_eq!(ids.len(), 1);
         assert!(positions.contains(&(ids[0], 2, letters(&prose(&changed).to_lowercase()))));
@@ -483,7 +499,7 @@ mod tests {
             );
             hits += usize::from(expected != (false, false));
         }
-        assert_eq!(hits, 15);
+        assert_eq!(hits, 16);
         assert!(!hidden.split(',').any(|q| text.contains(q)));
         assert!(text.contains("afterword") && text.contains("%% visible %%"));
         assert!(dir.path().read_dir().unwrap().next().is_none());

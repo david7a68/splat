@@ -560,20 +560,25 @@ impl LibraryIndex {
         });
         let everything = self.place((scope, Section::All));
         // Words find the notes of each source. Facts alone read the shortest list, which can be
-        // the notes of one source.
-        let candidates_in = |list: &[u32]| -> Vec<u32> {
+        // the notes of one source or of one kind.
+        let candidates_in = |scope: Scope| -> Vec<u32> {
             if let Some(answer) = &answer {
                 return answer.found().collect();
             }
+            let section = match kinds.first() {
+                Some(Kind::Entry(section)) => *section,
+                _ => Section::All,
+            };
+            let list = self.place((scope, section));
             let lists = [
-                Some(Postings::one(list)),
+                Some(Postings::one(&list)),
                 self.shelf.facts.filter_candidates(filter),
                 self.shelf.facts.term_candidates(&facts),
             ];
             let shortest = Postings::narrowest(lists, |_| None);
             shortest.expect("the list is a source").into_owned()
         };
-        let candidates = candidates_in(&everything);
+        let candidates = candidates_in(scope);
         let mut found: Vec<(Rank, Origin, u32, u32)> = Vec::new();
         for &candidate in &candidates {
             let at = candidate as usize;
@@ -599,7 +604,7 @@ impl LibraryIndex {
             let kinds = count(&everything, &candidates);
             if found.is_empty() && kinds == 0 && scope != Scope::All {
                 let all = self.place((Scope::All, Section::All));
-                (HiddenBy::Sources, count(&all, &candidates_in(&all)))
+                (HiddenBy::Sources, count(&all, &candidates_in(Scope::All)))
             } else {
                 (HiddenBy::Kind, kinds)
             }

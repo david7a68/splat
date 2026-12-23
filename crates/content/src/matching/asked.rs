@@ -44,9 +44,10 @@ const SIGNS: [char; 5] = [',', '.', ':', '?', '!'];
 pub enum Part {
     /// A word, the start of one, or another form of it.
     Word(String),
-    /// Words that stand together: `dc 15`, or what the DM put in quotes.
+    /// What the DM put in quotes, or a number with its sign: `+1`.
     Together(String),
-    /// A number of an entry, as `cr 3` is, or these words together.
+    /// A number of an entry, as `cr 3` is, or these words together. Another word and a number stand
+    /// apart: `lantern 3` finds `Session 3: The Lantern`.
     Number(Number, Range, String),
 }
 
@@ -134,17 +135,15 @@ fn parts(tokens: &[(String, bool)]) -> Vec<Part> {
     while let Some((token, quoted)) = rest.next() {
         let number = |(next, quoted): &&(String, bool)| {
             let next = next.trim_end_matches(SIGNS);
-            let named = token.chars().all(char::is_alphabetic) && !quoted;
-            Some((named.then(|| Number::range(next))??, next.to_owned()))
+            let (number, word) = Number::named(token).filter(|_| !quoted)?;
+            let range = Number::range(next)?;
+            Some(Part::Number(number, range, format!("{word} {next}")))
         };
         if *quoted {
             parts.push(Part::Together(token.clone()));
-        } else if let Some((range, next)) = rest.peek().and_then(number) {
+        } else if let Some(number) = rest.peek().and_then(number) {
             rest.next();
-            parts.push(match Number::named(token) {
-                Some((number, word)) => Part::Number(number, range, format!("{word} {next}")),
-                None => Part::Together(format!("{token} {next}")),
-            });
+            parts.push(number);
         } else if is_whole(token.trim_end_matches(SIGNS)) {
             let number = token.trim_end_matches(SIGNS);
             parts.push(Part::Together(number.to_owned()));
@@ -221,7 +220,8 @@ mod tests {
             ("lvl 3 spell fire", "Level[level 3] spell fire"),
             ("cr 1/4", "Challenge[cr 1/4]"),
             ("cr 3-5 undead", "Challenge[cr 3-5] undead"),
-            ("DC 15, perception", "[dc 15] perception"),
+            ("DC 15, perception", "dc 15 perception"),
+            ("lantern 3", "lantern 3"),
             ("level 3: fiend", "Level[level 3] fiend"),
             ("potion 2d4", "potion 2d4"),
             ("2 goblins", "2 goblins"),
