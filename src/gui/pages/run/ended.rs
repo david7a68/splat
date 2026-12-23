@@ -326,7 +326,7 @@ pub(crate) fn reward_row(
     let differs = expected.as_ref().is_some_and(differs);
     let pending = expected.as_ref().map_or(0, |rewards| rewards.not_rolled);
     let note = shown.note();
-    let scope = kit::UndoScope::new("run-rewards");
+    let scope = kit::PaneStop::new("run-rewards");
     let review = shown.offer.review();
     let recorded = shown.recorded.as_deref().map(|record| {
         let xp = record.xp.as_deref().unwrap_or("No XP");
@@ -352,7 +352,6 @@ pub(crate) fn reward_row(
         RewardStatus::Available => row.child(xp_choice("run-reward-xp".into(), &shown.offer, cx)),
     };
     if add || shown.undo.is_some() {
-        let order = shown.undo;
         let press = kit::on_window_act(cx, move |root, _, cx| {
             let app = &mut root.app;
             let run = app.encounters.run().filter(|run| run.id() == id);
@@ -382,9 +381,7 @@ pub(crate) fn reward_row(
                     .on_click(move |_, window, cx| press(window, cx)),
             )
         } else {
-            row.child(kit::Undo::new(
-                &scope,
-                order,
+            row.child(kit::undo_button(
                 kit::Button::quiet("run-reward-undo", "Undo add rewards").density(Density::Read),
                 press,
             ))

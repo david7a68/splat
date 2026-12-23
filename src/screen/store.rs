@@ -267,7 +267,7 @@ impl DmScreen {
     pub fn follow(&mut self, root: Option<&Path>, shown: bool, look: bool, ctx: &StateContext) {
         if root != self.root.as_deref() {
             let mut old = std::mem::take(self);
-            old.acts.take_refusal();
+            old.acts.clear();
             let mut others = std::mem::take(&mut old.others);
             if let Some(root) = old.root.clone() {
                 others.insert(root, old);

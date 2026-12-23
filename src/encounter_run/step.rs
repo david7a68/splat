@@ -4,15 +4,13 @@ use super::*;
 /// Each pair is before the act and after it.
 #[derive(Clone, Default)]
 pub(super) struct Step {
-    pub label: String,
-    pub id: u64,
     /// The row whose setup total this step typed.
     pub typed: Option<usize>,
     pub cast: Option<rolling::Cast>,
     /// The attacks and saves whose spell is cast while this step stands.
     pub spells: Vec<u64>,
     /// The numbers that this step applied. Undo gives them back.
-    pub numbers: Vec<dock::Number>,
+    pub numbers: dock::Applied,
     pub file: Option<Arc<[u8]>>,
     /// The rows that the act changed or added.
     pub rows: BTreeMap<usize, [Option<Participant>; 2]>,

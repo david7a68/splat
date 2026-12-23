@@ -167,15 +167,9 @@ pub(crate) fn poll(root: &mut SplatRoot) {
     planner::follow_play(root);
 }
 
-fn acts(
-    root: &SplatRoot,
-    id: &'static str,
-    scope: &kit::UndoScope,
-    cx: &Context<SplatRoot>,
-) -> Vec<AnyElement> {
+fn acts(root: &SplatRoot, id: &'static str, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     kit::acts(
         id,
-        scope,
         root.app.sessions.acts_here(),
         cx,
         |root| &mut root.app.sessions,
@@ -229,6 +223,8 @@ pub(crate) fn with_plan<R>(
         arrivals_open,
         arrivals_source: encounters.run().map(|run| run.source),
         blocked,
+        draft_fight: &|id| encounters.draft_fight(id),
+        fight_blocked: &|id, target| encounters.fight_blocked(id, target),
         run_directory,
         open_encounter: app.timeline.open_id().and_then(|_| {
             let source = encounters.run()?.source;
@@ -386,9 +382,8 @@ fn notes_view(
         } else {
             list::render(root, width, false, cx)
         };
-        let scope = kit::UndoScope::new("session-empty");
-        let footer = acts(root, "session-empty-acts", &scope, cx);
-        let pane = kit::Pane::form("session-empty", &scope)
+        let footer = acts(root, "session-empty-acts", cx);
+        let pane = kit::Pane::form("session-empty")
             .fixed()
             .child(div().flex_1().min_h_0().child(content))
             .messages(footer);

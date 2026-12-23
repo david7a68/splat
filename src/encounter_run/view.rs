@@ -394,7 +394,7 @@ impl Run {
 
     /// What the last step did to the hit points of the row, until the next step.
     pub fn hp_change(&self, row: usize) -> Option<i64> {
-        let step = self.steps.last();
+        let step = self.next_step(false);
         let step = step.filter(|_| self.state.phase == Phase::Running)?;
         let life = |p: &Option<Participant>| {
             let p = p.as_ref()?;

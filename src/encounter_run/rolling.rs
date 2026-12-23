@@ -440,7 +440,7 @@ impl Run {
             return;
         };
         let old = std::mem::replace(&mut armed.id, id);
-        for step in self.steps.iter_mut().chain(&mut self.undone) {
+        for step in &mut self.steps {
             if step.spells.contains(&old) {
                 step.spells.push(id);
             }
@@ -504,7 +504,8 @@ impl Run {
 
     /// A step that stands cast the spell of this attack or save.
     pub(super) fn is_cast(&self, id: u64) -> bool {
-        self.steps.iter().any(|step| step.spells.contains(&id))
+        let mut stands = self.steps.iter().filter(|step| step.applied());
+        stands.any(|step| step.spells.contains(&id))
     }
 
     fn uncast(&self) -> Option<&Armed> {
@@ -524,7 +525,7 @@ impl Run {
         let id = armed.id;
         let command = self.concentration_command(armed.actor, rolls::link_label(&armed.link));
         if command.is_none_or(|command| self.try_command(command))
-            && let Some(step) = self.steps.last_mut()
+            && let Some(step) = self.steps.iter_mut().rfind(|step| step.applied())
         {
             step.spells.push(id);
         }
@@ -762,7 +763,7 @@ impl Run {
         let made = roll(&mut random)?;
         self.state.log.extend(lines(&made));
         self.state.random = random;
-        self.undone.clear();
+        super::ResultOrder::step();
         self.dm_steps += 1;
         self.changed();
         self.error = None;
@@ -2889,6 +2890,8 @@ mod tests {
         log: String,
         /// The press that it ended, and that its Undo gives back. Next turn gives none back.
         ended: Press,
+        /// It dealt the number in Amount, and its Undo puts the targets back.
+        from_amount: bool,
     }
 
     /// The fight as somebody at the table remembers it, beside the run.
@@ -2896,6 +2899,8 @@ mod tests {
         run: Run,
         seed: u64,
         press: Press,
+        /// The press that waits behind Resume.
+        aside: Press,
         presses: usize,
         /// The press of each number. None: the DM typed it, and it is no action's.
         of: BTreeMap<u64, Press>,
@@ -2903,6 +2908,8 @@ mod tests {
         spells: BTreeMap<usize, (usize, String, usize)>,
         steps: Vec<Stood>,
         undone: Vec<Stood>,
+        /// Undo took a number away that waited.
+        lost: bool,
     }
 
     const FULL: i64 = 10_000;
@@ -2934,11 +2941,13 @@ mod tests {
                 run,
                 seed,
                 press: None,
+                aside: None,
                 presses: 0,
                 of: BTreeMap::new(),
                 spells: BTreeMap::new(),
                 steps: Vec::new(),
                 undone: Vec::new(),
+                lost: false,
             }
         }
 
@@ -2985,6 +2994,14 @@ mod tests {
             self.press.filter(|_| own && !taken)
         }
 
+        /// The panel names a row again. An action with no roll goes on there as another press.
+        fn moved(&mut self, before: &[usize]) {
+            let stays = before == [self.run.page.selected] && self.run.save_caster().is_none();
+            if !stays && self.run.armed().is_some() && self.run.strike().is_none() {
+                self.begins();
+            }
+        }
+
         fn act(&mut self) -> &'static str {
             let what = ACTS[self.any(ACTS.len())];
             let (row, yes) = (self.any(3), self.any(2) == 0);
@@ -2995,6 +3012,7 @@ mod tests {
             let waits = run.waits_for(Some(&run.row(row).key)).into_iter();
             let waits: Vec<_> = waits.filter_map(|number| self.deal(number)).collect();
             let was = (run.armed().is_some(), run.strike().map(|strike| strike.row));
+            let before = run.targets();
             let (mut typed, mut deals) = (None, Vec::new());
             match what {
                 "a creature's attack" => self.arm(spear(), 1, false),
@@ -3052,7 +3070,15 @@ mod tests {
                     }
                     self.run.spent_inspiration.clear();
                 }
-                "Undo" => self.run.undo(),
+                "Undo" => {
+                    // A number that comes back is known, but for healing: it is no press's.
+                    typed = Some(None);
+                    // A roll with no target goes with its action. The Log keeps it.
+                    let waits = run.numbers.iter().filter(|it| it.typed || it.row.is_some());
+                    let waits: Vec<_> = waits.map(|number| number.id).collect();
+                    self.run.undo();
+                    self.lost = waits.iter().any(|id| self.run.number_of(*id).is_none());
+                }
                 "Redo" => self.run.redo(),
                 "Next turn" => self.run.next_turn(),
                 "another spell" => self.run.concentrate_on(ACTOR, "Hold Person"),
@@ -3062,21 +3088,19 @@ mod tests {
                     self.run.take_untargeted();
                 }
                 "aside and back" => {
+                    if !was.0 && self.run.waiting.is_some() {
+                        self.press = self.aside;
+                    }
                     self.run.put_action_aside();
                     self.run.resume_action();
                 }
                 "an arrow key" => {
-                    let old = self.run.targets();
                     self.run.step_selection(if yes { -1 } else { 1 });
-                    let stays = old == [self.run.page.selected] && self.run.save_caster().is_none();
-                    let aims = self.run.armed().is_some() && self.run.strike().is_none();
-                    if aims && !stays {
-                        self.begins();
-                    }
+                    self.moved(&before);
                 }
                 _ => {}
             }
-            self.follow(what, was, typed, deals);
+            self.follow(what, was, typed, deals, &before);
             what
         }
 
@@ -3087,12 +3111,17 @@ mod tests {
             (armed, strike): (bool, Option<usize>),
             typed: Option<Press>,
             deals: Vec<(Press, usize, i64)>,
+            before: &[usize],
         ) {
             let count = self.run.step_count();
             match what {
                 "Undo" if count < self.steps.len() => {
                     let step = self.steps.pop().unwrap();
                     self.press = step.ended.or(self.press);
+                    if step.from_amount && step.ended.is_none() {
+                        self.aside = self.press.filter(|_| self.run.waiting.is_some());
+                        self.moved(before);
+                    }
                     self.undone.push(step);
                     for (.., since) in self.spells.values_mut() {
                         *since = count.min(*since);
@@ -3107,11 +3136,13 @@ mod tests {
                     let spells = self.run.rows().iter();
                     let spells = spells.map(|p| p.conc_spell().map(str::to_owned));
                     let ended = armed && self.run.armed().is_none() && what != "Next turn";
-                    let log = self.run.steps.last().map(|step| step.log.1.join(" "));
+                    let log = self.run.next_step(false);
+                    let log = log.map(|step| step.log.1.join(" "));
                     let step = Stood {
                         spells: spells.collect(),
                         log: log.unwrap_or_default(),
                         ended: self.press.filter(|_| ended),
+                        from_amount: what == "Enter" && !deals.is_empty(),
                         ..Stood::default()
                     };
                     let new = count > self.steps.len();
@@ -3121,7 +3152,7 @@ mod tests {
                     }
                 }
             }
-            if self.run.undone.is_empty() {
+            if self.run.next_step(true).is_none() {
                 self.undone.clear();
             }
             for number in &self.run.numbers {
@@ -3139,6 +3170,9 @@ mod tests {
             let now = [0, 1, 2].map(|row| self.run.row(row).hp().unwrap());
             if now != hp {
                 return Err(format!("HP is {now:?}, and the damage gives {hp:?}"));
+            }
+            if self.lost {
+                return Err("Undo takes a number away".into());
             }
             let shares = self.run.amount_shares(None);
             let waits = self.run.waits().chain(&shares);

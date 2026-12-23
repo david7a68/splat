@@ -258,6 +258,7 @@ The tests are in `src/encounter_run/rolling.rs`.
 | Undo of an attack's damage | Rolled, as it was | Its damage again | — | The target as it was, and the damage in Amount, also when it was applied from the row |
 | Apply or Enter, save | Disarms | The change of HP, until the next step | AC returns | Cleared. The caster is selected. One Undo step |
 | Undo of a save's damage | The save again | What Enter gives each target again | Back | Targets, halves and Amount as they were (beside Lookup or Notes, Amount stays empty, as after every step) |
+| Undo of a hit that the DM typed beside the action | Goes on. A save waits behind `Resume` | Unchanged | — | The words, targets and halves of that hit |
 | Undo of another step | Unchanged | Unchanged (rolls are history) | Unchanged | — |
 | Another row, by click or key | An attack that is rolled or done ends | The damage of a hit waits on its row | — | The new row |
 | The next action | That action | The last action's go | Go | The actor is selected |

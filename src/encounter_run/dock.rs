@@ -3,6 +3,7 @@ use super::attack::Enter;
 use super::rolling::{Cast, RowChoice, Share, ask_ruling};
 use super::{Command, FocusTarget, Panel, Run};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -120,6 +121,29 @@ pub struct Number {
 pub(super) struct OpenSave {
     /// A made save can take half of it.
     pub half: bool,
+}
+
+/// Undo returns the original words to Amount or the individual shares to their rows.
+#[derive(Clone, Default)]
+pub(super) enum Applied {
+    #[default]
+    None,
+    Field {
+        number: Number,
+        also: BTreeSet<usize>,
+        shares: BTreeMap<usize, Share>,
+    },
+    Waiting(Vec<Number>),
+}
+
+impl Applied {
+    pub(super) fn all(&self) -> &[Number] {
+        match self {
+            Self::None => &[],
+            Self::Field { number, .. } => std::slice::from_ref(number),
+            Self::Waiting(numbers) => numbers,
+        }
+    }
 }
 
 impl Run {
@@ -375,7 +399,8 @@ impl Run {
         if share == Share::Zero {
             self.let_go(&numbers);
         } else if !numbers.is_empty()
-            && let Err(reason) = self.spend(numbers.clone(), &numbers, None, share)
+            && let Err(reason) =
+                self.spend(Applied::Waiting(numbers.clone()), &numbers, None, share)
         {
             self.error = Some(reason);
             return;
@@ -388,12 +413,12 @@ impl Run {
     /// action that a number belongs to is done, and Undo gives it back too.
     fn spend(
         &mut self,
-        numbers: Vec<Number>,
+        from: Applied,
         shares: &[Number],
         press: Option<Act>,
         share: Share,
     ) -> Result<(), String> {
-        let own = numbers.iter().any(|number| self.is_own(number, press));
+        let own = from.all().iter().any(|it| self.is_own(it, press));
         let cast = own.then(|| self.cast_now());
         let mut commands = Vec::new();
         let (mut cast_now, mut spells) = (Vec::new(), Vec::new());
@@ -411,9 +436,9 @@ impl Run {
             .filter_map(|(caster, spell)| self.concentration_command(self.row_of(caster)?, spell));
         commands.splice(..0, starts.collect::<Vec<_>>());
         self.apply(Command::Several(commands))?;
-        self.let_go(&numbers);
+        self.let_go(from.all());
         if let Some(step) = self.steps.last_mut() {
-            (step.cast, step.spells, step.numbers) = (cast, cast_now, numbers);
+            (step.cast, step.spells, step.numbers) = (cast, cast_now, from);
         }
         if own {
             self.end_cast(true);
@@ -433,20 +458,6 @@ impl Run {
         self.numbers.retain(|number| !numbers.contains(number));
         let own = |cast: &mut Cast| numbers.iter().any(|number| cast.is_of(number.id));
         self.waiting.take_if(own);
-    }
-
-    /// Redo deals the numbers of its step again. None of them waits after it, also when the DM
-    /// changed one since. The shares that the step left on other rows stay.
-    pub(super) fn spend_again(&mut self, numbers: &[Number], whole: Option<u64>) {
-        if numbers.iter().any(|spent| Some(spent.id) == self.dock.held) {
-            self.leave_amount();
-        }
-        let spent = |number: &Number| {
-            let same =
-                |it: &Number| it.id == number.id && (it.row == number.row || whole == Some(it.id));
-            numbers.iter().any(same)
-        };
-        self.numbers.retain(|number| !spent(number));
     }
 
     /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
@@ -480,7 +491,7 @@ impl Run {
         let typed = digit && self.amount_typed();
         let before = if typed { self.amount() } else { "" };
         self.edit_amount(format!("{before}{key}"));
-        self.page.focus = Some(FocusTarget::Amount);
+        self.page.focus = Some(FocusTarget::TypeAmount);
     }
 
     /// The DM changes how much it is. The number still belongs to its attack or save.
@@ -521,6 +532,47 @@ impl Run {
         self.follow_with_keyboard();
     }
 
+    /// Undo gives back the numbers that its step applied. `resume_cast` gives back the action of
+    /// one that has an action. Redo deals them again: none of them waits after it, also when the
+    /// DM changed one since. The shares that the step left on other rows stay.
+    pub(super) fn travel_numbers(&mut self, step: &super::Step, forward: bool) {
+        let numbers = step.numbers.all();
+        if forward {
+            if numbers.iter().any(|it| Some(it.id) == self.dock.held) {
+                self.leave_amount();
+                self.clear_targets();
+            }
+            let whole = matches!(step.numbers, Applied::Field { .. });
+            let same =
+                |it: &Number, spent: &Number| it.id == spent.id && (whole || it.row == spent.row);
+            let stays = |it: &Number| !numbers.iter().any(|spent| same(it, spent));
+            return self.numbers.retain(stays);
+        }
+        let Applied::Field {
+            number,
+            also,
+            shares,
+        } = &step.numbers
+        else {
+            return self.numbers.extend(numbers.iter().cloned());
+        };
+        if step.cast.is_some() {
+            return self.numbers.push(number.clone());
+        }
+        let Some(row) = number.row.as_deref().and_then(|key| self.row_of(key)) else {
+            return;
+        };
+        if self.save_caster().is_some() {
+            self.put_action_aside();
+        } else {
+            self.leave_amount();
+        }
+        self.select(row);
+        self.page.also.clone_from(also);
+        self.dock.shares.clone_from(shares);
+        self.hold(number.clone());
+    }
+
     fn spend_amount(&mut self, number: &Number, press: Option<Act>) -> Result<(), String> {
         let (act, _) = Amount::read(&number.words)?.act(press)?;
         if self.targets().is_empty() {
@@ -529,10 +581,18 @@ impl Run {
         if let Some(reason) = self.pending_save().filter(|_| act == Act::Damage) {
             return Err(reason);
         }
-        // Undo gives back no number that the DM typed beside the actions.
-        let own = self.is_own(number, press).then(|| number.clone());
+        let mut number = number.clone();
+        if !self.is_own(&number, press) {
+            // Healing is not the damage of the action, so the action can still have a number.
+            (number.id, number.spell) = (self.next_id(), None);
+        }
+        let from = Applied::Field {
+            number,
+            also: self.page.also.clone(),
+            shares: self.dock.shares.clone(),
+        };
         let shares = self.amount_shares(press);
-        self.spend(own.into_iter().collect(), &shares, press, Share::Full)
+        self.spend(from, &shares, press, Share::Full)
     }
 
     pub fn amount_refusal(&self) -> Option<&str> {
@@ -714,5 +774,22 @@ mod tests {
         assert_eq!(now(&run), waits, "Undo");
         run.redo();
         assert_eq!(now(&run), (hp - 15, None), "Redo");
+
+        // Undo from another row leaves its number there. Redo spends only the original hit.
+        run.fixture_row(2).temporary_hp = 0;
+        run.select(2);
+        run.edit_amount("3+4".into());
+        let before = run.row(2).hp().unwrap();
+        run.use_amount(None);
+        run.select(0);
+        run.edit_amount("7".into());
+        run.undo();
+        assert_eq!((run.page.selected, run.amount()), (2, "3+4"));
+        assert_eq!(run.unapplied(0).as_deref(), Some("7 damage"));
+        run.select(0);
+        run.redo();
+        assert_eq!(run.row(2).hp(), Some(before - 7));
+        assert_eq!(run.unapplied(2), None);
+        assert_eq!(run.unapplied(0).as_deref(), Some("7 damage"));
     }
 }

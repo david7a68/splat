@@ -445,7 +445,10 @@ fn rules_and_runs_discard_and_undo() {
     shell.click("id:run-folder-discard");
     assert_eq!(folder(&mut shell), saved);
     shell.capture("campaign-rules__03-run-folder-discarded__1200x800");
-    shell.click("Undo discard of run folder");
+    shell.click("Rules and runs");
+    shell.press("ctrl-z");
+    assert_eq!(folder(&mut shell), saved, "the folder is on the other tab");
+    shell.click_through(&["Link and folder", "Undo discard of run folder"]);
     assert_eq!(folder(&mut shell), format!("{saved} 2"));
     shell.click("id:session_folder");
     shell.press("end");
@@ -696,6 +699,23 @@ fn packages_review_and_apply() {
     shell.press("ctrl-s");
     shell.expect_campaign_content();
     recheck(&mut shell);
+    let earlier = shell.add_day_to_undo();
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    std::fs::write(active.path.join(OLD), "Outside edit").unwrap();
+    shell.undo_hidden_write(&earlier, "Campaign → Packages");
+    checked(&mut shell);
+    shell.expect_campaign_content();
+    shell.expect_contains("Undo did not work");
+    shell.press("ctrl-z ctrl-z");
+    assert!(
+        shell.read_app(|app| app.timeline.position(&earlier).is_none()),
+        "skip the refused Apply"
+    );
+    std::fs::remove_file(active.path.join(OLD)).unwrap();
+    shell.click("Undo apply");
+    checked(&mut shell);
+    assert!(active.path.join(OLD).exists());
     shell.click("Apply 1 change");
     checked(&mut shell);
     let spare_rods = |root: &std::path::Path| {

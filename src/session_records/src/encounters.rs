@@ -25,6 +25,13 @@ pub fn file_link(path: &str, name: &str) -> Result<String, String> {
     Ok(format!("[[{target}|{}]]", label.join(" ")))
 }
 
+/// The draft supplies the words on a linked row. Its file still owns the link.
+pub struct DraftFight {
+    pub name: String,
+    pub summary: Summary,
+    pub difficulty: Difficulty,
+}
+
 pub struct PlanFight {
     pub saved: Option<SavedRunInfo>,
     pub id: Uuid,

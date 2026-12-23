@@ -316,6 +316,10 @@ impl Campaigns {
                 "Cleared the campaign name and folder.",
                 "Undo clear",
                 move |page| {
+                    if page.owner != FormOwner::Local || page.fields != Fields::default() {
+                        return Err("Open an empty new campaign form first.".into());
+                    }
+                    page.form_open = true;
                     page.fields = words.clone();
                     page.focus_name = true;
                     Ok(())
@@ -846,9 +850,10 @@ impl Campaigns {
         self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
             self.added = None;
-            if let Some(id) = self.data.active_campaign_id {
-                self.packages.changed(id);
-            }
+            self.acts.clear();
+            self.links.clear();
+            self.forms.clear();
+            self.packages.clear();
         }
         let old = std::mem::replace(&mut self.data, data);
         let ids = old.campaigns.iter().chain(&self.data.campaigns);
@@ -1285,6 +1290,18 @@ mod tests {
             campaigns.cancel_form();
             assert!(campaigns.error().is_none());
         }
+        campaigns.set_form_name("Local draft");
+        campaigns.cancel_form();
+        let clear = campaigns.forms.of("local").unwrap().id;
+        campaigns.start_edit(&owners[1], false);
+        campaigns.set_form_name("South draft");
+        crate::design::acts::undo(&mut campaigns, |c| &mut c.forms, clear);
+        assert_eq!(
+            campaigns.form_words().0,
+            "South draft",
+            "the open form keeps its words"
+        );
+        campaigns.cancel_form();
         // Another program renames North under its open form, and a save of South reads that name.
         campaigns.start_edit(&owners[0], false);
         campaigns.set_form_name("My draft");
