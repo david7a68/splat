@@ -3400,6 +3400,7 @@ fn a_linked_note_is_made_only_by_create() {
     propose(&mut shell, "Change Leader", "Nerava");
     shell.type_in("Place for new note", "Quay");
     shell.press("enter");
+    assert_eq!(current(), original, "the form leaves the source alone");
     let kept = |shell: &mut Shell| {
         let pane = if shell.lookup_open() {
             "lookup-entry"
@@ -3468,6 +3469,7 @@ fn a_linked_note_is_made_only_by_create() {
     shell.expect_world_note(quay, "a kept form lets the reader follow");
     shell.click_starting(bridge);
     kept(&mut shell);
+    assert_eq!(current(), original, "returning leaves the source alone");
     let moved = source.with_file_name("Watch.md");
     std::fs::rename(&source, &moved).unwrap();
     shell.reload_index(Some(watch));
@@ -3480,7 +3482,6 @@ fn a_linked_note_is_made_only_by_create() {
     shell.open_note(watch);
     kept(&mut shell);
     shell.capture("world-link-drafts__returned__1200x800");
-    assert_eq!(current(), original, "the form leaves the source alone");
     let made = dir.join("Captains/Nerava.md");
     assert!(!made.exists(), "only Create and link can make the note");
     let outside = original.replace("Reed", "Finch");
