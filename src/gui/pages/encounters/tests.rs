@@ -392,6 +392,27 @@ fn encounter_list() {
         "the search keeps the rows whose names hold its words, in any case"
     );
     assert_ne!(active(&mut shell).as_ref(), Some(&own));
+    // A creature and the notes find an encounter too, and the row says which words it found.
+    let search = "Search encounters, groups and fights by name";
+    shell.type_in(search, "cinder wolf");
+    assert!(lists(&mut shell, "Bridge Ambush") && !lists(&mut shell, "Shrine of Cinders"));
+    shell.type_in(search, "signal");
+    assert!(!lists(&mut shell, "Bridge Ambush"));
+    assert_eq!(active(&mut shell).unwrap().1, "Shrine of Cinders");
+    let line = "The cultists retreat once the signal fire goes out.";
+    let row = shell.expect_bounds("Select Shrine of Cinders", "the notes find it");
+    let texts = shell.texts();
+    let within =
+        |(text, at): &(String, gpui::Bounds<Pixels>)| text == line && row.contains(&at.center());
+    assert!(
+        texts.iter().any(within),
+        "the row shows the line of the notes"
+    );
+    shell.type_in(search, "shrine signal");
+    assert!(
+        lists(&mut shell, "Shrine of Cinders"),
+        "a word can be in the name, another in the notes"
+    );
     shell.press("escape");
     assert!(lists(&mut shell, "Bridge Ambush"),);
     assert_eq!(
@@ -471,6 +492,11 @@ fn encounter_list() {
     assert!(!shell.read_app(|app| app.encounters.run().is_some()));
     let mut launch = Shell::new("encounter-launch", Seed::Campaign);
     ready(&mut launch);
+    launch.click_starting("Groups ");
+    launch.expect_words("A group is a set of creatures for any fight, for example a town watch.");
+    launch.expect_unclipped("Create a first group");
+    launch.capture("encounter-launch__01-no-groups__1200x800");
+    launch.click_starting("Ready to run ");
     launch.type_in("Search encounters, groups and fights by name", "Shrine");
     launch.press("ctrl-enter");
     assert!(launch.read_app(|app| app.encounters.run().is_some()),);
@@ -509,7 +535,11 @@ fn encounter_list() {
         shell.expect_unclipped("Start fight for Shrine of Cinders");
         shell.click_through(&["Select Bridge Ambush", "Groups"]);
         shell.click_starting("Ready to run ");
-        assert!(shown(&mut shell, paused_notes) && !shown(&mut shell, notes));
+        shell.expect_words("Now");
+        assert!(!shown(&mut shell, paused_notes) && !shown(&mut shell, notes));
+        shell.capture(&format!("encounter-build__01b-paused-now__{w}x{h}"));
+        shell.click("Encounter preparation");
+        assert!(shown(&mut shell, paused_notes));
         shell.capture(&format!("encounter-build__01c-paused-detail__{w}x{h}"));
         shell.click("Search encounters, groups and fights by name");
         shell.press("down");
@@ -2084,6 +2114,10 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
 fn an_encounters_own_groups() {
     let mut shell = Shell::new("encounter-owned-groups", Seed::OwnedGroups);
     ready(&mut shell);
+    shell.expect_words("Groups that can join");
+    shell.expect_words("Shrine Reserve");
+    shell.expect_unclipped("Start fight for Shrine of Cinders");
+    shell.capture("encounter-owned-groups__01-list-with-groups__1200x800");
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
     let hero = shell
