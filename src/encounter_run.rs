@@ -250,7 +250,6 @@ pub struct Run {
     steps: Vec<RunStep>,
     pub added: crate::design::Acts<Run>,
     dm_steps: usize,
-    past_outcomes: Arc<BTreeSet<String>>,
     revision: Revised<u64>,
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
     spent_inspiration: BTreeSet<String>,
@@ -416,7 +415,6 @@ impl Run {
     fn from_state(id: Uuid, source: Uuid, name: String, state: State, details: String) -> Self {
         Self {
             page: RunPage::new(&state.phase),
-            past_outcomes: Arc::new(state.past_outcomes()),
             state,
             unsaved: true,
             name,
@@ -963,7 +961,7 @@ impl Run {
                 Phase::Ended { outcome } => RunState::Ended(outcome.clone()),
             },
             steps: self.dm_steps,
-            past_outcomes: self.past_outcomes.clone(),
+            past_outcomes: self.state.past_outcomes.clone(),
         }
     }
 
@@ -4687,20 +4685,66 @@ mod tests {
         );
         assert_eq!(result(&book, &run), "Won, round 1");
 
-        // Sync brings back an ending after Continue has already saved the round.
+        // Sync brings back an ending after Continue or Undo has saved the round.
         let path = temp.path().join(FILE);
         let ended = fs::read_to_string(&path).unwrap();
         let saved = fs::read(&b).unwrap();
-        for restart in [false, true] {
-            for (old, automatic) in [("Won", true), ("The orcs fled", false)] {
-                for end in [None, Some("Won"), Some("Fled")] {
+        #[derive(Debug, PartialEq)]
+        enum Way {
+            Continue,
+            UndoEnd,
+            UndoEndThenUndoRedoContinue,
+            Restart,
+            OlderFile,
+        }
+        use Way::*;
+        for way in [
+            Continue,
+            UndoEnd,
+            UndoEndThenUndoRedoContinue,
+            Restart,
+            OlderFile,
+        ] {
+            let undo = matches!(way, UndoEnd | UndoEndThenUndoRedoContinue);
+            let outcome = if undo { "Truce" } else { "Won" };
+            let punctuated = format!("{outcome}.");
+            for (old, automatic) in [
+                (outcome, true),
+                ("The orcs fled", false),
+                (&punctuated, false),
+            ] {
+                for end in [None, Some(outcome), Some("Fled")] {
+                    if way == OlderFile {
+                        let mut file: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+                        file["state"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("past_outcomes");
+                        fs::write(&b, serde_json::to_vec(&file).unwrap()).unwrap();
+                    }
                     let mut book = open();
                     let mut run = Run::open(&b, campaign).unwrap();
                     let mut said = run.timeline_fact();
                     run.unend(&mut book);
                     tell(&mut book, &mut said, &mut run);
                     assert_eq!(result(&open(), &run), "Round 1");
-                    if restart {
+                    if undo {
+                        run.play(Command::End(outcome.into()));
+                        tell(&mut book, &mut said, &mut run);
+                        assert_eq!(result(&open(), &run), "Truce, round 1");
+                        run.undo();
+                        tell(&mut book, &mut said, &mut run);
+                        assert_eq!(result(&open(), &run), "Round 1");
+                        if way == UndoEndThenUndoRedoContinue {
+                            run.undo();
+                            tell(&mut book, &mut said, &mut run);
+                            assert_eq!(result(&open(), &run), "Won, round 1");
+                            run.redo();
+                            tell(&mut book, &mut said, &mut run);
+                            assert_eq!(result(&open(), &run), "Round 1");
+                        }
+                    }
+                    if way != Continue {
                         run = Run::open(&b, campaign).unwrap();
                         book = open();
                         said = run.timeline_fact();
@@ -4722,7 +4766,7 @@ mod tests {
                     } else {
                         format!("{old}, round 1")
                     };
-                    assert_eq!(result(&open(), &run), expected, "{restart} {old} {end:?}");
+                    assert_eq!(result(&open(), &run), expected, "{way:?} {old} {end:?}");
                     fs::write(&b, &saved).unwrap();
                     fs::write(&path, &ended).unwrap();
                 }

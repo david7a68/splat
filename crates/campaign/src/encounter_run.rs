@@ -28,12 +28,6 @@ pub const NOBODY_ACTS: &str =
 pub const NOBODY_ELSE: &str = "The fight needs another participant that can take a turn.";
 
 const TURN: &str = "’s turn.";
-const END: &str = "Ended in round ";
-const OUTCOME: &str = " Outcome: ";
-
-fn needs_period(outcome: &str) -> bool {
-    !outcome.is_empty() && !outcome.ends_with(['.', '?', '!'])
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -537,6 +531,9 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<String>,
     pub phase: Phase,
+    /// Exact outcomes the Timeline can still hold, even after Undo removed the log entry.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub past_outcomes: Arc<BTreeSet<String>>,
     pub log: Vec<String>,
     pub last_change: Option<String>,
     pub random: Random,
@@ -774,40 +771,15 @@ impl State {
         self.phase = Phase::Ended {
             outcome: outcome.clone(),
         };
-        let mut entry = format!("{END}{}.", self.round);
+        let mut entry = format!("Ended in round {}.", self.round);
         if !outcome.is_empty() {
-            entry.push_str(OUTCOME);
-            entry.push_str(&outcome);
-            if needs_period(&outcome) {
+            Arc::make_mut(&mut self.past_outcomes).insert(outcome.clone());
+            entry.push_str(&format!(" Outcome: {outcome}"));
+            if !outcome.ends_with(['.', '?', '!']) {
                 entry.push('.');
             }
         }
         Ok(entry)
-    }
-
-    /// Earlier endings survive Continue in the saved log. The current ending
-    /// still has its exact words in the phase.
-    pub fn past_outcomes(&self) -> BTreeSet<String> {
-        let endings = self.log.iter().rev().filter_map(|line| {
-            let (round, rest) = line.strip_prefix(END)?.split_once('.')?;
-            round.parse::<u64>().ok()?;
-            Some(rest)
-        });
-        let mut outcomes = BTreeSet::new();
-        let current = usize::from(matches!(self.phase, Phase::Ended { .. }));
-        for words in endings
-            .skip(current)
-            .filter_map(|line| line.strip_prefix(OUTCOME))
-        {
-            // The log adds a period unless the outcome already ends in punctuation.
-            if let Some(bare) = words.strip_suffix('.')
-                && needs_period(bare)
-            {
-                outcomes.insert(bare.to_owned());
-            }
-            outcomes.insert(words.to_owned());
-        }
-        outcomes
     }
 
     pub fn continue_fight(&mut self) -> Result<String, String> {
@@ -972,6 +944,13 @@ impl SavedRun {
             return Err("Saved run state is invalid; its file has not been changed.".into());
         }
         let state = &mut saved.state;
+        // A run saved before outcomes were kept still has its current ending.
+        if let Phase::Ended { outcome } = &state.phase
+            && !outcome.is_empty()
+            && state.past_outcomes.is_empty()
+        {
+            Arc::make_mut(&mut state.past_outcomes).insert(outcome.clone());
+        }
         if state.phase != Phase::Setup && state.count.is_none() {
             state.count = Some(state.total(state.order[state.cursor]));
         }
