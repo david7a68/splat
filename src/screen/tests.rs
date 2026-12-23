@@ -307,7 +307,7 @@ fn a_line_between_tiles_moves_them_together() {
         desk.screen.place_tile(&desk.key(tile), place).unwrap();
     }
     let low = Place::new(0, 3, Span { cols: 4, rows: 3 }).unwrap();
-    let low = Tile::new("low".into(), low, vec![Tab::new("c", Kind::Due)]);
+    let low = Tile::new("low".to_owned(), low, vec![Tab::new("c", Kind::Due)]);
     let new = New::Tile {
         tile: low,
         beside: None,
