@@ -1794,7 +1794,9 @@ mod tests {
         run.undo();
         assert_eq!(health(&run, 0), whole, "Undo takes back the damage");
         assert!(run.state().log.contains(&line), "the roll stays in the Log");
+        let before = ResultOrder::latest();
         run.roll_dice("1d6").unwrap();
+        assert!(ResultOrder::latest() > before && run.redo_label().is_none());
         assert!(run.last_log().ends_with("= 5."), "the dice go on");
         let log = run.log_len();
         assert!(run.roll_dice("1d").is_err());
@@ -2848,6 +2850,23 @@ mod tests {
     /// Act 1, act 2 on the same value, then Undo: never an older sheet's value.
     #[test]
     fn a_sheet_update_ends_the_steps_that_touched_its_row() {
+        let (mut run, _, max) = matched_with_sheet(5);
+        for row in [0, 0, 0, 1] {
+            run.play(Command::Damage(row, 1));
+        }
+        let hit = run.last_log().clone();
+        let hp = health(&run, 1);
+        for _ in 0..4 {
+            run.undo();
+        }
+        let at = run.log_len();
+        read_sheet(&mut run, max, 8);
+        run.redo();
+        assert_eq!(run.row(0).hp(), Some(max - 8));
+        assert_eq!(health(&run, 1), hp);
+        assert_eq!(run.state().log[at], hit);
+        assert!(run.redo_label().is_none());
+
         let dir = tempfile::tempdir().unwrap();
         let (mut run, name, max) = matched_with_sheet(5);
         run.play(Command::Damage(1, 1));

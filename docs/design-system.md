@@ -264,7 +264,7 @@ Read the part's doc comment and its callers. See
 | --- | --- | --- |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws refusals with their retry direction, the newest result and the older ones of an `Acts` store | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing | Identify the owner, the page and when the detour is open |
@@ -380,7 +380,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Part | Call | Use |
 | --- | --- | --- |
 | Action handler | `on_act(cx, change)`, `clicked(cx, change)`, `on_edit(cx, change)`, `on_window_act(cx, act)` | Use `on_act` for Enter or Escape, `clicked` for a button and `on_edit` for a value. Each requests a frame. Use `on_window_act` to move focus or handle a key that can do nothing. Its handler calls `cx.notify()` when needed |
-| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks an Undo or Redo, or leaves out some objects. See [Messages and results](#messages-and-results) |
+| Results (`acts`) | `acts(id, acts, cx, world, store)`, `acts::guarded(…, Guard { blocked, allow })` | The lines of an `Acts` store. `guarded` also blocks each Undo, or leaves out some objects. See [Messages and results](#messages-and-results) |
 | Save row (`acts`) | `SaveBar::new(id, label, &Save).key(bool).local_draft().on_save(f).on_discard(f).on_cancel(f)` | The state, Discard or Cancel, and Save. See [The save row](#the-save-row) |
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
@@ -916,9 +916,9 @@ other actions, such as `Update N links`. Closing a message leaves its step avail
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
 A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
 takes back the newest change that still applies. A scene task names its scene. Check that one scene
-and one task still match. A step that fails leaves the key order.
-Keep the reason and the retry button until dismissed. A refused Redo offers `Redo`. Check the object, dependencies and drafts
-before writing. Keep later words. An action with no Undo asks first.
+and one task still match. A refused or locked step leaves the key order. Give the reason.
+A refused Undo keeps its button for another try. A refused Redo leaves only the reason.
+Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
 
 For a note, compare what the act wrote with the note before the act and the note now.
 Keep separate edits, down to words on the same line of prose. Keep each property and list item with its indented lines.

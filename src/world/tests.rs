@@ -398,6 +398,9 @@ fn later_words_meet_a_note_step_in_either_direction() {
             } else {
                 (written, hob())
             };
+            if let Lookup(_) = later {
+                desk.put(HOB, &format!("{now}Later words.\n"));
+            }
             desk.load();
             let mut lookup = desk.lookup();
             let path = desk.dir.path().join(HOB);
@@ -411,7 +414,7 @@ fn later_words_meet_a_note_step_in_either_direction() {
                     lookup.press_change(field.key());
                     lookup.set_field_text(field, "wounded");
                     desk.reader.texts().set_drafts(lookup.draft_uses());
-                    (field != Status).then_some(back)
+                    (field != Status).then(|| back + "Later words.\n")
                 }
                 Outside => {
                     desk.put(HOB, &now.replace("calm", "angry"));
@@ -454,10 +457,11 @@ fn later_words_meet_a_note_step_in_either_direction() {
                     assert_eq!(desk.read(HOB), words);
                 }
                 None => {
-                    assert!(
-                        why.is_some_and(|why| why.contains(HOB)),
-                        "{later:?}, redo {redo}"
-                    );
+                    let why = why.expect("the step must be refused");
+                    assert!(why.contains(HOB), "{later:?}, redo {redo}: {why}");
+                    if let Lookup(Status) = later {
+                        assert!(why.contains("Status"));
+                    }
                     assert_eq!(disk(), before);
                 }
             }

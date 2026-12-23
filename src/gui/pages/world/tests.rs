@@ -2512,11 +2512,13 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     std::fs::write(&file, &outside).unwrap();
     shell.press("ctrl-shift-z");
     assert_eq!(read_note(&file), outside);
-    shell.expect_unclipped("Redo change to Status");
-    shell.capture("world-status-autosave__01-retry-redo__1200x800");
+    shell.expect_contains("Finch.md changed. Nothing was put back.");
+    shell.expect_no_target("Undo change to Status", "a refused Redo has no button");
+    shell.capture("world-status-autosave__01-refused-redo__1200x800");
     std::fs::write(&file, &saved).unwrap();
-    shell.click("Redo change to Status");
-    assert_eq!(read_note(&file), watching);
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    assert_eq!(read_note(&file), saved);
 }
 
 #[test]

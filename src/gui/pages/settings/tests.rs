@@ -41,14 +41,23 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     use crate::gui::pages::run::tests_open::{open_saved, start};
     let mut shell = Shell::new("settings-fight-lock", Seed::Groups);
     let original = shell.campaign().id;
+    let day = shell.add_day_to_undo();
     let removed = shell.read_app(|app| app.campaigns.all()[2].clone());
     shell.update_app(|app| app.campaigns.remove_from_splat(removed.id));
     start(&mut shell, "Encounters/Shrine of Cinders.md");
     open_saved(&mut shell, crate::fixtures::RUN);
+    let reason = shell.read_app(|app| app.blocked_switch().unwrap());
+    shell.click("id:nav-Timeline");
+    shell.press("ctrl-z");
+    shell.expect_contains(&removed.name);
+    shell.press("ctrl-z");
+    shell.expect_contains(reason);
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
     shell.click("Settings");
     shell.screen_reader();
     let undo = format!("Undo remove {}", removed.name);
-    let reason = shell.read_app(|app| app.blocked_switch().unwrap());
     assert_eq!(shell.accessible("Button", &undo)["description"], reason);
     remote_list(&mut shell);
     shell.click(&format!(

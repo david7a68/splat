@@ -62,23 +62,16 @@ pub fn guarded<'a, W: ?Sized + 'static>(
         };
         let mut message = Message::new(tone, words);
         if let Some(label) = &act.undo {
-            let (verb, label) = if !act.applied() {
-                ("Redo", label.replacen("Undo", "Redo", 1))
-            } else {
-                ("Undo", label.clone())
-            };
-            let button = Button::quiet(named("undo"), verb)
+            let button = Button::quiet(named("undo"), "Undo")
                 .name(label.clone())
-                .hint(label)
+                .hint(label.clone())
                 .density(Density::Read);
             let press = super::on_act(cx, move |root| {
                 if allow(root) {
                     undo(world(root), store, order);
                 }
             });
-            let button = super::undo_button(button, press)
-                .when(!act.applied(), |button| button.icon(icons::REDO));
-            message = message.action(button.blocked(blocked));
+            message = message.action(super::undo_button(button, press).blocked(blocked));
         }
         for (label, run) in act.offers.clone() {
             message = message.action(
