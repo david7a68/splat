@@ -147,6 +147,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         keys.iter()
             .copied()
             .map(|key| {
+                // These fights have a path detail. For a folder or number that is
+                // part of the title, use Detail::Suffix so a long title cannot hide it.
                 let (words, detail) = fight(key);
                 kit::PickerRow {
                     key,
@@ -243,6 +245,8 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .dialog_origin
         .show((), gallery.dialog, &page, window, cx);
     let page = root.gallery().page;
+    // For a long list shown in a picker, keep this scope and register tabs::menu_row
+    // with the count, chosen index and same handler. Canvas does this at narrow widths.
     let tabs = kit::Segmented::new("g-pages", ["Controls", "List and editor"], page).on_select(
         kit::on_edit(cx, |root, at: &usize| root.gallery_mut().page = *at),
     );
@@ -423,6 +427,8 @@ fn controls<V: Host>(
     };
     let choices = row()
         .child(
+            // A popup blocks pane steps. For actions that stay beside a selection,
+            // use menu::floating_bar instead, as on a canvas.
             kit::MenuButton::new(
                 "g-menu",
                 kit::Button::quiet("g-menu-button", "Packages").icon(icons::DOWN),
