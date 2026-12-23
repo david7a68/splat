@@ -920,10 +920,9 @@ and one task still match. A refused or locked step leaves the key order. Give th
 A refused Undo keeps its button for another try. A refused Redo leaves only the reason.
 Check the object, dependencies and drafts before writing. Keep later words. An action with no Undo asks first.
 
-For a note, compare what the act wrote with the note before the act and the note now.
-Keep separate edits, down to words on the same line of prose. Keep each property and list item with its indented lines.
-Keep entries under their heading.
-If the edits overlap or the place is unclear, leave the note alone and say why.
+A later edit in the same paragraph, row or property stops the step. Keep each entry under its
+heading, each list row with its children and each property with all its lines. If the place is
+unclear, leave the note alone and say why.
 Use `file_act::put_back` to prepare the text. Check every file before writing the batch.
 For a whole file, `FileAct::swap` checks its current bytes or absence in each direction.
 
@@ -2924,7 +2923,7 @@ blocks the act.
 
 **Results.** Each act on the plan leaves one result in the footer of **Events**, with an Undo that names it. An act on
 the note reads the file first, saves the DM's words, and changes one fragment. The latest act has the
-button. The keys reach earlier acts on the same note. Undo and Redo keep later edits to other words.
+button. The keys reach earlier acts on the same note. Undo and Redo keep later edits to other rows.
 When a line changed since the row was drawn, the act changes nothing and says so.
 
 ### Party bar

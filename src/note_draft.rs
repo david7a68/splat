@@ -810,15 +810,5 @@ mod tests {
         assert_eq!(draft.body.as_str(), "Three");
         assert!(draft.undo_act(&second).is_some() && draft.undo_act(&first).is_some());
         assert_eq!(draft.body.as_str(), "One");
-
-        let mut draft =
-            Draft::of_text(Path::new("Road.md"), Plain, None, "Find the map.\n".into()).unwrap();
-        let link = draft.act(None, "Find the [[map]].\n", false);
-        typed(&mut draft, "Seek  the [[map]].\n");
-        let redo = draft.undo_act(&link).unwrap();
-        assert_eq!(draft.body.as_str(), "Seek  the map.\n");
-        typed(&mut draft, "Seek  the map.\nAt dawn.\n");
-        draft.undo_act(&redo).unwrap();
-        assert_eq!(draft.body.as_str(), "Seek  the [[map]].\nAt dawn.\n");
     }
 }

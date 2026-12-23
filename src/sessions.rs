@@ -30,7 +30,6 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::{Entry, links};
-use splat_content_ui::note_draft::headings::item_end;
 pub use splat_content_ui::note_draft::headings::{
     Heading, HeadingKey, Headings, Kind, Section, SharedHeadings, headings,
 };
@@ -877,6 +876,20 @@ fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
 fn task_text(words: &str) -> &str {
     let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
     words[..end].trim_end()
+}
+
+fn item_end(lines: &[&str], at: usize) -> usize {
+    let mut end = at + 1;
+    for (number, line) in lines.iter().enumerate().skip(at + 1) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) {
+            break;
+        }
+        end = number + 1;
+    }
+    end
 }
 
 pub struct StoryTask {
