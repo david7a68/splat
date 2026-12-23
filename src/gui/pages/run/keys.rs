@@ -24,12 +24,12 @@ kit::key_table::actions! {
         Escape [Chord::Plain("escape")] =>
             "Leave the amount on its row, close Conditions, stop the armed action or return to the current turn",
         Conditions [Chord::Plain("c")] =>
-            "Conditions for the keyboard row. Move with arrows or type the first letters. Enter changes one and closes, Space keeps them open",
+            "Conditions for the keyboard row, or for all targets when it is one. Move with arrows or type the first letters. Enter changes one and closes, Space keeps them open",
         Concentration [Chord::Alt("c")] => "Mark or clear concentration",
         Cast [Chord::Alt("s")] =>
             "Cast the keyboard row\u{2019}s concentration spell that rolls nothing; again for the next",
         Absent [Chord::Alt("a")] => "Mark absent or present. At 0 HP: skip or keep the turns of a monster",
-        Effect [Chord::Plain("e")] => "Effect on the keyboard row",
+        Effect [Chord::Plain("e")] => "Effect on the keyboard row, or on all targets when it is one",
         Remove [Chord::Plain("delete")] =>
             "With the keyboard in the list: remove the row from the fight",
         Hit [Chord::Plain("i")] => "Make the attack a hit",

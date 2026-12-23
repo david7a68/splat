@@ -2754,11 +2754,20 @@ Setup's HP messages. One `Dismiss` ends all that can be dismissed. A refusal and
 one message.
 
 **The card** pins the selected participant's name, HP, side and `Edit` at the top, then Amount, then
-Conditions, Concentrate and Effect. The sheet or stat block scrolls between these and the dice. While an action
-is armed, the panel stays on the actor. When the target is another row, the identity line says
-`Action by <name>`.
+Conditions, Concentrate and Effect, then the place of the action with its verdict. A rule parts these from the
+creature that acts. Under the rule stands one line with its AC, saves and speed, then its sheet or stat block,
+which scrolls. A stat block opens at its actions the first time in a fight, and later where the DM left it.
 
-**One subject.** Amount, Conditions, Edit and Effect are always about the creature that the panel names.
+Each number stands under the name of its own creature (`Run::card_apart`). While an action has another target,
+the top is about the target, with its AC (`AC 13 · Bite by Cinder Wolf 1`), and the name of the actor comes first
+in the line over its stat block. Beside Lookup the actor's name comes before its actions. The help on how to use
+an action shows until the first one of the fight. The place of the action keeps its room, so that a click on an
+action or a target moves nothing.
+
+**One subject.** Amount, Conditions, Edit and Effect are always about the creature that the panel names. With
+several targets the title counts them (`4 targets`), and a condition or an effect goes to each of them as one
+step, as the damage does (`Run::subjects`). A condition that only some have says `2 of 4 targets`, and a press
+gives it to the others. Edit and Concentrate wait for one creature.
 A key or a menu that opens one of them for another row selects that row (`Run::bring`). An action that waits
 for its saves is put aside then, with `Resume <action>`.
 

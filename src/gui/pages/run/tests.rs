@@ -307,7 +307,39 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         aim(&mut shell),
     );
     let marked = "Deafened · Prone · Paralyzed · Restrained".to_owned();
-    assert_eq!(after, (marked, Panel::Reference, held), "conditions by key");
+    assert_eq!(
+        after,
+        (marked, Panel::Reference, held.clone()),
+        "conditions by key"
+    );
+    // They go to each target, as the damage does. The one that has it keeps it, and one Undo takes
+    // back what the act gave.
+    let both = |shell: &mut Shell| [&*name, CASTER].map(|name| states(shell, name));
+    let before = both(&mut shell);
+    assert_eq!(before[0], before[1]);
+    give(&mut shell, CASTER, "Frightened");
+    let one = both(&mut shell);
+    shell.press("c");
+    whole(
+        &mut shell,
+        &["Selected: 2 targets", "Conditions for 2 targets"],
+    );
+    shell.expect_words("1 of 2 targets");
+    shell.capture("encounter-run__08-conditions-for-two-targets__1200x800");
+    shell.press("f enter e");
+    shell.type_text("Bless 10 rounds");
+    shell.press("enter enter");
+    for states in both(&mut shell) {
+        assert!(
+            states.contains("Frightened") && states.contains("Bless 10"),
+            "{states}"
+        );
+    }
+    on_run(&mut shell, |run| {
+        run.undo();
+        run.undo();
+    });
+    assert_eq!((both(&mut shell), aim(&mut shell)), (one, held));
     let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
         shell.press(keys);
         let p = row(&mut shell, &name);

@@ -47,6 +47,14 @@ pub fn other_effects(
         .collect()
 }
 
+/// One act on each of the rows, as one step.
+pub fn on_each(mut commands: Vec<Command>) -> Command {
+    match commands.len() {
+        1 => commands.remove(0),
+        _ => Command::Several(commands),
+    }
+}
+
 fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
     let mut names = p.conditions.iter().map(super::Condition::name);
     let exhausted = names.any(|name| exhaustion(name).is_some());
@@ -421,6 +429,20 @@ impl Run {
         rows.filter(|index| self.is_target(*index)).collect()
     }
 
+    /// The rows that Conditions and Effect change: each target, else the row that the panel names.
+    pub fn subjects(&self) -> Vec<usize> {
+        match self.several() {
+            Some(_) => self.targets(),
+            None => vec![self.page.selected],
+        }
+    }
+
+    /// How many creatures the panel is about, if more than one. Edit is about one.
+    pub fn several(&self) -> Option<usize> {
+        let count = self.targets().len();
+        (count > 1 && !self.page.corrects(self.page.selected)).then_some(count)
+    }
+
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
         self.share(row).of(amount)
     }
@@ -522,7 +544,18 @@ impl Run {
         };
         let typed = self.typed(key, Field::Effect).unwrap_or_default().trim();
         let typed = typed.to_owned();
-        let command = other_effect_command(&self.rows()[index], index, typed.clone());
+        // A target that has the condition keeps it.
+        let read = super::Condition::read(&typed);
+        let has = |c: &super::Condition| c.name().eq_ignore_ascii_case(read.name());
+        let mut rows = self.subjects();
+        rows.retain(|row| read.is_effect() || !self.rows()[*row].conditions.iter().any(has));
+        if rows.is_empty() {
+            rows.push(index);
+        }
+        let commands = rows.into_iter();
+        let commands =
+            commands.map(|row| other_effect_command(&self.rows()[row], row, typed.clone()));
+        let command = on_each(commands.collect());
         if !typed.is_empty()
             && let Err(why) = self.apply(command)
         {

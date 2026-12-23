@@ -580,6 +580,7 @@ impl Run {
         let target = rolled.filter(|armed| armed.actor == actor);
         let target = target.map(|_| self.page.selected);
         self.leave_amount();
+        self.page.acted = true;
         if self.page.selected != actor {
             self.select(actor);
         }
@@ -803,6 +804,13 @@ impl Run {
         let actor = self.dock.armed.as_ref().map(|armed| armed.actor);
         let actor = self.existing(actor);
         actor.unwrap_or(self.page.selected)
+    }
+
+    /// The creature of the card and its actions, when the panel's title does not name it: the
+    /// title names its target, or counts them.
+    pub fn card_apart(&self) -> Option<usize> {
+        let row = self.panel_row();
+        (row != self.page.selected || self.several().is_some()).then_some(row)
     }
 
     pub fn player(&self, row: usize) -> bool {

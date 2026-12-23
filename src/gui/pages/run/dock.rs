@@ -20,7 +20,16 @@ pub(super) fn render(
     let c = colors();
     let index = run.page.selected;
     let p = &run.rows()[index];
-    let title = p.shown_name();
+    // Of several targets the panel names none as the one. What acts on one creature waits then.
+    let several = run.several();
+    let count = several.map(|count| crate::design::count(count, "target", "targets"));
+    let title = count.clone().unwrap_or_else(|| p.shown_name());
+    let names = several.map(|_| {
+        let names = run.targets().into_iter();
+        let names: Vec<_> = names.map(|row| run.rows()[row].shown_name()).collect();
+        names.join(", ")
+    });
+    let one = several.map(|_| "Choose one creature first.");
     let compact = run.page.hide_panel;
     let elsewhere = !compact && panel != Panel::Reference;
     let narrow = compact || width < px(404.0);
@@ -115,7 +124,8 @@ pub(super) fn render(
         .flex_wrap()
         .when(compact, |row| {
             let hp = splat_party::party_bar::known;
-            let health = format!("{} HP", crate::design::fraction(hp(p.hp()), hp(p.max_hp)));
+            let health = || format!("{} HP", crate::design::fraction(hp(p.hp()), hp(p.max_hp)));
+            let health = names.clone().unwrap_or_else(health);
             row.child(
                 kit::v_flex()
                     .flex_1()
@@ -142,19 +152,17 @@ pub(super) fn render(
     if compact {
         return controls.child(first).child(second).children(hint);
     }
-    let side = crate::design::reader::human_label(&p.side);
-    let actor = run.panel_row();
-    let kind = crate::library::creature::stat_identity(&p.definition);
-    let identity = if actor != index {
-        format!("Action by {}", run.rows()[actor].shown_name())
-    } else if kind.is_empty() {
-        side
-    } else {
-        format!("{side} · {kind}")
-    };
+    let identity = run.acted_on().or(names).unwrap_or_else(|| {
+        let side = crate::design::reader::human_label(&p.side);
+        match crate::library::creature::stat_identity(&p.definition) {
+            kind if kind.is_empty() => side,
+            kind => format!("{side} · {kind}"),
+        }
+    });
     let correcting = run.page.panel == Panel::Record;
     let correct = kit::Button::quiet("run-edit", "Edit")
         .density(Density::Read)
+        .blocked(one)
         .selected(correcting)
         .on_click(on_run(cx, move |run| {
             if correcting {
@@ -166,11 +174,12 @@ pub(super) fn render(
                 run.page.wants_side_closed = true;
             }
         }));
-    let life = super::roster::life(run, index, theme::RUN_REGULAR, None);
+    let life = several.is_none();
+    let life = life.then(|| super::roster::life(run, index, theme::RUN_REGULAR, None));
     let heading = kit::h_flex()
         .gap(theme::S)
         .child(name(Type::Title))
-        .child(life)
+        .children(life)
         .child(correct);
     let line = kit::text::one_line(Type::Small, c.muted, identity.clone()).italic();
     controls
@@ -181,7 +190,10 @@ pub(super) fn render(
                 .relative()
                 .map(kit::selected_look)
                 .child(heading)
-                .child(super::cut("run-identity", line, identity)),
+                .child(kit::target(
+                    super::cut("run-identity", line, identity.clone()),
+                    identity,
+                )),
         )
         .child(first)
         .child(second)
@@ -342,11 +354,16 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     let p = &run.rows()[index];
     let keys = !narrow && !run.page.lookup_open && run.key_row() == index;
     let open = run.page.panel == Panel::Conditions;
+    let several = run.several();
+    let who = several.map_or_else(
+        || "this participant".to_owned(),
+        |count| format!("{count} targets"),
+    );
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .icon(icons::OUTLINE)
         .density(Density::Read)
-        .name("Conditions for this participant")
-        .hint("Conditions for this participant (C)")
+        .name(format!("Conditions for {who}"))
+        .hint(format!("Conditions for {who} (C)"))
         .when(keys, |button| button.key("C"))
         .selected(open)
         .on_click(on_run(cx, move |run| {
@@ -365,7 +382,8 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     .reserve_label("Concentrating")
     .icon(icons::CONCENTRATING)
     .density(Density::Read)
-    .selected(on)
+    .selected(on && several.is_none())
+    .blocked(several.map(|_| "Choose one creature first."))
     .hint(format!(
         "{action} concentration (Alt+C). It records your ruling only."
     ))
@@ -381,7 +399,10 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
 }
 
 fn effect_line(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let name = run.rows()[index].shown_name();
+    let name = run.several().map_or_else(
+        || run.rows()[index].shown_name(),
+        |count| format!("{count} targets"),
+    );
     let hint = format!("Effect on {name}, such as Bless 10 rounds");
     kit::v_flex()
         .min_h(Density::Read.control())
