@@ -1521,6 +1521,15 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     assert!(beside(&mut shell));
     shell.type_text("c");
     assert_eq!(shell.read_app(scene).as_deref(), Some("Meet Maraabc now"));
+    // A selection grows from the end that the DM moves.
+    shell.press("ctrl-a");
+    shell.type_text("Mara");
+    shell.press("shift-left shift-left");
+    shell.resize(1200., 800.);
+    shell.press("shift-left");
+    shell.type_text("X");
+    assert_eq!(shell.read_app(scene).as_deref(), Some("MX"));
+    shell.resize(1920., 1080.);
     assert_eq!(note_words(&mut shell), note);
     shell.press("ctrl-k");
     shell.click_through(&["id:session-actions-button", "Templates", "New template"]);

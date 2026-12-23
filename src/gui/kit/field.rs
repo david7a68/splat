@@ -85,7 +85,8 @@ impl<M: InputModeKind> FieldState<M> {
 /// one, so the id has no path: each field has an id of its own on its page.
 #[derive(Default)]
 pub(super) struct Names {
-    now: Option<(WeakFocusHandle, ElementId, Range<usize>)>,
+    /// With its selection, and whether the caret is at the start of it.
+    now: Option<(WeakFocusHandle, ElementId, (Range<usize>, bool))>,
     /// The field that a way back asks for.
     pub(super) wanted: Option<ElementId>,
     /// This frame drew that field, or the one with the keyboard, anew. It takes the keyboard after
@@ -116,7 +117,8 @@ fn keyboard<M: InputModeKind>(
         input.update(cx, |input, cx| input.focus(window, cx));
     }
     let keyboard = input.read(cx).focus_handle(cx);
-    let caret = input.read(cx).selected_range();
+    let words = input.read(cx);
+    let caret = (words.selected_range(), words.is_selection_reversed());
     let holder = window.focused(cx);
     let names = names(window, cx);
     if holder.as_ref() == Some(&keyboard) {
@@ -130,8 +132,8 @@ fn keyboard<M: InputModeKind>(
         let input = input.clone();
         names.anew = Some(Rc::new(move |window, cx| {
             input.update(cx, |input, cx| {
-                if let Some(caret) = caret.clone() {
-                    input.set_selected_range(caret, cx);
+                if let Some((range, reversed)) = caret.clone() {
+                    input.set_selected_range_with_direction(range, reversed, cx);
                 }
                 input.focus(window, cx);
             });
