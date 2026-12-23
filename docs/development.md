@@ -272,7 +272,7 @@ whether a modal layer is open (the close prompt, the copy dialog, a kit dialog o
 `root.page_width(window, cx)` is the page's own width: the window less the rail, the side panel and the
 page's sides. `rail_width` and `side_width` are the shell's columns in this frame. Never compute them from
 the rail or panel tokens: the DM can drag both. The touchpad speed (Settings → Campaigns and account →
-Touchpad) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
+This computer) scales every touchpad scroll in the window (`gui::touchpad`), so a page does nothing for it.
 
 On Session, `PanelState` tracks the left panel and `Agenda` tracks **Events**
 in the draft. The list and title picker both use `choose_draft` so changing notes keeps
@@ -327,7 +327,7 @@ arguments it needs:
 | `poll` | each frame, before anything draws |
 | `render_page` | the page shown, inside the page's `M`/`S` padding |
 | `keys` | the page's keys on the page area |
-| `new_item` | the page's Ctrl+N |
+| `claim_new` | each frame, for a page whose Ctrl+N is not the main act of a `kit::Header` |
 | `save_key` | Ctrl+S, after the side panel |
 
 The shell (`src/gui/mod.rs`) draws the rail, the Settings and Campaign headers and tabs, the touchpad

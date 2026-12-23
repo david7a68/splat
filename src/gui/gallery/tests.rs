@@ -7,7 +7,34 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         shell.capture_layout("gallery-controls");
-        shell.expect_unclipped("Open dialog");
+        let header = shell.expect_unclipped("Page header");
+        for part in [
+            "Open dialog",
+            "id:page-more-button-Kit gallery",
+            "id:g-sort-button",
+        ] {
+            let part = shell.expect_unclipped(part);
+            assert!(header.top() <= part.top() && part.bottom() <= header.bottom());
+        }
+        // Each act of the header answers, from the row or from `⋯`.
+        let more = "id:page-more-button-Kit gallery";
+        for (act, way) in [
+            ("Quiet act", more),
+            ("Rare act", more),
+            ("By name", "id:g-sort-button"),
+            ("Ready", "id:g-state-trigger"),
+            ("Files to fix", "2 files need fixing"),
+        ] {
+            if act == "Files to fix" || !shell.has_target(act) {
+                shell.click(way);
+            }
+            if act != "Files to fix" {
+                shell.click(act);
+            }
+            shell.expect_words(&format!("Last action · {act}"));
+        }
+        shell.press("ctrl-n");
+        shell.click("id:g-keep-editing");
         shell.expect_unclipped("id:g-picker-rematch");
         shell.click("List and editor");
         shell.capture_layout("gallery-editor");
