@@ -16,7 +16,8 @@ Enter the shell before running Cargo, including `cargo metadata`. Nix checks the
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
 under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family,
 exposes the headless platform callbacks below and lets a test window attach a renderer
-before its first screenshot. The [GPUI Kit patch](../nix/gpui-base.patch)
+before its first screenshot. A list made with `ListState::new_with_height_hint` reuses the
+initial height estimates on resize until a reset or splice changes its rows. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
 text area on whole character boundaries. It passes a field’s warning to the accessible description
@@ -140,8 +141,10 @@ patch digest, source trees, executables and exit codes. The label defaults to th
 
 On a verified offload run the scheduler compares the input digests before the command.
 The shell checks the listed files against the checkout's Cargo cache. It discards workspace
-outputs if a file disappeared, a changed input has an old timestamp, or the cache lacks a
-record. Use the checkout's default target directory. Test both checks with
+outputs if a changed input has an old timestamp or the cache lacks a record, and adds a line
+with the time and the reason to `target/.splat-cleans.log`. Cargo finds a deleted file by its
+name, so a build script must name each file it reads, not only the folder. Use the checkout's
+default target directory. Test both checks with
 `devenv shell -- python3 scripts/test_red_run.py`.
 
 ## Build layout
