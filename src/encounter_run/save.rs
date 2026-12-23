@@ -299,7 +299,7 @@ impl Run {
     }
 
     pub(super) fn push_step(&mut self, label: String, step: Step) {
-        self.steps.retain(RunStep::on_branch);
+        self.steps.retain(RunStep::applied);
         if self.steps.len() == UNDO_LIMIT {
             self.steps.remove(0);
         }
@@ -322,59 +322,44 @@ impl Run {
         });
     }
 
-    pub(super) fn last_applied(&self) -> Option<&RunStep> {
-        self.steps.iter().rev().find(|step| step.applied())
+    pub(super) fn next_step(&self, redo: bool) -> Option<&RunStep> {
+        RunStep::next(self.steps.iter(), redo)
     }
 
     pub fn strip_undo(&self) -> Option<ResultOrder> {
-        let step = self.last_applied()?;
+        let step = self.next_step(false)?;
         (self.state.phase == Phase::Running && step.words == NEXT_STEP).then_some(step.id)
     }
 
-    pub fn next_action(&self, redo: bool) -> Option<(ResultOrder, &str)> {
-        // A fight's older deltas depend on its newest one. Other stores can still proceed.
-        let (id, words, step) = RunStep::next(self.steps.iter(), redo, None)?;
-        step.refused.is_none().then_some((id, words))
+    pub fn next_action(&self, redo: bool) -> Option<crate::design::acts::Choice> {
+        // Older fight deltas depend on this one. Its button can retry a refused write.
+        self.next_step(redo)
+            .filter(|s| s.refused.is_none())
+            .map(|s| s.choice(""))
     }
 
     pub fn take_action(&mut self, id: ResultOrder) -> Option<String> {
-        self.error = self.travel(id, true).err();
+        self.error = self.travel(id).err();
         self.error.clone()
     }
 
     pub fn undo(&mut self) {
-        if let Some((id, _, _)) = RunStep::next(self.steps.iter(), false, None) {
-            self.take_action(id);
+        if let Some(step) = self.next_step(false) {
+            self.take_action(step.id);
         }
-    }
-
-    pub fn undo_button(&mut self) {
-        if let Some(step) = self.last_applied() {
-            self.error = self.travel(step.id, false).err();
-        }
-    }
-
-    fn redo_step(&self) -> Option<(ResultOrder, &str)> {
-        if let Some((id, label, _)) = RunStep::next(self.steps.iter(), true, None) {
-            return Some((id, label));
-        }
-        // The Redo button can also reverse the most recent Undo button press.
-        let (id, _, step) = RunStep::next(self.steps.iter(), false, None)?;
-        (!step.applied()).then_some((id, &step.words))
     }
 
     pub fn redo(&mut self) {
-        if let Some((id, _)) = self.redo_step() {
-            self.take_action(id);
+        if let Some(step) = self.next_step(true) {
+            self.take_action(step.id);
         }
     }
 
-    pub(super) fn travel(&mut self, id: ResultOrder, key: bool) -> Result<(), String> {
-        self.steps.retain(RunStep::live);
+    pub(super) fn travel(&mut self, id: ResultOrder) -> Result<(), String> {
         let at = self
             .steps
             .iter()
-            .position(|s| s.owns(id))
+            .position(|s| s.id == id)
             .ok_or("That fight step is no longer available.")?;
         let mut step = self.steps.remove(at);
         let forward = !step.applied();
@@ -388,7 +373,7 @@ impl Run {
             self.steps.insert(at, step);
             return Err(why);
         }
-        step.moved(key.then_some(id));
+        step.moved();
         step.file = file;
         self.unsaved = self.storage.is_none();
         // A number stays with its row: the row can go, and Setup can choose another one.
@@ -470,17 +455,18 @@ impl Run {
     }
 
     pub fn last_step(&self) -> Option<&str> {
-        self.last_applied().map(|step| step.words.as_str())
+        self.next_step(false).map(|step| step.words.as_str())
     }
 
     pub fn undo_label(&self) -> String {
-        self.last_applied()
+        self.next_step(false)
             .and_then(|step| step.undo.clone())
             .unwrap_or_else(|| "Undo".into())
     }
 
     pub fn redo_label(&self) -> Option<String> {
-        self.redo_step().map(|(_, label)| format!("Redo: {label}"))
+        self.next_step(true)
+            .map(|step| format!("Redo: {}", step.words))
     }
 
     pub fn undo_continues(&self) -> bool {

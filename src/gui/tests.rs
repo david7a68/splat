@@ -24,17 +24,19 @@ impl Shell {
     }
 
     #[track_caller]
-    pub(crate) fn skip_hidden_write(&mut self, event: &str, page: &str) {
+    pub(crate) fn undo_hidden_write(&mut self, event: &str, page: &str) {
         let back = self.page();
         self.click("id:nav-Timeline");
         self.press("ctrl-z");
-        self.expect_contains(&format!("Go to {page} to undo."));
-        assert!(self.read_app(|app| app.timeline.position(event).is_some()));
+        self.expect_contains(&format!("{page} · "));
+        self.expect_contains("Press again to undo.");
+        assert_eq!(self.page(), Page::Timeline);
+        assert!(self.read_app(
+            |app| !app.campaign_content.applying() && !app.party.reader.inventory.writing()
+        ));
         self.press("ctrl-z");
-        assert!(self.read_app(|app| app.timeline.position(event).is_none()
-            && !app.campaign_content.applying()
-            && !app.party.reader.inventory.writing()));
-        self.click(back.name());
+        assert_eq!(self.page(), back);
+        assert!(self.read_app(|app| app.timeline.position(event).is_some()));
     }
 
     pub(crate) fn expect_primary(&mut self, label: &str) {

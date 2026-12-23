@@ -700,14 +700,12 @@ fn packages_review_and_apply() {
     shell.expect_campaign_content();
     recheck(&mut shell);
     let earlier = shell.add_day_to_undo();
-    let day = shell.add_day_to_undo();
     shell.click("Apply 1 change");
     checked(&mut shell);
     std::fs::write(active.path.join(OLD), "Outside edit").unwrap();
-    shell.skip_hidden_write(&day, "Campaign → Packages");
-    shell.expect_campaign_content();
-    shell.press("ctrl-z");
+    shell.undo_hidden_write(&earlier, "Campaign → Packages");
     checked(&mut shell);
+    shell.expect_campaign_content();
     shell.expect_contains("Undo did not work");
     shell.press("ctrl-z ctrl-z");
     assert!(

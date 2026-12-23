@@ -264,7 +264,7 @@ Read the part's doc comment and its callers. See
 | --- | --- | --- |
 | Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame. `on_window_act` gives the handler the window and context | What changes and, for `on_window_act`, when to request a frame |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
-| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Use `Acts::swap` for a checked change and register the store in `kit::undo_key`. See [Messages and results](#messages-and-results) |
+| Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing | Identify the owner, the page and when the detour is open |
@@ -435,7 +435,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
 | Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)` | The one way to make a Tab stop: it draws the ring and brings the control into view |
-| Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button names one change. The root reads the store table on a key press. See [Messages and results](#messages-and-results) |
+| Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
 | Note editor (`note_editor`) | `NoteEditor::new(id, Snapshot, NoteLinks).handle(&NoteHandle).name(..).fill().rows(n).document(NoteFile).rolls_of(id).file(path).on_edit(f).on_step(f).on_move(f).on_note_link(f).on_table(f).scroll_in(&ScrollHandle).lands(&Landing).find(&FindHandle).entry(name).managed(..)` | Edit [formatted words in place](#notes-and-templates). The caller's draft owns the Markdown, revision and typing history. Each editor follows its snapshot by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `rows(n)` gives the text a scrolling field of n lines. `scroll_in` puts the note in the caller's page: no box and no fill, its words at the page's text edge, and a focus ring around the words while it has the keyboard. `lands` lets the pane's typed jump to a heading land on the note. `task_end` puts a control at the right end of a task line, from the words and links that the line shows. `managed` names the blocks the caller manages (a world entry's Splat data): Up and Down skip one, a press opens it whole, and it reads as one muted `Small` line. When the pane shrinks, the caret stays visible unless the DM scrolled away from it |
@@ -914,18 +914,17 @@ with earlier ones under **N older results**. A refusal belongs to the open objec
 other actions, such as `Update N links`. Closing a message leaves its step available from the keyboard.
 
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
-A button takes back its own change. For a swap, Ctrl+Z reverses the button press. Its name includes
-the action the button took back. A scene task also names its scene. Check that one scene and one
-task still match before changing the note. A step that fails leaves the key order.
+A button takes back its named step. Ctrl+Shift+Z restores that step, if it supports Redo. Ctrl+Z
+takes back the newest change that still applies. A scene task names its scene. Check that one scene
+and one task still match. A step that fails leaves the key order.
 Keep the reason with the result and its Undo until dismissed. Check the object, dependencies and drafts
 before writing. Keep later words. An action with no Undo asks first.
 
-**Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** puts it back. A new action
-ends Redo. If its page or panel is hidden, the first press names the action and page. Press again
-to act. Inventory counts and package changes wait for a reply. From another page the key says where
-to undo them. The next press goes to the older change. A plan shows the steps of its own session.
-Other input cancels this choice. Holding the key
-acts once. A text field, note editor or Find field keeps its own keys. On Run, a running fight
+**Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** restores the last step
+taken back, in its original place. Only a new action ends Redo. For a hidden change, press once
+to see the action and page, then again to act. For an inventory count or package Apply, the second
+press also opens the page to show the reply. A plan shows the steps of its own session.
+Other input cancels the choice. Holding the key acts once. A text field, note editor or Find field keeps its own keys. On Run, a running fight
 has both keys to itself. In setup, after the fight and from the strip, its steps take their place
 among all changes. The strip shows only the turn it can undo. A dialog takes neither key.
 
@@ -2402,7 +2401,8 @@ at most 100.
   changes and the footer says why, with the file's choices.
 - Each step holds only what its act changed (`src/encounter_run/step.rs`). A value that something else changed
   later stays.
-- A new step or any roll ends Redo. Undo of an ending has no Redo.
+- A new step or roll ends Redo. Undo of an ending has no Redo. The header gives shortcuts only for
+  steps the fight keys can take.
 - A change on a linked sheet ends only the steps that touched that row. The notice says so:
   `Undo no longer takes back 2 earlier steps.` The Log names them.
 

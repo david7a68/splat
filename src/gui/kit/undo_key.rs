@@ -1,6 +1,9 @@
 use super::Button;
 use crate::Page::{self, *};
-use crate::design::{Acts, ResultOrder, acts::travel};
+use crate::design::{
+    Acts, ResultOrder,
+    acts::{Choice, undo},
+};
 use crate::gui::{SplatRoot, keys, pages};
 use crate::sessions::page::{RewardRow, event_key, road_key};
 use crate::{CampaignTab, SettingsTab};
@@ -33,12 +36,6 @@ enum Site {
     CampaignList,
 }
 use Site::*;
-
-struct Choice {
-    id: ResultOrder,
-    label: String,
-    owner: String,
-}
 
 impl Site {
     fn location(self, root: &mut SplatRoot, step: &Choice) -> (&'static str, bool) {
@@ -189,6 +186,9 @@ impl Site {
                     && app.encounters.made_rule().is_some_and(|act| act.id == id);
                 (Campaign.name(), campaign(tab) || made)
             }
+            InCampaign(CampaignTab::Packages) => {
+                ("Campaign → Packages", campaign(CampaignTab::Packages))
+            }
             InCampaign(tab) => (Campaign.name(), campaign(tab)),
             DraftReview => ("Discarded drafts", false),
         }
@@ -196,35 +196,21 @@ impl Site {
 }
 
 enum Command {
-    Find(bool, Option<ResultOrder>, Option<Choice>),
+    Find(bool, Option<Choice>),
     Take(ResultOrder, Option<String>),
 }
 
 impl Command {
     fn visit<W: ?Sized>(&mut self, owner: &mut W, store: fn(&mut W) -> &mut Acts<W>) {
         match self {
-            Self::Find(redo, after, found) => {
-                *found = store(owner)
-                    .next_after(*redo, *after)
-                    .map(|(id, label, owner)| Choice {
-                        id,
-                        label: label.into(),
-                        owner: owner.into(),
-                    });
-            }
-            Self::Take(id, why) => *why = travel(owner, store, *id, true),
+            Self::Find(redo, found) => *found = store(owner).next(*redo),
+            Self::Take(id, why) => *why = undo(owner, store, *id),
         }
     }
 
     fn fight(&mut self, run: &mut crate::encounter_run::Run) {
         match self {
-            Self::Find(redo, _, found) => {
-                *found = run.next_action(*redo).map(|(id, label)| Choice {
-                    id,
-                    label: label.into(),
-                    owner: String::new(),
-                });
-            }
+            Self::Find(redo, found) => *found = run.next_action(*redo),
             Self::Take(id, why) => *why = run.take_action(*id),
         }
     }
@@ -280,7 +266,6 @@ stores! { |r, q|
 pub(crate) struct Keys {
     pub held: bool,
     armed: Option<(ResultOrder, bool)>,
-    pub passed: Option<(ResultOrder, bool)>,
     pub notice: Option<String>,
 }
 
@@ -312,11 +297,16 @@ impl SplatRoot {
         }
         super::menu::close_open_popup(window, cx);
         let prior = self.undo.armed.take();
-        self.undo.notice = self.step(redo, prior);
+        self.undo.notice = self.step(redo, prior, cx);
         cx.notify();
     }
 
-    fn step(&mut self, redo: bool, prior: Option<(ResultOrder, bool)>) -> Option<String> {
+    fn step(
+        &mut self,
+        redo: bool,
+        prior: Option<(ResultOrder, bool)>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let fight = self.app.page == Run
             && self
                 .app
@@ -328,45 +318,34 @@ impl SplatRoot {
         {
             return Some("The change is still being saved.".into());
         }
-        let after = self
-            .undo
-            .passed
-            .filter(|(_, direction)| *direction == redo)
-            .map(|(id, _)| id);
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {
                 return None;
             }
-            let mut command = Command::Find(redo, after, None);
+            let mut command = Command::Find(redo, None);
             visit(self, &mut command);
-            let Command::Find(_, _, Some(step)) = command else {
+            let Command::Find(_, Some(step)) = command else {
                 return None;
             };
             Some((step, *site, *visit))
         });
-        let next = ResultOrder::pick(entries, redo, |e| e.0.id);
+        let next = entries.max_by_key(|e| e.0.order);
         let verb = if redo { "redo" } else { "undo" };
         let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
         };
         let (where_, here) = site.location(self, &step);
-        let Choice { id, label, owner } = step;
-        // These answers arrive on a later frame. Keep both the write and any
-        // refusal on the page that can show them.
-        let local = match site {
-            Inventory => Some("Party"),
-            InCampaign(CampaignTab::Packages) if owner == "apply" => Some("Campaign → Packages"),
-            _ => None,
-        };
-        if !here && let Some(page) = local {
-            self.undo.passed = Some((id, redo));
-            return Some(format!("{label} Go to {page} to {verb}."));
-        }
+        let id = step.id;
         if !here && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
-            return Some(format!("{where_} · {label} Press again to {verb}."));
+            return Some(format!("{where_} · {} Press again to {verb}.", step.label));
         }
         match site {
+            // A delayed write shows its answer beside the action.
+            Inventory if !here => self.show_page(Party, cx),
+            InCampaign(CampaignTab::Packages) if !here && step.owner == "apply" => {
+                self.app.open_campaign(CampaignTab::Packages)
+            }
             CampaignList => {
                 if let Some(reason) = pages::settings::campaign_list::list_lock(self) {
                     return Some(reason.into());
@@ -389,6 +368,6 @@ impl SplatRoot {
             unreachable!()
         };
         // A visible owner already shows the reason beside its retry button.
-        why.filter(|_| !here)
+        why.filter(|_| !site.location(self, &step).1)
     }
 }

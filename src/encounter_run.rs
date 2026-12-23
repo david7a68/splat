@@ -708,7 +708,7 @@ impl Run {
 
     /// The result of the last step, for the page `from` that made it.
     pub fn say_added(&mut self, from: &'static str) {
-        let (Some(step), Some(mut line)) = (self.last_applied(), self.state.log.last().cloned())
+        let (Some(step), Some(mut line)) = (self.next_step(false), self.state.log.last().cloned())
         else {
             return;
         };
@@ -737,10 +737,10 @@ impl Run {
         // Travel clears this result. The run keeps the reverse step.
         self.added
             .swap_at(id, from, line, label, move |run: &mut Run| {
-                if run.last_applied().map(|step| step.id) != Some(id) {
+                if run.next_step(false).map(|step| step.id) != Some(id) {
                     return Err("The fight changed after this.".into());
                 }
-                run.travel(id, false)
+                run.travel(id)
             });
         if let Some((first, before, label)) = tie {
             self.added.offer(label, move |run: &mut Run| {
@@ -3860,162 +3860,149 @@ mod tests {
         struct Page {
             acts: Acts<Self>,
             value: bool,
-            waiting: Option<ResultOrder>,
+            pending: Option<ResultOrder>,
         }
         impl Page {
-            fn finish(&mut self) {
-                if let Some(id) = self.waiting.take() {
+            fn take(&mut self, id: ResultOrder) {
+                assert_eq!(acts::undo(self, |p| &mut p.acts, id), None);
+                if let Some(id) = self.pending.take() {
                     for redo in [false, true] {
-                        assert_ne!(self.acts.next(redo).map(|a| a.0), Some(id));
+                        assert_ne!(self.acts.next(redo).map(|s| s.id), Some(id));
                     }
                     self.value = !self.value;
                     assert!(self.acts.answered(id, None));
                 }
             }
         }
-        enum Change {
+        struct Desk {
+            run: Run,
+            here: Page,
+            other: Page,
+        }
+        impl Desk {
+            fn state(&self) -> (serde_json::Value, bool) {
+                (json(&self.run), self.here.value)
+            }
+            #[track_caller]
+            fn key(&mut self, redo: bool, name: Option<&str>) {
+                let choices = [
+                    self.here.acts.next(redo),
+                    self.other.acts.next(redo),
+                    self.run.next_action(redo),
+                ];
+                let next = choices.into_iter().flatten().max_by_key(|s| s.order);
+                assert_eq!(next.as_ref().map(|s| s.label.as_str()), name);
+                if let Some(s) = next {
+                    match s.owner.as_str() {
+                        "day" => self.other.take(s.id),
+                        "" => assert_eq!(self.run.take_action(s.id), None),
+                        _ => self.here.take(s.id),
+                    }
+                }
+            }
+        }
+        enum Action {
             Swap,
             Once,
-            Fight(Command),
             Late,
+            Fight(Command),
         }
-        use Change::*;
+        use Action::*;
         let loot = Command::Loot(vec![loot::LootRoll {
             place: loot::place("encounter", 1),
             owner: "Ambush".into(),
             roll: gems("gems", None, "Ruby"),
             times: 1,
         }]);
-        for (kind, name) in [
-            (Swap, "set"),
-            (Once, "remove"),
-            (Fight(Command::Next), "next turn"),
-            (Fight(Command::Damage(1, 5)), "5 damage to Guard 2"),
-            (Fight(loot), "loot roll on gems"),
-            (Late, "count"),
+        for (name, action) in [
+            ("set", Swap),
+            ("remove", Once),
+            ("next turn", Fight(Command::Next)),
+            ("5 damage to Guard 2", Fight(Command::Damage(1, 5))),
+            ("loot roll on gems", Fight(loot)),
+            ("count", Late),
         ] {
             let mut run = started();
-            if matches!(kind, Fight(Command::Loot(_))) {
+            if matches!(action, Fight(Command::Loot(_))) {
                 run.play(Command::End("Won".into()));
             }
             run.steps.clear();
-            let mut page = Page::default();
-            let mut other = Page::default();
+            let mut desk = Desk {
+                run,
+                here: Page::default(),
+                other: Page::default(),
+            };
             let button = format!("Undo: {name}");
-            let apply = |run: &mut Run, page: &mut Page| {
-                if let Fight(command) = &kind {
-                    run.play(command.clone());
-                    return;
+            let redo = (!matches!(action, Once)).then_some(name);
+            let late = matches!(action, Late);
+            let apply = |desk: &mut Desk| {
+                if let Fight(cmd) = &action {
+                    return desk.run.play(cmd.clone());
                 }
+                let page = &mut desk.here;
                 page.value = true;
-                if matches!(kind, Once) {
-                    page.acts.done(name, name, &button, |p| {
-                        p.value = false;
-                        Ok(())
-                    });
+                let id = ResultOrder::step();
+                let change = move |p: &mut Page| {
+                    if late {
+                        p.acts.wait(id);
+                        p.pending = Some(id);
+                    } else {
+                        p.value = !p.value;
+                    }
+                    Ok(())
+                };
+                if redo.is_some() {
+                    page.acts.swap_at(id, name, name, &button, change);
                 } else {
-                    let id = ResultOrder::step();
-                    let late = matches!(kind, Late);
-                    page.acts.swap_at(id, name, name, &button, move |p| {
-                        if late {
-                            p.acts.wait(id);
-                            p.waiting = Some(id);
-                        } else {
-                            p.value = !p.value;
-                        }
-                        Ok(())
-                    });
+                    page.acts.done_at(id, name, name, &button, change);
                 }
             };
-            let state = |run: &Run, page: &Page| (json(run), page.value);
-            let before = state(&run, &page);
-            apply(&mut run, &mut page);
-            let after = state(&run, &page);
+            let before = desk.state();
+            apply(&mut desk);
+            let after = desk.state();
             assert_ne!(before, after, "{name}");
-            // Compare the two pages in exactly the order the key sees them.
-            let key =
-                |run: &mut Run, page: &mut Page, other: &mut Page, redo, expected: Option<&str>| {
-                    let here = match kind {
-                        Fight(_) => run.next_action(redo),
-                        _ => page.acts.next(redo).map(|(id, words, _)| (id, words)),
-                    };
-                    let there = other
-                        .acts
-                        .next(redo)
-                        .map(|(id, words, _)| (id, words, true));
-                    let choices = here
-                        .map(|(id, words)| (id, words, false))
-                        .into_iter()
-                        .chain(there);
-                    let next = ResultOrder::pick(choices, redo, |s| s.0);
-                    assert_eq!(next.map(|s| s.1), expected, "{name}, redo {redo}");
-                    if let Some((id, _, away)) = next {
-                        let why = if away {
-                            acts::travel(other, |p| &mut p.acts, id, true)
-                        } else if matches!(kind, Fight(_)) {
-                            run.take_action(id)
-                        } else {
-                            acts::travel(page, |p| &mut p.acts, id, true)
-                        };
-                        assert_eq!(why, None, "{name}");
-                        page.finish();
-                    }
-                };
-            key(&mut run, &mut page, &mut other, false, Some(name));
-            assert_eq!(state(&run, &page), before, "{name}");
-            let once = matches!(kind, Once);
-            key(
-                &mut run,
-                &mut page,
-                &mut other,
-                true,
-                (!once).then_some(name),
-            );
-            if once {
-                assert_eq!(state(&run, &page), before);
-                apply(&mut run, &mut page);
+            desk.key(false, Some(name));
+            assert_eq!(desk.state(), before);
+            desk.key(true, redo);
+            if redo.is_none() {
+                assert_eq!(desk.state(), before);
+                apply(&mut desk);
             }
-            assert_eq!(state(&run, &page), after, "{name}");
-
+            assert_eq!(desk.state(), after);
             for branch in [false, true] {
-                other.value = true;
-                other.acts.swap("day", "day", "Undo day", |p| {
+                desk.other.value = true;
+                desk.other.acts.swap("day", "day", "Undo day", |p| {
                     p.value = !p.value;
                     Ok(())
                 });
-                if matches!(kind, Fight(_)) {
-                    assert_eq!(run.undo_label(), button);
-                    run.undo_button();
+                if matches!(action, Fight(_)) {
+                    assert_eq!(desk.run.undo_label(), button);
+                    desk.run.undo();
                 } else {
-                    let act = page.acts.of(name).unwrap();
+                    let act = desk.here.acts.of(name).unwrap();
                     assert_eq!(act.undo.as_ref(), Some(&button));
-                    let id = act.id;
-                    assert_eq!(acts::undo(&mut page, |p| &mut p.acts, id), None);
-                    page.finish();
+                    desk.here.take(act.id);
                 }
-                assert_eq!(state(&run, &page), before, "{name}");
-                assert!(other.value);
+                assert!(desk.state() == before && desk.other.value);
                 if branch {
-                    apply(&mut run, &mut page);
-                    assert_eq!(state(&run, &page), after, "{name}");
-                    key(&mut run, &mut page, &mut other, false, Some(name));
-                    assert_eq!(state(&run, &page), before, "{name}");
-                    assert!(other.value);
+                    apply(&mut desk);
+                    assert_eq!(desk.state(), after);
+                    desk.key(false, Some(name));
+                    assert!(desk.state() == before && desk.other.value);
                 }
-                if !once {
-                    key(&mut run, &mut page, &mut other, false, Some(&button));
-                    assert_eq!(state(&run, &page), after, "{name}");
-                    assert!(other.value);
+                desk.key(true, redo);
+                assert_eq!(&desk.state(), if redo.is_some() { &after } else { &before });
+                assert!(desk.other.value);
+                // A restored step keeps its original place relative to the other page.
+                if branch && redo.is_some() {
+                    desk.key(false, Some(name));
+                    assert!(desk.state() == before && desk.other.value);
                 }
-                key(&mut run, &mut page, &mut other, false, Some("day"));
-                assert!(!other.value);
-                assert_eq!(
-                    &state(&run, &page),
-                    if once { &before } else { &after },
-                    "{name}"
-                );
-                if once && !branch {
-                    apply(&mut run, &mut page);
+                let saved = desk.state();
+                desk.key(false, Some("day"));
+                assert!(!desk.other.value && desk.state() == saved);
+                if redo.is_none() && !branch {
+                    apply(&mut desk);
                 }
             }
         }

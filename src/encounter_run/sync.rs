@@ -368,7 +368,7 @@ impl Run {
     /// End the steps that touched these rows. A step ends as a whole, and so does an older one
     /// on another part of it: its rows, or the turns and their order.
     pub(super) fn end_steps(&mut self, mut rows: BTreeSet<usize>) -> usize {
-        self.steps.retain(RunStep::on_branch);
+        self.steps.retain(RunStep::applied);
         let (mut ended, mut turns, mut phase) = (Vec::new(), false, false);
         self.steps.reverse();
         self.steps.retain(|step| {

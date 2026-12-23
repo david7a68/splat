@@ -255,7 +255,19 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         [full - 11, wolf_hp - 9]
     );
     assert_eq!(amount(&mut shell), "");
-    shell.press("ctrl-z");
+    let damage = shell.read_run(Run::undo_label);
+    let current = turn(&mut shell);
+    shell.click_through(&["Next turn", "Undo: next turn"]);
+    shell.expect_unclipped(&damage);
+    shell.expect_unclipped("Redo: next turn");
+    shell.press("ctrl-shift-z");
+    assert_ne!(turn(&mut shell), current);
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(turn(&mut shell), current);
+    assert_eq!(
+        [CASTER, WOLF].map(|name| hp(&mut shell, name)),
+        [full - 7, wolf_hp]
+    );
 
     // The keyboard does the same on its own row, and the letters act on that row.
     shell.press("escape");
@@ -789,11 +801,16 @@ fn the_strip_runs_the_fight_from_other_pages() {
     shell.click("id:run-strip-undo");
     assert_eq!(turn(&mut shell).unwrap(), current);
     shell.press("ctrl-z");
-    shell.expect_contains("Undo: next turn");
+    shell.expect_contains("Timeline · ");
     assert_eq!(turn(&mut shell).unwrap(), current);
-    shell.press("ctrl-z");
-    assert_ne!(turn(&mut shell).unwrap(), current);
     assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
+    shell.press("ctrl-z");
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_none()));
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("next turn");
+    assert_eq!(turn(&mut shell).unwrap(), current);
+    shell.press("ctrl-shift-z");
+    assert_ne!(turn(&mut shell).unwrap(), current);
     shell.click("id:run-strip-undo");
     assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
     connected(&mut shell);
@@ -855,23 +872,21 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     shell.click("Undo: 3 loot rolls");
     assert!(loot(&mut shell).is_empty() && read() == written);
     shell.expect_words("The session note differs from the fight.");
-    shell.press("ctrl-z");
-    assert!(
-        loot(&mut shell) == rolled && read() == written,
-        "Undo of the button restores loot and keeps rewards"
-    );
     shell.press("ctrl-shift-z");
+    assert!(loot(&mut shell) == rolled && read() == written);
+    shell.click("Undo: 3 loot rolls");
     shell.click("Roll all");
-    assert!(!loot(&mut shell).is_empty());
+    let again = loot(&mut shell);
+    assert!(!again.is_empty());
     shell.press("ctrl-z");
     assert!(loot(&mut shell).is_empty() && read() == written);
     shell.press("ctrl-z");
-    assert!(loot(&mut shell) == rolled && read() == written);
-    shell.click("Undo: 3 loot rolls");
+    assert!(loot(&mut shell).is_empty() && read() == before);
     let redo = shell.read_run(|run| run.redo_label().unwrap());
     shell.click(&redo);
-    assert_eq!(loot(&mut shell), rolled);
-    shell.click("Undo add rewards");
+    assert_eq!(loot(&mut shell), again);
+    assert_eq!(read(), before);
+    shell.click_through(&["Add rewards", "Undo add rewards"]);
     assert_eq!(read(), before);
     shell.click_through(&["Include XP", "Add rewards"]);
     let written = read();
