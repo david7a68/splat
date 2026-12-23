@@ -1590,6 +1590,20 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     });
     assert!(words.contains("Rain{{number}}!"), "{words}");
     shell.capture("templates-ways__field__1200x800");
+    // World fills fewer fields, also for a type that the DM named.
+    shell.world_entry("Orders/Ash Hand.md", "secret order", "");
+    shell.reload_index(None);
+    let fields = |shell: &mut Shell| {
+        shell.click("Insert field");
+        let found = ["Time", "Number"].map(|field| shell.has_target(field));
+        shell.press("escape");
+        found
+    };
+    assert_eq!(fields(&mut shell), [true, true]);
+    shell.click("New template");
+    shell.type_text("Secret order");
+    shell.press("ctrl-s");
+    assert_eq!(fields(&mut shell), [true, false]);
     // Another page keeps no Templates: Session is the note again.
     assert!(templates(&mut shell));
     shell.click_through(&["World", "Session"]);
@@ -2600,6 +2614,17 @@ fn record_asks_first_and_stop_is_always_in_reach() {
     shell.expect_no_target("Start recording", "Escape closes the question");
     assert!(!is_recording(&mut shell));
     shell.press("enter enter");
+    shell.expect_no_target("Start recording", "Enter twice closes the question");
+    assert!(!is_recording(&mut shell));
+    // The key to stop says what it needs, on each page.
+    let idle = "Nothing is recording. To start, choose Record on the Session page.";
+    shell.press("ctrl-shift-r");
+    shell.expect_words(idle);
+    shell.capture("recording__08-nothing-records__1200x800");
+    shell.press("enter");
+    assert!(!shell.shows_text(idle), "the next key ends the notice");
+    tab_to(&mut shell, "Start recording");
+    shell.press("enter");
     let blocked = shell.read_app(|app| app.blocked_switch());
     assert_eq!(blocked, Some("Stop the recording to change campaigns."));
     // Stop keeps the field in use: Lookup with the close prompt open, a composition, a question.
@@ -2810,9 +2835,9 @@ fn a_recorder_that_stops_says_why() {
     shell.click("Desk microphone");
     shell.press("ctrl-s");
     shell.click("id:nav-Session");
-    shell.expect_unclipped("Start recording");
+    tab_to(&mut shell, "Start recording");
     shell.press("enter");
-    assert!(is_recording(&mut shell), "Enter answers the question");
+    assert!(is_recording(&mut shell), "the question has the keyboard");
     let scene = shell.read_app(|app| {
         app.sessions
             .scene_field()
@@ -2832,9 +2857,9 @@ fn a_recorder_that_stops_says_why() {
     shell.press("ctrl-s");
     shell.right_click("id:nav-back");
     shell.click(Query::menu("Templates"));
-    shell.expect_unclipped("Start recording");
+    tab_to(&mut shell, "Start recording");
     shell.press("enter");
-    assert!(is_recording(&mut shell), "Enter answers the question");
+    assert!(is_recording(&mut shell), "the question has the keyboard");
     let name = shell.read_app(|app| app.sessions.gv_new_template_name().map(str::to_owned));
     assert_eq!(name.as_deref(), Some("Journey"));
     shell.click("Stop recording");

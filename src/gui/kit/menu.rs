@@ -180,13 +180,6 @@ fn give_keyboard(to: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(to, cx);
 }
 
-/// The layer that opens now gives the keyboard to this control of its own, not to its first one.
-pub fn starts_at(control: &FocusHandle, window: &mut Window, cx: &mut App) {
-    if open(window, cx).is_some_and(|popup| popup.focus_in) {
-        give_keyboard(control, window, cx);
-    }
-}
-
 /// The focused element left the window. A visible layer keeps the keyboard.
 /// Otherwise use the page's return target.
 pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {

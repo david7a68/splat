@@ -181,7 +181,7 @@ fn editor(
                 (line, read_fault(why, cx).into_any_element())
             }
         };
-        let help = if crate::sessions::world_template(&name) {
+        let help = if of_world(root, &name) {
             "World fills {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}} for each new note of this type."
         } else {
             "Splat fills {{title}}, {{number}}, {{date}}, {{time}} and {{campaign}} in each new session."
@@ -194,14 +194,22 @@ fn editor(
     pane.into_any_element()
 }
 
+/// The template is for a type of World note: one of Splat's, or one that the notes here use.
+fn of_world(root: &SplatRoot, name: &str) -> bool {
+    use crate::world::WorldType;
+    let types = root.app.lookup.custom_types();
+    let own = types.and_then(|(_, types)| types.place(&WorldType::from_words(name)));
+    own.is_some() || crate::sessions::world_template(name)
+}
+
 /// The fields that Splat fills in a new note, put in at the caret.
 fn insert_field(
-    name: &str,
+    world: bool,
     path: &Rc<std::path::Path>,
     handle: &kit::NoteHandle,
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let fields: &[(&'static str, &'static str)] = match crate::sessions::world_template(name) {
+    let fields: &[(&'static str, &'static str)] = match world {
         true => &[
             ("Title", "{{title}}"),
             ("Date", "{{date}}"),
@@ -276,7 +284,7 @@ fn template_editor(
             toggle.focus(window, cx);
             toggle.toggle_source(window, cx);
         });
-    let fields = insert_field(&name, &path, &handle, cx);
+    let fields = insert_field(of_world(root, &name), &path, &handle, cx);
     let delete = kit::Button::quiet("template-delete", delete_word(&name)).on_click(kit::clicked(
         cx,
         move |root| {
