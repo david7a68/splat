@@ -1036,6 +1036,7 @@ pub fn type_label(kind: &WorldType) -> String {
 
 /// The icon of a type, where a note has no picture.
 pub fn type_icon(kind: &WorldType) -> &'static str {
+    use crate::design::icons;
     match kind.as_str() {
         "npc" => icons::PERSON,
         "location" => icons::PLACE,

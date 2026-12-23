@@ -4,7 +4,7 @@ use super::{Host, SplatRoot};
 use crate::gui::{kit, theme};
 use crate::lookup::{Changed, ContentIndex, Item};
 use crate::world::{InlineField, attach, edit};
-use gpui::{Context, InteractiveElement, Window};
+use gpui::{Context, InteractiveElement, Styled, Window};
 use kit::NewImage;
 use uuid::Uuid;
 
