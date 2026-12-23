@@ -2063,12 +2063,10 @@ mod tests {
         one.saves(breath(), &[(2, 14)], &[1, 2, 3, 5]);
         one.leave_amount();
         one.edit_amount("9".into());
-        for _ in 0..2 {
+        for press in ["Enter", "Enter after Undo"] {
             one.enter();
-            assert_eq!(
-                one.logged("9 damage to Guard 3, 3 from temporary HP; 11 HP left."),
-                1
-            );
+            let line = "9 damage to Guard 3, 3 from temporary HP; 11 HP left.";
+            assert_eq!(one.logged(line), 1, "{press}");
             one.undo();
             assert_eq!(one.amount(), "9");
         }
