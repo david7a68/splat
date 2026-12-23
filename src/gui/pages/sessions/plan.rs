@@ -887,6 +887,7 @@ impl Draw<'_> {
                 kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(fight.id));
             let read = id(format!("plan-read-encounter-{}", line.key));
             let read = kit::Link::object(read, "Read encounter", to)
+                .act()
                 .on_click(go(cx, PlanAct::ReadEntry(fight.id)));
             let members = members.map(|member| kit::body_text(member.words()));
             kit::v_flex()

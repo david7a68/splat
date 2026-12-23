@@ -554,13 +554,15 @@ impl Reader<'_> {
         let missing = matches!(self.link, Some((_, LinkTarget::Missing(_), _)));
         let roll = matches!(self.link, Some((_, LinkTarget::Roll(_), _)));
         let linked = self.link.is_some() && !missing && !roll;
-        let color = match linked {
+        // A name in a table is plain. Its line shows on hover and focus (`Draw::linked_words`).
+        let blue = linked && self.table.is_none();
+        let color = match blue {
             _ if missing => colors().muted,
             true => colors().accent,
             false => self.plain(Type::Stat).color,
         };
         let marked = Look {
-            underline: linked,
+            underline: blue,
             fill: roll.then_some(colors().raised_hover),
             struck: self.strike > 0,
             slant: emphasis,

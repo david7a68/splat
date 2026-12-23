@@ -17,7 +17,8 @@ It is not a dashboard, and it is not parchment.
   shape and word. The party's side mark is a warm neutral, so that it is not read as the accent. The accent
   marks the current thing, the primary action, focus, and a link in running text. It is not decoration.
 - **Three looks for words that act.** In running text a link is blue with a line. In a list, a table, a head
-  or a side panel the name of an object is plain text, and its line shows on hover and on focus. Words that
+  or a side panel the name of an object is plain text, and its line shows on hover and on focus. This also
+  holds in a table of a note. Words that
   say a move (`Open Settings`, `Show file`) are plain text with a quiet line. A number or dice that roll
   stand on a small fill (`roll_link::roll_label`, `Look::fill` in a note).
 - **Hierarchy from type, spacing and hairlines.** Surfaces carry meaning only: the rail is recessed

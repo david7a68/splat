@@ -386,7 +386,7 @@ pub(super) fn draw(
         label.fills = draw.fills(content.map_or(&[], |cell| &cell.words.looks));
         let shown = match content.filter(|cell| !cell.links.is_empty()) {
             Some(cell) => {
-                let label = draw.linked_words(&cell.links, &words, label, window, cx);
+                let label = draw.linked_words(&cell.links, &words, label, true, window, cx);
                 div().relative().child(label)
             }
             None => div().child(label),

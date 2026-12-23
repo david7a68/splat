@@ -721,7 +721,7 @@ impl Draw {
         if paragraph.links.is_empty() {
             return block.child(part).into_any_element();
         }
-        let part = self.linked_words(&paragraph.links, &shown, part, window, cx);
+        let part = self.linked_words(&paragraph.links, &shown, part, false, window, cx);
         kit::target(block.child(part), shown).into_any_element()
     }
 
@@ -737,6 +737,7 @@ impl Draw {
         links: &[parse::Link],
         text: &SharedString,
         mut part: select::Label,
+        in_table: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> select::Label {
@@ -758,7 +759,7 @@ impl Draw {
                 entry = range.end;
                 words = text[range.clone()].trim().replace('\u{a0}', " ");
             }
-            let place = self.link_target(link, words.into(), window, cx);
+            let place = self.link_target(link, words.into(), in_table, window, cx);
             part.links.push((range, place));
         }
         part
@@ -769,6 +770,7 @@ impl Draw {
         self: &Rc<Self>,
         link: &parse::Link,
         words: SharedString,
+        in_table: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> select::PlaceLink {
@@ -814,6 +816,7 @@ impl Draw {
                 follow::follow(doc, &target, to.as_ref(), window, cx);
             })
         };
+        let is_name = in_table && !matches!(target, LinkTarget::Roll(_) | LinkTarget::Missing(_));
         let draw = self.clone();
         Box::new(move |lines: Vec<Bounds<Pixels>>| {
             let presses = draw.presses.as_ref();
@@ -844,6 +847,16 @@ impl Draw {
                     element = element.child(kit::on_paint(move |bounds, _, _| {
                         presses.link(bounds, control, focus);
                     }));
+                }
+                if is_name {
+                    let foot = (height - bounds.size.height) / 2.0;
+                    let line = div().absolute().left_0().right_0().bottom(foot);
+                    let line = line.h(HAIRLINE_WIDTH).bg(colors().text);
+                    let line = line.when(!ring, |line| {
+                        line.invisible()
+                            .group_hover(id.to_string(), |line| line.visible())
+                    });
+                    element = element.group(id.to_string()).child(line);
                 }
                 if ring {
                     // Outside the words, so the ring covers no letter.

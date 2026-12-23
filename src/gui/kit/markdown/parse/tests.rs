@@ -618,6 +618,15 @@ fn words_keep_their_marks_and_figures_their_captions() {
     assert!(look(&blocks, " three").slant && !look(&blocks, " and ").slant);
     let link = look(&blocks, "it");
     assert_eq!((link.color, link.underline), (c.accent, true));
+    // A name in a table is plain: its line shows on hover and focus.
+    let blocks = reader("| Post |\n| --- |\n| [Gate](https://a.example) |");
+    let [Block::Table(table)] = &blocks[..] else {
+        panic!("one table: {blocks:?}")
+    };
+    let cell = &table.rows[1][0];
+    let link = cell.words.looks[0].1;
+    assert_eq!((link.color, link.underline), (c.text, false));
+    assert_eq!(cell.links.len(), 1);
     for note in ["***dusk***", "**_dusk_**", "> **dusk**"] {
         let look = look(&reader(note), "dusk");
         assert_eq!((look.role, look.slant), (Type::ProseStrong, true), "{note}");

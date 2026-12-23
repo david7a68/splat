@@ -94,6 +94,12 @@ impl Link {
         }
     }
 
+    /// The words say what a press does, such as `Read in Lookup`. They have a quiet line at rest.
+    pub fn act(mut self) -> Self {
+        self.is_name = false;
+        self
+    }
+
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
         self

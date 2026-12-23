@@ -246,11 +246,12 @@ fn page_list(index: &ContentIndex, positions: &[usize]) -> Vec<PageFacts> {
     pages
 }
 
-/// A line such as `Part of [[Emberfall]].` repeats what the list that has the note says.
-fn only_places(line: &str, names: &[String]) -> bool {
+/// A line such as `Member of [[Guild]].` that only repeats what a list says of the note. `said` has
+/// the openings of the sentences that the lists with this note prove.
+fn only_places(line: &str, names: &[String], said: &[&str]) -> bool {
     let line = line.trim_end_matches('.').to_lowercase();
     let mut before = names.iter().filter_map(|name| line.strip_suffix(&**name));
-    before.any(|words| ["part of", "member of", "lives in", "in"].contains(&words.trim()))
+    before.any(|words| said.contains(&words.trim()))
 }
 
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
@@ -328,6 +329,15 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     for page in mentions.chunk_by(|a, b| a.source == b.source) {
         let source = page[0].source;
         let said = listed.contains(&source);
+        let proofs = [
+            (here.contains(&source), &["part of", "in"][..]),
+            (residents.contains(&source), &["lives in"]),
+            (members.contains(&source), &["member of", "part of"]),
+        ];
+        let proved = proofs.iter().filter(|(listed, _)| *listed);
+        let proved: Vec<_> = proved
+            .flat_map(|(_, words)| words.iter().copied())
+            .collect();
         let prompted = shown.iter().any(|&(story, _)| story == source);
         let summary = index.items[source].summary();
         let lines: Vec<&Line> = page
@@ -354,7 +364,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                 line.task.is_none() || index.items[source].note_role() != Some(Role::Session)
             })
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
-            .filter(|line| !(said && line.label.is_none() && only_places(&line.text, &names)))
+            .filter(|line| !(line.label.is_none() && only_places(&line.text, &names, &proved)))
             .collect();
         let from = &index.items[source];
         let file = crate::lookup::NoteFile::of(&from.entry);

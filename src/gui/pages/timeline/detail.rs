@@ -464,7 +464,8 @@ fn place_field(
         PlaceHelp::None => (Vec::new(), None),
         PlaceHelp::Close(names) => (names, None),
         PlaceHelp::Exact(place, name) => {
-            let link = place_link(part(id, "read-place"), format!("Read {name}"), place, cx).wrap();
+            let link = place_link(part(id, "read-place"), format!("Read {name}"), place, cx);
+            let link = link.act().wrap();
             (Vec::new(), Some(link.into_any_element()))
         }
     };
