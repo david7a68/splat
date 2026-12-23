@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::EncounterSection as Section;
+use crate::encounters::RESUME_FIGHT;
 use crate::gui::kit::{RowIds as _, WithTooltip as _};
 use crate::gui::theme::{Density, L, LIST_MEASURE, M, MIN_TARGET, PANEL_MIN_WIDTH};
 use gpui::px;
@@ -954,7 +955,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let facts = kit::v_flex().flex_1().min_w_0().py(XS).child(title);
     let facts = facts.children(excerpt.as_deref().map(small));
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
-    let (mut content, mut below) = (Vec::new(), None);
+    let mut content = Vec::new();
     match &row.kind {
         RowKind::Unread(_) => {}
         RowKind::Draft { id, .. } => {
@@ -965,35 +966,36 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             content.push(resume.into_any_element());
         }
         RowKind::Run {
-            encounter, target, ..
+            encounter,
+            target,
+            blocked,
+            ..
         } => {
             let detail = detail_line(&row.detail, true);
             let detail = detail
                 .id(("run-detail", at))
                 .with_tooltip(row.detail.clone());
-            // In a narrow list the time of the save needs the width under the buttons.
-            let facts = match compact {
-                true => {
-                    below = Some(detail);
-                    facts
+            content.push(facts.child(detail).into_any_element());
+            let file = target.path.display();
+            content.push(details::open_state(row, "resume", cx).unwrap_or_else(|| {
+                let words = format!("{RESUME_FIGHT} for {}", row.name);
+                let resume = ListAction::Resume(target.clone());
+                let id = format!("resume:{file}");
+                icon(id, icons::RUN, words, blocked.clone(), resume, cx).into_any_element()
+            }));
+            // Its place stays when the note is gone, so each act stands under the same one.
+            content.push(match encounter {
+                Some(path) => {
+                    let words = format!("Edit {}", row.name);
+                    let edit = ListAction::Edit(path.clone());
+                    let id = format!("edit:{file}");
+                    icon(id, icons::EDIT, words, None, edit, cx).into_any_element()
                 }
-                false => facts.child(detail),
-            };
-            content.push(facts.into_any_element());
-            content.push(details::resume(row, false, cx));
-            if let Some(path) = encounter {
-                let words = format!("Edit {}", row.name);
-                let edit = ListAction::Edit(path.clone());
-                let id = format!("edit:{}", target.path.display());
-                content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
-            } else {
-                content.push(
-                    div()
-                        .w(kit::IconButton::SIZE)
-                        .flex_none()
-                        .into_any_element(),
-                );
-            }
+                None => {
+                    let place = div().w(kit::IconButton::SIZE).flex_none();
+                    place.into_any_element()
+                }
+            });
         }
         RowKind::Ready {
             context,
@@ -1068,16 +1070,6 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     }
     if !matches!(row.kind, RowKind::Draft { .. }) {
         content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
-    }
-    if let Some(below) = below {
-        let line = kit::h_flex().gap(S).w_full().children(content);
-        content = vec![
-            kit::v_flex()
-                .w_full()
-                .child(line)
-                .child(below)
-                .into_any_element(),
-        ];
     }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
         .listed(keys.listed())

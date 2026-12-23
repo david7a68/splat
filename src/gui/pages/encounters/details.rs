@@ -130,7 +130,7 @@ pub(super) fn pane(
             open,
             ..
         } => {
-            let line = actions().child(resume(row, true, cx));
+            let line = actions().child(resume(row, cx));
             let line = line.children(encounter.as_ref().map(|path| edit(path, cx)));
             body = body.child(title(&row.name, &row.detail));
             body = body.child(line.child(more(row, &[], cx)));
@@ -215,32 +215,33 @@ fn more(row: &ListRow, shown: &[&str], cx: &mut Context<SplatRoot>) -> Div {
 }
 
 /// Resume of a saved fight, or the way back to the open one.
-pub(super) fn resume(row: &ListRow, detail: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// The state of the open fight, which leads back to it.
+pub(super) fn open_state(
+    row: &ListRow,
+    part: &str,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let RowKind::Run { target, open, .. } = &row.kind else {
+        return None;
+    };
+    let status = kit::Status::new(icons::RUN, open.clone()?, colors().muted);
+    let id = name_id(format!("{part}-open:{}", target.path.display()));
+    let link = kit::status_link(id, status).on_click(act(cx, ListAction::BackToRun));
+    Some(link.into_any_element())
+}
+
+fn resume(row: &ListRow, cx: &mut Context<SplatRoot>) -> AnyElement {
     let RowKind::Run {
-        target,
-        open,
-        blocked,
-        ..
+        target, blocked, ..
     } = &row.kind
     else {
         return div().into_any_element();
     };
-    let part = if detail { "detail-resume" } else { "resume" };
-    let path = target.path.display();
-    let button = |id: String, words| {
-        if detail {
-            kit::Button::primary(name_id(id), words)
-        } else {
-            kit::Button::secondary(name_id(id), words)
-        }
-    };
-    if let Some(state) = open {
-        let status = kit::Status::new(icons::RUN, state.clone(), colors().muted);
-        return kit::status_link(name_id(format!("{part}-open:{path}")), status)
-            .on_click(act(cx, ListAction::BackToRun))
-            .into_any_element();
+    if let Some(open) = open_state(row, "detail-resume", cx) {
+        return open;
     }
-    button(format!("{part}:{path}"), RESUME_FIGHT)
+    let id = name_id(format!("detail-resume:{}", target.path.display()));
+    kit::Button::primary(id, RESUME_FIGHT)
         .name(format!("{RESUME_FIGHT}, {}, {}", row.name, row.detail))
         .icon(icons::RUN)
         .blocked(blocked.clone())

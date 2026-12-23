@@ -186,6 +186,21 @@ fn a_draft_resumes_its_fight_and_waits_for_another() {
             .left()
     });
     assert_eq!(with, without, "Resume lines up with and without Edit");
+    let shrine = "Encounters/Shrine of Cinders.md";
+    for (fight, ready) in [
+        ("resume", "ready-start"),
+        ("edit", "edit"),
+        ("menu", "menu"),
+    ] {
+        let fight = shell.target_starting(&format!("id:{fight}:{}", run.display()));
+        let ready = shell.target_starting(&format!("id:{ready}:{shrine}"));
+        let [above, below] = [fight, ready].map(|id| shell.expect_unclipped(&id));
+        assert_eq!(
+            (above.left(), above.size),
+            (below.left(), below.size),
+            "a fight and a ready encounter have the same places"
+        );
+    }
 
     let mut shell = Shell::new("another-draft-start", Seed::Campaign);
     ready(&mut shell);
@@ -302,7 +317,7 @@ fn encounter_list() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.expect_bounds("Start fight", "a Ready row's Start fight");
-    shell.expect_bounds("Resume fight", "the paused run's Resume");
+    shell.expect_bounds("Resume fight for Bridge Ambush", "the paused run's Resume");
     let before = ledger(&mut shell);
     shell.frame_cost(5);
     assert!(Arc::ptr_eq(&before, &ledger(&mut shell)));
@@ -1218,7 +1233,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         },
     );
     assert!(!shell.read_app(|app| app.encounters.has_run()));
-    shell.click("Resume fight");
+    shell.click("Resume fight for Bridge Ambush");
     assert!(shell.read_app(|app| app.encounters.run().is_some()));
     ready(&mut shell);
     let menu = shell.target_starting("id:menu:Encounters/Ashfall Crossing");

@@ -2553,8 +2553,9 @@ encounters of the nearest one stand first under `This session` or `Next session`
 day of the last change of the file. A search has no such headings.
 
 **The details.** An encounter or a group shows its actions, its roster by side with CR, HP and AC, its text and
-its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by side. Reserve the
-edit button’s place beside Resume even when the note is gone. For two saves with one fight ID, each
+its loot. Leave `XXL` (32 px) with a thin rule between tables that stand side by side. A row of a
+paused fight and a row of a ready encounter have the same three places: Resume or Start, Edit, then the menu.
+Each is a quiet icon, and the framed Resume is in the pane. A place stays empty when its act is not there. For two saves with one fight ID, each
 row names its own file relative to the campaign folder. A creature opens in Lookup. A group names each
 member that cannot join, and says `Cannot join` only when none can. `Groups that can join` lists the
 groups of an encounter, each with the XP and the rating of the fight with it. A group on the side of the

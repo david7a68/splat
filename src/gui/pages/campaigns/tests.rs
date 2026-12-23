@@ -881,7 +881,7 @@ fn data_integrity() {
     let active = campaign.clone();
     shell.update_app(move |app| app.encounters.read_runs_again(&active));
     shell.expect_contains("Splat cannot find the run folder ");
-    assert!(!shell.has_target("Resume fight"));
+    assert!(!shell.has_target("Resume fight for Bridge Ambush"));
     shell.click("Edit run folder");
     assert!(shell.read(
         |root| root.app.page == Page::Campaign && root.app.campaign_tab() == CampaignTab::Link
@@ -903,7 +903,7 @@ fn data_integrity() {
     let active = campaign.clone();
     shell.update_app(move |app| app.encounters.read_runs_again(&active));
     shell.expect_bounds(
-        "Resume fight",
+        "Resume fight for Bridge Ambush",
         "the paused run's row and its Resume are back",
     );
     shell.click("Session");
