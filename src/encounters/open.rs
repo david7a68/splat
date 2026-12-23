@@ -5,7 +5,7 @@ use crate::file_batch::Print;
 use splat_content::recovery::{Drafts, Kind};
 use std::cell::Cell;
 
-/// A roll can return to the same place only in the same file contents.
+/// A roll can return to the same place only in the same file and the same lists.
 pub(super) type Rolls = BTreeMap<Uuid, (Print, Vec<(usize, String)>)>;
 
 /// One encounter with its groups, or one group.
@@ -78,7 +78,7 @@ impl Open {
         draft.or(group).unwrap_or_default()
     }
 
-    fn lists(&mut self) -> impl Iterator<Item = (Uuid, &str, Vec<String>, &mut edit::Typed)> {
+    fn lists(&mut self) -> impl Iterator<Item = (Uuid, Print, Vec<String>, &mut edit::Typed)> {
         let draft = self.draft.iter_mut().flat_map(|draft| {
             let groups = draft.groups.iter_mut().map(Doc::lists);
             std::iter::once(draft.doc.lists()).chain(groups)
@@ -148,7 +148,7 @@ impl Encounters {
 
     /// Set aside rolls for the file being replaced, or for the whole editor on close or reload.
     pub(super) fn keep_rolls(&mut self, file: Option<Uuid>) {
-        for (id, source, keys, typed) in self.open.lists() {
+        for (id, seen, keys, typed) in self.open.lists() {
             if file.is_some_and(|file| file != id) {
                 continue;
             }
@@ -157,18 +157,18 @@ impl Encounters {
                 .filter_map(|(i, key)| Some((i, typed.remove(key)?)))
                 .collect();
             if !rolls.is_empty() {
-                self.rolls.insert(id, (Print::of(source.as_bytes()), rolls));
+                self.rolls.insert(id, (seen, rolls));
             }
         }
     }
 
     pub(super) fn take_rolls(&mut self) {
         let mut lost = false;
-        for (id, source, keys, typed) in self.open.lists() {
+        for (id, now, keys, typed) in self.open.lists() {
             let Some((seen, rolls)) = self.rolls.remove(&id) else {
                 continue;
             };
-            if Print::of(source.as_bytes()) != seen {
+            if now != seen {
                 lost = true;
                 continue;
             }
@@ -181,7 +181,7 @@ impl Encounters {
         if lost && let Some((key, _)) = self.open.title() {
             self.open.row_acts.say(
                 format!("{key}:rolls"),
-                "The file changed. Splat cleared its pending loot rolls.",
+                "This note changed. Splat cleared its pending loot rolls.",
             );
         }
     }

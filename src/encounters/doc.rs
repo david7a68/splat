@@ -1,6 +1,7 @@
 //! One draft for an encounter or a group: its rows, its note, and the text a save writes.
 
 use super::*;
+use crate::file_batch::Print;
 use splat::content::{list_formats, loot};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::cell::{Cell, OnceCell};
@@ -453,11 +454,17 @@ impl<M: Kind> Doc<M> {
         self.typed.keys().find(|name| !is_roll(name))
     }
 
-    /// The note's loot list first, then one per row in file order.
-    pub(super) fn lists(&mut self) -> (Uuid, &str, Vec<String>, &mut edit::Typed) {
+    /// What the place of a roll depends on: the file, and the lists that this draft changed.
+    /// Then the places: the note's loot list first, then one per row.
+    pub(super) fn lists(&mut self) -> (Uuid, Print, Vec<String>, &mut edit::Typed) {
+        let mut seen = self.source.clone();
+        if self.rows_changed() || self.loot_changed() {
+            seen += &format!("{:?}{:?}", self.now.rows, self.now.loot);
+        }
         let mut keys = vec![format!("{}:{ROLL}", self.key)];
         keys.extend(self.now.rows.iter().map(|r| format!("{}:{ROLL}", r.key)));
-        (self.id, &self.source, keys, &mut self.typed)
+        let seen = Print::of(seen.as_bytes());
+        (self.id, seen, keys, &mut self.typed)
     }
 
     /// The file as the draft read it.
