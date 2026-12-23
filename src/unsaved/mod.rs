@@ -6,7 +6,6 @@ mod settings;
 use crate::design::{Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
 use crate::sessions::page::CloseWork as Session;
-use crate::timeline::RunState;
 use crate::world::texts::Place;
 use crate::{
     Page, PageTab, SettingsTab, Splat, StateContext,
@@ -584,10 +583,6 @@ impl Splat {
         if self.timeline.unreadable().is_some() {
             let status = status(icons::ERROR, "Timeline not readable", c.document.invalid);
             say(status, page(Page::Timeline));
-        }
-        let fight = self.timeline.open_fight.as_ref();
-        if self.old_session && fight.is_some_and(|fact| !matches!(fact.state, RunState::Ended(_))) {
-            say(crate::sessions::page::old_session(), page(Page::Sessions));
         }
         let party = &self.party;
         let (waits, conflict) = (party.unconfirmed(), party.conflicted_sheet());

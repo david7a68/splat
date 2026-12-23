@@ -638,9 +638,10 @@ fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
 }
 
 /// The play controls. Their room stays when they go, so no target moves under the pointer.
+/// With no grid, the page itself offers to resume.
 fn play_bar(root: &mut SplatRoot, empty: bool, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let height = root.pages.screen.play_height.clone();
-    if let Some(bar) = super::sessions::planner::play_bar(root, cx) {
+    if !empty && let Some(bar) = super::sessions::planner::play_bar(root, cx) {
         let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
         let bar = div().relative().flex_none().child(bar);
         return Some(bar.child(measure.absolute().size_full()).into_any_element());
@@ -692,25 +693,37 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let fault = root.app.screen.screen().err().cloned();
     let waits = fault.is_some().then_some(ARRANGE_WAITS);
     let locked = root.app.sessions.gv_locked();
-    let prepared = root.app.sessions.gv_list_playing();
-    let prepared = prepared.and_then(|id| {
+    let (last, waits_for, offer) = match super::sessions::planner::resume_offer(root, true, cx) {
+        Some((words, blocked, [resume, end])) => (Some(words), blocked, vec![resume, end]),
+        None => (None, None, Vec::new()),
+    };
+    let prepared = root.app.sessions.gv_opens_with();
+    let prepared = prepared.filter(|_| last.is_none()).and_then(|id| {
         let note = root.app.sessions.gv_note_of(id)?;
         Some((id, note.label(), note.date.clone()))
     });
-    let resume = resume_button(root, prepared.is_none(), cx);
-    let rule = match (&prepared, &resume) {
-        (Some((_, name, date)), Some(_)) => format!(
+    let resume = match last {
+        Some(_) => None,
+        None => resume_button(root, prepared.is_none(), cx),
+    };
+    let first = resume.is_none() && prepared.is_none() && last.is_none();
+    let title = match last {
+        Some(_) => "The last session is still in play",
+        None => "No session is being played",
+    };
+    let rule = match (last, &prepared, &resume) {
+        (Some(last), ..) => last,
+        (None, Some((_, name, date)), Some(_)) => format!(
             "“{name}” is dated {date}. A fight resumed here records events in this session."
         ),
-        (Some((_, name, date)), None) => {
+        (None, Some((_, name, date)), None) => {
             format!("“{name}” is dated {date}. Play it now or start a new session.")
         }
-        (None, Some(_)) => {
+        (None, None, Some(_)) => {
             format!("{NOT_PLAYED_RULE} A fight resumed here has no session for its events.")
         }
-        (None, None) => NOT_PLAYED_RULE.to_owned(),
+        (None, None, None) => NOT_PLAYED_RULE.to_owned(),
     };
-    let first = resume.is_none() && prepared.is_none();
     let play = prepared.map(|(id, name, _)| {
         kit::Button::primary("screen-play", format!("Play session · {name}"))
             .fit()
@@ -742,13 +755,13 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .name("Arrange the DM screen")
         .blocked(waits)
         .on_click(cx.listener(|root, _, window, cx| arrange::set(root, true, window, cx)));
-    let steps = play.into_iter().chain(resume).chain([new, grid, arrange]);
+    let steps = offer.into_iter().chain(play).chain(resume);
+    let steps = steps.chain([new, grid, arrange]);
     let steps = kit::empty::steps(steps.collect::<Vec<_>>());
     let steps = kit::v_flex()
         .gap(S)
         .child(steps)
-        .children(waits.map(kit::secondary_text));
-    let title = "No session is being played";
+        .children(waits_for.or(waits).map(kit::secondary_text));
     let page = crate::Page::Screen;
     let empty = super::page_empty(page, icons::SCREEN, title, Some(&rule), steps);
     let fault = fault.map(|fault| fault_message(root, &fault));

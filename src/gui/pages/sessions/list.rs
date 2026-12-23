@@ -1,8 +1,8 @@
 //! The list of sessions: a search, then one row per note with its date, its recording state and
-//! a mark for the session that takes new events.
+//! a word for a session that is planned or in play.
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::ListModel;
+use crate::sessions::page::{ListModel, play::Stage};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div, prelude::*};
 use std::ops::Range;
 use theme::{Density, M, S, Type, XS, colors};
@@ -107,8 +107,6 @@ fn row(
     root: &SplatRoot,
     model: &ListModel,
     (keys, at): (&kit::Keys<SplatRoot>, usize),
-    playing: Option<(uuid::Uuid, bool)>,
-    compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -116,13 +114,13 @@ fn row(
     let locked = super::locked(root);
     let note = &sessions.gv_notes()[model.rows[at]];
     let id = note.id;
-    let playing = playing.filter(|(current, _)| *current == id);
+    // Most rows of a long list were played. Only the others say where they stand.
+    let stage = sessions.stage(id, &root.app.timeline);
+    let stage = stage.filter(|stage| *stage != Stage::Played);
     let selected = sessions.gv_selected() == Some(id);
     let (file, excerpt) = sessions.list_facts(model, at);
     let status = sessions.list_status(id);
     let small = |words| kit::text::one_line(Type::Small, c.muted, words).min_w_0();
-    let cue_only =
-        compact && playing.is_some() && excerpt.is_none() && file.is_none() && status.is_none();
     let mut spoken = note.date.clone();
     if let Some(file) = &file {
         spoken.push_str(&format!(" · {file}"));
@@ -133,9 +131,7 @@ fn row(
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .when(!cue_only, |line| {
-            line.child(small(excerpt.clone().unwrap_or_else(|| spoken.clone())))
-        });
+        .child(small(excerpt.clone().unwrap_or_else(|| spoken.clone())));
     let dot = || kit::text(Type::Small, c.muted, "·").flex_none();
     if let Some(excerpt) = excerpt {
         spoken.push_str(&format!(" · {excerpt}"));
@@ -147,15 +143,13 @@ fn row(
             .child(div().flex_none().child(kit::status(&look)));
         spoken.push_str(&format!(" · {}", clip.status().word));
     }
-    if let Some((_, played)) = playing {
-        let (label, state) = match played {
-            true => (format!("{} Playing", icons::RUN), "Playing"),
-            false => ("Takes new events".to_owned(), "Takes new events"),
+    if let Some(stage) = stage {
+        let word = match stage {
+            Stage::InPlay => format!("{} {}", icons::RUN, stage.word()),
+            _ => stage.word().to_owned(),
         };
-        detail = detail
-            .when(!cue_only, |line| line.child(dot()))
-            .child(small(label));
-        spoken.push_str(&format!(" · {state}"));
+        detail = detail.child(dot()).child(small(word).flex_none());
+        spoken.push_str(&format!(" · {}", stage.word()));
     }
     let mut name = format!("{} · {spoken}", note.label());
     if let Some(why) = locked {
@@ -183,7 +177,6 @@ fn row(
 
 pub(super) fn render(
     root: &mut SplatRoot,
-    width: Pixels,
     temporary: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -196,13 +189,10 @@ pub(super) fn render(
             .py(XS)
             .into_any_element()
     } else {
-        let compact = width < theme::PANEL_MIN_WIDTH * 0.75;
         let handle = root.pages.sessions.list_keys.scroll().clone();
         let place = kit::PlaceKey::new("session-list", root.app.campaigns.active_id())
             .view(&root.app.sessions.list_search.trim().to_lowercase());
-        let sessions = &mut root.app.sessions;
-        let playing = sessions.gv_list_playing();
-        let playing = playing.map(|id| (id, sessions.gv_played().is_some()));
+        let sessions = &root.app.sessions;
         let lists = &mut root.pages.lists;
         lists.keep(&place, &handle, model.rows.len(), |at| {
             sessions
@@ -212,7 +202,7 @@ pub(super) fn render(
         let rows_model = std::rc::Rc::clone(&model);
         let row_keys = keys.clone();
         let rows = cx.processor(move |root: &mut SplatRoot, range: Range<usize>, _, cx| {
-            let row = |at| row(root, &rows_model, (&row_keys, at), playing, compact, cx);
+            let row = |at| row(root, &rows_model, (&row_keys, at), cx);
             range.map(row).collect::<Vec<_>>()
         });
         let list = keys.fill("session-list", "Sessions", root, rows, cx);

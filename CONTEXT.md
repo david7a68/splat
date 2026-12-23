@@ -340,7 +340,13 @@ One meeting of the table, with its notes in a Markdown file in the campaign's fo
 The session started by **Play session**, a live fight or a recording. History and preparation
 leave play alone. Quick notes,
 automatic World Log entries, party rests, recording and combat share this session.
-It stays active until End play or a deliberate switch. After restart, Resume restores it.
+It stays active until End play or a deliberate switch. After a restart it is still in play, and takes
+work again when the DM selects Resume session.
+_Avoid_: Playing, current session (the one that takes new events, also with no session in play).
+
+**Played session**:
+A session with a record of its play: words under What happened, a recording, a fight in the timeline, or play that
+ended since Splat opened. A past date alone is no record.
 
 **DM screen**:
 The page the DM keeps open at the table: tiles on a grid, each showing part of the session being played or the

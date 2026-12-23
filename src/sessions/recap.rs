@@ -83,7 +83,7 @@ fn words_in<'a>(
     })
 }
 
-pub(super) fn written_prose(found: &crate::sessions::Headings<'_>) -> Option<String> {
+pub(in crate::sessions) fn written_prose(found: &crate::sessions::Headings<'_>) -> Option<String> {
     let section = found.section("What happened")?;
     prose(words_in(found, section.words))
 }

@@ -137,7 +137,7 @@ pub(super) fn render(
     let group_open = root.app.encounters.group_open_in_plan();
     if root.app.sessions.gv_editing_group_here(group_open) {
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
-        let section = plan_scope().surface(div()).flex().flex_col();
+        let section = plan_scope().surface(kit::v_flex());
         return section
             .h(limit(false).unwrap_or(theme::FORM_WIDTH))
             .child(div().flex_1().min_h_0().child(editor));
@@ -214,10 +214,7 @@ pub(super) fn render(
         .tracked(&scroll);
     let footer =
         (!footer.is_empty()).then(|| kit::v_flex().flex_none().gap(S).pt(S).children(footer));
-    let section = plan_scope()
-        .surface(div())
-        .flex()
-        .flex_col()
+    let section = kit::v_flex()
         .child(header.flex_none())
         .child(column)
         .children(footer);
@@ -246,7 +243,6 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         let message = kit::Message::new(kit::Tone::Info, words).action(open);
         footer.push(message.into_any_element());
     }
-    footer.extend(super::acts(root, "session-plan-acts", cx));
     if root.app.sessions.group_session == session {
         footer.extend(kit::acts(
             "plan-group-discard",
