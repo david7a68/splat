@@ -2243,9 +2243,9 @@ label in the encounter roster. Edit and the menu stand at the right edge. Edit s
 side and maximum HP below the row. Typing a name leaves the fields in place. `More changes` holds the other
 values, starting conditions, note and loot. Its heading and the row link show the same changes and faults.
 While a sheet supplies HP, hide starting HP and temp HP. Keep unfinished numbers in the draft until the DM
-turns sync off. They do not block Save or Start while hidden. A previous fight or rest supplies only the
-values the DM left blank. The fold opens for a fault or unfinished text. After the DM folds it, a new
-problem or `Show the row` opens it again.
+turns sync off. They do not block Save or Start while hidden. A player with starting HP takes nothing from
+the previous fight or rest. Otherwise carry over HP and any temp HP the DM left blank. The fold opens for
+a fault or unfinished text. After the DM folds it, a new problem or `Show the row` opens it again.
 
 Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and

@@ -512,6 +512,10 @@ impl<M: Kind> Doc<M> {
         self.now.rows.iter().find(|row| row.key == key)
     }
 
+    pub(super) fn owns_input(&self, key: &str) -> bool {
+        self.key.to_string() == key || self.row(key).is_some()
+    }
+
     pub(super) fn table(&mut self) -> (&mut Vec<Row>, &mut BTreeMap<String, String>) {
         (&mut self.now.rows, &mut self.typed)
     }
@@ -680,10 +684,15 @@ impl<M: Kind> Doc<M> {
                 "{path} changed. Splat cannot safely separate Loot from notes. Copy your draft before using the file."
             ));
         }
+        fresh.key = self.key;
         if self.rows_changed() {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
         } else {
             fresh.follow_rows(&self.now.rows);
+            self.typed.retain(|name, _| {
+                name.rsplit_once(':')
+                    .is_some_and(|(key, _)| fresh.owns_input(key))
+            });
         }
         fresh.now.more.take_edits(&self.saved.more, &self.now.more);
         take_edit(&mut fresh.now.name, &self.saved.name, &self.now.name);
@@ -693,7 +702,6 @@ impl<M: Kind> Doc<M> {
         if self.loot_changed() {
             fresh.now.loot = std::mem::take(&mut self.now.loot);
         }
-        fresh.key = self.key;
         fresh.typed = std::mem::take(&mut self.typed);
         fresh.disk = std::mem::take(&mut self.disk);
         *self = fresh;

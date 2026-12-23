@@ -451,19 +451,13 @@ impl Encounters {
             let fighter = snapshot.fighter(row, initial).map_err(named)?;
             let count = row.number();
             let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
-            if crate::encounter_run::is_player(&fighter) {
-                let take = match (
-                    initial.contains_key("hp"),
-                    initial.contains_key("temporary_hp"),
-                ) {
-                    (false, false) => Some(CarryHp::Both),
-                    (true, false) => Some(CarryHp::TempOnly),
-                    (false, true) => Some(CarryHp::HpOnly),
-                    (true, true) => None,
+            if !initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
+                let take = if initial.contains_key("temporary_hp") {
+                    CarryHp::HpOnly
+                } else {
+                    CarryHp::Both
                 };
-                if let Some(take) = take {
-                    automatic_hp.extend((placed..end).map(|index| (index, take)));
-                }
+                automatic_hp.extend((placed..end).map(|index| (index, take)));
             }
             placed = end;
             rows.push((fighter, count));

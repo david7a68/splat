@@ -1800,6 +1800,10 @@ fn a_members_changes_and_its_replacement() {
     shell.click("All members of Watch are hostile to the party");
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
     shell.click("Same as group");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.changing(&key).unwrap().values.unwrap().side),
+        None
+    );
     other_side(&mut shell, "id:group-side:", "watch");
     let (side, id) = shell.read_app(|app| {
         let group = app.encounters.open.group.as_ref().unwrap();
@@ -1994,9 +1998,9 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
         .filter(|line| line.party)
         .collect();
     let cases = [
-        (None, Some(5), (7, 5)),
-        (Some(9), None, (9, 2)),
         (Some(9), Some(0), (9, 0)),
+        (Some(9), None, (9, 0)),
+        (None, Some(5), (7, 5)),
         (None, None, (7, 2)),
     ];
     assert!(party.len() >= cases.len());
@@ -2034,6 +2038,18 @@ fn starting_hp_and_temp_hp_each_override_the_last_fight() {
                 row.name
             );
         }
+    });
+    shell.settle();
+    shell.expect_contains("Kestrel Dunmoor at 11/41 with 5 temporary HP");
+    shell.click("Use the sheets’ HP");
+    shell.read_run(|run| {
+        let player = run
+            .state()
+            .participants
+            .iter()
+            .find(|p| p.row_key() == party[2].key)
+            .unwrap();
+        assert_eq!((player.hp(), player.temporary_hp), (Some(11), 5));
     });
 }
 
@@ -2084,18 +2100,18 @@ fn an_encounters_own_groups() {
         shell.read_app(|app| app.encounters.starting(&hero).unwrap()[0].value),
         Some(9)
     );
-    for (field, well, value) in [("hp", &hp, "9-"), ("temporary_hp", &temp, "5-")] {
+    for (well, value) in [(&hp, "9-"), (&temp, "5-")] {
         shell.click(well);
         shell.press("ctrl-a ctrl-c");
         shell.expect_clipboard(value, "switching sync off restores the unfinished number");
-        shell.click(&format!("id:roster-value:{field}:{hero}"));
     }
-    shell.click_through(&[
-        "Done with changes",
-        "id:roster-party",
-        "id:encounter-sync",
-        "Save encounter",
-    ]);
+    shell.click_through(&["id:encounter-sync", "Start fight"]);
+    assert_eq!(shell.page(), Page::Run);
+    assert!(shell.read_run(|run| run.state().participants.iter().any(|p| p.row_key() == hero)));
+
+    let mut shell = Shell::new("encounter-owned-groups", Seed::OwnedGroups);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
     shell.capture("encounter-owned-groups__04-encounter-with-its-groups__1200x800");
     shell.click("id:participant-groups");
     shell.type_text("rival");
@@ -3009,6 +3025,46 @@ fn a_changed_file_shows_the_draft_beside_it() {
         shell.click("Compare source text");
     }
     shell.capture("encounter-conflict__04-kept-both__1200x800");
+
+    // With sync on the draft still owns the unfinished numbers of surviving rows.
+    let mut shell = Shell::new("encounter-outside-roster", Seed::OwnedGroups);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let path = shell.note("Encounters/Shrine of Cinders.md");
+    let party: Vec<_> = shell
+        .roster_lines()
+        .into_iter()
+        .filter(|row| row.party)
+        .map(|row| row.key)
+        .collect();
+    let (gone, kept) = (&party[0], &party[1]);
+    shell.click("id:encounter-sync");
+    shell.update_app(|app| {
+        for (key, words) in [(gone, "9-"), (kept, "6-")] {
+            app.encounters
+                .set_starting(key, "hp", Some(&Err(words.into())));
+        }
+    });
+    shell.click("id:encounter-sync");
+    shell.replace_in("Read-aloud and notes", "The gate is open.");
+    let file = std::fs::read_to_string(&path).unwrap();
+    let slot = format!("slot={gone} ");
+    let outside: String = file
+        .split_inclusive('\n')
+        .filter(|line| !line.contains(&slot))
+        .collect();
+    assert_ne!(outside, file);
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.click_through(&["Save encounter", "Overwrite with my draft", "Replace file"]);
+    shell.read_app(|app| {
+        let page = &app.encounters;
+        assert!(page.row(gone).is_none());
+        assert_eq!(page.typed(gone, "hp"), None);
+        assert_eq!(page.typed(kept, "hp"), Some("6-"));
+        assert!(page.start_button().unwrap().blocked().is_none());
+    });
+    let saved = std::fs::read_to_string(path).unwrap();
+    assert!(saved.contains("The gate is open.") && !saved.contains(&slot));
 }
 
 #[test]

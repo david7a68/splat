@@ -358,10 +358,9 @@ impl Participant {
             None => return None,
         };
         let hp = Some(self.max_hp.map_or(hp, |max| hp.min(max)));
-        let (hp, temp) = match take {
-            CarryHp::Both => (hp, temp),
-            CarryHp::HpOnly => (hp, self.temporary_hp),
-            CarryHp::TempOnly => (self.hp, temp),
+        let temp = match take {
+            CarryHp::Both => temp,
+            CarryHp::HpOnly => self.temporary_hp,
         };
         let sheet = (self.hp, self.temporary_hp);
         if sheet == (hp, temp) {
@@ -803,7 +802,6 @@ fn valid_state(state: &State) -> bool {
 pub enum CarryHp {
     Both,
     HpOnly,
-    TempOnly,
 }
 
 #[derive(Clone, Debug, PartialEq)]

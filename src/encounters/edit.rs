@@ -224,11 +224,9 @@ impl Encounters {
 
     /// Store input as part of an action. Clearing submitted fields keeps the action's Undo.
     pub fn set_typed(&mut self, key: &str, field: &str, words: Option<String>) -> bool {
-        let mine =
-            |typed: Uuid, rows: &[Row]| typed.to_string() == key || index(rows, key).is_some();
         let typed = match &mut self.open.draft {
-            Some(draft) if mine(draft.key, &draft.rows) => &mut draft.doc.typed,
-            _ => match self.open.all_groups_mut().find(|g| mine(g.key, &g.rows)) {
+            Some(draft) if draft.owns_input(key) => &mut draft.doc.typed,
+            _ => match self.open.all_groups_mut().find(|g| g.owns_input(key)) {
                 Some(group) => &mut group.typed,
                 None => return false,
             },
