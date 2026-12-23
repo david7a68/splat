@@ -265,6 +265,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     search_name: SharedString,
     initial_search: SharedString,
     choices_width: Option<Pixels>,
+    value: Option<(AnyElement, super::Button)>,
 }
 
 impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
@@ -281,7 +282,14 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
             frame: ChoiceFrame::new(id.clone(), name.clone()),
             choices: Choices::new(id, name, source, cx.entity()),
             choices_width: None,
+            value: None,
         }
+    }
+
+    /// The value stands as text, and `change` opens the choices under it.
+    pub fn on_value(mut self, value: impl IntoElement, change: super::Button) -> Self {
+        self.value = Some((value.into_any_element(), change));
+        self
     }
 
     pub fn chosen(mut self, words: impl Into<SharedString>, key: Option<S::Key>) -> Self {
@@ -508,7 +516,19 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         if self.frame.words.is_some() && choices.clear.is_some() {
             choices.start.get_or_insert(Active::Clear);
         }
-        let column = self.frame.column(window, cx);
+        let column = match self.value {
+            None => self.frame.column(window, cx),
+            Some((value, change)) => {
+                let id = id.clone();
+                let toggle = move |_: &_, window: &mut Window, cx: &mut App| {
+                    super::menu::toggle(&id, window, cx);
+                };
+                super::h_flex()
+                    .min_w_0()
+                    .child(value)
+                    .child(change.expanded(open).on_click(toggle))
+            }
+        };
         let state = window.use_keyed_state(child(&id, "picker"), cx, |_, _| {
             PickerState::<V, S>::default()
         });

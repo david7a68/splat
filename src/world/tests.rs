@@ -513,9 +513,8 @@ fn a_group_change_writes_only_its_own_group() {
     };
     let add = |desk: &mut Desk| WRITES[2].1(desk);
     let remove = |desk: &mut Desk| {
-        desk.reader.press_change("part_of");
         let seen = link_values(&desk.item(HOB).entry, "part_of").to_vec();
-        desk.reader.pick(PickAct::Remove(0, seen));
+        desk.reader.remove_link("part_of", 0, &seen);
     };
     type Case<'a> = (&'a str, String, String, &'a dyn Fn(&mut Desk));
     let cases: [Case; 9] = [
@@ -734,11 +733,22 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.undo().unwrap();
     assert_eq!(desk.read(story), before);
 
-    // A change in play writes its own line, and one Undo takes both back.
+    // In play no timer saves a status. It saves when the keyboard leaves its field, with its own
+    // line, and one Undo takes both back. The field closes when the pointer is up.
     desk.show(HOB);
     desk.reader.played = Some("[[Session 2]]".into());
-    WRITES[0].1(&mut desk);
+    let status = InlineField::Status;
+    desk.field(status, "missing");
+    desk.reader.types_in(status);
+    desk.reader.end_draw(false);
+    let due = desk.reader.next_field_save().unwrap();
+    desk.reader.save_fields_due(due);
+    assert_eq!(desk.read(HOB), hob());
+    desk.reader.end_draw(true);
+    assert_eq!(desk.reader.field_words(status), Some("missing"));
     let played = desk.read(HOB);
+    desk.reader.end_draw(false);
+    assert_eq!(desk.reader.field_words(status), None);
     assert!(played.contains("splat_status: missing # Checked.\n"));
     assert!(
         played.contains("- [[Session 2]]: Status alive → missing."),

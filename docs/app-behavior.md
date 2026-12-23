@@ -91,11 +91,11 @@ This reference describes how Splat behaves across pages. The
   Encounters**. A creature has **Open in Lookup**, where it stays while you open another one in
   the Library, so you can read the two side by side. In either place, use **Start fight** or
   **Add to fight** for a creature your campaign can use.
-- In World and Lookup, select an empty field, a status or **Change** beside a link. A choice saves
-  that field, and text fields save by themselves. During play, Enter or Ctrl+S in Status saves it
-  with one Log line. Undo reverses the change, its Log line and any note you created for the link.
+- In World and Lookup, press a value under the title to change it there, or press the button after
+  a link. A choice saves that field, and a text field saves when you leave it. During play, a new
+  Status adds one Log line. Undo reverses the change, its Log line and any note you created for the link.
   Splat refuses to change a value that it cannot write back without loss (a comment in a value,
-  a Status that it cannot read), and says why. Unfinished fields survive Escape and restart.
+  a Status that it cannot read), and says why. Words that it could not save survive a restart.
 - Library lists, Library search and encounter search have filters. Filter creatures by habitat,
   type, size, alignment, challenge, movement, senses, languages, resistances, immunities or
   vulnerabilities; spells by level and class; items by rarity. Each kind keeps its own filters.

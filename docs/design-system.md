@@ -267,7 +267,8 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Name the object, the words and what Undo does. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
-| Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing | Identify the owner, the page and when the detour is open |
+| Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing. After `stands_for(control)` it prefers the control whose place the form took, unless the DM was writing before | Identify the owner, the page and when the detour is open |
+| Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
 | Adjust column width | [`EdgeColumn`](../src/gui/kit/edge.rs) and [`ListDetail`](../src/gui/kit/panes.rs) support drag, arrows, Home and double-click. They keep the automatic width until the edge moves | Supply a column, its natural width and its range |
@@ -384,7 +385,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::as_written(Type, Hsla, words)`, `text::with_strong(words, ranges)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `as_written` keeps the DM's own words out of capitals. `marked` shows the search terms |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
@@ -404,9 +405,9 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is only for the rail's campaign switcher |
 | Menu that code opens (`menu`) | `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
 | Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().search_name(..).initial_search(words).clear(words).create(verb).create_alternate(label, action).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. See [Pickers](#pickers) |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).create(verb).create_alternate(label, action).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
-| World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
+| World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).search_actions(element, count).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, and Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. The caller keeps the filter |
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().focus(bool).on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
@@ -1940,52 +1941,67 @@ its words and adds a link to the story after the task.
 
 ### Note reader
 
-The title line has the name, the kind line and the note's actions: **Start fight** or **Add to fight**, the pin
-for the DM screen, **Add to Log**, **Log outcome…** on a story, **Sections** and the file menu `⋯`. The actions
-wrap as whole buttons and the menu stays beside them. Keep the unsaved mark last. World and Lookup show the same
-rows in the same order, and Lookup's file menu has the file commands only.
+The title has the note's actions beside it, or under it when both do not fit: **Start fight** or **Add to
+fight**, the pin for the DM screen, **Add to Log**, **Log outcome…** on a story, **Sections** and the file menu
+`⋯`. The actions wrap as whole buttons and the menu stays beside them. Keep the unsaved mark last. World and
+Lookup show the same rows in the same order, and Lookup's file menu has the file commands only. A note that the
+DM cannot change has its kind line under the name.
 
 **Sections** shows the word count, the lines that match the list's search and the note's headings. A search row,
 a question and a connection open the note at their passage: open the folds above it, mark it for a moment and
 put the caret there without a selection. When the source changed, say
 `The passage changed. Search the note again.` For a missing heading or block, name it.
 
-**The order.** Under the title stand the note's own faults, the values, then the text, and last the connections
-when they are short. An empty note that the DM can edit shows the editor's hint. An empty note that the DM
-cannot edit says `Nothing written yet.` A plain note's front matter waits in a closed `Properties` section,
-because Splat does not write it.
+**The order.** Under the title stands one line with the type and the values. Then come an open Log line, the
+note's own faults and its reminders, then the text, and last the connections when they are short. An empty note
+that the DM can edit shows the editor's hint. An empty note that the DM cannot edit says `Nothing written yet.`
+A plain note's front matter waits in a closed `Properties` section, because Splat does not write it.
 
-**Values.** Each row is a muted label, the value and `Change`. The value is a link when it names a note, so the
-DM can follow it or change it. Show the values that the note has. Offer the common unset ones as quick buttons
-with a plus, and the rest in **Add field**, which starts with **Edit text fields**. **Add field → Visibility**
-opens the menu of that value in its own row. The type decides what to offer. Values that the DM wrote on another type stay. In a narrow pane, the label stands above its value.
+**Values.** The line wraps, with `·` between the values. The type is first, then who or what the note is, its
+status, its place and its links. A category, an occupation, a species, pronouns, a status and a place say what
+they are, so they have no label. The other values have a muted one. Show the values that the note has. **Add
+field**, at the end, starts with **Edit text fields** and has the unset values that the type offers. Values that
+the DM wrote on another type stay. A picture that Splat found stands at the right of the title, and **Add
+field** opens its path.
 
+A press on a value changes it in its place. The line keeps its height, so the text below moves only when a
+narrow pane has to wrap the open field:
+
+- Words become a field. **Status**, **Priority** and **Visibility** open a menu of the usual words first, and
+  **Other…** opens the field. The words for Status come from the type: an NPC is alive, dead or missing.
+- A link stays a link. The button after it, `Change <label>`, chooses another note.
 - A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name.
 - A place that matches several notes says `<name> · 2 matches. Choose one.` and lists the files, each with
   **Always use this one**, which writes the path.
 - A value that Splat cannot read is `not read`. The warning names the field, the line and the repair, and only
-  that row's `Change` is blocked. The other fields stay editable.
+  that value's button is blocked. The other values stay editable.
 - An empty optional link is an unset one and gives no warning.
 
-**Change a link.** `Change` opens a `kit::Picker` under the value with the notes that can be chosen: locations
-first for Place and Home base, creatures for Stat block. An exact match that cannot be assigned, such as a plain
-note, shows as unavailable. **Clear value** comes first. With words in the search, offer **Create** with the
-field's type, and **Create by type…** for another one. That form shows the path, the template and the place, and
-only **Create and link** writes. A list field, such as Part of, has `Remove <name>` for each link. A write to a
-list keeps the raw text of the other links, and refuses when the list changed since the DM saw it. Refuse a
-place loop. The value, its Log line and the new note have one Undo.
+**Change a link.** The button opens a `kit::Picker` under the value with the notes that can be chosen: locations
+first for Place and Home base, organizations first for a value that takes a group, creatures for Stat block. An
+exact match that cannot be assigned, such as a plain note, shows as unavailable. **Clear value** comes first.
+With words in the search, offer **Create** with the field's type, and **Create by type…** for another one. That
+form shows the path, the template and the place, and only **Create and link** writes. The button of a list opens
+a menu with **Add another…** and `Remove <name>` for each link. A write to a list keeps the raw text of the other
+links, and refuses when the list changed since the DM saw it. Refuse a place loop. The value, its Log line and
+the new note have one Undo.
 
-An organization shows **Add member** also with an empty list. It writes the NPC's Part of, and the result shows
+`part_of` is **Member of** on an NPC and **Part of** on other notes, also in the Log and in results. An
+organization shows **Add member** also with an empty list. It writes the NPC's Member of, and the result shows
 on the group.
 
-**Change words.** A text field opens in its own row with the words selected. **Edit text fields** opens all of
-them. They save after two idle seconds or ten seconds from the first edit, and at once on Enter, Ctrl+S or
-`Save <label>`. During play, a Status waits for one of these acts, because it also writes a Log line. Escape
-closes an unchanged field and leaves changed words in place. **Discard** has an Undo. When the file holds
-another value, say so in that row, with **Use disk version** and **Overwrite with my draft**. Only that field
-waits.
+**Change words.** A field opens with its words selected. It saves and closes on Enter, on Ctrl+S, on Escape and
+when the keyboard leaves it. The keyboard goes back to the value, or to the text when the DM was writing there.
+While the DM types, the field saves after two idle seconds or ten seconds from the first edit. During play, no
+timer saves a Status, because it also writes a Log line. The change has an Undo, so the field has no Save
+button. **Edit text fields** opens every text value under the line, with one **Done**.
 
-While a session is played, a change of Place, Home base, Part of or Status also adds a line to the note's Log,
+Words that cannot be saved stay in the field. The reason stands under the line, with **Discard**, which has an
+Undo, and **Save**. This is so for a relationship without a link, a failed write and words that came back after
+a crash. When the file holds another value, say so there, with **Use disk version** and **Overwrite with my
+draft**. Only that value waits.
+
+While a session is played, a change of Place, Home base, Member of or Status also adds a line to the note's Log,
 such as `Place Ashfall Keep → not set.`
 
 **The Log.** `Add to Log` opens one line, named `Log line for <name>`, with the stamp of the session and day
@@ -1995,8 +2011,9 @@ writes the line at the end of `## Log` and makes the heading when there is none.
 only. A line that the DM did not add waits through a page change and a restart. A new line opens in front of it
 and **Next Log draft** goes to the next one. The same reminder opens once.
 
-**Type.** Under the text, **Give this note a type** and **Change type** are menus that act at once and have an
-Undo. Keep the ID, the path, the text and the other values, also those that the new type does not show.
+**Type.** The first value is a menu that acts at once and has an Undo: **Change type**, or **Give this note a
+type** on a plain note. Keep the ID, the path, the text and the other values, also those that the new type does
+not offer.
 
 **Faults of the file.**
 

@@ -54,6 +54,9 @@ impl ValueChoices {
             "in" | "home" | "connected_locations" | "territory" | "relevant_locations" => {
                 &choices.places
             }
+            "part_of" | "controlled_by" | "allies" | "rivals" | "involved_parties" => {
+                &choices.groups
+            }
             "new_parent" => &choices.parents,
             "creature" => &choices.creatures,
             "member" => &choices.members,

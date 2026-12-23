@@ -6,207 +6,279 @@ use crate::gui::pages::world::{on_key, on_words, world};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::requests::Ask;
-use crate::world::reader::{Adding, FieldState, PickAct, ValueRow, ValueShown};
-use crate::world::{InlineField, WorldType, edit, is_link_list, stories, world_type};
+use crate::world::reader::{Adding, FieldState, PickAct, ValueShown};
+use crate::world::{InlineField, edit, is_link_list};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::*, px,
 };
+use std::path::Path;
 use uuid::Uuid;
 
-const LABEL_COLUMN: Pixels = px(104.0);
-const VALUE_COLUMN: Pixels = px(240.0);
+const LABEL_COLUMN: Pixels = px(88.0);
+const FIELD_WIDTH: Pixels = px(208.0);
+
+/// The values that say by themselves what they are.
+const PLAIN: [&str; 6] = [
+    "category",
+    "occupation",
+    "species",
+    "pronouns",
+    "status",
+    "in",
+];
 
 fn change_id(host: Host, key: &str) -> gpui::ElementId {
     host.id(format!("world-change-{key}"))
 }
 
-fn value_label(label: &str) -> gpui::Div {
-    let label = match label {
+fn picker_id(host: Host, key: &str) -> gpui::ElementId {
+    host.id(format!("world-picker-{key}"))
+}
+
+fn choices_id(host: Host, field: InlineField) -> gpui::ElementId {
+    host.id(("world-usual", field as u64))
+}
+
+fn value_label(label: &'static str) -> gpui::Div {
+    kit::secondary_text(match label {
         "Disposition toward party" => "Disposition",
+        "Role in organization" => "Role",
         _ => label,
-    };
-    div()
-        .w(LABEL_COLUMN)
-        .pr(theme::S)
-        .flex_none()
-        .child(kit::secondary_text(label.to_owned()))
+    })
 }
 
-fn value_row(
-    label: &str,
-    value: AnyElement,
-    width: Pixels,
-    change: Option<AnyElement>,
-) -> gpui::Div {
-    let value = div().w(width).min_w_0().flex_shrink(1.0).child(value);
-    let change = change.map(|change| div().flex_none().pl(theme::L).child(change));
-    kit::wrapping_row()
-        .pl(theme::XS)
-        .min_h(theme::Density::Scan.row())
-        .child(value_label(label))
-        .child(
-            kit::flex_row()
-                .items_center()
-                .min_w_0()
-                .max_w_full()
-                .child(value)
-                .children(change),
-        )
+/// One value of the line. It is as high as a field, so a field opens in its place.
+fn fact(label: Option<gpui::Div>, value: impl IntoElement) -> gpui::Div {
+    kit::h_flex()
+        .min_w_0()
+        .max_w_full()
+        .min_h(theme::CONTROL_HEIGHT)
+        .children(label.map(|label| label.flex_none().pr(theme::XS)))
+        .child(value)
 }
 
+/// The type and the values of a note in one line, where each value changes in its place. What
+/// needs more room stands under the line.
 pub(super) fn values(
     root: &mut SplatRoot,
     host: Host,
     item: &Item,
     index: &ContentIndex,
-    rows: Vec<ValueRow>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
     let id = item.entry.id;
-    let kind = world_type(&item.entry);
     let writable = edit::editable(item, index);
-    let picker = host.reader(root).picker.as_ref();
-    let (picking, creating) = match picker {
-        Some(picker) => (Some(picker.key), picker.creation.is_some()),
-        None => (None, false),
+    let picture = found_image(item, index).is_some();
+    let reader = host.reader(root);
+    let form = reader.form;
+    let rows = match item.entry.kind == "world" {
+        true => reader.value_rows(item, index),
+        false => Vec::new(),
     };
-    let place = rows.iter().find_map(|row| match row.value {
-        ValueShown::Link(at, _) if Some(row.key) == picking => Some(at),
-        _ => None,
-    });
-    let (mut width, mut several) = (px(0.), false);
-    let rows = rows.into_iter().map(|row| {
-        let unset = row.value == ValueShown::NotSet;
-        several |= matches!(row.value, ValueShown::PlaceChoices(_));
-        let (own, value) = display(host, item, row.key, row.value, index, window, cx);
-        width = width.max(own);
-        (row.key, row.label, row.blocked, unset, value)
-    });
-    let rows = rows.collect::<Vec<_>>();
-    let width = width.min(VALUE_COLUMN) + px(1.0);
-    let mut column = kit::v_flex().pt(theme::S).max_w(theme::READER_MEASURE);
-    if creating {
-        column = column.on_action(cx.listener(
-            move |root: &mut SplatRoot, _: &crate::gui::Dismiss, window, cx| {
-                let typing = root.modal_open(window, cx) || kit::field::typing(window);
-                if typing || !host.reader(root).escape() {
-                    cx.propagate();
-                } else {
-                    cx.notify();
-                }
-            },
-        ));
+    if let Some(picker) = &mut reader.picker
+        && picker.creation.is_none()
+    {
+        let popup = picker_id(host, picker.key);
+        let asked = std::mem::take(&mut picker.focus);
+        match kit::menu::is_open(&popup, window, cx) {
+            true => {}
+            false if asked => kit::picker::open(popup, window, cx),
+            false => _ = reader.escape(),
+        }
     }
-    let (mut quick, mut fields, mut picker_last) = (Vec::new(), Vec::new(), false);
-    for (key, label, blocked, unset, value) in rows {
+    let creation = reader.picker.as_ref().and_then(|picker| {
+        let creation = picker.creation.as_ref()?;
+        Some(relationships::preview(
+            host, id, picker.key, creation, index, window, cx,
+        ))
+    });
+    let picking = reader.picker.as_ref().filter(|_| creation.is_none());
+    let picking = picking.map(|picker| picker.key);
+    let (mut line, mut unset) = (Vec::new(), Vec::new());
+    let (mut fields, mut under) = (Vec::new(), Vec::new());
+    if edit::editable_text(item, index) {
+        line.push(fact(None, super::type_menu(host, item, window, cx)));
+    }
+    for row in rows {
+        let (key, label) = (row.key, row.label);
         let field = InlineField::of_key(key);
+        // The keyboard comes back to the value, which has no button while its field is open.
+        let stop = kit::focus::own_handle(&change_id(host, key), window, cx);
+        let plain = matches!(row.value, ValueShown::Words(_) | ValueShown::Link(..));
+        let plain = plain && PLAIN.contains(&key);
         if let Some(field) = field
-            && host.reader(root).field(field).is_some()
+            && let Some((words, waits)) = inline_field(root, host, item, field, window, cx)
         {
-            column = column.child(inline_field(root, host, item, field, window, cx));
-            continue;
-        }
-        let change = |cx: &mut Context<SplatRoot>| {
-            on_note::<gpui::ClickEvent>(cx, host, id, move |reader, _| reader.press_change(key))
-        };
-        let menu = field.filter(|field| match field {
-            InlineField::Status => stories::is_story(item),
-            field => *field == InlineField::Visibility,
-        });
-        // A value from Add field has its row while its menu is open.
-        let opened = |field| kit::menu::is_open(&usual_id(host, field), window, cx);
-        let opened = menu.is_some_and(opened);
-        if writable && unset && !opened && !(creating && picking == Some(key)) {
-            picker_last |= picking == Some(key);
-            let here = match key {
-                "status" | "when" | "until" | "creature" => true,
-                "home" | "part_of" => kind == WorldType::NPC,
-                "in" => kind != WorldType::STORYLINE,
-                _ => false,
-            };
-            if here {
-                let action = if key == "part_of" { "Group" } else { label };
-                let button = kit::Button::quiet(change_id(host, key), action)
-                    .name(format!("Change {label}"))
-                    .blocked(blocked)
-                    .icon(icons::ADD)
-                    .density(theme::Density::Read);
-                quick.push(button.on_click(change(cx)).into_any_element());
-            } else {
-                let item = kit::MenuItem::new(label).blocked(blocked);
-                fields.push(match menu {
-                    Some(field) => item.on_click(move |_, window, cx| {
-                        kit::menu::open_popup(usual_id(host, field), window, cx);
-                    }),
-                    None => item.on_click(change(cx)),
-                });
+            match form {
+                true => fields.push(fact(Some(value_label(label).w(LABEL_COLUMN)), words)),
+                false => line.push(fact((!plain).then(|| value_label(label)), words)),
             }
+            under.extend(waits);
             continue;
         }
-        let button =
-            kit::Button::quiet(change_id(host, key), "Change").name(format!("Change {label}"));
-        let button = writable.then(|| match menu.filter(|_| blocked.is_none()) {
-            Some(field) => usual_words(host, item, field, button, cx).into_any_element(),
-            None => button
-                .blocked(blocked)
-                .on_click(change(cx))
-                .into_any_element(),
-        });
-        column = column.child(value_row(label, value, width, button));
-        if key == "in" && several {
-            column = column.child(place_chooser(host, id, index, width, cx));
+        let press = on_note(cx, host, id, move |reader, _| reader.press_change(key));
+        let menu = field.filter(|field| !field.choices(&item.entry).is_empty());
+        let menu = menu.filter(|_| row.blocked.is_none());
+        let opened = |field| kit::menu::is_open(&choices_id(host, field), window, cx);
+        // A value from Add field has its place in the line while its choices are open.
+        let open = picking == Some(key) || menu.is_some_and(opened);
+        // A picture that shows needs no words.
+        let shows = key == "image" && picture;
+        if !writable && shows {
+            continue;
         }
-        if picking == Some(key) {
-            column = column.child(picker_of(root, host, item, index, place, window, cx));
+        if writable && (row.value == ValueShown::NotSet || shows) && !open {
+            let item = kit::MenuItem::new(label).blocked(row.blocked);
+            unset.push(match menu {
+                Some(field) => item.on_click(move |_, window, cx| {
+                    kit::menu::open_popup(choices_id(host, field), window, cx);
+                }),
+                None => item.on_click(move |event, window, cx| {
+                    press(event, window, cx);
+                    if field.is_none() {
+                        kit::picker::open(picker_id(host, key), window, cx);
+                    }
+                }),
+            });
+            continue;
         }
+        if let ValueShown::PlaceChoices(_) = row.value {
+            under.push(place_chooser(host, id, index, cx).into_any_element());
+        }
+        let label = (!plain).then(|| value_label(label));
+        let name = format!("Change {}", row.label);
+        let value = if !writable {
+            let shown = shown(host, item, key, row.value, index, cx);
+            div()
+                .min_w_0()
+                .pr(theme::XS)
+                .child(shown)
+                .into_any_element()
+        } else if let Some(field) = menu {
+            let words = match row.value {
+                ValueShown::Words(words) => words,
+                _ => "not set".to_owned(),
+            };
+            let button = kit::Button::value(change_id(host, key), words).name(name);
+            let button = button.track(&stop).hint(row.label);
+            choices(host, item, field, button, cx).into_any_element()
+        } else if let ValueShown::Words(words) = &row.value
+            && key != "image"
+        {
+            let button = kit::Button::value(change_id(host, key), words.clone()).name(name);
+            let button = button.track(&stop).hint(row.label);
+            button.on_click(press).into_any_element()
+        } else {
+            let button = kit::IconButton::new(change_id(host, key), icons::DOWN, name);
+            let button = button.track(&stop);
+            let groups = match &row.value {
+                ValueShown::Groups(groups) => groups.clone(),
+                _ => Vec::new(),
+            };
+            let now = match row.value {
+                ValueShown::Link(at, _) => Some(at),
+                _ => None,
+            };
+            let shown = shown(host, item, key, row.value, index, cx);
+            if picking == Some(key) {
+                picker_of(host, item, index, key, now, (shown, button), cx)
+            } else {
+                let button = match groups.is_empty() {
+                    true => button
+                        .blocked(row.blocked)
+                        .on_click(press)
+                        .into_any_element(),
+                    false => group_menu(host, item, key, groups, button, cx).into_any_element(),
+                };
+                let value = kit::h_flex().min_w_0().child(shown);
+                value.child(button).into_any_element()
+            }
+        };
+        line.push(fact(label, value));
     }
-    let edit = on_note(cx, host, id, |reader, _| reader.edit_text_fields());
-    if !fields.is_empty() {
-        let button = kit::Button::quiet(host.id("world-add-field"), "Add field")
-            .icon(icons::DOWN)
-            .density(theme::Density::Read);
+    if writable {
+        let edit = on_note(cx, host, id, |reader, _| reader.edit_text_fields());
+        let button = kit::Button::quiet(host.id("world-add-field"), "Add field");
+        let button = button.icon_after(icons::DOWN).compact().flush();
         let mut menu = kit::MenuButton::new(host.id("world-fields"), button)
             .item(kit::MenuItem::new("Edit text fields").on_click(edit));
-        for (at, field) in fields.into_iter().enumerate() {
-            menu = menu.item(if at == 0 { field.rule_before() } else { field });
+        for (at, item) in unset.into_iter().enumerate() {
+            menu = menu.item(if at == 0 { item.rule_before() } else { item });
         }
-        quick.push(menu.into_any_element());
-    } else if writable && host.reader(root).open_fields().next().is_none() {
-        let button = kit::Button::quiet(host.id("world-edit-fields"), "Edit text fields")
-            .density(theme::Density::Read);
-        quick.push(button.on_click(edit).into_any_element());
+        line.push(fact(None, menu));
     }
-    if !quick.is_empty() {
-        column = column.child(kit::wrapping_row().gap_x(theme::XS).children(quick));
+    let last = line.len().saturating_sub(1);
+    let line = line.into_iter().enumerate().map(|(at, fact)| {
+        let dot = (at < last).then(|| kit::secondary_text("·").flex_none().pr(theme::XS));
+        fact.children(dot)
+    });
+    let mut column = kit::v_flex()
+        .max_w(theme::LIST_MEASURE)
+        .child(kit::wrapping_row().children(line));
+    if !fields.is_empty() {
+        let done = kit::Button::secondary(host.id("world-fields-done"), "Done")
+            .density(theme::Density::Read)
+            .on_click(on_note(cx, host, id, |reader, _| reader.save_form()));
+        let form = kit::wrapping_row().gap_x(theme::L).gap_y(theme::XS);
+        let fields = form.children(fields);
+        let done = kit::h_flex().py(theme::S).child(done);
+        column = column.child(fields).child(done);
     }
-    if picker_last {
-        column = column.child(picker_of(root, host, item, index, None, window, cx));
-    }
-    if crate::world::fights(&item.entry) {
-        let reader = host.reader(root);
-        if let Some((arrival, initiative)) = reader.in_run.get(&id).copied() {
-            let initiative = initiative.map_or("unknown".to_owned(), |n| n.to_string());
-            let words = format!("In the run · initiative {initiative}");
-            let status = kit::Status::new(icons::RUN, words, theme::colors().accent);
-            let link = kit::status_link(host.id("world-in-run"), status);
-            column = column.child(link.on_click(kit::clicked(cx, move |root| {
-                host.reader(root).asks.push(Ask::Arrival(arrival));
-            })));
-        } else if let Some(form) = reader.join_form(id).cloned() {
-            column = column.child(join_form(root, host, item, index, form, cx));
-        }
-    }
-    column.into_any_element()
+    // The buttons of a message reach over its line.
+    let under = under.into_iter().map(|part| div().pt(theme::S).child(part));
+    column = column.children(under);
+    column = column.children(creation.map(|creation| closed_by_escape(host, creation, cx)));
+    column.children(fight(root, host, item, index, cx))
 }
 
-fn usual_id(host: Host, field: InlineField) -> gpui::ElementId {
-    host.id(("world-usual", field as u64))
+/// Escape closes the form of a new note, unless a field in it has the key.
+fn closed_by_escape(
+    host: Host,
+    creation: impl IntoElement,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let escape = cx.listener(move |root, _: &crate::gui::Dismiss, window, cx| {
+        let typing = root.modal_open(window, cx) || kit::field::typing(window);
+        if typing || !host.reader(root).escape() {
+            cx.propagate();
+        } else {
+            cx.notify();
+        }
+    });
+    div().on_action(escape).child(creation)
 }
 
-/// The usual words of a field in a menu, with the field itself for others.
-fn usual_words(
+/// Where the note is in the fight that runs, or the form that adds it.
+fn fight(
+    root: &mut SplatRoot,
+    host: Host,
+    item: &Item,
+    index: &ContentIndex,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    if !crate::world::fights(&item.entry) {
+        return None;
+    }
+    let id = item.entry.id;
+    let reader = host.reader(root);
+    if let Some((arrival, initiative)) = reader.in_run.get(&id).copied() {
+        let initiative = initiative.map_or("unknown".to_owned(), |n| n.to_string());
+        let words = format!("In the run · initiative {initiative}");
+        let status = kit::Status::new(icons::RUN, words, theme::colors().accent);
+        let link = kit::status_link(host.id("world-in-run"), status);
+        let show = kit::clicked(cx, move |root| {
+            host.reader(root).asks.push(Ask::Arrival(arrival));
+        });
+        return Some(link.on_click(show).into_any_element());
+    }
+    let form = reader.join_form(id).cloned()?;
+    Some(join_form(root, host, item, index, form, cx).into_any_element())
+}
+
+/// The usual words of a value in a menu, with the field itself for others.
+fn choices(
     host: Host,
     item: &Item,
     field: InlineField,
@@ -214,29 +286,16 @@ fn usual_words(
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
     let (id, now) = (item.entry.id, field.read(&item.entry));
-    let button = button.icon(icons::DOWN);
-    let mut menu = kit::MenuButton::new(usual_id(host, field), button);
-    let story = field == InlineField::Status;
-    let words = match story {
-        true => &stories::STAGES[..],
-        false => crate::world::VISIBILITY,
-    };
-    for &word in words {
-        let same = now.eq_ignore_ascii_case(word);
-        let choose = on_note(cx, host, id, move |reader, _| {
-            if same {
-                return;
-            }
-            reader.press_change(field.key());
-            if !reader.field_unsaved(field) {
-                match story {
-                    true => reader.set_field_text(field, &word.to_lowercase()),
-                    false => reader.set_field_text(field, word),
-                }
-                reader.save_field(field);
-            }
+    let button = button.icon_after(icons::DOWN);
+    let mut menu = kit::MenuButton::new(choices_id(host, field), button);
+    for &word in field.choices(&item.entry) {
+        let choose = on_note(cx, host, id, move |reader, _| match field {
+            InlineField::Visibility => reader.choose_words(field, word),
+            _ => reader.choose_words(field, &word.to_lowercase()),
         });
-        menu = menu.item(kit::MenuItem::new(word).checked(same).on_click(choose));
+        let item = kit::MenuItem::new(crate::design::reader::human_label(word));
+        let same = now.eq_ignore_ascii_case(word);
+        menu = menu.item(item.checked(same).on_click(choose));
     }
     let other = on_note(cx, host, id, move |reader, _| {
         reader.press_change(field.key())
@@ -244,91 +303,99 @@ fn usual_words(
     menu.item(kit::MenuItem::new("Other…").on_click(other))
 }
 
-/// A value as the reader draws it, with its width.
-fn display(
+/// The links of a list: one more, or one less.
+fn group_menu(
+    host: Host,
+    item: &Item,
+    key: &'static str,
+    links: Vec<(String, Option<usize>)>,
+    button: kit::Button,
+    cx: &mut Context<SplatRoot>,
+) -> kit::MenuButton {
+    let id = item.entry.id;
+    let add = on_note(cx, host, id, move |reader, _| reader.press_change(key));
+    let menu = kit::MenuButton::new(host.id(format!("world-links-{key}")), button);
+    let menu = menu.item(kit::MenuItem::new("Add another…").on_click(add));
+    links
+        .into_iter()
+        .enumerate()
+        .fold(menu, |menu, (at, (name, _))| {
+            let seen = crate::world::link_values(&item.entry, key).to_vec();
+            let remove = on_note(cx, host, id, move |reader, _| {
+                reader.remove_link(key, at, &seen)
+            });
+            let remove = kit::MenuItem::keyed(format!("remove-{at}"), format!("Remove {name}"))
+                .removal()
+                .on_click(remove);
+            menu.item(remove)
+        })
+}
+
+/// A value that is no button: a link, or what is wrong with it.
+fn shown(
     host: Host,
     item: &Item,
     key: &'static str,
     value: ValueShown,
     index: &ContentIndex,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> (Pixels, AnyElement) {
+) -> AnyElement {
     use theme::Type::{Body, Small};
     let c = theme::colors();
     let id = item.entry.id;
-    let words = |ty, color, text: String| {
-        let width = kit::measure::width(window, ty, &text);
-        (width, kit::text(ty, color, text).into_any_element())
-    };
-    let mut object = |key, name, at: usize| {
+    let words = |ty, color, text: String| kit::text(ty, color, text).min_w_0();
+    let mut link = |n: usize, name: String, target: Option<usize>| {
+        let Some(at) = target else {
+            let name = words(Body, c.result.warning, format!("{} {name}", icons::WARN));
+            let lost = words(Small, c.result.warning, " · Not found".into());
+            let row = kit::wrapping_row().min_w_0().items_baseline();
+            return row.child(name).child(lost).into_any_element();
+        };
         let to = index.items[at].entry.id;
-        let link = kit::Link::object(host.id(key), name, index.destination_of(to))
+        kit::Link::object(host.id((key, n)), name, index.destination_of(to))
             .wrap()
-            .on_click(on_note(cx, host, id, go(to)));
-        (link.width(window), link.into_any_element())
+            .on_click(on_note(cx, host, id, go(to)))
+            .into_any_element()
     };
-    match value {
-        ValueShown::Link(at, name) => object((key, at), name, at),
-        ValueShown::PlaceChoices(text) => {
-            words(Body, c.result.warning, format!("{} {text}", icons::WARN))
+    let value = match value {
+        ValueShown::Link(at, name) => link(0, name, Some(at)),
+        ValueShown::Missing(name) => link(0, name, None),
+        ValueShown::Groups(groups) => {
+            let links = groups.into_iter().enumerate();
+            let links = links.map(|(n, (name, target))| link(n, name, target));
+            let row = kit::wrapping_row().min_w_0().gap_x(theme::S);
+            row.children(links.collect::<Vec<_>>()).into_any_element()
         }
-        ValueShown::Missing(name) => missing(&name, window),
-        ValueShown::NotSet => words(Small, c.muted, "not set".into()),
-        ValueShown::NotRead => words(Small, c.result.warning, "not read".into()),
+        ValueShown::PlaceChoices(text) => {
+            words(Body, c.result.warning, format!("{} {text}", icons::WARN)).into_any_element()
+        }
+        ValueShown::NotSet => words(Small, c.muted, "not set".into()).into_any_element(),
+        ValueShown::NotRead => words(Small, c.result.warning, "not read".into()).into_any_element(),
         ValueShown::Words(text) if key == "image" => {
             let target = crate::world::image_target(&item.entry).unwrap_or(&text);
-            match index.image(target) {
-                crate::world::ImageFound::Found(path) => {
-                    let size = theme::XXL * 3.0;
-                    let width = kit::measure::width(window, Small, target).max(size);
-                    let preview = host.id(format!("world-image-{id}"));
-                    let (path, name) = (path.to_owned(), target.to_owned());
-                    let preview = kit::markdown::image_preview(preview, path, name.clone(), size);
-                    let column = kit::v_flex().gap(theme::XS).child(preview);
-                    (
-                        width,
-                        column.child(kit::secondary_text(name)).into_any_element(),
-                    )
-                }
-                found => {
-                    let text = crate::world::image_words(&found, target, str::to_owned);
-                    words(Small, c.result.warning, text)
-                }
-            }
+            let lost = crate::world::image_words(&index.image(target), target, str::to_owned);
+            words(Small, c.result.warning, lost).into_any_element()
         }
-        ValueShown::Words(text) => words(Body, c.text, text),
-        ValueShown::Groups(groups) => {
-            let mut width = px(0.);
-            let mut row = kit::wrapping_row().gap_x(theme::S);
-            for (n, (name, target)) in groups.into_iter().enumerate() {
-                let (own, value) = match target {
-                    Some(at) => object((key, n), name, at),
-                    None => missing(&name, window),
-                };
-                width = width.max(own);
-                row = row.child(value);
-            }
-            (width, row.into_any_element())
-        }
+        ValueShown::Words(text) => words(Body, c.text, text).into_any_element(),
+    };
+    div().min_w_0().child(value).into_any_element()
+}
+
+fn found_image<'a>(item: &'a Item, index: &'a ContentIndex) -> Option<(&'a str, &'a Path)> {
+    let target = crate::world::image_target(&item.entry).filter(|_| item.entry.kind == "world")?;
+    match index.image(target) {
+        crate::world::ImageFound::Found(path) => Some((target, path)),
+        _ => None,
     }
 }
 
-fn missing(name: &str, window: &Window) -> (Pixels, AnyElement) {
-    let color = theme::colors().result.warning;
-    let mut width = px(0.);
-    let mut part = |ty, words: String| {
-        width += kit::measure::width(window, ty, &words);
-        kit::text(ty, color, words)
-    };
-    let name = part(theme::Type::Body, format!("{} {name}", icons::WARN));
-    let words = part(theme::Type::Small, " · Not found".into());
-    let row = kit::flex_row()
-        .flex_wrap()
-        .items_baseline()
-        .child(name.min_w_0().max_w_full())
-        .child(words);
-    (width, row.into_any_element())
+/// The picture of the note, for the end of its title line.
+pub(super) fn picture(host: Host, item: &Item, index: &ContentIndex) -> Option<AnyElement> {
+    let (name, path) = found_image(item, index)?;
+    let id = host.id(format!("world-image-{}", item.entry.id));
+    let size = theme::XXL * 3.0;
+    let picture = kit::markdown::image_preview(id, path.to_owned(), name.to_owned(), size);
+    Some(div().flex_none().child(picture).into_any_element())
 }
 
 /// The notes that a place's name can mean, with a button that writes the whole path.
@@ -336,16 +403,13 @@ fn place_chooser(
     host: Host,
     id: Uuid,
     index: &ContentIndex,
-    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let words = format!("{} Choose one.", crate::lookup::card::LINK_MANY);
-    let mut column = kit::v_flex()
+    let column = kit::v_flex()
         .gap(theme::XS)
-        .flex_1()
-        .min_w(width)
         .child(kit::secondary_text(words));
-    for at in index.place_choices(id) {
+    let choices = index.place_choices(id).into_iter().map(|at| {
         let entry = &index.items[at].entry;
         let (path, to) = (entry.path.clone(), entry.id);
         let link = host.id(("world-place-file", at));
@@ -361,77 +425,50 @@ fn place_chooser(
                     reader.choose_place(at);
                 }
             }));
-        column = column.child(
-            kit::wrapping_row()
-                .gap_x(theme::L)
-                .child(div().min_w(width).max_w_full().child(link))
-                .child(choose),
-        );
-    }
-    kit::wrapping_row()
-        .pl(theme::XS)
-        .child(div().w(LABEL_COLUMN))
-        .child(column)
+        kit::wrapping_row()
+            .gap_x(theme::L)
+            .child(link)
+            .child(choose)
+    });
+    column.children(choices.collect::<Vec<_>>())
 }
 
+/// The value with the search for another one, which lies under it.
 fn picker_of(
-    root: &mut SplatRoot,
     host: Host,
     item: &Item,
     index: &ContentIndex,
+    key: &'static str,
     now: Option<usize>,
-    window: &mut Window,
+    (shown, button): (AnyElement, kit::Button),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let reader = host.reader(root);
-    let Some(picker) = &mut reader.picker else {
-        return div().into_any_element();
-    };
-    let key = picker.key;
-    if let Some(creation) = &picker.creation {
-        return relationships::preview(host, id, key, creation, index, window, cx);
-    }
-    let list = is_link_list(key);
-    let picker_id = host.id(format!("world-picker-{key}"));
-    if std::mem::take(&mut picker.focus) {
-        kit::picker::open(picker_id.clone(), window, cx);
-    } else if !list && !kit::menu::is_open(&picker_id, window, cx) {
-        reader.escape();
-        window.refresh();
-        return div().into_any_element();
-    }
     let links = match crate::world::linked_value(item, index, key) {
         ValueShown::Groups(links) => links,
         _ => Vec::new(),
     };
     let linked = links.iter().filter_map(|(_, at)| *at);
-    let chosen = linked.clone().next().or(now);
     let linked = linked.map(|at| index.items[at].entry.id);
     let leave_out = std::iter::once(id).chain(linked).collect();
     let label = crate::world::field_label(key, item);
-    let (trigger, placeholder, search) = match key {
-        "in" => ("Place", "Choose a place", "Find a location"),
-        "home" => ("Home base", "Choose a home base", "Find a home base"),
-        "part_of" => ("Add to a group", "Add to a group", "Find a group"),
-        "creature" => ("Stat block", "Choose a stat block", "Find a stat block"),
-        "connected_locations" | "territory" | "relevant_locations" => {
-            (label, label, "Find a location")
-        }
-        _ => (label, label, "Find a note"),
+    let search = match key {
+        "in" | "connected_locations" | "territory" | "relevant_locations" => "Find a location",
+        "home" => "Find a home base",
+        "part_of" => "Find a group",
+        "creature" => "Find a stat block",
+        _ => "Find a note",
     };
     let choices = ValueChoices { key, leave_out };
-    let mut part = kit::Picker::new(picker_id, trigger, choices, cx)
-        .search_name(search)
-        .placeholder(placeholder)
-        .clear("Clear value");
-    if let Some(at) = chosen {
+    let mut part = kit::Picker::new(picker_id(host, key), label, choices, cx)
+        .on_value(shown, button)
+        .search_name(search);
+    if let Some(at) = now {
         let entry = &index.items[at].entry;
-        let words = match list {
-            true => placeholder.to_owned(),
-            false => entry.name.clone(),
-        };
-        part = part.chosen(words, Some(entry.id));
+        part = part.chosen(entry.name.clone(), Some(entry.id));
+    }
+    if !is_link_list(key) && crate::world::linked_value(item, index, key) != ValueShown::NotSet {
+        part = part.clear("Clear value");
     }
     if let Some(definition) = crate::world::field_creation(key) {
         let by_type = move |root: &mut SplatRoot,
@@ -447,7 +484,7 @@ fn picker_of(
         let command = part.create(definition.command);
         part = command.create_alternate("Create by type…", by_type);
     }
-    let part = part.on_pick(move |root, pick, _, cx| {
+    part.on_pick(move |root, pick, _, cx| {
         let Some((_, index)) = world(root) else {
             return kit::Answer::Took;
         };
@@ -481,34 +518,11 @@ fn picker_of(
         host.settle(root, &index);
         cx.notify();
         kit::Answer::Took
-    });
-    let mut column = kit::v_flex()
-        .gap(theme::XS)
-        .py(theme::S)
-        .max_w(theme::FORM_WIDTH)
-        .child(part);
-    if list {
-        let seen = crate::world::link_values(&item.entry, key);
-        let removes = links.into_iter().enumerate().map(|(at, (name, _))| {
-            let seen = seen.to_vec();
-            let remove = on_note(cx, host, id, move |reader, _| {
-                reader.pick(PickAct::Remove(at, seen.clone()));
-            });
-            let name = format!("Remove {name}");
-            let button = kit::Button::quiet(host.id(("world-pick-remove", at)), name);
-            kit::button::line([button.on_click(remove)])
-        });
-        column = column.children(removes.collect::<Vec<_>>());
-        let cancel = kit::Button::quiet(host.id("world-pick-cancel"), "Cancel");
-        let cancel = cancel.on_click(on_note(cx, host, id, |reader, _| {
-            reader.escape();
-        }));
-        column = column.child(kit::button::line([cancel]));
-    }
-    column.into_any_element()
+    })
+    .into_any_element()
 }
 
-/// The open words of one value, with Save.
+/// The open words of one value, and what is wrong with them.
 fn inline_field(
     root: &mut SplatRoot,
     host: Host,
@@ -516,33 +530,31 @@ fn inline_field(
     key: InlineField,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> Option<(gpui::Div, Option<AnyElement>)> {
     let id = item.entry.id;
     let focused = host.focused_field(window) == Some(key);
     let reader = host.reader(root);
-    let select = reader.focus_field.take_if(|field| *field == key).is_some();
-    let Some(draft) = reader.field(key) else {
-        return div().into_any_element();
-    };
+    let draft = reader.field(key)?;
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
+    let select = reader.focus_field.take_if(|field| *field == key).is_some();
+    let links = key == InlineField::Relationships;
+    if select || focused || links && kit::menu::is_open(&relation_id(host, id), window, cx) {
+        reader.types_in(key);
+        let value = kit::focus::own_handle(&change_id(host, key.key()), window, cx);
+        host.jump(root).form_origin.stands_for(&value);
+    }
+    let waits = host.reader(root).waits(key);
     let label = key.label(item);
-    let refused = key.value(&words).err();
-    let conflict = matches!(state, FieldState::Conflict(_));
-    let part = |part| host.id((part, key as u64));
-    let cancel = match (conflict, unsaved) {
-        (true, _) => crate::design::RELOAD_DRAFT,
-        (_, true) => "Discard",
-        _ => "Cancel",
-    };
-    let cancel = kit::Button::quiet(part("world-field-cancel"), cancel).when(!conflict, |button| {
-        button.name(format!("{cancel} {}", key.key()))
-    });
-    let close = on_note(cx, host, id, move |reader, _| reader.close_field(key));
-    let cancel = cancel.reserve_label("Discard").on_click(close);
-    let relation = (key == InlineField::Relationships).then(|| relation(host, id, key, cx));
-    let enter = on_key(cx, move |root, _, index, _, _| {
-        host.reader(root).save_field(key);
+    let finish = on_key(cx, move |root, _, index, _, _| {
+        host.reader(root).finish_field(key);
         host.settle(root, index);
+    });
+    let escape = on_key(cx, move |root, _, index, window, cx| {
+        let reader = host.reader(root);
+        reader.finish_field(key);
+        reader.focus_field = None;
+        host.settle(root, index);
+        window.focus(&root.focus, cx);
     });
     let field = kit::TextField::new(
         host.id((key.input_id(), id.as_u128() as u64)),
@@ -550,6 +562,7 @@ fn inline_field(
     )
     .name(label)
     .placeholder(key.hint())
+    .tight()
     .focus(select && unsaved)
     .focus_selected(select && !unsaved)
     .on_change(on_words(cx, move |root, words| {
@@ -558,62 +571,64 @@ fn inline_field(
             reader.set_field_text(key, words);
         }
     }))
-    .on_enter(enter)
-    .on_escape(on_key(cx, move |root, _, _, window, cx| {
-        let reader = host.reader(root);
-        if !reader.field_unsaved(key) {
-            reader.close_field(key);
-        }
-        window.focus(&root.focus, cx);
-    }));
-    let blocked = refused.clone();
-    let blocked = blocked.or_else(|| (!unsaved).then(|| "No changes to save.".to_owned()));
-    let save = if conflict {
-        kit::Button::secondary(
-            part("world-field-overwrite"),
-            crate::design::OVERWRITE_DRAFT,
-        )
-    } else {
-        let first = host == Host::World && focused && unsaved;
-        let label = format!("Save {}", label.to_lowercase());
-        kit::Button::primary_when(first, part("world-save-field"), label)
-            .key_when("Ctrl+S", focused)
-    };
-    let save =
-        save.blocked(blocked)
-            .on_click(on_note(cx, host, id, move |reader, _| match conflict {
-                true => reader.overwrite_field(key),
-                false => reader.save_field(key),
-            }));
-    let error = refused.or(match state {
-        FieldState::Failed(why) => Some(why),
+    .on_enter(finish)
+    .on_escape(escape);
+    let mut context = gpui::KeyContext::default();
+    context.set(host.field_context(), key.key());
+    let field = kit::wrapping_row()
+        .gap(theme::XS)
+        .key_context(context)
+        .child(div().w(FIELD_WIDTH).child(field))
+        .children(links.then(|| relation(host, id, key, cx)));
+
+    let conflict = matches!(state, FieldState::Conflict(_));
+    let refused = key.value(&words).err();
+    let mut tone = kit::Tone::Error;
+    let wrong = match state {
+        FieldState::Failed(why) => why,
         FieldState::Conflict(theirs) => {
             let now = match theirs.trim() {
                 "" => "no value".to_owned(),
                 theirs => format!("“{theirs}”"),
             };
-            Some(format!(
-                "The file now has {now} for {label}. Your words are safe until you choose."
-            ))
+            format!("The file now has {now} for {label}. Your words are safe until you choose.")
         }
-        _ => None,
-    });
-    let error = error.map(|error| kit::Message::new(kit::Tone::Error, error).small());
-    let actions = kit::button::form_actions(cancel, save).pl(theme::L);
-    let mut context = gpui::KeyContext::default();
-    context.set(host.field_context(), key.key());
-    let grow = div().flex_basis(px(120.0)).flex_grow(1.0).min_w_0();
-    kit::wrapping_row()
-        .max_w(theme::READER_MEASURE)
-        .gap_y(theme::XS)
-        .pl(theme::XS)
-        .key_context(context)
-        .child(value_label(label))
-        .child(grow.child(field))
-        .children(relation)
-        .child(actions)
-        .children(error.map(|error| div().w_full().child(error)))
-        .into_any_element()
+        _ if waits => {
+            tone = kit::Tone::Warning;
+            let unsaved = || format!("Your words for {label} are not saved.");
+            refused.clone().unwrap_or_else(unsaved)
+        }
+        _ => return Some((field, None)),
+    };
+    let mut message = kit::Message::new(tone, wrong).small();
+    if waits || conflict {
+        let part = |part| host.id((part, key as u64));
+        let small = label.to_lowercase();
+        let (discard, save) = match conflict {
+            true => (crate::design::RELOAD_DRAFT, crate::design::OVERWRITE_DRAFT),
+            false => ("Discard", "Save"),
+        };
+        let named = |button: kit::Button, words: &str| match conflict {
+            true => button,
+            false => button.name(format!("{words} {small}")),
+        };
+        let discard = kit::Button::secondary(part("world-field-discard"), discard);
+        let save_words = kit::Button::secondary(part("world-field-save"), save);
+        let discard = named(discard, "Discard").density(theme::Density::Read);
+        let save = named(save_words, "Save").density(theme::Density::Read);
+        let close = on_note(cx, host, id, move |reader, _| reader.close_field(key));
+        let write = on_note(cx, host, id, move |reader, _| match conflict {
+            true => reader.overwrite_field(key),
+            false => reader.save_field(key),
+        });
+        message = message.action(discard.on_click(close));
+        message = message.action(save.blocked(refused).on_click(write));
+    }
+    Some((field, Some(message.into_any_element())))
+}
+
+fn relation_id(host: Host, note: Uuid) -> gpui::ElementId {
+    host.id(("world-relation", note.as_u128() as u64))
 }
 
 /// Adds the link of a chosen note after the role that the DM typed.
@@ -627,8 +642,7 @@ fn relation(
         key: key.key(),
         leave_out: vec![id],
     };
-    let picker = host.id(("world-relation", id.as_u128() as u64));
-    kit::Picker::new(picker, "Link a note", notes, cx)
+    kit::Picker::new(relation_id(host, id), "Link a note", notes, cx)
         .search_name("Find a related note")
         .placeholder("Link a note")
         .on_pick(move |root, pick, _, cx| {
@@ -648,6 +662,7 @@ fn relation(
                 return kit::Answer::Refused("Type a role before choosing a note.".into());
             };
             reader.set_field_text(key, &words);
+            reader.focus_field = Some(key);
             cx.notify();
             kit::Answer::Took
         })

@@ -233,20 +233,25 @@ fn world_list_and_new_npc() {
         !marked(&mut shell) && !title(&mut shell),
         "a saved note has no mark"
     );
-    shell.type_in("Change Status", "missing");
+    shell.choose_menu("Add field", "Relationships");
+    shell.type_text("Guards");
     assert!(marked(&mut shell), "the row has the mark");
     assert!(title(&mut shell), "the title has the mark");
     shell.click_starting("Setting · ");
     assert!(
         marked(&mut shell),
-        "the kept Status words keep the row's mark"
+        "words that cannot be saved keep the row's mark"
     );
     assert!(!title(&mut shell), "another note's title has none");
     shell.click_starting("Watchkeeper · ");
     assert!(title(&mut shell), "the title has the mark again");
     shell.click(undo);
     assert!(file.exists() && title(&mut shell));
-    shell.click("Save status");
+    shell.expect_unclipped("Discard relationships");
+    shell.click("Relationships");
+    shell.press("end");
+    shell.type_text(" [[Setting]]");
+    shell.press("enter");
     shell.reload_index(None);
     assert!(!marked(&mut shell), "Save clears the row's mark");
     assert!(!title(&mut shell), "and the title's");
@@ -602,11 +607,12 @@ fn world_places_change_and_undo() {
     shell.open_note(rook);
     let path = shell.campaign().path.join("NPCs/Rook Ambry.md");
     let original = std::fs::read(&path).unwrap();
-    shell.type_in("Change Stat block", "Guard");
+    shell.choose_menu("Add field", "Stat block");
+    shell.type_text("Guard");
     shell.click("Guard");
     assert!(read_note(&path).contains("splat_stat_block:"));
     shell.reload_index(None);
-    shell.click("Change Home base");
+    shell.choose_menu("Add field", "Home base");
     shell.press("escape");
     shell.expect_unclipped("Undo change to Stat block");
     shell.show_note(vell);
@@ -615,7 +621,8 @@ fn world_places_change_and_undo() {
         "Rook's Undo shows on Rook only",
     );
     let vell_path = shell.campaign().path.join("NPCs/Vell Orrin.md");
-    shell.type_in("Change Stat block", "Guard");
+    shell.choose_menu("Add field", "Stat block");
+    shell.type_text("Guard");
     shell.click("Guard");
     shell.reload_index(None);
     let vell_changed = std::fs::read(&vell_path).unwrap();
@@ -1027,13 +1034,11 @@ fn world_edit_round_trip() {
             .is_some_and(|(_, id)| id == faction)),
         "The new note takes the keyboard"
     );
-    shell.click("Change Status");
+    shell.choose_menu("Add field", "Status");
     let editing = |shell: &mut Shell| {
         shell.read_app(|app| app.world_page.reader.open_fields().next().is_some())
     };
     assert!(editing(&mut shell));
-    shell.press("ctrl-s");
-    assert!(editing(&mut shell), "Ctrl+S keeps a clean field open");
     shell.type_text("ready");
     shell.press("ctrl-s");
     assert!(
@@ -1055,8 +1060,7 @@ fn world_edit_round_trip() {
     shell.type_text(" ");
     shell.reload_index(None);
     shell.type_text("now");
-    shell.expect_unclipped("Log line for Ashfall Faction");
-    shell.click("Save status");
+    shell.click("Log line for Ashfall Faction");
     let saved = read_note(&path);
     assert!(saved.contains("ready now") && !saved.contains("A waiting line"));
     shell.reload_index(None);
@@ -1070,19 +1074,21 @@ fn world_edit_round_trip() {
     shell.reload_index(None);
     shell.press("ctrl-s");
     shell.expect_bounds("Use disk version", "a disk edit waits for the DM's choice");
+    shell.capture("world-edit-round-trip__01-other-value__1200x800");
     expect_disk(&path, &outside, "nothing written");
     shell.click("Use disk version");
     expect_disk(&path, &outside, "Reload writes nothing");
     assert!(!shell.has_target("Use disk version"));
     let undo = "Undo discard of Status";
     shell.reload_index(Some(faction));
-    shell.click("Change Place");
+    shell.choose_menu("Add field", "Place");
     shell.press("escape");
     shell.expect_unclipped(undo);
     shell.click(undo);
     assert!(shell.read_app(|app| {
         app.world_page.reader.field_words(InlineField::Status) == Some("ready now later")
     }));
+    shell.press("ctrl-s");
     shell.click("Overwrite with my draft");
     assert!(read_note(&path).contains("ready now later"));
     shell.reload_index(None);
@@ -1124,7 +1130,9 @@ fn world_fields_are_written_in_place() {
         shell.press("escape");
         shell.expect_no_target("Change Visibility", "Escape leaves the value unset");
         shell.click("Add field");
-        shell.press("v enter escape enter v enter");
+        shell.press("v enter escape");
+        shell.click("Add field");
+        shell.press("v enter");
         shell.expect_unclipped(Query::menu("Partially revealed"));
         shell.press("down enter");
         shell.reload_index(None);
@@ -1132,7 +1140,7 @@ fn world_fields_are_written_in_place() {
         shell.expect_words("Known to party");
         shell.choose_menu("Add field", "Edit text fields");
         shell.type_text("Boatman");
-        shell.press("enter");
+        shell.press("tab");
         shell.type_text("Elf");
         shell.press("ctrl-s");
         let saved = read_note(&file);
@@ -1142,9 +1150,9 @@ fn world_fields_are_written_in_place() {
         shell.reload_index(None);
         shell.choose_menu("Add field", "Edit text fields");
         shell.replace_in("Occupation", "Pilot");
+        std::fs::write(&file, saved.replace("Boatman", "Sailor")).unwrap();
         shell.replace_in("Species", "Halflng");
         shell.press("left left");
-        std::fs::write(&file, saved.replace("Boatman", "Sailor")).unwrap();
         shell.update_and_notify(|root| {
             let reader = if lookup {
                 &mut root.app.lookup.reader
@@ -1157,7 +1165,7 @@ fn world_fields_are_written_in_place() {
         shell.insert_text("i");
         assert!(read_note(&file).contains("splat_occupation: Sailor"));
         shell.click("Overwrite with my draft");
-        shell.click("Save species");
+        shell.click("Done");
         let saved = read_note(&file);
         for line in ["splat_occupation: Pilot", "splat_species: Halfling"] {
             assert!(
@@ -1166,7 +1174,21 @@ fn world_fields_are_written_in_place() {
             );
         }
 
+        // A press beside a field saves it and lands, and the keyboard comes back to the value.
+        shell.reload_index(None);
+        shell.click("Change Occupation");
+        shell.type_text("Ferryman");
+        shell.click("Change Species");
+        assert!(read_note(&file).contains("splat_occupation: Ferryman"));
+        shell.expect_no_target("Occupation", "a saved field closes");
+        shell.type_text("Human");
+        shell.press("enter enter");
+        shell.expect_unclipped("Species");
+        shell.type_text("Dwarf");
         open(shell, story);
+        let saved = read_note(&file);
+        assert!(saved.contains("splat_species: Dwarf"), "{saved}");
+
         let story_file = root.join("Storylines/The seal.md");
         let before = read_note(&story_file);
         shell.choose_menu("Change type", "NPC");
@@ -1181,7 +1203,7 @@ fn world_fields_are_written_in_place() {
         shell.press("enter");
         assert!(read_note(&file).contains("[[Bridge Watch]]"));
         shell.reload_index(Some(watch));
-        shell.click("Undo change to Part of");
+        shell.click("Undo change to Member of");
         expect_disk(&file, &saved, "Undo the member");
         shell.reload_index(Some(watch));
         shell.type_in("Change Leader", "Nerava");
@@ -1197,6 +1219,84 @@ fn world_fields_are_written_in_place() {
         assert!(!npc.exists(), "retry removes Nerava, lookup={lookup}");
         assert!(read_note(&guild).contains("[[Reed]]"));
     }
+}
+
+/// Who this is and what they want stand at the top, and a value changes in its place.
+#[test]
+fn world_facts_layout() {
+    let views = harness::layouts("world-facts", Seed::Campaign, |shell| {
+        let root = shell.campaign().path;
+        std::fs::create_dir_all(root.join("Art")).unwrap();
+        let picture = image::RgbImage::from_fn(192, 192, |x, y| {
+            let head = (x as i32 - 96).pow(2) + (y as i32 - 80).pow(2) < 48 * 48;
+            let coat = (x as i32 - 96).pow(2) + (y as i32 - 208).pow(2) < 88 * 88;
+            match (head, coat) {
+                (true, _) => image::Rgb([222, 184, 150]),
+                (_, true) => image::Rgb([64, 84, 128]),
+                _ => image::Rgb([120, 140, 132]),
+            }
+        });
+        picture.save(root.join("Art/Pell.png")).unwrap();
+        shell.world_entry("Locations/Emberfall.md", "location", "");
+        shell.world_entry("Organizations/Emberfall Watch.md", "organization", "");
+        let pell = shell.flat_note(
+            "NPCs/Captain Pell.md",
+            "splat_type: npc\nsplat_status: alive\nsplat_occupation: watch captain\n\
+             splat_species: human\nsplat_pronouns: she/her\nsplat_in: '[[Emberfall]]'\n\
+             splat_part_of: ['[[Emberfall Watch]]']\nsplat_disposition: friendly\n\
+             splat_image: Art/Pell.png",
+            "Keeps the gate and knows who came through it.\n\n## Wants\n\nThe smugglers’ ledger.\n\n\
+             ## Secrets\n\nShe let the tax boat pass.\n",
+        );
+        shell.reload_index(Some(pell));
+        shell.show_page(Page::World);
+        shell.open_note(pell);
+        shell.capture_layout("world-facts");
+        let text = shell.expect_bounds("Text", "the text of the note").top();
+        let line = shell.expect_unclipped("Change type").top();
+        shell.click("Change Occupation");
+        shell.capture_layout("world-facts-field");
+        shell.expect_unclipped("Occupation");
+        let moved = shell.expect_bounds("Text", "the text of the note").top() - text;
+        shell.press("escape");
+        let place = shell.expect_unclipped("Change Place");
+        shell.click("Change Place");
+        shell.capture_layout("world-facts-place");
+        let search = shell.expect_unclipped("Find a location");
+        let under = search.top() - place.bottom();
+        assert!(
+            under >= px(0.) && under < px(24.),
+            "the search lies under the place that it changes: {under:?}"
+        );
+        shell.press("escape");
+        shell.click("Change Status");
+        shell.capture_layout("world-facts-status");
+        shell.expect_unclipped(Query::menu("Dead"));
+        shell.press("escape");
+        shell.choose_menu("Add field", "Edit text fields");
+        shell.capture_layout("world-facts-form");
+        let form = shell.expect_unclipped("Done").bottom() - line;
+        (text, text - line, moved, form)
+    });
+    let facts = views.map(|view| view.1);
+    assert!(
+        facts.minimum > px(0.) && facts.minimum < px(120.),
+        "the text starts under a few lines of facts: {views:?}"
+    );
+    assert!(
+        facts.compact < facts.minimum && facts.desktop <= facts.compact,
+        "a wider note gives the facts fewer lines: {views:?}"
+    );
+    let moved = views.map(|view| view.2);
+    assert!(
+        moved.compact == px(0.) && moved.desktop == px(0.) && moved.full_4k == px(0.),
+        "a field opens in the place of its value: {views:?}"
+    );
+    let form = views.map(|view| view.3);
+    assert!(
+        form.compact < form.minimum,
+        "a wider form has two columns: {views:?}"
+    );
 }
 
 #[test]
@@ -1298,8 +1398,11 @@ fn world_writing_survives_detours() {
         writing(&mut shell, quay);
         shell.type_text(words);
     }
-    for (name, words) in [("Change Status", " Six."), ("Add to Log", " Seven.")] {
-        shell.click(name);
+    for (name, words) in [("Category", " Six."), ("Log line", " Seven.")] {
+        match name {
+            "Category" => shell.choose_menu("Add field", name),
+            _ => shell.click("Add to Log"),
+        }
         shell.press("escape");
         writing(&mut shell, quay);
         shell.type_text(words);
@@ -1690,30 +1793,29 @@ fn world_escape_closes_a_picker() {
         "the second Gate House, by its file: {saved}"
     );
     shell.reload_index(None);
-    shell.click("Change Stat block");
-    shell.expect_bounds("Find a stat block", "its search is open");
+    shell.click("Change Place");
+    shell.expect_bounds("Find a location", "its search is open");
     shell.press("escape");
     assert!(shell.read_app(|app| app.world_page.reader.picker.is_none()));
-    shell.expect_no_target("Find a stat block", "and its search");
+    shell.expect_no_target("Find a location", "and its search");
     assert_eq!(shell.selected_world_note(), Some(rook));
     shell.press("enter");
     shell.expect_bounds(
-        "Find a stat block",
-        "Escape gave the keyboard to Change Stat block",
+        "Find a location",
+        "Escape gave the keyboard to Change Place",
     );
     shell.press("escape");
     let rook_path = shell.campaign().path.join("NPCs/Rook.md");
     shell.choose_menu("Add field", "Relationships");
     for (role, folder) in [("Guards", "North"), ("Avoids", "South")] {
-        shell.click("Relationships");
-        shell.press("ctrl-end");
-        shell.insert_text(role);
+        shell.type_text(role);
         shell.type_in("Link a note", "Gate House");
+        shell.expect_no_target("Discard relationships", "the search is part of the field");
         shell.click(&format!(
             "Gate House · Location · Locations/{folder}/Gate House.md"
         ));
     }
-    shell.click("Save relationships");
+    shell.press("enter");
     let saved = read_note(&rook_path);
     assert!(
         saved.contains("Guards [[Locations/North/Gate House|Gate House]]")
@@ -2278,24 +2380,24 @@ fn the_world_draft_link_opens_its_reader() {
     shell.reload_index(Some(watch));
     shell.show_note(ferry);
     look_up(&mut shell, "Garrow Watch");
-    shell.type_in("id:lookup-world-change-status", "Waiting");
+    shell.choose_menu("id:lookup-world-add-field", "Relationships");
+    shell.type_text("Waits for");
     shell.click("Close Lookup");
     shell.open_draft("Garrow Watch · Lookup");
     assert_eq!(shell.selected_world_note(), Some(ferry));
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
-    assert!(shell.lookup_open() && shell.has_target("Status"));
-    assert!(
-        shell.read_app(|app| {
-            app.lookup.reader.field_words(InlineField::Status) == Some("Waiting")
-        })
-    );
-    shell.click_through(&["Close Lookup", "Change Status"]);
-    shell.type_text("Docked");
+    assert!(shell.lookup_open() && shell.has_target("Relationships"));
+    assert!(shell.read_app(|app| {
+        app.lookup.reader.field_words(InlineField::Relationships) == Some("Waits for")
+    }));
+    shell.click("Close Lookup");
+    shell.choose_menu("Add field", "Relationships");
+    shell.type_text("Docks by");
     shell.click("Library");
     shell.open_draft("Garrow Watch · Lookup");
     assert_eq!(shell.page(), Page::Library);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
-    shell.expect_unclipped("Status");
+    shell.expect_unclipped("Relationships");
     shell.click("Close Lookup");
     shell.open_draft("Reed Ferry · World");
     assert_eq!(shell.page(), Page::World);
@@ -2338,23 +2440,30 @@ fn world_log_and_inline_fields_in_lookup() {
     );
     look_up(&mut shell, "Garrow Watch");
     shell.expect_no_target("Edit Garrow Watch", "Inline values only");
-    shell.type_in("Change Status", "Ready");
-    shell.click("Discard status");
-    shell.expect_no_target("Save status", "discard closes the field");
-    shell.click("Undo discard of Status");
+    let path = campaign.path.join("Factions/Garrow Watch.md");
+    shell.choose_menu("Add field", "Relationships");
+    shell.type_text("Guards");
+    shell.press("escape");
+    shell.expect_contains("Give each relationship a name");
+    shell.click("Discard relationships");
+    shell.expect_no_target("Discard relationships", "discard closes the field");
+    shell.click("Undo discard of Relationships");
+    let words = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let reader = &app.lookup.reader;
+            (reader.field_words(InlineField::Relationships)).map(str::to_owned)
+        })
+    };
+    assert_eq!(words(&mut shell).as_deref(), Some("Guards"));
+    shell.press("ctrl-a backspace escape");
+    assert_eq!(words(&mut shell), None);
+    shell.choose_menu("Add field", "Status");
+    shell.type_text("Ready");
     shell.press("escape");
     assert!(
-        shell.lookup_open()
-            && shell.read_app(|app| app
-                .lookup
-                .reader
-                .field_words(InlineField::Status)
-                == Some("Ready"))
+        shell.lookup_open() && read_note(&path).contains("Ready"),
+        "Escape saves the field and keeps Lookup open"
     );
-    shell.click("Status");
-    shell.press("ctrl-s");
-    let path = campaign.path.join("Factions/Garrow Watch.md");
-    assert!(read_note(&path).contains("Ready"));
     shell.click_through(&["Undo change to Status", "Close Lookup"]);
     shell.show_note(faction);
     look_up(&mut shell, "Garrow Watch");
@@ -2466,10 +2575,12 @@ fn world_status_survives_a_crash_while_the_body_saves() {
         shell.open_note(id);
     };
     show(&mut shell);
-    shell.type_in("Change Status", "Watching");
     shell.click("Text");
     shell.press("ctrl-end");
     shell.type_text(" Waits by the gate.");
+    shell.choose_menu("Add field", "Status");
+    shell.click(Query::menu("Other…"));
+    shell.type_text("Watching");
     shell.advance_clock(Duration::from_secs(2));
     shell.update_app(|app| app.world_page.reader.texts().save_pending());
     shell.settle();
@@ -2485,8 +2596,9 @@ fn world_status_survives_a_crash_while_the_body_saves() {
         app.world_page.reader.field_words(InlineField::Status) == Some("Watching")
     }));
     assert_eq!(read_note(&file), saved);
-    shell.click("Status");
-    shell.press("enter");
+    shell.expect_words("Your words for Status are not saved.");
+    shell.capture("world-status-crash__01-words-wait__1200x800");
+    shell.click("Save status");
     assert!(read_note(&file).contains("Watching"));
     shell.click("Undo change to Status");
     assert_eq!(read_note(&file), saved);
@@ -2526,7 +2638,7 @@ fn world_note_moved() {
         shell.selected_world_note(),
         Some(note_id(&mut shell, "North Gate"))
     );
-    shell.expect_unclipped("Change Place");
+    shell.expect_unclipped("Add field");
     shell.click_through(&["1 note needs fixing", "Rook Ambry"]);
     assert_eq!(shell.selected_world_note(), Some(npc));
     let npc_path = folder.join("NPCs/Rook Ambry.md");
@@ -2705,7 +2817,8 @@ fn world_part_of_safety() {
     let rook_before = read_note(&rook_path);
     let made = |name: &str| base.join(format!("District #2/{name}.md"));
     shell.show_note(rook);
-    shell.type_in("Change Part of", "District");
+    shell.choose_menu("Change Member of", "Add another…");
+    shell.type_text("District");
     shell.click("Create organization “District” · District #2/District.md");
     assert!(
         !made("District").exists(),
@@ -2729,25 +2842,26 @@ fn world_part_of_safety() {
         saved.contains("[[Watch]]"),
         "Rook joins Watch by its name: {saved}"
     );
-    shell.click("Undo change to Part of");
+    let undo = "Undo change to Member of";
+    shell.click(undo);
     assert_eq!(read_note(&rook_path), rook_before);
     assert!(!made("Watch").exists(), "Undo removes the note it made");
     shell.reload_index(Some(rook));
-    shell.click_through(&["Change Part of", "Clear value"]);
+    shell.choose_menu("Change Member of", "Remove Old Guard");
     let saved = read_note(&rook_path);
     assert!(
         !saved.contains("Old Guard"),
-        "Clear takes Old Guard away: {saved}"
+        "Remove takes Old Guard away: {saved}"
     );
-    shell.click("Undo change to Part of");
+    shell.click(undo);
     assert_eq!(read_note(&rook_path), rook_before);
     shell.reload_index(Some(rook));
     look_up(&mut shell, "Rook");
-    shell.click_through(&["id:lookup-world-change-part_of", "Clear value"]);
+    shell.choose_menu("id:lookup-world-change-part_of", "Remove Old Guard");
     let saved = read_note(&rook_path);
     assert!(
         !saved.contains("Old Guard"),
-        "Lookup also clears the group: {saved}"
+        "Lookup also takes the group away: {saved}"
     );
     shell.click("Close Lookup");
 }
@@ -3009,7 +3123,9 @@ fn expand_mentions_and_open_the_source_line() {
     );
     shell.press("alt-left");
     shell.settle();
-    shell.type_in("Change Status", "waiting");
+    shell.choose_menu("Add field", "Status");
+    shell.click(Query::menu("Other…"));
+    shell.type_text("waiting");
     shell.press("ctrl-s");
     shell.settle();
     shell.open_note(source);

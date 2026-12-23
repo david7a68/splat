@@ -66,6 +66,16 @@ impl InlineField {
         !matches!(self, Self::Visibility | Self::Relationships)
     }
 
+    /// The usual words of the value, for a menu. `Other…` takes any words.
+    pub fn choices(self, entry: &Entry) -> &'static [&'static str] {
+        match self {
+            Self::Status => (world_type(entry).definition()).map_or(&[], |kind| kind.statuses),
+            Self::Visibility => VISIBILITY,
+            Self::Priority => &["urgent", "normal", "low"],
+            _ => &[],
+        }
+    }
+
     pub fn label(self, item: &Item) -> &'static str {
         match self {
             Self::Status if stories::is_story(item) => "Party status",
@@ -219,8 +229,9 @@ macro_rules! link_fields {
                 _ => "Related note",
             }
         }
-        pub fn link_label(key: &str) -> &'static str {
+        pub fn link_label(key: &str, kind: &WorldType) -> &'static str {
             match key {
+                "part_of" if *kind == WorldType::NPC => "Member of",
                 "creature" => "Stat block",
                 "home" => "Home base",
                 "in" => "Place",
@@ -249,5 +260,6 @@ link_fields! {
 }
 
 pub fn field_label(key: &str, item: &Item) -> &'static str {
-    InlineField::of_key(key).map_or_else(|| link_label(key), |field| field.label(item))
+    let link = || link_label(key, &world_type(&item.entry));
+    InlineField::of_key(key).map_or_else(link, |field| field.label(item))
 }

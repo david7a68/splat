@@ -986,6 +986,7 @@ impl Render for SplatRoot {
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
         links::saved_name(self, window, cx);
         let dialogs = self.dialogs(window, cx);
+        pages::world::reader::end_draw(self, window);
         self.listeners(window_surface().id("splat-root"), window, cx)
             .flex()
             .flex_row()
@@ -1093,6 +1094,10 @@ impl SplatRoot {
     }
 }
 
+/// A mouse button is down. What a press can move waits until it is up.
+pub(crate) const PRESSED: crate::state_context::Slot<()> =
+    crate::state_context::Slot::new("pointer-pressed");
+
 /// A press can come long after the last frame. The frame clock moves to it, so a timed result
 /// that the press starts is not born old.
 fn clock_on_press(ctx: StateContext) -> impl IntoElement {
@@ -1101,12 +1106,16 @@ fn clock_on_press(ctx: StateContext) -> impl IntoElement {
         window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, _| {
             if phase == gpui::DispatchPhase::Capture {
                 down.tick_clock();
+                down.set(PRESSED, ());
             }
         });
-        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {
+        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, _| {
             if phase == gpui::DispatchPhase::Capture {
                 ctx.tick_clock();
                 ctx.set(recovery::SUBMITTED, ());
+                if ctx.take(PRESSED).is_some() {
+                    window.refresh();
+                }
             }
         });
     };
