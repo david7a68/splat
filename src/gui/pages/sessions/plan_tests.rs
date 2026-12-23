@@ -2074,8 +2074,8 @@ fn planner_moves_through_the_sections() {
         shell.capture(&format!("planner__01-outline__{dims}"));
         shell.click("id:outline-pin");
         shell.press("enter");
-        shell.click("Undo add “Crossing”");
-        shell.expect_no_target("Undo add “Crossing”", "the pin is gone");
+        shell.click("Undo pin “Crossing”");
+        shell.expect_no_target("Undo pin “Crossing”", "the pin is gone");
 
         shell.click_through(&["Move section down"]);
         let moved = note_words(shell);

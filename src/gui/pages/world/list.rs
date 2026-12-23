@@ -719,6 +719,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                 kit::RowCommand::keyed(kit::RowAction::CopyLink, "Copy link", copy),
                 kit::RowCommand::keyed(kit::RowAction::Beside, "Open in Lookup", beside),
             ];
+            rows.extend(crate::gui::pages::screen::placement::pin_command(root, id));
             super::files::commands(root, id, &mut rows);
             rows
         },

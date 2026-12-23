@@ -459,45 +459,53 @@ fn keys_move_between_tiles_and_grids() {
     shell.expect_tile_focus("party", "and the keys of the page go on");
 }
 
-/// Lookup beside the grid takes room from it. Focus shows a tile that is out of view.
+/// Beside a panel in the least window the tiles are in one column, in reading order. Arrange keeps
+/// the grid.
 #[test]
-fn a_narrow_room_pans_and_shows_the_focused_tile() {
-    let deep = TWO_GRIDS
-        .replace(r#""col": 5, "row": 0"#, r#""col": 9, "row": 30"#)
-        .replace(r#""cols": 5, "rows": 3"#, r#""cols": 5, "rows": 2"#);
-    let mut shell = playing_screen("screen-narrow", (960., 640.), &deep);
+fn a_narrow_page_has_its_tiles_in_one_column() {
+    let party = r#""rows":8,"tabs":[{"id":"view","kind":"party"}]"#;
+    let file = placement::TALL.replace(party, &party.replace('8', "2"));
+    assert_ne!(file, placement::TALL);
+    let mut shell = playing_screen("screen-narrow", (960., 640.), &file);
     let handle = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
-    shell.press("alt-2");
-    let before = handle.offset();
+    let boxes =
+        |shell: &mut Shell| ["fights", "party", "clues", "names"].map(|tile| tile_box(shell, tile));
+    shell.press("alt-4");
+    let before = (handle.offset(), boxes(&mut shell));
+    assert!(before.1[0].right() < before.1[1].left(), "two columns");
     shell.press("ctrl-k");
     assert!(side_panel(&mut shell));
-    shell.expect_unclipped("tile Fight");
+    for pair in boxes(&mut shell).windows(2) {
+        let same = (pair[0].left(), pair[0].size.width) == (pair[1].left(), pair[1].size.width);
+        assert!(same && pair[0].bottom() <= pair[1].top(), "{pair:?}");
+    }
+    assert_eq!(handle.max_offset().x, px(0.), "nothing is at the side");
+    let (seen, _) = placement::in_view(&mut shell);
+    assert!(seen.iter().any(|(tile, _)| tile == "names"), "{seen:?}");
     shell.expect_unclipped("Arrange");
     shell.capture("screen-narrow__01-lookup__960x640");
     shell.press("escape");
-    assert_eq!(
-        handle.offset(),
-        before,
-        "a closed panel reverses its reveal"
-    );
+    let after = (handle.offset(), boxes(&mut shell));
+    assert_eq!(after, before, "a closed panel gives the page back");
     shell.press("ctrl-k alt-1");
     assert_eq!(handle.offset(), gpui::Point::default());
+    shell.press("alt-2");
+    let place = handle.offset();
     let over = tile_box(&mut shell, "party").center();
-    let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0)));
+    let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0)));
     shell.scroll(over, delta, Modifiers::default());
-    assert_eq!(
-        handle.offset(),
-        gpui::Point::default(),
-        "the wheel stays in the tile"
-    );
+    assert_eq!(handle.offset(), place, "the wheel stays in the tile");
     let alt = Modifiers {
         alt: true,
         ..Default::default()
     };
     shell.scroll(over, delta, alt);
-    assert!(handle.offset().y < px(0.0), "Alt+wheel moves the grid");
+    assert!(handle.offset().y < place.y, "Alt+wheel moves the grid");
     shell.press("alt-pagedown");
-    assert!(handle.offset().x < px(0.0), "Alt+Page Down pans");
+    assert_eq!(handle.offset().x, px(0.), "and nothing goes to the side");
+    shell.click("Arrange");
+    shell.press("alt-pagedown");
+    assert!(handle.offset().x < px(0.0), "Arrange pans its columns");
 }
 
 /// Tiles at their least size beside a tile with more tabs than its line has room for.
@@ -555,11 +563,10 @@ fn starter_grid_layout() {
         let lookup = tile(shell, "Lookup");
         let fights = tile(shell, "Fights and groups");
         assert!(party.right() < scene.left() && scene.right() < lookup.left());
-        assert!(fights.top() > party.bottom() && log.top() > scene.bottom());
-        assert_eq!(
-            (fights.bottom(), log.bottom()),
-            (lookup.bottom(), lookup.bottom())
-        );
+        assert!(fights.top() > party.bottom() && lookup.top() > log.bottom());
+        let ends = [fights.bottom(), scene.bottom(), lookup.bottom()];
+        assert_eq!(ends, [ends[0]; 3], "each part has the whole height");
+        assert_eq!(scene.top(), party.top(), "the section has the most room");
         for name in [
             "tile Lookup",
             "tab Current section",
@@ -621,7 +628,9 @@ fn starter_grid_layout() {
         let kinds = ["Due", "Party", "Rolls"];
         let kinds = kinds.map(|kind| shell.expect_bounds(Query::menu(kind), "the kind").top());
         assert!(first[1].top() < kinds[0] && kinds.is_sorted(), "{kinds:?}");
-        let (scene, lookup) = (scene.size.width, lookup.size.height);
+        let page = shell.expect_bounds("screen-grid", "the grid").size.height;
+        assert!(scene.size.height > page * 0.8, "{page:?} {scene:?}");
+        let (scene, lookup) = (scene.size.width, scene.size.height);
         (scene, lookup, whole, below, rests)
     });
     assert!(views.minimum.1 < views.narrow.1);
@@ -689,17 +698,23 @@ fn the_starter_grid_is_ready_to_write() {
 
 #[test]
 fn a_wrong_file_stops_only_the_page() {
-    let mut shell = playing_screen("screen-unreadable", SIZES[1], BROKEN);
+    // The file breaks while the DM reads at its end.
+    let size = crate::gui::WINDOW_MIN_SIZE;
+    let mut shell = playing_screen("screen-unreadable", size, placement::TALL);
+    shell.press("alt-4");
+    write_screen(&mut shell, BROKEN);
     shell.expect_painted(
         "Splat cannot read line 3 of DM screen.json.",
         "the file and line",
     );
     shell.expect_painted("DM screen.json · line 3: ", "the parser's words");
     shell.expect_unclipped("Open the folder");
-    shell.capture("screen-unreadable__01-fault__1920x1080");
+    shell.capture("screen-unreadable__01-fault__960x640");
     let path = shell.screen_file();
     shell.click("Use the built-in screen for now");
     shell.expect_unclipped("tab Party");
+    let offset = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.offset());
+    assert_eq!(offset, gpui::Point::default(), "it starts at its top");
     shell.click("Arrange");
     assert!(
         !arranging(&mut shell),

@@ -725,7 +725,13 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
         });
         window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
             let left = event.pressed_button == Some(MouseButton::Left);
-            if phase.capture() && left && !cx.has_active_drag() {
+            if phase.capture() && left && cx.has_active_drag() {
+                // The press moves an object, and selects no words on the way.
+                if state(window, cx).held() {
+                    cancel(window, cx);
+                    window.refresh();
+                }
+            } else if phase.capture() && left {
                 let current = state(window, cx);
                 current.step(Event::Move(event.position));
                 if matches!(current.gesture, Gesture::Dragging(..)) {
@@ -736,10 +742,18 @@ pub(crate) fn end_frame(focus: FocusHandle) -> impl IntoElement {
         // The controls keep the press until the next frame: stop every release after this one.
         let mut consumed = false;
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.capture() || cx.has_active_drag() {
+            if !phase.capture() {
                 return;
             }
+            let drags = cx.has_active_drag();
             let current = state(window, cx);
+            if drags {
+                if current.held() {
+                    current.step(Event::Cancel);
+                    window.refresh();
+                }
+                return;
+            }
             if !consumed {
                 consumed = if event.button == MouseButton::Left {
                     current.step(Event::Up(event.position))

@@ -2971,7 +2971,13 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
     shell.click("DM screen");
     tile(&mut shell, 2, 6);
     shell.click("Notes");
-    shell.capture("party-tile-beside-notes__960x1080");
+    // The narrowest page with a grid: a narrower one has the tiles in one column.
+    let mut width = 960.;
+    while shell.expect_bounds("tile Party", "the tile").size.width > px(200.) {
+        width += 8.;
+        shell.resize(width, 1080.);
+    }
+    shell.capture(&format!("party-tile-beside-notes__{width}x1080"));
     assert_eq!(
         shown(&mut shell),
         1,

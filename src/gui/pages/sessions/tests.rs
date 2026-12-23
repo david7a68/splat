@@ -2400,8 +2400,8 @@ fn words_beside_a_page_go_into_the_note() {
             }
             Page::Screen => {
                 let party = shell.expect_bounds("tile Party", "the party tile");
-                let next = shell.expect_bounds("tile Fights and groups", "the tile below");
-                gpui::point(party.center().x, (party.bottom() + next.top()) / 2.0)
+                // The gap below it.
+                gpui::point(party.center().x, party.bottom() + px(8.))
             }
             _ => page_blank(&mut shell, Corner::BottomLeft),
         };

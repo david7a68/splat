@@ -318,6 +318,7 @@ pub(super) fn commands(
         let command = match act {
             Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press),
             Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
+            Act::Pin => kit::RowCommand::menu(placement::PIN_MENU, press),
             _ => kit::RowCommand::menu(offer.label, press),
         };
         command.blocked(offer.blocked)

@@ -161,7 +161,6 @@ pub(super) struct Slot<'a> {
     pub tile: &'a Tile,
     pub number: usize,
     pub rect: Rect,
-    pub reading: Rect,
     pub headings: &'a HashMap<&'a str, usize>,
     pub titles: Option<&'a Rc<super::Titles>>,
 }
@@ -197,7 +196,6 @@ pub(super) fn render(
         tile,
         number,
         rect,
-        reading,
         ..
     } = slot;
     let c = colors();
@@ -247,7 +245,7 @@ pub(super) fn render(
         && actions < theme::MIN_TARGET + S * 2.
         && {
             let left = height - above - S - Type::Small.line_px();
-            let size = (px(reading.width), left);
+            let size = (width, left);
             left >= body_least(false) && tiles::party::fits(root, size, window)
         };
     let above = above
@@ -262,7 +260,7 @@ pub(super) fn render(
             let mut room = Room {
                 key: tab.clone(),
                 arranging,
-                width: px(reading.width),
+                width,
                 height: match arranging {
                     true => height.min(window.viewport_size().height),
                     false => height,
@@ -427,10 +425,7 @@ pub(super) fn render(
     let scroll = scroll.filter(|_| !matches!(view.body, Body::Fills(_)));
     let mut content = body(view.body);
     if let Some(titles) = slot.titles {
-        let preview = div().h_full().ml(px(reading.x - rect.x));
-        let preview = preview
-            .w(px(reading.width) - theme::MIN_TARGET)
-            .child(content);
+        let preview = div().h_full().w(width - theme::MIN_TARGET).child(content);
         let preview = kit::target(preview, format!("preview {title}")).into_any_element();
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
     }

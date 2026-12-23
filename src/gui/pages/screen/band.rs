@@ -70,20 +70,9 @@ pub(super) fn render(
         .children(rolls.flatten())
         .children(current_section(root, shown, cx))
         .child(super::arrange::arrange_button(root, cx));
-    let band = band.child(start().child(name)).child(actions);
-    if !compact {
-        return band.into_any_element();
-    }
-    let scroll = &root.pages.screen.grid(&shown.grid.id).scroll;
-    let (offset, most) = (scroll.offset().x, scroll.max_offset().x);
-    let direction = match (offset < px(0.), -offset < most) {
-        (true, false) => "←",
-        (true, true) => "↔",
-        _ => "→",
-    };
-    let words = format!("{direction}  Alt+Shift+wheel · Alt+Page Up / Page Down");
-    let column = kit::v_flex().flex_none().child(kit::secondary_text(words));
-    column.child(band).into_any_element()
+    band.child(start().child(name))
+        .child(actions)
+        .into_any_element()
 }
 
 /// The way to the section of play behind another tab. A grid without the tile has no offer.
