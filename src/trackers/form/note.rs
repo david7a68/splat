@@ -1,9 +1,9 @@
-//! Change one member in a house rule note. Keep other members, comments and prose in place.
+//! Replace one tracker in a rule note. Its lines include the blank lines up to the next key.
 use super::*;
-use splat_content::content::{DataFence, formats, patch_fields};
+use splat_content::content::{DataFence, formats};
 use std::ops::Range;
 
-const UNSAFE: &str = "Splat could not keep the comments and other words around this tracker. Change it in the note. The file is unchanged.";
+const UNSAFE: &str = "Splat could not keep the other words around this tracker. Change it in the note. The file is unchanged.";
 
 fn data(line: &&str) -> bool {
     !line.trim().is_empty() && !line.trim_start().starts_with('#')
@@ -13,138 +13,69 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
-/// A line of the fence without its quote mark. A blank line can stop at the mark.
-fn code_line<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
-    line.strip_prefix(prefix)
-        .or_else(|| (line == prefix.trim_end()).then_some(""))
-}
-
-/// A key and its indented lines, without the blank lines after them.
 fn block(lines: &[&str], key: &str) -> Option<Range<usize>> {
-    let width = lines
-        .iter()
-        .find(|line| data(line))
-        .map(|line| indent(line))?;
+    let width = indent(lines.iter().find(|line| data(line))?);
     let start = lines.iter().position(|line| {
         indent(line) == width
             && line.split_once(':').is_some_and(|(word, _)| {
                 serde_yaml_ng::from_str::<String>(word.trim()).is_ok_and(|word| word == key)
             })
     })?;
-    let mut end = start + 1;
-    for (at, line) in lines
-        .iter()
-        .enumerate()
-        .skip(end)
-        .filter(|(_, line)| data(line))
-    {
-        let item = line.trim() == "-" || line.trim_start().starts_with("- ");
-        if indent(line) <= width && !item {
-            break;
-        }
-        end = at + 1;
-    }
-    Some(start..end)
-}
-
-fn encode(value: &Value) -> Result<String, String> {
-    serde_yaml_ng::to_string(value).map_err(|e| e.to_string())
-}
-
-fn nested(yaml: &str, width: usize) -> String {
-    yaml.lines()
-        .map(|line| format!("{:width$}{line}\n", ""))
-        .collect()
+    let end = (start + 1..lines.len()).find(|&at| data(&lines[at]) && indent(lines[at]) <= width);
+    Some(start..end.unwrap_or(lines.len()))
 }
 
 #[derive(Clone)]
 pub(super) struct Piece {
     pub value: Value,
+    /// Source lines including the quote marks. A blank line can be either ">" or "> ".
     pub raw: String,
-    place: Place,
-}
-
-/// Where a member stands, so that Undo puts it back on its own line.
-#[derive(Clone, Default)]
-struct Place {
-    /// The members after it, the nearest first.
     next: Vec<String>,
-    /// The blank lines that go with it: below it, or above the last member.
-    gap: usize,
-    /// The lines that meet at the cut, and how many follow the member.
-    between: Vec<String>,
-    following: usize,
-}
-
-/// The lines starting at the first comment after the last field.
-fn trailing_comments<'a>(lines: &'a [&'a str]) -> &'a [&'a str] {
-    let start = lines.iter().rposition(data).map_or(0, |i| i + 1);
-    let lines = &lines[start..];
-    &lines[lines
-        .iter()
-        .take_while(|line| line.trim().is_empty())
-        .count()..]
 }
 
 impl Piece {
-    pub fn new(key: &str, value: Value, width: usize) -> Result<Self, String> {
+    pub fn new(key: &str, value: Value, prefix: &str) -> Result<Self, String> {
         let one = mapping([(key, value.clone())]);
-        Ok(Piece {
-            value,
-            raw: nested(&encode(&one)?, width),
-            place: Place::default(),
-        })
-    }
-
-    pub(super) fn edit(&self, changes: &[(&str, Option<Value>)]) -> Result<Self, String> {
-        let mut value = self.value.clone();
-        let fields = value.as_mapping_mut().ok_or(UNSAFE)?;
-        for (key, new) in changes {
-            match new {
-                Some(new) => fields.insert((*key).into(), new.clone()),
-                None => fields.remove(*key),
-            };
-        }
-        let (head, rest) = self.raw.split_once('\n').ok_or(UNSAFE)?;
-        let raw = if rest.is_empty() {
-            let (key, _) = head.split_once(':').ok_or(UNSAFE)?;
-            format!("{key}:\n{}", nested(&encode(&value)?, indent(head) + 2))
-        } else {
-            let width = rest.lines().filter(data).map(indent).min().ok_or(UNSAFE)?;
-            let strip = " ".repeat(width);
-            let body = rest
-                .lines()
-                .map(|line| line.strip_prefix(&strip).unwrap_or(line))
-                .collect::<Vec<_>>();
-            for (key, _) in changes {
-                if let Some(range) = block(&body, key)
-                    && !formats::comments(&body[range].join("\n")).is_empty()
-                {
-                    return Err(UNSAFE.into());
-                }
-            }
-            let wrapped = format!("---\n{}\n---\n", body.join("\n"));
-            let changed = patch_fields(&wrapped, changes)?;
-            let changed = changed[4..].strip_suffix("---\n").ok_or(UNSAFE)?;
-            format!("{head}\n{}", nested(changed, width))
-        };
-        if formats::comments(&raw) != formats::comments(&self.raw) {
-            return Err(UNSAFE.into());
-        }
+        let yaml = serde_yaml_ng::to_string(&one).map_err(|e| e.to_string())?;
+        let raw = yaml
+            .lines()
+            .map(|line| format!("{prefix}{line}\n"))
+            .collect();
         Ok(Self {
             value,
             raw,
-            place: self.place.clone(),
+            next: Vec::new(),
         })
+    }
+
+    pub(super) fn edit(
+        &self,
+        key: &str,
+        changes: &[(&str, Option<Value>)],
+    ) -> Result<Self, String> {
+        let mut value = self.value.clone();
+        let fields = value.as_mapping_mut().ok_or(UNSAFE)?;
+        for (field, new) in changes {
+            match new {
+                Some(new) => fields.insert((*field).into(), new.clone()),
+                None => fields.remove(*field),
+            };
+        }
+        let width = self
+            .raw
+            .find(|c: char| c != '>' && !c.is_whitespace())
+            .ok_or(UNSAFE)?;
+        Self::new(key, value, &self.raw[..width])
     }
 }
 
-/// Read and write the same block for edits and their Undo. A later edit to a sibling stays.
 pub(super) struct Members {
     pub(super) file: std::path::PathBuf,
     baseline: String,
     pub entry: Entry,
     fence: DataFence,
+    first: usize,
+    prefix: String,
     group: Range<usize>,
     row: Option<Range<usize>>,
     pub piece: Option<Piece>,
@@ -164,7 +95,21 @@ impl Members {
             .or(DataFence::find(&text, "splat_members")?)
             .ok_or(UNSAFE)?;
         let lines: Vec<_> = fence.code.lines().collect();
-        // Only the children, whether the fence holds the whole note or just its trackers.
+        let first = text[..fence.lines.start].lines().count();
+        let source: Vec<_> = text[fence.lines.clone()].lines().collect();
+        let at = lines.iter().position(data).ok_or(UNSAFE)?;
+        let prefix = source
+            .get(at)
+            .and_then(|line| line.strip_suffix(lines[at]))
+            .ok_or(UNSAFE)?;
+        if source.len() != lines.len()
+            || !source.iter().zip(&lines).all(|(raw, code)| {
+                raw.strip_prefix(prefix) == Some(*code)
+                    || code.is_empty() && *raw == prefix.trim_end()
+            })
+        {
+            return Err(UNSAFE.into());
+        }
         let group = if separate {
             0..lines.len()
         } else {
@@ -179,91 +124,62 @@ impl Members {
             .and_then(|m| m.get("trackers"))
             .and_then(Value::as_mapping)
             .ok_or(UNSAFE)?;
-        if !trackers.is_empty() && group.is_empty() {
-            return Err(UNSAFE.into());
-        }
-        let member = trackers.get(key);
-        let piece = match (&row, member) {
+        let piece = match (&row, trackers.get(key)) {
             (Some(range), Some(value)) => {
                 let keys = trackers.keys().filter_map(Value::as_str);
-                let after: Vec<_> = keys.skip_while(|&k| k != key).skip(1).collect();
-                let next = after.first();
-                let above = &lines[group.start..range.start];
-                let below = next
-                    .and_then(|next| block(&lines[range.end..group.end], next))
-                    .map_or(&lines[range.end..group.end], |next| {
-                        &lines[range.end..range.end + next.start]
-                    });
-                let blank = |line: &&&str| line.trim().is_empty();
-                let gap = match next {
-                    Some(_) => below.iter().take_while(blank).count(),
-                    None if above.iter().any(data) => above.iter().rev().take_while(blank).count(),
-                    None => 0,
-                };
-                let below = &below[next.map_or(0, |_| gap)..];
-                let between = trailing_comments(above)
-                    .iter()
-                    .chain(below)
-                    .map(|line| (*line).to_owned())
+                let next = keys
+                    .skip_while(|&k| k != key)
+                    .skip(1)
+                    .map(str::to_owned)
                     .collect();
                 Some(Piece {
                     value: value.clone(),
-                    raw: format!("{}\n", lines[range.clone()].join("\n")),
-                    place: Place {
-                        next: after.into_iter().map(str::to_owned).collect(),
-                        gap,
-                        between,
-                        following: below.len(),
-                    },
+                    raw: format!("{}\n", source[range.clone()].join("\n")),
+                    next,
                 })
             }
             (None, None) => None,
             _ => return Err(UNSAFE.into()),
         };
-        // An indented line starting with # can be part of a block scalar. A
-        // proposed cut is valid only if it reads as the complete member by itself.
-        if let Some(piece) = &piece {
-            let one = mapping([(key, piece.value.clone())]);
-            if serde_yaml_ng::from_str::<Value>(&piece.raw).ok() != Some(one) {
-                return Err(UNSAFE.into());
-            }
-        }
+        let width = lines[group.clone()]
+            .iter()
+            .find(|l| data(l))
+            .map_or(2, |l| indent(l));
+        let prefix = format!("{prefix}{:width$}", "");
         Ok(Self {
             file,
             baseline,
             entry,
             fence,
+            first,
+            prefix,
             group,
             row,
             piece,
         })
     }
 
-    pub fn add(&self, key: &str, value: Value) -> Result<Piece, String> {
-        let width = self
-            .fence
-            .code
-            .lines()
-            .take(self.group.end)
-            .skip(self.group.start)
-            .find(data)
-            .map_or(2, indent);
-        Piece::new(key, value, width)
+    pub fn editable(&self) -> Result<(), String> {
+        if !formats::comments(&self.fence.code).is_empty() {
+            return Err(format!(
+                "{} has comments in its tracker data. Change the tracker in the note so the comments stay in place.",
+                self.entry.path
+            ));
+        }
+        Ok(())
     }
 
-    // Check the inverse with the very same reader and writer that Undo will use.
+    pub fn add(&self, key: &str, value: Value) -> Result<Piece, String> {
+        Piece::new(key, value, &self.prefix)
+    }
+
+    // Check the inverse through the same reader and writer as Undo.
     fn checked(&self, key: &str, piece: Option<&Piece>) -> Result<String, String> {
         let text = self.replace(key, piece)?;
         let entry = Entry::parse(&self.entry.path, &text)?;
         let after = Self::read(self.file.clone(), text, entry, key)?;
-        // A blank line can come back with a space after its quote mark.
-        let back = after.replace(key, self.piece.as_ref())?;
-        let same = |a: &str, b: &str| {
-            let (a, b) = (a.lines(), b.lines());
-            a.map(str::trim_end).eq(b.map(str::trim_end))
-        };
         if after.piece.as_ref().map(|p| &p.raw) != piece.map(|p| &p.raw)
-            || !same(&back, &self.baseline)
+            || after.replace(key, self.piece.as_ref())? != self.baseline
         {
             return Err(UNSAFE.into());
         }
@@ -271,21 +187,36 @@ impl Members {
     }
 
     pub fn write(&self, key: &str, piece: Option<&Piece>) -> Result<(), String> {
+        self.editable()?;
         let text = self
             .checked(key, piece)
             .map_err(|why| format!("{}: {why}", self.entry.path))?;
         self.commit(&text)
     }
 
-    // Skip a note that cannot express this insertion. A failed disk write
-    // ends the act, so a retry cannot create a second copy in another note.
-    pub fn insert(&self, key: &str, value: &Value) -> Option<Result<Piece, String>> {
+    pub fn accepts(&self, key: &str) -> bool {
+        let value = mapping([("name", "Tracker".into())]);
+        self.prepare(key, &value).is_some()
+    }
+
+    // A shape that cannot take a new row allows another note. A refusal or a disk error ends the act.
+    fn prepare(&self, key: &str, value: &Value) -> Option<Result<(Piece, String), String>> {
+        if let Err(why) = self.editable() {
+            return Some(Err(why));
+        }
         if self.piece.is_some() {
             return None;
         }
         let after = self.add(key, value.clone()).ok()?;
         let text = self.checked(key, Some(&after)).ok()?;
-        Some(self.commit(&text).map(|()| after))
+        Some(Ok((after, text)))
+    }
+
+    pub fn insert(&self, key: &str, value: &Value) -> Option<Result<Piece, String>> {
+        Some(
+            self.prepare(key, value)?
+                .and_then(|(after, text)| self.commit(&text).map(|()| after)),
+        )
     }
 
     fn commit(&self, text: &str) -> Result<(), String> {
@@ -304,90 +235,49 @@ impl Members {
             .get_mut("trackers")
             .and_then(Value::as_mapping_mut)
             .ok_or(UNSAFE)?;
-        let lines: Vec<_> = self.fence.code.lines().collect();
         let (range, replacement) = if let Some(piece) = piece {
             let empty = trackers.is_empty();
             trackers.insert(key.into(), piece.value.clone());
-            let group = self.group.clone();
-            match self.row.clone() {
-                Some(row) => (row, piece.raw.clone()),
-                None if empty && group.is_empty() => {
-                    let at = group.start.checked_sub(1).ok_or(UNSAFE)?;
-                    let header = lines[at].replacen("{}", "", 1);
-                    (at..at + 1, format!("{}\n{}", header.trim_end(), piece.raw))
-                }
+            let range = match self.row.clone() {
+                Some(row) => row,
                 None if empty => {
-                    let at = group
-                        .into_iter()
-                        .find(|&i| lines[i].trim() == "{}")
-                        .ok_or(UNSAFE)?;
-                    (at..at + 1, piece.raw.clone())
+                    let at = self
+                        .fence
+                        .code
+                        .lines()
+                        .enumerate()
+                        .find(|(i, line)| self.group.contains(i) && line.trim() == "{}")
+                        .ok_or(UNSAFE)?
+                        .0;
+                    at..at + 1
                 }
                 None => {
-                    let Place {
-                        next,
-                        gap,
-                        between,
-                        following,
-                    } = &piece.place;
-                    let mut next = next.iter();
-                    let next = next.find_map(|next| block(&lines[group.clone()], next));
-                    let end = next
-                        .as_ref()
-                        .map_or(group.end, |next| group.start + next.start);
-                    if (!piece.place.next.is_empty() || *following != 0)
-                        && trailing_comments(&lines[group.start..end]) != between
-                    {
-                        return Err(UNSAFE.into());
-                    }
-                    let at = end.checked_sub(*following).ok_or(UNSAFE)?;
-                    let (raw, gap) = (&piece.raw, "\n".repeat(*gap));
-                    let words = match next {
-                        Some(_) => format!("{raw}{gap}"),
-                        None => format!("{gap}{raw}"),
-                    };
-                    (at..at, words)
+                    let lines: Vec<_> = self.fence.code.lines().collect();
+                    let at = piece
+                        .next
+                        .iter()
+                        .find(|next| trackers.contains_key(next.as_str()))
+                        .and_then(|next| block(&lines[self.group.clone()], next))
+                        .map_or(self.group.end, |next| self.group.start + next.start);
+                    at..at
                 }
-            }
+            };
+            (range, piece.raw.clone())
         } else {
             trackers.remove(key);
-            let mut row = self.row.clone().ok_or(UNSAFE)?;
+            let row = self.row.clone().ok_or(UNSAFE)?;
             let replacement = if trackers.is_empty() {
-                format!("{}{{}}", " ".repeat(indent(lines[row.start])))
+                format!("{}{{}}\n", self.prefix)
             } else {
                 String::new()
             };
-            match self.piece.as_ref().map(|piece| &piece.place) {
-                Some(place) if !place.next.is_empty() => row.end += place.gap,
-                Some(place) => row.start -= place.gap,
-                None => {}
-            }
             (row, replacement)
         };
-        let text = splat_content::normalise_line_endings(&self.baseline);
-        let first = text[..self.fence.lines.start].lines().count();
-        let source = &text[self.fence.lines.clone()];
-        let (first_line, first_code) = source
-            .lines()
-            .zip(&lines)
-            .find(|(_, code)| !code.is_empty())
-            .ok_or(UNSAFE)?;
-        let prefix = first_line.strip_suffix(*first_code).ok_or(UNSAFE)?;
-        let own = |line| code_line(line, prefix);
-        if !source.lines().map(own).eq(lines.iter().copied().map(Some)) {
-            return Err(UNSAFE.into());
-        }
-        let short = source.lines().any(|line| line == prefix.trim_end());
-        let insert = replacement.lines().map(|line| match line {
-            "" if short => format!("{}\n", prefix.trim_end()),
-            line => format!("{prefix}{line}\n"),
-        });
-        let insert: String = insert.collect();
         formats::patch_lines(
             &self.entry,
             &self.baseline,
-            first + range.start..first + range.end,
-            &insert,
+            self.first + range.start..self.first + range.end,
+            &replacement,
             ("splat_members", Some(expected)),
         )
     }

@@ -292,6 +292,10 @@ encounter, you can add it to the plan.
    reference or close the panel if it was closed before. Splat remembers
    your place in Trackers. Ctrl+K takes you to the Lookup search.
 
+If the tracker data block contains a YAML comment, the form names the file.
+Select **Open note** to make changes there. Splat leaves the whole block
+alone, even on Undo. You can still change counts and use the buttons.
+
 Use the quick actions to change a tracker. To set a value directly, select the
 value, type the number and press Enter. A tracker with `per` has one line
 per name. A value that crosses a mark raises a **Due** notice. Review the

@@ -13,12 +13,17 @@ pub(super) fn focus(root: &SplatRoot, id: ElementId) {
     state.resume.set(true);
 }
 
+fn opened(root: &mut SplatRoot) {
+    root.app.tracker_forms.error = root.app.tracker_comment();
+    root.pages.trackers.focus_name = true;
+}
+
 pub(super) fn new(cx: &Context<SplatRoot>) -> kit::Button {
     kit::Button::secondary(NEW, "New tracker")
         .icon(icons::ADD)
         .on_click(kit::clicked(cx, |root| {
             root.app.tracker_forms.begin(Form::new());
-            root.pages.trackers.focus_name = true;
+            opened(root);
         }))
 }
 
@@ -42,7 +47,7 @@ pub(super) fn drafts(
                 .focus_handle(&handle)
                 .on_click(kit::clicked(cx, move |root| {
                     root.app.tracker_forms.resume(at);
-                    root.pages.trackers.focus_name = true;
+                    opened(root);
                 }));
             kit::button::line([button]).into_any_element()
         })
@@ -73,7 +78,7 @@ pub(super) fn menu(
             match root.app.edit_tracker(note, &key, delete) {
                 Err(error) => root.app.tracker_forms.acts.refuse(error),
                 Ok(()) if delete => focus(root, next.clone()),
-                Ok(()) => root.pages.trackers.focus_name = true,
+                Ok(()) => opened(root),
             }
         })
     };
@@ -114,7 +119,9 @@ fn close(root: &mut SplatRoot) {
 
 fn save(root: &mut SplatRoot) {
     match root.app.save_tracker() {
-        Err(error) => root.app.tracker_forms.error = Some(error),
+        Err(error) => {
+            root.app.tracker_forms.error = root.app.tracker_comment().or(Some((error, None)))
+        }
         Ok(key) => {
             root.pages.trackers.find.clear();
             root.pages.trackers.more_folded = false;
@@ -129,9 +136,9 @@ pub(crate) fn dialog(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    let focus_name = std::mem::take(&mut root.pages.trackers.focus_name);
     let forms = &root.app.tracker_forms;
     let form = forms.drafts.get(forms.open?)?;
-    let focus_name = std::mem::take(&mut root.pages.trackers.focus_name);
     let field = |field: Field, hint: &'static str| {
         let label = field.1;
         let input = kit::TextField::new(
@@ -187,8 +194,20 @@ pub(crate) fn dialog(
     {
         dialog = dialog.child(kit::help("Edit the other settings in the house rule note."));
     }
+    if let Some((message, note)) = &forms.error {
+        dialog = dialog.child(warning(message.clone()));
+        if let Some(note) = *note {
+            let open = kit::Button::quiet("tracker-open-note", "Open note").on_click(kit::clicked(
+                cx,
+                move |root| {
+                    close(root);
+                    root.app.lookup.open_id(note);
+                },
+            ));
+            dialog = dialog.action(open);
+        }
+    }
     dialog = dialog
-        .children(forms.error.clone().map(warning))
         .on_escape(kit::on_act(cx, close))
         .on_save(kit::on_act(cx, save))
         .action(kit::Button::quiet("tracker-close", "Close").on_click(kit::clicked(cx, close)))

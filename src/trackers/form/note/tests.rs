@@ -97,7 +97,7 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
                                         ("name", "Alarm".into())
                                     };
                                     group[key][field] = value.clone();
-                                    Some(old.as_ref().unwrap().edit(&[(field, Some(value))])?)
+                                    Some(old.as_ref().unwrap().edit(key, &[(field, Some(value))])?)
                                 }
                             };
                             members.write(key, piece.as_ref())?;
@@ -106,7 +106,7 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
                         let ok = match perform() {
                             Err(_) => {
                                 refused += 1;
-                                case != "plain" && read() == original
+                                case == "comments" && read() == original
                             }
                             Ok(old) => {
                                 let written = read();
@@ -120,7 +120,8 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
                                     written.starts_with(&prefix) && written.ends_with(&suffix)
                                 };
                                 let undo = open(key).and_then(|m| m.write(key, old.as_ref()));
-                                outside
+                                case != "comments"
+                                    && outside
                                     && *parse(&written).fields == expected
                                     && undo.is_ok()
                                     && read() == original
@@ -143,107 +144,112 @@ fn one_tracker_and_its_undo_keep_the_rest_of_the_file() {
     );
 }
 
+/// Even a comment on another tracker stops every change, including an older Undo.
 #[test]
-fn editing_a_list_does_not_move_its_comment_to_another_field() {
-    let raw = "  food:\n    name: Rations\n    quick:\n    - {label: Buy, add: 1}\n    # Eat at camp\n    - {label: Eat, add: -1}\n    goal: 10\n";
-    let value = serde_yaml_ng::from_str::<Value>(raw).unwrap()["food"].clone();
-    let piece = Piece {
-        value,
-        raw: raw.into(),
-        place: Place::default(),
-    };
-    let mut buttons = piece.value["quick"].clone();
-    buttons[0]["label"] = "Find".into();
-    assert_eq!(
-        piece.edit(&[("quick", Some(buttons))]).err().as_deref(),
-        Some(UNSAFE)
-    );
-    let edited = piece.edit(&[("goal", Some(11.into()))]).unwrap();
-    assert_eq!(edited.raw, raw.replace("goal: 10", "goal: 11"));
-}
-
-/// The DM writes blank lines and comments between trackers. Two go, in each order, and come back.
-#[test]
-fn trackers_between_blank_lines_and_comments_go_and_come_back() {
+fn comments_leave_the_whole_block_to_the_note() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("Rule.md");
     let read = || fs::read_to_string(&file).unwrap();
-    let open = |key| Members::read(file.clone(), read(), Entry::parse("Rule.md", &read())?, key);
-    let write = |key, piece: Option<&Piece>| open(key).and_then(|note| note.write(key, piece));
+    let open = |key| {
+        Members::read(
+            file.clone(),
+            read(),
+            Entry::parse("Rule.md", &read()).unwrap(),
+            key,
+        )
+        .unwrap()
+    };
     let template =
         splat_encounters_ui::encounter_settings::house_rule_note_text(Uuid::nil(), "Rule");
     let (start, body) = template.split_once("> trackers:\n").unwrap();
     let end = &body[body.find("> ```").unwrap()..];
-    let row = |key| format!(">   {key}:\n>     name: Watch {key}\n");
-    let between =
-        |comment: &str| format!("{start}> trackers:\n{}{comment}{}{end}", row("a"), row("b"));
-    fs::write(&file, between("")).unwrap();
-    let a = open("a").unwrap().piece.unwrap();
-    write("a", None).unwrap();
-    let changed = read().replace(&row("b"), &format!(">   # B resets at dawn\n{}", row("b")));
-    fs::write(&file, &changed).unwrap();
-    let moved = write("a", Some(&a))
-        .err()
-        .is_none_or(|e| !e.contains(UNSAFE))
-        || read() != changed;
-    let mut wrong = Vec::new();
-    for between in [">\n", "> \n", ">\n>\n", ">   # Next\n", ">\n>   # Next\n"] {
-        let comments = between.contains('#');
+    let rows = [
+        "> trackers:",
+        ">   food:",
+        ">     name: Rations",
+        ">     quick:",
+        ">     - {label: Buy, add: 1}",
+        ">",
+        ">     - {label: Eat, add: -1}",
+        ">     goal: 10",
+        ">   fire: {name: Torches}",
+    ];
+    let food = "food";
+    let original = format!("{start}{}\n{end}", rows.join("\n"));
+    fs::write(&file, &original).unwrap();
+    let member = open(food).piece.unwrap();
+    let mut buttons = member.value["quick"].clone();
+    buttons[0]["label"] = "Find".into();
+    let edited = member.edit(food, &[("quick", Some(buttons))]).unwrap();
+    open(food).write(food, Some(&edited)).unwrap();
+    assert_eq!(open(food).piece.unwrap().value, edited.value);
+    open(food).write(food, Some(&member)).unwrap();
+    assert_eq!(read(), original);
+    for at in 0..=rows.len() {
+        let mut lines = rows.to_vec();
+        lines.insert(at, ">   # Eat at camp");
+        let note = format!("{start}{}\n{end}", lines.join("\n"));
+        for (key, replacement) in [
+            (food, None),
+            (food, Some(&edited)),
+            ("fire", None),
+            (food, Some(&member)),
+        ] {
+            fs::write(&file, &note).unwrap();
+            let why = open(key).write(key, replacement).unwrap_err();
+            assert!(why.contains("Rule.md") && why.contains("comments"), "{why}");
+            assert_eq!(read(), note);
+        }
+        assert!(open("new").insert("new", &member.value).unwrap().is_err());
+        assert_eq!(read(), note);
+        let gone = note.replace(">   fire: {name: Torches}\n", "");
+        fs::write(&file, &gone).unwrap();
+        let fire = Piece::new("fire", mapping([("name", "Torches".into())]), ">   ").unwrap();
+        assert!(open("fire").write("fire", Some(&fire)).is_err());
+        assert_eq!(read(), gone);
+    }
+}
+
+#[test]
+fn trackers_between_blank_lines_go_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Rule.md");
+    let read = || fs::read_to_string(&file).unwrap();
+    let parse = |text: &str| Entry::parse("Rule.md", text).unwrap();
+    let open = |key| Members::read(file.clone(), read(), parse(&read()), key).unwrap();
+    let template =
+        splat_encounters_ui::encounter_settings::house_rule_note_text(Uuid::nil(), "Rule");
+    let (start, body) = template.split_once("> trackers:\n").unwrap();
+    let end = &body[body.find("> ```").unwrap()..];
+    for between in ["", ">\n", "> \n", ">\n> \n"] {
         for after in ["", ">\n> day_marks:\n>   feast: {name: Feast, day: 4}\n"] {
-            let rows = ["a", "b", "c"].map(row).join(between);
+            let rows = ["a", "b", "c"]
+                .map(|key| format!(">   {key}:\n>     name: Watch {key}\n"))
+                .join(between);
             let note = format!("{start}> trackers:\n{rows}{after}{end}");
             for (first, second) in ["ab", "ba", "ac", "ca", "bc", "cb"].map(|two| two.split_at(1)) {
                 for reverse in [true, false] {
-                    let case =
-                        format!("{between:?}, {after:?}, {first} then {second}, reverse {reverse}");
                     fs::write(&file, &note).unwrap();
                     let mut gone = Vec::new();
                     for key in [first, second] {
-                        let before = read();
-                        let piece = open(key).unwrap().piece.unwrap();
-                        let deleted = write(key, None);
-                        if comments && key == "c" {
-                            assert!(deleted.unwrap_err().contains(UNSAFE), "{case}");
-                            assert_eq!(read(), before, "{case}");
-                        } else {
-                            deleted.unwrap_or_else(|why| panic!("{case}: {why}"));
-                            assert!(open(key).unwrap().piece.is_none(), "{case}");
-                            gone.push((key, piece));
-                        }
+                        let members = open(key);
+                        members.write(key, None).unwrap();
+                        assert!(open(key).piece.is_none());
+                        gone.push((key, members.piece.unwrap()));
                     }
                     if reverse {
                         gone.reverse();
                     }
-                    for (key, piece) in &gone {
-                        let before = read();
-                        let undo = write(key, Some(piece));
-                        if comments && !reverse && gone.len() == 2 && *key == "a" {
-                            if undo.err().is_none_or(|e| !e.contains(UNSAFE)) || read() != before {
-                                wrong.push(case.clone());
-                                break;
-                            }
-                            continue;
-                        }
-                        undo.unwrap_or_else(|why| panic!("{case}: {why}"));
-                        assert_eq!(open(key).unwrap().piece.unwrap().raw, piece.raw, "{case}");
+                    for (key, piece) in gone {
+                        open(key).write(key, Some(&piece)).unwrap();
+                        assert_eq!(open(key).piece.unwrap().raw, piece.raw);
                     }
-                    let lines = |text: &str| {
-                        text.lines()
-                            .map(str::trim_end)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    };
-                    // The second to go does not know the first, which came back above it.
-                    let above = !reverse && gone.len() == 2 && first > second;
-                    if !(comments && !reverse && gone.len() == 2) && !above {
-                        assert_eq!(lines(&read()), lines(&note), "{case}");
+                    assert_eq!(*parse(&read()).fields, *parse(&note).fields);
+                    if reverse || first < second || (first, second) == ("c", "a") {
+                        assert_eq!(read(), note, "{first} {second} reverse {reverse}");
                     }
                 }
             }
         }
     }
-    assert!(
-        !moved && wrong.is_empty(),
-        "moved the new comment: {moved}, misplaced an Undo: {wrong:?}"
-    );
 }

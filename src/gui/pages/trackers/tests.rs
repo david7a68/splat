@@ -326,6 +326,32 @@ fn undo_the_first_tracker_in_a_copy_leaves_the_original_campaign_alone() {
 
 #[test]
 fn change_a_tracker() {
+    for (name, undo) in [
+        ("Suspicion", "Undo new tracker"),
+        ("Alarm", "Undo edit tracker"),
+    ] {
+        let mut shell = Shell::new("tracker-undo-draft", Seed::Campaign);
+        crate::gui::pages::encounters::tests::ready(&mut shell);
+        shell.press("ctrl-t");
+        shell.click("New tracker");
+        shell.type_text("Suspicion");
+        shell.press("enter");
+        if name == "Alarm" {
+            shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+            shell.type_text(name);
+            shell.press("enter");
+        }
+        let note = shell.campaign().path.join("House rules.md");
+        let original = fs::read_to_string(&note).unwrap();
+        shell.choose_menu(&format!("More actions for {name}"), "Edit tracker…");
+        shell.type_text("Patrols");
+        shell.press("escape");
+        shell.click(undo);
+        shell.expect_contains("Finish or discard the tracker draft first.");
+        assert_eq!(fs::read_to_string(&note).unwrap(), original);
+        shell.click("Draft · Patrols");
+        shell.click("Discard draft");
+    }
     let mut shell = Shell::new("tracker-changes", Seed::Campaign);
     crate::gui::pages::encounters::tests::ready(&mut shell);
     shell.press("ctrl-t");
@@ -343,9 +369,20 @@ fn change_a_tracker() {
     let note = shell.campaign().path.join("House rules.md");
     let read = || fs::read_to_string(&note).unwrap();
     let original = read()
-        .replace("start: 0", "start: 0 # Keep the count")
         .replace("path=splat_members -->", "path=splat_members/trackers -->")
         .replace("> trackers:\n", "");
+    let commented = original.replace("start: 0", "start: 0 # Keep the count");
+    fs::write(&note, &commented).unwrap();
+    shell.choose_menu("More actions for Suspicion", "Edit tracker…");
+    shell.expect_contains("House rules.md has comments");
+    shell.press("escape");
+    shell.click("New tracker");
+    shell.expect_contains("House rules.md has comments");
+    shell.type_text("Rations");
+    shell.press("enter");
+    shell.expect_contains("House rules.md has comments");
+    assert_eq!(read(), commented);
+    shell.press("escape");
     fs::write(&note, &original).unwrap();
     shell.choose_menu("More actions for Suspicion", "Edit tracker…");
     shell.type_text("Alarm");
@@ -852,6 +889,19 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("Save tracker");
             shell.capture_step("tracker-form__edit");
             shell.press("escape");
+            let path = shell.campaign().path.join("Tournament.md");
+            let original = fs::read_to_string(&path).unwrap();
+            fs::write(
+                &path,
+                original.replace("> trackers:", "> trackers: # manual"),
+            )
+            .unwrap();
+            shell.choose_menu("More actions for Rations", "Edit tracker…");
+            shell.expect_unclipped("id:tracker-open-note");
+            shell.expect_contains("Tournament.md has comments");
+            shell.capture_step("tracker-form__comments");
+            shell.press("escape");
+            fs::write(&path, original).unwrap();
             // The search: a line, a tracker, a day mark, nothing.
             shell.type_in("Find a tracker", "key");
             shell.expect_unclipped("Set value: Seals · Keyring");

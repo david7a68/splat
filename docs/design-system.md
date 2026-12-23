@@ -1554,7 +1554,10 @@ With no campaign, say `No campaign open` and offer the way to one. Offer `New tr
 Trackers or in its empty state. Ask for a name, start, optional goal, up to two buttons and an optional
 reminder. Use a campaign house rule note in play, or make one and put it in play. Each tracker has one
 menu with `Edit tracker…`, `Open note` and `Delete tracker`. Keep advanced rules in the note. Show unfinished
-drafts above the trackers. With notes but none in play, also offer `Campaign → Rules and runs`.
+drafts above the trackers. A draft blocks Delete and Undo for its own note and tracker key.
+If the tracker data block has a YAML comment, leave the whole block alone on create, edit, delete
+and Undo. Name the file and offer `Open note` as soon as the form opens.
+With notes but none in play, also offer `Campaign → Rules and runs`.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.
 

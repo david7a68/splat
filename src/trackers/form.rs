@@ -47,7 +47,7 @@ impl Fields {
 pub struct Forms {
     pub drafts: Vec<Form>,
     pub open: Option<usize>,
-    pub error: Option<String>,
+    pub error: Option<(String, Option<Uuid>)>,
     pub acts: design::Acts<Splat>,
     editor: Editor,
     checkpoint: Checkpoint<u64>,
@@ -82,6 +82,19 @@ impl Forms {
             });
     }
 
+    fn draft(&self, note: Uuid, key: &str) -> Option<usize> {
+        self.drafts.iter().position(|form| {
+            form.key == key && form.original.as_ref().is_some_and(|(id, _)| *id == note)
+        })
+    }
+
+    fn require_no_draft(&self, note: Uuid, key: &str) -> Result<(), String> {
+        if self.draft(note, key).is_some() {
+            return Err("Finish or discard the tracker draft first.".into());
+        }
+        Ok(())
+    }
+
     pub fn begin(&mut self, form: Form) {
         self.drafts.push(form);
         self.resume(self.drafts.len() - 1);
@@ -94,7 +107,7 @@ impl Forms {
 
     pub fn type_in(&mut self, field: Field, words: &str) {
         if let Some(form) = self.open.and_then(|at| self.drafts.get_mut(at)) {
-            self.error = None;
+            self.error.take_if(|(_, note)| note.is_none());
             self.revision += 1;
             form.fields.set(field, words);
         }
@@ -349,18 +362,41 @@ impl Splat {
         Ok(rules)
     }
 
+    fn tracker_notes<'a>(&'a self, key: &'a str) -> impl Iterator<Item = Members> + 'a {
+        let rules = &self.trackers.rules;
+        let mut seen = std::collections::HashSet::new();
+        rules
+            .trackers
+            .iter()
+            .map(|t| t.note)
+            .chain(rules.empty_notes.iter().map(|(id, _)| *id))
+            .chain(rules.day_marks.iter().map(|d| d.note))
+            .filter(move |id| seen.insert(*id))
+            .filter_map(move |id| self.members(id, key).ok())
+    }
+
+    /// On opening or resuming a form. Save checks the current file again.
+    pub(crate) fn tracker_comment(&self) -> Option<(String, Option<Uuid>)> {
+        let forms = &self.tracker_forms;
+        let form = forms.drafts.get(forms.open?)?;
+        let members = match &form.original {
+            Some((note, _)) => self.members(*note, &form.key).ok()?,
+            None => self
+                .tracker_notes(&form.key)
+                .find(|note| note.accepts(&form.key))?,
+        };
+        Some((members.editable().err()?, Some(members.entry.id)))
+    }
+
     pub(crate) fn edit_tracker(
         &mut self,
         note: Uuid,
         key: &str,
         delete: bool,
     ) -> Result<(), String> {
-        if let Some(at) = self.tracker_forms.drafts.iter().position(|form| {
-            form.key == key && form.original.as_ref().is_some_and(|(id, _)| *id == note)
-        }) {
-            if delete {
-                return Err("Finish or discard the tracker draft first.".into());
-            }
+        if delete {
+            self.tracker_forms.require_no_draft(note, key)?;
+        } else if let Some(at) = self.tracker_forms.draft(note, key) {
             self.tracker_forms.resume(at);
             return Ok(());
         }
@@ -411,7 +447,7 @@ impl Splat {
                 ));
             };
             let after = before
-                .edit(&changes)
+                .edit(&key, &changes)
                 .map_err(|why| format!("{}: {why}", members.entry.path))?;
             validate(&after.value)?;
             members.write(&key, Some(&after))?;
@@ -419,22 +455,13 @@ impl Splat {
         } else {
             let value = new_value(changes);
             validate(&value)?;
-            let mut seen = std::collections::HashSet::new();
-            let mut notes = rules
-                .trackers
-                .iter()
-                .map(|t| t.note)
-                .chain(rules.empty_notes.iter().map(|(id, _)| *id))
-                .chain(rules.day_marks.iter().map(|d| d.note))
-                .filter(|id| seen.insert(*id));
-            let destination = notes.find_map(|id| {
-                let members = self.members(id, &key).ok()?;
-                Some((id, members.insert(&key, &value)?))
-            });
+            let destination = self
+                .tracker_notes(&key)
+                .find_map(|members| Some((members.entry.id, members.insert(&key, &value)?)));
             if let Some((id, after)) = destination {
                 (id, None, after?, None)
             } else {
-                let after = Piece::new(&key, value.clone(), 2)?;
+                let after = Piece::new(&key, value.clone(), ">   ")?;
                 let data = mapping([("trackers", mapping([(&key, value)]))]);
                 let campaign = self.campaigns.active_campaign().ok_or(CHANGED)?;
                 if let Some(reason) = self.encounters.make_house_rule_blocked() {
@@ -476,7 +503,9 @@ impl Splat {
         self.tracker_forms
             .acts
             .done(format!("{note}/{key}"), message, undo, move |app| {
+                app.tracker_forms.require_no_draft(note, &key)?;
                 let members = app.members(note, &key)?;
+                members.editable()?;
                 if members.piece.as_ref().map(|p| &p.raw) != after.as_ref().map(|p| &p.raw) {
                     return Err(format!(
                         "{} changed. The tracker stayed as it is.",
