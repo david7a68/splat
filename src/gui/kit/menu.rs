@@ -368,6 +368,11 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 }
 
 pub fn raised() -> Div {
+    floating_bar().child(super::layer::raised_mark())
+}
+
+/// A toolbar floats over its content without taking the pane and tab keys.
+pub fn floating_bar() -> Div {
     let c = colors();
     div()
         .bg(c.raised)
@@ -375,7 +380,6 @@ pub fn raised() -> Div {
         .border_color(c.rule)
         .rounded(RADIUS_LAYER)
         .shadow_lg()
-        .child(super::layer::raised_mark())
 }
 
 pub(super) fn open_from(

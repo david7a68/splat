@@ -566,8 +566,14 @@ fn each_write_path_of_the_ledger_holds() {
     let rules = fs::read_to_string(&note).unwrap();
     fs::write(&note, rules.replace("goal: 120", "goal: 121")).unwrap();
     type_value(&mut race.trackers, "favor", None, "7");
-    assert!(said(&race.trackers).contains("The house rule note changed."));
-    assert_eq!(race.trackers.asking.as_ref().unwrap().typed, "7");
+    let field = race.trackers.asking(&HERE).unwrap();
+    assert_eq!(
+        field.warning(),
+        Some(
+            "Nothing was recorded for Crowd Favor. The house rule note changed. Check it, then press again."
+        )
+    );
+    assert_eq!(field.typed, "7");
     assert_eq!(race.file(), renamed);
     fs::write(&note, rules).unwrap();
     race.read_again();
@@ -583,12 +589,13 @@ fn each_write_path_of_the_ledger_holds() {
     if fs::write(folder.join(".probe"), "").is_err() {
         let t = &mut race.trackers;
         type_value(t, "favor", None, "9");
+        let field = t.asking(&HERE).unwrap();
+        let why = field.warning().unwrap();
         assert!(
-            said(t).contains("Trackers.md was not saved: "),
-            "{}",
-            said(t)
+            why.starts_with("Nothing was recorded for Crowd Favor. Trackers.md was not saved: "),
+            "{why}"
         );
-        assert_eq!(t.asking.as_ref().unwrap().typed, "9");
+        assert_eq!(field.typed, "9");
         let why = undo_act(t, "Crowd loves it").unwrap();
         assert!(why.starts_with("Trackers.md was not saved: "));
         assert!(delete(t, &older).contains(" was not deleted. "));
@@ -637,7 +644,7 @@ fn a_typed_number_and_the_files_new_words_both_stay() {
         tracker: "favor".into(),
         line: None,
     };
-    race.trackers.ask_value(line, 0, &HERE);
+    race.trackers.ask_value(line.clone(), 0, &HERE);
     race.trackers.set_typed(&HERE, "4");
     let text = race.file().replace(
         "changes:\n",
@@ -649,6 +656,34 @@ fn a_typed_number_and_the_files_new_words_both_stay() {
     assert_eq!(value(t, "favor", None), 4);
     assert_eq!(undo_act(t, "Crowd Favor"), None);
     assert_eq!(value(t, "favor", None), 9);
+
+    // A different spelling of the original number must not overwrite a later value from disk.
+    let nine = race.file();
+    let seven = nine.replace("add: 9", "add: 7");
+    for spelling in ["+7", "07"] {
+        for saved in [&seven, &nine] {
+            race.write_file(&seven);
+            race.trackers.read_disk();
+            assert_eq!(value(&race.trackers, "favor", None), 7);
+            race.trackers.ask_value(line.clone(), 7, &HERE);
+            race.trackers.set_typed(&HERE, spelling);
+            race.write_file(saved);
+            race.trackers.read_disk();
+            race.trackers.blur_asking(&HERE);
+            assert!(race.trackers.asking.is_none());
+            assert_eq!(&race.file(), saved, "{spelling}");
+        }
+    }
+    // If the tracker goes away, name the old field while the rule still has its name.
+    race.trackers.ask_value(line, 9, &HERE);
+    race.trackers.set_typed(&HERE, "11");
+    race.edit_note(|note| note.replace("favor:", "cheers:"));
+    assert!(race.trackers.asking.is_none());
+    assert_eq!(
+        said(&race.trackers),
+        "“11” was not set for Crowd Favor. The house rule note changed."
+    );
+    assert_eq!(race.file(), nine);
 }
 
 #[test]

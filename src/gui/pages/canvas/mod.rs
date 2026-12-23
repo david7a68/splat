@@ -211,6 +211,7 @@ struct Form {
     words: String,
     was: String,
     focus: bool,
+    name_error: Option<String>,
 }
 
 impl Form {
@@ -301,6 +302,7 @@ impl State {
             words: was.clone(),
             was,
             focus: true,
+            name_error: None,
         };
         if form.field.arrow().is_some() {
             self.resume_label(Some(form));
@@ -314,6 +316,13 @@ impl State {
             Mode::Form(ref mut form) => Some(form),
             Mode::Label => self.tab_mut()?.labels.last_mut(),
             _ => None,
+        }
+    }
+
+    fn form_error(&mut self) -> &mut Option<String> {
+        match &mut self.mode {
+            Mode::Form(form) => &mut form.name_error,
+            _ => &mut self.error,
         }
     }
 
@@ -448,6 +457,10 @@ impl State {
         let rows = names.iter().map(|name| (name.clone(), name.clone(), None));
         self.name_choices = Revised::new(ChoiceList::new(rows));
         self.names = names;
+    }
+
+    fn empty_page(&self) -> bool {
+        self.names.is_empty() && self.read_error.is_none() && matches!(self.mode, Mode::Browse)
     }
 
     fn reload(&mut self) {
@@ -819,7 +832,12 @@ fn cancel(root: &mut SplatRoot) {
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
     }
+    let keep = state
+        .error
+        .take()
+        .filter(|_| matches!(state.mode, Mode::Form(_)));
     state.resume();
+    state.error = keep;
 }
 
 fn discard_form(root: &mut SplatRoot) {
@@ -1166,8 +1184,12 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
         if matches!(state.mode, Mode::Form(_) | Mode::Label) {
             state.reset();
         }
-    } else if state.follow.due(true, activated, &root.ctx) && state.refresh(true) {
-        root.ctx.request_repaint();
+    } else if state.follow.due(true, activated, &root.ctx) {
+        if state.empty_page() {
+            state.reload();
+        } else if state.refresh(true) {
+            root.ctx.request_repaint();
+        }
     }
 }
 
@@ -1233,9 +1255,6 @@ pub(super) fn render(
     let mut panel = kit::v_flex().size_full().gap(theme::XS).child(controls);
     if board(root).is_some() {
         panel = panel.child(viewport::render(root, window, cx));
-    } else if root.pages.canvas.names.is_empty() {
-        let words = "Create a canvas to arrange notes and connect ideas.";
-        panel = panel.child(kit::secondary_text(words));
     }
     let panel = panel
         .children(controls::footer(root, cx))
