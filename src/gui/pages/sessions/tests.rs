@@ -2552,8 +2552,8 @@ fn two_editors_share_one_draft() {
         shell.press("ctrl-home");
         assert_eq!(&words[shell.inspect(|cx| page.caret(cx))..], ash);
     }
-    // A key in one editor changes the marks of several lines. The caret of the other stays in its
-    // word: `E‸lm`, and the first `E‸cho` of two.
+    // A key in one editor changes the marks or the numbers of several lines. The caret of the other
+    // stays in its word: `E‸lm`, and the first `E‸cho` of two.
     let quote = "> Ash\n>\n> Elm\n>\n> Fir";
     let echo = "> Echo\n>\n> > Echo";
     let (under, parted) = ("Ash\n> Echo\n>\n> > Echo", "Ash\n\nEcho\n\n> Echo");
@@ -2562,6 +2562,8 @@ fn two_editors_share_one_draft() {
         "> [!note] Cave\n> Echo\n>\n> > Echo",
         "Cave\nEcho\n\n> Echo",
     );
+    let list = "1. Old Ash\n2. Red Elm\n3. Low Fir";
+    let longer = "1. Old Ash\n2. \n3. Red Elm\n4. Low Fir";
     for (words, rest, from, key, after) in [
         (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
         (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
@@ -2570,6 +2572,7 @@ fn two_editors_share_one_draft() {
         (under, "cho\n", "Ash\n> ", "backspace", parted),
         (open, "ak", "Ash\n> ", "backspace", "Ash\n\nOak\n"),
         (note, "cho\n", "> [!note] ", "backspace", plain),
+        (list, "lm\n", "1. Old Ash", "enter", longer),
     ] {
         set_note(&mut shell, words);
         let at = words.find(rest).unwrap();

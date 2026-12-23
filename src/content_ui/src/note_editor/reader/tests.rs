@@ -2,7 +2,7 @@ use super::*;
 use crate::note_editor::markdown_keys::MarkdownKey::{
     Emphasis, Enter, Level, Nest, Strong, Unmark, Unnest,
 };
-use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key};
+use crate::note_editor::markdown_keys::{MarkdownKey, markdown_key, numbered};
 
 /// `‸` is the caret, `«` and `»` the ends of a selection.
 fn press(key: MarkdownKey, marked: &str) -> Option<String> {
@@ -13,8 +13,9 @@ fn press(key: MarkdownKey, marked: &str) -> Option<String> {
     if !accepts(&words, &proposal) {
         return None;
     }
-    let mut after = applied(&words, &proposal.edit);
-    let selected = proposal.edit.after.range();
+    let edit = numbered(&words, &proposal.edit)?;
+    let mut after = applied(&words, &edit);
+    let selected = edit.after.range();
     if selected.is_empty() {
         after.insert(selected.start, '‸');
     } else {
@@ -41,7 +42,19 @@ fn keys_change_only_what_they_say() {
         (Enter, "- a\n\n  b‸", Some("- a\n\n  b\n- ‸")),
         (Enter, "7. ‸\n1. Go south", Some("‸\n\n1. Go south")),
         (Enter, "> - a\n> - ‸", Some("> - a\n>\n> ‸")),
-        (Enter, "3) three‸\n4) four", Some("3) three\n4) ‸\n4) four")),
+        (Enter, "3) three‸\n4) four", Some("3) three\n4) ‸\n5) four")),
+        // A list counts on. Where the DM wrote one other number, all its numbers stay.
+        (Enter, "1. a‸\n1. b\n3. c", Some("1. a\n2. ‸\n1. b\n3. c")),
+        (
+            Enter,
+            "1. Alarm\n2. Smoke‸\n3. Guards arrive\n5. Dragon lands",
+            Some("1. Alarm\n2. Smoke\n3. ‸\n3. Guards arrive\n5. Dragon lands"),
+        ),
+        (
+            Enter,
+            "8. a‸\n9. b\n   - c",
+            Some("8. a\n9. ‸\n9. b\n   - c"),
+        ),
         (Enter, "- - ash‸\n\n\t* fir", None),
         (Enter, "- item\n  - ‸\n\n  tail", None),
         (Enter, "‸- one", None),
@@ -52,8 +65,40 @@ fn keys_change_only_what_they_say() {
         (Enter, "<!-- - one‸ -->", None),
         (Enter, "- Watch‸\n\n    Bring a torch.", None),
         (Enter, "- Map‸\n  [map]: camp\n\nSee [map]", None),
+        (Enter, "1. a\n1. b‸\n1. c", Some("1. a\n1. b\n3. ‸\n1. c")),
         (Nest, "- ash\n- bi‸rch", Some("- ash\n  - bi‸rch")),
         (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
+        (
+            Nest,
+            "5. a\n\n7. b‸\n\n9. c",
+            Some("5. a\n\n   7. b‸\n\n9. c"),
+        ),
+        // Right under words, only a list that starts at 1 is a list.
+        (
+            Nest,
+            "1. a\n7. b‸\n3. c\n9. d",
+            Some("1. a\n   1. b‸\n3. c\n9. d"),
+        ),
+        (
+            Nest,
+            "1. Map\n   ~~~\n   X\n   ~~~\n7. Gate‸",
+            Some("1. Map\n   ~~~\n   X\n   ~~~\n   7. Gate‸"),
+        ),
+        (
+            Nest,
+            "1. ash\n2. birch‸\n3. fir\n\n3. oak",
+            Some("1. ash\n   1. birch‸\n3. fir\n\n3. oak"),
+        ),
+        (
+            Nest,
+            "7. ash\n8. «birch\n9. elm\n10. d»og",
+            Some("7. ash\n   1. «birch\n   2. elm\n   3. d»og"),
+        ),
+        (
+            Unnest,
+            "9. ash\n   1. birch‸\n   2. elm\n   3. fir\n   4. oak\n10. yew",
+            Some("9. ash\n10. birch‸\n    1. elm\n    2. fir\n    3. oak\n11. yew"),
+        ),
         (Unnest, "- ash\n  - birch‸", Some("- ash\n- birch‸")),
         (Unmark, "1. [x] ‸ash", Some("1. ‸ash")),
         (Unmark, "Ash\n## ‸Oak ##\nElm", Some("Ash\n\n‸Oak\n\nElm")),
@@ -93,6 +138,13 @@ fn keys_change_only_what_they_say() {
             Unmark,
             "- ash\n  - ‸elm\n    - fir",
             Some("- ash\n- ‸elm\n  - fir"),
+        ),
+        (Unlist, "5. ‸a\n7. b\n9. c", Some("‸a\n\n7. b\n9. c")),
+        // `1999.` would put the bullet outside its item.
+        (
+            Unlist,
+            "1. ‸History\n1998. That was the year\n3. Notes\n   - clue",
+            Some("‸History\n\n1998. That was the year\n3. Notes\n   - clue"),
         ),
         (
             Level(0),

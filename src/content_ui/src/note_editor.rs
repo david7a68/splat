@@ -1243,6 +1243,12 @@ impl NoteModel {
         if cuts_managed || !reader::accepts(&self.source, &proposal) {
             return None;
         }
+        if !matches!(
+            key,
+            markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
+        ) {
+            proposal.edit = markdown_keys::numbered(&self.source, &proposal.edit)?;
+        }
         if level {
             let edit = &mut proposal.edit;
             let new = reader::applied(&self.source, edit);
@@ -1318,22 +1324,25 @@ impl NoteModel {
             return None;
         }
         new.replace_range(made.edit.range, &made.edit.text);
-        let letter = made.edit.after.head.0 - 1;
+        let (prefix, suffix) = common(&self.source, &new);
+        let range = prefix..self.source.len() - suffix;
+        let text = new[prefix..new.len() - suffix].to_owned();
+        let edit = Edit::alone(range, text, before, made.edit.after);
+        // The words come in after the numbers are right, so their own numbers stay.
+        let mut edit = markdown_keys::numbered(&self.source, &edit)?;
+        let (from, letter) = (edit.range.start, edit.after.head.0 - 1);
+        let new = reader::applied(&self.source, &edit);
         let item = &new[line_start(&new, letter)..letter];
         let indent = item.len() - markdown_keys::after_indent(item).len();
         let line = format!("\n{}", &item[..indent]);
         let own = words.trim_start_matches([' ', '\t']);
         let caret = caret.saturating_sub(words.len() - own.len());
         let [words, to_caret] = [own, &own[..caret]].map(|words| words.replace('\n', &line));
-        new.replace_range(letter..=letter, &words);
-        let (prefix, suffix) = common(&self.source, &new);
-        let range = prefix..self.source.len() - suffix;
-        let text = new[prefix..new.len() - suffix].to_owned();
-        let after = Selection::caret(letter + to_caret.len());
-        Some(Edit {
-            joining: Joining::NewThought,
-            ..Edit::alone(range, text, before, after)
-        })
+        edit.text
+            .replace_range(letter - from..=letter - from, &words);
+        edit.after = Selection::caret(letter + to_caret.len());
+        edit.joining = Joining::NewThought;
+        Some(edit)
     }
 
     pub fn in_list_item(&self) -> bool {
