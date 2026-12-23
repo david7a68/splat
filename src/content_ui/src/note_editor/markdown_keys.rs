@@ -1,8 +1,9 @@
 //! The keys that rewrite Markdown around the selection. Each rule is a function of the words and
-//! the selection. The editor makes the edit only where the Reader agrees (`kit::markdown::keys`).
+//! the selection. The editor makes the edit only where the Reader agrees (`reader`).
 use super::history::Edit;
 use super::projection::Marks as Inline;
-use super::{Selection, comments, common, floor_boundary, is_block, line_end, line_start, parse};
+use super::reader::{EMPHASIS, STRONG};
+use super::{Selection, common, floor_boundary, is_block, line_end, line_start, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::iter::successors;
 use std::ops::Range;
@@ -14,27 +15,48 @@ pub enum MarkdownKey {
     Emphasis,
     Nest,
     Unnest,
+    /// Backspace at the first letter of an item. The caret chooses only the line.
+    Unmark,
+    /// The same where `Unmark` changes nothing.
+    Unlist,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declared {
     /// Enter in a list item with words: a new item after it in the same list.
     NewItem,
-    /// Enter on an empty item: the item goes.
-    ItemGone,
+    /// The item goes: its words and its own items stay, one level further out. `restarts`: the
+    /// items after it begin again with their own number.
+    ItemGone {
+        restarts: bool,
+    },
+    TaskGone,
     /// Enter on an empty nested item: it follows its parent item.
     ItemOut,
     /// Enter in a quote: a new line, or the end of the quote.
     QuoteLine,
-    /// The words `before` the edit are the words `after` it, with the key's style on or off.
+    /// The words `before` the edit are the words `after` it, with the key's `style` on or off. A
+    /// second `typed` mark can make another style of the first, or none.
     Style {
         before: Range<usize>,
         after: Range<usize>,
-        strong: bool,
+        style: usize,
         on: bool,
+        typed: bool,
     },
+    /// The words `own` are new, in the style `stars`.
+    Words {
+        own: Range<usize>,
+        stars: usize,
+    },
+    /// The mark at each end of the edit shows as a letter.
+    Letters,
+    /// The words of the edit are one link to this address.
+    Link(String),
+    /// Two marks with nothing between them, which show as letters.
     Pair,
-    /// Tab or Shift+Tab: the items in the bytes `moved` are one level deeper or further out.
+    /// Tab or Shift+Tab: the items in the bytes `moved` are one level deeper or further out. Going
+    /// `out`, the last one takes the next items of its list as its own.
     Nest {
         moved: Range<usize>,
         out: bool,
@@ -66,20 +88,19 @@ pub(super) fn propose(
     let selection = before.range();
     let style = matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis);
     if let Some(cell) = &cell
-        && (!style
-            || selection.is_empty()
-            || selection.start < cell.start
-            || selection.end > cell.end)
+        && (!style || selection.start < cell.start || selection.end > cell.end)
     {
         return None;
     }
     let reading = Reading::of(words);
     let ((range, text, after), declared) = match key {
         MarkdownKey::Enter => enter(&reading, selection)?,
-        MarkdownKey::Strong => toggle(&reading, selection, 2, cell.is_some())?,
-        MarkdownKey::Emphasis => toggle(&reading, selection, 1, cell.is_some())?,
+        MarkdownKey::Strong => toggle(&reading, selection, STRONG, cell.is_some())?,
+        MarkdownKey::Emphasis => toggle(&reading, selection, EMPHASIS, cell.is_some())?,
         MarkdownKey::Nest => nest(&reading, selection, false)?,
         MarkdownKey::Unnest => nest(&reading, selection, true)?,
+        MarkdownKey::Unmark => unmark(&reading, selection.start)?,
+        MarkdownKey::Unlist => unlist(&reading, selection.start)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
         return None;
@@ -286,10 +307,11 @@ impl<'a> Reading<'a> {
         self.holder(&self.line(at), |kind| kind == ITEM)
     }
 
+    /// What stands before the marker of item `i`: blanks and the marks of a quote.
     fn indent(&self, i: usize) -> Option<&'a str> {
         let marker = self.nodes[i].start;
         let indent = &self.words[line_start(self.words, marker)..marker];
-        indent.bytes().all(blank).then_some(indent)
+        after_indent(indent).is_empty().then_some(indent)
     }
 
     fn items_of(&self, list: usize) -> Vec<usize> {
@@ -314,6 +336,15 @@ impl<'a> Reading<'a> {
             marker..marker + digits,
             *rest.as_bytes().get(digits)?,
         ))
+    }
+
+    /// The digits of the item after `i` in its list, and the number that the note shows there.
+    fn next_number(&self, i: usize) -> Option<(Range<usize>, String)> {
+        let items = self.items_of(self.nodes[i].parent?);
+        let next = items.iter().position(|&item| item == i)? + 1;
+        let (first, ..) = self.number(items[0])?;
+        let (_, digits, _) = self.number(*items.get(next)?)?;
+        Some((digits, first.saturating_add(next as u64).to_string()))
     }
 
     fn line_marks(&self, line: Range<usize>) -> Option<(usize, Marks)> {
@@ -398,10 +429,6 @@ impl<'a> Reading<'a> {
     }
 }
 
-const fn blank(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t')
-}
-
 fn as_blanks(lead: &str) -> String {
     lead.replace(|c| !matches!(c, ' ' | '\t' | '>'), " ")
 }
@@ -434,24 +461,29 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
     let node = &nodes[holder];
     let empty = |range: Range<usize>| words[range].trim().is_empty();
     if later.is_none() && empty(marks.end..selection.start) && empty(selection.end..end) {
-        let (text, declared) = if node.kind.quote() {
-            // Keep the item when the quote starts on its marker line.
-            let mut outer = reading
-                .around(holder)
-                .filter(|&i| nodes[i].kind.container());
-            let keep = outer
-                .next()
-                .is_some_and(|i| nodes[i].kind == ITEM && nodes[i].start >= start);
-            let kept = &words[start..if keep { node.start } else { start }];
-            (kept.to_owned(), Declared::QuoteLine)
-        } else if let Some(parent) = reading.parent_item(holder) {
+        if let Some(parent) = reading.parent_item(holder).filter(|_| node.kind == ITEM) {
             let task = marks.task.map_or("", |task| &words[task]);
-            (first_marks(parent)?.lead + task, Declared::ItemOut)
-        } else {
-            (String::new(), Declared::ItemGone)
+            let text = first_marks(parent)?.lead + task;
+            let caret = start + text.len();
+            return Some(((start..end, text, caret..caret), Declared::ItemOut));
+        }
+        let mut outer = reading
+            .around(holder)
+            .filter(|&i| nodes[i].kind.container());
+        let outer = outer.next().map(|i| &nodes[i]);
+        // A quote that starts on its item's marker line leaves the item.
+        if node.kind.quote() && outer.is_some_and(|item| item.kind == ITEM && item.start >= start) {
+            let (text, caret) = (words[start..node.start].to_owned(), node.start);
+            return Some(((start..end, text, caret..caret), Declared::QuoteLine));
+        }
+        let (quote, declared) = match node.kind {
+            ITEM => (
+                quote_marks(&words[start..node.start]),
+                Declared::ItemGone { restarts: true },
+            ),
+            _ => ("", Declared::QuoteLine),
         };
-        let caret = start + text.len();
-        return Some(((start..end, text, caret..caret), declared));
+        return Some((plain_lines(words, start..end, quote, ""), declared));
     }
     let task = marks.task.as_ref();
     let task = task.map(|task| format!("[ ]{}", or_space(&words[task.start + 3..task.end])));
@@ -477,6 +509,106 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
     Some(((from..selection.end, text, caret..caret), declared))
 }
 
+/// The marks of the quote around a list item, from what stands before its marker.
+fn quote_marks(lead: &str) -> &str {
+    let end = lead.rfind('>').map_or(0, |at| at + 1);
+    &lead[..end + usize::from(lead[end..].starts_with(' ') && end > 0)]
+}
+
+/// The line without the blanks and the marks of a quote at its start.
+pub(super) fn after_indent(line: &str) -> &str {
+    line.trim_start_matches([' ', '\t', '>'])
+}
+
+/// Whether the line at `at` holds no words. The marks of a quote are no words.
+pub(super) fn bare_line(words: &str, at: usize) -> bool {
+    after_indent(&words[line_start(words, at)..line_end(words, at)]).is_empty()
+}
+
+/// Puts `text` after `lead` in place of whole `lines`, with the caret before it. A blank line parts
+/// it from the words above and below, which would take it in.
+fn plain_lines(words: &str, lines: Range<usize>, lead: &str, text: &str) -> Rewrite {
+    let blank = lead.trim_end();
+    let (mut lead, mut trail) = (lead.to_owned(), String::new());
+    if lines.start > 0 && !bare_line(words, lines.start - 1) {
+        lead.insert_str(0, &format!("{blank}\n"));
+    }
+    if lines.end < words.len() && !bare_line(words, lines.end + 1) {
+        trail = format!("\n{blank}");
+    }
+    let caret = lines.start + lead.len();
+    (lines, format!("{lead}{text}{trail}"), caret..caret)
+}
+
+/// Takes the task box from the item of the line. Without one, a nested item goes one level out.
+fn unmark(reading: &Reading, at: usize) -> Option<(Rewrite, Declared)> {
+    let (item, marks) = reading.line_marks(reading.line(at))?;
+    if let Some(Range { start, end }) = marks.task {
+        let made = (start..end, String::new(), start..start);
+        return Some((made, Declared::TaskGone));
+    }
+    reading.parent_item(item)?;
+    // The next items of its list would become its own. Only Shift+Tab does that.
+    let last = *reading.items_of(reading.nodes[item].parent?).last()? == item;
+    last.then(|| nest(reading, marks.end..marks.end, true))?
+}
+
+/// Takes the mark from the item of the line: it becomes a paragraph where it is.
+fn unlist(reading: &Reading, at: usize) -> Option<(Rewrite, Declared)> {
+    let words = reading.words;
+    let line = reading.line(at);
+    let (item, marks) = reading.line_marks(line.clone())?;
+    let (node, at) = (&reading.nodes[item], marks.end);
+    if node.kind != ITEM {
+        return None;
+    }
+    let nested = reading.parent_item(item).is_some();
+    let own = &words[line.start..node.start];
+    let last = line_end(words, node.end);
+    let mut text = words[at..line.end].to_owned();
+    for line in words[line.end..last].split('\n').skip(1) {
+        // A line can have the marks of its quote with other blanks than the first line has.
+        let mut inside = line.strip_prefix(own).unwrap_or_else(|| {
+            own.matches('>').fold(line, |rest, _| {
+                let quoted = rest.trim_start_matches([' ', '\t']).strip_prefix('>');
+                quoted.unwrap_or(rest)
+            })
+        });
+        let mut room = at - node.start;
+        inside = inside.trim_start_matches(|c| {
+            let blank = room > 0 && matches!(c, ' ' | '\t');
+            room = if c == '\t' { 0 } else { room.saturating_sub(1) };
+            blank
+        });
+        let lead = if inside.is_empty() {
+            own.trim_end()
+        } else {
+            own
+        };
+        text.push('\n');
+        text.push_str(lead);
+        text.push_str(inside);
+    }
+    let (mut lines, empty) = (line.start..last, text.is_empty() && !nested);
+    let caret;
+    if empty {
+        quote_marks(own).clone_into(&mut text);
+        caret = lines.start + text.len()..lines.start + text.len();
+    } else {
+        (lines, text, caret) = plain_lines(words, lines, own, &text);
+    }
+    // The next item begins a list of its own, with the number that it had. Over an empty line the
+    // list goes on.
+    let first = reading.items_of(node.parent?)[0] == item;
+    let next = reading.next_number(item).filter(|_| first || !empty);
+    if let Some((digits, number)) = next {
+        text.push_str(&words[lines.end..digits.start]);
+        text.push_str(&number);
+        lines.end = digits.end;
+    }
+    Some(((lines, text, caret), Declared::ItemGone { restarts: false }))
+}
+
 pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
     let at = floor_boundary(words, selection.start.min(selection.end));
     Reading::of(words).item_at(at).is_some()
@@ -500,10 +632,6 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
     let moved = line_start(words, nodes[first].start)..line_end(words, nodes[last].end);
     let (new, joined) = if out {
         let parent = reading.parent_item(first)?;
-        // What the parent holds after the list would become the last moved item's.
-        if nodes[parent].end > nodes[list].end {
-            return None;
-        }
         let items = reading.items_of(nodes[parent].parent?);
         let before = items.iter().filter(|&&i| i <= parent).count();
         (reading.indent(parent)?.to_owned(), Some((items[0], before)))
@@ -541,7 +669,7 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
     for line in words[moved.start..through].split_inclusive('\n') {
         let own = at..at + line.len();
         at = own.end;
-        if line.trim().is_empty() {
+        if after_indent(line.trim_end()).is_empty() {
             text.push_str(line);
             continue;
         }
@@ -679,53 +807,14 @@ fn toggle_marks(
     let declared = Declared::Style {
         before: a..b,
         after: start..start + inner.len(),
-        strong: mark == 2,
+        style: mark,
         on,
+        typed: false,
     };
     Some((
         (range, text, map(selection.start)..map(selection.end)),
         declared,
     ))
-}
-
-#[derive(Clone, Debug)]
-pub struct LinkProposal {
-    pub edit: Edit,
-    pub url: String,
-    pub label: Range<usize>,
-}
-
-pub fn link_over(
-    words: &str,
-    selection: Range<usize>,
-    reversed: bool,
-    pasted: &str,
-) -> Option<LinkProposal> {
-    let before = Selection::of(selection, reversed).clipped(words);
-    let range = before.range();
-    let url = pasted.trim();
-    let selected = &words[range.clone()];
-    let mut comments = comments::comments(words).into_iter();
-    if range.is_empty()
-        || !super::web_link(url)
-        || url.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>'))
-        || selected.contains('\n')
-        || Reading::of(words).verbatim(&range, false)
-        || comments.any(|comment| comment.start < range.end && range.start < comment.end)
-    {
-        return None;
-    }
-    let text = if url.contains(['(', ')']) {
-        format!("[{selected}](<{url}>)")
-    } else {
-        format!("[{selected}]({url})")
-    };
-    let caret = Selection::caret(range.start + text.len());
-    Some(LinkProposal {
-        label: range.start + 1..range.start + 1 + selected.len(),
-        edit: Edit::alone(range, text, before, caret),
-        url: url.to_owned(),
-    })
 }
 
 #[cfg(test)]

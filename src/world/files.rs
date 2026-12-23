@@ -206,13 +206,14 @@ impl Target {
     }
 
     /// Checks that nothing uses the note, so that its file can go. `host` is the file that goes
-    /// back to other words in the same act. The answer is the canvas card to remove with it.
+    /// back in the same act to its words from before the note. The answer is the canvas card to
+    /// remove with it.
     pub(super) fn unused(
         &self,
         campaign: &Campaign,
         index: &ContentIndex,
         texts: &texts::Texts,
-        host: Option<(&str, &str)>,
+        host: Option<&str>,
         card: Option<Arc<batch::FileAct>>,
     ) -> Result<Option<batch::Change>, InUse> {
         if texts.protects(self, campaign.id) {
@@ -227,13 +228,8 @@ impl Target {
             );
             return Err(why.into());
         }
-        let skip = |path: &str| path == self.path || host.is_some_and(|(host, _)| host == path);
+        let skip = |path: &str| path == self.path || host == Some(path);
         let mut links = BTreeSet::new();
-        if let Some((path, words)) = host
-            && self.source(path, words)
-        {
-            links.insert(path.to_owned());
-        }
         for needle in self.targets.iter().filter_map(|target| match target {
             UseTarget::Id(id) => Some(id.to_string()),
             UseTarget::Key(name) | UseTarget::Name(name) => Some(name.to_lowercase()),
@@ -398,10 +394,11 @@ impl Files {
         index: Option<&Arc<ContentIndex>>,
         written: bool,
     ) {
-        let index = index.filter(|index| index.campaign.as_ref() == campaign);
+        let place = campaign.map(Campaign::place);
+        let index = index.filter(|index| index.campaign.as_ref().map(Campaign::place) == place);
         let generation = |index: Option<&Arc<ContentIndex>>| index.map(|index| index.generation());
         let moved = generation(self.index.as_ref()) != generation(index);
-        if self.campaign.as_ref() != campaign {
+        if self.campaign.as_ref().map(Campaign::place) != place {
             self.campaign = campaign.cloned();
             self.acts.campaign(campaign.map(|campaign| campaign.id));
             self.rename = None;
@@ -492,7 +489,7 @@ impl Files {
         card: Option<&SavedCard>,
     ) -> Result<(), String> {
         let (campaign, index) = self.fresh()?;
-        if campaign != *owner {
+        if campaign.place() != owner.place() {
             return Err("Open the campaign of this note first.".into());
         }
         made_unchanged(&campaign.path, made)?;

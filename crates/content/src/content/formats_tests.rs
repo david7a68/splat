@@ -554,6 +554,23 @@ fn copied_roster_rows_get_their_own_slot_and_a_party_member_stays_once() {
 }
 
 #[test]
+fn an_alias_has_no_blank_ends_and_a_blank_one_is_no_name() {
+    let head = "splat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: world";
+    for (aliases, names) in [
+        (
+            "aliases: ['Reed Marsh ', '', ' ', Fen]",
+            vec!["Reed Marsh", "Fen"],
+        ),
+        ("aliases: ' Reed Marsh'", vec!["Reed Marsh"]),
+        ("alias: 'Reed Marsh '", vec!["Reed Marsh"]),
+        ("aliases: ['']", vec![]),
+    ] {
+        let entry = parse(&format!("---\n{head}\nsplat_name: Bank\n{aliases}\n---\n"));
+        assert_eq!(formats::aliases(&entry), names, "{aliases}");
+    }
+}
+
+#[test]
 fn names_that_no_longer_match_are_flagged_or_found_by_their_id() {
     let mut target = parse(&fixture("creature"));
     target.name = "Goblin".into();

@@ -364,7 +364,7 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     shell.click("DM screen");
     let empty = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[]}]}"#;
     write_screen(&mut shell, empty);
-    shell.click_through(&["Arrange the DM screen", "Add tile", "Quick actions"]);
+    shell.click_through(&["Arrange", "Add tile", "Quick actions"]);
     shell.click("Enter room · Elapsed race time");
     let mut shell = shell.reopen(name);
     shell.expect_index();

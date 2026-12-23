@@ -5,12 +5,13 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::gallery::Gallery;
-use super::harness::Shell;
+use super::harness::{Query, Shell, pointer};
 use super::kit;
 use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
 use gpui::{IntoElement, Modifiers, ParentElement, ScrollDelta, Styled, point, px, size};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 impl Shell {
@@ -270,8 +271,23 @@ fn the_rail_and_the_tabs_change_the_page() {
         shell.press(&format!("ctrl-alt-{}", at + 1));
         assert_eq!(shell.page(), page, "keys follow rail order");
     }
+    // A press hides the hint of the rail item until the pointer comes back.
+    let hint = "Go to Timeline (Ctrl+Alt+4)";
+    let timeline = shell.expect_unclipped("id:nav-Timeline").center();
+    shell.hint_at(timeline, hint);
+    shell.click("id:nav-Timeline");
+    let near = pointer::hover(point(timeline.x + px(3.), timeline.y));
+    shell.pointer_batch(vec![near]);
+    shell.wait(std::time::Duration::from_secs(1));
+    assert!(!shell.shows_text(hint), "the hint covers the page");
+    let world = shell.expect_unclipped("id:nav-World").center();
+    shell.hint_at(world, "Go to World (Ctrl+Alt+5)");
+    shell.hint_at(timeline, hint);
+    assert!(shell.shows_text(hint), "the whole hint");
     let tab = |shell: &mut Shell| shell.read_app(|app| app.settings_tab);
-    shell.click_through(&["Settings", "Touchpad", "Scrolling speed", "8×"]);
+    shell.click("Settings");
+    shell.expect_words("Sample row 1");
+    shell.click_through(&["Scrolling speed", "8×"]);
     let eight = crate::touchpad::TouchpadSpeed::Eight;
     assert!(shell.read_app(|app| app.touchpad_speed) == eight);
     // The speed is a choice in the page, not a row of tabs.
@@ -320,7 +336,8 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.block_campaign_drafts();
         super::pages::sessions::tests::new_session_on_page(&mut shell, "The crossing");
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
-        shell.click_through(&["Record this session", "Start recording", "New session"]);
+        shell.click_through(&["Record this session", "Start recording"]);
+        shell.press("ctrl-n");
         shell.type_in("Session title", "Bridge night");
         shell.update_app(|app| {
             let silent = crate::recording::Health::Silent;
@@ -513,17 +530,190 @@ fn the_global_keys_open_and_close_panels() {
     let kept = form(&mut shell) == crate::library::Form::Entry;
     assert!(kept && !shell.lookup_open(), "Escape beside a form");
     shell.click("Session");
+    let templates = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_templates_shown());
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("ctrl-n");
     assert!(shell.read_app(|app| app.sessions.gv_new_template_open()));
+    shell.press("escape");
+    assert!(templates(&mut shell), "the first Escape closes the form");
+    shell.press("escape");
+    assert!(
+        !templates(&mut shell),
+        "the next one goes back to the notes"
+    );
     shell.click("Encounters");
     shell.press("ctrl-n");
     shell.type_text("Ambush");
     shell.press("ctrl-n");
     let name = shell.read_app(|app| app.encounters.draft_name());
     assert_eq!(name.as_deref(), Some("Ambush"));
+
+    // On a page with a main act in its header, the key presses that act. Both say so.
+    let help = |shell: &mut Shell, act: Option<&str>| {
+        shell.press("f1");
+        assert_eq!(shell.shows_text("Ctrl+N"), act.is_some());
+        act.inspect(|act| shell.expect_words(act));
+        shell.press("escape");
+    };
+    shell.click("Campaign");
+    shell.expect_campaign_content();
+    let add = shell.expect_unclipped("Add package…").center();
+    shell.hint_at(add, "Manage packages in the Library (Ctrl+N)");
+    help(&mut shell, Some("Add package…"));
+    let press = |shell: &mut Shell, by_key: bool, act: &str| match by_key {
+        true => shell.press("ctrl-n"),
+        false => shell.click(act),
+    };
+    for by_key in [true, false] {
+        shell.click("Campaign");
+        press(&mut shell, by_key, "Add package…");
+        assert_eq!(shell.page(), Page::Library);
+        assert!(form(&mut shell) == crate::library::Form::Packages);
+        shell.click("Settings");
+        help(&mut shell, Some("Add another campaign"));
+        press(&mut shell, by_key, "Add another campaign");
+        let words = if by_key { "Salt" } else { "Road" };
+        shell.type_text(words);
+        let name = shell.read_app(|app| app.campaigns.form_words().0.to_owned());
+        assert!(
+            name.ends_with(words),
+            "the keyboard is in the form: {name:?}"
+        );
+    }
+    shell.click_through(&["Cancel", "Recording and processing"]);
+    help(&mut shell, None);
+    shell.press("ctrl-n");
+    assert!(shell.read_app(|app| {
+        app.settings_tab == SettingsTab::Recording && !app.campaigns.form_open
+    }));
+}
+
+/// One line, at one place and of one height, on each page and beside a side panel.
+#[test]
+fn the_pages_share_one_header() {
+    let place = Cell::new(None);
+    let starts = RefCell::new(HashMap::new());
+    // `first` are the first words of the content.
+    let header = |shell: &mut Shell, page: &str, first: &str| {
+        let header = shell.expect_unclipped("Page header");
+        let rule = shell.expect_unclipped("Page header rule");
+        let here = (header.top(), rule.top(), rule.bottom(), header.bottom());
+        assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
+        let start = shell.expect_text(first.into()).top();
+        assert!(start >= header.bottom(), "{page}: {start} in {header:?}");
+        let mut starts = starts.borrow_mut();
+        assert_eq!(*starts.entry(page.to_owned()).or_insert(start), start);
+    };
+    let shown = super::harness::layouts("gpui-header", Seed::Campaign, |shell| {
+        shell.expect_index();
+        let shown = [false, true].map(|lookup| {
+            if lookup {
+                shell.press("ctrl-k");
+            }
+            for (page, first) in [
+                (Page::Timeline, "Nothing on the timeline yet"),
+                (Page::Settings, "Campaigns"),
+                (Page::Campaign, "No changes"),
+            ] {
+                shell.show_page(page);
+                header(shell, page.name(), first);
+                if lookup {
+                    let slug = page.name().to_lowercase();
+                    shell.capture_layout(&format!("gpui-header-{slug}"));
+                }
+            }
+            shell.expect_campaign_content();
+            let menu = "id:page-more-button-Campaign";
+            let add = shell.expect_unclipped("Add package…");
+            let quiet = shell.has_target("Open campaign entries");
+            assert_eq!(quiet, !shell.has_target(menu), "in the row or in the menu");
+            if !quiet {
+                assert!(shell.expect_unclipped(menu).left() >= add.right());
+                shell.click(menu);
+                shell.click("Open campaign entries");
+                assert_eq!(shell.page(), Page::Library);
+                shell.click("Campaign");
+            }
+            // The views change from the row and from the drop-down.
+            let list = "id:campaign-tabs-list-button";
+            let row = !shell.has_target(list);
+            for (word, tab) in [
+                ("Rules and runs", CampaignTab::RunSettings),
+                ("Packages", CampaignTab::Packages),
+            ] {
+                if !row {
+                    shell.click(list);
+                }
+                shell.click(match row {
+                    true => Query::under("campaign-tabs", word),
+                    false => Query::menu(word),
+                });
+                assert!(shell.read_app(|app| app.campaign_tab()) == tab);
+            }
+            walk_settings_tabs(shell);
+            (quiet, row)
+        });
+        shell.click_through(&["id:active-campaign", "Close campaign"]);
+        shell.show_page(Page::World);
+        header(shell, "no campaign", "No campaign open");
+        shell.expect_unclipped("Open a campaign");
+        shown
+    });
+    let all = [(true, true); 2];
+    assert_eq!(shown.minimum[1], (false, false), "Lookup leaves 454 px");
+    assert!(shown.compact[0] == all[0] && shown.desktop == all && shown.full_4k == all);
+    // Here one tab has room for the row and the other has not.
+    let mut shell = Shell::sized("gpui-header-forms", Seed::Campaign, 1060., 640.);
+    shell.press("ctrl-k");
+    let rows = walk_settings_tabs(&mut shell);
+    assert_eq!(rows, [true, false, true, false, true, false, true, false]);
+}
+
+/// Each way to the other tab, from a field and from a tab, takes the keyboard to the chosen tab.
+/// Gives where the tabs are a row, and not a drop-down.
+fn walk_settings_tabs(shell: &mut Shell) -> [bool; 8] {
+    const LIST: &str = "id:settings-tabs-list-button";
+    shell.click_through(&["Settings", "Add another campaign"]);
+    let [account, recording] = [SettingsTab::Account, SettingsTab::Recording];
+    let walk = [
+        ("ctrl-tab", recording),
+        ("ctrl-tab", account),
+        ("right", recording),
+        ("left", account),
+        ("enter down enter", recording),
+        ("left", account),
+        ("mouse", recording),
+        ("left", account),
+    ];
+    let rows = walk.map(|(keys, tab)| {
+        let list = shell.has_target(LIST);
+        match keys {
+            "mouse" if list => {
+                shell.click(LIST);
+                shell.click(Query::menu(tab.label()));
+            }
+            "mouse" => shell.click(Query::under("settings-tabs", tab.label())),
+            // Enter opens the drop-down. A row has the arrows alone.
+            "enter down enter" if !list => shell.press("right"),
+            _ => shell.press(keys),
+        }
+        assert!(shell.read_app(|app| app.settings_tab) == tab, "{keys}");
+        let row = !shell.has_target(LIST);
+        let at = match row {
+            true => shell.expect_unclipped(Query::under("settings-tabs", tab.label())),
+            false => shell.expect_unclipped(LIST),
+        };
+        let (keyboard, _) = kit::probe::focused().expect("a control has the keyboard");
+        assert!(at.contains(&keyboard.center()), "{keys}: {keyboard:?}");
+        row
+    });
+    shell.press("tab");
+    let add = shell.expect_unclipped("Add another campaign");
+    let next = kit::probe::focused();
+    assert!(next.is_some_and(|(at, _)| add.contains(&at.center())));
+    rows
 }
 
 /// Escape goes from the innermost layer out, and never loses the typed title.
@@ -654,16 +844,37 @@ fn the_switcher_lists_and_changes_the_campaign() {
     let why = shell.read_app(|app| app.campaigns.switch_error.clone());
     assert!(why.is_some_and(|why| why.contains(EMBERFALL) && why.contains(HARBOR)));
     shell.capture("gpui-switcher__02-switch-failed__960x640");
+    let name = shell.expect_text(LONG.into());
+    let open = shell.expect_unclipped(&format!("Open {LONG}"));
+    assert!(
+        name.right() <= open.left(),
+        "a long name clears its actions"
+    );
+    // Another campaign gets a name outside: the failed switch still shows.
+    let last = shell.read_app(|app| app.campaigns.all().last().unwrap().path.clone());
+    let manifest = last.join("Campaign.md");
+    let words = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, words.replace("Campaign 08", "Renamed outside")).unwrap();
+    shell.focus_window_again();
+    assert!(shell.read_app(|app| app.campaigns.all().last().unwrap().name == "Renamed outside"));
     shell.click("Switch failed");
     shell.expect_contains("Settings changed outside this window");
     shell.click(undo);
     let name = |shell: &mut Shell| shell.read_app(|app| app.campaigns.form_words().0.to_owned());
     assert_eq!(name(&mut shell), "Harbor draft");
-    shell.click_through(&["Discard", "id:campaigns-reload"]);
+    shell.click("Discard");
+    assert_eq!(shell.reload_from_disk(), Shell::RELOADED);
     assert!(!shell.has_target("Switch failed"));
     shell.replace_in("Campaign name", "Second draft");
     shell.click("Discard");
+    assert_eq!(shell.reload_line(), Shell::RELOADED);
     let emberfall = switch(&mut shell, EMBERFALL);
+    assert_eq!(shell.page(), Page::Settings);
+    assert_ne!(
+        shell.reload_line(),
+        Shell::RELOADED,
+        "that was the other campaign"
+    );
     data.active_campaign_id = Some(emberfall);
     assert_eq!(read(&settings), data);
     shell.click_through(&["id:active-campaign", "Close campaign"]);
@@ -707,7 +918,11 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(locked(&mut shell));
     shell.click("Library");
     shell.open_draft("Scene draft");
-    shell.click_through(&["id:plan-scene-cancel", "Templates"]);
+    shell.click_through(&[
+        "id:plan-scene-cancel",
+        "id:session-actions-button",
+        "Templates",
+    ]);
     assert!(!locked(&mut shell));
     shell.type_in("New template", "Winter");
     assert!(!locked(&mut shell), "a short name holds nothing");
@@ -751,7 +966,6 @@ fn each_campaign_keeps_its_own_drafts() {
     assert!(!shell.read_app(|app| app.sessions.gv_new_template_open()));
 
     // A sync can make the last save before a switch fail: the campaign and both texts stay.
-    shell.click("id:templates-back");
     super::pages::sessions::tests::new_session(&mut shell, "Camp");
     let path = super::pages::sessions::tests::session_file(&mut shell);
     shell.update_app(|app| {
@@ -909,6 +1123,9 @@ fn the_picker_works(shell: &mut Shell) {
     );
     shell.expect_unclipped(north);
     shell.expect_unclipped(south);
+    shell.press("enter");
+    assert_eq!(picked(shell), Some(Pick::Row(0)), "the next Enter takes it");
+    shell.type_in("id:g-picker", "Bridge Ambush");
     shell.capture("gpui-kit__04-picker-matches__1200x800");
     shell.press("escape");
     shell.expect_no_target("Clear search", "Escape clears the words first");
@@ -931,6 +1148,19 @@ fn the_picker_works(shell: &mut Shell) {
     shell.click("id:g-picker");
     shell.press("enter");
     assert_eq!(picked(shell), Some(Pick::Clear));
+    // The removal of a value is the last row, in view under the list that scrolls.
+    shell.click("Change next fight");
+    let list = shell.expect_bounds("Next fight choices", "the list");
+    let removal = shell.expect_unclipped("Clear value");
+    assert!(removal.top() >= list.bottom() && removal.left() >= list.left());
+    shell.press("up up");
+    shell.expect_unclipped("Fight 39");
+    shell.press("down enter");
+    assert_eq!(picked(shell), Some(Pick::Clear));
+    shell.click("Change next fight");
+    shell.insert_text("fight 7");
+    shell.expect_no_target("Clear value", "words look for another fight");
+    shell.press("escape escape");
     // A refused pick keeps the words and says why.
     shell.type_in("id:g-picker", "fight 7");
     shell.press("enter");
@@ -1447,7 +1677,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     (1..=30).for_each(|number| write_place(&format!("Place {number}")));
     shell.reload_index(None);
     shell.click("Session");
-    shell.press("ctrl-\\");
+    shell.choose_menu("Left panel view", "All sessions");
     let session = shell.update_app(|app| {
         let list = app.sessions.gv_list();
         let first = app.sessions.gv_list_id(&list, 0).expect("a session");
