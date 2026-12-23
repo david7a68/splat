@@ -3397,6 +3397,47 @@ fn a_linked_note_is_made_only_by_create() {
 }
 
 #[test]
+fn a_link_definition_in_a_list_survives_a_restart() {
+    let name = "world-link-definition";
+    let mut shell = world(name, default_size());
+    let note = "NPCs/Gate.md";
+    let id = shell.flat_note(note, "splat_type: npc", "- [Gate]: closed\n");
+    let path = shell.campaign().path.join(note);
+    let before = read_note(&path);
+    shell.open_note(id);
+    shell.click("Text");
+    shell.press("ctrl-end");
+    shell.type_text("      ");
+    shell.update(|root, _, _| root.checkpoint());
+    expect_disk(&path, &before, "the spaces are only in the draft");
+
+    let mut shell = shell.restart(name, harness::Exit::Crash);
+    shell.show_page(Page::World);
+    shell.expect_index();
+    shell.show_note(id);
+    let campaign = shell.campaign().id;
+    assert_eq!(
+        shell
+            .read_app(|app| app.world_page.reader.texts().words(campaign, id))
+            .as_deref(),
+        Some("- [Gate]: closed\n      ")
+    );
+    shell.click("Text");
+    shell.press("ctrl-s");
+    expect_disk(
+        &path,
+        &format!("{before}      "),
+        "the file keeps all six spaces",
+    );
+
+    let mut shell = shell.restart(name, harness::Exit::Crash);
+    shell.show_page(Page::World);
+    shell.expect_index();
+    shell.show_note(id);
+    shell.expect_unclipped("Text");
+}
+
+#[test]
 fn world_status_survives_a_crash_while_the_body_saves() {
     use std::time::Duration;
     const NAME: &str = "world-status-autosave";

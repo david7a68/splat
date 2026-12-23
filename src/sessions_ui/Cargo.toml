@@ -27,7 +27,7 @@ zeroize = "1"
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 libc = "0.2"
 
-pulldown-cmark = "0.13"
+pulldown-cmark = "0.13.6"
 
 [dev-dependencies]
 splat-content = { path = "../../crates/content", features = ["test-support"] }
