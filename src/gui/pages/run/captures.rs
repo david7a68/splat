@@ -918,10 +918,7 @@ fn fight_layouts() {
         );
         let beside = next.left() >= title.right();
         if beside {
-            let who = shell
-                .text_bounds(|words| words.ends_with("’s turn"))
-                .unwrap();
-            let words = [&who, &next].map(|at| at.center());
+            let words = [&title, &next].map(|at| at.center());
             shell.update(|root, window, _| {
                 let run = root.app.encounters.run().unwrap();
                 let turn = format!("{}’s turn", run.rows()[run.current().unwrap()].shown_name());
@@ -930,7 +927,7 @@ fn fight_layouts() {
                 let (scale, small) = (theme::RUN_REGULAR, theme::RUN_COMPACT.name);
                 let sizes = [scale.hp, scale.name].into_iter();
                 let mut sizes = sizes.filter(|size| {
-                    (wide(Type::Title, *size, &turn) - who.size.width).abs() <= px(1.0)
+                    (wide(Type::Title, *size, &turn) - title.size.width).abs() <= px(1.0)
                 });
                 let size = sizes.next().expect("the turn has one of its two sizes");
                 let line = run.next_words().unwrap();
