@@ -122,7 +122,7 @@ pub struct TimelinePage {
     words: Option<(Seen, LiteralIndex)>,
     pub selected: Option<String>,
     pub focus_title: bool,
-    pub scroll_to: Option<usize>,
+    pub scroll_to: Option<String>,
     pub opened: bool,
     pub narrow: bool,
     campaign: Option<Uuid>,
@@ -260,8 +260,8 @@ impl TimelinePage {
 
     /// Open an event from another page. The list shows it beside what the filters show.
     pub fn reveal(&mut self, id: &str, book: &Book) {
-        self.scroll_to = book.position(id);
-        if let Some(at) = self.scroll_to
+        self.scroll_to = Some(id.to_owned());
+        if let Some(at) = book.position(id)
             && self.view(book).binary_search(&at).is_err()
         {
             self.also.1.push(id.to_owned());

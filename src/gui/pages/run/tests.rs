@@ -1564,6 +1564,12 @@ fn keys_go_to_the_pane_that_has_them() {
     }
     shell.update_and_notify(|root| root.app.sessions.gv_note_set("## What happened\n\n"));
     shell.press("ctrl-end");
+    let blank = sessions::run_blank(&mut shell);
+    shell.click_at(blank);
+    shell.press("ctrl-down");
+    shell.type_text("c");
+    assert!(sessions::note_words(&mut shell).ends_with('c'));
+    shell.press("backspace");
     let left = hp(&mut shell, CASTER);
     enter(&mut shell, "Amount", "3");
     assert_eq!(hp(&mut shell, CASTER), left - 3);

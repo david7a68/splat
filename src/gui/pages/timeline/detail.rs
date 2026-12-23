@@ -31,7 +31,7 @@ pub(super) fn place(
     let app = &mut root.app;
     let refused = app.timeline.place(id, after).err();
     if refused.is_none() {
-        app.timeline_page.scroll_to = app.timeline.position(id);
+        app.timeline_page.scroll_to = Some(id.to_owned());
     }
     app.timeline_page.place_refused = refused.map(|words| (id.to_owned(), words));
     cx.notify();

@@ -1385,6 +1385,25 @@ fn session_delete_and_undo() {
         shell.click_through(&["More actions for this session", item]);
     };
     let (undo_ford, undo_mill) = ("Undo delete Session 1: Ford", "Undo delete Session 2: Mill");
+    shell.press("ctrl-\\");
+    let row = format!("id:session-row-{}", mill.id);
+    shell.click(&row);
+    shell.press("f12");
+    for _ in 0..2 {
+        assert_eq!(shell.selected_session(), Some(mill.id));
+        let model = shell.update_app(|app| app.sessions.gv_list());
+        let active = shell.read(|root| root.pages.sessions.list_keys.active(model.rows.len()));
+        assert_eq!(
+            shell.read_app(|app| app.sessions.gv_list_id(&model, active.unwrap())),
+            Some(mill.id)
+        );
+        let middle = shell.expect_unclipped(&row).center();
+        assert!(shell.expect_unclipped("Keyboard row").contains(&middle));
+        shell.press("delete");
+        assert!(!mill.path.exists() && ford.path.exists() && gate.path.exists());
+        shell.press("ctrl-z");
+    }
+    shell.press("ctrl-\\");
     shell.open_session(Some(gate.id));
     shell.open_session(Some(ford.id));
     let ford_bytes = read(&ford.path);
@@ -1539,6 +1558,14 @@ fn templates_keep_their_words() {
         shell.press("f12");
         expect_active_template(&mut shell, "Downtime");
         shell.capture("template-return__downtime__1920x1080");
+        shell.press("delete");
+        assert!(!path.exists() && path.with_file_name("Travel.md").exists());
+        shell.press("ctrl-z");
+        assert_eq!(
+            shell.read_app(|app| app.sessions.editor_draft(true).unwrap().path.clone()),
+            path
+        );
+        expect_active_template(&mut shell, "Downtime");
         shell.press("delete");
         assert!(!path.exists() && path.with_file_name("Travel.md").exists());
         shell.click("New template");

@@ -1274,9 +1274,6 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
         .focus(focus)
         .name("Plan a scene: words, a person or a place")
         .placeholder("Plan a scene")
-        .on_escape(kit::on_act(cx, |root: &mut SplatRoot| {
-            root.app.sessions.close_scene_field()
-        }))
         .on_change(kit::on_edit(
             cx,
             move |root: &mut SplatRoot, words: &str| {
@@ -1299,7 +1296,10 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
     let line = kit::wrapping_row().gap(S).child(half().child(field));
     let line = line.child(half().child(link));
     // Equal words in two sessions still have their own field.
-    let column = kit::v_flex()
+    let leave = kit::on_act(cx, |root: &mut SplatRoot| {
+        root.app.sessions.close_scene_field()
+    });
+    let column = kit::pane_step::form(Default::default(), leave)
         .id(id(format!("plan-scene-{session}")))
         .relative()
         .gap(XS)

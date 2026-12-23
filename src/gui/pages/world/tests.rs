@@ -3683,7 +3683,7 @@ fn a_thread_draft_belongs_to_its_note() {
     let first_words = read_note(&first);
     show(&mut shell, ira);
     shell.click("Add thread…");
-    shell.press("escape");
+    shell.press("tab escape");
     shell.expect_no_target("Thread", "Escape closes an untouched thread");
     shell.expect_focus("Add thread…");
     shell.click("Add thread…");

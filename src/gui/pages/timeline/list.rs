@@ -153,7 +153,20 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     index.of(&view, |rows| rows.iter().map(id).collect())
 }
 
-pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Consume the request even when the form covers the list. The next act
+/// can then replace it in the list itself.
+pub(super) fn take_target(root: &mut SplatRoot) -> Option<usize> {
+    let id = root.app.timeline_page.scroll_to.take()?;
+    let row = row_of(root, &id)?;
+    keys(root).track_active(root, row);
+    Some(row)
+}
+
+pub(crate) fn render(
+    root: &mut SplatRoot,
+    target: Option<usize>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let rows = view(root);
     if rows.is_empty() {
         root.pages.timeline.last_list = None;
@@ -174,13 +187,11 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         )
         .into_any_element();
     }
-    let (scroll, reveal) = follow_place(root, &rows);
+    let scroll = follow_place(root, &rows, target);
     let first = first_whole(&scroll);
     let marks = Marks::of(root);
     let keys = keys(root);
-    if let Some(row) = reveal {
-        keys.track_active(root, row);
-    } else if keys.active(root).is_none() && open_row(root).is_none() {
+    if keys.active(root).is_none() && open_row(root).is_none() {
         keys.suggest(root, Some(first), false);
     }
     let row_keys = keys.clone();
@@ -210,18 +221,26 @@ fn first_whole(list: &ListState) -> usize {
 }
 
 /// Keep the reader's place when the events or the filters change.
-fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> (ListState, Option<usize>) {
+fn follow_place(
+    root: &mut SplatRoot,
+    rows: &Arc<Vec<usize>>,
+    mut reveal: Option<usize>,
+) -> ListState {
     let filters = root.app.timeline_page.filters.clone();
     let campaign = root.app.campaigns.active_id();
     let key = kit::PlaceKey::new("timeline-list", campaign).view(&filters);
     let last = root.pages.timeline.last_list.take();
-    if let Some((_, top)) = last.filter(|(old, _)| *old != filters) {
+    if reveal.is_none()
+        && let Some((_, top)) = last.filter(|(old, _)| *old != filters)
+    {
         root.pages.timeline.list.reset();
-        let open = open_row(root).map(|row| rows[row]);
+        let open = open_row(root);
         let new = root.pages.lists.place(&key).is_none();
-        if root.app.timeline_page.scroll_to.is_none() && (open.is_some() || new) {
+        if open.is_some() || new {
             let near = rows.partition_point(|at| *at < top).min(rows.len() - 1);
-            root.app.timeline_page.scroll_to = open.or(Some(rows[near]));
+            let row = open.unwrap_or(near);
+            keys(root).track_active(root, row);
+            reveal = Some(row);
         }
     }
     let events = root.app.timeline.events();
@@ -241,19 +260,13 @@ fn follow_place(root: &mut SplatRoot, rows: &Arc<Vec<usize>>) -> (ListState, Opt
     });
     let order = rows.iter().map(|&at| kit::RowKey::of(&events[at].id));
     root.pages.lists.measured(&key, scroll, changed, order);
-    let reveal = root
-        .app
-        .timeline_page
-        .scroll_to
-        .take()
-        .and_then(|at| rows.binary_search(&at).ok());
     if let Some(row) = reveal {
         scroll.show(row.saturating_sub(1), 0., None);
     }
     let top = scroll.top(Some(rows.len())).map_or(0, |(row, _)| row);
     let top = rows[top.min(rows.len() - 1)];
     root.pages.timeline.last_list = Some((filters, top));
-    (scroll.clone(), reveal)
+    scroll.clone()
 }
 
 pub(super) fn delete_event(

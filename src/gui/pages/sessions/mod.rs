@@ -4,7 +4,6 @@ mod banner;
 pub(crate) use banner::render as render_banner;
 mod comparison;
 mod form;
-pub(crate) use form::editing_field;
 mod header;
 mod list;
 pub(crate) mod note;
@@ -78,7 +77,6 @@ fn busy(root: &SplatRoot) -> Option<&'static str> {
 
 pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     note::init(root, cx);
-    form::init(cx);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

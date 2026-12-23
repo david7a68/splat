@@ -277,7 +277,7 @@ pub(crate) fn clears_on_escape(window: &Window) -> bool {
     in_context("FilledSearch", window)
 }
 
-/// The keyboard is in a field that does something of its own on Escape.
+/// A field or its enclosing form handles Escape.
 pub(crate) fn has_own_escape(window: &Window) -> bool {
     in_context("OwnEscape", window)
 }

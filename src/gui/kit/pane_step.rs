@@ -81,6 +81,18 @@ impl Origin {
     }
 }
 
+/// A picker inside the form takes Escape first. The next Escape belongs to
+/// the whole form, including the control that opened the picker.
+pub(crate) fn form(
+    mut context: KeyContext,
+    leave: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Div {
+    context.add("OwnEscape");
+    super::v_flex()
+        .key_context(context)
+        .on_action(move |_: &crate::gui::Dismiss, window, cx| leave(window, cx))
+}
+
 /// A form that takes the keyboard for a while.
 #[derive(Default)]
 pub(crate) struct Detour<K> {

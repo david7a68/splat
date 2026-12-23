@@ -655,7 +655,9 @@ impl SplatRoot {
             cx.notify();
             return took;
         }
-        if left.is_none() && self.page_field_beside_panel(window, cx) {
+        if kit::field::has_own_escape(window)
+            || left.is_none() && self.page_field_beside_panel(window, cx)
+        {
             return false;
         }
         if pages::party::escape_spell(self, window, cx) {
@@ -675,9 +677,6 @@ impl SplatRoot {
         }
         let in_lookup = pages::lookup::has_keyboard(self, window, cx);
         let app = &mut self.app;
-        if app.page == Page::Sessions && pages::sessions::editing_field(window) {
-            return false;
-        }
         let here = crate::trackers::view::AskedIn::Trackers;
         let trackers = app.lookup.on_trackers();
         let edits = !trackers && app.lookup.reader.takes_escape();
@@ -730,7 +729,9 @@ impl SplatRoot {
                 if window.default_prevented() {
                     return;
                 }
-                if pages::sessions::note::press_page(root, window, cx) {
+                if !kit::markdown::select::pressed_words(window, cx)
+                    && pages::sessions::note::press_page(root, window, cx)
+                {
                     window.focus(&root.focus, cx);
                     cx.notify();
                 }

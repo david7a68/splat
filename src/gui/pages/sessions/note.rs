@@ -134,8 +134,6 @@ pub(super) fn keys(
     let Some(text) = page_text(root, window) else {
         return;
     };
-    leave_page_text(root);
-    cx.notify();
     if root.modal_open(window, cx) {
         return;
     }

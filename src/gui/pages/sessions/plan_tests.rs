@@ -709,6 +709,11 @@ fn plan_scene_field() {
     shell.click("Add a scene");
     shell.press("escape");
     shell.expect_focus("Add a scene");
+    shell.click_through(&["Add a scene", "Link a note"]);
+    shell.press("escape");
+    shell.expect_unclipped("Link a note");
+    shell.press("escape");
+    shell.expect_focus("Add a scene");
     // The end of this plan is out of view.
     set_plan_text(shell, &"- [ ] Check the wards\n".repeat(30));
 

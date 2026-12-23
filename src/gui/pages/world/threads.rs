@@ -281,18 +281,18 @@ pub(super) fn render(
         }))
         .on_enter(on_key(cx, move |root, _, index, _, _| {
             add(root, index, key)
-        }))
-        .on_escape(on_key(cx, move |root, _, _, window, cx| {
-            if untouched {
-                root.pages.world.threads.close(key, "", true);
-            }
-            window.focus(&root.focus, cx);
         }));
-    let field = gpui::div()
+    let leave = on_key(cx, move |root, _, _, window, cx| {
+        if untouched {
+            root.pages.world.threads.close(key, "", true);
+        }
+        window.focus(&root.focus, cx);
+    });
+    let form = kit::pane_step::form(Default::default(), leave)
         .on_action(act::<crate::gui::Save>(cx, move |root, _, index, _, _| {
             add(root, index, key)
         }))
         .child(field);
     let actions = kit::button::form_actions(discard, save);
-    Some(column.child(field).child(actions).into_any_element())
+    Some(column.child(form.child(actions)).into_any_element())
 }

@@ -145,12 +145,12 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     }
     let (page, encounters) = (&mut app.timeline_page, &mut app.encounters);
     if let Some(id) = app.timeline.undone.take()
-        && let Some(at) = app.timeline.position(&id)
+        && app.timeline.position(&id).is_some()
     {
         if page.selected.is_none() {
             page.reveal(&id, &app.timeline);
         } else {
-            page.scroll_to = Some(at);
+            page.scroll_to = Some(id);
         }
     }
     page.plan_names = timeline::page::PlanNames {
@@ -245,11 +245,17 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let narrow = width < TWO_COLUMNS_FROM;
     let state = &mut root.app.timeline_page;
     if !std::mem::replace(&mut state.opened, true) && state.scroll_to.is_none() {
-        state.scroll_to = root.app.timeline.events().len().checked_sub(1);
+        state.scroll_to = root
+            .app
+            .timeline
+            .events()
+            .last()
+            .map(|event| event.id.clone());
     }
     state.narrow = narrow;
     let open = state.selected.clone();
     let open = open.filter(|id| root.app.timeline.position(id).is_some());
+    let target = list::take_target(root);
     if narrow && let Some(id) = &open {
         let back = kit::Button::quiet("timeline-back", "Events")
             .name("All events")
@@ -277,7 +283,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
     );
     let side = column.width(content, cx);
-    let rows = list::render(root, cx);
+    let rows = list::render(root, target, cx);
     let footer = list_footer(root, open.as_deref(), cx);
     let list = kit::Pane::form("timeline-list-pane").fixed();
     let list = list.child(rows).messages(footer);

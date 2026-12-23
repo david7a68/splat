@@ -1128,6 +1128,28 @@ fn ctrl_s_saves_only_the_page_shown() {
     shell.press("ctrl-s");
     super::pages::library::tests::loaded(&mut shell);
     assert!(!shell.library_dirty());
+
+    use super::pages::sessions::tests::{Corner, page_blank, play_new_session, session_file};
+    shell.update_app(play_new_session);
+    shell.click("Encounters");
+    shell.click_through(&["id:roster-menu:actor_wolf_1-button", "Move up"]);
+    assert!(shell.encounter_dirty());
+    shell.press("ctrl-j ctrl-end");
+    shell.type_text("The ford.");
+    let path = session_file(&mut shell);
+    let saved = || {
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("The ford.")
+    };
+    assert!(!saved());
+    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    shell.click_at(blank);
+    shell.press("ctrl-s");
+    assert!(
+        saved() && shell.encounter_dirty(),
+        "only the pinned note saves"
+    );
 }
 
 /// A menu follows the item under the keyboard by its key, and goes with its trigger or item.

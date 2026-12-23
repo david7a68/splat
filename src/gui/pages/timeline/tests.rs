@@ -64,6 +64,12 @@ fn open(shell: &mut Shell, id: &str) {
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(id)));
 }
 
+fn show_row(shell: &mut Shell, at: usize) {
+    shell.update_and_notify(|root| {
+        root.app.timeline_page.scroll_to = Some(root.app.timeline.events()[at].id.clone());
+    });
+}
+
 fn selected(shell: &mut Shell) -> Option<String> {
     shell.read_app(|app| app.timeline_page.selected.clone())
 }
@@ -97,6 +103,33 @@ fn read_only(shell: &mut Shell, act: impl FnOnce(&mut Shell)) {
     fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
     act(shell);
     fs::set_permissions(folder, kept).unwrap();
+}
+
+#[test]
+fn a_later_deletion_replaces_the_hidden_lists_request() {
+    let mut shell = Shell::new("timeline-under-details", Seed::Campaign);
+    new_session_on_page(&mut shell, "Camp");
+    shell.click("Play session");
+    let [a, b, c] = shell.update_app(|app| {
+        ["Ford", "Mill", "Gate"].map(|title| {
+            let id = app.timeline.add(Kind::Event, None);
+            app.timeline.edit_event(&id, |e| e.title = title.into());
+            id
+        })
+    });
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.click(&row(&b));
+    shell.expect_unclipped("All events");
+    shell.click_through(&["More actions for Mill", "Delete event"]);
+    shell.click(&row(&a));
+    shell.click("Undo delete Mill");
+    assert_eq!(selected(&mut shell).as_ref(), Some(&a));
+    shell.click_through(&["More actions for Ford", "Delete event"]);
+    shell.press("f12");
+    expect_active(&mut shell, &b);
+    shell.press("delete");
+    assert_eq!(ids(&mut shell), [c]);
 }
 
 #[test]
@@ -855,7 +888,7 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
     assert_eq!(event(&mut shell, &ids[10]).notes, "The bell.");
     shell.capture("timeline-long__01-moved-back__1200x640");
     shell.update(super::close_details);
-    shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(36));
+    show_row(&mut shell, 36);
     shell.click(&row(&ids[35]));
     shell.press("f12");
     expect_active(&mut shell, &ids[35]);
@@ -888,7 +921,7 @@ fn a_long_timeline_opens_at_its_end_and_keeps_its_place() {
         if filtered {
             shell.type_in("Search the timeline", "Stop");
         }
-        shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(36));
+        show_row(&mut shell, 36);
         let mut outside = events(&mut shell);
         let next = outside[36].id.clone();
         shell.click(&row(&next));
@@ -1306,7 +1339,7 @@ fn the_timeline_at_each_window_size() {
             shell.expect_text(Query::under(format!("timeline-row-{gate}"), words));
         }
         shell.click("All");
-        shell.update_and_notify(|root| root.app.timeline_page.scroll_to = Some(14));
+        show_row(shell, 14);
         for words in ["Day 3", "Session 1"] {
             shell.expect_text(Query::under(format!("timeline-row-{}", events[13]), words));
         }

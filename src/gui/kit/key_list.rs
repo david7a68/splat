@@ -26,6 +26,8 @@ pub struct KeyList {
     scroll: UniformListScrollHandle,
     active: Option<usize>,
     active_id: Option<SharedString>,
+    /// The object open beside this list on its last draw.
+    open: Option<SharedString>,
     choice: Choice,
     pub(super) wrap_arrows: bool,
     focus: Option<FocusHandle>,
@@ -49,7 +51,7 @@ enum Choice {
     /// A press, a key or an act named this row.
     Target,
     /// The request waits while this list and the same reader stay on screen.
-    Waiting(Option<SharedString>),
+    Waiting,
 }
 
 /// One line of a list in two columns.
@@ -214,16 +216,16 @@ impl KeyList {
 
     /// A named target wins the first time the keyboard arrives, including after
     /// a sort or an Undo whose button still has the keyboard during this draw.
-    fn take_target(&mut self, open: &Option<SharedString>, window: &Window) -> bool {
+    fn take_target(&mut self, changed: bool, window: &Window) -> bool {
         let take = match &self.choice {
             Choice::Target => true,
-            Choice::Waiting(then) => {
-                then == open && self.focus.as_ref().is_some_and(|f| f.is_rendered(window))
+            Choice::Waiting => {
+                !changed && self.focus.as_ref().is_some_and(|f| f.is_rendered(window))
             }
             _ => return false,
         };
         self.choice = if take && !self.focused(window) {
-            Choice::Waiting(open.clone())
+            Choice::Waiting
         } else {
             Choice::Follow
         };
@@ -781,7 +783,7 @@ impl<V: 'static> Keys<V> {
     fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
         self.set_active(view, row);
         // Opening a row can replace the whole list on a narrow page.
-        (self.owner)(view).choice = Choice::Waiting(self.start.clone());
+        (self.owner)(view).choice = Choice::Waiting;
         (self.act)(view, row, window, cx);
     }
 
@@ -895,19 +897,33 @@ impl<V: 'static> Keys<V> {
         })
     }
 
+    /// Follow a change from outside the list even when it already has the keyboard.
+    fn arrive(&self, view: &mut V, window: &Window, cx: &mut App) -> bool {
+        let list = (self.owner)(view);
+        let focus = list.focus_handle(cx);
+        let changed = list.open != self.start;
+        list.open.clone_from(&self.start);
+        let arrived = super::focus::arrived(&focus, window, cx);
+        let target = list.take_target(changed, window);
+        if !target
+            && (changed || arrived)
+            && let Some(rows) = &self.rows
+        {
+            let index = (rows.index)(view);
+            (self.owner)(view).start_at(self.start.as_ref(), index.as_ref());
+        }
+        arrived || super::focus::due(&focus, window, cx) || changed && focus.is_focused(window)
+    }
+
     fn enter(&self, cx: &mut Context<V>) -> impl Fn(&(), &mut Window, &mut App) + 'static {
         let keys = self.clone();
         cx.listener(move |view, (), window, cx| {
-            let list = (keys.owner)(view);
-            let focus = list.focus_handle(cx);
-            if !list.take_target(&keys.start, window)
-                && super::focus::arrived(&focus, window, cx)
-                && let Some(rows) = &keys.rows
+            if keys.arrive(view, window, cx)
+                && let Some(row) = keys.active(view)
             {
-                let index = (rows.index)(view);
-                (keys.owner)(view).start_at(keys.start.as_ref(), index.as_ref());
+                (keys.owner)(view).reveal(row);
+                super::refresh_next_frame(window);
             }
-            (keys.owner)(view).enter(keys.count, window, cx);
         })
     }
 
@@ -1140,7 +1156,7 @@ impl<V: 'static> Keys<V> {
         };
         let scroll = (self.owner)(view).scroll.clone();
         let rows = uniform_column(id.clone(), &scroll, self.count, rows);
-        self.named(&id, name, |frame| frame.child(rows), cx)
+        self.named(&id, name, |frame| frame.child(rows), self.enter(cx), cx)
     }
 
     /// The row of the list's Tab stop, among the rows in a range: one that is drawn, so that the
@@ -1163,6 +1179,7 @@ impl<V: 'static> Keys<V> {
         id: &ElementId,
         name: impl Into<SharedString>,
         body: impl FnOnce(gpui::Stateful<Div>) -> gpui::Stateful<Div>,
+        enter: impl Fn(&(), &mut Window, &mut App) + 'static,
         cx: &mut Context<V>,
     ) -> AnyElement {
         let name = name.into();
@@ -1171,7 +1188,7 @@ impl<V: 'static> Keys<V> {
         } else {
             gpui::Role::ListBox
         };
-        let (handler, enter) = (self.handler(false, cx), self.enter(cx));
+        let handler = self.handler(false, cx);
         let element = frame(id, &name, role, handler, body, enter);
         super::target(element, name).into_any_element()
     }
@@ -1186,9 +1203,17 @@ impl<V: 'static> Keys<V> {
         cx: &mut Context<V>,
     ) -> AnyElement {
         let id = id.into();
+        // The containing ScrollColumn takes a request from the row itself.
+        let target = (self.owner)(view).choice == Choice::Target;
+        let show = self.arrive(view, window, cx) || target;
         let rows = self.decorated(&id, view, (0..self.count, rows), window, cx);
+        let active = self.active(view).filter(|_| show);
+        let rows = rows.into_iter().enumerate().map(move |(at, row)| {
+            let align = (Some(at) == active).then_some(super::reveal::Align::Least);
+            super::reveal::revealed(row, align)
+        });
         let column = |frame: gpui::Stateful<Div>| frame.h_auto().flex().flex_col().children(rows);
-        self.named(&id, name, column, cx)
+        self.named(&id, name, column, |_, _, _| {}, cx)
     }
 
     fn decorated(
@@ -1311,7 +1336,7 @@ impl<V: 'static> Keys<V> {
                     .child(slot().children(line.second.map(cell)))
                     .into_any_element()
             });
-        self.named(&id, name, |frame| frame.child(rows), cx)
+        self.named(&id, name, |frame| frame.child(rows), self.enter(cx), cx)
     }
 }
 
