@@ -3090,9 +3090,9 @@ its bar, temporary HP, HP state, and then passive Perception, AC, Insight and sp
 
 All members show the same parts. When they do not fit, `party_bar::fullest` answers which parts go, for the bar
 and for the DM screen's tile: DC, Insight, the portraits, AC, the word of the HP state (its icon stays), the
-whole first names (`Bra.`), and passive Perception last. HP and temporary HP always stay. No member is cut off:
-`N more` opens a menu of the others with their HP. Two members with one first name get as much of the surname as
-tells them apart.
+whole first names (`Bra.`), and passive Perception last. HP always stays, and so does temporary HP in the bar. No
+member is cut off: `N more` opens a menu of the others with their HP. Two members with one first name get as much of
+the surname as tells them apart.
 
 Hover or the keyboard shows a member's full facts: where the HP comes from (the open fight, an earlier fight,
 the long rest, the sheet), the scores, the conditions, and when the sheet was last read. A press opens the
@@ -3477,8 +3477,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two or three lines, with the name above the HP. There each whole name that fits stays. The
   form that shows passive Perception wins, then the one that shows every player, the one with whole names and the one
-  with more values. The table wins an equal answer. The line with the HP takes no value from another line. So a
-  wider tile never loses passive Perception, and it loses another value only to show every player or the rests.
+  with more values. The table wins an equal answer. When the line with the HP is too long, the word of the
+  state goes, then the temporary HP, which the bar below it and the hover still show. That line takes no value from
+  another. So a wider tile never loses passive Perception, and it loses another value only to show every player or the
+  rests.
 - Enter or a press opens the sheet in Party. The end of the title gives the HP source and its age, with the
   whole status in hover.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's

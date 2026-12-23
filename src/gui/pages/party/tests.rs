@@ -4,6 +4,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Query, Shell};
+use crate::gui::theme::{Type, TypeFace as _};
 use gpui::px;
 use splat_character::character::EntitySnapshot;
 
@@ -1886,19 +1887,49 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         short.windows(2).all(kept) && short[3].0 && short[7].2 == PLAYERS.len(),
         "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
     );
-    // 15 temporary HP make Kestrel's HP line too long. The values have a line of their own.
+    // Two long names have no room beside passive Perception, on one line or on two. So two lines
+    // win nothing, and the rests in the foot stay.
+    let feet = [80, 84, 104].map(|height| {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 1120., 1080.);
+        crowded_fight(&mut shell);
+        shell.update_app(|app| {
+            app.screen_kept.row_height = Some(height);
+            let reader = &mut app.party.reader;
+            reader
+                .members
+                .retain(|m| m.name.starts_with("Iselle") || m.name.starts_with("Oren"));
+            reader.members[0].name = "Chrysanthemum Vale".into();
+            reader.members[1].name = "Rumpelstiltskin Dunmoor".into();
+            reader.glances_changed();
+        });
+        shell.click("DM screen");
+        tile(&mut shell, 2, 2);
+        shell.capture(&format!("party-tile-long-names-{height}__1120x1080"));
+        assert_eq!(shell.whole_rows("screen-row-press-table-"), 2);
+        shell.expect_unclipped("Rumpelstiltskin Dunmoor PP");
+        shell.has_text(|text| ["Rest in Splat", "Local rest"].contains(&text))
+    });
+    assert_eq!(feet, [true; 3], "a higher row takes no rests away");
+    // Kestrel's 100/200 with 15 temporary HP is too long for the line. The values have a line of
+    // their own, and the state has its room before the temporary HP.
     let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, 960., 1080.);
     crowded_fight(&mut shell);
     shell.update_app(|app| {
         let run = app.encounters.run_mut().expect("the run");
         let mut all = run.state().participants.iter();
         let kestrel = all.position(|p| p.name == "Kestrel Dunmoor").unwrap();
+        run.run_command(crate::encounter_run::Command::Health(
+            kestrel,
+            Some(100),
+            Some(200),
+        ));
         run.run_command(crate::encounter_run::Command::TempHp(kestrel, 15));
     });
     shell.click("DM screen");
     tile(&mut shell, 2, 6);
     shell.capture("party-tile-long-hp__960x1080");
-    let long_hp = shown(&mut shell);
+    assert_eq!(shown(&mut shell), 1, "a long HP line takes no value");
+    shields(&mut shell);
     // Two players named Kestrel have longer names. The rests in the foot take no line from them.
     let widths = [960., 1040., 1120., 1200.].map(|width| {
         let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
@@ -1912,13 +1943,13 @@ fn passive_perception_stays_in_a_narrow_bar_and_tile() {
         shell.click("DM screen");
         tile(&mut shell, 2, 6);
         shell.capture(&format!("party-tile-two-kestrels__{width}x1080"));
-        ["Brannoch Vale PP", "Kestrel Thistlewick PP"].map(|pp| shell.bounds(pp).is_some())
+        for (name, _) in PLAYERS {
+            let name = name.replace("Oren", "Kestrel");
+            shell.expect_unclipped(&format!("{name} PP"));
+        }
+        shell.whole_rows("screen-row-press-table-")
     });
-    assert_eq!(
-        (long_hp, widths),
-        (1, [[true; 2]; 4]),
-        "neither a long HP line nor the rests take passive Perception"
-    );
+    assert_eq!(widths, [PLAYERS.len(); 4], "the rests take no line");
     let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
     let four = sizes.map(|counts| counts[2]);
     assert_eq!(
@@ -2033,8 +2064,15 @@ fn shared_inventory_layout() {
             let one_line = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
                 a.right() < b.left() && a.top() < b.center().y && b.center().y < a.bottom()
             };
-            assert!(one_line(&title, &count) && one_line(&search, &add));
-            assert!(title.bottom() <= search.top());
+            // The title and the words beside it are one line each, above the search.
+            let heading = |title: &_, words: &_, search: &gpui::Bounds<gpui::Pixels>| {
+                let above = |text: &gpui::Bounds<gpui::Pixels>, line: Type| {
+                    text.size.height <= line.line_px() && text.bottom() <= search.top()
+                };
+                one_line(title, words) && above(title, Type::Title) && above(words, Type::Small)
+            };
+            assert!(heading(&title, &count, &search), "{title:?} {count:?}");
+            assert!(one_line(&search, &add));
             let first = shell.expect_unclipped("id:inventory-row-10");
             let sheet = shell.expect_unclipped("party-sheet-body");
             if shell.size().width >= px(1920.) {
@@ -2056,7 +2094,7 @@ fn shared_inventory_layout() {
             let bag = shell.expect_text("Adding to Backpack #201".into());
             let search = shell.expect_unclipped("Search D&D Beyond items");
             let title = shell.expect_text("Add item".into());
-            assert!(one_line(&title, &bag) && title.bottom() <= search.top());
+            assert!(heading(&title, &bag, &search), "{title:?} {bag:?}");
             shell.capture_step("party-inventory-catalog__layout");
             shell.click("Back to inventory");
             count

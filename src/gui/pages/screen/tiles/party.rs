@@ -56,13 +56,20 @@ fn state_width(row: &Measured, words: bool) -> f32 {
     row.temp.map_or(0.0, |width| XS_F + width) + word.map_or(0.0, |width| S_F + width)
 }
 
+/// What one row leaves out, because it has no room for it.
+#[derive(Clone, Copy)]
+struct Cut {
+    /// The initial takes the place of the first name.
+    name: bool,
+    temp: bool,
+}
+
 struct Layout {
     step: Step,
     table: Option<Columns>,
     lines: f32,
     names_fit: bool,
-    /// The players whose whole first name has no room.
-    short: Vec<bool>,
+    cuts: Vec<Cut>,
     rests: Option<Pixels>,
 }
 
@@ -111,11 +118,22 @@ impl Layout {
                 name + stats(row, step) + counted(row) <= line
             })
         };
-        // The HP has a line of its own. Its length decides only about the word of the state.
-        let words = |row: &Measured| row.hp + state_width(row, true) <= line;
+        // The HP has a line of its own. There the word of the state goes, then the temporary HP.
+        let long = |row: &Measured, word: bool| row.hp + state_width(row, word) > line;
         let wrapped = Step {
-            state_word: rows.iter().all(words),
+            portrait: false,
+            state_word: !rows.iter().any(|row| long(row, true)),
             ..fullest(fits).unwrap_or(LEAST)
+        };
+        let beside = |row: &Measured| shared(stats(row, wrapped) + counted(row));
+        let cuts = rows.iter().map(|row| Cut {
+            name: row.first.unwrap_or_default() + beside(row) > line,
+            temp: long(row, wrapped.state_word),
+        });
+        let cuts = Vec::from_iter(cuts);
+        let table_cut = |step: Step| Cut {
+            name: step.names == Names::Initial,
+            temp: false,
         };
         // First the form that shows passive Perception wins, then the one that shows every player,
         // the one with whole names and the one with more values. One line for each player is
@@ -125,12 +143,13 @@ impl Layout {
                 .map(|row| row.stats.len().min(step.shown))
                 .sum::<usize>()
         };
-        let shows = |step: Step, lines: f32| {
+        let shows = |step: Step, lines: f32, cuts: &[Cut]| {
             let every = Density::Scan.row() * lines * count <= body;
-            let whole = lines > 1.0 || step.names == Names::First;
+            let whole = !cuts.iter().any(|cut| cut.name);
             (values(step) > 0, every, whole, values(step))
         };
-        let wins = |step: &Step| shows(*step, 1.0) >= shows(wrapped, 2.0);
+        let wins =
+            |step: &Step| shows(*step, 1.0, &[table_cut(*step)]) >= shows(wrapped, 2.0, &cuts);
         let step = fullest(|step| table(step) + reserve <= room);
         if let Some(step) = step.filter(wins) {
             let columns = Columns::of(rows, step);
@@ -144,26 +163,18 @@ impl Layout {
                 table: Some(columns),
                 lines: 1.0,
                 names_fit,
-                short: Vec::new(),
+                cuts: vec![table_cut(step); rows.len()],
                 rests,
             };
         }
-        let step = Step {
-            portrait: false,
-            names: Names::First,
-            ..wrapped
-        };
-        let short = rows.iter().map(|row| {
-            row.first.unwrap_or_default() + shared(stats(row, step) + counted(row)) > line
-        });
-        let short = Vec::from_iter(short);
-        let used = rows.iter().map(|row| stats(row, step)).fold(0.0, f32::max);
+        let used = rows.iter().map(|row| stats(row, wrapped));
+        let used = used.fold(0.0, f32::max);
         Self {
-            step,
+            step: wrapped,
             table: None,
             lines: if detail { 3.0 } else { 2.0 },
             names_fit: detail && line - used >= CONDITIONS_LEAST,
-            short,
+            cuts,
             rests: None,
         }
     }
@@ -326,11 +337,17 @@ pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
 
 fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool) -> RowContent {
     let (root, key) = (&mut *room.root, &room.key);
-    let mut step = layout.step;
-    if layout.short.get(at) == Some(&true) {
-        step.names = Names::Initial;
-    }
-    let parts = bar::parts(glance, step, &root.app.party, room.window);
+    let cut = layout.cuts[at];
+    let step = Step {
+        names: if cut.name {
+            Names::Initial
+        } else {
+            Names::First
+        },
+        ..layout.step
+    };
+    let mut parts = bar::parts(glance, step, &root.app.party, room.window);
+    parts.temp = parts.temp.filter(|_| !cut.temp);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let conditions = (!glance.conditions.is_empty()).then(|| {
         let words = glance.condition_words();
