@@ -73,6 +73,8 @@ pub(super) struct Room<'a, 'b> {
     pub height: Pixels,
     pub body_height: Pixels,
     pub actions: Pixels,
+    /// The actions have a line of small words under the title.
+    pub actions_below: bool,
     /// What the title line has beside a name of [`tabs::NAME_MOST`] for each tab.
     pub spare: Pixels,
     pub compact_entry: bool,
@@ -269,6 +271,7 @@ pub(super) fn render(
                 },
                 body_height: height - above - gap,
                 actions: if second_line { line } else { actions },
+                actions_below: second_line,
                 spare: line - tabs::NAME_MOST * tile.tabs.len() as f32 - CONTROL * 2.,
                 compact_entry: compact && has_strip && !arranging && matches!(kind, Kind::Entry(_)),
                 root: &mut *root,

@@ -89,7 +89,7 @@ impl Density {
 }
 
 pub use crate::design::Type;
-pub use tokens::{RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale};
+pub use tokens::{PARTY_SMALL, PARTY_TIGHT, RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale};
 
 pub mod family {
     pub const UI: &str = "IBM Plex Sans";
@@ -194,6 +194,12 @@ pub trait TypeExt: Styled + Sized {
         self.font(Type::icons())
             .text_size(ty.size_px())
             .line_height(ty.line_px())
+    }
+
+    /// The type in a size of a [`RunScale`].
+    fn ty_at(self, ty: Type, size: f32) -> Self {
+        let line = ty.line_px() * (size / ty.size());
+        self.ty(ty).text_size(px(size)).line_height(line)
     }
 
     fn number_align(mut self) -> Self {

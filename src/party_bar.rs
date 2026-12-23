@@ -4,10 +4,13 @@ use crate::design::{self, Color};
 use splat_campaign::encounter_run::effect::Condition;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use uuid::Uuid;
 
 #[derive(Default)]
 pub struct Glance {
     pub id: String,
+    /// The note of the member, which Lookup reads. A sheet that Splat never read has none.
+    pub note: Option<Uuid>,
     pub name: String,
     pub first_name: String,
     pub short_name: String,
@@ -131,6 +134,18 @@ impl Glance {
         words.join(" · ")
     }
 
+    /// The conditions, from the fullest words down: with their times, the names alone, and the
+    /// first name with the number of the others (`Prone +1`).
+    pub fn condition_forms(&self) -> Option<[String; 3]> {
+        let (first, others) = self.conditions.split_first()?;
+        let names: Vec<_> = self.conditions.iter().map(Condition::name).collect();
+        let short = match others.len() {
+            0 => first.name().to_owned(),
+            more => format!("{} +{more}", first.name()),
+        };
+        Some([self.condition_words(), names.join(" · "), short])
+    }
+
     /// What supplies the HP. A character made by hand has the maximum until a fight or a rest.
     pub fn hp_source(&self) -> Option<String> {
         Some(match (&self.hp_from, self.hp_from.words()) {
@@ -182,7 +197,7 @@ pub enum Names {
     Initial,
 }
 
-/// One way to draw every member in the bar and in the DM screen's tile.
+/// One way to draw every member in the bar.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Step {
     pub shown: usize,
@@ -230,9 +245,6 @@ pub struct Measured {
     pub full_word: Option<f32>,
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
-    pub conditions: f32,
-    /// The number of the conditions, where their names have no room.
-    pub count: f32,
     /// The name and the HP, for a member that the bar has no room for.
     pub words: String,
 }

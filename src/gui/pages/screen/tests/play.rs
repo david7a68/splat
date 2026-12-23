@@ -12,19 +12,16 @@ fn play_shows_the_party_and_the_fight() {
     let marker = shell.target_starting("conditions ");
     let condition = marker.trim_start_matches("conditions ");
     shell.expect_tile_text("party", condition, "a player's condition");
-    let at = shell.read_app(|app| {
-        let run = app.encounters.run().unwrap().party_now();
-        let glances = app.party.glances(&run);
-        glances.iter().position(|g| !g.conditions.is_empty())
-    });
-    shell.press("alt-1 down");
-    for _ in 0..at.expect("a player with a condition") {
-        shell.press("down");
-    }
-    shell.expect_unclipped("Party conditions");
+    shell.press("alt-1 down down down");
+    let last = row_press(&mut shell, "table", "party", 4);
+    shell.expect_unclipped(&last);
     shell.capture("screen-play__01-conditions__1920x1080");
     shell.press("shift-f10");
-    shell.expect_no_target("Party conditions", "the row menu replaces the preview");
+    let rest = shell.expect_unclipped(Query::menu("Rest party"));
+    let open = shell.expect_unclipped(Query::menu("Open in Party"));
+    assert!(open.top() < rest.top(), "the sheet comes first");
+    shell.expect_no_target(Query::menu("Short rest for Kestrel…"), "the fight stops it");
+    shell.capture("screen-play__02-player-menu__1920x1080");
     shell.press("escape");
 
     // One reminder on the strip and one on the tile. The list names each owner.
@@ -50,8 +47,60 @@ fn play_shows_the_party_and_the_fight() {
     assert_eq!(shell.page(), Page::Run, "the summary opens the fight");
     shell.click("DM screen");
     let player = row_press(&mut shell, "table", "party", 1);
+    shell.expect_index();
     shell.click(&player);
-    assert_eq!(shell.page(), Page::Party, "a player opens the sheet");
+    assert_eq!(shell.page(), Page::Screen, "the tiles stay");
+    let name = shell.read_app(|app| app.party.reader.members[1].name.clone());
+    assert_eq!(shell.lookup_entry_name(), Some(name), "the sheet is in Lookup");
+    shell.expect_unclipped(&player);
+    shell.capture("screen-play__03-player-in-lookup__1920x1080");
+    shell.right_click(&player);
+    shell.click(Query::menu("Pin…"));
+    shell.expect_unclipped("Pin here");
+    shell.press("escape");
+    shell.right_click(&player);
+    shell.click(Query::menu("Open in Party"));
+    assert_eq!(shell.page(), Page::Party);
+}
+
+/// A hit and three conditions on one player change only that player's row. The conditions have
+/// names, and take the place of that player's last scores where the row is short.
+#[test]
+fn one_players_state_changes_one_row() {
+    for (size, cols, conditions) in [
+        ((960., 640.), 2, "Bless +2"),
+        ((960., 640.), 4, "Bless · Prone · Poisoned"),
+        ((1200., 800.), 3, "Bless · Prone · Poisoned"),
+        ((1920., 1080.), 4, "Bless 10 rounds · Prone · Poisoned"),
+    ] {
+        let name = format!("screen-one-row-{}-{cols}", size.0);
+        let file = NARROW.replace(r#""cols": 2"#, &format!(r#""cols": {cols}"#));
+        let mut shell = playing_screen(&name, size, &file);
+        let row = row_press(&mut shell, "table", "party", 0);
+        let others = |shell: &mut Shell| {
+            let (tile, row) = (tile_box(shell, "party"), shell.expect_unclipped(&row));
+            let texts = shell.texts().into_iter();
+            let below = |at: &Bounds<Pixels>| tile.contains(&at.center()) && at.top() > row.bottom();
+            let texts = texts.filter(|(_, at)| below(at));
+            texts.collect::<Vec<_>>()
+        };
+        let before = others(&mut shell);
+        shell.update_app(|app| {
+            let first = app.party.reader.members[0].name.clone();
+            let run = app.encounters.run_mut().unwrap();
+            let mut rows = run.rows().iter();
+            let at = rows.position(|one| one.shown_name() == first).unwrap();
+            run.run_command(Command::Damage(at, 40));
+            for condition in ["Bless 10 rounds", "Prone", "Poisoned"] {
+                run.run_command(Command::Condition(at, condition.into()));
+            }
+        });
+        shell.expect_tile_text("party", conditions, "their names");
+        shell.expect_tile_text("party", "Brannoch", "the whole first name");
+        assert_eq!(others(&mut shell), before, "{name}");
+        let size = format!("{}x{}", size.0, size.1);
+        shell.capture(&format!("screen-one-row__{cols}-columns__{size}"));
+    }
 }
 
 /// The grid stands in each state of play. The bar over it says which session it shows.
@@ -421,13 +470,10 @@ fn keys_move_between_tiles_and_grids() {
     shell.press("alt-1 tab tab tab");
     shell.expect_row(0, "Tab reaches the rows after the title's controls");
     shell.press("down down up enter");
-    let sheet =
-        shell.read_app(|app| app.party.selected_sheet() == Some(&app.party.reader.members[1].id));
-    assert!(
-        sheet && shell.page() == Page::Party,
-        "Enter opens the player"
-    );
-    shell.click("DM screen");
+    let second = shell.read_app(|app| app.party.reader.members[1].name.clone());
+    assert_eq!(shell.lookup_entry_name(), Some(second), "Enter reads it");
+    assert_eq!(shell.page(), Page::Screen);
+    shell.expect_row(1, "and the keyboard stays on the player");
     shell.press("alt-2 enter");
     assert_eq!(shell.page(), Page::Run, "Enter on the fight");
 

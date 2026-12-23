@@ -365,6 +365,7 @@ impl Party {
             });
             let glance = Glance {
                 id: member.id.clone(),
+                note: record.map(|record| record.definition.splat_id),
                 name: member.name.clone(),
                 portrait: record.and_then(|record| {
                     crate::party_sync::portrait_path(self.reader.local_scope()?, record)
@@ -386,6 +387,7 @@ impl Party {
             let facts = &member.facts;
             let glance = Glance {
                 id: member.id.to_string(),
+                note: Some(member.id),
                 by_hand: true,
                 name: facts.name.clone(),
                 portrait: member.portrait.clone(),

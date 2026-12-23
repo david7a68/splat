@@ -2,7 +2,7 @@ use crate::design::{HpState, hp_state};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, h_flex};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{Type, XS, colors};
+use crate::gui::theme::{PARTY_SMALL, RunScale, Type, TypeExt, XS, colors};
 use gpui::{Div, Hsla, ParentElement, Pixels, Styled, div, px, relative};
 
 pub fn emphasize(state: HpState) -> bool {
@@ -38,17 +38,24 @@ fn known(value: Option<i64>) -> String {
 
 pub fn readout(hp: Option<i64>, max: Option<i64>) -> Div {
     let digits = 3.max(known(max).len()) as f32 + 1.0;
-    readout_in_slot(hp, max, Type::Small.size_px() * 0.62 * digits)
+    let slot = Type::Small.size_px() * 0.62 * digits;
+    readout_in_slot(hp, max, slot, &PARTY_SMALL)
 }
 
-pub fn readout_in_slot(hp: Option<i64>, max: Option<i64>, slot: Pixels) -> Div {
+pub fn readout_in_slot(
+    hp: Option<i64>,
+    max: Option<i64>,
+    slot: Pixels,
+    scale: &RunScale,
+) -> Div {
     let color = current_color(hp_state(hp, max));
-    let max_words = crate::design::fraction("", known(max));
+    let max_words = super::secondary_text(crate::design::fraction("", known(max)));
+    let now = current_type(hp, max);
     flex_row()
         .items_baseline()
         .flex_none()
-        .child(super::text(current_type(hp, max), color, known(hp)))
-        .child(super::secondary_text(max_words).min_w(slot))
+        .child(super::text(now, color, known(hp)).ty_at(now, scale.hp))
+        .child(max_words.ty_at(Type::Small, scale.hp_max).min_w(slot))
 }
 
 pub fn bar(hp: Option<i64>, max: Option<i64>, temp: i64, width: Pixels) -> Div {
