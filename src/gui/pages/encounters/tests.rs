@@ -1807,7 +1807,7 @@ fn the_encounters_loot_list() {
     let saved = std::fs::read_to_string(&path).unwrap();
     let outside = saved.replace("A topaz", "A pearl");
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
-    shell.focus_window_again();
+    shell.update_and_notify(|root| root.app.encounters.reload());
     shell.settle();
     shell.press("end");
     shell.type_text(" ring");
@@ -2500,7 +2500,7 @@ fn unfinished_roster_numbers_wait_for_correction() {
     shell.press("ctrl-s");
     let outside = text().replace("| 4 |", "| 5 |");
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
-    shell.focus_window_again();
+    shell.update_and_notify(|root| root.app.encounters.reload());
     shell.settle();
     shell.press("ctrl-a ctrl-c tab");
     assert!(
