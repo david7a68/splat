@@ -75,6 +75,7 @@ pub struct State {
     embedded: Vec<AnyElement>,
     result_scroll: ScrollHandle,
     play_height: std::rc::Rc<std::cell::Cell<Pixels>>,
+    measured: std::rc::Rc<viewport::Measured>,
     pub(crate) arranging: bool,
     pub(crate) form: Option<settings::Form>,
     pub(crate) arrange: arrange::State,
@@ -435,43 +436,17 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
-/// The lines of results that take room from the tiles. Arrange holds its rows still.
-fn result_lines(root: &SplatRoot) -> usize {
-    let acts = &root.app.screen.acts;
-    if root.pages.screen.arranging {
-        1
-    } else {
-        acts.newest_first().count()
-    }
-}
-
-/// The height that the page leaves to its tiles, with one line for a result: its coming and going
-/// moves no tile. The older ones take a second line.
-fn room_height(root: &SplatRoot, window: &Window, lines: usize) -> f32 {
-    let strip = super::run::strip_height(root).unwrap_or_default();
-    let play_bar = Density::Read.control() + S + theme::HAIRLINE_WIDTH;
-    let mut results = Density::Read.control() + S * 2. + theme::HAIRLINE_WIDTH;
-    if lines > 1 {
-        results += theme::MIN_TARGET + S;
-    }
-    let edges = S * 2. + S + XS;
-    let taken = strip + play_bar + results + Density::Read.row() + edges;
-    f32::from(window.viewport_size().height - taken)
-}
-
-/// The rows of every layout fit the window, down to the least height. Arrange holds them still.
-fn fit_rows(root: &SplatRoot, grid: &Grid, window: &Window) -> RowHeight {
-    if let Some(chosen) = root.app.screen_kept.row_height {
-        return RowHeight::new(chosen.into());
-    }
+/// The height of the rows in play. Arrange holds it still.
+fn fit_rows(root: &SplatRoot, grid: &Grid, window: &Window, cx: &gpui::App) -> RowHeight {
+    let room = viewport::Room::of(root, window, cx);
     let visit = root.pages.screen.grid_if(&grid.id);
-    let visit = visit.and_then(|grid| grid.visit);
-    let rows = match visit.map_or_else(|| grid.end_row(), |(rows, _)| rows) {
-        0 => screen::STARTER_ROWS,
-        rows => rows,
-    };
-    let room = room_height(root, window, result_lines(root));
-    RowHeight::fit(room, rows, GAP)
+    match visit.and_then(|grid| grid.visit.as_ref()) {
+        Some(visit) => room.row(visit.rows, visit.results),
+        None => {
+            let lines = root.app.screen.acts.newest_first().count();
+            room.row(grid.end_row(), room.results(lines))
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -597,7 +572,8 @@ pub(crate) fn render(
     results.extend(encounter_result(root, cx));
     results.extend(tiles::party::results(root, cx));
     embed(root, results);
-    let results = footer(root, cx);
+    let results = footer(root, window, cx);
+    let measured = (drawn && !root.pages.screen.arranging).then(|| measure_page(root));
     let dialog = drawn.then(|| settings::dialog(root, window, cx)).flatten();
     let top = if drawn && root.pages.screen.arranging {
         arrange::guidance(root, cx)
@@ -630,11 +606,26 @@ pub(crate) fn render(
         .size_full()
         .children(top)
         .children(temporary)
-        .child(div().flex_1().min_h_0().child(body))
-        .children(results)
+        .child(
+            kit::v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(div().flex_1().min_h_0().child(body))
+                .children(results)
+                .children(measured),
+        )
         .children(band)
         .children(dialog)
         .into_any_element()
+}
+
+fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
+    let measured = root.pages.screen.measured.clone();
+    let strip = super::run::strip_height(root).unwrap_or_default();
+    kit::on_prepaint(move |bounds, window, _| {
+        let page = window.viewport_size().height - strip - bounds.size.height + S - XS;
+        viewport::note(&measured.page, Some(page), window);
+    })
 }
 
 /// The play controls. Their room stays when they go, so no target moves under the pointer.
@@ -866,12 +857,30 @@ pub(crate) fn pin_footer(
     )
 }
 
-fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn footer(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let mut lines = screen_acts(root, cx);
     lines.append(&mut root.pages.screen.embedded);
+    let measured = root.pages.screen.measured.clone();
+    let playing = !root.pages.screen.arranging;
+    let others = move |height: Pixels, window: &Window| {
+        if playing {
+            viewport::note(&measured.results, height, window);
+        }
+    };
     if lines.is_empty() {
+        others(px(0.), window);
         return None;
     }
+    let own = viewport::own_results(root.app.screen.acts.newest_first().count());
+    // The measure is inside the border.
+    let own = own + S;
+    let measure = kit::on_prepaint(move |bounds, window, _| {
+        others(bounds.size.height - own, window);
+    });
     let content = kit::scroll_column(
         "screen-result-scroll",
         kit::v_flex().gap(S).pt(S).px(XS).children(lines),
@@ -880,8 +889,9 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     .tracked(&root.pages.screen.result_scroll);
     let name = "DM screen results";
     let footer = kit::v_flex()
+        .relative()
         .flex_none()
-        .max_h((Density::Read.control() + S) * 4. + S * 2.)
+        .max_h(viewport::most_results())
         .mx(-XS)
         .pb(S)
         .border_t(theme::HAIRLINE_WIDTH)
@@ -889,7 +899,8 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         .id("screen-results")
         .role(gpui::Role::Group)
         .aria_label(name)
-        .child(content);
+        .child(content)
+        .child(measure);
     Some(kit::target(footer, name).into_any_element())
 }
 
@@ -917,10 +928,15 @@ fn grid(
     let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     let arranging = root.pages.screen.arranging;
     if arranging {
+        let room = viewport::Room::of(root, window, cx);
+        let results = room.results(root.app.screen.acts.newest_first().count());
         let rows = shown.grid.end_row();
-        root.pages.screen.grid(&shown.grid.id).arrange(rows);
+        root.pages
+            .screen
+            .grid(&shown.grid.id)
+            .arrange(rows, results);
     }
-    let row_height = fit_rows(root, &shown.grid, window).px();
+    let row_height = fit_rows(root, &shown.grid, window, cx).px();
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
     let mut headings = HashMap::new();
@@ -957,12 +973,9 @@ fn grid(
     let mut tiles = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
         let revealed = reveal.as_ref() == Some(&tile.id);
-        // Beside a panel, buttons and notices stay in view while a part of their tile does.
         let kind = selected(root, key, tile).map(|tab| &tab.kind);
-        let least = kind
-            .filter(|_| panel_open && !arranging && !revealed)
-            .filter(|kind| matches!(kind, Kind::QuickActions(_) | Kind::Due))
-            .map(|kind| f32::from(kind.spec().least.cols) * (gauge.column + GAP) - GAP);
+        let kind = kind.filter(|_| !arranging && !revealed);
+        let least = viewport::least_part(kind, gauge.column);
         let reading = viewport::reading_area(rect, width, handle.offset().x, least);
         let rect = if arranging { rect } else { reading };
         let slot = tile::Slot {

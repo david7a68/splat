@@ -135,9 +135,50 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
         root.pages.screen.grid("table").scroll.set_offset(between);
     });
     shell.click("Arrange");
+    shell.press("alt-down");
+    assert_ne!(tile_box(&mut shell, "party").top(), top + between.y);
     shell.press("escape");
     assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
     shell.expect_tile_focus("clues", "the first title in view");
+    shell.click_through(&["Arrange", "Done"]);
+    assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
+    shell.expect_tile_focus("clues", "the tile that had it in play");
+
+    // A title is in view although no whole row of its tile is.
+    write_screen(&mut shell, FAR);
+    shell.update_and_notify(|root| {
+        root.app.screen_kept.row_height = Some(112);
+        root.pages
+            .screen
+            .grid("table")
+            .scroll
+            .set_offset(gpui::point(px(0.), px(-300.)));
+    });
+    let fight = tile_box(&mut shell, "fight");
+    shell.click_through(&["Arrange", "Done"]);
+    assert_eq!(tile_box(&mut shell, "fight"), fight, "the view stays");
+    shell.expect_tile_focus("fight", "its title is in view");
+}
+
+/// Two short tiles with four free rows between them.
+const FAR: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+    {"id":"party","col":0,"row":0,"cols":4,"rows":2,"tabs":[{"id":"view","kind":"party"}]},
+    {"id":"fight","col":0,"row":6,"cols":4,"rows":2,"tabs":[{"id":"view","kind":"run"}]}]}]}"#;
+
+/// A tile that has the entry cannot take it again: the second copy goes in another one.
+#[test]
+fn an_entry_can_be_added_a_second_time() {
+    let mut shell = world_at("screen-arrange-twice", crate::gui::WINDOW_SIZE);
+    playing(&mut shell);
+    shell.expect_index();
+    shell.click("Arrange");
+    for name in ["Verori", "Cinder Wolf", "Verori"] {
+        shell.click_through(&["Add tile", "Entry"]);
+        shell.type_text(name);
+        shell.press("enter");
+    }
+    let file = shell.screen_file().read_to_string().unwrap();
+    assert_eq!(file.matches("\"name\":\"Verori\"").count(), 2, "{file}");
 }
 
 /// Events that arrive with no frame between them act on the grid shown at that moment.

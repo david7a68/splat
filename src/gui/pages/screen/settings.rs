@@ -2,7 +2,7 @@
 use super::{Loaded, acts_on, arrange, placement, tabs, tiles};
 use crate::gui::theme::{Density, L, Type, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{DmScreen, Kind, QUICK_MOST, Tab, TabKey, TileKey};
+use crate::screen::{DmScreen, Kind, New, QUICK_MOST, Tab, TabKey, TileKey};
 use crate::trackers::ActionRef;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FocusHandle, Window, div};
@@ -627,7 +627,8 @@ fn write(
             return placement::add(root, field.grid(), Some(kind), window, cx).map(Some);
         }
         (Field::AddSection(..), Some(kind)) => {
-            tabs::put(root, &field.tile().ok_or("No tile.")?, kind, window, cx)?;
+            let new = New::tab(&field.tile().ok_or("No tile.")?.tile, kind);
+            tabs::put(root, field.grid(), new, window, cx)?;
         }
         (Field::Tab(..), Some(kind)) => {
             let key = field.tab_key().ok_or("No tab.")?;

@@ -3,7 +3,7 @@ use super::settings::{self, Field, SettingsKind};
 use super::{acts_on, on_grid, taken, tiles::entries};
 use crate::gui::theme::{self, Density, MIN_TARGET, S, Type, UNDERLINE_WIDTH, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{ENTRY, ENTRY_LEAST, Kind, Span, Tab, TabKey, Tile, TileKey};
+use crate::screen::{ENTRY, ENTRY_LEAST, Kind, New, Span, Tab, TabKey, Tile, TileKey};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollHandle, Window, div,
     prelude::*, px,
@@ -68,23 +68,34 @@ pub(super) fn add(
     cx: &mut gpui::App,
 ) {
     if can_leave(root, key, window, cx) {
-        let added = put(root, key, kind, window, cx);
+        let new = New::tab(&key.tile, kind);
+        let added = put(root, &key.grid, new, window, cx);
         taken(root, added);
     }
 }
 
-/// Add a tab in front of the others.
+/// Add a tile, or a tab in front of the others, and answer the tile that shows it.
 pub(super) fn put(
     root: &mut SplatRoot,
-    key: &TileKey,
-    kind: Kind,
+    grid: &str,
+    new: New,
     window: &Window,
     cx: &gpui::App,
-) -> Result<(), String> {
-    let before = super::current_tab(root, key).map(|tab| tab.tab);
-    let added = root.app.screen.add_tab(key, kind, before)?;
-    super::select_tab(root, key, Some(added.tab), window, cx);
-    Ok(())
+) -> Result<TileKey, String> {
+    let key = TileKey {
+        grid: grid.to_owned(),
+        tile: new.tile().to_owned(),
+    };
+    let New::Tab { tab, .. } = &new else {
+        root.app.screen.add(grid, new, None)?;
+        return Ok(key);
+    };
+    let tab = tab.id.clone();
+    let before = super::current_tab(root, &key).map(|tab| tab.tab);
+    let shows = Some((key.clone(), before));
+    root.app.screen.add(grid, new, shows)?;
+    super::select_tab(root, &key, Some(tab), window, cx);
+    Ok(key)
 }
 
 pub(super) fn remove(

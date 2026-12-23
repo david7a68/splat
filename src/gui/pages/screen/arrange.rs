@@ -1,6 +1,6 @@
 //! Arrange: the DM moves, resizes, swaps, adds and removes the tiles of a grid.
 use super::settings::{self, Field, SettingsKind};
-use super::{GAP, Gauge, Titles, acts_on, on_grid, placement, tabs, viewport::Seen};
+use super::{GAP, Gauge, Titles, acts_on, on_grid, placement, tabs, viewport};
 use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{self, Grid, Kind, Place, Rect, ShownGrid, Span, TabKey, Tile, TileKey, Title};
@@ -20,10 +20,7 @@ pub(super) fn addable() -> [Kind; 9] {
         Kind::Due,
         Kind::CurrentScene,
         Kind::Rolls,
-        Kind::Section(screen::Section {
-            target: screen::Target::ThisSession,
-            heading: crate::sessions::WHAT_HAPPENED.to_owned(),
-        }),
+        Kind::Section(screen::Section::log()),
         Kind::Lookup,
     ]
 }
@@ -151,19 +148,27 @@ pub(super) fn set(
 
 /// Give back the view from before Arrange, and the keyboard to the tile that had it last.
 fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    for grid in root.pages.screen.loaded().grids.values_mut() {
-        grid.end_arrange();
+    let shown = super::shown(root);
+    let mut worked = None;
+    for (id, grid) in &mut root.pages.screen.loaded().grids {
+        let last = grid.end_arrange();
+        if shown.as_ref().is_some_and(|shown| shown.grid.id == *id) {
+            worked = last;
+        }
     }
-    let tile = super::shown(root).and_then(|shown| {
+    let tile = shown.and_then(|shown| {
         let grid = &shown.grid;
-        let seen = Seen::of(root, grid, window, cx);
-        let last = root.pages.screen.grid(&grid.id).active.take();
-        let last = last.and_then(|tile| grid.tile(&tile));
+        let before = root.pages.screen.grid(&grid.id).active.take();
+        let now = viewport::Scene::of(root, grid, window, cx).now;
+        let shows = |tile: &&&Tile| now.part(&tile.id) > 0;
         let tiles = grid.reading_order();
-        let titled = tiles.iter().find(|tile| seen.shows(tile.place));
-        let first = titled.or_else(|| tiles.iter().find(|tile| seen.overlaps(tile.place)));
-        let tile = last.or(first.or(tiles.first()).copied())?;
-        Some((shown.key(&tile.id), seen.overlaps(tile.place)))
+        let of = |id: Option<&String>| tiles.iter().find(|tile| Some(&tile.id) == id);
+        let tile = of(worked.as_ref())
+            .or_else(|| of(before.as_ref()).filter(shows))
+            .or_else(|| tiles.iter().find(|tile| now.titled(&tile.id)))
+            .or_else(|| tiles.iter().find(shows))
+            .or(tiles.first())?;
+        Some((shown.key(&tile.id), shows(&tile)))
     });
     match tile {
         // The view that came back stays while it has a part of the tile.
@@ -250,7 +255,7 @@ pub(super) fn band(
     let new_tile = tabs::Destination::NewTile(grid.clone());
     let add_tile = tabs::catalog(add_tile, new_tile, None, shown.grid.has_lookup(), cx);
     let add_tile = add_tile.item(empty);
-    let height = super::fit_rows(root, &shown.grid, window);
+    let height = super::fit_rows(root, &shown.grid, window, cx);
     let well = kit::stepper::well_for(window, 3);
     let range = i64::from(screen::RowHeight::LEAST)..=i64::from(screen::RowHeight::MOST);
     let height = height.get().into();

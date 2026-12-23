@@ -1056,14 +1056,12 @@ pub(crate) fn write_notes(
     if root.pages.screen.composing.is_some() {
         return false;
     }
-    let log = HeadingKey::of(crate::sessions::WHAT_HAPPENED);
     let (mut hidden, mut visible) = (Vec::new(), Vec::new());
     for (key, tile) in grid.tiles() {
         let selected = super::super::selected(root, &key, tile).map(|tab| tab.id.clone());
         for tab in &tile.tabs {
             if let Kind::Section(section) = &tab.kind
-                && section.target == Target::ThisSession
-                && HeadingKey::of(&section.heading) == log
+                && tab.kind.is_log()
             {
                 let shown = selected.as_ref() == Some(&tab.id);
                 let list = if shown { &mut visible } else { &mut hidden };

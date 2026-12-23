@@ -3041,12 +3041,18 @@ DM screen; a fight or a recording starts play without it.
   empty grid counts the starter's seven rows. The rows leave room for the fight strip and one line of results,
   so a result moves no tile; in Play an older result takes one more line. Arrange holds the count of rows from
   its start, so that a change of one tile leaves the others as they are. `Done` fits them again.
-- **A new tile or pin goes where the DM sees it** (`placement::best`), and no title leaves the view for it. Pin,
-  `Add tile` and `Add Current section tile` ask the same function. In this order, it takes free room or an empty
-  tile, a part of the tile with the most to spare, the front of a tile with pins (for a pin), or a new row for
-  which each tile gives some height. When no more rows fit the window, it takes a part of a tile that the DM
-  watches (Party, Current section, Fight, Lookup), else the front of another tile. It covers no watched tile and
-  not `What happened`.
+- **A new tile or pin goes where the DM sees it** (`placement::best`). Pin, `Add tile` and `Add Current section
+  tile` ask the same function. For each place it makes the act on a copy of the grid (`placement::outcome`) and
+  reads where the page then draws each tile: the fitted rows, the results and the scroll that shows the new tile,
+  or after Arrange the view that `Done` gives back. A change of the page's layout changes `viewport::Room::draw`
+  with it. The first difference between two places decides:
+  1. It covers no tile that the DM watches: Party, Current section, Fight, Lookup and the session's log.
+  2. The fewest titles go out of view or under the new tab. A pin may cover a pin.
+  3. The view stays where it is.
+  4. Party, Current section, Fight and Lookup keep their usual size.
+  5. The rows keep the most height, so the other tiles keep theirs.
+  6. It covers no pin, then takes no part of a tile: free room and an empty tile come first.
+  7. The new tile is whole in the view, then as large as can be.
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.`
 - **The band.** One `Read` row at the page's bottom edge, outside the grid's scroll, holds the grid names, the
   latest D&D Beyond roll and `Arrange`. While the names need more than a third of the width, the current name

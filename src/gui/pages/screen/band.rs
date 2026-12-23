@@ -184,7 +184,7 @@ fn dot(
         return button.into_any_element();
     };
     let id = ElementId::Name(format!("screen-preview-{at}").into());
-    let preview = preview(root, grid, label, grid_width, window);
+    let preview = preview(root, grid, label, grid_width, window, cx);
     kit::layer::attach(div().child(button), &id, false, preview).into_any_element()
 }
 
@@ -194,11 +194,12 @@ fn preview(
     label: String,
     grid_width: Pixels,
     window: &Window,
+    cx: &gpui::App,
 ) -> impl FnOnce(Pixels, Pixels) -> AnyElement + use<> {
     let titles = super::destinations(root, grid);
     let tiles = grid.reading_order().into_iter();
     let tiles = tiles.map(|tile| (tile.id.clone(), tile.place));
-    let rows = super::fit_rows(root, grid, window).px();
+    let rows = super::fit_rows(root, grid, window, cx).px();
     let (tiles, height) = super::tile_layout(tiles.collect(), grid_width, rows, false);
     let line = Type::Small.line_px() + theme::HAIRLINE_WIDTH * 2.0;
     let lines = tiles.iter().map(|(_, rect)| line / px(rect.height));

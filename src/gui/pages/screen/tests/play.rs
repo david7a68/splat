@@ -192,6 +192,23 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     let undo = undo_named(&mut shell, "Undo add");
     shell.click(&undo);
     file.expect_bytes(NO_LOOKUP.as_bytes(), "the exact file is back");
+
+    // Three tiles that fill the window: one gives two of its rows, and the others keep their size.
+    const THREE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "party" }] },
+        { "id": "fights", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "encounters" }] },
+        { "id": "clues", "col": 8, "row": 0, "cols": 4, "rows": 4, "tabs": [
+            { "id": "view", "kind": "section", "heading": "Clues" }] } ] } ] }"#;
+    let mut shell = at("screen-scene-three", crate::gui::WINDOW_SIZE);
+    harbour(&mut shell);
+    write_screen(&mut shell, THREE);
+    let tiles = |shell: &mut Shell| ["party", "clues"].map(|tile| tile_box(shell, tile));
+    let before = tiles(&mut shell);
+    shell.click("Add Current section tile");
+    let added = focused_tile(&mut shell).expect("the new tile");
+    let place = place_of(&mut shell, &added).unwrap();
+    assert_eq!((place.col, place.row, place.span.rows), (4, 2, 2));
+    assert_eq!(tiles(&mut shell), before, "the others keep their size");
 }
 
 #[test]

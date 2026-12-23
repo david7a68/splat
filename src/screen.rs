@@ -19,7 +19,7 @@ pub use splat_sessions_ui::resolved;
 #[cfg(test)]
 pub(crate) use store::ASKS_FOR_ITS_WAKE;
 pub(crate) use store::Follow;
-pub use store::{DmScreen, FILE, ShownGrid, TabKey, TileKey, Unreadable, View};
+pub use store::{DmScreen, FILE, New, ShownGrid, TabKey, TileKey, Unreadable, View};
 
 pub const MIN_GRID_WIDTH: f32 = 720.0;
 pub const COLUMNS: u16 = 12;
@@ -124,11 +124,6 @@ impl Tile {
         }
     }
 
-    pub fn of(place: Place, kind: Option<Kind>) -> Self {
-        let tabs = kind.map(|kind| Tab::new("view", kind));
-        Self::new(new_id(), place, tabs.into_iter().collect())
-    }
-
     pub fn tab(&self, id: &str) -> Option<&Tab> {
         self.tabs.iter().find(|tab| tab.id == id)
     }
@@ -183,7 +178,7 @@ impl Tile {
     }
 }
 
-fn new_id() -> String {
+pub fn new_id() -> String {
     crate::hermetic::new_uuid().to_string()
 }
 
