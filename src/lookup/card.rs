@@ -3,7 +3,7 @@
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;
-use crate::world::lines::{Kind, lines};
+use crate::world::lines::{Kind, lines, visible};
 use serde_yaml_ng::Value;
 use uuid::Uuid;
 
@@ -286,22 +286,21 @@ pub(super) fn result_line(item: &Item) -> String {
     }
 }
 
-/// The first words in the section of the heading with this number, as the outline has it. A
-/// heading in a quote has no section.
+/// The first words in the section of the heading with this number. The outline gives the text
+/// between its headings, so no heading can be part of the words.
 pub(super) fn line_under(item: &Item, heading: usize) -> Option<String> {
     let body = crate::world::edit::editor_body(&item.entry.body, &item.entry.name);
     let outline = crate::note_draft::headings::headings(body);
-    let own = outline.as_slice().get(heading)?;
-    // New words for a link can move a letter, but no line.
-    let row = |at: usize| body[..at].matches('\n').count();
-    let end = Some(outline.section_end(heading)).filter(|end| *end < body.len());
-    let inside = row(own.lines.end)..end.map_or(usize::MAX, row);
-    let headings: Vec<_> = outline.iter().map(|other| row(other.lines.start)).collect();
-    let first = item.lines.iter().find(|line| {
-        let at = line.source.number;
-        line.kind != Kind::Heading && inside.contains(&at) && !headings.contains(&at)
-    })?;
-    Some(shorten(&first.words()))
+    let shown = visible(body);
+    let all = outline.as_slice().get(heading..)?;
+    let end = outline.section_end(heading);
+    let inside = all.iter().take_while(|own| own.lines.start < end);
+    inside.enumerate().find_map(|(at, own)| {
+        let next = all.get(at + 1).map_or(body.len(), |next| next.lines.start);
+        let words = lines(&shown[own.lines.end..next], "", &Default::default());
+        let first = words.iter().find(|line| line.kind != Kind::Heading)?;
+        Some(shorten(&first.words()))
+    })
 }
 
 /// The first words of a session note or an event that the line of its facts does not say.

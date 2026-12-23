@@ -578,9 +578,12 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
             "# Gate\n\n## Room #3\n\nA.\n\n## Twice\n\nB.\n\n## Twice\n\nC.\n",
         ),
         ("Rules/Tide.md", "# Tide\n\n## Low water\n\nWalk.\n"),
+        ("Slip.png", ""),
         (
             "Toll.md",
-            "# Toll\n\nNorth gate, as in [[Session 1]].\n\nHarbour\n-------\n\nSouth gate.\n\n## Jetty\n\nSlipway\n-------\n\nEast gate.\n",
+            "# Toll\n\nNorth gate, as in [[Session 1]].\n\nHarbour\n-------\nSouth gate.\n\nThe ford is safe.\n\n## Jetty\n\n\
+             Slipway\n-------\n\n![[Slip.png]]\n\n[[Session 1]] ends at [[Hob (old)|the [east] gate]].\n\n\
+             ## Pier\n\n%% Mine.\n\n## Not here\n%%\nLast.\n",
         ),
         (
             "Bell.md",
@@ -599,10 +602,16 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         ("flodgate", "Keep.md", "Floodgate", "Rust."),
         ("room #3", "Gate.md", "Room #3", "A."),
         ("low water", "Rules/Tide.md", "Low water", "Walk."),
-        // A heading with a line under it in place of a number sign.
+        // A heading with a line under it in place of a number sign, with and without an empty line.
         ("harbour", "Toll.md", "Harbour", "South gate."),
         ("jetty", "Toll.md", "Jetty", ""),
-        ("slipway", "Toll.md", "Slipway", "East gate."),
+        (
+            "slipway",
+            "Toll.md",
+            "Slipway",
+            "Session 1: Crossing ends at the [east] gate.",
+        ),
+        ("pier", "Toll.md", "Pier", "Last."),
     ] {
         let mut lookup = lookup_in(index.clone(), &campaign);
         lookup.set_query(words);
