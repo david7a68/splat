@@ -386,7 +386,7 @@ impl SplatRoot {
             kit::pane_step::request(show.into(), window, cx);
         }
         app.route_rolls(ctx);
-        let preview = app.number_preview().map(|roll| roll.detail.as_str());
+        let preview = app.number_preview().map(|roll| roll.answer.as_str());
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
         kit::roll_link::show(ctx, preview, run.and_then(|run| run.card_roll()));
         app.route(ctx);

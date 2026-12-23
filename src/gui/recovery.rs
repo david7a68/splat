@@ -122,6 +122,9 @@ impl SplatRoot {
         let Self {
             app, pages, ctx, ..
         } = self;
+        if matches!(when, Checkpoint::Switch | Checkpoint::Close) {
+            pages.canvas.finish_text();
+        }
         app.recovery.next = frame_clock::now() + 1.;
         app.collect_drafts(pages, ctx);
         // A switch leaves the campaign's file, or with no campaign the one that has the Library's.

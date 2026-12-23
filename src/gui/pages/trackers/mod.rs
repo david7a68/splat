@@ -13,7 +13,7 @@ use crate::gui::theme::{
 use crate::gui::{SplatRoot, icons, kit};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{
-    Asked, AskedIn, Asking, DueRow, RULES_ROUTE, TrackerLine, line_actions, notice_id,
+    Asked, AskedIn, Asking, DueRow, RULES_ROUTE, RollKey, TrackerLine, line_actions, notice_id,
 };
 use crate::trackers::{Act, Dated, Definition, Notice, Trackers, clock_now};
 use gpui::{
@@ -34,6 +34,7 @@ enum Jump {
 #[derive(Default)]
 pub struct State {
     jump: Option<Jump>,
+    rolled: Option<RollKey>,
     more_folded: bool,
     find: String,
     /// The control that had the keyboard last. Ctrl+T resumes there, else in Search.
@@ -119,16 +120,16 @@ pub(crate) fn quick_button(button: kit::Button, width: Option<Pixels>) -> AnyEle
 }
 
 fn number_slot(window: &Window, field: kit::TextField, width: Pixels, focus: bool) -> gpui::Div {
+    let field = if width >= measure::amount_width(window) {
+        field.trailing(kit::secondary_text("Enter"))
+    } else {
+        field
+    };
     div()
         .flex_none()
         .w(width)
         .h(CONTROL_HEIGHT)
-        .child(
-            field
-                .trailing(kit::secondary_text("Enter"))
-                .tight()
-                .width(width),
-        )
+        .child(field.tight().width(width))
         .children(
             (focus && window.last_input_was_keyboard())
                 .then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
@@ -362,7 +363,9 @@ fn render_body(
             .py(S)
     });
     let drafts = form::drafts(root, window, cx);
+    let mut pending = root.app.encounters.pending_house_rules();
     let body = if let Some((title, words, button)) = setup(root, cx) {
+        let words = pending.take().unwrap_or_else(|| words.to_owned());
         let (state, id) = (&root.pages.trackers, ElementId::from("trackers-setup"));
         if state.resume.get() {
             state.last.replace(Some(id.clone()));
@@ -375,12 +378,18 @@ fn render_body(
     } else {
         body(root, window, cx)
     };
+    let pending = pending.map(|words| {
+        kit::Message::new(Tone::Info, words)
+            .small()
+            .action(rules_button(cx))
+    });
     let hold = &root.pages.trackers.hold;
     let (spare, view) = (hold.spare(), hold.scroll.bounds().size);
     let content = div()
         .px(sides)
         .pt(spare.max(px(0.0)))
         .pb(S)
+        .children(pending)
         .children(drafts)
         .child(body);
     let content = content.when(spare < px(0.0), |all| all.min_h(view.height - spare));
@@ -470,12 +479,14 @@ fn setup(
             form::new(cx),
         ));
     }
-    let button = kit::Button::secondary("trackers-rules", RULES_ROUTE)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.open_campaign(crate::CampaignTab::RunSettings)
-        }));
     let words = "Turn one on to see its trackers here.";
-    Some(("No house rules in play", words, button))
+    Some(("No house rules in play", words, rules_button(cx)))
+}
+
+fn rules_button(cx: &Context<SplatRoot>) -> kit::Button {
+    kit::Button::secondary("trackers-rules", RULES_ROUTE).on_click(kit::clicked(cx, |root| {
+        root.app.open_campaign(crate::CampaignTab::RunSettings)
+    }))
 }
 
 fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
@@ -500,6 +511,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
 
 fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let jump = root.pages.trackers.jump.take();
+    let rolled = root.pages.trackers.rolled.take();
     let readable = root.app.trackers.fault().is_none();
     let focus_field = readable && root.app.trackers.take_focus_asking(&HERE);
     let mut back = root.app.lookup.take_tracker_focus();
@@ -532,6 +544,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     }
     let view = View {
         trackers,
+        rolled,
         asking: trackers.asking(&HERE),
         focus_field,
         back,
@@ -563,7 +576,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .collect();
     let first = paused.is_none();
     if !due.is_empty() {
-        let heading = kit::group_heading("Due", due.len(), first);
+        let heading = kit::group_heading("Now due", due.len(), first);
         column = column.child(heading.when(first, |heading| heading.pt(S)));
     }
     let target = match jump {
@@ -742,8 +755,12 @@ fn due_row(
                 hold.visible.borrow_mut().insert(notice);
             }
         }));
-    let results = |lines: &[String]| {
-        let lines = lines.iter().cloned().map(kit::body_text);
+    let results = |lines: &[String], reveal: Option<usize>| {
+        let lines = lines.iter().enumerate().map(|(at, line)| {
+            kit::body_text(line.clone()).children(
+                (Some(at) == reveal).then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
+            )
+        });
         kit::v_flex().pl(L).children(lines)
     };
     let mut block = kit::v_flex().gap(XS).pb(XS);
@@ -756,7 +773,8 @@ fn due_row(
             move |root: &mut SplatRoot| {
                 let now = clock_now(&mut root.app.timeline);
                 let trackers = &mut root.app.trackers;
-                trackers.roll(&notice, &roll, automatic, now)
+                trackers.roll(&notice, &roll, automatic, now);
+                root.pages.trackers.rolled = Some(roll.key.clone());
             }
         };
         let button = kit::Button::quiet(roll_id, kit::field::roll_label(&typed, &roll.label))
@@ -783,14 +801,20 @@ fn due_row(
                 .on_enter(kit::on_act(cx, submit(false)));
             controls = controls.child(field);
         }
+        // A submitted die belongs to one notice, table and result number.
+        let reveal = view
+            .rolled
+            .as_ref()
+            .filter(|key| key.0 == roll.key.0 && key.1 == roll.key.1)
+            .map(|key| key.2);
         block = block
             .child(controls)
             .children(warned)
             .children(roll.notes.iter().cloned().map(kit::secondary_text))
-            .children((!roll.results.is_empty()).then(|| results(&roll.results)));
+            .children((!roll.results.is_empty()).then(|| results(&roll.results, reveal)));
     }
     if !row.other_results.is_empty() {
-        block = block.child(results(&row.other_results));
+        block = block.child(results(&row.other_results, None));
     }
     for (slot, (words, tick)) in row.checks.iter().enumerate() {
         let on = trackers.ticked(tick);
@@ -866,6 +890,7 @@ fn open_note(id: &str, note: uuid::Uuid, cx: &Context<SplatRoot>) -> kit::Button
 }
 
 struct View<'a> {
+    rolled: Option<RollKey>,
     trackers: &'a Trackers,
     asking: Option<&'a Asking>,
     focus_field: bool,
@@ -943,34 +968,41 @@ impl View<'_> {
             let name = title(&def.name).flex_1().min_w_0();
             block = block.child(row().child(name).children(history.take()));
         }
-        let indent = if grouped { L } else { px(0.0) };
         for line in lines {
             let value = self.value(key, def, *line, window, cx);
-            let line_row = row()
-                .pl(indent)
-                .child(title(line.unwrap_or(&def.name)).flex_1().min_w_0())
-                .child(value)
-                .child(match history.take() {
-                    Some(history) => history,
-                    None => div().flex_none().w(Density::Read.control()),
-                });
+            let actions = kit::wrapping_row()
+                .gap_x(if grouped { XS } else { S })
+                .gap_y(XS)
+                .children(self.actions(key, def, *line, window, cx));
+            let name = title(line.unwrap_or(&def.name)).min_w_0();
             let problem = self.asking.filter(|ask| {
                 matches!(&ask.asked, Asked::Value(at) if at.tracker == key && at.line.as_deref() == *line)
-            }).and_then(Asking::warning);
-            block = block
-                .child(line_row)
-                .children(problem.map(|why| warning(why.to_owned())));
-            if !def.quick.is_empty() {
-                block = block.child(
-                    kit::wrapping_row()
-                        .items_start()
-                        .pl(indent)
-                        .pb(XS)
-                        .gap_x(S)
-                        .gap_y(XS)
-                        .children(self.actions(key, def, *line, window, cx)),
-                );
-            }
+            }).and_then(Asking::warning).map(|why| warning(why.to_owned()));
+            let line_row = if grouped {
+                let controls = kit::flex_row()
+                    .items_start()
+                    .max_w_full()
+                    .gap(XS)
+                    .child(actions.min_w_0())
+                    .child(value);
+                kit::wrapping_row()
+                    .pl(XS)
+                    .gap(XS)
+                    .pb(XS)
+                    .child(name.flex_grow(1.0))
+                    .child(controls)
+                    .children(problem)
+            } else {
+                let heading = row()
+                    .child(name.flex_1())
+                    .child(value)
+                    .children(history.take());
+                kit::v_flex()
+                    .child(heading)
+                    .children(problem)
+                    .children((!def.quick.is_empty()).then(|| actions.items_start().pb(XS)))
+            };
+            block = block.child(line_row);
         }
         block
     }
@@ -992,7 +1024,28 @@ impl View<'_> {
             tracker: key.to_owned(),
             line: line.map(str::to_owned),
         };
-        let width = measure::amount_width(window);
+        let number = self.trackers.state.value(&self.trackers.rules, key, line);
+        let goal = def.goal.map(|goal| format!("/ {goal}"));
+        let width = if line.is_some() {
+            // A second press must still hit the same action when the value gains a digit.
+            let largest = def
+                .goal
+                .unwrap_or_default()
+                .unsigned_abs()
+                .max(number.unsigned_abs());
+            let digits = largest.to_string().len().max(4);
+            let suffix = goal.as_ref().map_or(px(0.), |goal| {
+                XS + kit::measure::width(window, Type::Small, goal)
+            });
+            kit::measure::digit_width(window, Type::Numeral) * digits as f32
+                + kit::measure::width(window, Type::Numeral, "-")
+                + suffix
+                + kit::measure::icon_width(window, Type::Body, icons::EDIT)
+                + XS
+                + FOCUS_WIDTH * 2.
+        } else {
+            measure::amount_width(window)
+        };
         let asking = self.asking;
         if let Some(ask) =
             asking.filter(|ask| matches!(&ask.asked, Asked::Value(line) if *line == this))
@@ -1004,18 +1057,16 @@ impl View<'_> {
             return number_slot(window, field, width, self.focus_field).into_any_element();
         }
         let c = colors();
-        let number = self.trackers.state.value(&self.trackers.rules, key, line);
-        let description = def
-            .goal
-            .map_or_else(|| number.to_string(), |goal| format!("{number} / {goal}"));
-        let goal = def.goal.map(|goal| format!("/ {goal}"));
+        let description = goal
+            .as_ref()
+            .map_or_else(|| number.to_string(), |goal| format!("{number} {goal}"));
         let button = kit::h_flex()
             .id(id.clone())
             .flex_none()
             .h(CONTROL_HEIGHT)
             .min_w(width)
             .justify_end()
-            .px(XS - FOCUS_WIDTH)
+            .when(line.is_none(), |button| button.px(XS - FOCUS_WIDTH))
             .border(FOCUS_WIDTH)
             .border_color(gpui::transparent_black())
             .rounded(RADIUS_CONTROL)
@@ -1071,18 +1122,21 @@ impl View<'_> {
                 );
             }
             let focus = self.state.stop(&id, window, cx);
-            let button = kit::Button::secondary(id, label)
+            let hint = format!("{label} · {}", action.effects);
+            let button = if line.is_empty() {
+                kit::Button::secondary(id, label).density(Density::Read)
+            } else {
+                kit::Button::quiet(id, label).small().compact()
+            };
+            let button = button
+                .suffix(action.suffix)
+                .hint(hint)
                 .track(&focus)
                 .name(reference.button_words(action.asks))
-                .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {
                     root.pages.trackers.hold.pressed.set(true);
                     root.app.trackers.press_quick(&reference, &HERE)
                 }));
-            let button = match action.effects {
-                Some(words) => button.hint(words),
-                None => button,
-            };
             quick_button(button, width)
         };
         actions.into_iter().map(one).collect()

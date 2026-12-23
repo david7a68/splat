@@ -5,11 +5,13 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::Page;
+use crate::encounter_run::Run;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::TypeFace;
 use crate::recording::Health;
 use gpui::px;
+use splat_campaign::file_batch::outside;
 use splat_content_ui::note_template::Date;
 
 const TITLE: &str = "Ash on the Road";
@@ -96,9 +98,20 @@ impl Shell {
     }
 
     #[track_caller]
-    fn expect_in_note(&mut self, part: &str, reason: &str) {
+    pub(crate) fn expect_in_note(&mut self, part: &str, reason: &str) {
         let note = note_words(self);
         assert!(note.contains(part), "{reason}: {part:?} in {note:?}");
+    }
+
+    /// The name that the Current section tile paints as its title.
+    #[track_caller]
+    pub(crate) fn section_title(&mut self) -> String {
+        let tile = self.expect_bounds("tile Current section", "the tile");
+        let title = self.expect_unclipped("tab Current section");
+        assert!(tile.contains(&title.center()), "in its own tile");
+        let words = self.texts().into_iter();
+        let words = words.filter(|(_, at)| title.contains(&at.center()));
+        words.map(|(words, _)| words).collect()
     }
 
     #[track_caller]
@@ -398,7 +411,8 @@ fn carry_whole_scenes_and_open_threads() {
     let planned = "- [ ] Ask [[Rowan]]\n- [ ] Cross";
     shell.replace_in_note(planned, &planned.replacen("[ ]", "[x]", 1));
     new_session(&mut shell, "Morning");
-    shell.click_through(&["Carry over", "Play session"]);
+    // The open form leaves the act in reach.
+    shell.click_through(&["Edit date", "Carry over", "Cancel", "Play session"]);
     let body = note_words(&mut shell);
     let plan = crate::sessions::section_text(&body, "Plan for tonight");
     assert_eq!(plan.as_deref(), Some(dusk), "once and whole");
@@ -1145,8 +1159,16 @@ fn a_form_creates_and_edits_a_session() {
     shell.replace_in("Number", "1");
     shell.replace_in("Date", "2026-02-29");
     shell.press("enter");
-    shell.expect_words("Enter a valid date as YYYY-MM-DD.");
-    shell.replace_in("Date", "2024-03-01");
+    shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
+    shell.replace_in("Date", "today");
+    shell.expect_words("Thursday 1 January 2026");
+    assert_eq!(shell.session_form().date, "today", "the words stay");
+    let template = shell.expect_unclipped("Session template");
+    shell.replace_in("Date", "20 december");
+    shell.expect_words("Sunday 20 December 2026");
+    shell.replace_in("Date", "march 1 2024");
+    shell.expect_words("Friday 1 March 2024");
+    assert_eq!(shell.expect_unclipped("Session template"), template);
     shell.press("down");
     assert_eq!(shell.session_form().date, "2024-02-29");
     shell.capture("session-notes__02-session-form__1200x800");
@@ -1180,7 +1202,7 @@ fn a_form_creates_and_edits_a_session() {
     let path = session_file(&mut shell);
     let note = shell.expect_unclipped("Note text");
     shell.replace_in("Edit date", "wrong");
-    shell.expect_words("Enter a valid date as YYYY-MM-DD.");
+    shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
     assert_eq!(
         shell.expect_unclipped("Note text"),
         note,
@@ -1195,7 +1217,8 @@ fn a_form_creates_and_edits_a_session() {
     shell.press("ctrl-q");
     assert!(!shell.has_target("Save and close"), "the date is not valid");
     shell.press("escape");
-    shell.replace_in("Date", "2026-03-04");
+    shell.replace_in("Date", "4 march");
+    shell.expect_words("Wednesday 4 March 2026");
     shell.press("ctrl-q");
     let read = || std::fs::read_to_string(&path).unwrap();
     let before = read();
@@ -1203,6 +1226,7 @@ fn a_form_creates_and_edits_a_session() {
     std::fs::write(&path, &outside).unwrap();
     shell.click("Save and close");
     assert_eq!(read(), outside);
+    assert_eq!(shell.session_form().date, "4 march", "the words stay");
     shell.expect_unclipped("Keep editing");
     std::fs::write(&path, before).unwrap();
     assert!(shell.click_to_close("Save and close"));
@@ -1606,9 +1630,11 @@ fn the_header_keeps_its_place_in_each_state() {
             shell.click("Edit date");
             assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
             shell.replace_in("Date", "wrong");
-            shell.expect_words("Enter a valid date as YYYY-MM-DD.");
+            shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
             assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
             shell.click("Cancel");
+            // The pictures show the page as the DM normally sees it.
+            shell.click("Dismiss this message");
         }
         shell.press("ctrl-\\");
         state(
@@ -1628,6 +1654,10 @@ fn the_header_keeps_its_place_in_each_state() {
         state(&mut shell, "played", "Played", &["Record", "Play session"]);
         let picker = shell.expect_unclipped("Session picker").center();
         shell.hint_at(picker, &format!("{label} (Ctrl+Shift+O)"));
+        // A session that was played takes the nearest day.
+        shell.click("Edit date");
+        shell.replace_in("Date", "20 december");
+        shell.expect_words("Saturday 20 December 2025");
     }
 }
 
@@ -2261,6 +2291,9 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     let typed = gong.replace("What happened", "XYWhat happened");
     shell.expect_note(&typed, "both letters");
     assert_eq!(panel_words(&mut shell), typed);
+    set_note(&mut shell, "## Plan\n\nAsh.");
+    shell.press("ctrl-home backspace");
+    shell.expect_note("Plan\n\nAsh.", "in a whole note no heading makes the part");
     set_note(&mut shell, &gong);
     // A load ends the panel's Undo. The app's own words are a step of it.
     shell.press("ctrl-end");
@@ -2282,6 +2315,12 @@ fn the_notes_panel_shows_one_part_of_the_note() {
     shell.type_text("A heron.");
     let added = renamed.replace("A bell.", "A bell.\n\nA heron.");
     shell.expect_note(&added, "under What happened");
+    // Backspace leaves a line that is not written yet.
+    let ash = "## What happened\n\n- Ash";
+    set_note(&mut shell, ash);
+    shell.press("ctrl-j ctrl-j backspace");
+    shell.type_text("en");
+    shell.expect_note(&format!("{ash}en"), "at the end of the item");
     shell.press("escape escape");
     assert!(!shell.notes_open());
 }
@@ -2447,6 +2486,36 @@ fn two_editors_share_one_draft() {
     shell.capture("session-two-editors__1920x1080");
     shell.click_through(&["Hide left panel", "Show left panel"]);
     assert_eq!(shell.inspect(|cx| left.caret(cx)), edited.len());
+    // A key in one editor changes the marks of several lines. The caret of the other stays in its
+    // word: `E‸lm`, and the first `E‸cho` of two.
+    let quote = "> Ash\n>\n> Elm\n>\n> Fir";
+    let echo = "> Echo\n>\n> > Echo";
+    let (under, parted) = ("Ash\n> Echo\n>\n> > Echo", "Ash\n\nEcho\n\n> Echo");
+    let open = "Ash\n> Oak\n>";
+    let (note, plain) = (
+        "> [!note] Cave\n> Echo\n>\n> > Echo",
+        "Cave\nEcho\n\n> Echo",
+    );
+    for (words, rest, from, key, after) in [
+        (quote, "lm\n", "> ", "backspace", "Ash\n\nElm\n\nFir"),
+        (echo, "cho\n", "> ", "backspace", "Echo\n\n> Echo"),
+        ("> 14\n> 11", "4\n", "> ", "backspace", "14\n11"),
+        ("> 🐉🐺\n> 🐺", "🐺\n", "> ", "backspace", "🐉🐺\n🐺"),
+        (under, "cho\n", "Ash\n> ", "backspace", parted),
+        (open, "ak", "Ash\n> ", "backspace", "Ash\n\nOak\n"),
+        (note, "cho\n", "> [!note] ", "backspace", plain),
+    ] {
+        set_note(&mut shell, words);
+        let at = words.find(rest).unwrap();
+        shell.update(|_, window, cx| left.set_caret(at, window, cx));
+        shell.focus_note_at(from.len());
+        for (key, words) in [(key, after), ("ctrl-z", words), ("ctrl-y", after)] {
+            shell.press(key);
+            shell.expect_note(words, key);
+            let at = shell.inspect(|cx| left.caret(cx));
+            assert!(words[at..].starts_with(rest), "{key}: {:?}", &words[at..]);
+        }
+    }
 }
 
 fn tab_to(shell: &mut Shell, target: &str) {
@@ -2989,7 +3058,7 @@ fn the_note_makes_and_links_world_entries() {
     assert_eq!(note_words(&mut shell), "Met [[Cinder Wolf]]");
     // Two notes with one name: the link names the one that the DM chose.
     shell.type_text(" [[bran");
-    shell.click_starting("Bran · World note · Places/Bran.md");
+    shell.click_starting("Bran · Places");
     shell.press("ctrl-s");
     let saved = review_saved_body(&mut shell);
     assert_eq!(saved, "Met [[Cinder Wolf]] [[Places/Bran|Bran]]");
@@ -3402,8 +3471,9 @@ fn resume_play_waits_for_the_dm() {
     let path = session_file(&mut shell);
     let words = "## Wharf\n\nThe anchor.\n\n## Ferry\n\nThe boat.\n";
     set_note(&mut shell, words);
-    shell.click_through(&["Play session", "id:play-current", "Ferry"]);
+    shell.click("Play session");
     add_current_scene(&mut shell);
+    shell.choose_menu("Sections", "Ferry");
     shell.expect_contains("The boat.");
     shell.click("Prep");
     new_session(&mut shell, "The landing");
@@ -3453,7 +3523,8 @@ fn resume_play_waits_for_the_dm() {
     shell.click_through(&["Play session", "id:play-question-play"]);
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
-    shell.click_through(&[resume, "id:play-current", "Ferry"]);
+    shell.click(resume);
+    shell.choose_menu("Sections", "Ferry");
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
     shell.expect_words("Last played");
@@ -3476,7 +3547,7 @@ fn resume_play_waits_for_the_dm() {
         "More actions for this session",
         "Switch play to this session",
     );
-    shell.click_through(&["id:play-current", "Ferry"]);
+    shell.choose_menu("Sections", "Ferry");
     let mut shell = shell.reopen(name);
     shell.click("DM screen");
     shell.click(resume);
@@ -3735,12 +3806,10 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.expect_no_target("Resume session", "the other campaign has no offer");
     campaign(&mut shell, first);
     shell.expect_words("Last played");
-    let bar = shell.expect_unclipped("Session 1: Ferry").bottom();
-    let twice = shell
-        .texts()
-        .into_iter()
-        .any(|(words, at)| words == "Session 1: Ferry" && at.top() < bar);
-    assert!(!twice, "the title is said once");
+    let bar = shell.expect_unclipped("Resume session").bottom();
+    let texts = shell.texts().into_iter();
+    let named = texts.filter(|(words, at)| words == "Session 1: Ferry" && at.top() < bar);
+    assert_eq!(named.count(), 1, "the bar has the name of the session once");
     shell.open_session(station);
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record", "Start recording"]);
@@ -3750,15 +3819,32 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.open_session(ferry);
     shell.click_through(&switch[..2]);
     shell.click("Resume fight");
-    let run = shell.read_run(|run| run.id());
     let mut shell = shell.reopen(name);
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");
     assert_eq!(shell.explicit_play(), None);
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
-    let mut events = timeline_events(&mut shell).into_iter();
-    let event = events.find(|event| event.run == Some(run)).unwrap();
-    assert!(event.is_in(ferry) && !event.is_in(station));
+    // It keeps it in a copy of its file too.
+    let (file, run) = shell.read_run(|run| (run.path().unwrap().to_owned(), run.id()));
+    outside::write(&file, std::fs::read_to_string(&file).unwrap() + "\n").unwrap();
+    shell.click("Next turn");
+    assert!(shell.poll_until(100, |shell| shell.read_run(Run::has_disk_conflict)));
+    shell.click("Save as a new file");
+    let copy = shell.read_run(|run| run.id());
+    assert_ne!(copy, run);
+    // It keeps it too when the DM takes its end back, and the way back to its play stays.
+    for undo in [true, false] {
+        shell.click_through(&["End fight…", "id:run-end-confirm"]);
+        if undo {
+            shell.click("Undo: end fight");
+            let destination = shell.read_app(|app| app.sessions.run_destination());
+            assert_eq!(destination, ferry, "the end is taken back");
+        }
+        let mut events = timeline_events(&mut shell).into_iter();
+        let event = events.find(|event| event.run == Some(copy)).unwrap();
+        assert!(event.is_in(ferry) && !event.is_in(station));
+        let offer = shell.read_app(|app| app.sessions.resume_offer().map(|place| place.session));
+        assert_eq!(offer, ferry);
+    }
 
     // A fight that started before any note exists takes the first note.
     let name = "resume-first-note";

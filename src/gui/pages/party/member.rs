@@ -3,12 +3,11 @@
 use super::{bar, sheet};
 use crate::gui::theme::{READER_MEASURE, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::rolls::RollSource;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled};
 use splat_party::party_bar::known;
 use uuid::Uuid;
 
-/// The words under a member's name: the last roll from the sheet, else the class and level.
+/// The class and level, under a member's name.
 pub(crate) fn line(root: &SplatRoot, note: Uuid) -> Option<String> {
     let party = &root.app.party;
     let (at, id) = party.member_of(note)?;
@@ -16,9 +15,7 @@ pub(crate) fn line(root: &SplatRoot, note: Uuid) -> Option<String> {
         let (class, level) = (&member.facts.class, member.facts.level);
         return Some(splat_party_page::classes_and_level(class, level));
     }
-    let record = party.sheet(&id)?;
-    let roll = RollSource::sheet_preview(&root.ctx, record).map(|roll| roll.total);
-    Some(roll.unwrap_or_else(|| splat_party_page::class_line(record)))
+    party.sheet(&id).map(splat_party_page::class_line)
 }
 
 /// The lines that a tile has while the DM arranges the grid.

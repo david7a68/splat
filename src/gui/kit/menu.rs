@@ -889,11 +889,16 @@ impl MenuButton {
         self.made = Some(Box::new(make));
         self
     }
+
+    /// For items that need the app: build them only when this is true.
+    pub fn is_open(&self, window: &Window, cx: &App) -> bool {
+        is_open(&self.id, window, cx)
+    }
 }
 
 impl RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, window, cx);
+        let open = self.is_open(window, cx);
         let id = self.id.clone();
         let toggle =
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);

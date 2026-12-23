@@ -4,6 +4,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 mod arrange;
+mod current;
 mod drafts;
 mod encounters;
 mod entries;
@@ -377,8 +378,13 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
 
 /// Tab from the tile of the key `tile` to its control `name`.
 fn tab_to(shell: &mut Shell, tile: &str, name: &str) {
+    tab_within(shell, 8, tile, name);
+}
+
+/// As `tab_to`, for a control that is up to `stops` stops from the tile.
+fn tab_within(shell: &mut Shell, stops: usize, tile: &str, name: &str) {
     shell.press(tile);
-    for _ in 0..8 {
+    for _ in 0..stops {
         shell.press("tab");
         let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
         if focused.is_some() && focused == shell.bounds(name) {

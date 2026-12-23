@@ -44,6 +44,7 @@ pub mod key {
         TIMELINE_FAILED = "timeline-failed";
         TRACKER_CHOICES = "tracker-choices";
         TRACKER_FORMS = "tracker-forms";
+        CANVAS_TEXT = "canvas-text";
         WORLD_ANSWER = "world-answer";
         WORLD_ANSWERS_KEPT = "world-answers-kept";
         WORLD_FORM = "world-form";

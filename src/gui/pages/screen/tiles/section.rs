@@ -94,13 +94,13 @@ impl NoteDraft {
 
 /// A reader follows the exact file: a sync copy can share its id.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum NoteId {
+pub(super) enum NoteId {
     Draft(NoteDraft),
     Read(NoteFile),
 }
 
 #[derive(PartialEq)]
-enum Reading {
+pub(super) enum Reading {
     Pin(NoteId, String),
     /// Two live headings can share one name, so the scene keeps its place in the outline.
     Live(planner::Scene),
@@ -541,7 +541,7 @@ fn scroll_for(room: &mut Room, now: Reading) -> gpui::ScrollHandle {
     state.body.clone()
 }
 
-fn reader(
+pub(super) fn reader(
     room: &mut Room,
     reading: Reading,
     text: kit::TileProse,
@@ -565,7 +565,7 @@ fn reader(
 
 /// The error says why the note does not change. Words that changed under the press draw again
 /// first, and the DM presses again.
-fn tick_scene(
+pub(super) fn tick_scene(
     root: &mut SplatRoot,
     session: Uuid,
     revision: BodyRevision,
@@ -595,7 +595,7 @@ fn tick_scene(
 }
 
 /// A press on a task in a tile that reads: `act` changes the note, or says why it cannot.
-fn on_task(
+pub(super) fn on_task(
     room: &Room,
     prose: kit::TileProse,
     act: impl Fn(
@@ -610,38 +610,6 @@ fn on_task(
         super::super::taken(root, done);
     });
     prose.on_task_press(move |task, window, cx| press(&task, window, cx))
-}
-
-pub(super) fn current_scene(room: &mut Room) -> View {
-    let section = match planner::live_section(room.root, room.cx) {
-        Ok(section) => section,
-        Err(planner::LiveIssue::NoSession) => return stopped(room, Stop::NoSession),
-        Err(planner::LiveIssue::Note(words)) => return View::empty(words, open_session(room)),
-        Err(planner::LiveIssue::Choice(words)) => return View::empty(words, None),
-    };
-    if room.arranging {
-        return View::body(Body::Content(room.preview(&section.words[section.body])));
-    }
-    let (session, revision) = (section.scene.session, section.revision);
-    let mut prose = kit::TileProse::new(room.id(&format!("scene-{session}")), section.words);
-    if let Some(note) = room.root.app.sessions.gv_note_of(session)
-        && let Some(file) = sessions::note::document(&room.root.app.campaigns, &note.path)
-    {
-        prose = prose.note(note.label(), file);
-    }
-    let prose = on_task(room, prose, move |root, act, cx| {
-        tick_scene(root, session, revision, act, cx)
-    });
-    let text = reader(room, Reading::Live(section.scene), prose, section.body);
-    let title = kit::text::one_line(Type::Strong, theme::colors().text, section.label.clone());
-    let name = format!("Current scene · {}", section.label);
-    let header = kit::h_flex().gap(theme::S);
-    let header = header.child(kit::target(title.min_w_0().flex_1(), name));
-    let mut column = kit::v_flex().gap(theme::XS).child(header).child(text);
-    if let Some(reminder) = section.reminder {
-        column = column.child(kit::rule()).child(reminder);
-    }
-    View::body(Body::Content(column.into_any_element()))
 }
 
 pub(super) fn view(room: &mut Room, section: &Section) -> View {
@@ -821,8 +789,10 @@ fn open_note(
             let (found, _) = found(root, &from, &section.heading, &source, cx);
             let sessions = &mut root.app.sessions;
             let opened = sessions.gv_go_to_note(session);
-            if let (Ok(()), Found::Words(range)) = (opened, found) {
-                sessions.gv_show_in_note(range.start);
+            if let (Ok(()), Found::Words(Range { start, .. }) | Found::Empty { at: start, .. }) =
+                (opened, found)
+            {
+                sessions.gv_write_under(start);
             }
             let opened = opened.map_err(str::to_owned);
             if super::super::taken(root, opened).is_some() {
@@ -982,7 +952,7 @@ pub(super) fn shown_session(room: &mut Room) -> Result<Uuid, View> {
     })
 }
 
-fn open_session(room: &Room) -> Option<AnyElement> {
+pub(super) fn open_session(room: &Room) -> Option<AnyElement> {
     let open = room.link("open-page", "Open Session", |root, _, cx| {
         planner::show_session(root, cx);
     });

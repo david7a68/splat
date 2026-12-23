@@ -1,4 +1,4 @@
-use crate::gui::kit::{self, WithTooltip};
+use crate::gui::kit::{self, markdown::Host};
 use crate::gui::theme::{
     HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt,
     TypeFace, XS, colors,
@@ -36,8 +36,10 @@ impl Roll<'_> {
             _ => self.view.tip.join("\n"),
         };
         let inspired = self.ctx.is_some_and(crate::rolls::inspired);
-        let element = kit::roll_link::bind(element, id.clone(), ask, None, inspired);
-        Tile::with_rules(id, element, self.view, Some(hint))
+        Tile {
+            roll: Some((ask, inspired)),
+            ..Tile::with_rules(id, element, self.view, Some(hint))
+        }
     }
 }
 
@@ -68,6 +70,8 @@ pub struct Tile {
     focus: Option<gpui::FocusHandle>,
     take_keyboard: bool,
     card: Option<kit::link_card::Subject>,
+    tip: Option<String>,
+    roll: Option<(crate::rolls::Ask, bool)>,
 }
 
 impl Tile {
@@ -88,10 +92,12 @@ impl Tile {
         }
         Self {
             id,
-            element: element.with_tooltip(tip.join("\n\n")),
+            element,
             focus: None,
             take_keyboard: false,
             card: None,
+            tip: Some(tip.join("\n\n")),
+            roll: None,
         }
     }
 
@@ -128,6 +134,8 @@ impl Tile {
                 display,
                 preview,
             }),
+            tip: None,
+            roll: None,
         }
     }
 }
@@ -147,6 +155,23 @@ impl gpui::RenderOnce for Tile {
                 (element, focus)
             }
         };
+        // The answer stands beside the tile, in place of what hover says.
+        let (element, answer) = match self.roll {
+            Some((ask, inspired)) => {
+                let answer = cx.try_global::<Host>();
+                let answer = answer
+                    .and_then(|host| kit::roll_link::result(Some(&host.0), &focus, &ask.link));
+                let key = (ask.roller.is_none() && ask.answers()).then(|| focus.clone());
+                let id = self.id.clone();
+                let element = kit::roll_link::bind(element, id, ask, key, inspired);
+                (element, answer)
+            }
+            None => (element, None),
+        };
+        if let Some(answer) = answer {
+            return element.child(answer);
+        }
+        let element = element.when_some(self.tip, kit::tooltip::above);
         let Some(card) = self.card else {
             return element;
         };
@@ -227,21 +252,21 @@ pub fn spell<'a>(
             None => (roll.view.detail.as_str(), None),
         };
         let words = |words: String| kit::text(Type::Small, c.accent, words);
-        let label = words(format!("{branch}{verb} {bonus}"));
-        let label = kit::roll_link::roll_label(label);
+        let part = |text: String| kit::roll_link::roll_label(words(text)).max_w_full();
         let line = kit::wrapping_row()
             .id(roll_id.clone())
             .min_h(MIN_TARGET)
             .mx(HAIRLINE_WIDTH)
             .px(S - HAIRLINE_WIDTH)
+            .pb(XS)
             .justify_between()
             .gap_x(XS)
             .cursor_pointer()
             .hover(|s| s.bg(c.selected))
             .role(gpui::Role::Button)
             .aria_label(format!("{verb} {}", roll.view.label))
-            .child(label.max_w_full())
-            .children(damage.map(|damage| words(damage).max_w_full()));
+            .child(part(format!("{branch}{verb} {bonus}")))
+            .children(damage.map(part));
         let line = kit::target(line, name.clone());
         if !reader {
             roll.view.name.clone_from(&view.name);

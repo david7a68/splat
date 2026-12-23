@@ -65,25 +65,23 @@ impl Form {
         self.words() != self.opened.each_ref().map(String::as_str)
     }
 
-    pub fn owner(&self) -> Option<Uuid> {
-        self.editing.as_ref().map(|note| note.id)
+    fn date_changed(&self) -> bool {
+        let [_, _, opened, _] = &self.opened;
+        self.date != *opened
     }
 
-    fn check(&self, templates: &[Template]) -> Result<u32, &'static str> {
-        let number = self.number.trim().parse();
-        let number = number.map_err(|_| "Enter the session number as a whole number.")?;
-        if Date::parse(&self.date).is_none() {
-            return Err("Enter a valid date as YYYY-MM-DD.");
+    /// The day that the date names. Without a year it is the nearest one, or with `to_come` the
+    /// next. A date that the DM did not change is what the note says: Splat guesses nothing in it.
+    fn day(&self, to_come: bool) -> Option<Date> {
+        if !self.date_changed() {
+            return Date::parse(&self.date);
         }
-        if self.editing.is_none() && !templates.is_empty() {
-            let template = templates.iter().find(|t| t.name == self.template);
-            let template =
-                template.ok_or("The chosen template is gone from the folder. Choose another.")?;
-            if template.body.is_err() {
-                return Err("Try again or choose another template.");
-            }
-        }
-        Ok(number)
+        let today = Date::parse(&crate::hermetic::today())?;
+        Date::typed(&self.date, today, to_come)
+    }
+
+    pub fn owner(&self) -> Option<Uuid> {
+        self.editing.as_ref().map(|note| note.id)
     }
 
     fn label(&self) -> String {
@@ -146,7 +144,7 @@ impl Sessions {
         let Some(form) = &self.form else {
             return Ok(None);
         };
-        let number = form.check(&self.templates)?;
+        let number = self.check_form(form)?;
         let folder = self.folder.as_ref().filter(|_| form.editing.is_none());
         Ok(folder.map(|folder| {
             let path = super::super::note_path(folder, number, &form.title);
@@ -155,17 +153,48 @@ impl Sessions {
         }))
     }
 
-    /// Why the fields in the header cannot be saved.
-    pub fn details_fault(&self) -> Option<&'static str> {
-        let fault = self.form_ready().err();
-        fault.filter(|_| self.gv_editing_details())
+    /// A planned session takes the next `3 january`, and each other one the nearest.
+    pub fn form_day(&self, form: &Form, book: &Book) -> Option<Date> {
+        let planned = |id| self.stage(id, book) == Some(play::Stage::Planned);
+        form.day(form.owner().is_none_or(planned))
     }
 
-    pub fn gv_step_date(&mut self, forward: bool) {
-        if let Some(form) = &mut self.form
-            && let Some(date) = Date::parse(&form.date)
-        {
-            form.date = date.stepped(forward);
+    fn check_form(&self, form: &Form) -> Result<u32, &'static str> {
+        let number = form.number.trim().parse();
+        let number = number.map_err(|_| "Enter the session number as a whole number.")?;
+        if form.day(false).is_none() {
+            return Err(match form.date_changed() {
+                true => "Enter a date such as 3 January or 2027-01-03.",
+                false => "The date in the note is not a valid day. Enter one such as 2027-01-03.",
+            });
+        }
+        if form.editing.is_none() && !self.templates.is_empty() {
+            let template = self.templates.iter().find(|t| t.name == form.template);
+            let template =
+                template.ok_or("The chosen template is gone from the folder. Choose another.")?;
+            if template.body.is_err() {
+                return Err("Try again or choose another template.");
+            }
+        }
+        Ok(number)
+    }
+
+    /// The line under the fields in the header: why they cannot be saved, or the day of a date that
+    /// the DM changed.
+    pub fn details_line(&self, book: &Book) -> Option<Result<String, &'static str>> {
+        let form = self.form.as_ref().filter(|_| self.gv_editing_details())?;
+        if let Err(why) = self.check_form(form) {
+            return Some(Err(why));
+        }
+        let day = self.form_day(form, book).filter(|_| form.date_changed());
+        day.map(|day| Ok(day.words()))
+    }
+
+    pub fn gv_step_date(&mut self, forward: bool, book: &Book) {
+        let day = self.form.as_ref();
+        let day = day.and_then(|form| self.form_day(form, book));
+        if let (Some(form), Some(day)) = (&mut self.form, day) {
+            form.date = day.stepped(forward);
         }
     }
 
@@ -272,13 +301,15 @@ impl Sessions {
         {
             self.templates = list_templates(folder);
         }
-        let Ok(number) = form.check(&self.templates) else {
+        let ready = self.check_form(&form).ok();
+        let Some((number, day)) = ready.zip(self.form_day(&form, book)) else {
             self.form = Some(form);
             return;
         };
+        let day = day.0.to_string();
         let made = match form.editing.clone() {
-            Some(note) => self.save_details(note, &form, number),
-            None => self.create_session(&form, number),
+            Some(note) => self.save_details(note, &form, number, &day),
+            None => self.create_session(&form, number, &day),
         };
         let id = match made {
             Ok(id) => id,
@@ -305,7 +336,13 @@ impl Sessions {
         }
     }
 
-    fn save_details(&mut self, mut note: Note, form: &Form, number: u32) -> Result<Uuid, String> {
+    fn save_details(
+        &mut self,
+        mut note: Note,
+        form: &Form,
+        number: u32,
+        day: &str,
+    ) -> Result<Uuid, String> {
         let current = self.gv_note_of(note.id).cloned();
         let current = current
             .filter(|current| current.also.is_empty() || current.path == note.path)
@@ -315,12 +352,12 @@ impl Sessions {
         if self.gv_locked() {
             return Err("Choose what to do with the unsaved notes first.".to_owned());
         }
-        update_details(&note, &form.title, &form.date, number, self.campaign_name())?;
+        update_details(&note, &form.title, day, number, self.campaign_name())?;
         self.draft = None;
         Ok(note.id)
     }
 
-    fn create_session(&mut self, form: &Form, number: u32) -> Result<Uuid, String> {
+    fn create_session(&mut self, form: &Form, number: u32, day: &str) -> Result<Uuid, String> {
         let folder = self.folder.as_ref().ok_or("No session folder.")?;
         let template = self.templates.iter().find(|t| t.name == form.template);
         let template = match template.map(|template| &template.body) {
@@ -330,7 +367,7 @@ impl Sessions {
         let new = NewNote {
             number,
             title: &form.title,
-            date: form.date.trim(),
+            date: day,
             campaign: self.campaign_name(),
             template,
         };
@@ -561,7 +598,7 @@ impl Sessions {
                 self.other_forms.is_empty()
                     && owner.is_some()
                     && form.owner() == owner
-                    && form.check(&self.templates).is_ok()
+                    && self.check_form(form).is_ok()
             }),
             _ => (self.edited_files()).any(|(of, draft)| of == item && draft.can_save()),
         }

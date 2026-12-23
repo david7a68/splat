@@ -76,6 +76,7 @@ pub struct PlanNames {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DetailReveal {
     Length,
+    Checks,
     Notes(usize),
     Check(usize),
 }
@@ -395,6 +396,8 @@ impl TimelinePage {
         };
         if let Err(words) = done {
             self.checks.failed(&act, words);
+        } else if matches!(act, checks::Act::Choose(Some(_))) {
+            self.reveal_detail = Some((id.to_owned(), DetailReveal::Checks));
         } else if act == checks::Act::Start {
             let empty = |at: &usize| book.events()[*at].duration.trim().is_empty();
             let empty = book.position(id).filter(empty);

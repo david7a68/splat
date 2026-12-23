@@ -232,7 +232,7 @@ fn statuses(
             .when_some(hint, |line, hint| line.hint(hint));
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
-    let roll = app.rail_roll(&root.ctx);
+    let roll = app.number_preview().cloned();
     facts = facts.children(drafts(root, window, cx));
     if let Some(roll) = roll {
         let status = Status::new(icons::DICE, roll.total, c.accent);

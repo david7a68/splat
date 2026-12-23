@@ -226,7 +226,7 @@ fn panel_sections(
     let note = kit::note_editor::KEYS;
     all.push(
         Section::in_field("In a note", "a note’s words have the keyboard", note)
-        .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down. Ctrl+Alt+Down adds a row below."),
+        .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab goes to the next cell, Shift+Tab goes back and Enter goes down. In the last cell or row they add a row. Enter in an empty last row takes it away and goes on below the table."),
     );
     all
 }

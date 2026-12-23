@@ -78,6 +78,7 @@ impl Site {
                         && app.trackers.shows_event(id)
                     || plan && !group && app.timeline.shows_act(owner, session)
                     || app.page == Sessions && !plan && app.sessions.event_act == Some(id)
+                    || app.page == Party && app.shows_rest(&crate::rests::AskedIn::Party, id)
                     || app.page == Screen && pages::screen::shows_rest(root, id),
             ),
             On(Sessions) => {
@@ -318,6 +319,9 @@ impl SplatRoot {
             && (self.app.party.reader.inventory.writing() || self.app.campaign_content.applying())
         {
             return Some("The change is still being saved.".into());
+        }
+        if !fight {
+            self.pages.canvas.finish_text();
         }
         let entries = STORES.iter().filter_map(|(site, visit)| {
             if fight && !matches!(site, Fight) {

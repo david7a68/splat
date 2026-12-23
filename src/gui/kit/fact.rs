@@ -4,8 +4,6 @@ use std::fmt::Display;
 
 pub use crate::design::fact::words;
 
-const AFTER_DOT: &str = "·\u{a0}";
-
 /// The label is quiet, so the eye lands on the value beside it.
 pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
     let quiet = HighlightStyle::color(colors().muted);
@@ -22,7 +20,7 @@ fn line_words(label: &str, values: impl IntoIterator<Item = impl Display>) -> St
 }
 
 pub(super) fn keep_dots(words: &str) -> String {
-    words.replace("· ", AFTER_DOT)
+    words.replace(" ·", "\u{a0}·")
 }
 
 pub fn secondary_summary(words: String) -> Div {
@@ -33,12 +31,14 @@ pub fn secondary_summary(words: String) -> Div {
     let mut previous = "";
     for word in words.split(' ') {
         if !line.is_empty() {
-            let joined = previous == "·"
-                || previous.ends_with(':')
-                || (word != "·" && previous.parse::<u64>().is_ok());
+            let joined = word == "·" || previous.ends_with(':') || previous.parse::<u64>().is_ok();
             line.push(if joined { '\u{a0}' } else { ' ' });
         }
-        line.push_str(word);
+        // A measure such as `30-ft` stays on one line.
+        match word.starts_with(|c: char| c.is_ascii_digit()) {
+            true => line.push_str(&word.replace('-', "\u{2011}")),
+            false => line.push_str(word),
+        }
         previous = word;
     }
     super::secondary_text(line)

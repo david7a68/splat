@@ -387,9 +387,9 @@ pub(super) fn landing(
 }
 
 fn hovered(layout: &geometry::Layout, cards: &[Card], at: P) -> Option<usize> {
-    cards
-        .iter()
-        .rposition(|card| card.note() && layout.rect(card).dilate(theme::MIN_TARGET).contains(&at))
+    cards.iter().rposition(|card| {
+        card.editable() && layout.rect(card).dilate(theme::MIN_TARGET).contains(&at)
+    })
 }
 
 pub(super) fn handles(
@@ -413,7 +413,7 @@ pub(super) fn handles(
     let target = theme::MIN_TARGET;
     let square = size(target, target);
     for (n, card) in cards.iter().enumerate() {
-        if !card.note() || (Some(n) != hot && tab.selected() != Some(&card.id)) {
+        if !card.editable() || (Some(n) != hot && tab.selected() != Some(&card.id)) {
             continue;
         }
         let rect = layout.rect(card);
@@ -835,7 +835,7 @@ pub(super) fn bar(
         (line.label, (None, Vec::from(buttons)))
     } else {
         let id = tab.selected()?;
-        let card = tab.board.card(id).filter(|c| c.note())?;
+        let card = tab.board.card(id).filter(|c| c.editable())?;
         let at = cards
             .iter()
             .filter(|card| page::chosen(root, &card.id))

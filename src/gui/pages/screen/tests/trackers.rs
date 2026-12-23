@@ -282,8 +282,8 @@ fn quick_actions_are_chosen_in_order_and_kept_as_a_draft() {
             .collect::<Vec<_>>()
     };
     let (enter, reach) = (
-        "Enter room · Elapsed race time",
-        "Reach Kitchens seal · Elapsed race time",
+        "Enter room · Elapsed race time +10",
+        "Reach Kitchens seal · Elapsed race time +10",
     );
     shell.press("alt-4");
     shell.click("Change actions…");
@@ -367,7 +367,7 @@ fn a_new_quick_actions_tile_keeps_its_draft() {
     let empty = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[]}]}"#;
     write_screen(&mut shell, empty);
     shell.click_through(&["Arrange", "Add tile", "Quick actions"]);
-    shell.click("Enter room · Elapsed race time");
+    shell.click("Enter room · Elapsed race time +10");
     let mut shell = shell.reopen(name);
     shell.expect_index();
     shell.click_through(&[

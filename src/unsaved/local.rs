@@ -1,5 +1,5 @@
 //! The drafts that only this computer holds, with no editor on screen.
-use super::{Work, key};
+use super::{Lock, Work, key};
 use crate::gui::{SplatRoot, pages};
 use crate::library::{Library, WaitingSource};
 use crate::{Page, Splat, recovery::File};
@@ -118,6 +118,30 @@ impl SplatRoot {
             rows.push(local(key::TRACKER_CHOICES, "", name, "Trackers", open));
         }
         let index = app.lookup.index();
+        for card in pages.canvas.text_drafts(campaign) {
+            let (board, id) = (card.board.clone(), card.id.clone());
+            let title: String = card
+                .words
+                .lines()
+                .next()
+                .unwrap_or("Empty card")
+                .chars()
+                .take(48)
+                .collect();
+            let key = format!("{board}/{id}");
+            let name = format!("Text card · {board} · {title}");
+            let work = local(key::CANVAS_TEXT, key, name, "World", move |root| {
+                pages::canvas::State::review_text(root, &board, &id);
+            });
+            // The open card saves itself. Another one has words that its file did not take.
+            let stuck = !pages.canvas.saves_itself(card);
+            let lock = if stuck { work.lock } else { Lock::Writes };
+            rows.push(Work {
+                stuck,
+                lock,
+                ..work
+            });
+        }
         for draft in pages.world.thread_drafts(campaign) {
             let (_, entry, session) = draft;
             let item = index

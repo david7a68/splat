@@ -95,6 +95,7 @@ Manage coins, move existing items and create custom items on D&D Beyond.
 1. In **Party**, select **New character** and type the name.
 2. Check the level and enter **Armor class** and **Maximum HP**. You can also enter the
    initiative modifier and passive scores. Select **Guest** for a player who joins for the day.
+   To leave an empty form, press Escape.
 3. Select **Save character** or press Ctrl+S. Splat saves the note in `Characters`.
 
 Select **Delete character** to remove the note. Undo in the Party footer puts it back.
@@ -112,8 +113,9 @@ first. In the Session party bar, select a name to open that character. If the ba
    **Find member** to search by name, class or condition.
    **Fight** shows conditions in the open fight. **Sheet** shows the last read from D&D Beyond.
 2. Choose **Sync** to see when Splat last read the sheet, whether you can
-   edit it, and which changes need review. While combat sync is on, **Read now** reads
-   this sheet. The tab and its open sections stay open when you select another character.
+   edit it, and which changes need review. When you are signed out or combat sync is off, it
+   shows the values from the last read. The tab and its open sections stay open when you
+   select another character.
    In Lookup and on the DM screen, a party member has the same numbers as on **Party**. The line
    under them says whether the HP is from the open fight or from the sheet, and when Splat last
    read the sheet. **Open in Party** goes to the character.

@@ -95,12 +95,14 @@ fn the_page_in_each_state_of_play() {
     shell.expect_unclipped(play);
     shell.capture("play-state__beside-notes__960x1080");
     shell.press("ctrl-j");
+    write_screen(&mut shell, super::current::TILES);
     let party = shell.expect_unclipped("tile Party");
     shell.click(play);
     let now = shell.expect_unclipped("tile Party");
     assert_eq!(now, party, "no tile moves when play starts");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
-    shell.click_through(&["id:play-current", "Open threads", "Prep"]);
+    super::current::take(&mut shell, "wide", "Open threads");
+    shell.click("Prep");
     shell.expect_words("In play");
     shell.expect_unclipped("Return to play");
     shell.capture("play-state__in-play__960x1080");
@@ -110,8 +112,11 @@ fn the_page_in_each_state_of_play() {
     shell.expect_words("Play of “Session 1: Harbor raid” ended.");
     shell.capture("play-state__ended__960x1080");
     // A look at another section before play does not change what the Undo gives back.
-    let look = ["DM screen", "id:play-current", "Secrets and clues"];
-    shell.click_through(&look);
+    let look = |shell: &mut Shell| {
+        shell.click("DM screen");
+        super::current::take(shell, "wide", "Secrets and clues");
+    };
+    look(&mut shell);
     shell.click("Session");
     shell.click("Resume play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
@@ -130,7 +135,7 @@ fn the_page_in_each_state_of_play() {
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
 
     // It was played, and its date is past: both Play buttons ask, also with an open form.
-    shell.click_through(&look);
+    look(&mut shell);
     shell.click_through(&["Session", play]);
     shell.expect_contains("Its date is 2025-12-24.");
     shell.press("escape");
@@ -151,7 +156,8 @@ fn the_page_in_each_state_of_play() {
     shell.click_through(&["Play session", "Play again"]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
     let kept = section(&mut shell);
-    assert_eq!(kept.as_deref(), Some(look[2]), "play starts with that look");
+    let taken = Some("Secrets and clues");
+    assert_eq!(kept.as_deref(), taken, "play starts with that look");
     shell.click("End play");
     shell.expect_unclipped("Resume play");
     open(&mut shell, storm);
@@ -235,13 +241,13 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     shell.update_app(|app| app.sessions.gv_note_set(&note));
     shell.click("Play session");
     write_screen(&mut shell, LAYOUT);
-    shell.click("Show current section");
+    shell.click("tab Current section");
     shell.expect_index();
     let link = link_named(&mut shell, "book", "Verori");
     shell.click_at(link);
     shell.expect_entry("Verori", "a link opens the sibling Lookup tab");
     shell.click("id:lookup-tile-back");
-    shell.expect_bounds("Tab actions for Current section", "Back returns");
+    shell.expect_bounds("Tab actions for Pier", "Back returns");
     shell.expect_lookup(Place::Closed, "and opens no panel");
 
     let offset = |shell: &mut Shell| tab_state_of(shell, "book", "live", |tab| tab.body.offset().y);
@@ -255,7 +261,7 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     );
     shell.click_through(&["Prep", "Return to play"]);
     assert_eq!(offset(&mut shell), line, "the page change keeps the place");
-    shell.click("id:play-current");
+    shell.click("Sections");
     shell.press("down enter");
     shell.expect_tile_text("book", "Cross at dusk.", "the next section");
     assert_eq!(
@@ -267,21 +273,13 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     let file = shell.screen_file();
     file.expect_bytes(LAYOUT.as_bytes(), "the choice writes nothing");
 
-    // The band adds the reader where no tile has it. Its Undo gives the file back.
-    write_screen(&mut shell, NO_LOOKUP);
-    shell.click("Add Current section tile");
-    shell.expect_unclipped("tile Current section");
-    let undo = undo_named(&mut shell, "Undo add");
-    shell.click(&undo);
-    file.expect_bytes(NO_LOOKUP.as_bytes(), "the exact file is back");
-
     // Three tiles that fill the window: one gives two of its rows, and the others keep their size.
     let mut shell = at("screen-scene-three", crate::gui::WINDOW_SIZE);
     harbour(&mut shell);
     write_screen(&mut shell, THREE);
     let tiles = |shell: &mut Shell| ["party", "clues"].map(|tile| tile_box(shell, tile));
     let before = tiles(&mut shell);
-    shell.click("Add Current section tile");
+    shell.click_through(&["Arrange", "Add tile", "Current section", "Done"]);
     let added = focused_tile(&mut shell).expect("the new tile");
     let place = place_of(&mut shell, &added).unwrap();
     assert_eq!((place.col, place.row, place.span.rows), (4, 2, 2));
@@ -443,7 +441,7 @@ fn keys_move_between_tiles_and_grids() {
     assert_eq!(pane(&mut shell).as_deref(), Some("screen-page"));
     let more = "More actions for this session";
     shell.expect_focus("Prep");
-    for name in ["id:play-current", "Play session", more] {
+    for name in ["Play session", more] {
         shell.press("tab");
         shell.expect_focus(name);
     }
@@ -454,9 +452,7 @@ fn keys_move_between_tiles_and_grids() {
     shell.press("ctrl-j");
     assert!(!shell.notes_open());
     shell.expect_focus(more);
-    shell.press("shift-tab shift-tab enter end enter");
-    shell.expect_focus("id:play-current");
-    shell.press("tab enter");
+    shell.press("shift-tab enter");
     let now = (shell.page(), shell.explicit_play());
     assert_eq!(now, (Page::Screen, session), "Enter plays the session");
     shell.press("alt-1");
@@ -586,6 +582,22 @@ fn starter_grid_layout() {
             "{source:?} {title:?}"
         );
 
+        write_screen(shell, &NARROW.replace(r#""cols": 2"#, r#""cols": 3"#));
+        shell.capture_layout("screen-party-rests");
+        let players = shell.read_app(|app| {
+            let members = app.party.reader.members.iter();
+            members.map(|m| m.name.clone()).collect::<Vec<_>>()
+        });
+        for player in &players {
+            shell.expect_unclipped(&format!("{player} PP"));
+        }
+        let rows = shell.whole_rows("screen-row-press-table-5:party-view-");
+        assert_eq!((rows, players.len()), (5, 5));
+        let rests = ["Short rest", "Long rest"].map(|rest| {
+            let shown = shell.has_target(rest);
+            shown.then(|| shell.expect_unclipped(rest)).is_some()
+        });
+
         write_screen(shell, CROWDED);
         shell.press("alt-5");
         shell.capture_layout("screen-crowded");
@@ -609,7 +621,8 @@ fn starter_grid_layout() {
         let kinds = ["Due", "Party", "Rolls"];
         let kinds = kinds.map(|kind| shell.expect_bounds(Query::menu(kind), "the kind").top());
         assert!(first[1].top() < kinds[0] && kinds.is_sorted(), "{kinds:?}");
-        (scene.size.width, lookup.size.height, whole, below)
+        let (scene, lookup) = (scene.size.width, lookup.size.height);
+        (scene, lookup, whole, below, rests)
     });
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
@@ -617,6 +630,12 @@ fn starter_grid_layout() {
     assert!(
         views.minimum.3 && !views.full_4k.3,
         "the source is under the title, then beside it"
+    );
+    let rests = views.map(|view| view.4);
+    assert_eq!((rests.minimum, rests.narrow), ([false; 2], [false; 2]));
+    assert!(
+        [rests.compact, rests.desktop, rests.tall, rests.full_4k] == [[true; 2]; 4],
+        "from the default width three columns have room for both rests"
     );
     // A name is cut only in a line that has no room for all of them, and a long one gives way first.
     assert_eq!(views.minimum.2, [true, false, false]);

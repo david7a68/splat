@@ -8,6 +8,8 @@
 3. Search by name, text, path or section. Choose a kind such as **Creatures** to
    narrow the results. The best match opens. When another kind also has matches, the list
    says how many. Choose that line to see them with the same words.
+   With no search, **All kinds** starts with the entries that you opened last and the
+   entries made for this campaign.
 4. To choose from a list, press a heading such as **CR** or **Level** to sort by it.
    Press it again to turn the order around. **Filter** keeps only the entries that you
    need, for example the spells with Concentration or the items without Attunement.
@@ -15,6 +17,18 @@
 Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
 Matches with a spelling correction come last.
+
+In the Library, and in the lists that add a creature or an item to an encounter:
+
+- An entry must have every word, each in its name, its facts or its text. `ooze that splits`
+  finds Black Pudding: Ooze is its type, and its text says `split`. Encounters does not read
+  the text.
+- `cr 3`, `level 3` and `ac 15` find the entries with that number, and the text that says it.
+  `cr 3-5` finds a range.
+- A number is whole and keeps its sign: `+1` does not find `+10`, and `15` does not find `150`.
+- Small words such as `the`, and the words of a question such as `how does`, count only when
+  the name or the text has your whole search.
+- Names come first, then facts, then text.
 
 Splat keeps a search index in its user cache, outside the campaign and package
 folders. You can delete the index with Splat closed. Splat builds it again from
@@ -31,8 +45,9 @@ If several entries have the same name, choose one. Use Alt+Left and Alt+Right
 to go back and forward. These keys follow Lookup’s history while the keyboard
 is in Lookup. Elsewhere they follow the window’s history.
 
-Use **Open in Lookup** to keep one creature in view as you browse others
-in Library. In either place, **Start fight** starts a fight with the creature.
+Use **Open in Lookup** to keep one entry in view as you browse others
+in Library. The menu of a row (right-click or Shift+F10) has the same acts as
+the open entry. In either place, **Start fight** starts a fight with the creature.
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
 

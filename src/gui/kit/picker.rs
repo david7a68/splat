@@ -39,8 +39,13 @@ pub trait PickerSource<V>: 'static {
 
     fn count(&self, matches: &Self::Matches) -> usize;
 
-    fn preselect(&self, _: &V, _: &Self::Matches, _: &str, _: bool) -> Option<usize> {
+    fn preselect(&self, _: &V, _: &Self::Matches, _: &str) -> Option<usize> {
         Some(0)
+    }
+
+    /// The rows are suggestions before any word is typed, so one of them is active.
+    fn suggests(&self, _: &V) -> bool {
+        false
     }
 
     fn ranked(&self, _: &Self::Matches) -> bool {
@@ -556,7 +561,6 @@ impl Layout {
 struct Found<M, R> {
     revision: R,
     words: String,
-    prefilled: bool,
     matches: M,
     unusable: Option<SharedString>,
 }
@@ -593,10 +597,9 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         let words = typed.to_lowercase();
         let opened = self.found.is_none();
         let start = choices.start.as_ref();
-        let (mut same_words, mut prefilled) = (false, true);
+        let mut same_words = false;
         if let Some(found) = &self.found {
             same_words = found.words.to_lowercase() == words;
-            prefilled = same_words && found.prefilled;
             if found.words == typed && found.revision == revision {
                 return false;
             }
@@ -615,14 +618,15 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         )
         .second_part(source.second_part(&matches).map(|part| part.0))
         .removal(choices.removal.is_some() && !named);
+        let suggests = named || source.suggests(view);
         let suggest = self.list.suggested() || (!same_words && (!opened || start.is_none()));
         let slot = if !suggest {
             let kept = if opened { start } else { self.active.as_ref() };
             kept.and_then(|kept| kept.row(|key| source.position(view, &matches, key)))
-        } else if words.is_empty() {
+        } else if !suggests {
             None
         } else {
-            let best = source.preselect(view, &matches, &words, prefilled);
+            let best = source.preselect(view, &matches, &words);
             best.map(|at| match at == layout.matches {
                 true => Slot::Create,
                 false => Slot::Row(at),
@@ -630,14 +634,13 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
         };
         let row = slot.and_then(|slot| layout.row(slot));
         self.list.replace_results(row, None, !same_words);
-        if suggest && !words.is_empty() && source.ranked(&matches) {
+        if suggest && suggests && source.ranked(&matches) {
             self.list.mark_suggested();
         }
         self.layout = layout;
         self.found = Some(Found {
             revision,
             words: typed.to_owned(),
-            prefilled,
             matches,
             unusable,
         });
@@ -1104,10 +1107,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
 
     pub fn words(&self, cx: &App) -> String {
         self.state.read(cx).words.clone()
-    }
-
-    pub(super) fn has_active(&self, cx: &App) -> bool {
-        self.state.read(cx).active.is_some()
     }
 
     pub fn field(&self, search_name: &str, focus: bool, cx: &mut App) -> AnyElement {

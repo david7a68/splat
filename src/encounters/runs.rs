@@ -736,6 +736,12 @@ impl Encounters {
         ))
     }
 
+    /// Why the open encounter or group cannot take a creature of the Library.
+    pub fn cannot_add_from_library(&self, id: Uuid) -> Option<String> {
+        let creature = self.snapshot.as_ref()?.creature(id)?;
+        self.cannot_add(self.adding()?, creature)
+    }
+
     /// Add a creature that the Library just made. The result's id is for its Undo there.
     pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) -> Option<design::ResultOrder> {
         self.add_new(self.adding()?, id, name);

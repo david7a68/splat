@@ -597,6 +597,7 @@ impl KeptIndex {
 type IndexOf<V> = Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>;
 type CommandsOf<V> = Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>;
 type ShowsMenu = Rc<dyn Fn(&str) -> bool>;
+type Keeps<V> = Rc<dyn Fn(&mut V) -> bool>;
 
 struct Rows<V> {
     index: IndexOf<V>,
@@ -615,6 +616,7 @@ pub struct Keys<V> {
     start: Option<SharedString>,
     live: Option<(usize, RowAct<V>)>,
     tree: Option<Rc<Tree<V>>>,
+    keeps_enter: Option<Keeps<V>>,
 }
 
 impl<V> Clone for Keys<V> {
@@ -630,6 +632,7 @@ impl<V> Clone for Keys<V> {
             start: self.start.clone(),
             live: self.live.clone(),
             tree: self.tree.clone(),
+            keeps_enter: self.keeps_enter.clone(),
         }
     }
 }
@@ -662,7 +665,15 @@ impl<V: 'static> Keys<V> {
             start: None,
             live: None,
             tree: None,
+            keeps_enter: None,
         }
+    }
+
+    /// Enter before the DM chose a row, while the rows for the words are still to come: the page
+    /// answers whether it keeps the key for them. A click and a chosen row still open at once.
+    pub fn keeps_enter(mut self, keeps: impl Fn(&mut V) -> bool + 'static) -> Self {
+        self.keeps_enter = Some(Rc::new(keeps));
+        self
     }
 
     pub fn toggle_on_space(
@@ -807,7 +818,9 @@ impl<V: 'static> Keys<V> {
         (self.rows.as_ref()?.index)(view).id(row)
     }
 
+    /// A heading gives way to the first row after it.
     pub fn track_active(&self, view: &mut V, row: usize) {
+        let row = self.object_row(view, row, true);
         let id = self.id(view, row);
         let list = (self.owner)(view);
         list.track_row(row, id);
@@ -988,7 +1001,13 @@ impl<V: 'static> Keys<V> {
         let count = self.live.as_ref().map_or(self.count, |(total, _)| *total);
         let list = (self.owner)(view);
         let (active, wrap) = (list.active(count), list.wrap_arrows);
+        let chosen = active.is_some() && !list.suggested();
         if command == ListCommand::Open {
+            if let Some(keeps) = self.keeps_enter.as_ref().filter(|_| !chosen)
+                && keeps(view)
+            {
+                return true;
+            }
             let Some(row) = active else {
                 return false;
             };
@@ -1036,7 +1055,8 @@ impl<V: 'static> Keys<V> {
         list.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
         let focus = list.focus_handle(cx);
-        let field = list.field.clone();
+        // Each row that the keys reach from the field opens, so the chosen look is its mark.
+        let field = list.field.clone().filter(|_| keys.live.is_none());
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));

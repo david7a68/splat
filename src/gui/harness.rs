@@ -1264,10 +1264,14 @@ impl Shell {
         self.type_text(words);
     }
 
+    /// Empty words clear the field.
     pub(crate) fn replace_in<'a>(&mut self, name: impl Into<Query<'a>>, words: &str) {
         self.click(name);
         self.press("ctrl-a");
-        self.type_text(words);
+        match words {
+            "" => self.press("delete"),
+            words => self.type_text(words),
+        }
     }
 
     pub(crate) fn scroll_into_view<'a>(&mut self, name: impl Into<Query<'a>>) -> Point<Pixels> {

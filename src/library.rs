@@ -23,7 +23,7 @@ use crate::{
 use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
-pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
+pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, SeenAround, View};
 pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
@@ -42,6 +42,8 @@ use uuid::Uuid;
 
 pub const EDITOR_MAX_WIDTH: f32 = 720.0;
 use design::CHANGED_ON_DISK as CHANGED_FILE_FIRST;
+/// How many entries the group `Recent` has.
+const RECENT: usize = 5;
 const COPY_KEPT: &str = "copy draft";
 const WIDENED: &str = "Splat changed the list to everything on this computer, to show";
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
@@ -131,7 +133,14 @@ pub struct Library {
     /// The order that the DM chose for a kind.
     sorts: HashMap<Section, Sort>,
     found: Option<(list::Query, Arc<index::Found>)>,
-    body_search: index::BodySearch,
+    /// The entries that the DM opened or read, the newest first.
+    recent: Vec<FileId>,
+    /// The ones that the list shows, from when the DM asked for its rows.
+    recent_shown: (Option<list::Query>, Arc<[FileId]>),
+    search: index::Search,
+    /// Enter waits for rows, and this is what the DM saw at the press.
+    enter: Option<list::Seen>,
+    entered: bool,
     pub reveal: Option<Reveal>,
     /// Where the list was, for the history.
     pub list_place: Option<design::list_place::ListPlace>,
@@ -326,12 +335,12 @@ impl Library {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.body_search.busy()
+        self.pending.is_some() || self.search.busy() && !self.search.held
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        self.body_search.wait();
+        self.search.wait();
         if let Some(load) = &mut self.pending {
             crate::state_context::wait_for_answer(load);
         }
@@ -355,6 +364,8 @@ impl Library {
         if self.campaign != id {
             self.campaign = id;
             self.acts.campaign(id);
+            self.recent.clear();
+            self.recent_shown = (None, Arc::default());
             if !self.dirty() {
                 self.set_loaded(None);
             }
@@ -546,10 +557,22 @@ impl Library {
     /// Show an entry. One that waits for a load does not open over it, unless the list shows this one
     /// by itself.
     fn show(&mut self, at: usize, by: OpenedBy) {
+        self.show_again(at, by);
         if by != OpenedBy::Preview {
             self.wanted = None;
+            self.count_recent();
         }
-        self.show_again(at, by);
+    }
+
+    /// The open entry is the first one of the next `Recent`.
+    fn count_recent(&mut self) {
+        let Some(note) = self.open_note().filter(|note| !note.is_manifest()) else {
+            return;
+        };
+        let file = note.file();
+        self.recent.retain(|recent| *recent != file);
+        self.recent.insert(0, file);
+        self.recent.truncate(RECENT);
     }
 
     fn show_again(&mut self, at: usize, by: OpenedBy) {
@@ -582,7 +605,13 @@ impl Library {
         }
         self.form = Form::Closed;
         self.reveal = None;
-        self.show(at, OpenedBy::Dm);
+        // The rows that come can leave out this one, which the DM chose from the rows before them.
+        let by = if self.rows_wait() {
+            OpenedBy::Link
+        } else {
+            OpenedBy::Dm
+        };
+        self.show(at, by);
         true
     }
 
@@ -600,12 +629,6 @@ impl Library {
         };
         self.peek = Some(Peek::File(file));
         true
-    }
-
-    pub fn peek_open(&mut self) {
-        if let Some(at) = self.open {
-            self.peek_at(at);
-        }
     }
 
     pub fn peek_id(&self) -> Option<Uuid> {
@@ -793,6 +816,7 @@ impl Library {
             sort: self.kind_sort(),
             preview: self.opened_by == OpenedBy::Preview,
             list: self.list_place,
+            recent: Arc::clone(&self.recent_shown.1),
         })
     }
 
@@ -822,7 +846,7 @@ impl Library {
             || self.open_note().is_none_or(Note::is_manifest) || self.selected_row().is_some();
         self.loaded.is_some()
             && !matches!(self.reveal, Some(Reveal::Place(_)))
-            && (!self.body_search.busy() || listed())
+            && (!self.search.busy() || listed())
     }
 
     pub fn shows(&self, place: &Place) -> bool {
@@ -831,6 +855,7 @@ impl Library {
             && self.kind_sort() == place.sort
             && (self.opened_by == OpenedBy::Preview) == place.preview
             && self.list_place == place.list
+            && self.recent_shown.1 == place.recent
             && self
                 .open_note()
                 .is_some_and(|note| note.file() == place.file)
@@ -850,6 +875,10 @@ impl Library {
         self.show(at, OpenedBy::Link);
         self.view = place.view.clone();
         self.sorts.insert(self.view.section, place.sort);
+        if self.recent_shown.1 != place.recent {
+            self.found = None;
+        }
+        self.recent_shown = (Some(self.query()), Arc::clone(&place.recent));
         self.list_place = None;
         self.reveal = Some(Reveal::Place(place.list));
         true
