@@ -466,6 +466,31 @@ fn visible_links_win_and_ambiguous_links_fail() {
         warden.key = Some(key.into());
         let wiki = note(None, &format!("[[Frost Warden{bar}The doorman]]"));
         let backup = if campaign { "" } else { &id };
+        // A recovered form can hold just the target of a link in its source.
+        for suffix in ["", &id] {
+            let text = note(None, &format!("{named}{suffix}"));
+            let patched = edit(&text, field, |value| {
+                let target = match kind {
+                    "encounter" => &mut value["roster"][0]["creature"],
+                    "encounter_group" => &mut value["members"][0]["creature"],
+                    _ => &mut value[0]["selection"]["entries"][0],
+                };
+                target.as_mapping_mut().unwrap().remove("link").unwrap();
+            });
+            assert_eq!(patched, text);
+        }
+        let alias = note(None, &format!("[[Frost Warden{bar}warden]]"));
+        let lower = note(None, &format!("[frost warden](splat:{key})"));
+        assert_eq!(
+            list_formats::write_references(&lower, [&warden]).unwrap(),
+            note(None, &format!("[Frost Warden](splat:{key})"))
+        );
+        let saved = list_formats::write_references(&alias, [&warden]).unwrap();
+        assert_eq!(saved, note(None, &format!("[warden](splat:{key}){backup}")));
+        assert_eq!(
+            list_formats::write_references(&saved, [&warden]).unwrap(),
+            saved
+        );
         assert_eq!(
             list_formats::write_references(&wiki, [&warden]).unwrap(),
             note(None, &format!("{named}{backup}"))

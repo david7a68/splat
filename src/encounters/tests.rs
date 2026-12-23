@@ -234,6 +234,57 @@ fn a_side_key_takes_precedence_over_another_sides_label() {
 
 #[test]
 fn a_save_keeps_every_word_that_splat_does_not_own() {
+    // The second save must use the path written by the first save.
+    let mut desk = Desk::arena();
+    desk.open(ARENA);
+    let scout = desk.keys()[0].clone();
+    desk.rename("Guard.md", "Keep.md");
+    for count in [2, 3] {
+        if count == 3 {
+            desk.write(
+                "Keep.md",
+                &desk
+                    .text("Keep.md")
+                    .replace("splat_name: Guard", "splat_name: Sentinel"),
+            );
+            creature(desk.dir.path(), "Guard");
+        }
+        desk.read();
+        desk.page.set_count(&scout, &Ok(count));
+        desk.saves();
+        let saved = desk.text(ARENA);
+        let guard = desk.page.rows(Table::Roster)[1].creature.as_ref().unwrap();
+        assert_eq!(guard.link.as_deref(), Some("[[Keep|Guard]]"));
+        assert!(
+            saved.contains(&format!(r"[[Keep\|Guard]] %% splat id={} %%", desk.guard)),
+            "{saved}"
+        );
+    }
+    desk.open(ARENA);
+    assert_eq!(
+        desk.page.rows(Table::Roster)[1]
+            .creature
+            .as_ref()
+            .unwrap()
+            .id,
+        Some(desk.guard)
+    );
+
+    // Replace keeps just the visible name of a missing package creature.
+    let mut desk = Desk::arena();
+    desk.write(
+        ARENA,
+        &desk.text(ARENA).replace(
+            &format!(r"[[Guard\|Guard]] %% splat id={} %%", desk.guard),
+            "[The doorman](splat:book:creatures/warden)",
+        ),
+    );
+    desk.read();
+    desk.open(ARENA);
+    desk.page
+        .replace_creature(&desk.keys()[1], desk.scout, false);
+    assert_eq!(desk.draft().rows[1].overrides["name"], "The doorman");
+
     let mut desk = Desk::arena();
     let by_hand = desk
         .text(ARENA)

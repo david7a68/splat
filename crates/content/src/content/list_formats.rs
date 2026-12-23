@@ -305,10 +305,7 @@ fn reference(text: &str) -> Result<Value, String> {
         if let Some(id) = machine(text, "id") {
             return Ok(map([("id", id.into()), ("link", raw.into())]));
         }
-        if custom_label(&raw).is_some() {
-            return Ok(map([("key", key.into()), ("link", raw.into())]));
-        }
-        return Ok(map([("key", key.into())]));
+        return Ok(map([("key", key.into()), ("link", raw.into())]));
     }
     if raw.starts_with("[[") && raw.ends_with("]]") {
         let target = raw[2..raw.len() - 2].split('|').next().unwrap_or("");
@@ -340,6 +337,19 @@ fn reference(text: &str) -> Result<Value, String> {
         Err("Creature: enter a name or one link".into())
     }
 }
+// A form can carry the target alone. Only a link of its own replaces the
+// words already on file for that target.
+fn keep_link(form: &mut Value, file: &Value) {
+    if form.get("link").is_none()
+        && let Some(link) = file.get("link")
+        && ["id", "key"]
+            .iter()
+            .any(|&key| form.get(key).is_some() && form[key] == file[key])
+    {
+        form["link"] = link.clone();
+    }
+}
+
 fn show_reference(value: &Value) -> String {
     if let Some(link) = value["link"].as_str() {
         if value["key"].as_str() == Some(visible_target(link)) {
@@ -1209,9 +1219,8 @@ pub(super) fn patch_parsed(
             continue;
         }
         if *key == "splat_packages" {
-            let mut wanted: Vec<_> = value
-                .as_ref()
-                .and_then(Value::as_sequence)
+            let mut wanted: Vec<_> = expected
+                .sequence_mut(key)
                 .into_iter()
                 .flatten()
                 .enumerate()
@@ -1251,6 +1260,18 @@ pub(super) fn patch_parsed(
                     && task.name != name
                 {
                     patches.push((task.label, name.to_owned()));
+                }
+                if let Some(items) = package
+                    .get_mut("selection")
+                    .and_then(|v| v.get_mut("entries"))
+                    .and_then(Value::as_sequence_mut)
+                {
+                    for (item, file) in items
+                        .iter_mut()
+                        .zip(super::sequence(&task.selection, "entries"))
+                    {
+                        keep_link(item, file);
+                    }
                 }
                 if task.enabled.then_some(&task.selection) != package.get("selection")
                     && let Some((line, children)) = task.lines.split_first()
@@ -1323,8 +1344,28 @@ pub(super) fn patch_parsed(
             }
             let old = owned_table(&after, group).ok_or("Member table not found")?;
             let members = if group { "members" } else { "roster" };
-            let [old_model, new_model] = [&original.fields[*key], &expected[*key]]
-                .map(|model| model[members].as_sequence().map_or(&[][..], Vec::as_slice));
+            let old_model = super::sequence(&original.fields[*key], members);
+            let new_model = expected
+                .mapping_mut(key)
+                .and_then(|m| m.sequence_mut(members))
+                .map(Vec::as_mut_slice)
+                .unwrap_or_default();
+            let slots: BTreeMap<_, _> = old_model
+                .iter()
+                .filter_map(|row| Some((row["key"].as_str()?, row)))
+                .collect();
+            for (at, row) in new_model.iter_mut().enumerate() {
+                let file = if group {
+                    old_model.get(at)
+                } else {
+                    slots.get(words(row, "key")).copied()
+                };
+                if let Some(file) = file
+                    && let Some(creature) = row.get_mut("creature")
+                {
+                    keep_link(creature, &file["creature"]);
+                }
+            }
             let mut patches = Vec::new();
             for (index, was) in old.table.rows.iter().enumerate() {
                 let Some(b) = new_model.get(index) else {
@@ -1423,7 +1464,7 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
 
 /// A generated label follows a rename. Compare it with the old path, before
 /// the target supplies a new path or changes the link to a package key.
-fn custom_label(raw: &str) -> Option<&str> {
+fn custom_label<'a>(raw: &'a str, name: &str) -> Option<&'a str> {
     if let Some(inside) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
         let link = super::links::Inside::of(inside);
         let label = link.label?;
@@ -1433,13 +1474,19 @@ fn custom_label(raw: &str) -> Option<&str> {
         let file = label.trim().replace(unsafe_char, "-");
         return (!label.is_empty() && file.trim_matches([' ', '.']) != stem).then_some(label);
     }
-    let (label, key) = raw.strip_prefix('[')?.split_once("](splat:")?;
-    let name = key.strip_suffix(')')?.rsplit('/').next()?.replace('_', " ");
-    (label != name).then_some(label)
+    package_label(raw).filter(|label| !super::links::same_name(label, name))
+}
+
+pub fn package_label(raw: &str) -> Option<&str> {
+    let (label, _) = raw
+        .strip_prefix('[')?
+        .strip_suffix(')')?
+        .split_once("](splat:")?;
+    Some(label)
 }
 
 fn resolved_link(target: &Entry, reference: &Value, table: bool) -> String {
-    let label = custom_label(words(reference, "link")).unwrap_or(&target.name);
+    let label = custom_label(words(reference, "link"), &target.name).unwrap_or(&target.name);
     let mut shown = if let Some(key) = &target.key {
         format!("[{label}](splat:{key})")
     } else {
@@ -1555,7 +1602,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                     if !m.contains_key("id")
                         && let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
                     {
-                        if custom_label(&raw).is_none() {
+                        if !raw.starts_with("[[") && package_label(&raw).is_none() {
                             m.remove("link");
                         }
                         m.insert("key".into(), key.clone().into());
