@@ -1443,6 +1443,12 @@ What does not fit goes into the menu at the right, and at the narrowest widths t
 entry` is always last in that menu, in red. Back, Forward and another entry close the menu. `Source` is
 read only for a book, and says how to make a copy to edit.
 
+**The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
+reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Delete entry`, and
+its `Edit Markdown` opens the entry in the editor. One function gives the acts of an entry to both places
+(`library/acts.rs`). After `Delete entry` the next row opens, or the one before it at the end of the list, and the
+list keeps the keyboard. When no row is left, the search has it.
+
 **While a draft is open,** Back, a link or a press in the list opens the other file in Lookup, and the draft
 stays.
 
@@ -1837,8 +1843,8 @@ When the window gets the focus, look at the files of the campaign and of the reg
 draft whose file changed keeps both versions, and the DM chooses.
 
 **Two files with one id.** Both files stay and work as files, and what needs one of them waits: a fight, a
-link, a new World name. Rows say `Same note in two files` for World notes and `Same entry in two files` for
-the others, with the warning icon. Only a file that cannot be read is an error.
+link, a pin, an NPC note, a new World name. Rows say `Same note in two files` for World notes and
+`Same entry in two files` for the others, with the warning icon. Only a file that cannot be read is an error.
 
 The repair is `Make <file> a separate note`, `entry` or `session`, one button for each file, under `These
 two files claim to be the same note.` The file with the longest path comes first, because a copy has the
@@ -2090,8 +2096,11 @@ opens the menu. Holding an arrow key previews the move and releasing it saves th
 The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
-the number of cards and count the arrows in the result. Undo restores the whole canvas as it was before the last action.
-If the file changed before Undo, keep it and explain the refusal. A refresh that finds a changed file
+the number of cards and count the arrows in the result. Show only the last result for each canvas.
+Ctrl+Z and Ctrl+Shift+Z step through the campaign history, including earlier moves on the same board.
+Undo and Redo exchange the whole canvas file. Check each path for the expected words or absence,
+including both names of a rename. A later write that was undone does not prevent the exchange.
+Keep an outside edit and name the file on refusal. A refresh that finds a changed file
 ends the result without a message. When a card disappears, give the board the keyboard only if that
 card had it. Escape on the title and a click on empty space close the editor, keep the draft and
 clear the selection. Allow up to 2 px of pointer movement for a click. A pan keeps the selection.
@@ -2150,7 +2159,8 @@ Ctrl+plus and Ctrl+minus step the zoom. Ctrl+0 or the percentage button restores
 **Fit** or Shift+1 includes outward curves and shows the whole board up to 100%. Keep card actions available at every zoom.
 As space runs out, show the title and type, then just the title. Keep targets at least 24 px.
 
-An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when
+An Undo of an added card keeps the note. Redo first checks that its file still exists and a typed note
+still has the same ID. An Undo of a new note also removes its unchanged card, and refuses when
 another canvas uses the note. A rename in World updates the file cards and the text cards on every canvas.
 
 ### Storylines
@@ -3005,11 +3015,14 @@ changes what is above it.
 **Details.** Number, title and date are one form with one save. **Rename…**, F2 on a session row and the date
 button open the whole form with the focus on the field that the DM asked for. The form takes the place of the
 picker, the date and the actions of the header. A running recording keeps its controls, and the question before
-a recording opens there too. The date takes `YYYY-MM-DD`; Up and Down step one day. A value that cannot be saved
-says why under the fields, on the line of **Last time**. That line has its room also in the first session, so
-nothing moves. **Save session**, Enter and Ctrl+S in a field save all three. Escape leaves the
-form and keeps its fields with the session. **Cancel** discards them, with Undo. The note saves on its own:
-while the form is open, its state says `Note saved`.
+a recording opens there too. The date takes `YYYY-MM-DD`, `today` or a day and a month, such as `3 January` or
+`Jan 3 2027`. Without a year a **Planned** session takes the next such day, and each other one the nearest. While
+the DM changes the date, the line of **Last time** gives the day in full. When the form cannot be saved, that line
+says why. It has its room also in the first session, so nothing moves. The file keeps `YYYY-MM-DD`, and a refused
+save keeps the words that the DM typed. Splat guesses nothing in a date that stands in the file. Up and Down step
+one day. **Save session**, Enter and Ctrl+S in a field save all three. Escape leaves the form and keeps
+its fields with the session. **Cancel** discards them, with Undo. The note saves on its own: while the form is
+open, its state says `Note saved`.
 
 **New session.** The form has **Title (optional)**, then **Number** and **Date** side by side where they fit,
 then **Template** with a preview of the headings. The template starts at the last one used in this campaign.

@@ -5,11 +5,13 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::Page;
+use crate::encounter_run::Run;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::TypeFace;
 use crate::recording::Health;
 use gpui::px;
+use splat_campaign::file_batch::outside;
 use splat_content_ui::note_template::Date;
 
 const TITLE: &str = "Ash on the Road";
@@ -398,7 +400,8 @@ fn carry_whole_scenes_and_open_threads() {
     let planned = "- [ ] Ask [[Rowan]]\n- [ ] Cross";
     shell.replace_in_note(planned, &planned.replacen("[ ]", "[x]", 1));
     new_session(&mut shell, "Morning");
-    shell.click_through(&["Carry over", "Play session"]);
+    // The open form leaves the act in reach.
+    shell.click_through(&["Edit date", "Carry over", "Cancel", "Play session"]);
     let body = note_words(&mut shell);
     let plan = crate::sessions::section_text(&body, "Plan for tonight");
     assert_eq!(plan.as_deref(), Some(dusk), "once and whole");
@@ -1145,8 +1148,16 @@ fn a_form_creates_and_edits_a_session() {
     shell.replace_in("Number", "1");
     shell.replace_in("Date", "2026-02-29");
     shell.press("enter");
-    shell.expect_words("Enter a valid date as YYYY-MM-DD.");
-    shell.replace_in("Date", "2024-03-01");
+    shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
+    shell.replace_in("Date", "today");
+    shell.expect_words("Thursday 1 January 2026");
+    assert_eq!(shell.session_form().date, "today", "the words stay");
+    let template = shell.expect_unclipped("Session template");
+    shell.replace_in("Date", "20 december");
+    shell.expect_words("Sunday 20 December 2026");
+    shell.replace_in("Date", "march 1 2024");
+    shell.expect_words("Friday 1 March 2024");
+    assert_eq!(shell.expect_unclipped("Session template"), template);
     shell.press("down");
     assert_eq!(shell.session_form().date, "2024-02-29");
     shell.capture("session-notes__02-session-form__1200x800");
@@ -1180,7 +1191,7 @@ fn a_form_creates_and_edits_a_session() {
     let path = session_file(&mut shell);
     let note = shell.expect_unclipped("Note text");
     shell.replace_in("Edit date", "wrong");
-    shell.expect_words("Enter a valid date as YYYY-MM-DD.");
+    shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
     assert_eq!(
         shell.expect_unclipped("Note text"),
         note,
@@ -1195,7 +1206,8 @@ fn a_form_creates_and_edits_a_session() {
     shell.press("ctrl-q");
     assert!(!shell.has_target("Save and close"), "the date is not valid");
     shell.press("escape");
-    shell.replace_in("Date", "2026-03-04");
+    shell.replace_in("Date", "4 march");
+    shell.expect_words("Wednesday 4 March 2026");
     shell.press("ctrl-q");
     let read = || std::fs::read_to_string(&path).unwrap();
     let before = read();
@@ -1203,6 +1215,7 @@ fn a_form_creates_and_edits_a_session() {
     std::fs::write(&path, &outside).unwrap();
     shell.click("Save and close");
     assert_eq!(read(), outside);
+    assert_eq!(shell.session_form().date, "4 march", "the words stay");
     shell.expect_unclipped("Keep editing");
     std::fs::write(&path, before).unwrap();
     assert!(shell.click_to_close("Save and close"));
@@ -1606,9 +1619,11 @@ fn the_header_keeps_its_place_in_each_state() {
             shell.click("Edit date");
             assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
             shell.replace_in("Date", "wrong");
-            shell.expect_words("Enter a valid date as YYYY-MM-DD.");
+            shell.expect_words("Enter a date such as 3 January or 2027-01-03.");
             assert_eq!(shell.expect_unclipped("Note text").top(), top, "{list}");
             shell.click("Cancel");
+            // The pictures show the page as the DM normally sees it.
+            shell.click("Dismiss this message");
         }
         shell.press("ctrl-\\");
         state(
@@ -1628,6 +1643,10 @@ fn the_header_keeps_its_place_in_each_state() {
         state(&mut shell, "played", "Played", &["Record", "Play session"]);
         let picker = shell.expect_unclipped("Session picker").center();
         shell.hint_at(picker, &format!("{label} (Ctrl+Shift+O)"));
+        // A session that was played takes the nearest day.
+        shell.click("Edit date");
+        shell.replace_in("Date", "20 december");
+        shell.expect_words("Saturday 20 December 2025");
     }
 }
 
@@ -3750,15 +3769,32 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.open_session(ferry);
     shell.click_through(&switch[..2]);
     shell.click("Resume fight");
-    let run = shell.read_run(|run| run.id());
     let mut shell = shell.reopen(name);
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");
     assert_eq!(shell.explicit_play(), None);
-    shell.click_through(&["End fight…", "id:run-end-confirm"]);
-    let mut events = timeline_events(&mut shell).into_iter();
-    let event = events.find(|event| event.run == Some(run)).unwrap();
-    assert!(event.is_in(ferry) && !event.is_in(station));
+    // It keeps it in a copy of its file too.
+    let (file, run) = shell.read_run(|run| (run.path().unwrap().to_owned(), run.id()));
+    outside::write(&file, std::fs::read_to_string(&file).unwrap() + "\n").unwrap();
+    shell.click("Next turn");
+    assert!(shell.poll_until(100, |shell| shell.read_run(Run::has_disk_conflict)));
+    shell.click("Save as a new file");
+    let copy = shell.read_run(|run| run.id());
+    assert_ne!(copy, run);
+    // It keeps it too when the DM takes its end back, and the way back to its play stays.
+    for undo in [true, false] {
+        shell.click_through(&["End fight…", "id:run-end-confirm"]);
+        if undo {
+            shell.click("Undo: end fight");
+            let destination = shell.read_app(|app| app.sessions.run_destination());
+            assert_eq!(destination, ferry, "the end is taken back");
+        }
+        let mut events = timeline_events(&mut shell).into_iter();
+        let event = events.find(|event| event.run == Some(copy)).unwrap();
+        assert!(event.is_in(ferry) && !event.is_in(station));
+        let offer = shell.read_app(|app| app.sessions.resume_offer().map(|place| place.session));
+        assert_eq!(offer, ferry);
+    }
 
     // A fight that started before any note exists takes the first note.
     let name = "resume-first-note";

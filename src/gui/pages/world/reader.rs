@@ -11,6 +11,7 @@ use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
 use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
+use crate::gui::pages::screen::placement;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, Item};
@@ -1046,8 +1047,8 @@ fn title_line(
         button.density(read).flush()
     };
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
-    let pin = host.id("world-pin");
-    let pin = pinned.then(|| crate::gui::pages::screen::placement::pin_button(root, id, pin, cx));
+    let pin = placement::pin_control(host.id("world-pin")).flush();
+    let pin = pinned.then(|| placement::pin_button(root, id, None, pin, cx));
     let reader = host.reader(root);
     let facts = reader.title_facts(item, index);
     let logging = reader.log_view(item, index).is_some();

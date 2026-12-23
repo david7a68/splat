@@ -1,0 +1,328 @@
+//! The acts on an entry. The tools of the reader and the menu of a row show one list of them.
+use crate::gui::pages::screen::placement;
+use crate::gui::{SplatRoot, icons, kit};
+use crate::library::{FileId, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope};
+use gpui::{Context, SharedString, Window};
+use uuid::Uuid;
+
+const NEEDS_COPY: &str =
+    "Copy it to this campaign first. An NPC note links to a creature the campaign owns.";
+const NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Act {
+    Edit,
+    AddToDraft,
+    Fight,
+    Pin,
+    World,
+    Encounters,
+    Copy,
+    NpcNote,
+    Choose,
+    Lookup,
+    Delete,
+}
+
+/// An act that the entry has now.
+pub(super) struct Offer {
+    pub act: Act,
+    pub label: SharedString,
+    /// The accessible name.
+    pub name: SharedString,
+    pub icon: Option<&'static str>,
+    /// Why it waits.
+    pub blocked: Option<SharedString>,
+}
+
+enum Fight {
+    Start(crate::world::StartFight),
+    Add(crate::world::AddToFight),
+    Draft(Uuid),
+}
+
+/// Another file has the id of the entry: in the list, or in Lookup, which reads the files at other
+/// times.
+fn shares_id(root: &SplatRoot, at: usize) -> bool {
+    let library = &root.app.library;
+    let twins = library.loaded.as_ref().map(|all| all.duplicates(at));
+    let in_lookup = library.note_file(at).zip(root.app.lookup.index());
+    twins.is_some_and(|twins| !twins.is_empty())
+        || in_lookup.is_some_and(|(own, index)| {
+            let mut files = index.files_with_id(own.id).iter();
+            files.any(|&file| index.entry_file(file).as_ref() != Some(&own))
+        })
+}
+
+/// What the creature can join, the words of the act, and why it waits.
+fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Option<String>)> {
+    let app = &root.app;
+    let library = &app.library;
+    app.campaigns.active_id()?;
+    let loaded = library.loaded.as_ref()?;
+    let note = &loaded.notes[at];
+    let entry = note.entry.as_ref()?;
+    if entry.kind != "creature" || !loaded.in_scope(at, Scope::Uses) || shares_id(root, at) {
+        return None;
+    }
+    let index = app.lookup.index()?;
+    let place = index.position(entry.id)?;
+    let changed = library.dirty() || library.disk.is_some();
+    let unsaved = (changed && library.selected() == Some(at))
+        .then(|| "Save or discard the creature’s changes first.".to_owned());
+    if draft {
+        let builder = note.owner.editable() && app.encounters.builder_open();
+        let (key, name) = app.encounters.library_destination().filter(|_| builder)?;
+        let waits = unsaved.or_else(|| app.encounters.cannot_add_from_library(entry.id));
+        return Some((Fight::Draft(key), format!("Add to {name}"), waits));
+    }
+    let fight = crate::world::start_fight(&index.items[place], &index)?;
+    Some(match app.encounters.run() {
+        Some(run) => (
+            Fight::Add(fight.addition(entry.id)?),
+            "Add to fight".into(),
+            unsaved.or_else(|| run.add_to_fight_reason(entry)),
+        ),
+        None => (
+            Fight::Start(fight),
+            "Start fight".into(),
+            unsaved.or_else(|| app.encounters.plan_blocked().map(str::to_owned)),
+        ),
+    })
+}
+
+impl Offer {
+    fn new<B: Into<SharedString>>(
+        act: Act,
+        label: impl Into<SharedString>,
+        blocked: Option<B>,
+    ) -> Self {
+        let label = label.into();
+        Self {
+            act,
+            name: label.clone(),
+            label,
+            icon: None,
+            blocked: blocked.map(Into::into),
+        }
+    }
+
+    fn named(self, icon: &'static str, name: impl Into<SharedString>) -> Self {
+        Self {
+            icon: Some(icon),
+            name: name.into(),
+            ..self
+        }
+    }
+}
+
+/// The acts in their order. The reader has its own switch for `Edit`.
+pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
+    let (library, campaigns) = (&root.app.library, &root.app.campaigns);
+    let Some(note) = library.loaded.as_ref().map(|all| &all.notes[at]) else {
+        return Vec::new();
+    };
+    let held = library.page_locked();
+    let one_file = shares_id(root, at).then_some(OPEN_NEEDS_ONE_FILE);
+    let mut offers = Vec::new();
+    if note.owner.editable() && note.fault.is_none() {
+        let held = held.filter(|_| library.selected() != Some(at));
+        offers.push(Offer::new(Act::Edit, "Edit Markdown", held));
+    }
+    let Some(entry) = &note.entry else {
+        return offers;
+    };
+    let (kind, name) = (entry.kind.as_str(), &entry.name);
+    for (act, draft) in [(Act::AddToDraft, true), (Act::Fight, false)] {
+        let Some((fight, label, blocked)) = fight(root, at, draft) else {
+            continue;
+        };
+        let (icon, name) = match fight {
+            Fight::Draft(_) => (icons::ADD, label.clone()),
+            Fight::Start(_) => (icons::RUN, format!("Start a fight with {name}")),
+            Fight::Add(_) => (icons::ADD, format!("Add {name} to the fight")),
+        };
+        offers.push(Offer::new(act, label, blocked).named(icon, name));
+    }
+    if let Some((_, blocked)) = placement::pins(root, entry.id) {
+        let pin = Offer::new(Act::Pin, placement::PIN, one_file.or(blocked));
+        offers.push(pin.named(icons::PIN, placement::PIN_NAME));
+    }
+    let campaign = matches!(note.owner, Owner::Campaign(_));
+    if campaign && kind == "world" {
+        offers.push(Offer::new(Act::World, "Open in World", one_file.or(held)));
+    } else if campaign && kind == "encounter" {
+        let open = Offer::new(Act::Encounters, "Open in Encounters", one_file.or(held));
+        offers.push(open);
+    }
+    let content = crate::lookup::is_content(entry);
+    if content {
+        let nowhere = campaigns.modules().is_empty() && campaigns.all().is_empty();
+        let nowhere = nowhere.then_some("Add a campaign or a package to copy entries into.");
+        offers.push(Offer::new(Act::Copy, "Copy to…", nowhere.or(held)));
+    }
+    if kind == "creature" {
+        let waits = match campaigns.active_id() {
+            _ if campaign => None,
+            None => Some(NEEDS_CAMPAIGN),
+            Some(_) => Some(NEEDS_COPY),
+        };
+        offers.push(Offer::new(
+            Act::NpcNote,
+            "Make NPC note",
+            waits.or(one_file).or(held),
+        ));
+    }
+    if let Some(label) = library.choose_label(at, campaigns) {
+        offers.push(Offer::new(Act::Choose, label, held));
+    }
+    if content {
+        offers.push(Offer::new(Act::Lookup, "Open in Lookup", one_file));
+    }
+    if campaigns.active_id().is_none() {
+        offers.sort_by_key(|offer| offer.blocked.is_some());
+    }
+    if campaign {
+        offers.push(Offer::new(Act::Delete, "Delete entry", held));
+    }
+    offers
+}
+
+/// The entry that a tool or a command acts on: its file, and its id unless Splat cannot read it.
+#[derive(Clone)]
+pub(super) struct Target(FileId, Option<Uuid>);
+
+pub(super) fn target(note: &Note) -> Target {
+    Target(note.file(), note.entry.as_ref().map(|entry| entry.id))
+}
+
+/// Do the act, if the file still has the entry and the entry has the act. Each way to an act ends here.
+pub(super) fn run(
+    root: &mut SplatRoot,
+    target: &Target,
+    act: Act,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    cx.notify();
+    let Target(file, id) = target;
+    let loaded = root.app.library.loaded.as_ref();
+    let at = loaded.and_then(|loaded| {
+        let at = loaded.file(file.0, &file.1)?;
+        let entry = loaded.notes[at].entry.as_ref();
+        (entry.map(|entry| entry.id) == *id).then_some(at)
+    });
+    let offer = at.and_then(|at| {
+        let mut offers = offers(root, at).into_iter();
+        Some((at, offers.find(|offer| offer.act == act)?))
+    });
+    let Some((at, offer)) = offer else {
+        let why = "This entry changed. Open its menu again.";
+        return root.app.library.report_error(why.into());
+    };
+    if let Some(why) = offer.blocked {
+        return root.app.library.report_error(why.into());
+    }
+    let library = &mut root.app.library;
+    library.acts.take_refusal();
+    let entry = library
+        .loaded
+        .as_ref()
+        .and_then(|all| all.notes[at].entry.clone());
+    match act {
+        Act::Edit => library.edit(at),
+        Act::AddToDraft | Act::Fight => {
+            if let Some((fight, ..)) = fight(root, at, act == Act::AddToDraft) {
+                join(root, at, fight);
+            }
+        }
+        Act::Pin => {
+            if let Some((file, _)) = entry.and_then(|entry| placement::pins(root, entry.id)) {
+                placement::pin_file(root, &file, window, cx);
+            }
+        }
+        Act::World => entry
+            .into_iter()
+            .for_each(|entry| root.app.show_in_world(entry.id)),
+        Act::Encounters => {
+            let opened = entry.map(|entry| root.app.edit_encounter(entry.id, None));
+            if let Some(Err(why)) = opened {
+                root.app.library.report_error(why);
+            }
+        }
+        Act::Copy => library.copy(at),
+        Act::NpcNote => {
+            let index = root.app.lookup.index();
+            root.app.library.make_npc_note(at, index.as_deref());
+        }
+        Act::Choose => library.choose(at, &root.app.campaigns),
+        Act::Lookup => {
+            if let Some(file) = library.note_file(at) {
+                root.app.open_library_file(&file);
+            }
+        }
+        Act::Delete => match library.delete(at) {
+            Ok(()) => root.pages.library.to_list = true,
+            Err(why) => library.report_error(why),
+        },
+    }
+}
+
+fn join(root: &mut SplatRoot, at: usize, fight: Fight) {
+    if !matches!(fight, Fight::Start(_))
+        && let Some(why) = root.app.library.add_refused(at)
+    {
+        return root.app.library.report_error(why);
+    }
+    match fight {
+        Fight::Draft(key) => {
+            let loaded = root.app.library.loaded.as_ref();
+            let entry = loaded.and_then(|loaded| loaded.notes[at].entry.clone());
+            if let Some(entry) = entry {
+                super::add_to_draft(root, key, entry.id, &entry.name, &entry.path);
+            }
+        }
+        Fight::Start(fight) => root.app.start_fight_with(&fight),
+        Fight::Add(add) => {
+            let Some(index) = root.app.lookup.index() else {
+                return;
+            };
+            if let Some(why) = root.app.add_from_reader(&index, &add) {
+                return root.app.library.report_error(why);
+            }
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.say_added("library");
+            }
+        }
+    }
+}
+
+/// The acts as the commands of a row, with the link of the row before the last one, `Delete entry`.
+pub(super) fn commands(
+    root: &SplatRoot,
+    at: usize,
+    link: kit::RowCommand<SplatRoot>,
+) -> Vec<kit::RowCommand<SplatRoot>> {
+    let loaded = root.app.library.loaded.as_ref();
+    let Some(target) = loaded.map(|loaded| target(&loaded.notes[at])) else {
+        return Vec::new();
+    };
+    let offers = offers(root, at);
+    let delete = offers.iter().position(|offer| offer.act == Act::Delete);
+    let link_at = delete.unwrap_or(offers.len());
+    let command = |offer: Offer| {
+        let (act, target) = (offer.act, target.clone());
+        let press = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<_>| {
+            run(root, &target, act, window, cx);
+        };
+        let command = match act {
+            Act::Delete => kit::RowCommand::keyed(kit::RowAction::Delete, offer.label, press),
+            Act::Lookup => kit::RowCommand::keyed(kit::RowAction::Beside, offer.label, press),
+            _ => kit::RowCommand::menu(offer.label, press),
+        };
+        command.blocked(offer.blocked)
+    };
+    let mut commands: Vec<_> = offers.into_iter().map(command).collect();
+    commands.insert(link_at, link);
+    commands
+}

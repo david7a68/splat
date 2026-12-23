@@ -31,8 +31,9 @@ If several entries have the same name, choose one. Use Alt+Left and Alt+Right
 to go back and forward. These keys follow Lookup’s history while the keyboard
 is in Lookup. Elsewhere they follow the window’s history.
 
-Use **Open in Lookup** to keep one creature in view as you browse others
-in Library. In either place, **Start fight** starts a fight with the creature.
+Use **Open in Lookup** to keep one entry in view as you browse others
+in Library. The menu of a row (right-click or Shift+F10) has the same acts as
+the open entry. In either place, **Start fight** starts a fight with the creature.
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
 

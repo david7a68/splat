@@ -23,9 +23,9 @@ use gpui::{
 };
 use splat_campaign::file_batch::FileAct;
 use splat_content::matching::choices::ChoiceList;
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use uuid::Uuid;
 
 type Owner = (Uuid, PathBuf);
@@ -508,7 +508,9 @@ impl State {
             }
         }
         let names = &self.names;
-        self.active.open.retain(|name, _| names.contains(name));
+        for (_, tab) in self.active.open.extract_if(|name, _| !names.contains(name)) {
+            self.active.acts.changed(tab.key());
+        }
         let current = self.active.current.clone();
         let current = current.filter(|name| names.contains(name));
         match current.or_else(|| names.first().cloned()) {
@@ -553,15 +555,35 @@ impl State {
         }
     }
 
-    fn wrote(&mut self) {
+    fn wrote(&mut self, placed: Option<(String, Option<Uuid>)>) {
         let Some(tab) = self.tab_mut() else { return };
         let Some(wrote) = tab.board.wrote.take() else {
             return;
         };
         tab.acted = Some(tab.board.revision());
         let (key, opened) = (tab.key(), tab.opened);
-        let undo = move |state: &mut Self| state.undo(opened, &wrote.act);
-        self.active.acts.done(key, wrote.words, wrote.undo, undo);
+        // Only the side that puts the card on the board needs the note.
+        let mut notes = [None, placed];
+        let mut act = wrote.act;
+        let mut kept = act
+            .files()
+            .iter()
+            .all(|file| file.after.is_none())
+            .then(|| self.take_board());
+        self.active
+            .acts
+            .swap(key, wrote.words, wrote.undo, move |state| {
+                if let Some((file, id)) = &notes[0] {
+                    let (_, root) = state.owner.as_ref().expect("a canvas campaign");
+                    let text = crate::world::file_fault::read_note(root, file)?;
+                    if id.is_some() && splat::content::file_id(&text).whole() != *id {
+                        return Err(format!("{file} no longer holds the same note."));
+                    }
+                }
+                state.swap_board(opened, &mut act, &mut kept)?;
+                notes.reverse();
+                Ok(())
+            });
     }
 
     /// Change the canvas on screen. A file that changed outside refuses, and is read again.
@@ -569,7 +591,7 @@ impl State {
         match write(&mut self.tab_mut()?.board) {
             Ok(did) => {
                 self.error = None;
-                self.wrote();
+                self.wrote(None);
                 Some(did)
             }
             Err(why) => {
@@ -580,29 +602,64 @@ impl State {
         }
     }
 
-    fn undo(&mut self, opened: Revision, act: &FileAct) -> Result<(), String> {
-        let mut open = self.active.open.iter();
-        let tab = open.find(|(_, tab)| tab.opened == opened);
-        let name = tab.ok_or("The canvas is not open.")?.0.clone();
-        act.undo()?;
-        let Some(path) = act.files().iter().find(|file| file.before.is_some()) else {
+    // The step holds the tab only while the file is absent. A later canvas
+    // can use the same path without inheriting the selection or unfinished labels.
+    fn take_board(&mut self) -> Box<Tab> {
+        let name = self.active.current.clone().expect("the removed canvas");
+        self.switch(None);
+        let tab = self.active.open.remove(&name).expect("the open tab");
+        self.reload();
+        Box::new(tab)
+    }
+
+    fn swap_board(
+        &mut self,
+        opened: Revision,
+        act: &mut Arc<FileAct>,
+        kept: &mut Option<Box<Tab>>,
+    ) -> Result<(), String> {
+        // A path can be reused even by a byte-for-byte copy of a canvas.
+        let mut current = None;
+        for file in act.files() {
+            let name = file.path.file_stem().unwrap().to_string_lossy();
+            let tab = self.active.open.get(name.as_ref());
+            if file.after.is_some() {
+                if tab.is_none_or(|tab| tab.opened != opened) {
+                    return Err(format!("The original {name}.canvas is not open."));
+                }
+                current = Some(name.into_owned());
+            } else if tab.is_some() {
+                return Err(splat_campaign::file_batch::Refusal::Exists.words(&file.path));
+            }
+        }
+        // World holds only a weak reference to the original placement. It must
+        // never see the reversed step as permission to remove a note's card.
+        Arc::make_mut(act).swap()?;
+        if let Some(tab) = kept.take() {
+            let name = tab.board.name().to_owned();
+            self.active.open.insert(name.clone(), *tab);
+            self.switch(Some(name));
             self.reload();
+            self.resume();
             return Ok(());
-        };
-        let path = path.path.clone();
+        }
+        let name = current.expect("checked the open canvas");
         if self.active.current.as_ref() != Some(&name) {
             self.switch(Some(name.clone()));
         }
-        let Some(tab) = self.tab_mut() else {
+        let Some(file) = act.files().iter().find(|file| file.after.is_some()) else {
+            *kept = Some(self.take_board());
             return Ok(());
         };
+        let tab = self.tab_mut().expect("checked the open canvas");
         let before: HashSet<_> = tab
             .board
             .cards()
             .iter()
             .map(|card| card.id.clone())
             .collect();
-        let fault = tab.board.put_back(&path).err();
+        let fault = tab.board.put_back(&file.path).err();
+        tab.acted = Some(tab.board.revision());
         if let Some(card) = tab
             .board
             .cards()
@@ -649,33 +706,6 @@ impl State {
         self.resume();
     }
 
-    fn remove_board(&mut self) -> Result<(), String> {
-        let Some(tab) = self.tab_mut() else {
-            return Ok(());
-        };
-        tab.board.remove()?;
-        let name = tab.board.name().to_owned();
-        self.switch(None);
-        if let Some(mut tab) = self.active.open.remove(&name)
-            && let Some(wrote) = tab.board.wrote.take()
-        {
-            let key = tab.key();
-            let kept = Cell::new(Some(tab));
-            let undo = move |state: &mut Self| {
-                wrote.act.undo()?;
-                if let Some(tab) = kept.take() {
-                    state.active.open.insert(name.clone(), tab);
-                }
-                state.switch(Some(name.clone()));
-                state.reload();
-                Ok(())
-            };
-            self.active.acts.done(key, wrote.words, wrote.undo, undo);
-        }
-        self.reload();
-        Ok(())
-    }
-
     fn submit(&mut self) -> Result<Option<Box<Note>>, String> {
         let Some(form) = self.form_mut() else {
             return Ok(None);
@@ -694,7 +724,7 @@ impl State {
                 self.active.open.insert(name.clone(), Tab::new(board));
                 self.switch(Some(name));
                 self.viewport().focus_board();
-                self.wrote();
+                self.wrote(None);
                 return Ok(note);
             }
             (_, None) => return Err("Open the canvas again.".into()),
@@ -722,7 +752,7 @@ impl State {
                 self.resume();
             }
         }
-        self.wrote();
+        self.wrote(None);
         Ok(None)
     }
 
@@ -1157,7 +1187,7 @@ fn put(
     let undo = tab.board.placement_undo();
     match done {
         Ok(id) => {
-            state.wrote();
+            state.wrote(Some((file.to_owned(), note)));
             Ok((id, undo))
         }
         Err(why) => {

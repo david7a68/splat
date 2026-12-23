@@ -664,53 +664,28 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
     let Some(at) = library.rows().and_then(|rows| rows.note_of(id)) else {
         return Vec::new();
     };
-    let file = library.note_file(at);
-    let mut commands = file.map_or_else(Vec::new, |file| entry_links(root, id, file));
-    if commands.is_empty() {
-        commands.push(kit::RowCommand::unavailable_link());
-    }
-    if library.deletable(at) {
-        commands.push(
-            kit::RowCommand::keyed(
-                kit::RowAction::Delete,
-                "Delete entry",
-                move |root: &mut SplatRoot, _, cx| {
-                    root.app.library.delete_row(at);
-                    cx.notify();
-                },
-            )
-            .blocked(library.page_locked()),
-        );
-    }
-    commands
+    let link = library
+        .note_file(at)
+        .and_then(|file| copy_link(root, id, &file));
+    super::acts::commands(
+        root,
+        at,
+        link.unwrap_or_else(kit::RowCommand::unavailable_link),
+    )
 }
 
-fn entry_links(root: &SplatRoot, id: &str, file: EntryFile) -> Vec<kit::RowCommand<SplatRoot>> {
+fn copy_link(root: &SplatRoot, id: &str, file: &EntryFile) -> Option<kit::RowCommand<SplatRoot>> {
     use splat_content_ui::note_editor::LinkContext::Prose;
-    let index = super::link_index(root);
-    let link = index.and_then(|index| {
-        let at = index.at_entry_file(&file).ok()?;
-        let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
-        Some(link.text().to_owned())
-    });
-    let Some(link) = link else { return Vec::new() };
-    let owner = SharedString::from(id.to_owned());
-    vec![
-        kit::RowCommand::keyed(
-            kit::RowAction::CopyLink,
-            "Copy link",
-            move |root: &mut SplatRoot, window, cx| {
-                let keys = &mut root.pages.library.keys;
-                keys.copy_link(owner.clone(), link.clone(), window, cx);
-            },
-        ),
-        kit::RowCommand::keyed(
-            kit::RowAction::Beside,
-            "Open in Lookup",
-            move |root: &mut SplatRoot, _, cx| {
-                root.app.open_library_file(&file);
-                cx.notify();
-            },
-        ),
-    ]
+    let index = super::link_index(root)?;
+    let at = index.at_entry_file(file).ok()?;
+    let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
+    let (owner, link) = (SharedString::from(id.to_owned()), link.text().to_owned());
+    Some(kit::RowCommand::keyed(
+        kit::RowAction::CopyLink,
+        "Copy link",
+        move |root: &mut SplatRoot, window, cx| {
+            let keys = &mut root.pages.library.keys;
+            keys.copy_link(owner.clone(), link.clone(), window, cx);
+        },
+    ))
 }
