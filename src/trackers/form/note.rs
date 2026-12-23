@@ -67,7 +67,8 @@ pub(super) struct Piece {
 /// Where a member stands, so that Undo puts it back on its own line.
 #[derive(Clone, Default)]
 struct Place {
-    next: Option<String>,
+    /// The members after it, the nearest first.
+    next: Vec<String>,
     /// The blank lines that go with it: below it, or above the last member.
     gap: usize,
     /// The lines that meet at the cut, and how many follow the member.
@@ -184,11 +185,9 @@ impl Members {
         let member = trackers.get(key);
         let piece = match (&row, member) {
             (Some(range), Some(value)) => {
-                let next = trackers
-                    .keys()
-                    .filter_map(Value::as_str)
-                    .skip_while(|&k| k != key)
-                    .nth(1);
+                let keys = trackers.keys().filter_map(Value::as_str);
+                let after: Vec<_> = keys.skip_while(|&k| k != key).skip(1).collect();
+                let next = after.first();
                 let above = &lines[group.start..range.start];
                 let below = next
                     .and_then(|next| block(&lines[range.end..group.end], next))
@@ -211,7 +210,7 @@ impl Members {
                     value: value.clone(),
                     raw: format!("{}\n", lines[range.clone()].join("\n")),
                     place: Place {
-                        next: next.map(str::to_owned),
+                        next: after.into_iter().map(str::to_owned).collect(),
                         gap,
                         between,
                         following: below.len(),
@@ -331,13 +330,12 @@ impl Members {
                         between,
                         following,
                     } = &piece.place;
-                    let next = next
-                        .as_ref()
-                        .and_then(|next| block(&lines[group.clone()], next));
+                    let mut next = next.iter();
+                    let next = next.find_map(|next| block(&lines[group.clone()], next));
                     let end = next
                         .as_ref()
                         .map_or(group.end, |next| group.start + next.start);
-                    if (piece.place.next.is_some() || *following != 0)
+                    if (!piece.place.next.is_empty() || *following != 0)
                         && trailing_comments(&lines[group.start..end]) != between
                     {
                         return Err(UNSAFE.into());
@@ -360,7 +358,7 @@ impl Members {
                 String::new()
             };
             match self.piece.as_ref().map(|piece| &piece.place) {
-                Some(place) if place.next.is_some() => row.end += place.gap,
+                Some(place) if !place.next.is_empty() => row.end += place.gap,
                 Some(place) => row.start -= place.gap,
                 None => {}
             }
