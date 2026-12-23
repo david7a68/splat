@@ -2390,6 +2390,8 @@ fn the_encounters_loot_list() {
     }
     let words = "a key wrapped in blue thread";
     let field = "Add loot to the encounter";
+    // Adding a link leaves All items open for the next choice.
+    shell.expect_unclipped("Back to participants");
     let place = shell.expect_unclipped(field);
     shell.type_in(field, words);
     assert_eq!(
@@ -2398,12 +2400,18 @@ fn the_encounters_loot_list() {
         "typing loot moves no field"
     );
     shell.expect_words(crate::design::SaveWord::Unsaved.words());
-    shell.click("All items for the encounter");
+    shell.expect_focus(field);
+    shell.press("escape");
+    shell.expect_no_target("Back to participants", "Escape closes All items");
+    shell.expect_unclipped("Clear item");
     shell = shell.reopen("run-loot");
     ready(&mut shell);
     reads_done(&mut shell);
-    // Recovery does not submit the description.
+    // Escape leaves the description intact. Recovery does not submit it.
     assert_eq!(loot(&mut shell), before);
+    shell.click(field);
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard(words, "Escape and a restart keep the exact reward");
     shell.click("Add as text");
     assert_eq!(loot(&mut shell).last().map(String::as_str), Some(words));
     shell.press("ctrl-z");
@@ -2699,11 +2707,50 @@ fn browse_loot_sources() {
                 shell.click("Add loot to the encounter");
                 shell.press("enter");
                 assert_eq!(loot(shell).last(), Some(&second.link));
+
+                // A changed source invalidates the mark, even when its row still fits.
+                shell.press("down");
+                let path = shell.read_app(|app| {
+                    app.campaigns.modules()[0]
+                        .path
+                        .join("Items/Veilglass Lantern.md")
+                });
+                let text = std::fs::read_to_string(&path).unwrap();
+                let changed = text.replace("Veilglass Lantern", "Amber Lantern");
+                splat_campaign::file_batch::outside::write(&path, changed.as_bytes()).unwrap();
+                shell.reload_index(None);
+                shell.expect_words("The items changed. Choose an item again.");
+                let before = loot(shell);
+                shell.click("Add loot to the encounter");
+                shell.press("enter");
+                assert_eq!(loot(shell), before);
+                shell.press("down enter");
+                assert_eq!(loot(shell).len(), before.len() + 1);
             }
             if shell.size().width == px(960.) {
                 shell.click("Filter loot by rarity");
                 shell.click_starting("Uncommon (");
                 shell.capture_layout("encounter-item-filtered");
+                let item = shell.read(|root| {
+                    let catalogue = splat_encounters_ui::loot_editor::catalogue(&root.ctx).unwrap();
+                    let mut filter = splat_content::content::creature_filter::Filter::default();
+                    filter.toggle(
+                        splat_content::content::creature_filter::Facet::Rarity,
+                        "Uncommon",
+                    );
+                    catalogue
+                        .sources
+                        .items
+                        .iter()
+                        .filter(|item| filter.matches(&item.facts))
+                        .min_by_key(|item| &item.lower)
+                        .unwrap()
+                        .clone()
+                });
+                shell.expect_unclipped(&format!("Add {} to loot", item.name));
+                shell.click("Add loot to the encounter");
+                shell.press("enter");
+                assert_eq!(loot(shell).last(), Some(&item.link));
             }
             shell.click("Back to participants");
             let key = shell.roster_lines().pop().unwrap().key;

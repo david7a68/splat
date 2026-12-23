@@ -227,9 +227,21 @@ fn a_paused_fight_resumes_from_the_screen() {
         "Paused fights opens the list"
     );
     assert!(!shell.read_app(|app| app.encounters.has_run()));
-    let resume = shell.target_starting("id:detail-resume:");
-    shell.expect_unclipped(&resume);
+    let first = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
+    shell.expect_unclipped(&format!("id:detail-resume:{}", first.display()));
+    shell.press("enter");
+    assert_eq!(shell.page(), Page::Run);
+    assert_eq!(
+        shell.read_run(|run| run.path().map(ToOwned::to_owned)),
+        Some(first)
+    );
+    shell.click("Pause fight");
+    shell.show_page(Page::Encounters);
     shell.click("Resume The bridge");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("The bridge")
+    );
     assert!(shell.encounter_dirty());
 }
 

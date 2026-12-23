@@ -605,6 +605,24 @@ fn the_loot_list_owns_a_plain_list_and_leaves_any_other_alone() {
     }
     // A section with more than a list stays in the notes.
     let mixed = plain.replace("- 30 gp\n", "In the chest:\n- 30 gp\n");
+    // A pending reward also belongs to the list. Overwrite cannot hide its field.
+    desk.write(ARENA, &plain);
+    desk.open(ARENA);
+    let id = desk.draft().id;
+    let key = desk.draft().key.to_string();
+    desk.page
+        .type_in(&key, "loot", Some("An ivory token".into()));
+    desk.write(ARENA, &mixed);
+    desk.page.back();
+    desk.read();
+    assert!(desk.page.resume_draft(id));
+    assert_eq!(desk.page.disk_views()[0].0, id);
+    desk.page.disk_choice(id, true);
+    assert!(desk.draft().loot_owned(), "keep the reward field visible");
+    assert_eq!(desk.page.typed(&key, "loot"), Some("An ivory token"));
+    assert_eq!(desk.text(ARENA), mixed);
+    assert!(desk.page.save_error().unwrap().contains("Loot"));
+    desk.page.disk_choice(id, false);
     let saved = save(&mut desk, &mixed, |draft| {
         assert!(!draft.loot_owned() && draft.notes.contains("In the chest:"));
         draft.notes.own(|text| text.push_str("\nMore."));

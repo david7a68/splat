@@ -703,6 +703,7 @@ fn items(
     let typed = list.typed(root);
     let field = kit::TextField::new(list.id("add"), typed.clone())
         .search()
+        .keeps_on_escape()
         .name(format!("Add loot to {}", list.name))
         .clearable(list.id("clear-description"), "Clear item")
         .placeholder("Find or describe an item")

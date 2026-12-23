@@ -730,7 +730,9 @@ impl<M: Kind> Doc<M> {
         let lost_list = !self.saved.loot.is_empty()
             && fresh.loot.is_empty()
             && self.saved_notes != fresh.saved_notes;
-        if (self.notes_changed() || self.loot_changed()) && self.loot_owned != fresh.loot_owned
+        let pending = super::edit::half_typed(&self.typed, &self.key.to_string());
+        if (self.notes_changed() || self.loot_changed() || pending)
+            && self.loot_owned != fresh.loot_owned
             || self.notes_changed() && lost_list
         {
             return Err(format!(

@@ -205,7 +205,7 @@ impl RenderOnce for SaveBar {
             .child(super::status(&self.word))
             // The first edit moves nothing.
             .when(self.local_draft, |word| {
-                word.min_h(Type::Small.line_px() * 2.)
+                word.min_h(Type::Small.line_px() * 2.).justify_center()
             })
             .when(self.local_draft && self.unsaved, |word| {
                 let only = super::secondary_text("Draft only").id(part("draft-only"));
