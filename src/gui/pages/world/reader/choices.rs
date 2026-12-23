@@ -1,7 +1,7 @@
 //! The notes and stat blocks that a value can name.
 use super::{Host, SplatRoot, kit, relationships};
 use crate::lookup::ContentIndex;
-use crate::world::{Creation, SuggestedPlace, WorldType, type_label, world_type};
+use crate::world::{Creation, SuggestedPlace, WorldType, aliases, type_label, world_type};
 use gpui::{AnyElement, Context, SharedString};
 use splat_content::matching::choices::{ChoiceList, Found};
 use std::collections::{BTreeSet, HashSet};
@@ -256,14 +256,11 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
                 first && index.unique_first(groups, words)
             }
         };
-        // Nor is one with the same title or alias, in the other part.
+        // Nor is one that shares a title or an alias with the first, in the other part.
         let same = found.ranked.first().is_some_and(|first| {
-            let item = &index.items[*first];
-            let names = [Some(&*item.entry.name), item.matched_alias(words)];
-            let mut named = names
-                .into_iter()
-                .flatten()
-                .flat_map(|n| index.notes_named(n));
+            let entry = &index.items[*first].entry;
+            let names = std::iter::once(&*entry.name).chain(aliases(entry));
+            let mut named = names.flat_map(|name| index.notes_named(name));
             named.any(|at| at != *first && found.ranked.contains(&at))
         });
         (clear && !same && !matches!(found.named, Named::Note(_))).then_some(0)

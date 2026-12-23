@@ -2409,7 +2409,12 @@ fn world_escape_closes_a_picker() {
     shell.reload_index(Some(rook));
     shell.press("enter");
     assert_eq!(read_note(&path), original, "the mark went with the sync");
-    for words in ["salt", "pan", "salt pan"] {
+    // So does a note whose title is an alias of the first one.
+    let fields = "splat_type: location\naliases: [Reed Marsh]";
+    shell.flat_note("Locations/Reed Bank.md", fields, "");
+    shell.world_entry("Regions/Reed Marsh.md", "region", "");
+    shell.reload_index(Some(rook));
+    for words in ["reed", "reed marsh", "salt", "pan", "salt pan"] {
         shell.press("ctrl-a");
         shell.type_text(words);
         shell.press("enter");

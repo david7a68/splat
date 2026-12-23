@@ -38,7 +38,7 @@ impl WriteUndo {
         Some(Self(Arc::new(wrote.0.replacement()?)))
     }
 
-    /// For an act that leaves this file as it is. Its Undo needs the same words there.
+    /// For an act that leaves this file as it is. Its Undo needs the same words there and writes none.
     pub fn unchanged(path: PathBuf, words: String) -> Self {
         let (before, after) = (words.clone(), words);
         let file = file_batch::Change {
@@ -455,6 +455,9 @@ pub(crate) fn replace(
 }
 
 pub fn restore(undo: &WriteUndo, root: Option<&Path>, path: &Path) -> Result<(), Refusal> {
+    if undo.replaced() == undo.written() {
+        return completed(file_batch::holds(path, Some(undo.written().as_bytes())));
+    }
     writable(root, path)?;
     let back = undo.0.restore_at(path).expect("one replacement");
     completed(back)

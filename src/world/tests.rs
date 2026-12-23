@@ -853,8 +853,10 @@ fn create_has_one_plan_for_each_held_value_name_and_folder() {
             let new = FieldCreation::of(key, name, Some(pier)).unwrap();
             let plan = Creation::of(&desk.index, hob, key, &new);
             let why = "This would create a place loop. Choose another place.";
-            let refused = plan == Creation::Refused(why.into());
-            assert_eq!(refused, loops, "{key} {held:?}, {name}: {plan:?}");
+            match loops {
+                true => assert_eq!(plan, Creation::Refused(why.into()), "{key} {held:?}"),
+                false => assert!(matches!(plan, Creation::Makes { .. }), "{key}: {plan:?}"),
+            }
         }
     }
 }
@@ -932,6 +934,27 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.load();
     assert!(desk.reader.acts.of(&object).is_none(), "the Undo is gone");
     assert_eq!((desk.exists(ford), desk.read(HOB)), (true, later));
+    // World and Lookup each made a note for a link of Hob. No Undo writes Hob, so both work.
+    fs::remove_file(desk.dir.path().join(ford)).unwrap();
+    let both = place("[[Old Ford]]'\nsplat_part_of: '[[Night Ferry]]");
+    desk.put(HOB, &both);
+    desk.load();
+    make(&mut desk);
+    let mut lookup = desk.lookup();
+    lookup.press_change("part_of");
+    let new = FieldCreation::of("part_of", "Night Ferry", None).unwrap();
+    lookup.pick(PickAct::Create(new));
+    let ferry = "Organizations/Night Ferry.md";
+    assert!(desk.exists(ford) && desk.exists(ferry));
+    let undo = |reader: &mut Reader| {
+        let id = reader.acts.of(&object).unwrap().id;
+        design::acts::undo(reader, |reader| &mut reader.acts, id);
+        assert!(reader.acts.of(&object).is_none(), "nothing refuses it");
+    };
+    undo(&mut lookup);
+    assert_eq!((desk.exists(ford), desk.exists(ferry)), (true, false));
+    undo(&mut desk.reader);
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, both));
 }
 
 #[test]
