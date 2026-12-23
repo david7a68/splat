@@ -1053,6 +1053,8 @@ pub(super) fn tint(boxes: impl Iterator<Item = (Bounds<Pixels>, bool)>, window: 
     let c = colors();
     let mut whole: Option<Bounds<Pixels>> = None;
     for (bounds, current) in boxes {
+        #[cfg(test)]
+        super::markdown::FOUND.with_borrow_mut(|found| found.push((bounds, current)));
         if current {
             whole = Some(whole.map_or(bounds, |whole| whole.union(&bounds)));
         }

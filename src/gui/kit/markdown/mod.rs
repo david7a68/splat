@@ -1087,6 +1087,7 @@ impl RenderOnce for Markdown {
             rows: rows.clone(),
             source,
             doc: self,
+            grounds: Default::default(),
         });
         let doc = &draw.doc;
         let art = doc.ctx.as_ref().and_then(crate::art::generation);

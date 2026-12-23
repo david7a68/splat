@@ -457,7 +457,7 @@ pub(super) fn draw(
         line.py(XS)
             .border_b(HAIRLINE_WIDTH)
             .border_color(c.hairline)
-            .when(matched(row), |line| line.bg(c.selected))
+            .children(matched(row).then(|| draw.grounds.under(c.selected, Pixels::ZERO)))
     };
     let rows = 0..table.rows.len();
     // The scroll bar has its own room below the last row.

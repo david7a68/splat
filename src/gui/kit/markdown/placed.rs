@@ -570,6 +570,7 @@ impl Element for PlacedRows {
             let settled = self.heights.borrow().settled_above(usize::MAX);
             landing.painted(self.draw.doc.note(), complete, settled, window, cx);
         }
+        self.draw.grounds.clear();
         let mut elements = Vec::new();
         let mut placement = Placement {
             top,
@@ -632,6 +633,7 @@ impl Element for PlacedRows {
     ) {
         let (doc, c) = (&self.draw.doc, colors());
         let presses = self.draw.presses.as_ref();
+        self.draw.grounds.paint(window);
         let found = self.found(window.content_mask().bounds, cx);
         find::tint(found.into_iter(), window);
         if let Some(presses) = presses {
