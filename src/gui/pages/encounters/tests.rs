@@ -862,6 +862,14 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.click("Duplicate");
     assert_eq!(roster_len(&mut shell), names.len() + 1);
     let duplicated = shell.roster_names().unwrap_or_default();
+    shell.click(&format!("id:roster-count:{key}-more"));
+    shell.press("ctrl-z");
+    shell.capture("encounter-undo__after-count__1200x800");
+    assert_eq!(
+        shell.roster_names().unwrap(),
+        duplicated,
+        "the count keeps the other row"
+    );
     shell.click(&format!("Undo add {}", duplicated[monster]));
     assert_eq!(shell.roster_names().unwrap(), moved,);
     open_first_roster_menu(&mut shell);
@@ -1012,8 +1020,17 @@ fn a_group_is_edited_and_saved() {
         (line.unwrap()["splat_id: ".len()..].to_owned(), text)
     };
     let (shrine, _) = id("Encounters/Shrine of Cinders.md");
-    let (_, group) = id("Encounter Groups/Rival Team.md");
+    let (group_id, group) = id("Encounter Groups/Rival Team.md");
     assert!(group.contains(&typed) && group.contains(&shrine), "{group}");
+    shell.click_through(&[&member("menu", "-button"), "Duplicate"]);
+    shell.choose_menu(&format!("id:group-side:{group_id}"), "Party");
+    shell.press("ctrl-z");
+    let after = shell.read_app(|app| {
+        let group = app.encounters.open.group.as_ref().unwrap();
+        (group.more.side.clone(), group.rows.len())
+    });
+    assert_eq!(after, ("party".into(), whole.len() + 1), "the copy stays");
+    shell.click("Discard");
     shell.click("id:group-back");
     assert_eq!(shell.group_dirty(), None);
 }
@@ -1633,7 +1650,8 @@ fn the_encounters_loot_list() {
     assert_eq!(loot(&mut shell), before);
     shell.click("Add as text");
     assert_eq!(loot(&mut shell).last().map(String::as_str), Some(words));
-    shell.click("Undo add loot");
+    shell.press("ctrl-z");
+    assert_eq!(loot(&mut shell), before, "clearing the field keeps Undo");
     shell.click("Roll on a table for the encounter");
     shell.type_in("Find a roll table", "gem");
     shell.press("enter");

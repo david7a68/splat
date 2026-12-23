@@ -105,7 +105,7 @@ impl List {
         let pending = roll.as_ref().filter(|roll| !roll.results.is_empty());
         let pending = pending.and_then(|roll| serde_json::to_string(roll).ok());
         self.state(root).roll = roll.filter(|_| pending.is_none());
-        root.app.encounters.type_in(&self.key, ROLL, pending);
+        root.app.encounters.set_typed(&self.key, ROLL, pending);
     }
 
     /// How many of the typed item, or the words that the stepper rejected.
@@ -593,8 +593,8 @@ fn submit(root: &mut SplatRoot, list: &List, picked: Option<String>) {
         return;
     }
     if list.add(root, vec![Reward::new(&line).line(count as u32)], None) {
-        root.app.encounters.type_in(&list.key, LOOT, None);
-        root.app.encounters.type_in(&list.key, QUANTITY, None);
+        root.app.encounters.set_typed(&list.key, LOOT, None);
+        root.app.encounters.set_typed(&list.key, QUANTITY, None);
         list.state(root).turn(0);
     }
 }

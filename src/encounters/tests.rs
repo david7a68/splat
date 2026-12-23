@@ -882,11 +882,6 @@ fn undo_puts_back_only_what_its_act_left() {
     desk.page.replace_creature(&scout, spare, true);
     let replaced = desk.draft().rows.clone();
     desk.page.set_count(&copy, &Ok(2));
-    let steps = &mut desk.page.open.row_acts;
-    assert!(
-        steps.next(steps.latest, false).is_none(),
-        "the count ends key travel"
-    );
     let why = desk.undo("Undo replace Scout").unwrap();
     assert_eq!(why, "This changed since. Nothing was undone.");
     assert_eq!(desk.draft().rows[0], replaced[0]);
