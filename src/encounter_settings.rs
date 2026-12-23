@@ -257,14 +257,13 @@ fn choice(id: Uuid, name: &str) -> Result<Value, String> {
     })
 }
 
-/// The lines of the house rule list, from its key to its last row.
+/// The lines of the house rule list, from its key to its last row, as `patch_fields` finds them.
 fn in_play_lines(lines: &[&str]) -> Option<std::ops::Range<usize>> {
-    let start = lines
-        .iter()
-        .position(|line| line.starts_with("splat_in_play:"))?;
-    let below =
-        |line: &&&str| line.is_empty() || line.starts_with([' ', '-', '#']) && **line != "---";
-    let len = lines[start + 1..].iter().take_while(below).count();
+    use splat::content::{below_key, line_key};
+    let key = |line: &&str| line_key(line).as_deref() == Some("splat_in_play");
+    let start = lines.iter().position(key)?;
+    let below = lines[start + 1..].iter();
+    let len = below.take_while(|line| below_key(line)).count();
     let own = |line: &&str| !line.trim().is_empty() && !line.starts_with('#');
     let last = lines[start..=start + len].iter().rposition(own)?;
     Some(start..start + last + 1)
@@ -887,6 +886,8 @@ mod tests {
             format!("\"splat_in_play\":\n- id: {a} # Keep until winter"),
             "splat_in_play: []# Keep until winter".into(),
             format!("splat_in_play: [\n\t{{id: {a}}} # Keep until winter\n  ]"),
+            format!("\"splat_in_play\":\n- id: {a}\n# Keep until winter\n- id: {b}"),
+            format!("splat_in_play: [\n\t{{id: {a}}},\n# Keep until winter\n\t{{id: {b}}}\n  ]"),
         ] {
             let commented = plain.replacen("\n---\n", &format!("\n{list}\n---\n"), 1);
             let refused = set_in_play(&commented, &[c]).unwrap_err();
