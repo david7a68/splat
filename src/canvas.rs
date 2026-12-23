@@ -292,7 +292,7 @@ pub(crate) fn stamps(root: &Path) -> Result<Vec<(String, crate::world::Stamp)>, 
 /// Broken JSON can still contain intact file names. Decode each string with the
 /// JSON reader so escaped separators and Unicode count too. A broken string or
 /// a stray escape leaves the reference uncertain, so keep the note.
-fn may_reference(
+pub(crate) fn may_reference(
     mut text: &str,
     file: Option<&str>,
     id: Uuid,

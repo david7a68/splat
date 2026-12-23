@@ -120,6 +120,8 @@ pub struct ResultLine<W: ?Sized> {
     pub dismissed: bool,
     replaced: bool,
     pub offers: Vec<(String, OfferFn<W>)>,
+    /// The one button that takes something away.
+    pub removal: Option<(String, OfferFn<W>)>,
     kind: Kind,
     /// Reserve the time of an asynchronous move. Only a successful reply moves the step.
     waiting: Option<ResultOrder>,
@@ -281,6 +283,7 @@ impl<W: ?Sized> Acts<W> {
             dismissed: false,
             replaced: false,
             offers: Vec::new(),
+            removal: None,
             kind,
             waiting: None,
             run,
@@ -305,6 +308,13 @@ impl<W: ?Sized> Acts<W> {
     pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
         if let Some(newest) = self.here.last() {
             self.offer_on(newest.object.clone(), label, run);
+        }
+    }
+
+    /// A button on the newest result that takes something away. It stands last.
+    pub fn offer_removal(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
+        if let Some(newest) = self.here.last_mut() {
+            newest.removal = Some((label.into(), Rc::new(run)));
         }
     }
 

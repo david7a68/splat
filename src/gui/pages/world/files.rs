@@ -28,7 +28,7 @@ impl Command {
             root.pages.world.focus_rename = true;
         } else {
             protect(root);
-            root.app.world_page.files.delete(&self.note);
+            root.app.world_page.files.delete(&self.note, false);
         }
     }
 }
