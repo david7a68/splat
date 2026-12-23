@@ -425,6 +425,8 @@ pub(crate) struct Label {
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
     pub(super) fills: (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds),
+    /// The words of links to notes that are not there.
+    pub(super) missing: Vec<Range<usize>>,
 }
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
@@ -456,6 +458,7 @@ impl Label {
             links: Vec::new(),
             found: None,
             fills: Default::default(),
+            missing: Vec::new(),
         }
     }
 
@@ -652,6 +655,13 @@ impl Element for Label {
         }
         self.text
             .paint(id, inspector, bounds, layout, &mut (), window, cx);
+        for range in &self.missing {
+            for line in Drawn::of(self.text.layout()) {
+                if let Some(part) = line.part(range) {
+                    draw::missing_mark(part, window);
+                }
+            }
+        }
         if let Some(targets) = targets {
             targets.paint(window, cx);
         }

@@ -624,6 +624,16 @@ fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
     shell.read(page_note_handle)
 }
 
+fn note_has_keyboard(shell: &mut Shell, panel: bool) -> bool {
+    shell.read_root_window(|root, window, cx| {
+        let note = match panel {
+            true => panel_note_handle(root),
+            false => page_note_handle(root),
+        };
+        note.focused(window, cx)
+    })
+}
+
 fn page_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle {
     super::note::page_editor(root).expect("the note's editor")
 }
@@ -1056,10 +1066,18 @@ fn a_conflict_keeps_both_versions() {
         let owner = selected_label(&mut shell).unwrap();
         shell.click("Use disk version");
         assert!(note_words(&mut shell).contains("Written in Obsidian."));
+        assert!(
+            note_has_keyboard(&mut shell, panel),
+            "the DM goes on writing"
+        );
         shell.click(&format!("Undo reload {owner}"));
         shell.expect_note(&draft, "Undo of a reload gives the draft back");
         shell.click("Overwrite with my draft");
         assert!(!conflict(&mut shell));
+        assert!(
+            note_has_keyboard(&mut shell, panel),
+            "the DM goes on writing"
+        );
         assert!(std::fs::read_to_string(&path).unwrap().ends_with(&draft));
         shell.click(&format!("Undo overwrite {owner}"));
         shell.press("ctrl-s");
@@ -1103,6 +1121,9 @@ fn a_template_conflict_is_its_own() {
     assert!(shell.read_app(|app| {
         app.sessions.gv_conflict() && app.sessions.gv_conflict_texts(true).is_none()
     }));
+    shell.type_text("Go on. ");
+    let words = |app: &crate::Splat| app.sessions.editor_draft(true).unwrap().body.to_string();
+    assert!(shell.read_app(words).contains("Go on. "));
     shell.click("Notes changed");
     let note = note_words(&mut shell);
     shell.click("Copy my draft");

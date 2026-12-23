@@ -156,6 +156,21 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
     }
 }
 
+/// Shows or hides both versions over the editor.
+fn compare(root: &SplatRoot, template: bool, seen_at: u64, cx: &Context<SplatRoot>) -> kit::Button {
+    let at = usize::from(template);
+    let shown = root.pages.sessions.note.compared[at] == Some(seen_at);
+    let words = match shown {
+        true => "Hide comparison",
+        false => "Compare changes",
+    };
+    kit::Button::quiet("session-draft-compare", words)
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, move |root| {
+            root.pages.sessions.note.compared[at] = (!shown).then_some(seen_at);
+        }))
+}
+
 fn draft_warning(
     root: &SplatRoot,
     draft: &Draft,
@@ -171,18 +186,23 @@ fn draft_warning(
     let act = |label: String, act| {
         button(at, label, false, cx, move |root| {
             root.app.sessions.draft_act(template, revision, act);
+            // The DM goes on writing at the caret.
+            if template {
+                root.pages.sessions.focus_template = true;
+            } else if root.app.sessions.note_visible() {
+                root.app.sessions.gv_focus_words();
+            }
         })
     };
     let warning = |words: String| kit::Message::new(Tone::Warning, words);
     let message = match &draft.state {
-        DraftState::Conflict { .. } => {
-            let words = match template {
-                true => "Compare both copies. You can undo a reload.",
-                false => {
-                    "Keep writing in your local draft. You can undo a reload. Choose before you open another session."
-                }
-            };
-            warning(format!("{subject} changed on disk. {words}"))
+        DraftState::Conflict { seen_at, .. } => {
+            let words = format!("{subject} changed on disk. Your draft is safe until you choose.");
+            let visible = template || root.app.sessions.note_visible();
+            let compare = visible.then(|| compare(root, template, *seen_at, cx));
+            compare
+                .into_iter()
+                .fold(warning(words), kit::Message::action)
                 .copy_draft(id(at, "Copy my draft"), draft.body.shared())
                 .action(act(RELOAD_DRAFT.to_owned(), DraftAct::Reload))
                 .action(act(OVERWRITE_DRAFT.to_owned(), DraftAct::Overwrite))

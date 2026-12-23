@@ -21,7 +21,7 @@ pub(crate) struct State {
     pub(super) page_visible: bool,
     previews: Memo<Revision, PreviewRows>,
     /// The conflicts that show a comparison: the note's and the template's.
-    compared: [Option<u64>; 2],
+    pub(super) compared: [Option<u64>; 2],
     page_text: Option<PageText>,
     #[cfg(test)]
     pub(crate) platform_text: Option<kit::NoteHandle>,
@@ -415,7 +415,7 @@ pub(super) fn render(
         .into_any_element();
     let drawn = match view {
         NoteView::Left => drawn,
-        _ => with_comparison(root, drawn, false, cx),
+        _ => with_comparison(root, drawn, false),
     };
     root.pages.sessions.note.page_visible |= view == NoteView::Page;
     (drawn, Some(handle))
@@ -546,7 +546,6 @@ pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
     template: bool,
-    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let at = usize::from(template);
     let compared = &mut root.pages.sessions.note.compared[at];
@@ -554,35 +553,23 @@ pub(super) fn with_comparison(
         *compared = None;
         return editor;
     };
-    let shown = *compared == Some(seen_at);
-    let versions = shown.then(|| {
-        let lines = draft.lines().count().max(disk.lines().count()) + 4;
-        let id = format!("session-conflict-{template}-{seen_at}");
-        let view = kit::DraftComparison::new(ElementId::Name(id.into()), draft, disk);
-        let room = theme::Type::Prose.line_px() * lines as f32;
-        let frame = div().flex_1().min_h_0().max_h(room).child(view);
-        let name = match template {
-            true => "Template comparison",
-            false => "Session note comparison",
-        };
-        kit::target(frame, name)
-    });
-    let words = match shown {
-        true => "Hide comparison",
-        false => "Compare changes",
+    if *compared != Some(seen_at) {
+        return editor;
+    }
+    let lines = draft.lines().count().max(disk.lines().count()) + 4;
+    let id = format!("session-conflict-{template}-{seen_at}");
+    let view = kit::DraftComparison::new(ElementId::Name(id.into()), draft, disk);
+    let room = theme::Type::Prose.line_px() * lines as f32;
+    let frame = div().flex_1().min_h_0().max_h(room).child(view);
+    let name = match template {
+        true => "Template comparison",
+        false => "Session note comparison",
     };
-    let toggle = kit::Button::quiet("session-draft-compare", words)
-        .density(theme::Density::Read)
-        .on_click(kit::clicked(cx, move |root| {
-            root.pages.sessions.note.compared[at] = (!shown).then_some(seen_at);
-        }));
-    let tools = kit::button::toolbar(toggle).flex_none();
     kit::v_flex()
         .size_full()
         .gap(theme::XS)
-        .children(versions)
-        .children(shown.then(kit::rule))
+        .child(kit::target(frame, name))
+        .child(kit::rule())
         .child(div().flex_1().min_h_0().child(editor))
-        .child(tools.child(kit::label("Local draft", 0)))
         .into_any_element()
 }

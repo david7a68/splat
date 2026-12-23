@@ -349,8 +349,8 @@ wrapping. The key list implements the movement. Other pickers keep their usual e
 
 ### Theme
 
-`gui::theme` has `colors()` (every token of `design::tokens`, plus `backdrop`, `selection`, `found` and
-`found_current`), the spaces `XS S M L XL XXL`, the sizes of controls, columns and measures, `Density`,
+`gui::theme` has `colors()` (every token of `design::tokens`, plus `backdrop`, `selection`, `highlight`,
+`found` and `found_current`), the spaces `XS S M L XL XXL`, the sizes of controls, columns and measures, `Density`,
 `RunScale` and `Type` (20 roles). Set text with `.ty(Type::Body)` and icons with `.icon_font(Type::Body)`
 (trait `TypeExt`). Import `TypeFace` for `size_px()` and `line_px()`. `theme::install` loads the fonts and sets
 gpui-component's theme from the tokens. The macro `token_sizes!` reads each size by its own name. Only a size
@@ -1209,7 +1209,7 @@ whether Save can run. `kit::SaveBar` draws it: the state word and quiet `Discard
 right.
 
 - One set of words covers every save state (`SaveWord`): `Changed on disk`, `Cannot save yet`, `Not saved`,
-  `Saving…`, `Unsaved`, `Saved` and `No changes`. The design lint finds them elsewhere (`save-words`). A line
+  `Edited`, `Unsaved`, `Saved` and `No changes`. `Edited` is muted: the note saves itself in a moment. The design lint finds them elsewhere (`save-words`). A line
   on another page that names its work keeps its subject (the rail's `Notes not saved`).
 - Save waits, in this order, for the DM's choice about a changed file, for something outside the draft, for a
   change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only
@@ -1287,9 +1287,10 @@ first only when it would lose something that has no Undo, such as a pasted key.
 `<name> changed on disk. Your draft is safe until you choose.` Session, World, Library, Encounters and
 Timeline give the same choices:
 
-- `Copy my draft` comes first and copies the whole draft. `Use disk version` and `Overwrite with my draft`
-  follow. The message says which of the two has an Undo. A write with no Undo asks in a menu, with Cancel
-  first.
+- `Compare changes` comes first where the comparison can close. Then `Copy my draft` copies the whole draft, and
+  `Use disk version` and `Overwrite with my draft` follow. Where one of the two has no Undo, the message says
+  so, and that write asks in a menu, with Cancel first.
+- After a choice in a note, the keyboard is back at the caret.
 - When the file is gone, the choices are to save the draft again or to discard it. When it moved, they name
   the new path. For an encounter, a group or a creature, a second file that claims the same identity is named
   above the choices.
@@ -1344,6 +1345,7 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   `secret` is sunken, and `warning`, `danger` or `trap` is warm. Other kinds have the bar only. `[!kind]-`
   starts closed and `[!kind]+` starts open, each with a fold arrow before the title. In source, the marker
   shows.
+- **`==Words==`** have the soft mark colour (`highlight`) behind them. The four signs stay, and are faint.
 - **Code blocks** stand in a box of the `well` colour. In the editor, its first and last rows are the lines of
   the fence, which show when the caret enters the block.
 - **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow after its
@@ -1375,10 +1377,10 @@ the editor cannot disagree about a block. The Reader never changes the words to 
   creature id is all the words of a link, the reader shows the creature's name.
 - While the campaign loads, a pressed link waits and opens its exact match when it is ready. A new search, or
   closing Lookup, cancels it. With no match, Lookup shows suggestions.
-- When a name fits several notes, a chooser opens. A missing name keeps its words, with a warning icon, a
-  dotted underline and `Not found in this campaign` on hover. In an editable note, a press or Ctrl+Enter on it
-  offers **Choose existing** and **Create**, with the path of the new file. Splat refuses a path outside the
-  campaign, a hidden file and an empty name.
+- When a name fits several notes, a chooser opens. A missing name keeps its words, muted, over a dotted line in
+  the warning colour. The line takes no room, and the paragraph with the caret draws both kinds of link the
+  same. In an editable note, a press or Ctrl+Enter on it offers **Choose existing** and **Create**, with the path
+  of the new file. Splat refuses a path outside the campaign, a hidden file and an empty name.
 - Each link is its own Tab stop, in reading order, with its own ring. Its accessible name is its words and
   where it goes (`the bell keeper (opens Oskar)`). A view's links are Tab stops only where the view knows its
   scroll column (`jump_in`): a focus that the DM cannot see is worse than none.
@@ -2344,7 +2346,7 @@ the change on what that save wrote, so Splat never makes its own conflict. A fai
 says why. A write goes only to a file that holds this note's ID.
 
 When the file changes under unsaved words, write nothing and keep the editor open. Say
-`<name> changed on disk. Your draft is safe until you choose.` with **Copy my draft**, **Compare changes**,
+`<name> changed on disk. Your draft is safe until you choose.` with **Compare changes**, **Copy my draft**,
 **Use disk version** and **Overwrite with my draft**. Both choices have an Undo. Overwrite keeps the file's
 properties, and when the file changed again, it writes nothing and shows the new version. On a card or a screen
 tile, offer **Choose in Lookup**.

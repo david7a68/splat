@@ -20,7 +20,7 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
     FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
     SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle,
-    Window, div, fill, img, prelude::*, px,
+    Window, div, fill, img, point, prelude::*, px, size,
 };
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -94,6 +94,17 @@ pub(super) fn pressed(
         if !dragged {
             act(window, cx);
         }
+    }
+}
+
+/// The dots under the words of a link to a note that is not there. They take no room.
+pub(in crate::gui::kit) fn missing_mark(words: Bounds<Pixels>, window: &mut Window) {
+    let (dot, y) = (px(2.), words.bottom() - XS);
+    let mut x = words.left();
+    while x < words.right() {
+        let bounds = Bounds::new(point(x, y), size(dot, px(1.5)));
+        window.paint_quad(fill(bounds, colors().result.warning));
+        x += dot * 2.;
     }
 }
 
@@ -716,6 +727,7 @@ impl Draw {
             .iter()
             .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
         part.fills = (fills.collect(), self.grounds.clone());
+        part.missing = paragraph.words.missing();
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -744,9 +756,6 @@ impl Draw {
                 if self.doc.on_missing_link.is_none() {
                     continue;
                 }
-                // The warning icon is part of the target.
-                let before = text[..range.start].trim_end().strip_suffix(icons::WARN);
-                range.start = before.map_or(range.start, str::len);
             } else if self.doc.entries {
                 let gap = &text[entry..range.start];
                 let blank = |c: char| c.is_whitespace() && c != '\u{a0}';

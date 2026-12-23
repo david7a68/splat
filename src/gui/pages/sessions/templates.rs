@@ -182,9 +182,9 @@ fn editor(
             }
         };
         let help = if crate::sessions::world_template(&name) {
-            "World fills {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}} for each new note of this type."
+            "Each new World note of this type starts from this template."
         } else {
-            "Splat fills {{title}}, {{number}}, {{date}}, {{time}} and {{campaign}} in each new session."
+            "A new session starts from one of these. Name a template NPC or Location to use it for new notes of that type."
         };
         let header = kit::v_flex().gap(S).pb(S);
         kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)
@@ -269,7 +269,7 @@ fn template_editor(
             step.ok().flatten()
         })
         .into_any_element();
-    let editor = super::note::with_comparison(root, editor, true, cx);
+    let editor = super::note::with_comparison(root, editor, true);
     (line, editor)
 }
 

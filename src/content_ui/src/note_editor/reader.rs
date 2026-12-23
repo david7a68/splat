@@ -179,7 +179,7 @@ fn hidden(words: &str) -> Vec<String> {
     out
 }
 
-fn applied(words: &str, edit: &Edit) -> String {
+pub(super) fn applied(words: &str, edit: &Edit) -> String {
     let mut after = words.to_owned();
     after.replace_range(edit.range.clone(), &edit.text);
     after

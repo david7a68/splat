@@ -2954,6 +2954,22 @@ fn menus_of_a_link_and_of_selected_words() {
     bench.press("escape ctrl-enter");
     bench.expect_unclipped("Choose existing");
     bench.press("escape");
+    // The paragraph with the caret draws its links and marks as the others do: no word moves.
+    bench.load("See [[Nowhere]] and [[Verori]] at the ==old== mill.\n\nAsh");
+    let places = ["Nowhere", "Verori", "old", "mill"].map(|word| bench.of(word));
+    let looks = [("Ash", "09-links-drawn"), ("mill", "10-links-open")].map(|(word, name)| {
+        bench.click_word(word);
+        bench.capture(&format!("note-menus__{name}__960x1080"));
+        let lines = bench.read_window(|window, _| window.painted_underlines().len());
+        (places.map(|at| bench.at(at).x), lines)
+    });
+    let [(drawn, lines), (open, open_lines)] = looks;
+    assert_eq!((lines, open_lines), (1, 1), "only the good link has a line");
+    let moved = drawn
+        .iter()
+        .zip(open.iter())
+        .any(|(a, b)| (*a - *b).abs() > px(1.));
+    assert!(!moved, "{drawn:?} {open:?}");
     // Selected words.
     bench.set("At «dusk»");
     bench.right("dusk");
