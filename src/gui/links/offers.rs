@@ -164,11 +164,13 @@ impl Offers {
                 return Some(format!("Event {}", events?.place(id)? + 1));
             }
             let (item, all) = (item(row)?, all.filter_map(item).collect::<Vec<_>>());
-            let words = (item.entry.kind == "rule").then(|| own_words(item, &all));
             let paths: Vec<_> = all.iter().map(|item| item.entry.path.as_str()).collect();
-            let path = &item.entry.path;
-            let file = || own_end(path, &paths).unwrap_or(path).to_owned();
-            Some(words.flatten().unwrap_or_else(file))
+            let file = |item: &Item| {
+                let path = item.entry.path.as_str();
+                own_end(path, &paths).unwrap_or(path).to_owned()
+            };
+            let words = (item.entry.kind == "rule").then(|| own_words(item, &all, first_words));
+            words.flatten().or_else(|| own_words(item, &all, file))
         };
         let own: Vec<_> = self.rows.iter().map(own).collect();
         for (row, own) in self.rows.iter_mut().zip(own) {
@@ -188,21 +190,24 @@ impl Offers {
     }
 }
 
-/// The first words of an entry, from the first one that differs from the others in `all`.
-fn own_words(item: &Item, all: &[&Item]) -> Option<String> {
-    let words = first_words(item);
-    let same = |other: &&Item| {
-        let other = first_words(other);
-        let mut both = words.char_indices().zip(other.chars());
-        let differs = both.find(|((_, own), other)| own != other);
-        differs.map(|((at, _), _)| at)
+/// The text of an entry without the words that the texts of `all` start with. `None`: one text is the
+/// start of another, so it has no words of its own.
+fn own_words(item: &Item, all: &[&Item], text: impl Fn(&Item) -> String) -> Option<String> {
+    let own = text(item);
+    let all: Vec<_> = all.iter().map(|item| text(item)).collect();
+    let starts = |one: &String| all.iter().filter(|other| other.starts_with(one)).count() > 1;
+    if all.iter().any(starts) {
+        return None;
+    }
+    let same = |other: &String| {
+        let both = own.chars().zip(other.chars());
+        let same = both.take_while(|(own, other)| own == other);
+        same.map(|(own, _)| own.len_utf8()).sum::<usize>()
     };
-    let others = all.iter().filter(|other| !std::ptr::eq(**other, item));
-    let same = others.map(same).collect::<Option<Vec<_>>>()?;
-    let start = words[..same.into_iter().max()?].rfind(' ');
-    Some(match start {
-        Some(space) => format!("…{}", &words[space + 1..]),
-        None => words,
+    let same = all.iter().map(same).min()?;
+    Some(match own[..same].rfind(' ') {
+        Some(space) => format!("…{}", &own[space + 1..]),
+        None => own,
     })
 }
 
@@ -313,16 +318,53 @@ mod tests {
         }
         let book = package_folder(&mut shell);
         const NORTH: &str = "Creatures/City Watch/Northern District";
-        let guard = "splat_kind: creature\nsplat_name: Bell Guard\nsplat_creature: {cr_text: '1 (XP 200; PB +2)'}";
-        let toll = "splat_kind: rule\nsplat_name: Bell Toll\nsplat_rule: {}";
-        for (id, file, fields) in [
-            (1, format!("{NORTH}/Day.md"), guard),
-            (2, format!("{NORTH}/Night.md"), guard),
-            (3, "Rules/Toll.md".to_owned(), toll),
-            (4, "Rules/Old Toll.md".to_owned(), toll),
+        const DRAGON: &str = "Creatures/Ancient Red Dragon of the Wyrmwood";
+        for (id, file, name, words) in [
+            (1, format!("{NORTH}/Day.md"), "Bell Guard", None),
+            (2, format!("{NORTH}/Night.md"), "Bell Guard", None),
+            (3, format!("{DRAGON} - Lair.md"), "Wyrmwood Drake", None),
+            (4, format!("{DRAGON} - Flight.md"), "Wyrmwood Drake", None),
+            (5, "Rules/Toll.md".into(), "Bell Toll", Some("It tolls.")),
+            (
+                6,
+                "Rules/Old/Toll.md".into(),
+                "Bell Toll",
+                Some("It tolls."),
+            ),
+            (7, "Rules/Rope.md".into(), "Bell Rope", Some("Pull it.")),
+            (
+                8,
+                "Rules/Old Rope.md".into(),
+                "Bell Rope",
+                Some("Pull it. It breaks."),
+            ),
+            (
+                9,
+                "Rules/Owl 1.md".into(),
+                "Owl Sight",
+                Some("You can see in magical darkness."),
+            ),
+            (
+                10,
+                "Rules/Owl 2.md".into(),
+                "Owl Sight",
+                Some("You can see in magical fog."),
+            ),
+            (
+                11,
+                "Rules/Owl 3.md".into(),
+                "Owl Sight",
+                Some("You can see in darkness."),
+            ),
         ] {
-            let fields = format!("splat_id: {}\n{fields}\n", uuid::Uuid::from_u128(id));
-            let words = splat::content::formats::fixture(&file, &fields, "The bell tolls twice.\n");
+            let kind = match words {
+                Some(_) => "rule\nsplat_rule: {}",
+                None => "creature\nsplat_creature: {cr_text: '1 (XP 200; PB +2)'}",
+            };
+            let id = uuid::Uuid::from_u128(id);
+            let fields = format!("splat_id: {id}\nsplat_kind: {kind}\nsplat_name: {name}\n");
+            let words = words.unwrap_or_default().to_owned() + "\n";
+            let words = splat::content::formats::fixture(&file, &fields, &words);
             let path = book.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, words.unwrap()).unwrap();
@@ -434,58 +476,80 @@ mod tests {
         for (found, expected) in found.into_iter().zip(expected) {
             assert_eq!(found, expected);
         }
-        // Rows that would look the same say first what differs: the words of a rule, or the file.
+        // Rows that would look the same say first what differs. In the book of the rules:
+        let twins = |words: &str| {
+            let rows = Offers::new(&index, None, &[], words).rows.into_iter();
+            let rows = rows.filter(|row| row.words.eq_ignore_ascii_case(words));
+            let rows = rows.map(|row| match (row.key, row.detail) {
+                (NoteKey::File { id, path }, Some(Detail::Words(detail))) => {
+                    (id, path, detail.to_string())
+                }
+                (key, _) => panic!("{key:?}"),
+            });
+            rows.collect::<Vec<_>>()
+        };
         for (words, expected) in [
             (
                 "ability modifier",
-                &[
+                [
                     ("ability_modifier.md", "An ability check is named for"),
                     ("ability_modifier_3.md", "The Attack Roll Abilities table"),
                     ("ability_modifier_2.md", "Saving throws are named for"),
-                ][..],
+                ],
             ),
             (
                 "difficulty class",
-                &[
+                [
                     ("difficulty_class.md", "…of an ability check represents"),
                     ("difficulty_class_2.md", "…for a saving throw is"),
                     ("glossary/difficulty_class.md", "Splat only · Glossary"),
                 ],
             ),
+        ] {
+            let found = twins(words);
+            let mut rows = found.iter().zip(expected);
+            let same = rows.all(|((_, path, detail), (file, own))| {
+                path.ends_with(file) && detail.starts_with(own)
+            });
+            assert!(same && found.len() == expected.len(), "{words}: {found:#?}");
+        }
+        // The words without those that all of them start with. Else the end of the path, in the
+        // same way.
+        const CREATURE: &str = "Splat only · Creature · CR 1 · Ashen Marches";
+        const RULE: &str = "Splat only · Rule · Ashen Marches";
+        for (words, detail, expected) in [
             (
                 "bell guard",
-                &[
-                    (
-                        "Day.md",
-                        "Day.md · Splat only · Creature · CR 1 · Ashen Marches",
-                    ),
-                    ("Night.md", "Night.md · Splat only · Creature · CR 1"),
-                ],
+                CREATURE,
+                &[(1, "Day.md"), (2, "Night.md")][..],
+            ),
+            (
+                "wyrmwood drake",
+                CREATURE,
+                &[(3, "…Lair.md"), (4, "…Flight.md")],
             ),
             (
                 "bell toll",
+                RULE,
+                &[(5, "Rules/Toll.md"), (6, "Old/Toll.md")],
+            ),
+            ("bell rope", RULE, &[(7, "Rope.md"), (8, "Old Rope.md")]),
+            (
+                "owl sight",
+                RULE,
                 &[
-                    ("Rules/Toll.md", "Toll.md · Splat only · Rule"),
-                    ("Rules/Old Toll.md", "Old Toll.md · Splat only · Rule"),
+                    (9, "…magical darkness."),
+                    (10, "…magical fog."),
+                    (11, "…darkness."),
                 ],
             ),
         ] {
-            let rows = Offers::new(&index, None, &[], words).rows;
-            let rows = rows
-                .into_iter()
-                .filter(|row| row.words.eq_ignore_ascii_case(words));
-            let found = rows.map(|row| match (row.key, row.detail) {
-                (NoteKey::File { path, .. }, Some(Detail::Words(detail))) => (path, detail),
-                (key, _) => panic!("{key:?}"),
-            });
-            let found: Vec<_> = found.collect();
-            let same = found
-                .iter()
-                .zip(expected)
-                .all(|((path, detail), (file, own))| {
-                    path.ends_with(file) && detail.starts_with(own)
-                });
-            assert!(same && found.len() == expected.len(), "{words}: {found:#?}");
+            let found = twins(words).into_iter();
+            let found: Vec<_> = found.map(|(id, _, detail)| (id, detail)).collect();
+            let expected = expected.iter();
+            let expected =
+                expected.map(|(id, own)| (uuid::Uuid::from_u128(*id), format!("{own} · {detail}")));
+            assert_eq!(found, expected.collect::<Vec<_>>(), "{words}");
         }
         // Two notes with one name: the note of tonight comes first.
         for near in ["Places/Bran", "Folk/Bran"].map(key) {
