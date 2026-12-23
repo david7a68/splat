@@ -64,6 +64,14 @@ pub(crate) struct Origin {
 }
 
 impl Origin {
+    pub(crate) fn control(control: &FocusHandle) -> Self {
+        Self {
+            focus: control.clone(),
+            field: None,
+            writing: false,
+        }
+    }
+
     pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
         window.focused(cx).map(|focus| Self {
             field: super::layer::get(window, cx).and_then(|layer| {
@@ -128,11 +136,7 @@ pub(crate) struct Detour<K> {
 impl<K: PartialEq> Detour<K> {
     /// The control that the form stands in for. A DM who was writing goes back to the words first.
     pub(crate) fn stands_for(&mut self, control: &FocusHandle) {
-        self.control = Some(Origin {
-            focus: control.clone(),
-            field: None,
-            writing: false,
-        });
+        self.control = Some(Origin::control(control));
     }
 
     pub(crate) fn show(
