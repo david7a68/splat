@@ -168,6 +168,10 @@ fn compare(root: &SplatRoot, template: bool, seen_at: u64, cx: &Context<SplatRoo
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
             root.pages.sessions.note.compared[at] = (!shown).then_some(seen_at);
+            if template {
+                // The comparison is over the editor, which a narrow page can hide.
+                root.app.sessions.templates_list_only = false;
+            }
         }))
 }
 
@@ -186,11 +190,11 @@ fn draft_warning(
     let act = |label: String, act| {
         button(at, label, false, cx, move |root| {
             root.app.sessions.draft_act(template, revision, act);
-            // The DM goes on writing at the caret.
             if template {
+                root.app.sessions.templates_list_only = false;
                 root.pages.sessions.focus_template = true;
-            } else if root.app.sessions.note_visible() {
-                root.app.sessions.gv_focus_words();
+            } else {
+                super::note::go_on_writing(root);
             }
         })
     };

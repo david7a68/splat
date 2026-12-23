@@ -4,7 +4,7 @@ use super::NoteView;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, icons, kit, theme, theme::TypeFace as _};
 use crate::requests::{Ask, SceneLog};
-use crate::sessions::page::{EmbedFrom, PreviewContent, scene_logs};
+use crate::sessions::page::{EmbedFrom, Panel, PreviewContent, scene_logs};
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Window, div,
@@ -13,12 +13,25 @@ use splat_content_ui::note_editor::history::Snapshot;
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
+/// How the left editor stands to the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum LeftKeys {
+    /// Another editor had it last.
+    #[default]
+    No,
+    /// It was the last editor with the keyboard.
+    Last,
+    /// It takes the keyboard in the next frame.
+    Next,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     editors: HashMap<(Option<Uuid>, Option<Uuid>, NoteView), kit::NoteHandle>,
     checked_notes: Option<(Option<Uuid>, Option<Uuid>, Revision)>,
     typed_keys: Option<gpui::Subscription>,
     pub(super) page_visible: bool,
+    left_keys: LeftKeys,
     previews: Memo<Revision, PreviewRows>,
     /// The conflicts that show a comparison: the note's and the template's.
     pub(super) compared: [Option<u64>; 2],
@@ -109,6 +122,20 @@ pub(super) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle
         .editors
         .get(&(root.app.campaigns.active_id(), session, view))
         .cloned()
+}
+
+/// The DM goes on writing at the caret, in the editor that had the keyboard last.
+pub(super) fn go_on_writing(root: &mut SplatRoot) {
+    let sessions = &mut root.app.sessions;
+    let keys = &mut root.pages.sessions.note.left_keys;
+    if *keys == LeftKeys::Last
+        && sessions.notebook_visible()
+        && sessions.gv_left_panel() == (Panel::Editor, true)
+    {
+        *keys = LeftKeys::Next;
+    } else if sessions.note_visible() {
+        sessions.gv_focus_words();
+    }
 }
 
 pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
@@ -288,10 +315,20 @@ pub(super) fn render(
             handle.follow(&now, window, cx);
         }
     }
+    let left = view == NoteView::Left;
+    if left && root.pages.sessions.note.left_keys == LeftKeys::Next {
+        handle.focus(window, cx);
+    }
     if let Some(caret) = root.app.sessions.gv_take_caret_to_show(&view) {
         handle.jump_to(caret, window, cx);
     }
     let focused = handle.focused(window, cx);
+    if focused {
+        root.pages.sessions.note.left_keys = match left {
+            true => LeftKeys::Last,
+            false => LeftKeys::No,
+        };
+    }
     if focused || in_panel {
         root.app.sessions.note_had_focus = focused;
     }

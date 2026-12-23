@@ -2,7 +2,7 @@
 //! not fit scrolls sideways beside its fixed first column. In the editor its cells are open.
 use super::parse::{Cell as Words, Table};
 use super::source::{BlockSource, Editable, Look, Recorder, control};
-use super::{draw::runs, select, words};
+use super::{draw::missing_marks, draw::runs, select, words};
 use crate::gui::icons;
 use crate::gui::kit::{self, flex_row, menu, v_flex};
 use crate::gui::theme::{
@@ -352,7 +352,12 @@ pub(super) fn draw(
                     })
             } else {
                 let layout = styled.layout().clone();
-                let shown = body.child(styled);
+                let missing = content.map_or_else(Vec::new, |cell| cell.words.missing());
+                let dotted = layout.clone();
+                let dots = move |_, window: &mut Window, _: &mut App| {
+                    missing_marks(&dotted, &missing, window);
+                };
+                let shown = body.child(styled).child(kit::on_paint(dots));
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &words);
                 let recorder = recorder.clone();

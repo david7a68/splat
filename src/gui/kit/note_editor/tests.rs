@@ -274,6 +274,13 @@ impl Bench {
             .unwrap_or_else(|| panic!("{words:?} is in the note"))
     }
 
+    /// Whether the dots of a link to no note are under `words`.
+    fn dotted(&mut self, words: &str) -> bool {
+        let at = self.of(words);
+        let [from, to] = [at, at + words.len() - 1].map(|at| self.at(at));
+        self.has_missing_mark(Bounds::from_corners(from, to + point(px(0.), px(12.))))
+    }
+
     fn click_word(&mut self, words: &str) {
         let at = self.of(words);
         let at = self.at(at);
@@ -2830,6 +2837,14 @@ fn tables_by_the_mouse() {
     short.click_at(point(margin, y));
     let end = short.of(" |\n| Second");
     assert_eq!((short.cell(), short.selection()), (Some((1, 0)), end..end));
+    // A link to no note keeps its dots in a cell that is drawn, open and left.
+    let mut link = linked("note-table-missing", 960., 800.);
+    link.load("| Post | Watch |\n| --- | --- |\n| [[Nowhere]] | First |\n\nAt dawn");
+    let (cell, dawn) = (link.cell_at("Nowhere"), link.cell_at("At dawn"));
+    for (at, open) in [(dawn, None), (cell, Some((1, 0))), (dawn, None)] {
+        link.click_at(at);
+        assert_eq!((link.cell(), link.dotted("Nowhere")), (open, true));
+    }
     // A right click opens its cell, and the one menu there has the clipboard too.
     let first = bench.text_bounds(|drawn| drawn == "First");
     let first = first.expect("the first cell");
@@ -2992,6 +3007,12 @@ fn menus_of_a_link_and_of_selected_words() {
     let looks = [("Ash", "09-links-drawn"), ("mill", "10-links-open")].map(|(word, name)| {
         bench.click_word(word);
         bench.capture(&format!("note-menus__{name}__960x1080"));
+        let dots = ["Nowhere", "Verori"].map(|word| bench.dotted(word));
+        assert_eq!(
+            dots,
+            [true, false],
+            "{name}: only the missing note has dots"
+        );
         let lines = bench.read_window(|window, _| window.painted_underlines().len());
         (places.map(|at| bench.at(at).x), lines)
     });

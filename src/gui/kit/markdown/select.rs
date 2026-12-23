@@ -655,13 +655,7 @@ impl Element for Label {
         }
         self.text
             .paint(id, inspector, bounds, layout, &mut (), window, cx);
-        for range in &self.missing {
-            for line in Drawn::of(self.text.layout()) {
-                if let Some(part) = line.part(range) {
-                    draw::missing_mark(part, window);
-                }
-            }
-        }
+        draw::missing_marks(self.text.layout(), &self.missing, window);
         if let Some(targets) = targets {
             targets.paint(window, cx);
         }
