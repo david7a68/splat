@@ -356,6 +356,7 @@ fn change_a_tracker() {
             shell.click_through(&["1 older result", undo, "Undo discard tracker draft"]);
             shell.expect_contains("The house rules changed.");
             shell.expect_no_target("Draft · Patrols", "the tracker no longer exists");
+            shell.expect_no_target("Open note", "the note no longer exists");
         }
     }
     let mut shell = Shell::new("tracker-changes", Seed::Campaign);
@@ -393,8 +394,15 @@ fn change_a_tracker() {
     shell.press("enter");
     shell.expect_contains("House rules.md has comments");
     assert_eq!(read(), commented);
-    shell.press("escape");
+    let blocked = |shell: &mut Shell| shell.read_app(|app| app.tracker_forms.blocked().is_some());
+    assert!(blocked(&mut shell), "Save tracker says why it waits");
     fs::write(&note, &original).unwrap();
+    shell.reload_index(None);
+    assert!(!blocked(&mut shell), "the comment is gone");
+    shell.click("Save tracker");
+    assert!(read().contains("name: Rations"), "{}", read());
+    shell.click("Undo new tracker");
+    assert_eq!(read(), original);
     shell.choose_menu("More actions for Suspicion", "Edit tracker…");
     shell.type_text("Alarm");
     shell.press("enter");

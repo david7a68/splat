@@ -243,7 +243,7 @@ pub fn comments(yaml: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let (mut value, mut after) = (None, 0);
     for (at, _) in yaml.match_indices('#') {
-        if at < after || !yaml[..at].is_empty() && !yaml[..at].ends_with(char::is_whitespace) {
+        if at < after {
             continue;
         }
         let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);

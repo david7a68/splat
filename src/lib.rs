@@ -1440,7 +1440,10 @@ impl Splat {
         self.tracker_forms
             .acts
             .campaign(open.as_ref().map(|open| open.id));
-        trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        let again = trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
+        if again && self.tracker_forms.blocked().is_some() {
+            self.tracker_forms.error = self.tracker_comment();
+        }
         self.old_session = self.sessions.current_dated().is_some();
         self.follow_fight(closing);
         self.encounters.follow_continue_rule(&self.timeline);

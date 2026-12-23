@@ -140,11 +140,7 @@ impl Forms {
             "Undo discard tracker draft",
             move |app| {
                 if let Some((note, _)) = form.original {
-                    app.tracker_forms.acts.offer_on(
-                        format!("draft-{}", form.owner()),
-                        "Open note",
-                        move |app| app.lookup.open_id(note),
-                    );
+                    app.offer_tracker_note(format!("draft-{}", form.owner()), note);
                     check_owner(&app.checked_rules()?, note, &form.key)?;
                 }
                 let forms = &mut app.tracker_forms;
@@ -402,7 +398,7 @@ impl Splat {
             .filter_map(move |id| self.members(id, key).ok())
     }
 
-    /// On opening or resuming a form. Save checks the current file again.
+    /// On opening or resuming a form, and when the notes were read again. Save checks the file.
     pub(crate) fn tracker_comment(&self) -> Option<(String, Option<Uuid>)> {
         let forms = &self.tracker_forms;
         let form = forms.drafts.get(forms.open?)?;
@@ -524,11 +520,7 @@ impl Splat {
         self.tracker_forms
             .acts
             .done(format!("{note}/{key}"), message, undo, move |app| {
-                app.tracker_forms
-                    .acts
-                    .offer_on(format!("{note}/{key}"), "Open note", move |app| {
-                        app.lookup.open_id(note)
-                    });
+                app.offer_tracker_note(format!("{note}/{key}"), note);
                 app.tracker_forms.require_no_draft(note, &key)?;
                 let members = app.members(note, &key)?;
                 members.editable()?;
@@ -570,6 +562,14 @@ impl Splat {
                 Ok(())
             });
         self.tracker_changed();
+    }
+
+    fn offer_tracker_note(&mut self, result: String, note: Uuid) {
+        let index = self.lookup.index();
+        if index.is_some_and(|index| index.note(note).is_some()) {
+            let open = move |app: &mut Self| app.lookup.open_id(note);
+            self.tracker_forms.acts.offer_on(result, "Open note", open);
+        }
     }
 
     fn tracker_changed(&mut self) {

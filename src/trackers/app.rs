@@ -28,8 +28,8 @@ pub(super) fn poll(
     campaign: Option<&Campaign>,
     played: Option<Uuid>,
     timeline: &Book,
-) {
-    trackers.poll(
+) -> bool {
+    let again = trackers.poll(
         index.map(|index| index as Arc<dyn RuleSource>),
         campaign,
         played,
@@ -38,6 +38,7 @@ pub(super) fn poll(
     if timeline.unreadable().is_none() {
         trackers.follow_events(|event| timeline.position(event).is_some());
     }
+    again
 }
 
 #[cfg(test)]

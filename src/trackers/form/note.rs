@@ -13,20 +13,6 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
-// Every # in the source must belong to a YAML key or value.
-fn hashes(value: &Value) -> usize {
-    match value {
-        Value::String(s) => s.matches('#').count(),
-        Value::Sequence(list) => list.iter().map(hashes).sum(),
-        Value::Mapping(map) => map
-            .iter()
-            .map(|(key, value)| hashes(key) + hashes(value))
-            .sum(),
-        Value::Tagged(tag) => hashes(&tag.value),
-        _ => 0,
-    }
-}
-
 fn block(lines: &[&str], key: &str) -> Option<Range<usize>> {
     let width = indent(lines.iter().find(|line| data(line))?);
     let start = lines.iter().position(|line| {
@@ -135,8 +121,7 @@ impl Members {
             block(&lines[group.clone()], key).map(|r| group.start + r.start..group.start + r.end);
         let members = entry.fields.get("splat_members").ok_or(UNSAFE)?;
         let trackers = members.get("trackers").ok_or(UNSAFE)?;
-        let block = if separate { trackers } else { members };
-        let comments = fence.code.matches('#').count() != hashes(block);
+        let comments = !formats::comments(&fence.code).is_empty();
         let trackers = trackers.as_mapping().ok_or(UNSAFE)?;
         let piece = match (&row, trackers.get(key)) {
             (Some(range), Some(value)) => {

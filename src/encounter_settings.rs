@@ -881,13 +881,14 @@ mod tests {
         let plain = fs::read_to_string(dir.path().join("Campaign.md")).unwrap();
         let plain = plain + "\nsplat_in_play:\n- an example\n";
         let [a, b, c] = [1, 2, 3].map(Uuid::from_u128);
-        let quoted = format!("\n\"splat_in_play\":\n- id: {a} # Keep until winter\n---\n");
-        let commented = plain.replacen("\n---\n", &quoted, 1);
-        assert!(
-            set_in_play(&commented, &[])
-                .unwrap_err()
-                .contains("has comments")
-        );
+        for list in [
+            format!("\"splat_in_play\":\n- id: {a} # Keep until winter"),
+            "splat_in_play: []# Keep until winter".into(),
+        ] {
+            let commented = plain.replacen("\n---\n", &format!("\n{list}\n---\n"), 1);
+            let refused = set_in_play(&commented, &[c]).unwrap_err();
+            assert!(refused.contains("has comments"), "{refused}");
+        }
         for (rows, has) in [
             (String::new(), vec![]),
             ("splat_in_play: []\n".into(), vec![]),
