@@ -684,38 +684,69 @@ fn obsidian_canvas_layout() {
                 shell.press("escape");
                 shell.release(end);
                 shell.press("escape");
-                let imported = read(shell, BOARD);
-                doc["nodes"] = json!([
-                    {"id":"here","type":"file","file":"Setting.md","x":0,"y":0,"width":260,"height":180},
-                    {"id":"group","type":"group","x":300,"y":0,"width":180,"height":180},
-                    {"id":"empty","type":"text","text":" ","x":500,"y":0,"width":160,"height":120},
-                    {"id":"right","type":"text","text":"Clues\nTwo","x":300,"y":200,"width":180,"height":100},
-                    {"id":"left","type":"text","text":"Clues\nOne","x":0,"y":200,"width":180,"height":100}
-                ]);
-                doc["edges"] = json!([]);
-                write(shell, BOARD, &doc.to_string());
-                shell.focus_window_again();
-                for arrow in [false, true] {
-                    if arrow {
-                        shell.click("Card Setting");
-                        shell.press("a");
-                    } else {
-                        shell.click("Find a card");
-                    }
-                    for name in ["Unnamed group", "Empty card", "Clues 1", "Clues 2"] {
-                        shell.expect_words(name);
-                    }
-                    if arrow {
-                        shell.press("escape escape");
-                    } else {
-                        shell.capture("world-canvas-obsidian__names__960x640");
-                        shell.click("Clues 2");
-                        assert_eq!(selected(shell).as_deref(), Some("right"));
+            }
+            shell.click_starting("Actual size");
+            let imported = read(shell, BOARD);
+            let mut doc: serde_json::Value = serde_json::from_str(&imported).unwrap();
+            let long = "Clues hidden below the old tower on the far bank of the river";
+            doc["nodes"] = json!([
+                {"id":"here","type":"file","file":"Setting.md","x":0,"y":0,"width":260,"height":180},
+                {"id":"group","type":"group","x":300,"y":0,"width":180,"height":180},
+                {"id":"empty","type":"text","text":" ","x":500,"y":0,"width":160,"height":120},
+                {"id":"right","type":"text","text":"Clues\nTwo","x":300,"y":200,"width":180,"height":100},
+                {"id":"left","type":"text","text":"Clues\nOne","x":0,"y":200,"width":180,"height":100},
+                {"id":"south","type":"text","text":long,"x":0,"y":600,"width":180,"height":100},
+                {"id":"north","type":"text","text":long,"x":300,"y":400,"width":180,"height":100}
+            ]);
+            doc["edges"] = json!([]);
+            write(shell, BOARD, &doc.to_string());
+            shell.focus_window_again();
+            for arrow in [false, true] {
+                if arrow {
+                    shell.click("Card Setting");
+                    shell.press("a");
+                } else {
+                    shell.click("Find a card");
+                }
+                for name in ["Unnamed group", "Empty card"] {
+                    shell.expect_words(name);
+                }
+                let mut last = px(0.);
+                for (title, ids) in [("Clues", ["left", "right"]), (long, ["north", "south"])] {
+                    for (number, id) in ["1", "2"].into_iter().zip(ids) {
+                        let row = shell.expect_unclipped(&format!("{title} {number}"));
+                        // The same words can be visible on the board behind the list.
+                        let mut part = |words: &str| {
+                            shell.expect_text(Query::child(
+                                "canvas-cards",
+                                format!("row:{id:?}"),
+                                words,
+                            ))
+                        };
+                        let name = part(title);
+                        let n = part(number);
+                        assert!(
+                            name.size.width > px(24.)
+                                && name.right() <= n.left()
+                                && row.contains(&n.center())
+                                && n.right() <= row.right()
+                                && n.size.width >= px(7.),
+                            "{id}: {name:?} {n:?} in {row:?}"
+                        );
+                        assert!(row.top() > last, "both pickers follow board order");
+                        last = row.top();
                     }
                 }
-                write(shell, BOARD, &imported);
-                shell.focus_window_again();
+                if arrow {
+                    shell.press("escape escape");
+                } else {
+                    shell.capture_step("world-canvas-obsidian__names");
+                    shell.click("Clues 2");
+                    assert_eq!(selected(shell).as_deref(), Some("right"));
+                }
             }
+            write(shell, BOARD, &imported);
+            shell.focus_window_again();
             board(shell).add("Tiny.md", None, 60000, 0, 60, 60).unwrap();
             shell.focus_window_again();
             shell.click("Fit");
@@ -1646,6 +1677,19 @@ fn the_pointer_moves_a_card_and_the_view() {
     let at = shell.expect_unclipped(&*card).center();
     hover(&mut shell, at);
     assert_eq!(titles(&mut shell), 2, "first hover after a keyboard jump");
+    let body = shell.expect_unclipped(&*edit).center();
+    let end = body + point(px(24.), px(16.));
+    shell.drag(body, end);
+    assert_ne!(shell.expect_unclipped(&*edit).center(), body);
+    shell.press("ctrl-alt-right");
+    assert_eq!(
+        selected(&mut shell).as_deref(),
+        Some(board(&mut shell).cards()[1].id.as_str())
+    );
+    shell.press("ctrl-alt-left");
+    let at = shell.expect_unclipped(&*card).center();
+    hover(&mut shell, at);
+    assert_eq!(titles(&mut shell), 2, "first hover after a body drop");
 
     let mut shell = world("world-canvas-pan", 1200., 800.);
     let quay = shell.expect_unclipped("Card Old quay");
@@ -2081,6 +2125,18 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.press("ctrl-tab");
     shell.expect_unclipped("More actions for Night 1");
     shell.press("ctrl-shift-tab");
+    shell.expect_unclipped("More actions for Low water");
+    Board::open(&shell.campaign().path, "Night 10")
+        .unwrap()
+        .remove()
+        .unwrap();
+    shell.click("Card Mara Venn");
+    shell.press("ctrl-tab ctrl-tab");
+    shell.expect_contains("Night 10.canvas");
+    assert!(probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Choose canvas")));
+    shell.press("ctrl-tab");
+    shell.expect_unclipped("More actions for Night 11");
+    shell.press("ctrl-shift-tab ctrl-shift-tab ctrl-shift-tab");
     shell.expect_unclipped("More actions for Low water");
     shell.click("World");
     let width = quay(&mut shell).size.width;
@@ -2538,6 +2594,10 @@ fn an_outside_change_of_the_canvas_shows() {
     shell.replace_in("Canvas name", "Low tide");
     shell.expect_contains("The canvas changed on disk");
     assert_eq!(read(&mut shell, BOARD), original);
+    shell.press("escape");
+    shell.expect_no_target("Canvas name", "Escape closes the form");
+    shell.expect_contains("The canvas changed on disk");
+    shell.choose_menu("More actions for Low water", "Rename canvas…");
     shell.click("Cancel");
     write(&mut shell, BOARD, "{");
     shell.focus_window_again();

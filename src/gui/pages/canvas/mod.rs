@@ -832,7 +832,12 @@ fn cancel(root: &mut SplatRoot) {
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
     }
+    let keep = state
+        .error
+        .take()
+        .filter(|_| matches!(state.mode, Mode::Form(_)));
     state.resume();
+    state.error = keep;
 }
 
 fn discard_form(root: &mut SplatRoot) {

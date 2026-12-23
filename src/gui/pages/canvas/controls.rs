@@ -16,10 +16,10 @@ const REMOVE: &str = "Remove from canvas";
 pub(super) struct Cards {
     source: Option<(Revision, Option<u64>)>,
     choices: ChoiceList<String>,
-    rows: Vec<(String, String, Option<String>)>,
+    rows: Vec<kit::PickerRow<String>>,
 }
 
-fn list_names(root: &SplatRoot, cards: &[Card]) -> Vec<String> {
+fn list_names(root: &SplatRoot, cards: &[&Card]) -> Vec<(String, Option<usize>)> {
     let mut groups = HashMap::<String, Vec<usize>>::new();
     for (at, card) in cards.iter().enumerate() {
         let title = super::card_title(&root.app, card);
@@ -31,19 +31,14 @@ fn list_names(root: &SplatRoot, cards: &[Card]) -> Vec<String> {
         };
         groups.entry(name.to_owned()).or_default().push(at);
     }
-    let mut names = vec![String::new(); cards.len()];
-    for group in groups.values_mut() {
-        group.sort_by_key(|&at| (cards[at].y, cards[at].x));
-    }
+    let mut names = vec![Default::default(); cards.len()];
     for (name, group) in &groups {
         if let [at] = group[..] {
-            names[at] = name.clone();
+            names[at] = (name.clone(), None);
         } else {
-            let numbers = (1..)
-                .map(|n| format!("{name} {n}"))
-                .filter(|s| !groups.contains_key(s));
+            let numbers = (1..).filter(|n| !groups.contains_key(&format!("{name} {n}")));
             for (&at, numbered) in group.iter().zip(numbers) {
-                names[at] = numbered;
+                names[at] = (name.clone(), Some(numbered));
             }
         }
     }
@@ -57,16 +52,28 @@ fn index_cards(root: &mut SplatRoot) {
     if root.pages.canvas.cards.source == source {
         return;
     }
-    let mut rows = Vec::with_capacity(board.cards().len());
-    let names = list_names(root, board.cards());
-    let choices = ChoiceList::new(board.cards().iter().zip(names).map(|(card, name)| {
+    let mut cards: Vec<_> = board.cards().iter().collect();
+    cards.sort_by_key(|card| (card.y, card.x));
+    let mut rows = Vec::with_capacity(cards.len());
+    let names = list_names(root, &cards);
+    let choices = ChoiceList::new(cards.into_iter().zip(names).map(|(card, (name, number))| {
+        use kit::picker::Detail;
         let kind = super::note::card_type(root, &card.id);
+        let row = kit::PickerRow {
+            key: card.id.clone(),
+            words: name.into(),
+            detail: match number {
+                Some(n) => Some(Detail::Numbered(n, kind.clone().map(Into::into))),
+                None => kind.clone().map(|words| Detail::Words(words.into())),
+            },
+        };
         let words = format!(
-            "{name}\n{}\n{}",
+            "{}\n{}\n{}",
+            row.title(),
             card.file,
-            kind.as_deref().unwrap_or_default()
+            kind.unwrap_or_default()
         );
-        rows.push((card.id.clone(), name, kind));
+        rows.push(row);
         (card.id.clone(), words, None)
     }));
     root.pages.canvas.cards = Cards {
@@ -82,12 +89,12 @@ fn names(root: &SplatRoot) -> Option<(Revision, &ChoiceList<String>)> {
 }
 
 fn tabs(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &root.pages.canvas;
+    let state = &mut root.pages.canvas;
     let Some(current) = state.active.current.clone() else {
         return div().into_any_element();
     };
@@ -115,6 +122,7 @@ fn tabs(
     let choices = kit::picker::Indexed::new(names);
     kit::Picker::new("canvas-switch", "Choose canvas", choices, cx)
         .chosen(current.clone(), Some(current))
+        .focus(state.blank.take_board_focus())
         .one_line()
         .width(width.min(px(280.)))
         .on_pick(|root, pick, _, cx| {
@@ -394,16 +402,7 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
         let cards = &root.pages.canvas.cards;
         Some((cards.source?, &cards.choices))
     })
-    .row_at(|root, at| {
-        let (key, words, detail) = &root.pages.canvas.cards.rows[at];
-        kit::PickerRow {
-            key: key.clone(),
-            words: words.clone().into(),
-            detail: detail
-                .clone()
-                .map(|words| kit::picker::Detail::Words(words.into())),
-        }
-    });
+    .row_at(|root, at| root.pages.canvas.cards.rows[at].clone());
     if picking && let Some(id) = selected(root) {
         choices = choices.excluding(id.to_owned());
     }

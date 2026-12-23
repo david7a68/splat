@@ -80,6 +80,7 @@ pub trait PickerSource<V>: 'static {
     fn position(&self, view: &V, matches: &Self::Matches, key: &Self::Key) -> Option<usize>;
 }
 
+#[derive(Clone)]
 pub struct PickerRow<K> {
     pub key: K,
     pub words: SharedString,
@@ -87,6 +88,14 @@ pub struct PickerRow<K> {
 }
 
 impl<K> PickerRow<K> {
+    /// Include the number in the searchable and accessible name.
+    pub fn title(&self) -> String {
+        match &self.detail {
+            Some(Detail::Numbered(n, _)) => format!("{} {n}", self.words),
+            _ => self.words.to_string(),
+        }
+    }
+
     pub fn choice(
         row: ChoiceRow<K>,
         place_label: Option<&str>,
@@ -223,17 +232,20 @@ where
 pub enum Detail {
     Words(SharedString),
     Path(SharedString),
+    /// The number belongs to the title. Keep it visible when the title is cut.
+    Numbered(usize, Option<SharedString>),
 }
 
 impl Detail {
-    fn shown(&self, words: &str) -> SharedString {
-        match self {
+    fn shown(&self, words: &str) -> Option<SharedString> {
+        Some(match self {
+            Self::Numbered(_, words) => words.clone()?,
             Self::Words(detail) => detail.clone(),
             Self::Path(path) => match crate::design::layout::picker_folder(path, words) {
                 Some(folder) => SharedString::from(folder.to_owned()),
                 None => path.clone(),
             },
-        }
+        })
     }
 }
 
@@ -341,7 +353,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     properties! { in choices: clear(text), removal(reason), create(text), }
 
     properties! { in frame:
-        placeholder(impl Into<SharedString>), blocked(reason), shortcut(text), one_line,
+        placeholder(impl Into<SharedString>), blocked(reason), shortcut(text), one_line, focus(bool),
         width(Pixels),
     }
 
@@ -829,27 +841,36 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         active: bool,
     ) -> AnyElement {
         let c = colors();
+        let mut name = row.title();
         let (choice, words) = (row.key, row.words);
         let id = match &choice {
             Active::Row(key) => format!("row:{key:?}"),
             fixed => format!("{fixed:?}").to_lowercase(),
         };
         let checked = self.choices.start.as_ref() == Some(&choice);
-        let detail = row.detail.map(|detail| {
-            let shown = detail.shown(&words);
+        let mut title = super::text::one_line(Type::Body, c.text, words.clone());
+        if let Some(Detail::Numbered(number, _)) = &row.detail {
+            title = flex_row()
+                .items_baseline()
+                .min_w_0()
+                .gap(XS)
+                .child(title.min_w_0())
+                .child(super::text::one_line(Type::Body, c.text, number.to_string()).flex_none());
+        }
+        let detail = row.detail.and_then(|detail| {
+            let shown = detail.shown(&words)?;
+            name.push_str(" · ");
+            name.push_str(&shown);
             let line = match detail {
-                Detail::Words(_) => super::text::one_line(Type::Small, c.muted, shown.clone()),
-                Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
+                Detail::Words(_) | Detail::Numbered(..) => {
+                    super::text::one_line(Type::Small, c.muted, shown)
+                }
+                Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown),
             };
-            (shown, line.min_w_0())
+            Some(line.min_w_0())
         });
-        let name = match &detail {
-            Some((shown, _)) => format!("{words} · {shown}"),
-            None => words.to_string(),
-        };
         let mark = icon.or(checked.then_some(icons::OK));
         let mark = mark.map(|mark| super::icon(mark, Type::Body, c.text));
-        let title = super::text::one_line(Type::Body, c.text, words);
         let layout = if self.choices.stacked {
             v_flex().child(title)
         } else {
@@ -868,12 +889,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 press.choose(choice.clone(), window, cx);
             })
             .child(div().w(ICON_SLOT - S).flex_none().children(mark))
-            .child(
-                layout
-                    .flex_1()
-                    .min_w_0()
-                    .children(detail.map(|(_, line)| line)),
-            );
+            .child(layout.flex_1().min_w_0().children(detail));
         if checked {
             target(item, format!("{name} (checked)")).into_any_element()
         } else {

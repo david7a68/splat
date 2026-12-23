@@ -82,8 +82,20 @@ struct Motion {
     via: Via,
 }
 
+impl Motion {
+    fn title(&self) -> Option<&Rc<Cell<Bounds<Pixels>>>> {
+        match &self.via {
+            Via::Pointer { title, .. } => Some(title),
+            Via::Keys(..) => None,
+        }
+    }
+}
+
 enum Via {
-    Pointer { _scroll: gpui::Task<()> },
+    Pointer {
+        _scroll: gpui::Task<()>,
+        title: Rc<Cell<Bounds<Pixels>>>,
+    },
     Keys(gpui::FocusHandle, String, (i32, i32)),
 }
 
@@ -211,6 +223,12 @@ impl State {
 
     pub(super) fn focus_board(&mut self) {
         self.keyboard = Some(Focus::Board);
+    }
+
+    pub(super) fn take_board_focus(&mut self) -> bool {
+        self.keyboard
+            .take_if(|f| matches!(f, Focus::Board))
+            .is_some()
     }
 
     pub(super) fn restored(&mut self, id: String) {
@@ -596,8 +614,12 @@ fn header(
     if state.keyboard.take_if(asked).is_some() {
         window.focus(&focus, cx);
     }
-    let moving = state.motion.as_ref().map(|motion| &motion.drag.id);
-    let still = moving == Some(id) || state.quiet.as_ref() == Some(id);
+    let moving = state.motion.as_ref().filter(|motion| motion.drag.id == *id);
+    let still = moving.is_some() || state.quiet.as_ref() == Some(id);
+    let track = moving
+        .and_then(Motion::title)
+        .cloned()
+        .map(|title| kit::on_prepaint(move |bounds, _, _| title.set(bounds)));
     let owner = super::Subject::current(root, id);
     let copied = root.pages.canvas.copied.as_ref();
     let copied = copied.and_then(kit::Copied::owner);
@@ -653,6 +675,7 @@ fn header(
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
         .on_key_down(card_keys(drag.clone(), cx))
+        .children(track)
         .on_hover(hover);
     let handle = if connecting {
         handle.with_tooltip(format!("Draw arrow to {title}"))
@@ -794,7 +817,10 @@ fn draggable(
         });
         root.pages.canvas.viewport().motion = Some(Motion {
             drag: drag.clone(),
-            via: Via::Pointer { _scroll: timer },
+            via: Via::Pointer {
+                _scroll: timer,
+                title: Default::default(),
+            },
         });
     });
     kit::drag::in_place(
@@ -1467,7 +1493,12 @@ pub(super) fn render(
             if super::chosen(root, &drag.id) {
                 let state = root.pages.canvas.viewport();
                 state.resume(&drag.id);
-                state.quiet = Some(drag.id.clone());
+                state.quiet = state
+                    .motion
+                    .as_ref()
+                    .and_then(Motion::title)
+                    .filter(|title| title.get().contains(&window.mouse_position()))
+                    .map(|_| drag.id.clone());
             }
             cx.notify();
         }),
