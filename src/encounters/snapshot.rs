@@ -6,7 +6,7 @@ use crate::difficulty::{
     Difficulty, Member, Scale, Summary, Unknown, character_level, creature_xp,
 };
 use crate::encounter_run::ad_hoc::RunCreatures;
-use crate::encounter_run::{RunCreature, RunFolderFault, UnreadRunFile};
+use crate::encounter_run::{RunCreature, RunFolderFault, UnreadRunFile, party_member};
 use crate::file_batch::Print;
 use splat::content::list_formats;
 use splat_party::members::Source;
@@ -200,8 +200,6 @@ impl Participant {
 
     fn new(entry: &Entry, side: &str, changes: &Overrides, initial: &Mapping) -> Self {
         let stats = changes.resolve_for(entry, side).ok();
-        let party = ["splat_external", "splat_party"];
-        let party = party.iter().any(|field| entry.fields.contains_key(*field));
         let max = stats.as_ref().and_then(|stats| stats.max_hp);
         Self {
             creature: Some(entry.id),
@@ -213,7 +211,7 @@ impl Participant {
             cr: crate::library::presentation::challenge_text(entry)
                 .and_then(|text| text.split_whitespace().next())
                 .map(str::to_owned),
-            hp: max.map(|max| starting_hp(max, initial, party)),
+            hp: max.map(|max| starting_hp(max, initial, party_member(entry))),
             ac: stats.and_then(|stats| stats.armor_class),
             loot: changes.loot.clone(),
             note: changes.note.clone(),
@@ -432,10 +430,7 @@ impl Snapshot {
             };
             let party = row_count::is_party(side);
             if party {
-                let once = entry.filter(|entry| {
-                    let fields = &entry.fields;
-                    fields.contains_key("splat_external") || fields.contains_key("splat_character")
-                });
+                let once = entry.filter(|entry| party_member(entry));
                 summary.party += once.map_or(usize::try_from(count).unwrap_or(1), |entry| {
                     usize::from(characters.insert(entry.id))
                 });
@@ -665,7 +660,7 @@ fn creatures(
                     (false, false) => Some(catalogue.package_label(e.owner)),
                 },
                 party,
-                linked: party || entry.fields.contains_key("splat_external"),
+                linked: party_member(entry),
                 character: match &member {
                     Some(Source::Linked { character_id }) => Some(character_id.clone()),
                     _ => None,
