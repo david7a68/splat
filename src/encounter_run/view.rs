@@ -1,6 +1,6 @@
 //! What the run page and its keys do and say.
 use super::attack::Stage;
-use super::command::same_roll;
+use super::command::{read_condition, same_roll};
 use super::rolling::Share;
 use super::{
     Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, State,
@@ -57,13 +57,18 @@ pub fn on_each(mut commands: Vec<Command>) -> Command {
     }
 }
 
-fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
+fn other_effect_command(
+    p: &Participant,
+    index: usize,
+    typed: &str,
+    read: &super::Condition,
+) -> Command {
     let mut names = p.conditions.iter().map(super::Condition::name);
     let exhausted = names.any(|name| exhaustion(name).is_some());
-    let level = exhaustion(&typed).filter(|_| exhausted);
-    match level.filter(|_| !super::Condition::read(&typed).is_effect()) {
+    let level = exhaustion(typed).filter(|_| exhausted);
+    match level.filter(|_| !read.is_effect()) {
         Some(level) => set_exhaustion(index, level),
-        None => Command::Condition(index, typed),
+        None => Command::Condition(index, typed.to_owned()),
     }
 }
 
@@ -548,30 +553,32 @@ impl Run {
         self.focus_row(row, RowFocus::Conditions);
     }
 
+    /// Of several targets, one that has the condition keeps it, with its time.
+    fn give_effect(&mut self, typed: &str) -> Result<(), String> {
+        let read = read_condition(&self.state, typed)?;
+        let name = read.name();
+        let mut rows = self.subjects();
+        if rows.len() > 1 {
+            rows.retain(|row| !self.rows()[*row].conditions.iter().any(|c| c.named(name)));
+        }
+        if rows.is_empty() {
+            return Err(format!(
+                "Each target has {name}. Choose one creature to change it."
+            ));
+        }
+        let command = |row: usize| other_effect_command(&self.rows()[row], row, typed, &read);
+        let commands = rows.into_iter().map(command).collect();
+        self.apply(on_each(commands))
+    }
+
     pub fn submit_effect(&mut self, key: &str) {
         let Some(index) = self.row_of(key) else {
             return;
         };
         let typed = self.typed(key, Field::Effect).unwrap_or_default().trim();
         let typed = typed.to_owned();
-        let mut rows = self.subjects();
-        if rows.len() > 1 {
-            // A target that has the condition keeps it, with its time.
-            let read = super::Condition::read(&typed);
-            let name = read.name();
-            rows.retain(|row| !self.rows()[*row].conditions.iter().any(|c| c.named(name)));
-            if rows.is_empty() {
-                let why = format!("Each target has {name}. Choose one creature to change it.");
-                self.effect_refused = Some((typed, why));
-                return;
-            }
-        }
-        let commands = rows.into_iter();
-        let commands =
-            commands.map(|row| other_effect_command(&self.rows()[row], row, typed.clone()));
-        let command = on_each(commands.collect());
         if !typed.is_empty()
-            && let Err(why) = self.apply(command)
+            && let Err(why) = self.give_effect(&typed)
         {
             self.effect_refused = Some((typed, why));
             return;

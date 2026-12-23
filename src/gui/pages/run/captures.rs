@@ -779,7 +779,7 @@ fn fight_layouts() {
         assert_eq!(scroll.offset().y, px(0.0));
         // Arming, rolling and a half move nothing.
         let still = card(shell, "AC 12");
-        let init = shell.expect_bounds("Init +1", "the card at its start");
+        let init = shell.expect_unclipped("Init +1");
         shell.press("ctrl-2");
         dice(shell, &[9, 10, 3, 4]);
         shell.click_through(&[WOLF, OTHER]);
@@ -801,7 +801,7 @@ fn fight_layouts() {
         assert_eq!(controls.map(|name| shell.expect_unclipped(name)), before);
         enter_is_on(shell, "Apply");
         assert_eq!(card(shell, "Ember Cultist · AC 12").top(), still.top());
-        assert_eq!(shell.expect_bounds("Init +1", "the same card"), init);
+        assert_eq!(shell.expect_unclipped("Init +1"), init);
         whole(
             shell,
             &[

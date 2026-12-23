@@ -402,9 +402,14 @@ pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) 
         labelled(label).child(run_field(stepper))
     });
     let help = "Roll records the die only. Mark the result yourself.";
+    // The panel names no creature of several targets.
+    let title = match run.several() {
+        Some(_) => format!("Death saves: {}", p.shown_name()),
+        None => "Death saves".to_owned(),
+    };
     kit::v_flex()
         .gap(theme::XS)
-        .child(kit::group_heading("Death saves", 0, true))
+        .child(kit::group_heading(&title, 0, true))
         .children(counts)
         .child(kit::button::line([roll]))
         .child(kit::help(help))
