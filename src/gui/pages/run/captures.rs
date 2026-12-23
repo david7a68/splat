@@ -13,6 +13,7 @@ use crate::rolls::Mode;
 use gpui::{point, px};
 use splat::content::inspiration::Inspiration;
 use splat::dice::Random;
+use splat_campaign::encounter_run::NOBODY_ACTS;
 use splat_campaign::file_batch::outside;
 use std::sync::Arc;
 
@@ -778,6 +779,19 @@ fn fight_layouts() {
         play(shell, Command::DeathSaves(down, 1, 2));
         enter(shell, OTHER, "99");
         assert_eq!(turn(shell).as_deref(), Some(OTHER));
+        // With nobody else who acts, it keeps the heading, and the reason stands where `Next` was.
+        let others = on_run(shell, |run| {
+            let order = run.state().order.clone();
+            let others = order.into_iter().filter(|row| Some(*row) != run.current());
+            let others = Vec::from_iter(others);
+            for row in &others {
+                run.run_command(Command::Presence(*row, false));
+            }
+            others.len()
+        });
+        whole(shell, &[NOBODY_ACTS]);
+        shell.capture_step("fight-phases__11a-nobody-acts");
+        on_run(shell, |run| (0..others).for_each(|_| run.undo()));
         shell.press("ctrl-enter");
         let last = shell.read_run(|run| run.state().listed().pop());
         assert_eq!(last, Some(index(shell, OTHER)));

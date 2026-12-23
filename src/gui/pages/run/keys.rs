@@ -165,6 +165,8 @@ fn take_key(
         if let Some(row) = rows.find_map(|context| context.get(super::setup::ROW_KEY)) {
             run.page.keyboard_row = Some(row.to_string());
         }
+        // The menu opens only from a row that is on screen.
+        run.page.scroll = true;
         let key = &run.rows()[run.key_row()].key;
         let id = if run.state().phase == Phase::Setup {
             super::setup::row_menu_id(key)

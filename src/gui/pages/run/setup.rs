@@ -187,7 +187,8 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         }
     }
     let mut column = kit::v_flex().w_full().child(labels);
-    for (index, p) in run.state().here() {
+    for index in run.state().listed() {
+        let p = &people[index];
         let place = places[index];
         let key = p.shared_roll.as_deref();
         let together = key

@@ -8,6 +8,7 @@ use crate::gui::harness::{Exit, Query, Shell};
 use crate::gui::kit::probe::{names, unique_name};
 use crate::gui::pages::sessions::tests as sessions;
 use gpui::{Modifiers, Window};
+use splat_campaign::encounter_run::{NOBODY_ACTS, NOBODY_ELSE, NOBODY_PRESENT};
 use splat_campaign::file_batch::outside;
 use std::fs;
 use std::path::PathBuf;
@@ -333,6 +334,18 @@ fn a_number_goes_to_the_creature_that_the_panel_names() {
     shell.expect_contains("Not applied: 2 damage for");
 }
 
+/// The names of the rows as they are drawn, from the top. `part` is what each row shows with it.
+fn drawn(shell: &mut Shell, part: &str) -> Vec<String> {
+    let names = shell.read_run(|run| Vec::from_iter(run.rows().iter().map(|p| p.name.clone())));
+    let mut rows = Vec::new();
+    for name in names {
+        let at = shell.bounds(&format!("{part}{name}"));
+        rows.extend(at.map(|at| (at.top(), name)));
+    }
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    Vec::from_iter(rows.into_iter().map(|(_, name)| name))
+}
+
 /// Damage makes a concentration save due. The row's menu records it and keeps the DM's work.
 /// A monster at 0 HP waits at the end of the list and gives no turn. The DM gives its turns back,
 /// and takes a creature out of the fight, by mouse and by key.
@@ -344,17 +357,7 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
         let next = shell.read_run(|run| run.next_up().map(|row| run.rows()[row].name.clone()));
         next.expect("somebody is next")
     };
-    // The roster as it is drawn, from the top.
-    let drawn = |shell: &mut Shell| {
-        let names = shell.read_run(|run| Vec::from_iter(run.rows().iter().map(|p| p.name.clone())));
-        let mut rows = Vec::new();
-        for name in names {
-            let at = shell.bounds(&format!("Name of {name}"));
-            rows.extend(at.map(|at| (at.top(), name)));
-        }
-        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        Vec::from_iter(rows.into_iter().map(|(_, name)| name))
-    };
+    let drawn = |shell: &mut Shell| drawn(shell, "Name of ");
     let before = drawn(&mut shell);
     for _ in 0..before.len() {
         if next(&mut shell) != OTHER {
@@ -412,12 +415,53 @@ fn the_dead_wait_at_the_end_and_a_creature_leaves_the_fight() {
     shell.press("ctrl-z");
     assert_eq!(drawn(&mut shell), dead);
 
-    // With nobody to go to, the heading says what to do.
+    // In a long list a creature that dies leaves the screen. Shift+F10 brings its row back.
+    on_run(&mut shell, |run| {
+        let model = run.rows()[index_in(run, WOLF)].clone();
+        let state = run.fixture_state();
+        for at in 3..33 {
+            let mut copy = model.clone();
+            (copy.key, copy.name) = (format!("wolf-{at}"), format!("Cinder Wolf {at}"));
+            state.order.insert(at - 3, state.participants.len());
+            state.cursor += 1;
+            state.participants.push(copy);
+        }
+    });
+    enter(&mut shell, "Cinder Wolf 3", "99");
+    let third = shell.bounds("Name of Cinder Wolf 3");
+    assert!(third.is_none(), "the dead one is below the list");
+    shell.press("shift-f10");
+    shell.expect_unclipped("Name of Cinder Wolf 3");
+    shell.press("up enter");
+    let third = index(&mut shell, "Cinder Wolf 3");
+    assert!(!shell.read_run(|run| run.state().has(third)));
+
+    // The last one that can act stays, also when a dead one has the turn.
+    let (current, last) = (index(&mut shell, CASTER), index(&mut shell, WOLF));
+    on_run(&mut shell, |run| {
+        let state = run.fixture_state();
+        state.cursor = state.order.iter().position(|row| *row == current).unwrap();
+    });
     let rows = shell.read_run(|run| run.state().order.clone());
+    for row in rows.iter().filter(|row| ![current, last].contains(row)) {
+        play(&mut shell, Command::Presence(*row, false));
+    }
+    play(&mut shell, Command::Damage(current, 999));
+    select(&mut shell, WOLF);
+    shell.press("shift-f10 up enter");
+    shell.expect_contains(NOBODY_ELSE);
+    play(&mut shell, Command::Damage(last, 999));
+    for page in [Page::World, Page::Run] {
+        shell.show_page(page);
+        shell.expect_contains(NOBODY_ACTS);
+    }
+    shell.expect_unclipped(&format!("Turn heading: {CASTER}’s turn"));
+
+    // With no turn at all, the heading says what to do.
     for row in rows {
         play(&mut shell, Command::Presence(row, false));
     }
-    shell.expect_words(splat_campaign::encounter_run::NOBODY_PRESENT);
+    shell.expect_words(NOBODY_PRESENT);
     shell.capture("fight-dead__01-nobody-present__1200x800");
 }
 
@@ -773,20 +817,25 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.press("ctrl-z");
     shell.expect_bounds(&here, "Undo brings the row back");
     shell.expect_bounds(&format!("PARTICIPANTS {count}"), "with its place");
-    // Shift+F10 again opens the menu of the next row, not of the chosen one.
-    let order = |shell: &mut Shell| shell.read_run(|run| run.state().order.clone());
-    let all = order(&mut shell);
-    let at = shell.read_run(|run| all.iter().position(|row| run.rows()[*row].name == npc));
+    // Shift+F10 again opens the menu of the next row on screen, not of the chosen one and not of
+    // the next one by initiative.
+    let all = drawn(&mut shell, "Here: ");
+    let turns = shell.read_run(|run| {
+        let order = run.state().order.iter();
+        Vec::from_iter(order.map(|row| run.rows()[*row].name.clone()))
+    });
+    assert_ne!(all, turns);
+    let at = all.iter().position(|name| *name == npc).unwrap();
     let mut left = all.clone();
     shell.click(&format!("Initiative for {npc}"));
     shell.press("tab");
     for step in 0..2 {
         shell.press("shift-f10 end enter");
-        left.remove(at.unwrap().min(left.len() - 1));
-        assert_eq!(order(&mut shell), left, "removal {step}");
+        left.remove(at.min(left.len() - 1));
+        assert_eq!(drawn(&mut shell, "Here: "), left, "removal {step}");
     }
     shell.press("ctrl-z ctrl-z");
-    assert_eq!(order(&mut shell), all);
+    assert_eq!(drawn(&mut shell, "Here: "), all);
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
     assert_eq!(row(&mut shell, &npc).initiative, Some(score));

@@ -674,12 +674,9 @@ impl Run {
     }
 
     pub fn next_up(&self) -> Option<usize> {
-        let (order, cursor) = (&self.state.order, self.state.cursor);
-        let after = (1..=order.len()).map(|step| order[(cursor + step) % order.len()]);
-        after
-            .filter(|_| self.state.phase == Phase::Running)
-            .find(|index| self.rows()[*index].takes_turns())
-            .filter(|index| Some(*index) != self.current())
+        let running = self.state.phase == Phase::Running;
+        let next = running.then(|| self.state.turn_after(self.initiative.roster_ties));
+        Some(next??.row)
     }
 
     pub fn roll_table(
@@ -918,8 +915,12 @@ impl Run {
         self.name_of(self.current())
     }
 
-    pub fn next_name(&self) -> Option<String> {
-        self.name_of(self.next_up())
+    /// Who is next, or why no turn can start.
+    pub fn next_words(&self) -> Option<String> {
+        let running = self.state.phase == Phase::Running;
+        let stops = self.state.no_turns().filter(|_| running);
+        let next = || Some(format!("Next: {}", self.name_of(self.next_up())?));
+        stops.map(str::to_owned).or_else(next)
     }
 
     pub fn sync_name(&self, state: crate::combat_sync::SyncState) -> Option<String> {
@@ -1742,7 +1743,6 @@ mod tests {
             // The dead keep the turn on which they died. The absent have none.
             let current = (dead || acts(mask, row)).then_some(row);
             let next = after(slot, mask).map(|at| schedule[at].1);
-            let next = next.filter(|&row| Some(row) != current);
             let now = (run.state().round, run.current(), run.next_up());
             assert_eq!(
                 now,
@@ -2117,8 +2117,8 @@ mod tests {
         ));
         let slowed = |run: &Run| {
             let slowed = run.row(2).conditions.last().unwrap();
-            let name_of = |key: &str| Some(run.rows()[run.row_of(key)?].shown_name());
-            (slowed.words(), slowed.clock_words(name_of).unwrap())
+            let clock = slowed.clock_words(|key| run.name_even_if_gone(key));
+            (slowed.words(), clock.unwrap())
         };
         let clock = "goes down at the end of Guard 1’s turn";
         run.play(Command::Condition(0, "Bless 3 rounds".into()));
@@ -2339,6 +2339,10 @@ mod tests {
                 run.play(Command::Begin);
             }
             prepare(&mut run);
+            // The next turn starts without the row: its own time stands still.
+            let next = current + 1;
+            let dazed = format!("Dazed 1 round, start of Guard {next}’s turn");
+            run.play(Command::Condition(row, dazed));
             run.select(row);
             let (before, log) = (json(&run), run.log_len());
             let gone = |run: &Run| {
@@ -2351,8 +2355,10 @@ mod tests {
                 assert_ne!(run.page.selected, row, "{case}");
                 assert_eq!(run.rows().len(), 3, "the other rows keep their numbers");
             };
+            let timers = run.row(row).conditions.clone();
             run.play(Command::Remove(row));
             gone(&run);
+            assert_eq!(run.row(row).conditions, timers, "{case}");
             assert_eq!(
                 run.page.selected, current,
                 "the turn or the next row, {case}"
@@ -2384,6 +2390,29 @@ mod tests {
         assert_eq!(run.current(), Some(2));
         run.play(Command::Remove(1));
         assert_eq!(run.apply(Command::Remove(2)).unwrap_err(), NOBODY_ELSE);
+
+        // The same when a creature that died on its own turn still has the turn. The dead can go
+        // when nobody is left who acts, but not the one on turn.
+        let mut run = started();
+        for row in [2, 0] {
+            run.play(Command::Damage(row, 99));
+        }
+        let before = json(&run);
+        assert_eq!(run.apply(Command::Remove(1)).unwrap_err(), NOBODY_ELSE);
+        assert_eq!(json(&run), before);
+        assert_eq!(run.next_words().unwrap(), "Next: Guard 2");
+        run.play(Command::Damage(1, 99));
+        assert_eq!(
+            (run.current(), run.next_words().unwrap()),
+            (Some(0), NOBODY_ACTS.into())
+        );
+        assert_eq!(run.apply(Command::Next).unwrap_err(), NOBODY_ACTS);
+        run.play(Command::Remove(1));
+        assert_eq!(run.apply(Command::Remove(0)).unwrap_err(), NOBODY_ELSE);
+        assert_eq!(
+            (run.current(), run.state().order.as_slice()),
+            (Some(0), &[0, 2][..])
+        );
     }
 
     /// What would be lost with the creature stops its removal, by the menu and by Redo.
@@ -2467,7 +2496,19 @@ mod tests {
                     run.undo();
                 }
                 wait(&mut run);
-                let words = |run: &Run| (json(run), run.numbers.clone(), run.typed.clone());
+                // What the sheet waits for: a change to send, or a rest.
+                let sheet = |run: &Run| {
+                    let sync = run.syncs.get(&1)?;
+                    Some((sync.state(), sync.pending_work(), sync.preparing_rest()))
+                };
+                let words = |run: &Run| {
+                    (
+                        json(run),
+                        run.numbers.clone(),
+                        run.typed.clone(),
+                        sheet(run),
+                    )
+                };
                 let before = words(&run);
                 let why = if redo {
                     run.redo();
@@ -2477,7 +2518,7 @@ mod tests {
                     why.to_owned()
                 };
                 assert_eq!(run.error.as_ref(), Some(&why));
-                assert!(words(&run) == before && run.syncs.len() < 2, "{why}");
+                assert!(words(&run) == before, "{why}");
                 // The DM ends it, and the same key works again.
                 if redo {
                     assert!(run.next_action(true).is_some(), "{why}");
@@ -2489,6 +2530,20 @@ mod tests {
                 }
             }
         }
+
+        // Undo of an arrival takes its row away too.
+        let mut run = started();
+        run.play(Command::Join(guard_group("Late", 1), Some(5), Joins::Group));
+        linked(&mut run, 3, "11");
+        run.syncs
+            .insert(3, CombatSync::simulated_conflict(11, 20, 1));
+        run.undo();
+        let why = "Send or settle the D&D Beyond changes for Guard 4 first.";
+        let said = run.error.take().unwrap();
+        assert!(said.ends_with(why) && run.state().has(3), "{said}");
+        run.syncs.clear();
+        run.undo();
+        assert_eq!((run.error.take(), run.rows().len()), (None, 3));
     }
 
     #[test]
@@ -2537,6 +2592,26 @@ mod tests {
         }
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
+        // A fight from before the campaign's rule for monsters at 0 HP has neither of its fields.
+        // It goes on as it was: the dead keep their turns, also one that dies now.
+        let mut old = broken.clone();
+        let rule = old["initiative"].as_object_mut().unwrap();
+        assert!(
+            !rule.contains_key("dead_keep_turns"),
+            "the default is not written"
+        );
+        for row in old["state"]["participants"].as_array_mut().unwrap() {
+            row.as_object_mut().unwrap().remove("out_at_zero");
+        }
+        assert_ne!(old, broken);
+        fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let mut old = Run::open(&path, campaign).unwrap();
+        for hurt in [None, Some(0)] {
+            hurt.map(|row| old.play(Command::Damage(row, 99)));
+            let turns = (old.state().listed(), old.current(), old.next_up());
+            assert_eq!(turns, (vec![0, 1, 2], Some(1), Some(2)), "{hurt:?}");
+        }
+        assert_eq!(next_turns(&mut old, 3), [(1, 2), (2, 0), (2, 1)]);
         broken["state"]["order"][1] = broken["state"]["order"][0].clone();
         let broken = serde_json::to_vec(&broken).unwrap();
         fs::write(&path, &broken).unwrap();
@@ -3775,7 +3850,13 @@ mod tests {
 
     fn next_turns(run: &mut Run, count: usize) -> Vec<(u64, usize)> {
         let turn = |_| {
+            let next = run.next_up();
             run.play(Command::Next);
+            assert_eq!(
+                run.current(),
+                next,
+                "the next turn is the one that Splat named"
+            );
             (run.state().round, run.current().unwrap())
         };
         (0..count).map(turn).collect()
@@ -3831,11 +3912,44 @@ mod tests {
         run.play(Command::Presence(1, false));
         run.play(Command::Initiative(0, Some(12)));
         assert_eq!(next_turns(&mut run, 3), [(1, 0), (1, 2), (2, 0)]);
+        // A delay past a dead one: the same creature acts again in this round. It is a new turn,
+        // so nothing of the turn before it is left, also at Redo.
+        let mut run = started();
+        run.play(Command::Damage(1, 99));
+        run.play(Command::Initiative(0, Some(12)));
+        assert_eq!(run.next_words().unwrap(), "Next: Guard 1");
+        for redo in [false, true] {
+            run.select(2);
+            run.toggle_target(1);
+            run.edit_amount("7".into());
+            run.toggle_half(1);
+            if redo {
+                run.redo();
+            } else {
+                run.next_turn();
+            }
+            let now = (run.state().round, run.current(), run.page.selected);
+            assert_eq!(
+                (now, run.targets()),
+                ((1, Some(0), 0), vec![0]),
+                "redo {redo}"
+            );
+            assert!(
+                run.amount().is_empty() && run.dock.shares.is_empty(),
+                "redo {redo}"
+            );
+            run.undo();
+            assert_eq!(run.current(), Some(0));
+        }
+        let mut run = started();
+        run.play(Command::Presence(1, false));
+        run.play(Command::Initiative(0, Some(12)));
+        next_turns(&mut run, 3);
         // With nobody present there is no turn until somebody is back.
         for index in 0..3 {
             run.play(Command::Presence(index, false));
         }
-        assert!(run.current().is_none() && run.next_name().is_none());
+        assert_eq!((run.current(), run.next_up()), (None, None));
         assert_eq!(run.apply(Command::Next), Err(NOBODY_PRESENT.into()));
         let at = run.state().order[run.state().cursor];
         run.play(Command::Presence(at, true));

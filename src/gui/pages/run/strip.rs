@@ -62,11 +62,11 @@ pub(crate) fn render_strip(
             format!("Current turn: {turn}"),
         )
     });
-    let next = run.next_name().filter(|_| running).map(|next| {
-        let words = format!("Next: {next}");
+    let next = run.next_words().map(|words| {
+        let ink = super::header::next_ink(run);
         super::cut(
             "run-strip-next",
-            line(Type::Small, c.turn.next, words.clone()),
+            line(Type::Small, ink, words.clone()),
             words,
         )
     });

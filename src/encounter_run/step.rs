@@ -11,6 +11,8 @@ pub(super) struct Step {
     pub spells: Vec<u64>,
     /// The numbers that this step applied. Undo gives them back.
     pub numbers: dock::Applied,
+    /// A turn starts with this act. Its creature can be the one that had the turn before it.
+    pub starts_turn: bool,
     pub file: Option<Arc<[u8]>>,
     /// The rows that the act changed or added.
     pub rows: BTreeMap<usize, [Option<Participant>; 2]>,
@@ -21,15 +23,9 @@ pub(super) struct Step {
 }
 
 /// Whose turn it is, and in which round.
-pub(super) type Turn = (Phase, u64, Option<usize>);
-
-pub(super) fn turn(state: &State) -> Turn {
+pub(super) fn turn(state: &State) -> (Phase, u64, Option<usize>) {
     let row = (state.phase != Phase::Setup).then(|| state.order[state.cursor]);
     (state.phase.clone(), state.round, row)
-}
-
-pub(super) fn turn_starts(before: &Turn, after: &State) -> bool {
-    after.phase == Phase::Running && *before != turn(after)
 }
 
 impl Step {

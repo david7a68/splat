@@ -2912,6 +2912,27 @@ mod tests {
                 "Undo of {case}"
             );
         }
+
+        // The caster leaves while the damage waits: it is dealt, and starts no spell for a
+        // creature that is gone.
+        run.select(ACTOR);
+        run.arm_by_number(touch);
+        run.target(1, None);
+        run.edit_amount("9".into());
+        run.leave_amount();
+        run.remove_row(ACTOR);
+        let hit = old.map(|hp| hp + run.row(1).temporary_hp - 9);
+        run.settle_unapplied(Some(1), true);
+        let now = |run: &Run| (spell(run).unwrap(), run.row(1).hp());
+        assert_eq!(
+            (run.error.clone(), now(&run)),
+            (None, ("Hold Person".into(), hit))
+        );
+        run.undo();
+        run.undo();
+        assert_eq!(now(&run), ("Hold Person".into(), old));
+        run.settle_unapplied(Some(1), true);
+        assert_eq!(now(&run), ("Vampiric Touch".into(), hit));
     }
 
     /// One press of an action: an attack, or a save with the targets that it has now.

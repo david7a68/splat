@@ -387,7 +387,6 @@ impl Run {
         if state.phase != Phase::Running || state.participants.len() < self.rows().len() {
             self.leave_amount();
         }
-        let turn = step::turn_starts(&step::turn(&self.state), &state);
         let keyboard = self.keyboard_in(&state);
         let was = self.install(state);
         let started = was != Phase::Running && self.state.phase == Phase::Running;
@@ -413,6 +412,7 @@ impl Run {
                 }
             }
         }
+        let starts_turn = step.starts_turn && self.state.phase == Phase::Running;
         if !forward && step.words == END_STEP {
             self.steps.retain(RunStep::applied);
         } else {
@@ -424,7 +424,7 @@ impl Run {
             && self.amount().is_empty()
             && self.keyboard_mark().is_none()
             && self.dock.shares.is_empty();
-        if turn && (forward || (untouched && !started)) {
+        if starts_turn && (forward || (untouched && !started)) {
             self.follow_turn();
         }
         self.error = None;
@@ -451,7 +451,11 @@ impl Run {
 
     /// Why a row cannot leave the fight in `next`: something of it would be lost.
     pub(super) fn still_waits(&self, next: &State) -> Option<String> {
-        let stays = |row: &usize| *row >= next.participants.len() || next.has(*row);
+        // An arrival that Undo takes away goes with its numbers and its words, but not with a
+        // change that the sheet did not get.
+        let sheet_waits = |row: &usize| self.syncs.get(row).is_some_and(CombatSync::pending_work);
+        let arrival = |row: &usize| *row >= next.participants.len();
+        let stays = |row: &usize| next.has(*row) || (arrival(row) && !sheet_waits(row));
         let row = *self.state.order.iter().find(|row| !stays(row))?;
         let p = &self.rows()[row];
         let mut numbers = self.waits_for(Some(&p.key));
@@ -497,7 +501,12 @@ impl Run {
         if gone(&self.cast_now()) {
             self.end_action();
             self.page.select_row(self.current().unwrap_or(keyboard));
-        } else if !here.contains(&self.key_row()) {
+        } else if self
+            .page
+            .keyboard_row
+            .as_ref()
+            .is_some_and(|key| !keys.contains(key))
+        {
             self.set_key_row(keyboard);
         }
     }

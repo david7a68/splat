@@ -3,7 +3,7 @@ use super::attack::Stage;
 use super::command::same_roll;
 use super::rolling::Share;
 use super::{
-    Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, State, step,
+    Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, State,
 };
 use crate::combat_sync::{CombatSync, SyncState};
 use crate::design::{self, Status, colors, icons};
@@ -113,7 +113,6 @@ impl Run {
 
     pub(super) fn try_command(&mut self, command: Command) -> bool {
         use Command as C;
-        let before = step::turn(&self.state);
         let keeps_keyboard = matches!(
             command,
             C::Initiative(..) | C::Health(..) | C::Bonus(..) | C::RollNpcs(_)
@@ -129,7 +128,7 @@ impl Run {
         if let Some(key) = noted {
             self.take_typed(&key, Field::Note);
             self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
-        } else if step::turn_starts(&before, &self.state)
+        } else if self.steps.last().is_some_and(|step| step.starts_turn)
             || (self.page.lookup_open && !keeps_keyboard)
         {
             self.follow_with_keyboard();
@@ -711,8 +710,16 @@ impl Run {
         Some((whole, reminders.len().to_string(), full))
     }
 
+    /// The row of a creature in the fight. One that left has none, so nothing can act for it.
     pub fn row_of(&self, key: &str) -> Option<usize> {
-        self.rows().iter().position(|p| p.key == key)
+        let row = self.rows().iter().position(|p| p.key == key);
+        self.existing(row)
+    }
+
+    /// The name of a creature, also of one that left: its effect on another row still names it.
+    pub fn name_even_if_gone(&self, key: &str) -> Option<String> {
+        let mut rows = self.rows().iter();
+        rows.find(|p| p.key == key).map(Participant::shown_name)
     }
 
     pub fn setup_tie_directions_at(

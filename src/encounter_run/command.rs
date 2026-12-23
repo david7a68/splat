@@ -107,6 +107,7 @@ impl Run {
         use Command as C;
         let setup = self.state.phase == Phase::Setup;
         let began = matches!(command, C::Begin);
+        let pressed = matches!(command, C::Next);
         if began {
             self.roster_stamp = None;
             self.refresh_roster_faults();
@@ -147,8 +148,9 @@ impl Run {
         if let Some(why) = self.still_waits(&next) {
             return Err(why);
         }
-        let turn = step::turn_starts(&step::turn(&before), &next);
-        let turns = (!turn).then(|| turn_words(&before, &next, ties));
+        let moved = next.phase == Phase::Running && step::turn(&before) != step::turn(&next);
+        let starts_turn = pressed || moved;
+        let turns = (!starts_turn).then(|| turn_words(&before, &next, ties));
         let turns = turns.unwrap_or_default();
         line.push_str(&turns);
         next.last_change = Some(line.clone());
@@ -198,6 +200,7 @@ impl Run {
                 typed,
                 cast,
                 file,
+                starts_turn,
                 ..step
             },
         );
@@ -213,7 +216,7 @@ impl Run {
         if began {
             self.page.show(Panel::Reference);
         }
-        if turn {
+        if starts_turn {
             self.follow_turn();
         }
         if removed {

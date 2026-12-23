@@ -603,9 +603,13 @@ impl State {
         self.phase != Phase::Setup && !p.takes_turns() && !(turn && p.present)
     }
 
-    /// The rows as every list shows them: those that sit out come last.
+    /// The rows as every list shows them: in Setup as the file has them, then in the order of the
+    /// turns, with those that sit out last.
     pub fn listed(&self) -> Vec<usize> {
         let mut rows = self.order.clone();
+        if self.phase == Phase::Setup {
+            rows.sort_unstable();
+        }
         rows.sort_by_key(|row| self.sits_out(*row));
         rows
     }
@@ -663,19 +667,28 @@ impl State {
         if self.phase != Phase::Running {
             return Err("Begin combat first.".into());
         }
+        let next = self.turn_after(roster_ties);
+        self.start(next.ok_or_else(|| self.no_turns().unwrap_or(NOBODY_PRESENT))?)
+    }
+
+    fn start(&mut self, next: NextTurn) -> Result<String, String> {
         let ending = self.order[self.cursor];
-        let (from, round) = (self.participants[ending].initiative, self.round);
-        let passed = self.end_turn(roster_ties)?;
-        let starting = self.order[self.cursor];
+        let from = self.participants[ending].initiative;
+        if next.new_round {
+            self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
+        }
+        let starting = next.row;
+        self.order = next.order;
+        self.point_at(starting);
         use effect::Edge::{End, Start};
         let mut ended = effect::turn(self, End, ending)?;
         // What counts on a dead creature's turn still counts when its place passes.
-        for row in passed {
+        for row in next.passed {
             ended.extend(effect::turn(self, Start, row)?);
             ended.extend(effect::turn(self, End, row)?);
         }
         self.log.extend(ended.into_iter().map(|(line, _)| line));
-        let mut said = effect::passed(self, from, self.round != round, starting);
+        let mut said = effect::passed(self, from, next.new_round, starting);
         for (line, rolled) in effect::turn(self, Start, starting)? {
             let lines = if rolled { &mut said } else { &mut self.log };
             lines.push(line);
@@ -700,19 +713,33 @@ impl State {
         gone.then(|| self.next_turn(roster_ties)).transpose()
     }
 
-    /// Take a creature out of the fight. Returns the turn that starts, if it had the turn.
+    /// Take a creature out of the fight. Returns the turn that starts, if it had the turn. The
+    /// last one that can take a turn stays, whoever has the turn.
     pub fn remove(&mut self, row: usize, roster_ties: bool) -> Result<Option<String>, String> {
-        self.participants[row].present = false;
-        let turn = self.pass_turn_on(roster_ties)?;
         let current = self.order[self.cursor];
-        // Its turn goes to nobody who cannot take one.
-        if self.order == [row] || (self.phase == Phase::Running && current == row) {
+        let running = self.phase == Phase::Running;
+        let needs_turn = running && (current == row || self.no_turns().is_none());
+        self.participants[row].present = false;
+        if self.order == [row] || (needs_turn && self.no_turns().is_some()) {
             return Err(NOBODY_ELSE.into());
         }
+        if current == row
+            && running
+            && let Some(mut next) = self.turn_after(roster_ties)
+        {
+            // It is out of the fight before the next turn starts.
+            next.order.retain(|other| *other != row);
+            return self.start(next).map(Some);
+        }
         self.order.retain(|other| *other != row);
-        let place = self.order.iter().position(|other| *other == current);
-        self.cursor = place.unwrap_or(self.cursor).min(self.order.len() - 1);
-        Ok(turn)
+        self.point_at(current);
+        Ok(None)
+    }
+
+    /// Puts the cursor on the row. One that is not in the order leaves it on the first.
+    fn point_at(&mut self, row: usize) {
+        let place = self.order.iter().position(|other| *other == row);
+        self.cursor = place.unwrap_or(0);
     }
 
     pub fn end(&mut self, outcome: String) -> Result<String, String> {
@@ -769,24 +796,51 @@ impl State {
             .then(|| self.order[self.cursor])
     }
 
-    /// The rows that still act in this round, after the turn of the current one.
-    pub fn acts_later(&self, roster_ties: bool) -> BTreeSet<usize> {
-        let later = self.order.iter().skip(self.cursor + 1);
-        let again = self.moves_after_turn().filter(|moved| {
-            let mut next = self.clone();
-            next.place(*moved, roster_ties, None) > self.cursor
-        });
-        later.copied().chain(again).collect()
+    /// The order when this turn ends, and the place where the round goes on. The current creature
+    /// moves to its new total then, and can act again.
+    fn rest_of_round(&self, roster_ties: bool) -> (Vec<usize>, usize) {
+        let Some(moved) = self.moves_after_turn() else {
+            return (self.order.clone(), self.cursor + 1);
+        };
+        let (order, place) = self.placed(moved, roster_ties, None);
+        (order, self.cursor + usize::from(place <= self.cursor))
     }
 
-    fn place(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) -> usize {
-        self.order.retain(|i| *i != index);
-        let mut rows = self.order.iter();
+    /// The rows that still act in this round, after the turn of the current one.
+    pub fn acts_later(&self, roster_ties: bool) -> BTreeSet<usize> {
+        let (order, from) = self.rest_of_round(roster_ties);
+        order.into_iter().skip(from).collect()
+    }
+
+    /// The one answer to who has the next turn. It can be the current creature.
+    pub fn turn_after(&self, roster_ties: bool) -> Option<NextTurn> {
+        let (order, from) = self.rest_of_round(roster_ties);
+        let mut passed = Vec::new();
+        for at in (from..order.len()).chain(0..from) {
+            let row = order[at];
+            if self.participants[row].takes_turns() {
+                return Some(NextTurn {
+                    row,
+                    new_round: at < from,
+                    order,
+                    passed,
+                });
+            }
+            passed.push(row);
+        }
+        None
+    }
+
+    /// The order with the row at its total, and its place there.
+    fn placed(&self, row: usize, ties: bool, waiting: Option<usize>) -> (Vec<usize>, usize) {
+        let mut order = self.order.clone();
+        order.retain(|i| *i != row);
+        let mut rows = order.iter();
         let place = rows
-            .position(|i| Some(*i) != waiting && self.goes_before(index, *i, roster_ties))
-            .unwrap_or(self.order.len());
-        self.order.insert(place, index);
-        place
+            .position(|i| Some(*i) != waiting && self.goes_before(row, *i, ties))
+            .unwrap_or(order.len());
+        order.insert(place, row);
+        (order, place)
     }
     /// A row that is not in the fight comes into it.
     pub fn enter(&mut self, row: usize, roster_ties: bool, waiting: Option<usize>) {
@@ -797,33 +851,19 @@ impl State {
     }
     pub fn take_place_in_order(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) {
         let current = self.order[self.cursor];
-        self.place(index, roster_ties, waiting);
-        if let Some(cursor) = self.order.iter().position(|i| *i == current) {
-            self.cursor = cursor;
-        }
+        self.order = self.placed(index, roster_ties, waiting).0;
+        self.point_at(current);
     }
-    /// Gives the turn to the next row that takes one. Returns the rows it passed over.
-    fn end_turn(&mut self, roster_ties: bool) -> Result<Vec<usize>, String> {
-        let mut from = self.cursor + 1;
-        if let Some(moved) = self.moves_after_turn()
-            && self.place(moved, roster_ties, None) > self.cursor
-        {
-            from = self.cursor;
-        }
-        let mut passed = Vec::new();
-        for at in (from..self.order.len()).chain(0..from) {
-            let row = self.order[at];
-            if self.participants[row].takes_turns() {
-                if at < from {
-                    self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
-                }
-                self.cursor = at;
-                return Ok(passed);
-            }
-            passed.push(row);
-        }
-        Err(self.no_turns().unwrap_or(NOBODY_PRESENT).into())
-    }
+}
+
+/// A turn that did not start yet.
+pub struct NextTurn {
+    pub row: usize,
+    new_round: bool,
+    /// The order when it starts.
+    order: Vec<usize>,
+    /// The rows that cannot take their turn.
+    passed: Vec<usize>,
 }
 
 pub fn roll_initiative(random: &mut Random, bonus: i64, mode: i8) -> Result<(i64, i64), String> {

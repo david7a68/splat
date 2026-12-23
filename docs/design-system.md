@@ -2424,12 +2424,16 @@ is armed the column says `HIT` and gives the chance to hit.
   beside HP and lets the rows shrink to 28 px (32 px from 760 px wide). Else the states go below the name.
 - The name takes at most 432 px. Keep a copy number or a tag when a name is cut, and give the whole name on
   hover.
+- `State::listed` gives the rows in the order on screen, and the keyboard goes through the same list: in Setup
+  the order of the file, then the order of the turns.
 - A row that takes no turns is dimmed and goes to the end of the list: an absent row, and a monster at 0 HP
-  (`State::sits_out`, `State::listed`). It keeps its place in the order, so its turns come back there. A creature
-  of the party at 0 HP keeps its place and its colours, and its row counts the death saves
-  (`2 failed 1 saved`, each with its mark; a narrow row keeps the marks and the numbers).
+  (`State::sits_out`). It keeps its place in the order, so its turns come back there. A creature of the party
+  at 0 HP keeps its place and its colours, and its row counts the death saves (`2 failed 1 saved`, each with its
+  mark; a narrow row keeps the marks and the numbers).
 - A star, a blue fill and a bar at the edge mark the current turn, and a chevron the next one. The selection has
   its own mark and fill. The row that the keyboard is on has a ring when it is not the selected row.
+- `State::turn_after` says who is next, for the chevron, for `Next: …` and for `Next turn`. A creature that
+  waits to move to a lower total can be next again. That is a new turn: targets, shares and Amount clear.
 - Show current and maximum HP above a thin bar, with temporary HP as a shield, its own number and its own part
   of the bar. HP is bold on the current row and when it is damaged. The card uses the same display
   (`roster::life`).
@@ -2460,10 +2464,10 @@ sync state. The hover and the accessible name hold every word. Each part has its
 A press on a part acts on its own row and changes no target and no amount. One that opens Conditions or Correct
 selects its row. A roll's result goes under the states when the row is 52 px or taller, else beside them.
 
-**Row menu.** The button, a right-click and Shift+F10 open one menu. It starts with what the armed action, a
-question, a reroll, a defence, a due save, a number not applied or a counter offers for this row, each under a
-heading. Then
-`Conditions`, `Correct`, `Tag`, concentration, the row's turns, `Read <condition>` and `Remove from fight`.
+**Row menu.** The button, a right-click and Shift+F10 open one menu. The key first brings the row into view. The
+menu starts with what the armed action, a question, a reroll, a defence, a due save, a number not applied or a
+counter offers for this row, each under a heading. Then `Conditions`, `Correct`, `Tag`, concentration, the row's
+turns, `Read <condition>` and `Remove from fight`.
 
 - **The row's turns** (`Run::turns_action`, Alt+A). `Mark absent` or `Mark present`. For a monster at 0 HP,
   `Keep its turns` or `Skip its turns`. The campaign's rule makes the first choice when the monster dies, in the
@@ -2471,9 +2475,9 @@ heading. Then
 - **Remove from fight.** The row goes with its effects, and Undo brings all of it back. The Log keeps its lines,
   and an effect that it gave to another row stays. Refuse it only for a thing that would be lost: a number,
   words or a sheet change that waits for the row (`Run::still_waits`). The reason names the thing and what ends
-  it: `Apply or clear 7 damage for Wolf 3 first.` The turn goes only to a row that can take one, so the fight also
-  keeps the last one that can. The keyboard goes to the next row. When the chosen row leaves during a fight, the
-  creature that has the turn is chosen.
+  it: `Apply or clear 7 damage for Wolf 3 first.` The fight also keeps the last row that can take a turn, whoever
+  has the turn. A row that left acts nowhere (`Run::row_of`), and its own timers stand still. The keyboard goes to
+  the next row. When the chosen row leaves during a fight, the creature that has the turn is chosen.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
@@ -2500,7 +2504,9 @@ when several present rows have one roll. Keep every slot when it is empty, so no
 The fight's header has the turn, the round and `Next turn` on one line, then `Pause fight`, `End fight…`,
 `Add to fight` and the party sync button, then the notices with Undo and Redo at their right. Cut a long name
 before any control. `Next turn` shows its `Ctrl+Enter` only from 560 px and never beside Lookup. When no row can
-take a turn, `Next turn` is blocked and the heading says why and what to do (`State::no_turns`).
+take a turn, `Next turn` is blocked, and the reason with what to do (`State::no_turns`) stands in the place of
+`Next: …`, here and on the run strip (`Run::next_words`). The heading keeps the name of a creature that died on
+its own turn. With no current turn it shows the reason itself.
 
 The notice line shows, in this order: `Recording silence`, the first sync conflict or error with a link that
 opens it, the turn's reminders and who is next. A signed-out party shows its state with `Connect D&D Beyond`.
