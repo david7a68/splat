@@ -192,6 +192,8 @@ Development builds leave Splat's code unoptimized. Tests use optimization
 level 2 for the desktop, content, character and content UI crates, and
 level 1 for the other libraries. The asset bundle and command-line tools
 stay unoptimized. External dependencies use level 2 in both profiles.
+Tests set `lto = "off"`. With Cargo's default, an edit of one page optimizes most of
+the desktop crate again.
 
 Both profiles include file and line numbers in backtraces. To see local variables
 in a debugger, pass `--config 'profile.dev.debug=2'` to `cargo run` or
