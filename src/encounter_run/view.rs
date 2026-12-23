@@ -176,7 +176,7 @@ impl Run {
     }
 
     pub fn can_toggle_half(&self, row: usize) -> bool {
-        !self.dock.amount.trim_start().starts_with(['=', '+'])
+        !self.amount().trim_start().starts_with(['=', '+'])
             && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
             && !self.typed_for_one()
             && self.is_target(row)
@@ -184,7 +184,7 @@ impl Run {
 
     /// What the DM types for the one target of a save is what it loses.
     fn typed_for_one(&self) -> bool {
-        self.dock.typed && self.save_caster().is_some() && self.page.also.is_empty()
+        self.amount_typed() && self.save_caster().is_some() && self.page.also.is_empty()
     }
 
     pub(super) fn share(&self, row: usize) -> Share {
@@ -199,7 +199,7 @@ impl Run {
     }
 
     pub fn enter(&mut self) {
-        if self.dock.amount.trim().is_empty() && self.armed().is_some() {
+        if self.amount().is_empty() && self.armed().is_some() {
             let row = self.key_row();
             if self.save_caster().is_some() || !self.dock.badges.contains_key(&row) {
                 self.target(row, None);
@@ -315,15 +315,14 @@ impl Run {
 
     pub fn toggle_target(&mut self, index: usize) {
         if self.is_target(index) {
-            if !self.page.remove_target(index) {
+            if !self.retarget(|run| run.page.remove_target(index)) {
                 return;
             }
             self.dock.shares.remove(&index);
         } else {
             self.page.add_target(index);
         }
-        self.dock.offer = None;
-        self.dock.targets_changed(false);
+        (self.dock.offer, self.dock.refused) = (None, None);
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -385,35 +384,38 @@ impl Run {
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        match self.share(row) {
-            Share::Half => amount / 2,
-            Share::Zero => 0,
-            Share::Defended(amount) => amount,
-            Share::Full => amount,
-        }
-    }
-
-    pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
-        let targets = self.targets();
-        let command = |row| act.command(self, row, amount);
-        if let [row] = targets.as_slice() {
-            return command(*row);
-        }
-        Command::Several(targets.into_iter().map(command).collect())
+        self.share(row).of(amount)
     }
 
     pub fn select(&mut self, index: usize) {
         self.page.reveal_card();
-        self.dock.leave_save();
-        if self.page.selected != index || !self.page.also.is_empty() || self.page.lookup_open {
-            self.dock.targets_changed(self.page.lookup_open);
+        if self.targets() != [index] || self.save_caster().is_some() {
+            self.leave_amount();
         }
+        self.leave_save();
         self.clear_targets();
         if self.page.selected != index {
             self.page.scroll = true;
         }
         self.page.select_row(index);
         self.page.focus = Some(FocusTarget::Amount);
+    }
+
+    /// Makes the panel name `row`. One of several targets comes first and leaves none out.
+    pub(super) fn bring(&mut self, row: usize) {
+        if self.page.also.contains(&row) {
+            self.retarget(|run| {
+                run.page.also.remove(&row);
+                run.page.also.insert(run.page.selected);
+                run.page.select_row(row);
+            });
+        } else if self.page.selected != row {
+            if self.save_caster().is_some() {
+                self.put_action_aside();
+            }
+            self.select(row);
+        }
+        self.page.keyboard_row = None;
     }
 
     pub fn follow_with_keyboard(&mut self) {
@@ -451,12 +453,14 @@ impl Run {
     }
 
     pub fn inspect_record(&mut self, row: usize, field: RowFocus) {
-        self.page.inspect_record(row);
+        self.bring(row);
+        self.page.show(Panel::Record);
+        self.page.make_room();
         self.focus_row(row, field);
     }
 
     pub fn conditions_for(&mut self, row: usize) {
-        self.set_key_row(row);
+        self.bring(row);
         self.page.panel = Panel::Conditions;
         self.page.wants_side_closed = true;
         self.focus_row(row, RowFocus::Conditions);
@@ -476,9 +480,23 @@ impl Run {
             return;
         }
         self.take_typed(key, Field::Effect);
-        self.page.effect_open.take_if(|open| open == key);
-        if self.state.phase == Phase::Running {
+        if !typed.is_empty() {
+            // A second effect can follow. Enter in the empty field leaves it.
+            let inline = self.page.effect_open.as_deref() == Some(key);
+            let field = match inline {
+                true => RowFocus::InlineEffect,
+                false => RowFocus::OtherEffect,
+            };
+            self.focus_row(index, field);
+        } else if self.state.phase == Phase::Running {
+            self.page.effect_open = None;
             self.follow_with_keyboard();
+        }
+    }
+
+    pub fn leave_effect(&mut self, key: &str) {
+        if self.typed(key, Field::Effect).is_none_or(str::is_empty) {
+            self.page.effect_open.take_if(|open| open == key);
         }
     }
 
@@ -486,7 +504,7 @@ impl Run {
         if self.state.phase != Phase::Running {
             return;
         }
-        self.set_key_row(row);
+        self.bring(row);
         let key = self.rows()[row].key.clone();
         self.focus_row(row, RowFocus::InlineEffect);
         self.page.effect_open = Some(key);
@@ -507,6 +525,7 @@ impl Run {
     }
 
     pub fn request_close(&mut self) -> bool {
+        self.leave_amount();
         let closed = self.closes_without_asking() && self.close_run().is_ok();
         if !closed {
             self.ask_close();

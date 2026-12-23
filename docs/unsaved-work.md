@@ -12,7 +12,7 @@ A draft keeps the work it would take the DM to start again. The number of fields
 | Library and campaign packages | Source, repairs, forms, selections and moves excluded from review | Save, create, copy or apply. Check a change made outside Splat before replacing it. |
 | Settings | Rules and recording instructions. Credentials stay out of drafts. | Submit the form. |
 | Encounter and group prep | Rosters, overrides, notes, creature edits, loot and rolled previews | Accept the pending choice and save its owner. |
-| Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome and each participant’s DM note | Add, save or take the rest. Recovery sends no actions to a sheet. |
+| Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome, each participant’s DM note and the numbers that are not applied | Add, save, apply or take the rest. Recovery sends no actions to a sheet. |
 | DM screen and Trackers | Pending tile settings and choices in a Due notice | Reopen the same settings to finish. Save the settings or act on the notice. |
 
 Short inputs can reset when the window closes. These include names and folders for a campaign
