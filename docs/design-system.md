@@ -3187,7 +3187,9 @@ spelling suggestions; the clipboard; the table cell's acts.
 Folds are not saved. The words stay in the note. A caret, an edit, a jump or a find match inside a folded
 section opens it; a fold that Find opened closes again.
 
-**Tables.** A press on a cell edits that cell. Tab goes in reading order; Up, Down and Enter go by row. Strips
+**Tables.** A press on a cell edits that cell. Tab goes in reading order; Up, Down and Enter go by row. Tab in the
+last cell adds a row and goes to its first cell. Enter in the last row adds a row and stays in its column. Enter in
+an empty last row takes it away, and the next words are a paragraph under the table. Each is one Undo step. Strips
 at the edges, a heading's buttons, the cell menu and Ctrl+Alt with an arrow add rows and columns. The menu
 deletes them. The header row and one column always stay. A paste of several lines asks: **Paste as one line** or
 **Edit table as source**.

@@ -211,15 +211,13 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Markdown(MarkdownKey::Enter) if cell.is_some() => {
-                let took = self.dm(|model| model.move_cell(Move::Enter));
-                if took && self.model.active_cell() == cell {
-                    self.say_at_caret("Ctrl+Alt+Down adds a row.");
-                }
-                took
+                self.next_cell(Move::Enter);
+                true
             }
             Key::Markdown(key) => self.markdown_key(key) || key != MarkdownKey::Enter,
             Key::Tab(_) if escaped || self.picker.open.is_some() => false,
-            Key::Tab(back) if cell.is_some() => self.dm(|model| model.move_cell(Move::Tab(back))),
+            Key::Tab(true) if cell.is_some() => self.dm(|model| model.move_cell(Move::Tab(true))),
+            Key::Tab(_) if cell.is_some() => self.next_cell(Move::Tab(false)),
             Key::Tab(back) => {
                 let item = self.dm(|model| model.in_list_item());
                 if item && back {
@@ -289,6 +287,20 @@ impl Ed<'_, '_> {
         }
         self.settle();
         self.table_action(self.now_cell(cell).filter(|_| same), action);
+    }
+
+    /// Tab or Enter in a cell. `false`: the table cannot get a row.
+    fn next_cell(&mut self, how: Move) -> bool {
+        if self.dm(|model| model.move_cell(how)) {
+            return true;
+        }
+        let (edit, ready) = self.dm(|model| model.end_row(how)).unzip();
+        let made = self.edited(edit) && self.flush();
+        if made && ready == Some(true) {
+            self.dm(NoteModel::open_line_below_table);
+        }
+        self.cx.notify();
+        made
     }
 
     fn table_action(&mut self, cell: Option<Cell>, action: table::Action) {

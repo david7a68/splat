@@ -1,6 +1,7 @@
 //! Editable pipe tables. A cell is a range in the note, never a copy of its words.
 use super::{
-    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, parse, replaced_text,
+    BlockKind, Edit, Event, NoteByte, NoteModel, Seat, Selection, Tag, Toward, fresh_line_at,
+    parse, replaced_text,
 };
 use std::ops::Range;
 
@@ -417,6 +418,7 @@ impl NoteModel {
         }
     }
 
+    /// `false`: Tab or Enter has no cell to go to.
     pub fn move_cell(&mut self, how: Move) -> bool {
         let Some((cell, view)) = self.active_cell().zip(self.view()) else {
             return false;
@@ -426,17 +428,23 @@ impl NoteModel {
         };
         let columns = table.columns();
         let chars = view.text[..view.selection.head.0].chars().count();
+        // A row can have fewer cells than the header.
+        let has = |cell: &Cell| table.words(*cell).is_some();
+        let on_row = |row| {
+            let mut cells = (0..=cell.column).rev().map(|at| table.cell(row, at));
+            cells.find(has)
+        };
         let next = match how {
-            Move::Tab(back) => (cell.row * columns + cell.column)
-                .checked_add_signed(if back { -1 } else { 1 })
-                .map(|at| table.cell(at / columns, at % columns)),
-            Move::Vertical(Toward::Start) => {
-                let above = cell.row.checked_sub(1);
-                above.map(|row| table.cell(row, cell.column))
+            Move::Tab(back) => {
+                let at = |at| table.cell(at / columns, at % columns);
+                let now = cell.row * columns + cell.column;
+                match back {
+                    true => (0..now).rev().map(at).find(has),
+                    false => (now + 1..table.rows() * columns).map(at).find(has),
+                }
             }
-            Move::Vertical(Toward::End) | Move::Enter => {
-                Some(table.cell(cell.row + 1, cell.column))
-            }
+            Move::Vertical(Toward::Start) => cell.row.checked_sub(1).and_then(on_row),
+            Move::Vertical(Toward::End) | Move::Enter => on_row(cell.row + 1),
         };
         let tab = matches!(how, Move::Tab(_));
         if let Some((next, words)) = next.and_then(|next| Some((next, table.words(next)?))) {
@@ -445,19 +453,58 @@ impl NoteModel {
             let at = place.map_or(words.end, |(at, _)| words.start + at);
             return self.open_in(&table, next, at);
         }
-        let outside = next.is_none_or(|next| table.row(next.row).is_none());
-        if let Move::Vertical(toward) = how
-            && outside
-        {
-            let beyond = match toward {
-                Toward::Start => table.range.start.checked_sub(1),
-                Toward::End => Some(table.range.end + 1),
-            };
-            if let Some(at) = beyond.filter(|&at| self.window().holds(at)) {
-                self.set_selection(self.caret(at));
-            }
+        let Move::Vertical(toward) = how else {
+            return false;
+        };
+        let beyond = match toward {
+            Toward::Start => table.range.start.checked_sub(1),
+            Toward::End => Some(table.range.end + 1),
+        };
+        if let Some(at) = beyond.filter(|&at| self.window().holds(at)) {
+            self.set_selection(self.caret(at));
         }
-        !tab
+        true
+    }
+
+    /// Tab or Enter in the last row, with no cell to go to. The table gets a row. Enter in an empty
+    /// row takes that row away, and `true` says that the DM is ready with the table.
+    pub fn end_row(&mut self, how: Move) -> Option<(Edit, bool)> {
+        let cell = self.active_cell()?;
+        let table = self.table_at(cell.table)?;
+        let row = &table.row(cell.row)?.slots;
+        if how == Move::Enter && row.iter().all(|slot| slot.words.is_empty()) && cell.row > 0 {
+            return Some((self.delete_cell(cell, Delete::Row)?, true));
+        }
+        let column = if how == Move::Enter { cell.column } else { 0 };
+        Some((self.add_row(&table, cell.row + 1, column)?, false))
+    }
+
+    /// Goes to a line of its own under the table that has the caret.
+    pub fn open_line_below_table(&mut self) {
+        let table = self
+            .active_cell()
+            .and_then(|cell| self.table_at(cell.table));
+        let Some(table) = table else { return };
+        if !table.prefix.is_empty() {
+            self.move_cell(Move::Vertical(Toward::End));
+            return;
+        }
+        let rest = &self.source[table.range.end..];
+        let next = match rest.trim_start() {
+            "" => self.source.len(),
+            words => {
+                let blank = &rest[..rest.len() - words.len()];
+                table.range.end + blank.rfind('\n').map_or(0, |at| at + 1)
+            }
+        };
+        self.open_line(fresh_line_at(&self.source, next));
+    }
+
+    fn add_row(&mut self, table: &Table, row: usize, column: usize) -> Option<Edit> {
+        let line = format!("\n{}{}", table.prefix, empty_row(table.columns()));
+        let mut text = self.source[table.range.clone()].to_owned();
+        text.insert_str(table.lines[row].line.end - table.range.start, &line);
+        self.resize_table(table, text, row, column)
     }
 
     pub fn create_table(&mut self, range: Range<usize>, size: Size) -> Option<Edit> {
@@ -488,10 +535,7 @@ impl NoteModel {
         match how {
             Insert::Above | Insert::Below => {
                 let row = cell.row + usize::from(how == Insert::Below);
-                let line = format!("\n{}{}", table.prefix, empty_row(table.columns()));
-                let mut text = self.source[table.range.clone()].to_owned();
-                text.insert_str(table.lines[row].line.end - table.range.start, &line);
-                self.resize_table(&table, text, row, 0)
+                self.add_row(&table, row, 0)
             }
             Insert::Left | Insert::Right => {
                 let column = cell.column + usize::from(how == Insert::Right);

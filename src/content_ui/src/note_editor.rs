@@ -204,6 +204,22 @@ pub struct FreshLine {
     pub then: &'static str,
 }
 
+/// The line for new words in front of the block at `next`, or at the end of the note.
+pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
+    let end = next - usize::from(next < body.len());
+    let words = body[..end].trim_end().len();
+    let kept = body[words..end].find('\n').map_or(end, |n| words + n);
+    let before = if words == 0 { "" } else { "\n\n" };
+    let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
+    let used = before.len().min(blank);
+    let tight = end < body.len() && blank == used;
+    FreshLine {
+        at: kept + used,
+        before: &before[used..],
+        then: if tight { "\n" } else { "" },
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkContext {
     Prose,

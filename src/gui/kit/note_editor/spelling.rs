@@ -380,11 +380,6 @@ impl Menu<'_> {
         let empty = self.popup.format.is_none();
         let below = !empty || self.popup.link.is_some() || self.popup.mark.is_some();
         let cut = ruled(MenuItem::new("Cut").key("Ctrl+X").held(empty), below);
-        let cut = if empty {
-            cut.heading_before("Select words to cut or copy")
-        } else {
-            cut
-        };
         let copy = MenuItem::new("Copy").key("Ctrl+C").held(empty);
         let paste = MenuItem::new("Paste").key("Ctrl+V");
         let plain = MenuItem::new("Paste as plain text").key("Ctrl+Shift+V");

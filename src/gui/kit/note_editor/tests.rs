@@ -2332,14 +2332,51 @@ fn tables_by_the_keys() {
         ),
         (
             table,
+            "tab",
+            "| Post | Watch |\n| --- | --- |\n| East | Late |\n| ‸ |  |",
+        ),
+        (
+            table,
             "enter",
-            "| Post | Watch |\n| --- | --- |\n| East | L‸ate |",
+            "| Post | Watch |\n| --- | --- |\n| East | Late |\n|  | ‸ |",
+        ),
+        ("| Po‸st |\n| --- |", "enter", "| Post |\n| --- |\n| ‸ |"),
+        (
+            "> | Post |\n> | --- |\n> | La‸te |",
+            "enter",
+            "> | Post |\n> | --- |\n> | Late |\n> | ‸ |",
         ),
     ]);
+    // A short row in the middle ends at its last cell.
+    bench.set("‸Dusk\n\n| A | B |\n| --- | --- |\n| C |\n| D | E |");
+    let short = bench.cell_at("C");
+    bench.click_at(short);
+    bench.press("tab");
+    assert_eq!(bench.cell(), Some((2, 0)));
+    // Enter in an empty last row ends the table: the next words are a paragraph under it.
+    for (after, words) in [
+        ("", ""),
+        ("\n", "\n"),
+        ("\n\nAt dawn", "\n\nAt dawn"),
+        ("\n# Dawn", "\n\n# Dawn"),
+    ] {
+        let above = format!("Dusk\n\n{}", table.replace('‸', ""));
+        bench.set(&format!("‸{above}{after}"));
+        let late = bench.cell_at("Late");
+        bench.click_at(late);
+        bench.press("enter enter");
+        bench.expect_words(&(above.clone() + after));
+        bench.type_text("Gold.");
+        let words = format!("{above}\n\nGold.{}", words.trim_end());
+        assert_eq!(bench.words().trim_end(), words);
+        bench.press("ctrl-z ctrl-z");
+        assert_eq!(
+            bench.cell(),
+            Some((2, 1)),
+            "one step takes the empty row back"
+        );
+    }
     // What cannot be done says why.
-    bench.set(table);
-    bench.press("enter");
-    assert!(bench.shows_text("Ctrl+Alt+Down adds a row."));
     bench.set("‸Before\n\n| Post | Watch |\n| --- | --- |\n| East |");
     let post = bench.cell_at("Post");
     bench.click_at(post);
