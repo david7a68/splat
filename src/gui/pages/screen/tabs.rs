@@ -11,8 +11,9 @@ use gpui::{
 use kit::WithTooltip as _;
 use std::{cell::Cell, rc::Rc};
 
-/// The most that a name takes in a line that scrolls.
-const NAME_MOST: Pixels = px(160.0);
+/// The most that a name takes in a line that scrolls, and the room that it has beside the
+/// buttons of a tile.
+pub(super) const NAME_MOST: Pixels = px(160.0);
 /// The place of the count of new rolls.
 const MARK: Pixels = px(crate::design::ICON_SLOT + crate::design::XS);
 
@@ -36,6 +37,20 @@ pub(super) fn choose(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> bool {
+    let shown = show(root, key, window, cx);
+    if shown {
+        focus(root, &key.tile, window, cx);
+    }
+    shown
+}
+
+/// Put the tab in front. The keyboard stays where it is, but not in a tab that went.
+pub(super) fn show(
+    root: &mut SplatRoot,
+    key: &TabKey,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
     if root.app.screen.tab(key).is_none() {
         return false;
     }
@@ -44,8 +59,11 @@ pub(super) fn choose(
             return false;
         }
         super::select_tab(root, &key.tile, Some(key.tab.clone()), window, cx);
+        let held = root.pages.screen.tile(&key.tile, cx).focus.clone();
+        if held.contains_focused(window, cx) {
+            window.focus(&held, cx);
+        }
     }
-    focus(root, &key.tile, window, cx);
     true
 }
 
@@ -168,7 +186,7 @@ pub(super) fn tab_actions(
 ) -> (AnyElement, bool) {
     let kind = tile.tab(&key.tab).map(|tab| tab.kind.clone());
     let kind = kind.unwrap_or(Kind::Party);
-    let name = super::live_title(root, &kind).to_string();
+    let name = super::shown_name(root, &kind);
     let label = format!("Tab actions for {name}");
     let line = line.filter(|line| !line.fits);
     let state = root
@@ -608,7 +626,12 @@ fn one_tab(
             0 => full.clone(),
             count => format!("{name} · {count} new"),
         });
-    let drawn = kit::target(drawn, format!("tab {name}"));
+    let of = if tab.kind == Kind::CurrentScene {
+        &tab.kind.title()
+    } else {
+        name
+    };
+    let drawn = kit::target(drawn, format!("tab {of}"));
     if chosen {
         let line = div().absolute().bottom_0().left(px(2.0)).right(px(2.0));
         return drawn.child(line.h(UNDERLINE_WIDTH).bg(c.accent));

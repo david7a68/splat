@@ -1,7 +1,7 @@
 //! The band under the grid: the grids' names, and the page's own buttons.
 use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Kind, Rect, ShownGrid};
+use crate::screen::{self, Rect, ShownGrid};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -67,7 +67,6 @@ pub(super) fn render(
     };
     let actions = actions
         .children(rolls.flatten())
-        .children(current_section(root, shown, cx))
         .child(super::arrange::arrange_button(root, cx));
     let band = band.child(start().child(name)).child(actions);
     if !compact {
@@ -83,40 +82,6 @@ pub(super) fn render(
     let words = format!("{direction}  Alt+Shift+wheel · Alt+Page Up / Page Down");
     let column = kit::v_flex().flex_none().child(kit::secondary_text(words));
     column.child(band).into_any_element()
-}
-
-fn current_section(
-    root: &mut SplatRoot,
-    shown: &ShownGrid,
-    cx: &mut Context<SplatRoot>,
-) -> Option<kit::Button> {
-    let is_reader = |kind: &Kind| *kind == Kind::CurrentScene;
-    let visible = shown.tiles().into_iter().any(|(key, tile)| {
-        super::selected(root, &key, tile).is_some_and(|tab| is_reader(&tab.kind))
-    });
-    if visible || !super::super::sessions::planner::has_current_section(root) {
-        return None;
-    }
-    let (tab, grid) = (shown.first_tab(is_reader), shown.grid.id.clone());
-    let label = match tab {
-        Some(_) => "Show current section",
-        None => "Add Current section tile",
-    };
-    let act = super::on_grid(cx, &shown.grid.id, false, move |root, window, cx| {
-        if let Some(tab) = &tab {
-            if super::tabs::choose(root, tab, window, cx) {
-                root.pages.screen.grid(&grid).reveal = Some(tab.tile.tile.clone());
-            }
-            return;
-        }
-        let kind = Some(Kind::CurrentScene);
-        let added = super::placement::add(root, &grid, kind, window, cx);
-        if let Some(key) = super::taken(root, added) {
-            super::arrange::focus(root, &key, window, cx);
-        }
-    });
-    let button = kit::Button::quiet("screen-show-scene", label);
-    Some(button.density(Density::Read).on_click(act))
 }
 
 pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {

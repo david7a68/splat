@@ -4,6 +4,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 mod arrange;
+mod current;
 mod drafts;
 mod encounters;
 mod entries;

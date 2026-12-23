@@ -573,12 +573,6 @@ fn the_expected_result_of_a_place_is_what_the_page_draws() {
             shell.settle();
             shell.click("Done");
             draws(&mut shell, &result, &before, &why("Add tile"));
-            if shell.has_target("Add Current section tile") {
-                let before = ids_of(&mut shell);
-                let (_, result) = expected(&mut shell, &Kind::CurrentScene, None);
-                shell.click("Add Current section tile");
-                draws(&mut shell, &result, &before, &why("the band"));
-            }
         }
     }
 }

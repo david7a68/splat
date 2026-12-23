@@ -110,7 +110,7 @@ enum Line {
 }
 
 /// The outline belongs to the editor revision. Only visible links need a lookup.
-struct Outline {
+pub(crate) struct Outline {
     session: Uuid,
     note: Snapshot,
     headings: SharedHeadings,
@@ -174,8 +174,28 @@ impl Outline {
         }
     }
 
-    fn label(&self, at: usize) -> String {
+    pub(crate) fn label(&self, at: usize) -> String {
         self.order.label(at, &self.headings.as_slice()[at])
+    }
+
+    pub(crate) fn labels(&self) -> impl Iterator<Item = String> {
+        (0..self.headings.as_slice().len()).map(|at| self.label(at))
+    }
+
+    pub(crate) fn revision(&self) -> BodyRevision {
+        self.note.revision
+    }
+
+    /// The words under the heading at `at`, with the sections in it.
+    fn body(&self, at: usize) -> Range<usize> {
+        self.headings.as_slice()[at].lines.end..self.headings.section_end(at)
+    }
+
+    /// The start of these words, or the line for them.
+    fn first_word(&self, at: usize) -> usize {
+        let body = self.body(at);
+        let words = &self.note.words[body.clone()];
+        body.start + words.find(|one: char| !one.is_whitespace()).unwrap_or(0)
     }
 
     fn find(&self, scene: Option<&Scene>) -> Option<usize> {
@@ -216,15 +236,37 @@ impl Outline {
         (!twins.iter().any(taken)).then_some(now)
     }
 
+    /// The section before or after the whole one at `at`, so of the same or a higher level.
+    fn beside(&self, at: usize, up: bool) -> Option<usize> {
+        let headings = self.headings.as_slice();
+        match up {
+            true => {
+                let mut before = (0..at).rev();
+                before.find(|other| headings[*other].level <= headings[at].level)
+            }
+            false => self.headings.starting_at(self.headings.section_end(at)),
+        }
+    }
+
     /// The section beside the one at `at`, on the same level and under the same heading.
     fn sibling(&self, at: usize, up: bool) -> Option<usize> {
         let headings = self.headings.as_slice();
-        let level = headings[at].level;
-        let beside = match up {
-            true => (0..at).rev().find(|other| headings[*other].level <= level),
-            false => self.headings.starting_at(self.headings.section_end(at)),
-        };
-        beside.filter(|other| headings[*other].level == level)
+        let same = |other: &usize| headings[*other].level == headings[at].level;
+        self.beside(at, up).filter(same)
+    }
+
+    /// Where a step on the DM screen goes from the section at `at`, or why it goes nowhere.
+    pub(crate) fn step(&self, at: usize, step: Step) -> Result<usize, &'static str> {
+        let beside = self.beside(at, step == Step::Previous);
+        match step {
+            Step::Previous => beside.ok_or("This is the first section."),
+            // The title of the note holds all of it, so the way on is into it.
+            Step::Next => {
+                let into = at == 0 && self.headings.as_slice().len() > 1;
+                let into = into.then_some(1);
+                beside.or(into).ok_or("This is the last section.")
+            }
+        }
     }
 }
 
@@ -835,16 +877,45 @@ pub(super) fn resume_message(
     Some(message.action(end_button("play-end", root, cx)))
 }
 
-/// The play bar owns the selection. File problems need the Session page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Previous,
+    Next,
+}
+
+/// What the DM does with the section on the DM screen.
+#[derive(Clone, Copy)]
+pub(crate) enum SectionAct {
+    Step(Step),
+    /// A heading of the note as its list was drawn.
+    Take(BodyRevision, usize),
+    /// The Session page, at the section. With no section it has the note, or what repairs it.
+    Open,
+}
+
+/// Why the DM screen shows no section. A problem of the file needs the Session page.
 pub(crate) enum LiveIssue {
     NoSession,
     Note(&'static str),
-    Choice(&'static str),
+    /// The section went, or its name is repeated. The note has others.
+    Lost(Rc<Outline>),
 }
 
-/// The menu and every Current section tab read the same choice. A conflicted draft must never
-/// stand in for the session on the screen.
-fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), LiveIssue> {
+impl LiveIssue {
+    pub(crate) fn words(&self) -> &'static str {
+        match self {
+            Self::NoSession => NO_SESSION,
+            Self::Note(words) => words,
+            Self::Lost(_) => {
+                "The last section is missing or its name is repeated. Choose a section."
+            }
+        }
+    }
+}
+
+/// The section on the DM screen. The tile, its name, the keys and each act read this one answer. A
+/// conflicted draft must never stand in for the session on the screen.
+fn live_at(root: &mut SplatRoot) -> Result<(Rc<Outline>, usize), LiveIssue> {
     let sessions = &mut root.app.sessions;
     let on = sessions.on_screen();
     let id = on.session().ok_or(LiveIssue::NoSession)?;
@@ -857,21 +928,73 @@ fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), Li
         }));
     };
     let state = &mut root.pages.sessions.planner;
-    if on == OnScreen::Playing(id) && !open {
-        return Ok(follow_section(state, sessions, &note, id));
+    let (model, at) = if on == OnScreen::Playing(id) && !open {
+        follow_section(state, sessions, &note, id)
+    } else {
+        let model = state.outline(id, &note);
+        let at = model.find(state.shown_section(sessions, &model).as_ref());
+        (model, at)
+    };
+    match at {
+        Some(at) => Ok((model, at)),
+        None if model.headings.as_slice().is_empty() => {
+            Err(LiveIssue::Note("Add a section to the session note"))
+        }
+        None => Err(LiveIssue::Lost(model)),
     }
-    let model = state.outline(id, &note);
-    let at = model.find(state.shown_section(sessions, &model).as_ref());
-    Ok((model, at))
 }
 
-pub(crate) fn has_current_section(root: &mut SplatRoot) -> bool {
-    matches!(live_outline(root), Ok((_, Some(_))))
+/// The name of the section on the DM screen.
+pub(crate) fn section_name(root: &mut SplatRoot) -> Option<String> {
+    let (model, at) = live_at(root).ok()?;
+    Some(model.label(at))
+}
+
+/// The one way from the section on the DM screen to another one, or to its note. A refusal moves
+/// nothing and says why.
+pub(crate) fn section_act(
+    root: &mut SplatRoot,
+    act: SectionAct,
+    cx: &mut Context<SplatRoot>,
+) -> Result<(), &'static str> {
+    let (model, to) = match (live_at(root), act) {
+        (Ok((model, at)), SectionAct::Open) => {
+            let sessions = &mut root.app.sessions;
+            sessions.gv_go_to_note(model.session)?;
+            sessions.gv_show_in_note(model.first_word(at));
+            root.show_page(crate::Page::Sessions, cx);
+            return Ok(());
+        }
+        (Err(_), SectionAct::Open) => {
+            show_session(root, cx);
+            return Ok(());
+        }
+        (Ok((model, _)) | Err(LiveIssue::Lost(model)), SectionAct::Take(base, to)) => {
+            if model.note.revision != base {
+                return Err("The note changed. Choose the section again.");
+            }
+            (model, to)
+        }
+        (Ok((model, at)), SectionAct::Step(step)) => {
+            let to = model.step(at, step)?;
+            (model, to)
+        }
+        (Err(issue), _) => return Err(issue.words()),
+    };
+    let took = Some(model.scene(to));
+    let playing = root.app.sessions.live_place().is_some();
+    let state = &mut root.pages.sessions.planner;
+    match playing {
+        true => state.live = took,
+        false => state.preview = took,
+    }
+    Ok(())
 }
 
 /// The reader keeps the whole source so Markdown references outside the section resolve.
 pub(crate) struct LiveSection {
-    pub(crate) label: String,
+    pub(crate) outline: Rc<Outline>,
+    pub(crate) at: usize,
     pub(crate) revision: BodyRevision,
     pub(crate) scene: Scene,
     pub(crate) words: Arc<str>,
@@ -883,11 +1006,7 @@ pub(crate) fn live_section(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> Result<LiveSection, LiveIssue> {
-    let (model, at) = live_outline(root)?;
-    let at = at.ok_or(match model.headings.as_slice().is_empty() {
-        true => LiveIssue::Note("Add a section to the session note"),
-        false => LiveIssue::Choice("Choose a section in the play bar"),
-    })?;
+    let (model, at) = live_at(root)?;
     let revision = model.note.revision;
     let note = root.app.sessions.gv_note_of(model.session);
     let from = note.and_then(|note| super::note::document(&root.app.campaigns, &note.path));
@@ -897,57 +1016,13 @@ pub(crate) fn live_section(
         reminders.live(&index, revision, scene, from, words, cx)
     });
     Ok(LiveSection {
-        label: model.label(at),
         revision,
         scene: model.scene(at),
         words: model.note.words.clone(),
-        body: model.headings.as_slice()[at].lines.end..model.headings.section_end(at),
+        body: model.body(at),
         reminder,
-    })
-}
-
-/// The menu of the sections, which moves play to the one that the DM takes.
-fn section_menu(
-    model: Rc<Outline>,
-    at: Option<usize>,
-    (title, label): (String, &str),
-    cx: &Context<SplatRoot>,
-) -> kit::MenuButton {
-    // A narrow bar cuts the name of the section.
-    let now = at.map(|_| format!("At “{title}”. ")).unwrap_or_default();
-    let trigger = kit::Button::secondary("play-current", title)
-        .icon(icons::DOWN)
-        .hint(format!("{now}Choose a section in {label}"))
-        .density(Density::Read)
-        .fit();
-    let host = cx.weak_entity();
-    kit::MenuButton::new("play-scenes", trigger).items_when_open(move || {
-        let take = |to: usize| {
-            let (host, model) = (host.clone(), model.clone());
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                let taken = host.update(cx, |root, cx| {
-                    let now = root.app.sessions.gv_shown_snapshot(model.session);
-                    if now.is_some_and(|now| now.revision == model.note.revision) {
-                        let playing = root.app.sessions.live_place().is_some();
-                        let state = &mut root.pages.sessions.planner;
-                        let took = Some(model.scene(to));
-                        match playing {
-                            true => state.live = took,
-                            false => state.preview = took,
-                        }
-                        cx.notify();
-                    }
-                });
-                taken.ok();
-            }
-        };
-        let sections = 0..model.headings.as_slice().len();
-        let item = |to| {
-            kit::MenuItem::keyed(format!("live-{to}"), model.label(to))
-                .checked(at == Some(to))
-                .on_click(take(to))
-        };
-        sections.map(item).collect()
+        outline: model,
+        at,
     })
 }
 
@@ -971,7 +1046,7 @@ pub(crate) fn play_bar(
         let actions = resume_fight(root, cx).into_iter();
         let actions = actions.chain([new_session(root, cx).into()]).collect();
         let bar = kit::h_flex().min_h(Density::Read.control()).child(words);
-        return play_line(bar.child(at_end(actions)), [None, None], cx);
+        return play_line(bar.child(at_end(actions)), None, cx);
     };
     let playing = on == OnScreen::Playing(id);
     let sessions = &mut root.app.sessions;
@@ -994,22 +1069,9 @@ pub(crate) fn play_bar(
             root.show_page(crate::Page::Sessions, cx);
         }));
     let mut bar = kit::button::inset_toolbar(prep);
-    let current = live_outline(root).ok();
-    let title = current
-        .as_ref()
-        .and_then(|(model, at)| Some(model.label((*at)?)));
-    if title.as_deref() != Some(label.as_str()) {
-        let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
-        let words = words.id("play-session").min_w_0();
-        bar = bar.child(words.with_tooltip(label.clone()));
-    }
-    let mut lost = None;
-    if let Some((model, at)) = current.filter(|(model, _)| !model.headings.as_slice().is_empty()) {
-        lost = at.is_none().then_some(LOST_SECTION);
-        let title = title.unwrap_or_else(|| "Choose section".to_owned());
-        let menu = section_menu(model, at, (title, &label), cx);
-        bar = bar.child(div().min_w_0().child(menu));
-    }
+    let words = kit::text::one_line(Type::Strong, colors().text, label.clone());
+    let words = words.id("play-session").min_w_0();
+    bar = bar.child(words.with_tooltip(label));
     let mut actions = Vec::new();
     if !compact {
         let notes = action("play-notes", "Notes")
@@ -1050,10 +1112,9 @@ pub(crate) fn play_bar(
     if compact || !playing {
         actions.push(more_menu(root, playing, compact, cx).into());
     }
-    play_line(bar.child(at_end(actions)), [lost, blocked], cx)
+    play_line(bar.child(at_end(actions)), blocked, cx)
 }
 
-const LOST_SECTION: &str = "The last section is missing or its name is repeated.";
 pub(crate) const NO_SESSION: &str = "No session yet";
 pub(crate) const NO_NOTE: &str = "The session note is missing";
 
@@ -1061,13 +1122,8 @@ fn at_end(actions: Vec<Action>) -> gpui::Div {
     kit::title::action_group(actions).gap(S).ml_auto()
 }
 
-/// Under the bar: the section that the note lost, then why play cannot start, with the way to the
-/// page that repairs it.
-fn play_line(
-    bar: gpui::Div,
-    [lost, blocked]: [Option<&'static str>; 2],
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
+/// Under the bar: why play cannot start, with the way to the page that repairs it.
+fn play_line(bar: gpui::Div, blocked: Option<&'static str>, cx: &Context<SplatRoot>) -> AnyElement {
     let blocked = blocked.map(|why| {
         let open = kit::Link::new("play-repair", "Open Session")
             .on_click(cx.listener(|root, _, _, cx| show_session(root, cx)));
@@ -1078,7 +1134,6 @@ fn play_line(
         .flex_none()
         .pb(S)
         .child(bar)
-        .children(lost.map(kit::secondary_text))
         .children(blocked)
         .child(kit::rule())
         .into_any_element()

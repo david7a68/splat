@@ -173,7 +173,7 @@ impl Kind {
                 (4, 4),
             ),
             Self::CurrentScene => {
-                let about = "The section you choose in the play bar.";
+                let about = "The section you are at in the session’s note.";
                 spec("Current section", about, (3, 2), (4, 5))
             }
             Self::Section(_) => {

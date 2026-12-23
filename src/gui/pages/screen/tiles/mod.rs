@@ -6,6 +6,7 @@ use crate::gui::{SplatRoot, kit};
 use crate::screen::{Kind, TabKey, Why};
 use gpui::{Context, IntoElement, Window};
 
+pub(super) mod current;
 mod due;
 mod encounters;
 pub(super) mod entries;
@@ -51,7 +52,7 @@ pub(super) fn view(room: &mut Room, kind: &Kind) -> View {
         Kind::QuickActions(actions) => quick::view(room, actions),
         Kind::Due => due::view(room),
         Kind::Rolls => rolls(room),
-        Kind::CurrentScene => section::current_scene(room),
+        Kind::CurrentScene => current::view(room),
         Kind::Section(section) => section::view(room, section),
         Kind::Lookup => lookup::view(room),
         Kind::Entry(pin) => entries::view(room, pin),
@@ -129,6 +130,7 @@ pub(super) fn key(
             root.show_page(page, cx);
             true
         }
+        Kind::CurrentScene => current::key(root, key, own, cx),
         Kind::QuickActions(actions) => quick::key(root, held, actions, key),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
         _ => false,
