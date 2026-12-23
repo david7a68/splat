@@ -307,6 +307,23 @@ impl Encounters {
             .collect()
     }
 
+    /// Return to the form without accepting any change. Save must check the old baseline again.
+    pub fn edit_conflict(&mut self, id: Option<Uuid>) {
+        self.open.saved = None;
+        let Some(id) = id else {
+            if let Some(form) = &mut self.open.creature {
+                form.disk.change = None;
+                form.error = None;
+            }
+            return;
+        };
+        if let Some(draft) = self.open.draft.as_mut().filter(|draft| draft.id == id) {
+            draft.disk.change = None;
+        } else if let Some(group) = self.open.all_groups_mut().find(|group| group.id == id) {
+            group.disk.change = None;
+        }
+    }
+
     /// Keep the draft over the file, or take the file and leave the draft to Undo.
     pub fn disk_choice(&mut self, id: Uuid, keep: bool) {
         self.open.saved = None;

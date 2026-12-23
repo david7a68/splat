@@ -2663,6 +2663,78 @@ fn a_changed_file_shows_the_draft_beside_it() {
 }
 
 #[test]
+fn copy_unfinished_forms_after_an_outside_edit() {
+    let name = "encounter-unfinished";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.type_in("New creature", "Ash Wight");
+    shell.type_in("Hit points", "27");
+    shell.type_in("Armor class", "13");
+    shell.click("Save creature");
+    shell.click("Set the CR of Ash Wight");
+    shell.click("Hit points");
+    shell.press("ctrl-a backspace");
+    shell.click("Its text, as Markdown");
+    shell.click("Creature text");
+    shell.press("ctrl-end enter enter");
+    shell.type_text("**The watch** waits.");
+    let markdown = shell.creature_form().unwrap().0.body;
+    assert!(markdown.contains("Hit Points") && markdown.ends_with("**The watch** waits."));
+    shell.replace_in("Read-aloud and notes", "The bells ring.");
+    shell.type_in("Add loot to the encounter", "A folded map");
+    let paths = ["Encounters/Shrine of Cinders.md", "Creatures/Ash Wight.md"];
+    let outside = paths.map(|path| {
+        let file = shell.note(path);
+        let words = std::fs::read_to_string(&file).unwrap() + "\nOutside words.\n";
+        std::fs::write(&file, &words).unwrap();
+        (file, words)
+    });
+    let mut shell = shell.reopen(name);
+    ready(&mut shell);
+    for (form, field, body, reason) in [
+        (
+            "encounter",
+            "A folded map",
+            "The bells ring.",
+            "Finish or clear the pending loot first.",
+        ),
+        (
+            "creature",
+            "Hit points: \n",
+            markdown.as_str(),
+            "Enter the hit points.",
+        ),
+    ] {
+        for (w, h) in [(960, 640), (1200, 800)] {
+            shell.resize(w as f32, h as f32);
+            shell.expect_unclipped("Copy my draft");
+            shell.expect_unclipped("Edit my draft");
+            shell.expect_words(&format!("Cannot compare yet. {reason}"));
+            shell.capture(&format!("encounter-unfinished__{form}__{w}x{h}"));
+        }
+        shell.click("Copy my draft");
+        let copy = shell.clipboard_text().unwrap();
+        assert!(
+            copy.contains(field) && copy.ends_with(body),
+            "{form}: {copy:?}"
+        );
+        shell.expect_no_target("Compare source text", "the form is not a file");
+        shell.expect_no_target("Overwrite with my draft", "repair first");
+        shell.click("Edit my draft");
+    }
+    assert_eq!(shell.creature_form().unwrap().0.body, markdown);
+    shell.replace_in("Hit points", "23");
+    shell.click("Save creature");
+    shell.expect_unclipped("Compare source text");
+    shell.click_through(&["Use disk version", "Clear item", "Save encounter"]);
+    shell.expect_unclipped("Compare source text");
+    for (file, words) in outside {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), words);
+    }
+}
+
+#[test]
 fn encounter_comparison_layout() {
     let sizes = crate::gui::harness::layouts("encounter-comparison", Seed::Campaign, |shell| {
         compare_outside_edit(shell);

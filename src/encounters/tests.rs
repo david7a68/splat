@@ -617,6 +617,30 @@ fn a_file_changed_outside_keeps_both_versions_until_the_dm_chooses() {
         assert_eq!(*owner, id);
         assert_eq!(view.disk, Some((path.to_owned(), outside.clone())));
         assert!(view.draft.contains("My words"));
+        let name = editor.doc(
+            &mut desk,
+            |doc| std::mem::take(&mut doc.name),
+            |doc| std::mem::take(&mut doc.name),
+        );
+        let incomplete = desk.page.disk_views().remove(0).1;
+        assert!(
+            incomplete.differences.is_err() && incomplete.draft.ends_with("My words"),
+            "{editor:?}: {incomplete:?}"
+        );
+        editor.doc(
+            &mut desk,
+            |doc| doc.name.clone_from(&name),
+            |doc| doc.name.clone_from(&name),
+        );
+        let key = editor.rows(&mut desk)[0].clone();
+        desk.page
+            .type_in(&key, "effect", Some("  Mist at dawn  ".into()));
+        let copy = desk.page.disk_views().remove(0).1.draft;
+        assert!(
+            copy.contains("  Mist at dawn  ") && copy.ends_with("My words"),
+            "{editor:?}: {copy}"
+        );
+        desk.page.type_in(&key, "effect", None);
 
         // The file changes again under the open comparison: that text is shown first too.
         let later = outside.replace("[DM]", "[DM, late]");
@@ -1840,6 +1864,28 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
             desk.page.close_creature();
         }
     }
+    desk.write("Scout.md", &saved);
+    desk.read();
+    desk.page.make_it_yours(&key, CreatureField::Hp);
+    let fields = &mut desk.page.creature_mut().unwrap().fields;
+    fields.hp.clear();
+    fields.body = "**The scout** waits.  \n\nA second line.\n".into();
+    let mine = fields.clone();
+    let outside = format!("{saved}\nA warning.\n");
+    desk.write("Scout.md", &outside);
+    desk.page.save_creature();
+    let copy = desk.page.creature_disk().unwrap().draft;
+    assert!(
+        copy.contains("Hit points: \n") && copy.ends_with(&mine.body),
+        "copy the unfinished form: {copy:?}"
+    );
+    desk.page.edit_conflict(None);
+    desk.page.creature_mut().unwrap().fields.hp = "21".into();
+    desk.page.save_creature();
+    let view = desk.page.creature_disk().unwrap();
+    assert!(view.differences.is_err() && view.draft.ends_with(&mine.body));
+    assert_eq!(desk.text("Scout.md"), outside);
+    desk.page.close_creature();
     desk.write("Scout.md", &saved);
     desk.read();
     // Changed, moved and gone under the form.

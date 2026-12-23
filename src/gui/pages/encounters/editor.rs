@@ -153,9 +153,6 @@ pub(super) fn render(
         } else {
             "encounter-disk"
         };
-        let choose = move |root: &mut SplatRoot, keep| {
-            root.app.encounters.disk_choice(id, keep);
-        };
         let (word, label) = root.app.encounters.back_to();
         let back = kit::Button::quiet("disk-back", word)
             .icon(icons::HISTORY_BACK)
@@ -167,7 +164,7 @@ pub(super) fn render(
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(creature::disk(name, &disk, choose, cx)),
+                    .child(creature::disk(name, &disk, Some(id), cx)),
             )
             .into_any_element();
     }

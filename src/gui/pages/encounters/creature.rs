@@ -8,15 +8,7 @@ use splat_encounters_ui::encounters::{CopyTo, CreatureDraft, CreatureField, Disk
 
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     if let Some(disk) = root.app.encounters.creature_disk() {
-        let choose = |root: &mut SplatRoot, keep: bool| {
-            let page = &mut root.app.encounters;
-            if keep {
-                page.keep_creature()
-            } else {
-                page.close_creature()
-            }
-        };
-        return self::disk("creature-disk", &disk, choose, cx);
+        return self::disk("creature-disk", &disk, None, cx);
     }
     let page = &mut root.app.encounters;
     let focus = page.creature_mut().and_then(|form| form.focus.take());
@@ -194,19 +186,32 @@ fn fields(
 pub(super) fn disk(
     id: &'static str,
     disk: &DiskView,
-    choose: impl Fn(&mut SplatRoot, bool) + 'static,
+    owner: Option<Uuid>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let edit = disk.differences.is_err();
     let choose = kit::on_edit(cx, move |root: &mut SplatRoot, choice: &DraftChoice| {
-        choose(root, *choice == DraftChoice::Keep);
+        let page = &mut root.app.encounters;
+        let keep = *choice == DraftChoice::Keep;
+        match owner {
+            _ if keep && edit => page.edit_conflict(owner),
+            Some(id) => page.disk_choice(id, keep),
+            None if keep => page.keep_creature(),
+            None => page.close_creature(),
+        }
     });
     let risk = match &disk.disk {
         None => kit::message::DraftRisk::Missing,
+        Some(_) if edit => kit::message::DraftRisk::Undo,
         Some(_) => kit::message::DraftRisk::Write,
     };
     let warn = |words: &String| kit::Message::new(kit::Tone::Warning, words.clone());
     let (last, facts) = disk.facts.split_last().expect("a fact");
-    let choices = warn(last)
+    let mut choices = warn(last);
+    if let Err(why) = &disk.differences {
+        choices = choices.detail(kit::secondary_text(format!("Cannot compare yet. {why}")));
+    }
+    let choices = choices
         .copy_draft(format!("{id}-copy"), disk.draft.clone())
         .draft_choices(
             (name_id(format!("{id}-keep")), disk.keep),
@@ -223,7 +228,10 @@ pub(super) fn disk(
         )
         .children(facts.iter().map(warn))
         .child(choices);
-    if !disk.differences.is_empty() {
+    let Ok(differences) = &disk.differences else {
+        return kit::scroll_column(id, block).into_any_element();
+    };
+    if !differences.is_empty() {
         let c = colors();
         let title = kit::text::group_label("What differs", 0);
         let row = |(label, words): &(String, String)| {
@@ -234,7 +242,7 @@ pub(super) fn disk(
                 .child(div().flex_none().w(XXL * 3.0 + S).child(label))
                 .child(div().flex_1().min_w_0().child(words))
         };
-        let rows = disk.differences.iter().map(row);
+        let rows = differences.iter().map(row);
         block = block.child(kit::v_flex().pt(S).child(title).children(rows));
     }
     if let Some((_, text)) = &disk.disk {
