@@ -751,6 +751,66 @@ impl Encounters {
         Some(self.open.row_acts.newest_first().next()?.id)
     }
 
+    /// The encounters and the groups that have a creature of this package, saved or in an editor. Two
+    /// of one name have their folders.
+    pub fn with_creatures_of(&self, package: Uuid) -> [Vec<String>; 2] {
+        let Some(snapshot) = &self.snapshot else {
+            return Default::default();
+        };
+        let catalogue = &snapshot.catalogue;
+        let own = |id: Uuid| {
+            let entry = catalogue.entries.get(&id);
+            entry.is_some_and(|entry| entry.owner == package && entry.entry.kind == "creature")
+        };
+        let in_rows = |rows: &[Row]| rows.iter().filter_map(|row| row.id_in(catalogue)).any(own);
+        let saved = |path: &str| {
+            let roster = snapshot.previews.get(path).map(|preview| &preview.roster);
+            let mut rows = roster.into_iter().flatten();
+            rows.any(|(_, row)| row.creature.is_some_and(own))
+        };
+        let mut found = [BTreeMap::new(), BTreeMap::new()];
+        let templates = snapshot
+            .templates
+            .iter()
+            .map(|row| (0, row.id, &row.name, &row.path));
+        let groups = snapshot
+            .groups
+            .shared()
+            .iter()
+            .map(|row| (1, row.id, &row.name, &row.path));
+        for (kind, id, name, path) in templates.chain(groups) {
+            if saved(path) {
+                found[kind].insert(id, (name.clone(), path.clone()));
+            }
+        }
+        for open in self.editors() {
+            let draft = open
+                .draft
+                .iter()
+                .map(|draft| (0, &draft.doc.id, &draft.name, &draft.path, &draft.rows));
+            let groups = open
+                .draft
+                .iter()
+                .flat_map(|draft| &draft.groups)
+                .chain(&open.group);
+            let groups = groups.map(|group| (1, &group.id, &group.name, &group.path, &group.rows));
+            for (kind, id, name, path, rows) in draft.chain(groups) {
+                if in_rows(rows) {
+                    found[kind].insert(*id, (name.clone(), path.clone()));
+                }
+            }
+        }
+        found.map(|found| {
+            let folder = |path| Path::new(path).parent().unwrap_or(Path::new(""));
+            let found = found
+                .values()
+                .map(|(name, path)| (name.as_str(), folder(path)));
+            let mut labels: Vec<_> = crate::campaigns::folder_labels(found).collect();
+            labels.sort();
+            labels
+        })
+    }
+
     pub fn draft_uses_creature(&self, id: Uuid) -> bool {
         self.editors().any(|open| open.uses(id, None))
     }

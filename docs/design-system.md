@@ -1463,19 +1463,21 @@ entry` is always last in that menu, in red. Back, Forward and another entry clos
 read only for a book, and says how to make a copy to edit.
 
 **The menu of a row** in Library has the same acts as the tools of that entry, with the same words, order and
-reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Delete entry`, and
-its `Edit Markdown` opens the entry in the editor. One function gives the acts of an entry to both places
-(`library/acts.rs`). After `Delete entry` the next row opens, or the one before it at the end of the list, and the
-list keeps the keyboard. When no row is left, the search has it.
+reasons to wait, so the DM can act on an entry that is not open. It adds `Copy link` before `Delete entry`,
+and its `Edit Markdown` opens the entry in the editor. One function gives the acts of an entry to both places
+(`library/acts.rs`). After `Delete entry` the next row opens, or the one before it at the end of the list, and
+the list keeps the keyboard. The DM did not choose that entry, so it is not in `Recent` until the DM reads it.
+When no row is left, the search has it.
 
 **While a draft is open,** Back, a link or a press in the list opens the other file in Lookup, and the draft
 stays.
 
-**An entry that Splat cannot read.** Say what is wrong and give the file line. `Fix in editor` opens the editor
-at the line of the error. A flagged value and a broken link have the same way to their line. A file that is
-not text, or that the system refuses, has no text to repair: the message names the cause and offers `Try
-again`, and there is no Source and no `Edit in Obsidian`. Splat never changes that file. When it stops reading
-under a draft, the draft stays, and no choice writes over the file.
+**An entry that Splat cannot read.** Say one cause and what to type, and give the file line: `splat_name is
+empty. Type the name after it.` The lines between `---` at the top of a file are its properties. `Fix in
+editor` opens the editor at the line of the error. A flagged value and a broken link have the same way to
+their line. A file that is not text, or that the system refuses, has no text to repair: the message names the
+cause and offers `Try again`, and there is no Source and no `Edit in Obsidian`. Splat never changes that file.
+When it stops reading under a draft, the draft stays, and no choice writes over the file.
 
 **The body.**
 
@@ -1676,18 +1678,22 @@ Creature in a section with no kind of its own. The folder starts as the kind's o
 only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for a
 package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
 Create waits while the name is wrong or its file is there: `<path> is already there.` That covers a file that
-the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. The keyboard goes to
-the entry's row, or to the search when the list does not hold it. The form alone says why it waits: Enter adds
-no line to the page. When a draft blocks the form, name its entry and offer `Return to editor`. Discard names
-the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's reader. A
-new creature starts in its empty Armor Class cell.
+the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. The keyboard goes
+to the entry's row, or to the search when the list does not hold it. The form alone says why it waits: Enter
+adds no line to the page. When a draft blocks the form, name its entry and offer `Return to editor`. Discard
+names the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's
+reader. A new creature starts in its empty Armor Class cell. While a creature of the DM lacks its Armor Class,
+its Hit Points or its actions, its reader says so (`Not set yet: Armor Class, Hit Points, actions.`), and `Add
+in Markdown` opens the editor at the first of them. Every reader shows `—` for an Armor Class or Hit Points
+that are not set.
 
-**Manage packages.** `Add folder` registers a folder. A folder with the id of a registered package is a
-copy: say so, ask for a new name, and offer `Register as a new package`. Its result offers `Use the copy in
-encounters`, which points the campaign's encounters and groups at the copy. `Create package` shows the path
-that the name gives. Each registered package has `Unregister`, which leaves the files, names the campaigns
-that chose the package, and has an Undo. Enter in a field runs the action of its section. Name packages that
-share a name with their folder. `Close` stands at the foot of the form.
+**Manage packages.** `Add folder` adds a package folder to Splat. A folder with the id of a package that Splat
+has is a copy: say so, ask for a new name, and offer `Add as a new package`. Its result offers `Use the copy
+in encounters`, which points the campaign's encounters and groups at the copy. `Create package` shows the path
+that the name gives. Each of `Your packages` has `Remove from Splat`, which leaves the files, names the
+campaigns that chose the package and the encounters that lose creatures, and has an Undo. Enter in a field
+runs the action of its section. Name packages that share a name with their folder. `Close` stands at the foot
+of the form.
 
 **A rename.** After a new name is saved, offer `Change links from “<old>” to “<new>”.` with `Update links`,
 in that entry's reader only. The update reads the entry's file again first: when it does not hold the saved
@@ -1920,17 +1926,17 @@ packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campa
 `Try again`.
 
 **The choices.** A package row shows the box, the name and the count. The box includes the whole package, the
-name shows its entries. Only a whole package has a full tick and `All chosen · 2,065 entries`. When the DM ticks
-every entry one by one, the box stays mixed and the row says `6 of 6 chosen`: a whole package also takes future
-additions, a list of entries does not. Count required entries separately (`5 of 6 chosen · 1 required`). They
-stay ticked and locked and name the notes that need them (`needed by Old Tower`). The package's heading holds
-`Choose whole package` and `Clear whole package`. These change the whole package, also with a search. The
-heading then counts the matches.
+name shows its entries. Only a whole package has a full tick and `Whole package · 2,065`. When the DM ticks
+every entry one by one, the box stays mixed and the row says `6 of 6 chosen`: a whole package also takes the
+entries that the DM adds later, a list of entries does not. Count required entries separately (`5 of 6 chosen
+· 1 required`). They stay ticked and locked and name the notes that need them (`needed by Old Tower`). The
+package's heading also says what the campaign uses, and holds `Choose whole package` and `Clear whole
+package`. These change the whole package, also with a search. The heading then counts the matches.
 
-In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To untick one
-entry of a whole package turns it into a list of entries and says that future additions are not included. Each
-bulk change has one Undo for that package, until the next edit of it. A wide list shows the source path within
-two reading measures of the name.
+In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To untick
+one entry of a whole package turns it into a list of entries and says that entries added later are not
+included. Each bulk change has one Undo for that package, until the next edit of it. A wide list shows the
+source path within two reading measures of the name.
 
 `Included automatically` stands last in the package list. It holds the requirements that the DM did not choose.
 A name opens Lookup, and the row's menu opens the notes that need it.
@@ -1952,30 +1958,31 @@ Campaign link opens the last tab in use.
 
 ### Packages
 
-Campaign's `Add package…` focuses Package folder. Library's Manage packages focuses Name. Manage packages holds
-three groups: Add a package folder, New package, and Registered packages, each with Unregister. New packages go
-beside the last registered package until the DM types or browses for another parent folder. The line at Create
-says the full destination (`Will create …`) or why it is blocked. Creating a package opens its first entry form.
-Discard in New package has Undo.
+Campaign's `Add package…` focuses Package folder. Library's Manage packages focuses Name. Manage packages
+holds three groups: Add a package folder, New package, and Your packages, each with `Remove from Splat`. New
+packages go beside the last package in that list until the DM types or browses for another parent folder. The
+line at Create says the full destination (`Will create …`) or why it is blocked. Creating a package opens its
+first entry form. Discard in New package has Undo.
 
-**A copied package folder** has the ID of the original, so `Add folder` is blocked:
-`Register it as a new package to add it.` The warning names the original and offers `Register as a new package`.
-That form takes the use box, the new name and `Register`. Start the use box off when the original is in use. The
-help says what the choice means for this campaign. Cancel keeps the typed name. Register writes new package and
-entry IDs, with one Undo for all files: `Registered “Ashen Reaches”, with every entry chosen for this campaign.`
-The result also offers `Use the copy in encounters`, which keeps roster names, counts and changes and has its
-own Undo. Undo of the registration refuses while a campaign uses the package, and names that campaign.
+**A copied package folder** has the ID of the original, so `Add folder` is blocked: `Add it as a new package.`
+The warning names the original and offers `Add as a new package`. That form takes the use box, the new name
+and `Add package`. Start the use box off when the original is in use. The help says what the choice means for
+this campaign. Cancel keeps the typed name. `Add package` writes new package and entry IDs, with one Undo for
+all files: `Added “Ashen Reaches”, with every entry chosen for this campaign.` The result also offers `Use the
+copy in encounters`, which keeps roster names, counts and changes and has its own Undo. Undo of the new
+package refuses while a campaign uses the package, and names that campaign.
 
-**A package that Splat cannot find** keeps its last known name. Show one warning in Campaign's footer that says
-where it was, and names up to three notes that need its entries, then a count. Splat searches beside the known
-package folders. One match gets `Use this folder` first, and an unregistered package gets `Register it again`.
-`Find the folder…` starts beside the old folder and checks the ID:
-`The folder <folder>/ holds a different package. Choose the folder that holds Ashen Marches.`
-`Remove from this campaign` comes last and waits while choices are unsaved. Recovery and removal have Undo. Only
-Technical details shows the ID.
+**A package that Splat cannot find** keeps its last known name. Show one warning in Campaign's footer that
+says where it was, and names up to three notes that need its entries, then a count. Splat searches beside the
+known package folders. One match gets `Use this folder` first, and a package that the DM removed gets `Add it
+again`. `Find the folder…` starts beside the old folder and checks the ID: `The folder <folder>/ holds a
+different package. Choose the folder that holds Ashen Marches.` `Remove from this campaign` comes last and
+waits while choices are unsaved. Recovery and removal have Undo. Only Technical details shows the ID.
 
-Unregister keeps the files: `Unregistered “<package>”. Its files stay in <folder>.` It says how many campaigns
-lose its entries. Its Undo checks that the folder still holds the same package.
+`Remove from Splat` keeps the files: `Removed “<package>” from Splat. Its files stay in <folder>.` It names
+the campaigns that lose its entries, and the encounters and groups of the open campaign that have one of its
+creatures, saved or in an editor: `2 encounters lose creatures: Bridge Ambush and Shrine of Cinders.` Two of
+one name have their folders. Its Undo checks that the folder still holds the same package.
 
 **A broken or deleted manifest** leaves the entries available. Campaign lists it as a content issue with
 `Open <package> in Library`. Library offers `Write the manifest again` for a missing file and
@@ -2011,10 +2018,10 @@ leaves the other forms open, but the campaign cannot change until the DM saves o
 page, with the one act that ends the lock: `Pause the fight` for a live fight, `Close the fight` for setup and
 results.
 
-Every folder field has Browse, which fills the field and leaves the change unsaved. A folder inside the campaign
-shows as a relative path. The encounter and group folders must stay inside the campaign and outside Campaign
-Package. They apply to new notes and copies; Splat moves no existing note, so the help reminds the DM to update
-path links after a move by hand.
+Every folder field has Browse, which fills the field and leaves the change unsaved. A folder inside the
+campaign shows as a relative path. The encounter and group folders must stay inside the campaign and outside
+Campaign Package. They apply to new notes and copies; Splat moves no existing note, so the help reminds the DM
+to update path links after a move by hand. The help of each folder starts with what the folder holds.
 
 **Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost:
 `If you save without moving, Splat no longer shows these files.` The run folder does the same for saved runs,
