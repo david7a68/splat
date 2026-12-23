@@ -178,8 +178,8 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.press("ctrl-n enter");
     let day = events(&mut shell)[0].id.clone();
     shell.right_click(&row(&day));
-    shell.click("Copy link · Splat only");
-    assert!(shell.shows_text("Copied · Splat only"));
+    shell.click("Copy day link for Splat");
+    assert!(shell.shows_text("Copied for Splat"));
 
     shell.click_through(&[ADD_TO, "No session", "Add long rest to Timeline"]);
     let rest = events(&mut shell)[1].clone();
@@ -494,7 +494,7 @@ fn session_notes_link_to_events() {
     shell.type_in("Show one session", "ash");
     shell.press("enter");
     assert_eq!(rows(&mut shell), [0]);
-    shell.click_through(&["Show one session", "Unassigned"]);
+    shell.click_through(&["Show one session", "No session"]);
     assert_eq!(rows(&mut shell), [1]);
     shell.click_through(&["Show one session", "All sessions"]);
 
@@ -548,7 +548,7 @@ fn add_to_keeps_the_live_session() {
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Add Travel");
     assert_eq!(events(&mut shell)[1].session, Some(other));
-    shell.click_through(&["Show one session", "Unassigned", "Add Travel"]);
+    shell.click_through(&["Show one session", "No session", "Add Travel"]);
     assert_eq!(events(&mut shell).last().unwrap().session, None);
     shell.click_through(&["Show one session", "All sessions", "Add Travel"]);
     let restored = selected(&mut shell).unwrap();
@@ -891,6 +891,57 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
     assert_eq!(event(&mut shell, &day).notes, notes);
 }
 
+#[test]
+fn journey_form_layout() {
+    let sizes = crate::gui::harness::layouts("journey-form", Seed::Campaign, |shell| {
+        add_road(shell);
+        shell.click("id:nav-Timeline");
+        shell.capture_step("timeline-days__empty");
+        shell.update_and_notify(|root| {
+            let book = &mut root.app.timeline;
+            book.add(Kind::Day, None);
+            let id = book.add(Kind::Travel, None);
+            book.edit_event(&id, |event| {
+                event.title = "Across the salt flats".into();
+                event.duration = "3 days".into();
+            });
+            book.save();
+        });
+        let id = &events(shell)[1].id;
+        shell.click(&row(id));
+        let table = format!("id:timeline-checks-{id}-table-button");
+        shell.expect_unclipped(&table);
+        shell.choose_menu(&table, "On the road");
+        shell.capture_layout("journey-form");
+        shell.expect_unclipped("Enter a roll for Day 1");
+        let all = shell.expect_unclipped("Roll all 3");
+        let title = shell.expect_bounds("Title", "the form");
+        let view = shell.read(|root| root.pages.timeline.form.bounds());
+        let beside = shell
+            .bounds(NOTES)
+            .is_some_and(|notes| notes.left() > title.right());
+        let fits = shell
+            .bounds("Enter a roll for Day 3")
+            .is_some_and(|last| last.bottom() < view.bottom());
+        (
+            all.size.width,
+            title.size.width,
+            shell.read(|root| root.pages.timeline.form.max_offset().y),
+            view.size.height,
+            beside && fits,
+        )
+    });
+    assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
+    assert!(sizes.compact.1 < sizes.desktop.1);
+    assert!(sizes.minimum.2 > sizes.narrow.2 && sizes.compact.2 > sizes.desktop.2);
+    assert!(sizes.narrow.1 < sizes.desktop.1, "{sizes:?}");
+    assert!(sizes.desktop.3 < sizes.tall.3);
+    assert!(
+        sizes.full_4k.4,
+        "Notes beside the form and all checks in view"
+    );
+}
+
 /// The checks of a journey work in the plan and in the Timeline.
 #[test]
 fn a_journeys_checks() {
@@ -930,6 +981,7 @@ fn a_journeys_checks() {
             event(&mut shell, &journey).checks_table.as_deref(),
             Some("road")
         );
+        assert!(!shell.shows_text("Changing tables keeps earlier rolls."));
         shell.type_in("Enter a roll for Day 1", "16");
         shell.type_in("Enter a roll for Day 2", "25");
         shell.click("Roll empty rows (1)");
@@ -944,6 +996,7 @@ fn a_journeys_checks() {
         shell.click("Use roll for Day 1");
         let first = event(&mut shell, &journey).checks[0].clone();
         assert!(first.words.starts_with("16 · [[Bridge Ambush]]"));
+        shell.expect_words("Changing tables keeps earlier rolls.");
         shell.capture(&format!("travel-checks__{host}__1200x800"));
         shell.click("Clear the check for Day 1");
         assert_eq!(checks(&mut shell), [Some(48)]);
@@ -1152,7 +1205,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         assert_eq!(rows(&mut shell), [0, 4]);
         assert!(!shell.shows_text("1 outside filters"));
         if destination.is_none() {
-            shell.click_through(&["All", "Show one session", "Unassigned"]);
+            shell.click_through(&["All", "Show one session", "No session"]);
             assert_eq!(rows(&mut shell), [2]);
         }
     }

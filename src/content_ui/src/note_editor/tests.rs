@@ -703,6 +703,16 @@ proptest! {
                     doc.model.settle();
                 }
                 7 | 8 => doc.mark_over(pick.0, pick.1, flag)?,
+                9 if flag => {
+                    let parts = segments(&words);
+                    let start = parts[pick.0 % parts.len()].text.start;
+                    doc.model.set_selection(doc.model.caret(start));
+                    if doc.model.takes_mark()
+                        && let Some(edit) = doc.model.markdown_key(Unmark).flatten()
+                    {
+                        doc.hand(edit);
+                    }
+                }
                 9 => {
                     let mark = item.and_then(|item| item.mark.clone());
                     doc.model.set_selection(doc.model.caret(mark.map_or(0, |mark| mark.end)));
@@ -1007,6 +1017,11 @@ fn a_task_box_changes_one_byte() {
 /// A write moves the selection with its words. One that the write cuts becomes a caret.
 #[test]
 fn a_selection_follows_a_write() {
+    let mut doc = Doc::new("14 11 18");
+    doc.model.set_selection(Selection::caret(4));
+    doc.words.loaded("15 11 19");
+    doc.follow();
+    assert_eq!(doc.model.selection(), Some(Selection::caret(4)));
     let old = "The scout reached the red tower at noon.\n";
     for (words, now) in [("reached", "reached"), ("ower at noon", "")] {
         let mut doc = Doc::new(old);

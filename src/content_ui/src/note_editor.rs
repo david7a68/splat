@@ -656,10 +656,47 @@ impl NoteModel {
     pub fn at_mark(&self) -> bool {
         let caret = self.selection().filter(|now| now.range().is_empty());
         !self.source_view
+            && self.fresh_line().is_none()
             && caret.is_some_and(|caret| {
                 let mark = self.owner(caret.head.0).mark.as_ref();
-                mark.is_some_and(|mark| mark.end == caret.head.0)
+                mark.is_some_and(|mark| self.one_place(mark.end, caret.head.0))
             })
+    }
+
+    /// The caret is at the first letter of a heading, a quote or an item whose mark is hidden:
+    /// Backspace takes the mark. The heading that makes the part keeps its mark.
+    pub fn takes_mark(&self) -> bool {
+        let Some(now) = self.selection() else {
+            return false;
+        };
+        let at = now.head.0;
+        let block = self.owner(at);
+        let part = self.part.as_ref().filter(|part| {
+            let start = part.range.start;
+            matches!(part.rule, PartRule::ToTheEnd(_)) && start > 0 && start == block.text.start
+        });
+        let makes_part = part.is_some() && matches!(block.kind, BlockKind::Heading(_));
+        let formatted = !self.source_view && self.active_cell().is_none();
+        let line = &self.source[line_start(&self.source, at)..at];
+        // A letter that shows before the caret is no mark, but the kind of a callout is one.
+        let hidden = self.one_place(floor_boundary(&self.source, at.saturating_sub(1)), at);
+        let first = hidden || line.contains("[!");
+        self.at_mark()
+            || (formatted
+                && first
+                && now.range().is_empty()
+                && self.fresh_line().is_none()
+                && !makes_part
+                && markdown_keys::mark_ends(&self.source, at)
+                    .into_iter()
+                    .any(|end| self.one_place(end, at)))
+    }
+
+    /// Only hidden marks stand between the two bytes: the caret has one place on the page for both.
+    fn one_place(&self, a: usize, b: usize) -> bool {
+        let place = |seat: Seat, at| self.shown(seat.clip(Selection::caret(at)).head);
+        let seat = self.seat();
+        a == b || seat.is_some_and(|seat| place(seat, a) == place(seat, b))
     }
 
     /// The empty line that the last edit put the caret on: the next words go there.
@@ -1161,7 +1198,7 @@ impl NoteModel {
     pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Option<Edit>> {
         use markdown_keys::MarkdownKey::{Emphasis, Nest, Strong, Unlist, Unmark, Unnest};
         let mut proposal = self.markdown_proposal(key);
-        if key == Unmark && proposal.is_none() {
+        if key == Unmark && proposal.is_none() && self.at_mark() {
             proposal = self.markdown_proposal(Unlist);
         }
         let caret = self.selection()?.range().is_empty();

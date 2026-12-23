@@ -40,6 +40,8 @@ pub const NOTE_WAITS: &str =
 pub(super) enum NoteLine {
     Play,
     Created(BodyRevision),
+    /// The start of the section after one with no words.
+    Before(splat_content_ui::note_editor::history::Place),
 }
 
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
@@ -125,6 +127,24 @@ impl Sessions {
         self.show_added(at);
         if self.caret_to_show.is_some() {
             self.refocus_note = true;
+        }
+    }
+
+    /// The keyboard goes to the first word under the heading whose line ends at `from`. With no
+    /// word it goes to a line for them, as the outline does. It never stands in another heading.
+    pub fn gv_write_under(&mut self, from: usize) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let (note, headings) = (draft.body.as_str(), draft.body.headings());
+        let mut after = headings.iter().map(|heading| heading.lines.start);
+        let next = after.find(|start| *start >= from).unwrap_or(note.len());
+        let Some(words) = note.get(from..next) else {
+            return;
+        };
+        match words.find(|one: char| !one.is_whitespace()) {
+            Some(first) => self.gv_show_in_note(from + first),
+            None => self.focus_notes = draft.body.place_now(next..next).map(NoteLine::Before),
         }
     }
 
@@ -280,6 +300,9 @@ impl Sessions {
                     self.gv_selected_note()?,
                     self.campaign_name(),
                 )
+            }
+            NoteLine::Before(next) => {
+                crate::sessions::fresh_line_at(body.as_str(), body.read(&next)?.start)
             }
         };
         self.caret_to_show = None;

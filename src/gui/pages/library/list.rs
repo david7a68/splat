@@ -238,8 +238,8 @@ fn subtitle(line: &RowLine) -> Div {
     })
 }
 
-/// A name in a table, its fault, and what tells it from another entry of its name. The name gives
-/// way to a folder.
+/// A name in a table, its fault, and what tells it from another entry of its name. Beside a folder
+/// the name keeps at least half of the width.
 fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
     let folder = line.folder.as_ref().filter(|_| line.shared);
     let source = line.source.trim_start_matches(" · ");
@@ -252,12 +252,12 @@ fn named(title: Div, mark: Option<impl IntoElement>, line: &RowLine) -> Div {
     let title = title.when(folder.is_none() && beside.is_some(), |title| {
         title.flex_none().max_w(relative(0.7))
     });
-    let folder = folder.map(|folder| {
-        let folder = kit::text::path_line(Type::Small, colors().muted, folder.clone());
-        folder.flex_none().max_w(relative(0.8))
-    });
     let name = kit::h_flex().gap(S).child(title).children(mark);
-    name.children(beside).children(folder)
+    let name = name.children(beside);
+    let Some(folder) = folder else { return name };
+    let folder = kit::text::path_line(Type::Small, colors().muted, folder.clone());
+    let folder = folder.flex_none().max_w(relative(0.5)).pl(S);
+    kit::h_flex().child(name.min_w_0()).child(folder)
 }
 
 /// How the rows of one kind show its facts.
@@ -531,16 +531,18 @@ pub(super) fn entries_column(
         .view(&library.query());
     match &reveal {
         Some(Reveal::Place(Some(place))) => root.pages.lists.restore(*place),
-        Some(Reveal::Start) => root.pages.lists.forget(&key),
+        Some(Reveal::Start | Reveal::Top) => root.pages.lists.forget(&key),
         _ => {}
     }
     let height = columns.row_height();
     let scroller = kit::list_place::Rows(&handle, height);
     root.pages.lists.keep(&key, &scroller, count, |row| {
-        let note = library.found()?.note(row)?;
-        Some(kit::RowKey::of(
-            &library.loaded.as_ref()?.notes[note].file(),
-        ))
+        let found = library.found()?;
+        if let Some(words) = found.heading(row) {
+            return Some(kit::RowKey::of(&words));
+        }
+        let note = &library.loaded.as_ref()?.notes[found.note(row)?];
+        Some(kit::RowKey::of(&note.file()))
     });
     let selected = library.selected_row();
     let place = root.pages.lists.place(&key);
@@ -554,6 +556,10 @@ pub(super) fn entries_column(
     let row_keys = keys.clone();
     let rows = kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
         let library = &root.app.library;
+        if let Some(words) = library.found()?.heading(row) {
+            let heading = kit::text::group_label(words, 0).items_end();
+            return Some(heading.h(height).px(S).pb(XS).into_any_element());
+        }
         let facts: Vec<_> = columns.facts.iter().map(|(fact, _)| *fact).collect();
         let entry = library.entry_row(row, index.as_deref(), &facts)?;
         let (at, open) = (entry.at, library.selected() == Some(entry.at));
@@ -582,7 +588,8 @@ pub(super) fn entries_column(
                 .id(id("entry"))
                 .w_full()
                 .with_tooltip(entry.hover)
-                .child(line),
+                .child(line)
+                .into_any_element(),
         )
     });
     let rows = keys.fill("library-entries", "Entries", root, rows, cx);
@@ -664,53 +671,28 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
     let Some(at) = library.rows().and_then(|rows| rows.note_of(id)) else {
         return Vec::new();
     };
-    let file = library.note_file(at);
-    let mut commands = file.map_or_else(Vec::new, |file| entry_links(root, id, file));
-    if commands.is_empty() {
-        commands.push(kit::RowCommand::unavailable_link());
-    }
-    if library.deletable(at) {
-        commands.push(
-            kit::RowCommand::keyed(
-                kit::RowAction::Delete,
-                "Delete entry",
-                move |root: &mut SplatRoot, _, cx| {
-                    root.app.library.delete_row(at);
-                    cx.notify();
-                },
-            )
-            .blocked(library.page_locked()),
-        );
-    }
-    commands
+    let link = library
+        .note_file(at)
+        .and_then(|file| copy_link(root, id, &file));
+    super::acts::commands(
+        root,
+        at,
+        link.unwrap_or_else(kit::RowCommand::unavailable_link),
+    )
 }
 
-fn entry_links(root: &SplatRoot, id: &str, file: EntryFile) -> Vec<kit::RowCommand<SplatRoot>> {
+fn copy_link(root: &SplatRoot, id: &str, file: &EntryFile) -> Option<kit::RowCommand<SplatRoot>> {
     use splat_content_ui::note_editor::LinkContext::Prose;
-    let index = super::link_index(root);
-    let link = index.and_then(|index| {
-        let at = index.at_entry_file(&file).ok()?;
-        let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
-        Some(link.text().to_owned())
-    });
-    let Some(link) = link else { return Vec::new() };
-    let owner = SharedString::from(id.to_owned());
-    vec![
-        kit::RowCommand::keyed(
-            kit::RowAction::CopyLink,
-            "Copy link",
-            move |root: &mut SplatRoot, window, cx| {
-                let keys = &mut root.pages.library.keys;
-                keys.copy_link(owner.clone(), link.clone(), window, cx);
-            },
-        ),
-        kit::RowCommand::keyed(
-            kit::RowAction::Beside,
-            "Open in Lookup",
-            move |root: &mut SplatRoot, _, cx| {
-                root.app.open_library_file(&file);
-                cx.notify();
-            },
-        ),
-    ]
+    let index = super::link_index(root)?;
+    let at = index.at_entry_file(file).ok()?;
+    let link = crate::gui::links::written_link(&index, at, None, Prose).ok()?;
+    let (owner, link) = (SharedString::from(id.to_owned()), link.text().to_owned());
+    Some(kit::RowCommand::keyed(
+        kit::RowAction::CopyLink,
+        "Copy link",
+        move |root: &mut SplatRoot, window, cx| {
+            let keys = &mut root.pages.library.keys;
+            keys.copy_link(owner.clone(), link.clone(), window, cx);
+        },
+    ))
 }
