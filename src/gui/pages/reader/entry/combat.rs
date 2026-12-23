@@ -503,7 +503,7 @@ fn spell_rolls(
     let name = &spell.name;
     let mut rolls = kit::h_flex().gap(XS).flex_wrap();
     let mut dice = Vec::new();
-    let of_part = |part: &DamagePart| (part.dice.clone(), stat_block::damage_link(name, part));
+    let of_part = |part: &DamagePart| (part.dice.clone(), RollLink::damage(name, part));
     if let Some((chip, ctx)) = chip.zip(out.ctx.clone()) {
         let adjusted = plain::adjusted(&ctx, &chip.link);
         let (entry, link, occurrence) =

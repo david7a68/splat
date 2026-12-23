@@ -1,4 +1,4 @@
-use crate::gui::kit::{self, markdown::Host};
+use crate::gui::kit;
 use crate::gui::theme::{
     HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt,
     TypeFace, XS, colors,
@@ -14,7 +14,7 @@ use splat::content::dice_text::RollLink;
 
 type Control = gpui::Stateful<gpui::Div>;
 
-/// A roll that a tile previews.
+/// What a press on a tile rolls.
 pub struct Roll<'a> {
     pub view: TileView,
     pub link: RollLink,
@@ -24,11 +24,6 @@ pub struct Roll<'a> {
 }
 
 impl Roll<'_> {
-    fn armed(&self) -> bool {
-        let parts = |ctx| plain::preview_parts(ctx, self.source, &[&self.link]);
-        self.view.armed || self.ctx.and_then(parts).is_some()
-    }
-
     fn tile(self, id: ElementId, element: Control) -> Tile {
         let ask = crate::rolls::Ask::action(self.ctx, self.source, self.link, self.occurrence);
         let hint = match ask.link {
@@ -84,7 +79,7 @@ impl Tile {
             plain::Rules::Spell { display, numbers } => {
                 let mut preview = kit::spell::Preview::read(numbers);
                 if let Some(hint) = roll {
-                    preview.press = kit::spell::PREVIEW_ROLL;
+                    preview.press = kit::spell::ROLL;
                     preview.hint = hint;
                 }
                 return Self::spell(id, element, view.name, display, preview);
@@ -155,22 +150,12 @@ impl gpui::RenderOnce for Tile {
                 (element, focus)
             }
         };
-        // The answer stands beside the tile, in place of what hover says.
-        let (element, answer) = match self.roll {
+        let element = match self.roll {
             Some((ask, inspired)) => {
-                let answer = cx.try_global::<Host>();
-                let answer = answer
-                    .and_then(|host| kit::roll_link::result(Some(&host.0), &focus, &ask.link));
-                let key = (ask.roller.is_none() && ask.answers()).then(|| focus.clone());
-                let id = self.id.clone();
-                let element = kit::roll_link::bind(element, id, ask, key, inspired);
-                (element, answer)
+                kit::roll_link::bind(element, self.id.clone(), ask, None, inspired)
             }
-            None => (element, None),
+            None => element,
         };
-        if let Some(answer) = answer {
-            return element.child(answer);
-        }
         let element = element.when_some(self.tip, kit::tooltip::above);
         let Some(card) = self.card else {
             return element;
@@ -182,7 +167,7 @@ impl gpui::RenderOnce for Tile {
 
 pub fn tile(id: ElementId, roll: Roll<'_>) -> Tile {
     let c = colors();
-    let (view, armed) = (&roll.view, roll.armed());
+    let (view, armed) = (&roll.view, roll.view.armed);
     let keys = view.keys.clone();
     let heading = kit::h_flex()
         .gap(XS)
@@ -241,17 +226,16 @@ pub fn spell<'a>(
         if let plain::Rules::Spell { numbers, .. } = &mut view.rules {
             numbers.get_or_insert_with(|| roll.view.plain_detail());
         }
-        armed |= roll.armed();
+        armed |= roll.view.armed;
         let roll_id = ElementId::from((id.clone(), format!("roll-{at}")));
-        let verb = if reader { "Preview roll" } else { "Roll" };
         let branch = if at == 0 { "" } else { "Hit or miss · " };
         let subject = if reader { &roll.view.name } else { &view.name };
-        let name = format!("{verb} {subject}");
+        let name = format!("Roll {subject}");
         let (bonus, damage) = match roll.view.detail.split_once(" · ") {
             Some((bonus, damage)) => (bonus, Some(damage.replace('\u{a0}', " "))),
             None => (roll.view.detail.as_str(), None),
         };
-        let words = |words: String| kit::text(Type::Small, c.accent, words);
+        let words = |words: String| kit::text(Type::Small, c.text, words);
         let part = |text: String| kit::roll_link::roll_label(words(text)).max_w_full();
         let line = kit::wrapping_row()
             .id(roll_id.clone())
@@ -264,8 +248,8 @@ pub fn spell<'a>(
             .cursor_pointer()
             .hover(|s| s.bg(c.selected))
             .role(gpui::Role::Button)
-            .aria_label(format!("{verb} {}", roll.view.label))
-            .child(part(format!("{branch}{verb} {bonus}")))
+            .aria_label(format!("Roll {}", roll.view.label))
+            .child(part(format!("{branch}Roll {bonus}")))
             .children(damage.map(part));
         let line = kit::target(line, name.clone());
         if !reader {

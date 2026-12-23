@@ -243,20 +243,15 @@ a house rule note in play cannot be read. Otherwise show the Due count in the ic
 hint. The count is a separate button, `First due notice`. Press it to show the first notice.
 The Trackers label opens or closes the panel, as Ctrl+T does, even when a notice is due.
 
-In a reader or on a Party sheet, outside a fight, show the total with its dice beside
-the pressed number until the next press (`13 to hit · d20 7 + 6`). An action tile on a sheet does the same.
-The answer belongs to its roll: when a read of the sheet puts another number there, the answer goes. It can cover
-another number. A press on it takes it away and rolls nothing.
-Keep the control under the pointer or keyboard in place.
-Keep the result in the rail’s status area. Name the entry with `Roll`. Let the name wrap and
-include it in the hint. Below the name,
-show the total and what it was for, and open the full roll on a click or Enter. The result belongs
-to the last press on this page. It ends on the next reader number roll, or a change
-of page or campaign. Use the current entry, the note’s file name or `Note` for unnamed text.
-An action shows its last roll at the right end of its first line, for that file in this window and
-campaign. Library, Lookup and pinned readers share the result for the same file. A new roll from its
-text or numbers replaces only that result. Show it at an action only while the roll definition matches.
-The rail names whose roll it is. Only the participant’s Run controls write to the fight’s Log.
+**One place answers a roll.** Outside a fight, the answer stands in one line at the foot of the pane that
+has the pressed number or action (`Pane`, `roll_link::answer`): the entry and the roll, the total, then the
+dice (`Adult Black Dragon · Rend  19 to hit  d20 8 + 11`). A sheet, the Library, Lookup, the World and a
+pinned tile use the same line. It stays until the next roll, `Hide roll`, or another page or campaign. A
+pane shows no line before its first roll, and an action that rolls nothing has no control. An action, a
+tile and the rail repeat no answer. Only the participant’s Run controls write to the fight’s Log.
+
+**A roll does not look like a link.** Words that roll have the colour of the text on a soft ground, in rules
+text, in a stat block and on a sheet. Words that open something are blue and underlined. Say `Roll`.
 
 No rail target moves when a fight opens, pauses or ends. `DM screen` comes first and `Encounters` second.
 Encounters stays selected in the list, builder, initiative setup, live fight and results. From a fight,
@@ -448,8 +443,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
-| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview. Each part of a roll has the underline. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. A roll with no file keeps no preview: its answer stands beside the tile until the next press (`Ask::answers`) |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It keeps its underline and the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else it previews |
+| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action. Each part of a roll has the ground of a roll. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. The answer stands at the foot of the pane |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls, on the soft ground of a roll. It keeps the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else the foot of its `Pane` says the answer |
 | Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
@@ -2946,7 +2941,7 @@ Rolls in a fight are one state (`Dock` in `src/encounter_run/rolling.rs`): the a
 share and badge, and Amount.
 
 **Arm and aim.** Press an action's name, or Ctrl+1 to Ctrl+9, to arm it for one attack. A press on an
-underlined number rolls only that number. Each row then shows the chance to hit it, and the pointer over it is a
+number in the text rolls only that number. Each row then shows the chance to hit it, and the pointer over it is a
 cross. Click a target to attack it, with Shift for advantage and Ctrl for disadvantage. Escape, `Stop` or
 another action ends it. So do a conflict review and an Undo that removes one of its rows, and the notice says so.
 A party member's own attack asks for the damage, with `Roll for them`.
@@ -3006,10 +3001,15 @@ rules when it differs. Pips show each use, and the arrow beside them gives all u
 Library, Lookup and a pin: the icon, the bold name with its recharge or uses and its number in a list, then
 the note's own paragraph with its links. The attack bonus and the dice in it are roll numbers. Find therefore
 marks the words where they stand. In a fight a press on the name arms the action, and the line shows its key.
-In the other readers a press previews the roll, a save rolls its damage only, and the result shows after
-`Preview` at the right end of that line.
+In the other readers a press rolls it, a save rolls its damage only, and the foot of the pane says the answer.
+The initiative and the dice of the hit points roll too.
 
-- A spell list shows one tile for each spell under its label. The name opens the spell. `Preview roll` stands
+**Rules text rolls and links.** In an entry that is not a campaign note, dice with a number before them
+(`8d6`) roll (`Markdown::rules`). In a built-in or package entry, the name of a condition and each name after
+`See also` link to their rule, with the link card. These links keep the colour of the text and have a faint
+line, so that the rules stay calm. The words that the DM writes get no such controls.
+
+- A spell list shows one tile for each spell under its label. The name opens the spell. `Roll` stands
   below it for each effect.
 - Resolve a spell from the creature's own references before its name. Two sources can hold spells of one name.
 - A name that no entry matches goes on `Not found in this content:`. A spell that no list shows goes on

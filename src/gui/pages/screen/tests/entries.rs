@@ -366,7 +366,7 @@ fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
     shell.expect_tile_text("look", "Verori", "the distant reader shows the entry");
 }
 
-/// A package creature and a member with the same name and actions share no result.
+/// A package creature and a member with the same name and actions share no answer.
 #[test]
 fn rolls_in_a_pin_follow_the_file() {
     let mut shell = at("screen-preview", SIZES[1]);
@@ -406,16 +406,13 @@ fn rolls_in_a_pin_follow_the_file() {
     assert_eq!(shell.attack_preview("Bite"), None, "the member did not");
     shell.click("Bite");
     let other = shell.attack_preview("Bite").expect("the member rolled");
+    assert_ne!(other, original);
     shell.update_app(|app| app.lookup.open_id(wolf));
     shell.expect_unclipped(&other);
-    shell.expect_unclipped(&original);
+    let shown = crate::gui::kit::probe::find_all(&other);
+    assert_eq!(shown.len(), 1, "the answer has one place");
     shell.press("alt-1 ctrl-tab");
-    let both = crate::gui::kit::probe::find_all(&original);
-    assert_eq!(
-        both.len(),
-        2,
-        "the pin and Lookup show one result of one file"
-    );
+    assert_eq!(shell.attack_preview("Bite"), None, "the other pin has none");
     // A pinned member has the numbers of the party, also while the DM arranges the grid.
     let iselle = pin_of(&mut shell, "Iselle Marrowind");
     show(&mut shell, std::slice::from_ref(&iselle), 6, 12);

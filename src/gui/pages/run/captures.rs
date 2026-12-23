@@ -275,7 +275,7 @@ fn a_reader_beside_the_fight_changes_nothing_in_it() {
     shell.update_app(|app| app.lookup.open_id(wolf));
     shell.click("Bite");
     let preview = shell.attack_preview("Bite").expect("Lookup previews Bite");
-    shell.scroll_into_view(&*preview);
+    shell.expect_unclipped(&*preview);
     assert_eq!(
         (shell.read_run(fight), armed(&mut shell)),
         (before.clone(), None)

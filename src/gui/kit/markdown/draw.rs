@@ -119,9 +119,9 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
             font: crate::gui::theme::font(family, weight, style),
             color: look.color,
             background_color: None,
-            underline: look.underline.then_some(UnderlineStyle {
+            underline: look.underline.map(|color| UnderlineStyle {
                 thickness: HAIRLINE_WIDTH,
-                color: Some(look.color),
+                color: Some(color),
                 wavy: false,
             }),
             strikethrough: look.struck.then_some(StrikethroughStyle {
@@ -714,7 +714,7 @@ impl Draw {
         let mut part = select::Label::new(shown.clone(), styled, Some((at, 0)));
         let fills = looks
             .iter()
-            .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
+            .filter_map(|(range, look)| Some((range.clone(), look.ground?)));
         part.fills = (fills.collect(), self.grounds.clone());
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));

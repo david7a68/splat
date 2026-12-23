@@ -436,6 +436,9 @@ pub(super) fn render(
     }
     let scope = scope_of(key);
     let mut pane = kit::Pane::new(scope.name().clone()).flush().header(header);
+    if let Some((tab, _)) = &active {
+        pane = pane.rolls_of(part(&format!("rolls-{}", tab.tab)));
+    }
     if let Some(handle) = &find {
         pane = pane.find(handle, "Find in tile");
     }

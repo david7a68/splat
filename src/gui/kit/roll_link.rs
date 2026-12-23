@@ -1,7 +1,8 @@
 use super::markdown::Host;
 use super::{WithTooltip as _, focus, target};
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace, XS, colors,
+    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace,
+    XS, colors,
 };
 use crate::rolls::{self, ArmedAction, ArmedView};
 use crate::state_context::{Slot, StateContext};
@@ -10,25 +11,102 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use splat::content::dice_text::RollLink;
+use std::hash::{Hash as _, Hasher as _};
+use std::sync::Arc;
 
 /// A press belongs to its control and its roll: after a read the control can hold another roll.
 type Pressed = (gpui::WeakFocusHandle, RollLink);
 const PRESSED: Slot<Pressed> = Slot::new("number-pressed");
 const SHOWN: Slot<(Pressed, SharedString)> = Slot::new("number-shown");
+const ANSWER: Slot<Arc<rolls::NumberPreview>> = Slot::new("roll-answer");
 
 pub(crate) fn pressed(ctx: &StateContext, key: &gpui::FocusHandle, link: &RollLink) {
     ctx.set(PRESSED, (key.downgrade(), link.clone()));
 }
 
-pub(crate) fn show(ctx: &StateContext, preview: Option<&str>, live: Option<&crate::rolls::Rolled>) {
+/// `rolled`: the last roll outside a fight. `live`: the last roll of a number in the fight.
+pub(crate) fn show(
+    ctx: &StateContext,
+    rolled: Option<Arc<rolls::NumberPreview>>,
+    live: Option<&rolls::Rolled>,
+) {
+    let live = live.filter(|_| rolled.is_none());
     if let Some(key) = ctx.take(PRESSED) {
-        let roll = preview
-            .map(str::to_owned)
-            .or_else(|| live.map(crate::rolls::Rolled::line));
-        ctx.put(SHOWN, roll.map(|words| (key, words.into())));
-    } else if preview.is_none() && live.is_none() {
+        ctx.put(SHOWN, live.map(|roll| (key, roll.line().into())));
+    } else if live.is_none() {
         ctx.take(SHOWN);
     }
+    ctx.put(ANSWER, rolled);
+}
+
+/// A press or a key belongs to no pane until a pane takes it. A menu acts for the pane that
+/// opened it.
+pub(crate) fn leave_place(ctx: &StateContext, window: &Window, cx: &App) {
+    if !super::menu::any_open(window, cx) {
+        rolls::set_place(ctx, None);
+    }
+}
+
+/// A roll in this pane has its answer at the pane's foot. The innermost pane takes it.
+pub(super) fn place<E: InteractiveElement>(pane: E, id: &ElementId) -> E {
+    let key = place_key(id);
+    let here = move |cx: &App| {
+        if let Some(host) = cx.try_global::<Host>() {
+            rolls::set_place(&host.0, Some(key));
+        }
+    };
+    pane.capture_any_mouse_down(move |_, _, cx| here(cx))
+        .capture_key_down(move |_, _, cx| here(cx))
+}
+
+fn place_key(pane: &ElementId) -> u64 {
+    let mut key = std::hash::DefaultHasher::new();
+    pane.hash(&mut key);
+    key.finish()
+}
+
+/// The last roll in this pane: whose and what, its totals and its dice.
+pub(super) fn answer(pane: &ElementId, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
+    let ctx = cx.try_global::<Host>()?.0.clone();
+    let roll = ctx.get(ANSWER)?;
+    if roll.place != Some(place_key(pane)) {
+        return None;
+    }
+    let c = colors();
+    let name = format!("{} · {}", roll.entry, roll.name);
+    let mut words = super::wrapping_row()
+        .flex_1()
+        .min_w_0()
+        .gap_x(S)
+        .child(super::text(Type::Small, c.muted, name).max_w_full());
+    for (total, dice) in &roll.totals {
+        words = words
+            .child(super::text(Type::Strong, c.text, total.clone()).max_w_full())
+            .child(super::text(Type::Small, c.muted, dice.clone()).max_w_full());
+    }
+    let close = ElementId::from((pane.clone(), "hide-roll"));
+    let close = super::IconButton::new(close, crate::gui::icons::CLOSE, "Hide roll").on_click(
+        move |_, window, _| {
+            rolls::hide_answer(&ctx);
+            window.refresh();
+        },
+    );
+    let line = super::flex_row()
+        .id(ElementId::from((pane.clone(), "roll-result")))
+        .role(gpui::Role::Label)
+        .aria_label(roll.detail.clone())
+        .flex_none()
+        .w_full()
+        .items_center()
+        .gap(S)
+        .py(XS)
+        .px(FOCUS_WIDTH + HAIRLINE_WIDTH)
+        .border_t(HAIRLINE_WIDTH)
+        .border_color(c.hairline)
+        .child(super::icon(crate::gui::icons::DICE, Type::Small, c.muted))
+        .child(words)
+        .child(close);
+    Some(target(target(line, "Roll result"), roll.detail.clone()))
 }
 
 pub(crate) fn dismiss(ctx: &StateContext, window: &mut Window) {
@@ -315,12 +393,9 @@ impl RollNumber {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .ty(self.ty)
-            .text_color(c.accent)
+            .text_color(c.text)
             .when(row, |el| el.w_full())
-            .hover(move |s| {
-                let s = s.text_color(c.focus);
-                if row { s.bg(c.hover) } else { s }
-            })
+            .hover(|s| s.bg(c.raised_hover))
             .whitespace_nowrap()
             .child(body)
             .relative()
@@ -336,10 +411,16 @@ impl RollNumber {
     }
 }
 
+/// How far the ground of a roll goes past its words, at each side.
+pub(super) const GROUND: gpui::Pixels = gpui::px(2.0);
+
+/// The one look of what rolls: plain words on a soft ground. A link is blue with a line.
 pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
     div()
-        .border_b(HAIRLINE_WIDTH)
-        .border_color(colors().accent.opacity(0.6))
+        .mx(-GROUND)
+        .px(GROUND)
+        .rounded(RADIUS_CONTROL)
+        .bg(colors().hairline)
         .child(shown)
 }
 

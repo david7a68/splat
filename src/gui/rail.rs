@@ -236,23 +236,8 @@ fn statuses(
             .when_some(hint, |line, hint| line.hint(hint));
         faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
-    let roll = app.number_preview().cloned();
     if let Some(word) = word {
         facts = facts.child(drafts(root, word, window, cx));
-    }
-    if let Some(roll) = roll {
-        let status = Status::new(icons::DICE, roll.total, c.accent);
-        let hint = format!("Show the roll for {}. {}", roll.entry, roll.detail);
-        let link = status_link("rail-preview", status).hint(hint);
-        let shown = v_flex()
-            .min_w_0()
-            .child(secondary_text(format!("Roll · {}", roll.entry)).pl(XS))
-            .child(details_on(
-                "rail-roll-detail",
-                link,
-                kit::body_text(roll.detail),
-            ));
-        facts = facts.child(shown);
     }
     (live, faults.child(facts))
 }

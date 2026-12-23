@@ -27,6 +27,7 @@ pub struct Pane {
     /// At the sides, and at the top and the foot.
     padding: (Pixels, Pixels),
     find: Option<(super::FindHandle, Option<SharedString>)>,
+    rolls_of: Option<ElementId>,
 }
 
 impl Pane {
@@ -43,6 +44,7 @@ impl Pane {
             fit: false,
             padding: (M, Pixels::ZERO),
             find: None,
+            rolls_of: None,
         }
     }
 
@@ -61,7 +63,14 @@ impl Pane {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    properties! { fit, fixed, review(super::Section), }
+    properties! {
+        fit,
+        fixed,
+        review(super::Section),
+        /// What the answer of a roll belongs to, in a pane that keeps its id when it shows another
+        /// document.
+        rolls_of(ElementId),
+    }
 
     pub fn scroll(mut self, handle: &ScrollHandle) -> Self {
         self.scroll = Some(handle.clone());
@@ -153,6 +162,9 @@ impl RenderOnce for Pane {
             find
         });
         let pane = super::PaneStop::new(self.id.clone()).surface(div());
+        let rolls = self.rolls_of.as_ref().unwrap_or(&self.id);
+        let pane = super::roll_link::place(pane, rolls);
+        let rolled = super::roll_link::answer(rolls, cx);
         let (sides, ends) = self.padding;
         pane.px(sides)
             .py(ends)
@@ -180,6 +192,7 @@ impl RenderOnce for Pane {
                     .child(body)
                     .child(super::layer::room_end()),
             )
+            .children(rolled)
             .children(message_footer(self.id, lines))
     }
 }

@@ -246,6 +246,7 @@ impl SplatRoot {
             // A timed result that this key starts is born now, not at the last frame.
             ctx.tick_clock();
             kit::roll_link::dismiss(&ctx, window);
+            kit::roll_link::leave_place(&ctx, window, cx);
             if matches!(&*key.key, "enter" | "escape") || key.modifiers.control {
                 ctx.set(recovery::SUBMITTED, ());
             }
@@ -386,9 +387,9 @@ impl SplatRoot {
             kit::pane_step::request(show.into(), window, cx);
         }
         app.route_rolls(ctx);
-        let preview = app.number_preview().map(|roll| roll.answer.as_str());
+        let rolled = app.number_preview().cloned();
         let run = app.encounters.run().filter(|_| app.page == Page::Run);
-        kit::roll_link::show(ctx, preview, run.and_then(|run| run.card_roll()));
+        kit::roll_link::show(ctx, rolled, run.and_then(|run| run.card_roll()));
         app.route(ctx);
         if !app.lookup.on_trackers() {
             // An amount that nobody sees would hold the number keys.
@@ -1106,6 +1107,7 @@ impl SplatRoot {
             .key_context("SplatRoot")
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
+                kit::roll_link::leave_place(&ctx, window, cx);
                 kit::link_card::pressed(window, cx);
                 if kit::menu::press_outside(event.position, event.button, window, cx) {
                     cx.stop_propagation();

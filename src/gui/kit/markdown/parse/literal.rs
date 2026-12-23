@@ -1,7 +1,7 @@
 //! The Markdown itself, one block for each segment of the editor. The Reader's blocks give the
 //! links, folds and task boxes.
 use super::page::heading_type;
-use super::{Block, Blocks, Lines, Look, Paragraph, Type, TypeFace, Words, colors};
+use super::{Block, Blocks, Ground, Lines, Look, Paragraph, Type, TypeFace, Words, colors};
 use crate::gui::kit::markdown_source::{decoration, skip_spelling};
 use pulldown_cmark::HeadingLevel;
 use splat_content_ui::markdown_source::{Runs, source_looks};
@@ -29,7 +29,7 @@ fn words(text: &str, runs: &Runs, span: Range<usize>, ty: Type, line: gpui::Pixe
         let look = Look {
             slant: style.font_style.is_some(),
             struck: style.strikethrough.is_some(),
-            fill: style.background_color,
+            ground: style.background_color.map(|_| Ground::Code),
             ..Look::plain(role, style.color.unwrap_or(colors().text))
         };
         words.push(&text[part.clone()], look, line, part, true);

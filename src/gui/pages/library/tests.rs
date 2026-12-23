@@ -2705,25 +2705,20 @@ fn stat_formats() {
     assert!(shell.has_target("File and source"));
     shell.capture("stat-formats__01-schema-2-creature-library__1200x800");
     shell.click(&modifier);
-    assert!(
-        shell
-            .read(|root| {
-                let reading = root.app.library.reading().unwrap();
-                let source = crate::rolls::RollSource::file(
-                    "Slate Wolf",
-                    (&reading.file.0).into(),
-                    crate::lookup::NoteFile::new(reading.id, &reading.file.1),
-                );
-                crate::rolls::plain::preview_words(&root.ctx, &source, &[&dexterity])
-            })
-            .is_some(),
-        "the check was rolled for Slate Wolf"
-    );
-    shell.expect_unclipped("id:rail-preview");
-    shell.expect_unclipped("Roll result");
-    assert!(shell.has_text(|words| words.ends_with(" Dexterity check")));
+    let rolled = |shell: &mut Shell| {
+        let line = shell.expect_unclipped("Roll result");
+        let named = |words: &str, at: gpui::Bounds<_>| {
+            words.starts_with("Slate Wolf · ") && line.contains(&at.center())
+        };
+        shell.unique_text(named).expect("whose roll it is").0
+    };
+    assert_eq!(rolled(&mut shell), "Slate Wolf · Dexterity check");
     shell.click("Bite");
-    shell.expect_no_target("id:rail-preview", "the next roll has its own tile result");
+    assert_eq!(
+        rolled(&mut shell),
+        "Slate Wolf · Bite",
+        "one place for each roll"
+    );
     open_found(&mut shell, "Flagged Wolf");
     shell.capture("stat-formats__02-flagged-hp-cell__1200x800");
     let fixes = names_starting("Fix line ");
@@ -3597,7 +3592,8 @@ fn package_file_changed() {
     shell.focus_window_again();
     loaded(&mut shell);
     assert!(reader_shows(&mut shell, "Cinder Bite"));
-    shell.expect_no_target(&original, "the old roll does not fit the changed action");
+    // The line says what was rolled, by its own name.
+    shell.expect_unclipped(&original);
     shell.press("ctrl-k");
     shell.expect_index();
     shell.type_text("Cinder Wolf");

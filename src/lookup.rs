@@ -31,6 +31,8 @@ pub mod filters;
 mod load;
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
+#[path = "lookup/rule_links.rs"]
+mod rule_links;
 #[path = "lookup/search.rs"]
 mod search;
 pub use panel_view::*;

@@ -2,9 +2,9 @@
 //! reader. Copy also takes the rows that are not drawn.
 use super::placed::Hidden;
 use super::words::Line as Drawn;
-use super::{Block, Row, draw, found, source};
+use super::{Block, Row, draw, found, parse, source};
 use crate::gui::kit::{self, find, layer};
-use crate::gui::theme::MIN_TARGET;
+use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, colors};
 use crate::lookup::NoteFile;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, ElementId, EntityId,
@@ -424,7 +424,7 @@ pub(crate) struct Label {
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
     found: Option<find::InLine>,
     /// The words with their own ground, such as code in a line.
-    pub(super) fills: (Vec<(Range<usize>, gpui::Hsla)>, super::draw::Grounds),
+    pub(super) fills: (Vec<(Range<usize>, parse::Ground)>, super::draw::Grounds),
 }
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
@@ -607,9 +607,21 @@ impl Element for Label {
             return None;
         }
         let lines = Drawn::of(layout);
-        for (range, color) in fills {
+        for (range, ground) in fills {
             for part in lines.iter().filter_map(|line| line.part(range)) {
-                grounds.add(part, *color, Pixels::ZERO, window);
+                match ground {
+                    parse::Ground::Code => {
+                        grounds.add(part, colors().hover, Pixels::ZERO, window);
+                    }
+                    parse::Ground::Roll => {
+                        let by = kit::roll_link::GROUND;
+                        let part = Bounds::new(
+                            part.origin + point(-by, by),
+                            part.size + size(by * 2.0, by * -2.0),
+                        );
+                        grounds.add(part, colors().hairline, RADIUS_CONTROL, window);
+                    }
+                }
             }
         }
         if self.links.is_empty() {

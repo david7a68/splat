@@ -510,7 +510,7 @@ fn a_figure_opens_full_size() {
     shell.press("tab tab shift-tab shift-tab enter");
     shell.expect_no_target(FULL_SIZE, "Close kept the keyboard");
     assert!(
-        shell.read_app(|app| app.rail_preview.is_none()),
+        shell.read_app(|app| app.number_preview().is_none()),
         "no roll under the viewer"
     );
     shell.press("enter");

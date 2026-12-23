@@ -619,15 +619,44 @@ fn bold_names_link_to_lookup_and_written_links_keep_their_targets() {
 }
 
 #[test]
+fn dice_roll_in_rules_and_not_in_notes() {
+    let words = "# Cast 1d4\n\nIt takes 8d6 Fire damage, or `2d6`, on a d20. Regain **2d4 + 2**.\n\n\
+                 | 1d8 | Hit |\n|---|---|\n| 1 | Lose 1d6 |\n";
+    let rules = Inputs {
+        rules: Some(Rules::Own),
+        entry: "Fireball",
+        ..Inputs::default()
+    };
+    let blocks = read(words, rules).blocks;
+    let text = shown(&blocks).join("\n");
+    assert!(
+        text.contains("It takes <8d6> Fire damage, or 2d6, on a d20. Regain <2d4 + 2>."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Lose <1d6>") && text.contains("Cast 1d4"),
+        "{text}"
+    );
+    let c = colors();
+    let dice = look(&blocks, "8d6");
+    let plain = look(&blocks, " Fire damage, or ");
+    assert_eq!((dice.color, dice.underline), (plain.color, None));
+    assert_eq!((dice.ground, plain.ground), (Some(Ground::Roll), None));
+    assert_ne!(dice.color, c.accent, "blue is for a link");
+    let note = reader(words);
+    assert!(links(&note).is_empty(), "a note keeps its words");
+}
+
+#[test]
 fn words_keep_their_marks_and_figures_their_captions() {
     let c = colors();
     let blocks = reader("Roll `1d20` ~~old~~ now, *One _two_ three* and [it](https://a.example).");
     let code = look(&blocks, "1d20");
-    assert_eq!((code.role, code.fill.is_some()), (Type::Mono, true));
+    assert_eq!((code.role, code.ground.is_some()), (Type::Mono, true));
     assert!(look(&blocks, "old").struck && !look(&blocks, " now, ").struck);
     assert!(look(&blocks, " three").slant && !look(&blocks, " and ").slant);
     let link = look(&blocks, "it");
-    assert_eq!((link.color, link.underline), (c.accent, true));
+    assert_eq!((link.color, link.underline), (c.accent, Some(c.accent)));
     for note in ["***dusk***", "**_dusk_**", "> **dusk**"] {
         let look = look(&reader(note), "dusk");
         assert_eq!((look.role, look.slant), (Type::ProseStrong, true), "{note}");
