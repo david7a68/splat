@@ -163,7 +163,7 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .min_w_0()
         .pl(theme::S)
         .overflow_hidden()
-        .child(kit::label("PARTICIPANTS", people.len()));
+        .child(kit::label("PARTICIPANTS", run.state().order.len()));
     let initiative = kit::text(Type::Label, colors().muted, "INITIATIVE");
     let labels = kit::flex_row()
         .h(px(28.0))
@@ -370,6 +370,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
     menu.item(item(-1).heading_before("Initiative roll"))
         .item(item(0))
         .item(item(1))
+        .item(roster::remove_item().on_click(on_command(cx, Command::Remove(index))))
 }
 
 fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {

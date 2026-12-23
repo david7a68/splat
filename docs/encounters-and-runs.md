@@ -149,6 +149,11 @@ Moving the current participant takes effect after **Next turn**.
 - Right-click a participant or press Shift+F10 to open the row menu. Use
   **Mark absent** to skip their turns and **Mark present** to resume them. If it
   is their turn, the turn goes to the next participant.
+- To take a creature out of the fight, choose **Remove from fight** in the row
+  menu. Its row goes, and the Log keeps its lines. Undo brings the row back
+  with its conditions and effects. If a number, a note or a D&D Beyond change
+  still waits for the creature, Splat says what to finish first. The last
+  creature that can take a turn stays: end the fight, or mark another one present.
 - Select **Conditions** to set official conditions. Select a condition's
   name on the row to open its rule. Use **Correct** for HP and initiative
   corrections, notes or sync. At zero HP, party members can record death

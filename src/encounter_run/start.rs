@@ -11,8 +11,7 @@ pub fn creature_rows(state: &State, index: usize) -> Vec<usize> {
         return Vec::new();
     };
     let id = row.definition.id;
-    let rows = state.participants.iter().enumerate();
-    let same = rows.filter(|(_, p)| p.npc && p.definition.id == id);
+    let same = state.here().filter(|(_, p)| p.npc && p.definition.id == id);
     same.map(|(at, _)| at).collect()
 }
 

@@ -2,7 +2,9 @@
 use super::attack::Stage;
 use super::command::same_roll;
 use super::rolling::Share;
-use super::{Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
+use super::{
+    Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run, State,
+};
 use crate::combat_sync::{CombatSync, SyncState};
 use crate::design::{self, Status, colors, icons};
 use crate::encounter_settings::Grouping;
@@ -158,6 +160,16 @@ impl Run {
             self.set_key_row(row);
             self.page.scroll = true;
         }
+    }
+
+    /// Where the keyboard goes when the fight becomes `next`: its row, else the next one of the
+    /// list that stays, else the one before.
+    pub(super) fn keyboard_in(&self, next: &State) -> usize {
+        let order = self.state.listed();
+        let at = order.iter().position(|row| *row == self.key_row());
+        let (before, after) = order.split_at(at.unwrap_or_default());
+        let mut near = after.iter().chain(before.iter().rev());
+        *near.find(|row| next.has(**row)).unwrap_or(&next.order[0])
     }
 
     fn beside_in_order(&self, row: usize, delta: isize) -> Option<usize> {
@@ -376,6 +388,10 @@ impl Run {
     pub fn toggle_turns(&mut self, row: usize) {
         let (.., command) = self.turns_action(row);
         self.run_command(command);
+    }
+
+    pub fn remove_row(&mut self, row: usize) {
+        self.run_command(Command::Remove(row));
     }
 
     pub fn toggle_concentration(&mut self, index: usize) {
@@ -678,7 +694,7 @@ impl Run {
             .iter()
             .filter_map(super::Condition::reminder)
             .collect();
-        for other in self.rows().iter().filter(|o| o.key != p.key) {
+        for (_, other) in self.state.here().filter(|(_, o)| o.key != p.key) {
             let on_turn = |c: &&super::Condition| {
                 c.clock().and_then(|clock| clock.by.as_deref()) == Some(&p.key)
             };
@@ -694,8 +710,16 @@ impl Run {
         Some((whole, reminders.len().to_string(), full))
     }
 
+    /// The row of a creature in the fight. One that left has none, so nothing can act for it.
     pub fn row_of(&self, key: &str) -> Option<usize> {
-        self.rows().iter().position(|p| p.key == key)
+        let row = self.rows().iter().position(|p| p.key == key);
+        self.existing(row)
+    }
+
+    /// The name of a creature, also of one that left: its effect on another row still names it.
+    pub fn name_even_if_gone(&self, key: &str) -> Option<String> {
+        let mut rows = self.rows().iter();
+        rows.find(|p| p.key == key).map(Participant::shown_name)
     }
 
     pub fn setup_tie_directions_at(

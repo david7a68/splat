@@ -174,6 +174,14 @@ pub struct Cast {
 }
 
 impl Cast {
+    /// Each row that the action names.
+    pub(super) fn rows(&self) -> impl Iterator<Item = usize> {
+        let dock = &self.dock;
+        let rows = dock.saves.keys().chain(dock.badges.keys());
+        let rows = rows.chain(&self.also).chain([&self.selected]).copied();
+        rows.chain(dock.armed.iter().map(|armed| armed.actor))
+    }
+
     pub(super) fn is_of(&self, id: u64) -> bool {
         self.dock.armed.as_ref().is_some_and(|armed| armed.id == id)
     }
@@ -487,7 +495,7 @@ impl Run {
     }
 
     pub fn existing(&self, row: Option<usize>) -> Option<usize> {
-        row.filter(|row| *row < self.rows().len())
+        row.filter(|row| self.state.has(*row))
     }
 
     pub fn concentrate_on(&mut self, caster: usize, spell: &str) {
@@ -1481,8 +1489,7 @@ impl Run {
     }
 
     pub(super) fn resume_cast(&mut self, cast: Cast) {
-        let actor = cast.dock.armed.as_ref().map(|armed| armed.actor);
-        if self.existing(actor).is_none() || self.existing(Some(cast.selected)).is_none() {
+        if cast.dock.armed.is_none() || !cast.rows().all(|row| self.state.has(row)) {
             return;
         }
         self.leave_amount();
@@ -1647,22 +1654,6 @@ impl Run {
         self.dock = Dock::default();
         self.clear_targets();
     }
-
-    pub(super) fn forget_removed_rollers(&mut self) {
-        let rows = self.rows().len();
-        self.sheet_inspiration.retain(|row, _| *row < rows);
-        let dock = &self.dock;
-        let page = &self.page;
-        let named = dock.saves.keys().chain(dock.badges.keys());
-        let named = named.chain(&page.also).chain([&page.selected]).copied();
-        let mut named = named.chain(dock.armed.iter().map(|armed| armed.actor));
-        let removed = named.any(|row| row >= rows);
-        drop(named);
-        if removed {
-            self.end_action();
-            self.page.select_row(self.current().unwrap_or(0));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1813,6 +1804,37 @@ mod tests {
             self.row_menu(row)
                 .iter()
                 .any(|(words, _)| words.starts_with("Inspiration"))
+        }
+    }
+
+    /// The keyboard goes to the next row, or from the last one to the row before. An action goes with
+    /// its actor or its target, also one that the DM put aside.
+    #[test]
+    fn nothing_acts_for_a_creature_that_left() {
+        let mut run = started();
+        run.select(0);
+        for (leaves, keyboard) in [(1, 2), (2, 1)] {
+            run.set_key_row(leaves);
+            run.remove_row(leaves);
+            assert_eq!((run.page.selected, run.key_row()), (0, keyboard));
+            run.undo();
+        }
+        for leaves in [ACTOR, 2] {
+            for aside in [false, true] {
+                let mut run = started();
+                run.use_link(breath());
+                run.add_save_target(2);
+                if aside {
+                    run.put_action_aside();
+                    run.select(1);
+                }
+                assert_eq!(run.waiting.is_some(), aside);
+                run.remove_row(leaves);
+                assert_eq!(run.error, None);
+                run.resume_action();
+                assert!(run.armed().is_none() && run.targets().len() == 1);
+                assert!(run.cast_now().rows().all(|row| row != leaves));
+            }
         }
     }
 
@@ -2890,6 +2912,27 @@ mod tests {
                 "Undo of {case}"
             );
         }
+
+        // The caster leaves while the damage waits: it is dealt, and starts no spell for a
+        // creature that is gone.
+        run.select(ACTOR);
+        run.arm_by_number(touch);
+        run.target(1, None);
+        run.edit_amount("9".into());
+        run.leave_amount();
+        run.remove_row(ACTOR);
+        let hit = old.map(|hp| hp + run.row(1).temporary_hp - 9);
+        run.settle_unapplied(Some(1), true);
+        let now = |run: &Run| (spell(run).unwrap(), run.row(1).hp());
+        assert_eq!(
+            (run.error.clone(), now(&run)),
+            (None, ("Hold Person".into(), hit))
+        );
+        run.undo();
+        run.undo();
+        assert_eq!(now(&run), ("Hold Person".into(), old));
+        run.settle_unapplied(Some(1), true);
+        assert_eq!(now(&run), ("Vampiric Touch".into(), hit));
     }
 
     /// One press of an action: an attack, or a save with the targets that it has now.

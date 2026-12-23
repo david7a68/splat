@@ -32,7 +32,10 @@ pub fn holders(name: &str, prep: &str, state: &State) -> Vec<Holder> {
         open: true,
     };
     let turns = state.order.iter().map(|&at| &state.participants[at]);
-    let others = turns.map(|p| Holder {
+    // One that died and was then taken out of the list still leaves its loot, as its XP counts.
+    let rows = state.participants.iter().enumerate();
+    let gone = rows.filter(|(at, p)| p.hp() == Some(0) && !state.has(*at));
+    let others = turns.chain(gone.map(|(_, p)| p)).map(|p| Holder {
         key: p.key.clone(),
         name: p.name.clone(),
         lines: p.loot_lines(),
