@@ -348,23 +348,26 @@ fn an_amount_hits_heals_halves_and_comes_back() {
             all
         })
     };
-    give(&mut shell, CASTER, "Frightened 2 rounds, start of turn");
-    let before = clocks(&mut shell);
-    assert_eq!((before[0].len(), before[1].len()), (0, 1));
-    shell.press("e");
-    shell.type_text("Frightened 10 rounds");
-    shell.press("enter");
-    let after = clocks(&mut shell);
-    assert!(after[0][0].words().contains("10"), "{after:?}");
-    assert_eq!(after[1], before[1], "its own time stays");
-    shell.type_text("Frightened 3 rounds");
-    shell.press("enter");
-    shell.expect_words("Each target has Frightened. Choose one creature to change it.");
-    assert_eq!(clocks(&mut shell), after);
-    shell.press("ctrl-a backspace enter");
-    on_run(&mut shell, Run::undo);
-    assert_eq!(clocks(&mut shell), before);
-    on_run(&mut shell, Run::undo);
+    for turn in ["", ", end of Ember Cultist's turn"] {
+        give(&mut shell, CASTER, "Frightened 2 rounds, start of turn");
+        let before = clocks(&mut shell);
+        assert_eq!((before[0].len(), before[1].len()), (0, 1));
+        shell.press("e");
+        shell.type_text(&format!("Frightened 10 rounds{turn}"));
+        shell.press("enter");
+        let after = clocks(&mut shell);
+        assert!(after[0][0].words().contains("10"), "{after:?}");
+        assert_eq!(after[0][0].clock().is_some(), !turn.is_empty());
+        assert_eq!(after[1], before[1], "its own time stays");
+        shell.type_text(&format!("Frightened 3 rounds{turn}"));
+        shell.press("enter");
+        shell.expect_words("Each target has Frightened. Choose one creature to change it.");
+        assert_eq!(clocks(&mut shell), after);
+        shell.press("ctrl-a backspace enter");
+        on_run(&mut shell, Run::undo);
+        assert_eq!(clocks(&mut shell), before);
+        on_run(&mut shell, Run::undo);
+    }
     // Concentration is for one creature: by key as with the button.
     shell.press("alt-c");
     let refused = shell.read_run(|run| run.error.clone());
@@ -855,6 +858,19 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(saves(&mut shell), (3, 1));
     shell.click("id:run-undo");
     assert_eq!(saves(&mut shell), (1, 1));
+
+    // With a second target the counts say whose they are.
+    enter(&mut shell, SABLE, "=0");
+    shell.click(PLAYER);
+    shell.expect_words("Death saves");
+    ctrl_click(&mut shell, SABLE);
+    whole(&mut shell, &["Selected: 2 targets"]);
+    shell.scroll_into_view("Increase Successes");
+    let owner = shell.expect_text(Query::from("Death saves: Iselle Marrowind"));
+    let counts = shell.expect_unclipped("Increase Successes");
+    assert!(owner.bottom() <= counts.top());
+    shell.click("Increase Successes");
+    assert_eq!(saves(&mut shell), (2, 1));
 }
 
 #[test]
