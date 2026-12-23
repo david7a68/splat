@@ -1848,26 +1848,63 @@ pub struct PackageTask {
     label: std::ops::Range<usize>,
 }
 
-/// A draft from before unchecked tasks were recorded has an empty object here.
+/// Exact task and Only lines. An earlier draft has an empty object here.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct RetainedTasks {
     unchecked: Option<Vec<String>>,
+    enabled: Option<Vec<String>>,
 }
 
 impl RetainedTasks {
     pub fn read(text: &str) -> Self {
-        let lines = package_tasks(text)
-            .into_iter()
-            .filter(|task| !task.enabled)
-            .flat_map(|task| task.lines)
-            .map(|line| text[line].to_owned());
+        let mut unchecked = Vec::new();
+        let mut enabled = Vec::new();
+        for task in package_tasks(text) {
+            let words = task.lines.into_iter().map(|line| &text[line]).collect();
+            if task.enabled {
+                enabled.push(words);
+            } else {
+                unchecked.push(words);
+            }
+        }
         Self {
-            unchecked: Some(lines.collect()),
+            unchecked: Some(unchecked),
+            enabled: Some(enabled),
         }
     }
 
-    pub fn changed(&self, text: &str) -> bool {
-        self.unchecked.is_some() && self.unchecked != Self::read(text).unchecked
+    pub fn changed(&self, now: &Self) -> bool {
+        self.unchecked.is_some() && self.unchecked != now.unchecked
+    }
+
+    pub fn changed_task(&self, now: &Self, id: Option<Uuid>, name: &str) -> bool {
+        self.enabled.is_some() && self.matching(id, name).ne(now.matching(id, name))
+    }
+
+    fn matching<'a>(&'a self, id: Option<Uuid>, name: &'a str) -> impl Iterator<Item = &'a str> {
+        let lines = self.enabled.iter().chain(&self.unchecked).flatten();
+        lines.filter_map(move |words| {
+            let (_, label, key) = package_task(words.lines().next()?.trim_start()).ok()?;
+            same_package(key, label, id, name).then_some(words.as_str())
+        })
+    }
+
+    /// Undo may not choose between a task with an ID and another with its name.
+    pub fn task(&self, id: Option<Uuid>, name: &str) -> Result<Option<String>, String> {
+        let mut matches = self.matching(id, name);
+        let first = matches.next();
+        if matches.next().is_some() {
+            return Err(format!("Campaign.md has two tasks for “{name}”. Keep one."));
+        }
+        Ok(first.map(str::to_owned))
+    }
+}
+
+fn same_package(key: &str, label: &str, id: Option<Uuid>, name: &str) -> bool {
+    if key.is_empty() {
+        label == name
+    } else {
+        id.is_some() && Uuid::parse_str(key).ok() == id
     }
 }
 
@@ -1880,13 +1917,7 @@ impl PackageChoices {
     }
 
     fn take(&mut self, id: Option<Uuid>, name: &str) -> Option<PackageTask> {
-        let matches = |task: &PackageTask| {
-            if task.id.is_empty() {
-                task.name == name
-            } else {
-                id.is_some() && Uuid::parse_str(&task.id).ok() == id
-            }
-        };
+        let matches = |task: &PackageTask| same_package(&task.id, &task.name, id, name);
         let (index, _) = self
             .0
             .iter()

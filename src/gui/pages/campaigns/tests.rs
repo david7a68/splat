@@ -281,7 +281,7 @@ fn packages_choose_and_discard() {
     assert_eq!(used(&mut shell), !before);
     shell.click("id:content-discard");
 
-    // Undo changes the choices. The current file supplies the label.
+    // Undo refuses the changed task. Discard reads it with the new label.
     let path = shell.campaign().path.join("Campaign.md");
     let wolf = crate::fixtures::module_entry_id("cinder_wolf");
     let named = std::fs::read_to_string(&path).unwrap().replace(
@@ -295,6 +295,10 @@ fn packages_choose_and_discard() {
     shell.click("Choose whole package");
     relabel_entry(&mut shell, &path, "[The doorman]", "[The spy]");
     shell.click("Undo use Ashen Marches");
+    shell.expect_contains("The choice for “Ashen Marches” changed in Campaign.md.");
+    shell.press("ctrl-s");
+    shell.expect_contains("Package selections changed on disk");
+    shell.click("id:content-discard");
     expect_mixed_package(&mut shell);
     shell.click("Use Ash Wraith");
     shell.press("ctrl-s");
@@ -326,6 +330,7 @@ fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str,
     };
     for case in [
         "after undo",
+        "unchanged",
         "by name",
         "label",
         "namesake",
@@ -412,13 +417,10 @@ fn check_package_undo(shell: &mut Shell, path: &std::path::Path, original: &str,
             shell.click("id:content-discard");
             continue;
         }
-        let refused = matches!(
-            case,
-            "by name" | "namesake" | "added" | "removed" | "retargeted"
-        );
+        let refused = !matches!(case, "whole" | "unchanged");
         if matches!(case, "by name" | "namesake") {
             shell.expect_contains(&format!(
-                "Campaign.md has two tasks for “{name}”. Keep one, then try again."
+                "Campaign.md has two tasks for “{name}”. Keep one."
             ));
         } else if refused {
             shell.expect_contains(&format!("The choice for “{name}” changed in Campaign.md."));
