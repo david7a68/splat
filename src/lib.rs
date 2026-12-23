@@ -62,7 +62,7 @@ use uuid::Uuid;
 
 /// Run a command when there are arguments, else the window. One window for each computer.
 pub fn run() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
         std::process::exit(commands::run(&args, &mut std::io::stdout().lock()));
     }
