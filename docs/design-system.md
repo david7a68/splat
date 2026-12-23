@@ -3011,8 +3011,8 @@ DM screen; a fight or a recording starts play without it.
   keep their place and the grid scrolls in both directions. The play bar, warnings and grid controls stay
   outside the scroll. A wide tile wraps its text to the part of the tile in view.
 - Each grid keeps its own position, and `Done` gives back the one from before Arrange. Bring a tile into view
-  when it gets the keyboard, when the DM adds it, and after a move or resize by key. An open side panel keeps the active tile in view. When the panel closes, the
-  earlier position returns unless the DM moved the grid.
+  when it gets the keyboard, when the DM adds it, and after a move or resize by key. An open side panel keeps
+  the active tile in view. When the panel closes, the earlier position returns unless the DM moved the grid.
 - In Play the wheel moves the innermost column with room in that direction, then the grid. Alt+wheel pans over
   any tile, and Alt+Shift+wheel pans sideways. Alt+Up and Alt+Down pan vertically, Alt+PageUp and Alt+PageDown
   sideways. In Arrange a plain wheel moves the grid. A narrow grid shows the sideways gesture and keys in the
