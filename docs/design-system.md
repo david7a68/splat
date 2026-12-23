@@ -1400,12 +1400,12 @@ campaign`, which opens the rail's switcher.
 
 **Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
 this computer` or one package changes the list, never the active campaign. The menu gives each choice its
-count, also `(0)`, and the closed menu has the same words. Another scope starts at `All kinds`. Keep the search and the
-open entry. In the interface say package, never module. At 900 px and more the sections have a column, with
-the scope menu above them. In a narrower page the scope and section menus stand above Search, and stack when
-the scope would get less than its width in the sections column. Hide the entry list when it would crowd the
-source editor. Counts are for the whole scope, also during a search. Hide an empty section and an empty
-heading. A group with one row has its count in the heading only. The total of `All kinds` is only in its
+count, also `(0)`, and the closed menu has the same words. Another scope starts at `All kinds`. Keep the
+search and the open entry. In the interface say package, never module. At 900 px and more the sections have a
+column, with the scope menu above them. In a narrower page the scope and section menus stand above Search, and
+stack when the scope would get less than its width in the sections column. Hide the entry list when it would
+crowd the source editor. Counts are for the whole scope, also during a search. Hide an empty section and an
+empty heading. A group with one row has its count in the heading only. The total of `All kinds` is only in its
 accessible name.
 
 `About <package>` is the first row of a package's sections. It opens the manifest, which is no entry and is
@@ -1439,11 +1439,11 @@ one line for each row, so a wider list never shows fewer facts. `Fact::of` has t
 order. The fact that sorts the list stays when others go (`facts::kept`). A missing value is `—`, and of a yes
 or no only the `Yes` shows. The source follows unless the scope says it (in a table only when two entries have
 one name), and then the folder that tells two files apart. The facts are cut first, and in a table the name
-gives way to the folder. When a filter fact matched, show it (`Class: Wizard`). When only the text matched, the second line is the kind and a short
-excerpt. A fault, or a folder that tells two entries apart, takes precedence over the excerpt. The folder
-comes last. Hover gives the name, every fact in full, also those that the row has no room for, the path and
-the excerpt. A built-in entry says `SRD` when a package or campaign entry has its name. An item whose source
-says nothing about attunement needs none.
+gives way to the folder. When a filter fact matched, show it (`Class: Wizard`). When only the text matched,
+the second line is the kind and a short excerpt. A fault, or a folder that tells two entries apart, takes
+precedence over the excerpt. The folder comes last. Hover gives the name, every fact in full, also those that
+the row has no room for, the path and the excerpt. A built-in entry says `SRD` when a package or campaign
+entry has its name. An item whose source says nothing about attunement needs none.
 
 The names of the facts stand above the rows and sort them: one press sorts, one more turns the order around,
 and the arrow shows it. Entries without the fact come last in both orders, and equal ones go by name. Each
