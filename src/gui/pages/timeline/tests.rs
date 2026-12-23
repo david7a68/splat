@@ -1033,7 +1033,7 @@ fn insert_after_the_same_event_by_mouse_menu_or_key() {
         }
         shell.type_text("X");
         shell.press("enter ctrl-z");
-        shell.expect_contains("This event changed since, so nothing was undone.");
+        shell.expect_contains("This event changed. Splat left it as it is.");
         shell.press("ctrl-s");
         let saved = on_disk(&file(&mut shell), &new);
         assert_eq!(
@@ -1282,6 +1282,10 @@ fn moving_and_adding_follow_the_event_on_disk() {
         shell.expect_unclipped("Undo move Stop 01");
     }
     shell.click("Undo move Stop 01");
+    assert_eq!(ids(&mut shell), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(ids(&mut shell), moved, "Redo the move after a named Undo");
+    shell.press("ctrl-z");
     assert_eq!(ids(&mut shell), original);
 }
 
