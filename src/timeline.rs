@@ -299,6 +299,8 @@ pub struct Shape {
     pub starts: Vec<Option<u64>>,
     pub days: Vec<u64>,
     pub times: Vec<Option<Moment>>,
+    /// Day marks belong to a heading, or to the journey or rest that reached the day.
+    reached: BTreeMap<u64, usize>,
     pub now: Option<Moment>,
     session_ends: HashMap<Uuid, (usize, Option<Moment>)>,
     at: HashMap<String, usize>,
@@ -316,7 +318,13 @@ impl Shape {
             shape.days.push(day_number(minute));
             shape.starts.push(minute);
             shape.times.push(start);
+            let last_day = shape.day_now().unwrap_or(0);
             shape.now = now;
+            if event.kind == Kind::Day {
+                shape.reached.insert(shape.days[at], at);
+            } else if shape.day_now().is_some_and(|day| day > last_day) {
+                shape.reached.insert(last_day + 1, at);
+            }
             if let Some(session) = event.session {
                 shape.session_ends.insert(session, (at + 1, now));
             }
@@ -335,6 +343,10 @@ impl Shape {
             }
         }
         shape
+    }
+
+    pub fn day_mark_row(&self, day: u64) -> Option<usize> {
+        self.reached.range(..=day).next_back().map(|(_, &at)| at)
     }
 
     pub fn day_now(&self) -> Option<u64> {

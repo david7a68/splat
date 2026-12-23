@@ -49,7 +49,7 @@ pub(super) fn render(
     root.app
         .sessions
         .gv_init_panel(triple || width >= reader * 2. + theme::PANEL_MIN_WIDTH / 2.);
-    let (panel, shown) = root.app.sessions.gv_left_panel();
+    let (panel, shown) = super::beside_draft(&root.app.sessions);
     let expanded = root.app.sessions.agenda_open();
     let narrow = width < theme::PANEL_MIN_WIDTH * 2. + S + L;
     let temporary_list = shown && panel == Panel::List && narrow;

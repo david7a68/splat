@@ -383,6 +383,7 @@ pub fn row_words(
     saved_runs: &SavedRuns,
     at: usize,
     session: Option<String>,
+    context: bool,
 ) -> RowWords {
     let (event, shape) = (&book.events()[at], book.shape());
     let day = shape.days[at];
@@ -396,24 +397,27 @@ pub fn row_words(
             detail.push((words, tint));
         }
     };
-    if event.kind != Kind::Day && day > 0 {
+    if context && event.kind != Kind::Day && day > 0 {
         add(format!("Day {day}"), c.muted);
     }
-    let result = if open.is_some() { "" } else { &summary };
-    add(event.facts(result), c.muted);
+    add(event.duration.clone(), c.muted);
+    if open.is_none() {
+        add(summary, c.muted);
+    }
     add(
         super::time_warning(event).unwrap_or_default(),
         c.result.warning,
     );
-    add(session.unwrap_or_default(), c.muted);
+    if context || event.sessions().nth(1).is_some() {
+        add(session.unwrap_or_default(), c.muted);
+    }
     let journey = event.within.as_ref();
     let journey = journey.and_then(|within| book.position(&within.journey));
     let on_road =
         journey.and_then(|journey| super::road_day(book.events(), &shape.starts, at, journey));
     add(on_road.unwrap_or_default(), c.muted);
-    if event.kind == Kind::LongRest {
-        let counts = event.session.is_some() && event.restores;
-        let status = long_rest_status(counts);
+    if event.kind == Kind::LongRest && event.session.is_some() && event.restores {
+        let status = long_rest_status(true);
         add(format!("{} {}", status.icon, status.word), status.color);
     }
     if let Some(written) = book.days_written.get(&event.id) {
@@ -589,12 +593,18 @@ mod tests {
         let fight = book.events()[2].id.clone();
         book.edit_event(&fight, |event| event.result = "Round 2".into());
         let words = |at, session: Option<&str>| {
-            let row = row_words(&book, SavedRuns::none(), at, session.map(str::to_owned));
+            let row = row_words(
+                &book,
+                SavedRuns::none(),
+                at,
+                session.map(str::to_owned),
+                true,
+            );
             let detail = row.detail.into_iter().map(|(words, _)| words);
             (row.title, detail.collect::<Vec<_>>().join(" · "))
         };
         let (warn, ok) = (icons::WARN, icons::OK);
-        let late = format!("Day 1 · a while · Old road · {warn} Not counted in the day’s time");
+        let late = format!("Day 1 · a while · {warn} Not counted in the day’s time");
         for (at, session, title, detail) in [
             (0, None, "Day 1", ""),
             (1, None, "Travel", late.as_str()),
@@ -602,7 +612,7 @@ mod tests {
                 2,
                 Some("Session 1"),
                 "Bridge",
-                "Day 1 · Fight · Round 2 · Session 1",
+                "Day 1 · Round 2 · Session 1",
             ),
             (
                 3,
@@ -611,7 +621,7 @@ mod tests {
                 &format!("Day 1 · {ok} Full starting HP"),
             ),
             (4, None, "Day 2: Market day", ""),
-            (5, None, "Toll gate", "Day 2 · Major event"),
+            (5, None, "Toll gate", "Day 2"),
         ] {
             assert_eq!(words(at, session), (title.to_owned(), detail.to_owned()));
         }
