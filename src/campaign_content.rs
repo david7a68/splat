@@ -239,8 +239,31 @@ impl Snapshot {
     }
 
     /// Put a draft on this file. `before` has the choices that the draft began with.
-    fn restore(&mut self, before: Vec<PackageSelection>, choices: Vec<PackageSelection>) {
+    fn restore(&mut self, before: Vec<PackageSelection>, mut choices: Vec<PackageSelection>) {
         let file = &self.file.selections;
+        // A draft chooses entries. Its file owns their labels, including
+        // changes made outside Splat while the draft was closed.
+        for choice in &mut choices {
+            let Some(current) = file.iter().find(|p| p.package == choice.package) else {
+                continue;
+            };
+            if let (Selection::Selected { entries: saved }, Selection::Selected { entries }) =
+                (&current.selection, &mut choice.selection)
+            {
+                let mut labels = HashMap::new();
+                for entry in saved.iter().rev() {
+                    labels
+                        .entry(entry.label())
+                        .or_insert_with(Vec::new)
+                        .push(&entry.link);
+                }
+                for entry in entries {
+                    if let Some(link) = labels.get_mut(&entry.label()).and_then(Vec::pop) {
+                        entry.link.clone_from(link);
+                    }
+                }
+            }
+        }
         self.conflict = (before != *file && choices != *file).then_some(before);
         self.set(choices);
     }
