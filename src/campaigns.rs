@@ -780,8 +780,10 @@ impl Campaigns {
             }
             Err(error) => self.error = Some(error),
         }
-        let fault = self.error.iter().chain(self.manifest_errors.values());
-        fault.cloned().next().map_or(Ok(()), Err)
+        let mut campaigns = self.data.campaigns.iter();
+        let manifest = campaigns.find_map(|campaign| self.manifest_error(campaign.id));
+        let fault = self.error.as_deref().or(manifest);
+        fault.map_or(Ok(()), |fault| Err(fault.to_owned()))
     }
 
     fn read_manifests(&mut self, data: &mut UserData) {
