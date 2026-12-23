@@ -3222,6 +3222,30 @@ fn the_note_draws_embeds_and_follows_links() {
     assert!(has_words(&mut shell, "An iron gate"));
     shell.press("escape");
     shell.expect_note(words, "folds write nothing");
+    // An outside edit makes an embed above the current match, so the parts of the note move up.
+    for (name, line) in [("Map", "Ink."), ("Ford", "Mud.")] {
+        std::fs::write(
+            folder.join(format!("{name}.md")),
+            format!("# {name}\n\n{line}\n"),
+        )
+        .unwrap();
+    }
+    shell.reload_index(None);
+    let gates = "[[Map]]\n\nEast gate.\n\n![[Ford]]\n\nWest gate.";
+    set_note(&mut shell, gates);
+    shell.press("ctrl-f");
+    shell.insert_text("gate");
+    shell.press("enter ctrl-h");
+    shell.expect_words("2 of 2");
+    let embed = |words: &str| words.replacen("[[Map]]", "![[Map]]", 1);
+    change_note_outside(&mut shell, |_, file| embed(file));
+    shell.expect_note(&embed(gates), "the note follows the file");
+    shell.replace_in("Replace with", "bank");
+    shell.click("Replace");
+    let west = embed(gates).replace("West gate", "West bank");
+    shell.expect_note(&west, "Replace takes the match that is marked");
+    shell.press("escape");
+    set_note(&mut shell, words);
     // A path is a path: a missing one does not fall back to a note of that name.
     shell.press("ctrl-e");
     shell.focus_note_at(words.find("guards").unwrap() + 2);

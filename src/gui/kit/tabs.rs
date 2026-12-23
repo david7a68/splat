@@ -157,6 +157,12 @@ impl Segmented {
         handles.collect()
     }
 
+    /// The row, or one button when `room` is too small for it, and whether the row fits.
+    pub fn fit(self, room: gpui::Pixels, window: &Window) -> (Self, bool) {
+        let fits = self.width(window) <= room;
+        (self.listed(!fits), fits)
+    }
+
     /// One button in place of the row. It shows the chosen tab, and its menu has them all.
     pub(super) fn listed(mut self, listed: bool) -> Self {
         self.listed = listed;

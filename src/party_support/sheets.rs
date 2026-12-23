@@ -14,7 +14,9 @@ pub use splat::character::list as array;
 use splat::character::{self, EntitySnapshot};
 use splat::content::dice_text::{ABILITIES, D20, DamagePart, OnSave, RollLink, plain_dice};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
-use std::collections::{BTreeMap, BTreeSet};
+use splat_content::memo::Memo;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -83,6 +85,16 @@ pub struct Party {
     pub sync_stopped: bool,
     pub by_hand: crate::members::ByHand,
     rested: BTreeMap<Uuid, Uuid>,
+    /// Each member's place and id, by the id of its note.
+    places: RefCell<memo::Memo<(memo::Revision, memo::Revision), Places>>,
+}
+
+type Places = HashMap<Uuid, (usize, String)>;
+
+// Tests: a quiet frame asks for the same count of sheets, whatever the size of the party.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static SHEETS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A member of the party: the sheet of a linked one, or the note of one made by hand.
@@ -209,6 +221,8 @@ impl Party {
     }
 
     pub fn sheet(&self, id: &str) -> Option<&EntitySnapshot> {
+        #[cfg(any(test, feature = "test-support"))]
+        SHEETS_ASKED.set(SHEETS_ASKED.get() + 1);
         self.reader.sheet(id)
     }
 
@@ -265,6 +279,38 @@ impl Party {
         let linked = linked.filter_map(|m| Some(self.sheet(&m.id)?.definition.splat_id));
         let by_hand = self.by_hand.members().iter().map(|member| member.id);
         linked.chain(by_hand).collect()
+    }
+
+    /// The member whose note this is: its place in [`Party::glances`], and its id.
+    pub fn member_of(&self, note: Uuid) -> Option<(usize, String)> {
+        let key = (self.reader.revision.revision(), self.by_hand.revision());
+        let mut places = self.places.borrow_mut();
+        places
+            .get_or(key, || self.read_places())
+            .get(&note)
+            .cloned()
+    }
+
+    fn read_places(&self) -> Places {
+        let linked = self.reader.members.iter().map(|member| {
+            let note = self.sheet(&member.id).map(|r| r.definition.splat_id);
+            (note, member.id.clone())
+        });
+        let by_hand = self.by_hand.members().iter();
+        let by_hand = by_hand.map(|member| (Some(member.id), member.id.to_string()));
+        let mut places = Places::new();
+        for (at, (note, id)) in linked.chain(by_hand).enumerate() {
+            if let Some(note) = note {
+                places.entry(note).or_insert((at, id));
+            }
+        }
+        places
+    }
+
+    /// The character made by hand at this place of the party.
+    pub fn made_by_hand(&self, at: usize) -> Option<&crate::members::Member> {
+        let at = at.checked_sub(self.reader.members.len())?;
+        self.by_hand.members().get(at)
     }
 
     pub fn has_members(&self) -> bool {
@@ -789,8 +835,14 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
 const NO_DESCRIPTION: &str = "No description supplied.";
 
 fn printed_words(def: &Value) -> Option<String> {
-    let words = def["description"].as_str().or(def["snippet"].as_str());
-    words.map(character::description_text)
+    // Find reads the closed folds of a sheet in each frame.
+    static WORDS: Memo<String> = Memo::new(128);
+    let words = def["description"].as_str().or(def["snippet"].as_str())?;
+    Some(WORDS.get_or(&[words.as_bytes()], || {
+        #[cfg(any(test, feature = "test-support"))]
+        splat::content::work::entry_work(splat::content::work::EntryWork::Text);
+        character::description_text(words)
+    }))
 }
 
 pub fn definition_words(def: &Value) -> String {

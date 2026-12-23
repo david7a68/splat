@@ -2,13 +2,15 @@
 //! the rule under it at one place.
 use crate::design;
 use crate::gui::kit::{
-    self, Button, MenuButton, MenuItem, Segmented, flex_row, message::MessageAction,
+    self, Button, Dropdown, MenuButton, MenuItem, Segmented, flex_row, message::MessageAction,
     status::StatusLink, v_flex, wrapping_row,
 };
 use crate::gui::theme::{Density, L, LINE_GAP, M, S, Type, XS, colors};
 use gpui::{
-    AnyElement, App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div, px,
+    AnyElement, App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
+use std::fmt::Debug;
 
 /// A control in a header: a button, a link that names a state, or a control that opens a layer.
 pub enum Part {
@@ -116,9 +118,19 @@ impl Shown {
     }
 }
 
+/// The most that the menu of the scope takes.
+const SCOPE_MAX: Pixels = px(280.0);
+
+struct Scope {
+    menu: AnyElement,
+    least: Pixels,
+    whole: Pixels,
+}
+
 pub struct Header {
     name: SharedString,
     title: Option<(AnyElement, Pixels)>,
+    scope: Option<Scope>,
     tabs: Option<Segmented>,
     count: Option<SharedString>,
     status: Vec<Part>,
@@ -132,6 +144,7 @@ impl Header {
         Self {
             name: name.into(),
             title: None,
+            scope: None,
             tabs: None,
             count: None,
             status: Vec::new(),
@@ -144,6 +157,22 @@ impl Header {
     /// A control in place of the name, and its width.
     pub fn title(mut self, title: impl IntoElement, width: Pixels) -> Self {
         self.title = Some((title.into_any_element(), width));
+        self
+    }
+
+    /// What the page shows: a menu directly after the name. When every other part gave way, it
+    /// gets as narrow as `least`, and its words are cut.
+    pub fn scope<K: PartialEq + Debug + 'static>(
+        mut self,
+        menu: Option<Dropdown<K>>,
+        least: Pixels,
+        window: &Window,
+    ) -> Self {
+        self.scope = menu.map(|menu| {
+            let whole = menu.whole_width(window).clamp(least, SCOPE_MAX);
+            let menu = menu.one_line().into_any_element();
+            Scope { menu, least, whole }
+        });
         self
     }
 
@@ -211,12 +240,19 @@ impl Header {
                 false => sign.brief().draw(),
             }));
         let tabs = self.tabs.map(|row| row.listed(!shown.tab_row));
+        let title = div().min_w_0().child(title);
+        let title = title.when(self.scope.is_some(), |title| title.flex_none());
+        let scope = self.scope.map(|scope| {
+            let menu = div().w(scope.whole).min_w(scope.least);
+            menu.child(scope.menu)
+        });
         let left = flex_row()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(M)
-            .child(div().min_w_0().child(title))
+            .child(title)
+            .children(scope)
             .children(tabs)
             .child(facts);
 
@@ -263,6 +299,7 @@ impl Header {
             Some((_, width)) => *width,
             None => kit::measure::width(window, Type::Title, &self.name),
         };
+        let scope = self.scope.as_ref().map_or(px(0.0), |scope| M + scope.whole);
         let count = self.count.as_ref();
         let count = count.map(|words| kit::measure::width(window, Type::Small, words));
         let signs = self.status.iter().map(|sign| {
@@ -291,7 +328,7 @@ impl Header {
             let more = more.then_some(kit::IconButton::SIZE);
             let quiet = quiet[..shown.quiet].iter();
             let acts = line(quiet.chain(&fixed).copied().chain(more).collect());
-            title + tabs.map_or(px(0.0), |width| M + width) + M + facts + L + acts
+            title + scope + tabs.map_or(px(0.0), |width| M + width) + M + facts + L + acts
         };
         let mut shown = Shown {
             quiet: quiet.len(),

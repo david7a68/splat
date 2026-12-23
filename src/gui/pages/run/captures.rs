@@ -314,9 +314,7 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     shell.expect_contains("→ 40 ft · add by hand");
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
     shell.capture("run-overrides__01-overridden-participant__1200x800");
-    shell.click(
-        Query::child("run-stat-block-actor_rival", "action-text-4", "+4").role(gpui::Role::Link),
-    );
+    shell.click(Query::child("run-stat-block-actor_rival", "prose-9", "+4").role(gpui::Role::Link));
     assert_eq!(shell.read_run(|run| run.card_roll().unwrap().flat), 4);
     shell.click_starting("Scorching Sickle");
     shell.click(HERO);

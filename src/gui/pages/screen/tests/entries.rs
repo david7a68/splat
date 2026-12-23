@@ -416,4 +416,36 @@ fn rolls_in_a_pin_follow_the_file() {
         2,
         "the pin and Lookup show one result of one file"
     );
+    // A pinned member has the numbers of the party, also while the DM arranges the grid.
+    let iselle = pin_of(&mut shell, "Iselle Marrowind");
+    show(&mut shell, std::slice::from_ref(&iselle), 6, 12);
+    let from = "HP from the open fight · Sheet last read 3 h ago";
+    shell.expect_tile_text("pins", from, "the source of the numbers");
+    let checks = |name: &str| name.starts_with("pin-") && name.ends_with("-ability-strength");
+    let checks = crate::gui::kit::probe::unique_name(checks).expect("the member's checks");
+    let row = shell.expect_bounds(&*checks, "the checks of the member");
+    assert!(row.size.height < px(40.0), "the name has room: {row:?}");
+    shell.capture("screen-preview__01-pinned-member__1920x1080");
+    shell.click("Arrange");
+    shell.expect_tile_text("pins", " · from the open fight", "the arranged tile");
+    shell.capture("screen-preview__02-arranged-member__1920x1080");
+    shell.press("escape");
+    shell.click("Open in Party");
+    assert_eq!(shell.page(), crate::Page::Party);
+    let shown = shell.read_app(|app| app.party.selected_sheet().map(str::to_owned));
+    assert_eq!(shown.as_deref(), Some("9100002"));
+
+    // The same member in two tiles: a fold belongs to its own tile.
+    let mut two: serde_json::Value =
+        serde_json::from_str(&entries_screen(&[iselle], 6, 12)).unwrap();
+    let tiles = two["grids"][0]["tiles"].as_array_mut().unwrap();
+    let (own, other) = (tiles[0].clone(), &mut tiles[1]);
+    (other["tabs"], other["rows"]) = (own["tabs"].clone(), own["rows"].clone());
+    shell.show_page(crate::Page::Screen);
+    write_screen(&mut shell, &two.to_string());
+    shell.expect_index();
+    shell.click(in_table("pins", "Fire Bolt"));
+    shell.expect_unclipped(in_table("pins", "Close Fire Bolt"));
+    let open = crate::gui::kit::probe::find_all("Close Fire Bolt");
+    assert_eq!(open.len(), 1, "the other tile keeps it closed");
 }
