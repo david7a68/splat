@@ -516,14 +516,16 @@ fn body(
         let back = kit::Button::quiet("party-hand-back", "Party")
             .name("Back to the party")
             .icon(icons::HISTORY_BACK)
-            .on_click(kit::clicked(cx, |root| {
+            .on_click(cx.listener(|root, _, window, cx| {
                 if root.pages.party.inventory.shown.is_some() {
                     root.app.party.reader.inventory.close();
                 }
                 root.app.party.by_hand.leave();
                 if root.app.party.by_hand.form.is_none() {
                     root.app.party_sheet_open = false;
+                    root.pages.party.members.focus(window, cx);
                 }
+                cx.notify();
             }));
         let back = kit::button::flush_line([back]).pb(crate::gui::theme::M);
         return page

@@ -422,7 +422,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | Every list of a page, and a long list with a search. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another; its active row stays in view. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). A row's id is asked for only when the place needs it |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
@@ -2925,13 +2925,13 @@ drawn, the act changes nothing and says so.
 ### Party bar
 
 During play the party bar stands below the Session page. It shows each member's portrait, first name, HP with
-its bar, temporary HP, HP state, and then AC, passive Perception, Insight and spell save DC
-(`party_bar::steps`).
+its bar, temporary HP, HP state, and then passive Perception, AC, Insight and spell save DC. It has no title.
 
-All members show the same parts. When they do not fit, the parts go in this order: DC, Insight and Perception
-one by one, the portraits, AC, then the whole first names (`Bra.`), then the word of the HP state. HP and
-temporary HP always stay. No member is cut off: `N more` opens a menu of the others with their HP. Two members
-with one first name get as much of the surname as tells them apart.
+All members show the same parts. When they do not fit, `party_bar::fullest` answers which parts go, for the bar
+and for the DM screen's tile: DC, Insight, the portraits, AC, the word of the HP state (its icon stays), the
+whole first names (`Bra.`), and passive Perception last. HP and temporary HP always stay. No member is cut off:
+`N more` opens a menu of the others with their HP. Two members with one first name get as much of the surname as
+tells them apart.
 
 Hover or the keyboard shows a member's full facts: where the HP comes from (the open fight, an earlier fight,
 the long rest, the sheet), the scores, the conditions, and when the sheet was last read. A press opens the
@@ -3273,9 +3273,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Party tile
 
-- One row for each player with the party bar's parts and its order of what gives way ([Party bar](#party-bar)),
-  then the player's conditions in the run's words and colour. Show a count (`2 cond.`) when the names do not
-  fit; focus and hover name them all.
+- One row for each player with the party bar's parts, then the player's conditions in the run's words and colour.
+  The function of the [party bar](#party-bar) answers what gives way. Show a count (`2 cond.`) when the names do
+  not fit; focus and hover name them all.
 - When the first names fit, the rows are a table: each part starts at one x in every row. In a narrower tile a
   player takes two or three lines, with the name above the HP.
 - Enter or a press opens the sheet in Party. The end of the title gives the HP source and its age, with the
@@ -3345,6 +3345,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The ribbon has one keyboard stop. Left and Right move, Home and End reach the ends, and Enter opens the member
   (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
   screen brings the card into view.
+- Below 720 px, for example beside Lookup, the members are a list (`Keys::fill`). Each is one row: who at the left,
+  and the card's numbers at the right. Up and Down move. The list keeps the ribbon's selection and keyboard row.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
@@ -3358,7 +3360,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   a background read moves no control.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer.
-- Below 720 px the open sheet, form or inventory takes the ribbon's place, with `Party` as the way back.
+- Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back. `Party` gives
+  the keyboard to the list.
 - The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
   edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
   character note that Splat cannot read, and each result with its Undo.
@@ -3444,9 +3447,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Party inventory
 
-- **Party inventory** stands at the ribbon's right end while the campaign is linked and connected. It opens
-  beside the sheet when both fit, in place of the checks at a middle width, and in place of the sheet below 720
-  px. Escape and the button close it; the list keeps its filter, scroll and fold.
+- **Party inventory** stands at the ribbon's right end, or above the list below 720 px, while the campaign is
+  linked and connected. It opens beside the sheet when both fit, in place of the checks at a middle width, and in
+  place of the list below 720 px. Escape and the button close it; the inventory keeps its filter, scroll and fold.
+- The pane starts with its title and what the party carries (`88 stacks · 4 containers`), or `Add item` and the
+  container that takes it. The search and `Add item…` follow on one line, at every size.
 - The list groups the stacks under **Loose items** and each container, with the count at the right. Left and
   Right fold and unfold. A filter also searches closed groups and shows each stack's place instead of the
   headings. From 760 px a group of 12 stacks or more reads down two columns (`KeyList::two_columns`).

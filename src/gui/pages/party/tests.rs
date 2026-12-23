@@ -401,6 +401,52 @@ fn linked_sheet_layout() {
         "a larger window shows more groups of the sheet whole: {views:?}"
     );
 }
+/// Below the ribbon's width each member is one row with every number.
+#[test]
+fn members_beside_lookup_layout() {
+    let beside_lookup = |shell: &mut Shell| {
+        shell.open_linked_party();
+        fill_party(shell, 20);
+        shell.press("ctrl-k");
+        if shell.has_target("Back to the party") {
+            shell.click("Back to the party");
+        }
+    };
+    let rows = crate::gui::harness::layout(
+        "party-beside-lookup",
+        Seed::Campaign,
+        beside_lookup,
+        |shell| {
+            let mut rows = Vec::new();
+            for (id, name) in [
+                ("9100001", "Brannoch Vale"),
+                ("9100002", "Iselle Marrowind"),
+                ("9100003", "Kestrel Dunmoor"),
+            ] {
+                let row = shell.expect_unclipped(&format!("id:party-member-{id}"));
+                for part in ["name", "HP", "AC", "PP", "Ins", "DC"] {
+                    let part = shell.expect_unclipped(&format!("{name} {part}"));
+                    assert!(row.contains(&part.center()), "{name}");
+                }
+                rows.push(row);
+            }
+            let list = shell.size().width < px(1920.);
+            assert!(rows.windows(2).all(|pair| match list {
+                true => pair[0].bottom() <= pair[1].top() && pair[0].left() == pair[1].left(),
+                false => pair[0].right() <= pair[1].left() && pair[0].top() == pair[1].top(),
+            }));
+            shell.whole_rows("party-member-")
+        },
+    );
+    assert!(
+        rows.minimum >= 8
+            && rows.minimum < rows.compact
+            && rows.compact < rows.narrow
+            && rows.desktop < rows.full_4k,
+        "more height gives the list more rows, and more width gives the ribbon more cards: {rows:?}"
+    );
+}
+
 /// A DM screen with one tile: the party.
 const PARTY_TILE: &[u8] = br#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
     {"id":"party","col":0,"row":0,"cols":12,"rows":6,"tabs":[{"id":"view","kind":"party"}]}]}]}"#;
@@ -465,6 +511,14 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("alt-left");
     shell.expect_member("9100005", "Back returns to the last opened sheet");
     assert_eq!(card(&mut shell, "9100005"), last);
+    // Beside Lookup the members are a list. It shows the open one and has the keyboard.
+    shell.press("ctrl-k");
+    shell.click("Back to the party");
+    card(&mut shell, "9100005");
+    shell.press("up down enter");
+    shell.expect_member("9100005", "Up, Down and Enter open it again");
+    shell.expect_unclipped("Back to the party");
+    shell.press("ctrl-k escape");
     shell.click("Find a party member");
     shell.type_in("Find a character, class or condition", "poisoned");
     shell.press("down enter");
@@ -1205,7 +1259,6 @@ fn a_member_by_hand_beside_the_linked_ones() {
     );
     shell.press("ctrl-k");
     shell.click("Back to the party");
-    focus_ribbon(&mut shell);
     shell.press("home enter");
     shell.expect_unclipped("Back to the party");
     let first = shell.expect_unclipped("Stat block");
@@ -1762,6 +1815,44 @@ fn crowded_fight(shell: &mut Shell) {
     shell.expect_bounds("party-bar-items", "the party bar shows");
 }
 
+/// The bar and the DM screen's tile leave out the same values, and passive Perception last.
+#[test]
+fn passive_perception_stays_in_a_narrow_bar_and_tile() {
+    const STATS: [&str; 4] = ["PP", "AC", "Ins", "DC"];
+    let shown = |shell: &mut Shell| {
+        let shown = STATS.map(|stat| shell.bounds(&format!("Iselle Marrowind {stat}")));
+        let count = shown.iter().flatten().count();
+        assert!(shown[..count].is_sorted_by_key(|at| at.map(|at| at.left())));
+        for stat in &STATS[..count] {
+            shell.expect_unclipped(&format!("Iselle Marrowind {stat}"));
+        }
+        count
+    };
+    let [mut bar, mut tile, mut small_tile] = [const { Vec::new() }; 3];
+    for (width, height) in [(960., 640.), (1200., 800.), (1920., 1080.), (3840., 2160.)] {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, height);
+        crowded_fight(&mut shell);
+        bar.push(shown(&mut shell));
+        shell.capture(&format!("party-bar-narrow__01-bar__{width}x{height}"));
+        shell.click("DM screen");
+        for (cols, counts) in [(2, &mut small_tile), (4, &mut tile)] {
+            let grid = String::from_utf8_lossy(PARTY_TILE);
+            let grid = grid.replace("\"cols\":12", &format!("\"cols\":{cols}"));
+            shell.outside_change(grid.as_bytes());
+            shell.expect_unclipped("tile Party");
+            shell.capture(&format!("party-bar-narrow__0{cols}-tile__{width}x{height}"));
+            counts.push(shown(&mut shell));
+        }
+    }
+    // In a tile of two columns the values give way last to the name and the HP.
+    for (counts, from) in [(bar, 0), (tile, 0), (small_tile, 1)] {
+        assert!(
+            counts.is_sorted() && counts[from] > 0 && counts[3] == 4,
+            "{counts:?}"
+        );
+    }
+}
+
 /// When the window is too narrow for every player, `N more` holds the rest.
 #[test]
 fn party_bar_more_takes_keyboard_focus() {
@@ -1848,7 +1939,13 @@ fn shared_inventory_layout() {
         Seed::Campaign,
         shared_inventory,
         |shell| {
-            shell.expect_words("88 stacks · 4 containers");
+            let search = shell.expect_unclipped("Filter party inventory");
+            let count = shell.expect_text("88 stacks · 4 containers".into());
+            let texts = shell.texts();
+            let mut titles = texts.iter().filter(|(words, _)| words == "Party inventory");
+            let title = titles.find(|(_, at)| at.left() <= search.left());
+            let title = title.expect("the pane starts with its title").1;
+            assert!(title.right() < count.left() && count.bottom() <= search.top());
             let first = shell.expect_unclipped("id:inventory-row-10");
             let sheet = shell.expect_unclipped("party-sheet-body");
             if shell.size().width >= px(1920.) {
@@ -1871,7 +1968,7 @@ fn shared_inventory_layout() {
         },
     );
     assert!(
-        sizes.minimum >= 15
+        sizes.minimum >= 13
             && sizes.narrow > sizes.minimum
             && sizes.compact > sizes.minimum
             && sizes.desktop > sizes.compact

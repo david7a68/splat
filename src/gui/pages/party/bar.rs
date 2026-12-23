@@ -64,8 +64,7 @@ pub(super) fn render(
     let (glances, measured) = super::measured(root, window);
     let source = root.app.party.glance_source(&glances);
     let bar_width = window.viewport_size().width - root.rail_width(window, cx) - M * 2.0;
-    let label = kit::measure::width(window, Type::Label, "PARTY");
-    let room = bar_width - label - L - Density::Read.control() - S;
+    let room = bar_width - Density::Read.control() - S;
     let more_width = |hidden: usize| small(window, &format!("{hidden} more"));
     let more = |hidden| f32::from(more_width(hidden));
     let (step, kept) = party_bar::fit(&measured, f32::from(room), f32::from(M), more);
@@ -117,7 +116,6 @@ pub(super) fn render(
         .border_t(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .when(root.app.window_dialog_open(), |bar| bar.opacity(0.6))
-        .child(div().mr(L).child(kit::text(Type::Label, c.muted, "Party")))
         .child(kit::target(items, "party-bar-items"))
         .child(end.children(source).child(hide))
         .into_any_element()
@@ -260,13 +258,9 @@ pub(crate) fn parts(
             };
             let words = gpui::StyledText::new(stat_words(label, value))
                 .with_highlights([(0..label.len(), muted)]);
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .ty(Type::Small)
-                .text_color(c.text)
-                .child(words)
-                .into_any_element()
+            let stat = div().flex_none().whitespace_nowrap();
+            let stat = stat.ty(Type::Small).text_color(c.text).child(words);
+            kit::target(stat, format!("{} {label}", glance.name)).into_any_element()
         });
     let portrait = || kit::portrait(glance.portrait.as_deref(), &glance.name, PORTRAIT);
     let temp = || kit::hp::temp(glance.temp);

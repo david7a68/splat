@@ -1024,6 +1024,10 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         self.follow(view);
+        let list = (self.owner)(view);
+        if let (Some(_), Some(row)) = (list.strip.take(), list.active) {
+            list.reveal(row);
+        }
         let decorate = self.decorate(&id, view, cx);
         let active = self.active(view);
         let stop = self.tab_row(view, active);

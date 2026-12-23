@@ -215,12 +215,8 @@ pub(super) fn pane(
         .size_full()
         .max_w(LIST_MEASURE)
         .gap(S)
-        .child(header(root, &keys, title, wide, blocked, cx));
+        .child(header(root, &keys, title, blocked, cx));
     let inv = &root.app.party.reader.inventory;
-    if let Some(bag) = inv.catalog_bag() {
-        let words = format!("Adding to {}", bag.name);
-        pane = pane.child(kit::text::one_line(Type::Small, colors().muted, words));
-    }
     if let Some(status) = blocked.filter(|_| inv.error.is_none()) {
         pane = pane.child(kit::secondary_text(status));
     }
@@ -249,7 +245,6 @@ fn header(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
     title: &'static str,
-    wide: bool,
     blocked: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
@@ -287,12 +282,29 @@ fn header(
             .focus_selected(std::mem::take(&mut root.pages.party.inventory.focus));
         div().flex_1().min_w_0().child(keys.field(field, cx))
     };
-    let heading = kit::text(Type::Title, colors().text, title).flex_none();
-    kit::wrapping_row()
-        .gap(S)
-        .child(kit::button::flush_line([action]).w(px(120.0)).flex_none())
-        .children(wide.then_some(heading))
-        .child(search)
+    let inv = &root.app.party.reader.inventory;
+    let bag = inv.catalog_bag();
+    let detail = match bag.map(|bag| format!("Adding to {}", bag.name)) {
+        None if !adding => stock_count(inv),
+        bag => bag,
+    };
+    let c = colors();
+    let detail = detail.map(|words| kit::text::one_line(Type::Small, c.muted, words).min_w_0());
+    let title = kit::text(Type::Title, c.text, title).flex_none();
+    let title = kit::h_flex().gap(S).child(title).children(detail);
+    let act = kit::h_flex().gap(S).child(search).child(action);
+    kit::v_flex().gap(XS).child(title).child(act)
+}
+
+fn stock_count(inv: &Inventory) -> Option<String> {
+    let bags = inv.containers();
+    let stacks = inv.count().filter(|n| *n > 0)? - bags;
+    let words = [
+        crate::design::count(stacks, "stack", "stacks"),
+        crate::design::count(bags, "container", "containers"),
+    ];
+    let words = words.into_iter().filter(|words| !words.is_empty());
+    Some(words.collect::<Vec<_>>().join(" · "))
 }
 
 fn rows(

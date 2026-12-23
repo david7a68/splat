@@ -7,7 +7,7 @@ use crate::rests::{AskedIn, Rest, Who};
 use crate::screen::{Kind, TabKey};
 use gpui::{AnyElement, Context, ElementId, ParentElement, Pixels, Window, div, prelude::*, px};
 use kit::WithTooltip as _;
-use splat_party::party_bar::{Glance, Measured, Names, Source, Step, steps};
+use splat_party::party_bar::{Glance, LEAST, Measured, Names, STEPS, Source, Step, fullest};
 use std::rc::Rc;
 
 const PORTRAIT: f32 = 24.0;
@@ -75,43 +75,28 @@ impl Layout {
         window: &Window,
     ) -> Self {
         let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
-        let most = rows.iter().map(|row| row.stats.len()).max().unwrap_or(0);
         let conditions = glances.iter().map(|glance| glance.conditions.len());
         let conditions = conditions.max().unwrap_or(0);
         let reserve = match conditions {
             0 => 0.0,
             count => S_F + small(&count_words(count)),
         };
-        let mut steps = steps(most);
-        let bare = steps.iter().position(|step| step.shown == 0);
-        if let Some(at) = bare.filter(|_| conditions > 0) {
-            let step = Step {
-                shown: 1,
-                portrait: false,
-                names: Names::First,
-                state_word: false,
-            };
-            steps.insert(at, step);
-        }
         let whole = f32::from(width) - S_F * 2.0 + XS_F * 2.0;
         let least = if conditions > 0 {
             S_F + CONDITIONS_LEAST
         } else {
             0.0
         };
-        let full = Columns::of(rows, steps[0]).width(steps[0]) + least;
+        let table = |step: Step| Columns::of(rows, step).width(step);
+        let full = table(STEPS[0]) + least;
         let rests = rests.filter(|rests| full <= whole - rests);
         let room = whole - rests.unwrap_or_default();
         let count = rows.len() as f32;
         let lines = |lines: f32| Density::Scan.row() * lines * count <= height;
-        let mut fitting = steps.into_iter().filter_map(|step| {
+        let step = fullest(|step| table(step) + reserve <= room);
+        let step = step.filter(|step| step.names == Names::First || !lines(2.0));
+        if let Some(step) = step {
             let columns = Columns::of(rows, step);
-            (columns.width(step) + reserve <= room).then_some((step, columns))
-        });
-        let table = fitting
-            .next()
-            .filter(|(step, _)| step.names == Names::First || !lines(2.0));
-        if let Some((step, columns)) = table {
             let words = rows.iter().filter(|row| row.conditions > 0.0);
             let words = words.map(|row| S_F + row.conditions);
             let used = columns.width(step);
@@ -127,30 +112,39 @@ impl Layout {
             };
         }
         let line = room - XS_F * 2.0;
-        let detail = most > 0 && lines(3.0);
-        let used = |row: &Measured, shown: usize| {
-            let name = row.first.filter(|first| *first <= line).or(row.initial);
-            let name = name.filter(|_| !detail).unwrap_or_default();
-            let stats = row.stats.iter().take(shown).map(|width| width + S_F);
-            name + stats.sum::<f32>() + reserve
+        let detail = lines(3.0);
+        let stats = |row: &Measured, step: Step| {
+            let stats = row.stats.iter().take(step.shown);
+            stats.map(|width| width + S_F).sum::<f32>() + reserve
         };
-        let fits = |shown: &usize| rows.iter().all(|row| used(row, *shown) <= line);
-        let shown = (1..=most).rev().find(fits).unwrap_or(0);
-        let state_word = rows
-            .iter()
-            .all(|row| row.hp + state_width(row, true) <= line);
-        let stats = rows.iter().map(|row| used(row, shown)).fold(0.0, f32::max);
+        // With three lines the name has its own.
+        let name = |row: &Measured, step: Step| match step.names {
+            _ if detail => 0.0,
+            Names::First => row.first.unwrap_or_default(),
+            Names::Initial => row.initial.unwrap_or_default(),
+        };
+        let fits = |step: Step| {
+            let mut rows = rows.iter();
+            rows.all(|row| {
+                let hp = row.hp + state_width(row, step.state_word);
+                name(row, step) + stats(row, step) <= line && hp <= line
+            })
+        };
+        let step = fullest(fits).unwrap_or(LEAST);
+        let used = rows.iter().map(|row| stats(row, step)).fold(0.0, f32::max);
+        // Without the values there can be room for the whole names again.
+        let whole = |row: &Measured| row.first.unwrap_or_default() + stats(row, step) <= line;
+        let initials = !detail && !rows.iter().all(whole);
         Self {
             step: Step {
-                shown,
                 portrait: false,
                 names: Names::First,
-                state_word,
+                ..step
             },
             table: None,
             lines: if detail { 3.0 } else { 2.0 },
-            names_fit: detail && line - stats + reserve >= CONDITIONS_LEAST,
-            short: rows.iter().map(|row| row.first > Some(line)).collect(),
+            names_fit: detail && line - used + reserve >= CONDITIONS_LEAST,
+            short: Vec::from_iter(rows.iter().map(|row| initials || row.first > Some(line))),
             rests: None,
         }
     }
