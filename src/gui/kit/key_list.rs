@@ -330,6 +330,24 @@ fn frame(
 
 type Act<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 type RowAct<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)>;
+type Choose<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>) -> bool>;
+
+/// What the page did with a choice. `false`: it refused, and keeps the row that is open.
+pub trait Taken {
+    fn taken(self) -> bool;
+}
+
+impl Taken for () {
+    fn taken(self) -> bool {
+        true
+    }
+}
+
+impl Taken for bool {
+    fn taken(self) -> bool {
+        self
+    }
+}
 
 pub struct TreeNode {
     pub parent: Option<usize>,
@@ -557,7 +575,7 @@ struct Rows<V> {
 
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
-    act: RowAct<V>,
+    act: Choose<V>,
     toggle: Option<RowAct<V>>,
     count: usize,
     page: usize,
@@ -595,15 +613,15 @@ impl<V: 'static> Keys<V> {
         super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
     }
 
-    pub fn new(
+    pub fn new<T: Taken>(
         count: usize,
         page: usize,
         owner: impl Fn(&mut V) -> &mut KeyList + 'static,
-        act: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
+        act: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> T + 'static,
     ) -> Self {
         Self {
             owner: Rc::new(owner),
-            act: Rc::new(act),
+            act: Rc::new(move |view, row, window, cx| act(view, row, window, cx).taken()),
             toggle: None,
             count,
             page,
@@ -735,8 +753,13 @@ impl<V: 'static> Keys<V> {
     }
 
     fn act_on(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
+        let list = (self.owner)(view);
+        let before = (list.active, list.active_id.clone(), list.suggested);
         self.set_active(view, row);
-        (self.act)(view, row, window, cx);
+        if !(self.act)(view, row, window, cx) {
+            let list = (self.owner)(view);
+            (list.active, list.active_id, list.suggested) = before;
+        }
     }
 
     fn id(&self, view: &mut V, row: usize) -> Option<SharedString> {

@@ -428,18 +428,24 @@ impl Party {
         })
     }
 
-    /// Keeps the answer of `current` as members come and go.
+    /// Keeps the answer of `current` as members come and go. The cache can lack a linked member,
+    /// so only the roster replaces one.
     fn keep_current(&mut self) {
         let (Some(local), Some(now)) = (self.campaign, self.current()) else {
             return;
         };
+        let saved = self.current.get(&local);
+        let gone = saved.filter(|saved| !now.is(saved));
+        let waits = gone.is_some_and(|id| id.parse::<Uuid>().is_err()) && !self.reader.has_roster();
         let row = self.everyone().position(|member| member == now);
         let (id, sheet) = (now.to_string(), matches!(now, Member::Sheet(_)));
         self.row = row.unwrap_or(self.row);
         if sheet {
             self.reader.keep_fresh(id.clone());
         }
-        self.current.insert(local, id);
+        if !waits {
+            self.current.insert(local, id);
+        }
     }
 
     /// The current member of each campaign, for the next start.
@@ -458,9 +464,10 @@ impl Party {
         }
     }
 
-    pub fn choose(&mut self, id: String) {
+    /// False when a form with unsaved values keeps its member.
+    pub fn choose(&mut self, id: String) -> bool {
         if !self.by_hand.may_leave() {
-            return;
+            return false;
         }
         self.by_hand.form = None;
         if let Some(local) = self.campaign {
@@ -470,6 +477,7 @@ impl Party {
             Ok(member) if self.by_hand.member(member).is_some() => self.by_hand.open(member),
             _ => self.reader.keep_fresh(id),
         }
+        true
     }
 }
 

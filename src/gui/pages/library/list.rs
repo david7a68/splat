@@ -601,12 +601,13 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         |root: &mut SplatRoot, row, window, cx| {
             let library = &mut root.app.library;
             let Some(at) = library.found().and_then(|found| found.note(row)) else {
-                return;
+                return false;
             };
-            library.press(at);
+            let taken = library.press(at);
             let pressed = !library.dirty() && !root.pages.library.keys.focused(window);
             root.pages.library.find_after_open = pressed.then(|| super::reading(root)).flatten();
             cx.notify();
+            taken
         },
     )
     .rows(
