@@ -1571,6 +1571,14 @@ fn menu_items(shell: &mut Shell, one: &str) -> Vec<String> {
         }
     });
     items.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    // An item with another accessible name has its label last.
+    items.dedup_by(|(top, name), kept| {
+        let same = *top == kept.0;
+        if same {
+            std::mem::swap(name, &mut kept.1);
+        }
+        same
+    });
     items.into_iter().map(|(_, name)| name).collect()
 }
 
@@ -1749,7 +1757,8 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
     std::fs::remove_file(copy).unwrap();
 
     // A copy by hand of a creature of a package, with other HP. The two files have one id.
-    let wolf = read(package_folder(&mut shell).join("Creatures/Cinder Wolf.md"));
+    let packaged = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
+    let wolf = read(&packaged);
     let by_hand = campaign.join("By hand/Cinder Wolf.md");
     std::fs::create_dir(by_hand.parent().unwrap()).unwrap();
     let other = wolf.replace("22 (4d8 + 4)", "90 (12d8 + 36)");
@@ -1776,10 +1785,35 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
         open_row(shell, &format!("{name} · "));
         shell.drag_starts("Pin…")
     };
+    shell.resize(1920., 1080.);
     assert!(!drags(&mut shell, "Cinder Wolf"));
+
+    // The file of the package comes while a draft holds the list. Only Lookup has read it.
+    let id = splat::content::Entry::parse("Wolf.md", &wolf).unwrap().id;
+    std::fs::remove_file(&packaged).unwrap();
+    reload(&mut shell);
+    assert!(!drags(&mut shell, "Cinder Wolf"), "Lookup has the old file");
+    shell.reload_index(Some(id));
+    assert!(drags(&mut shell, "Cinder Wolf"));
+    shell.click("Edit Markdown");
+    let draft = format!("{}\nIt guards the ford.", shell.library_draft());
+    shell.update_and_notify(|root| root.app.library.edit_draft(&draft));
+    shell.synced_change_of(packaged.to_str().unwrap(), wolf.as_bytes(), |root| {
+        let index = root.app.lookup.index().expect("the index");
+        let file = index.position(id).and_then(|at| index.entry_file(at));
+        file.is_some_and(|file| file.folder != crate::lookup::Folder::Campaign)
+    });
+    assert_eq!(
+        acts_of(&mut shell, "By hand/Cinder Wolf.md"),
+        "Edit Markdown · Pin… (two files) · Copy to… (save) · Make NPC note (two files) · \
+         Open in Lookup (two files) · Delete entry (save)"
+    );
+    assert!(!shell.drag_starts("Pin…"));
+    shell.click("Discard");
     std::fs::remove_file(by_hand).unwrap();
     reload(&mut shell);
     assert!(drags(&mut shell, MEMBER));
+    shell.resize(960., 640.);
 
     // An act of a row takes the creature of the row, not the open one.
     search(&mut shell, "Vale");
@@ -1815,6 +1849,7 @@ fn the_acts_of_an_entry_follow_its_owner_and_its_state() {
 
 #[test]
 fn a_row_and_the_reader_have_one_list_of_acts() {
+    const LONG: &str = "The long crossing at the ford of the Ashen Marches";
     let mut shell = Shell::new("library-acts", Seed::Campaign);
     library(&mut shell);
     let cases: [(&str, &[&str]); 3] = [
@@ -2002,7 +2037,7 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     shell.click("Undo delete Brannoch Vale");
     loaded(&mut shell);
 
-    // A menu that was open while the file changed acts on no other entry.
+    // A menu that is open while the file changes acts on no other entry.
     let (target, path) = shell.read(|root| {
         let notes = &root.app.library.loaded.as_ref().expect("the notes").notes;
         let note = notes.iter().find(|note| note.name() == "Brannoch Vale");
@@ -2013,13 +2048,40 @@ fn a_row_and_the_reader_have_one_list_of_acts() {
     let text = read(&file);
     let id = splat::content::Entry::parse("Vale.md", &text).unwrap().id;
     let other = crate::hermetic::new_uuid().to_string();
-    std::fs::write(&file, text.replace(&id.to_string(), &other)).unwrap();
-    reload(&mut shell);
+    let other = text.replace(&id.to_string(), &other);
+    shell.click("id:library-more");
+    let delete = shell.expect_unclipped("Delete entry").center();
+    shell.synced_change_of(file.to_str().unwrap(), other.as_bytes(), |root| {
+        let notes = &root.app.library.loaded.as_ref().expect("the notes").notes;
+        notes.iter().any(|note| *note.text == *other)
+    });
+    shell.expect_library_entry("Brannoch Vale");
+    shell.click_at(delete);
+    assert_eq!(read(&file), other);
     shell.update(|root, window, cx| {
         super::acts::run(root, &target, super::acts::Act::Delete, window, cx);
     });
     shell.expect_contains("This entry changed. Open its menu again.");
     assert!(file.exists());
+
+    // A long tool goes into the menu of the reader with all the tools after it.
+    shell.show_page(Page::Encounters);
+    shell.type_in("New encounter", LONG);
+    library(&mut shell);
+    search(&mut shell, "Captain Varra");
+    let varra = row(&mut shell, "Captain Varra");
+    shell.click(&varra);
+    let acts = [
+        "Edit Markdown",
+        &format!("Add to {LONG}"),
+        "Start fight",
+        "Pin…",
+        "Copy to…",
+        "Make NPC note",
+        "Open in Lookup",
+        "Delete entry",
+    ];
+    assert_eq!(reader_acts(&mut shell, &acts), acts);
 }
 
 #[test]

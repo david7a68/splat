@@ -70,9 +70,11 @@ pub(super) fn pane(
         .into_any_element()
 }
 
+/// An open menu closes when the file gets another entry.
 fn more_id(library: &Library) -> Option<ElementId> {
-    let file = library.open_note()?.file();
-    Some(named(format!("library-more-{file:?}")))
+    let note = library.open_note()?;
+    let (file, id) = (note.file(), note.entry.as_ref().map(|entry| entry.id));
+    Some(named(format!("library-more-{file:?}-{id:?}")))
 }
 
 pub(crate) fn dismiss_more(root: &SplatRoot, window: &mut Window, cx: &mut gpui::App) {
@@ -203,14 +205,14 @@ fn toolbar(
     } else {
         line = line.child(div().w(reserved).child(mode));
     }
-    for tool in tools {
-        if tool.width <= room {
-            room -= tool.width;
-            line = line.child(tool.button);
-        } else {
-            items.push(tool.item);
-        }
-    }
+    // The first tool that does not fit takes the later ones with it, so that the order stays.
+    let fits = tools.iter().take_while(|tool| {
+        room -= tool.width;
+        room >= px(0.)
+    });
+    let rest = tools.split_off(fits.count());
+    line = line.children(tools.into_iter().map(|tool| tool.button));
+    items.extend(rest.into_iter().map(|tool| tool.item));
     items.extend(last);
     let id = more_id(&root.app.library).filter(|_| !items.is_empty());
     line.children(id.map(|id| {

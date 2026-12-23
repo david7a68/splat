@@ -41,6 +41,19 @@ enum Fight {
     Draft(Uuid),
 }
 
+/// Another file has the id of the entry: in the list, or in Lookup, which reads the files at other
+/// times.
+fn shares_id(root: &SplatRoot, at: usize) -> bool {
+    let library = &root.app.library;
+    let twins = library.loaded.as_ref().map(|all| all.duplicates(at));
+    let own = library.note_file(at);
+    let found = own.as_ref().and_then(|own| {
+        let index = root.app.lookup.index()?;
+        index.entry_file(index.position(own.id)?)
+    });
+    twins.is_some_and(|twins| !twins.is_empty()) || found.is_some() && found != own
+}
+
 /// What the creature can join, the words of the act, and why it waits.
 fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Option<String>)> {
     let app = &root.app;
@@ -49,17 +62,11 @@ fn fight(root: &SplatRoot, at: usize, draft: bool) -> Option<(Fight, String, Opt
     let loaded = library.loaded.as_ref()?;
     let note = &loaded.notes[at];
     let entry = note.entry.as_ref()?;
-    if entry.kind != "creature"
-        || !loaded.in_scope(at, Scope::Uses)
-        || !loaded.duplicates(at).is_empty()
-    {
+    if entry.kind != "creature" || !loaded.in_scope(at, Scope::Uses) || shares_id(root, at) {
         return None;
     }
     let index = app.lookup.index()?;
     let place = index.position(entry.id)?;
-    if index.entry_file(place) != library.note_file(at) {
-        return None;
-    }
     let changed = library.dirty() || library.disk.is_some();
     let unsaved = (changed && library.selected() == Some(at))
         .then(|| "Save or discard the creature’s changes first.".to_owned());
@@ -112,11 +119,11 @@ impl Offer {
 /// The acts in their order. The reader has its own switch for `Edit`.
 pub(super) fn offers(root: &SplatRoot, at: usize) -> Vec<Offer> {
     let (library, campaigns) = (&root.app.library, &root.app.campaigns);
-    let Some((note, loaded)) = library.loaded.as_ref().map(|all| (&all.notes[at], all)) else {
+    let Some(note) = library.loaded.as_ref().map(|all| &all.notes[at]) else {
         return Vec::new();
     };
     let held = library.page_locked();
-    let one_file = (!loaded.duplicates(at).is_empty()).then_some(OPEN_NEEDS_ONE_FILE);
+    let one_file = shares_id(root, at).then_some(OPEN_NEEDS_ONE_FILE);
     let mut offers = Vec::new();
     if note.owner.editable() && note.fault.is_none() {
         let held = held.filter(|_| library.selected() != Some(at));
