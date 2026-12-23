@@ -63,8 +63,6 @@ struct Tab {
     board: Board,
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
-    /// A reload of different bytes ends this set of card removals.
-    removals: Revision,
     selection: Option<String>,
     unreadable: bool,
     view: viewport::State,
@@ -75,7 +73,6 @@ impl Tab {
     fn new(board: Board) -> Self {
         Self {
             opened: board.revision(),
-            removals: board.revision(),
             board,
             acted: None,
             selection: None,
@@ -89,8 +86,8 @@ impl Tab {
         format!("{:?}", self.opened)
     }
 
-    fn removal_key(&self) -> String {
-        format!("removed/{:?}", self.removals)
+    fn removal_key(&self) -> Option<String> {
+        Some(format!("removed/{:?}", self.board.removal_history()?))
     }
 
     fn refresh(&mut self, outside: bool) -> Option<String> {
@@ -103,9 +100,6 @@ impl Tab {
             && !outside
         {
             return None;
-        }
-        if matches!(read, Ok(true)) {
-            self.removals = self.board.revision();
         }
         self.unreadable = read.is_err();
         let gone = |id: &String| self.board.card(id).is_none();
@@ -299,6 +293,7 @@ impl State {
     }
 
     fn resume(&mut self) {
+        self.reset();
         if let Some(tab) = self.tab_mut() {
             let card = tab.selection.as_ref().and_then(|id| tab.board.card(id));
             match card {
@@ -576,7 +571,6 @@ fn cancel(root: &mut SplatRoot) {
     }
     if temporary {
         state.resume();
-        state.reset();
     } else {
         state.select(state.tab().and_then(|tab| tab.selection.clone()));
     }
