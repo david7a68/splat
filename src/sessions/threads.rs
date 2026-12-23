@@ -232,7 +232,7 @@ impl Sessions {
                 change.patch(body).ok_or(ActFault::LineChanged)
             })
         });
-        let undo = match result {
+        let mut undo = match result {
             Ok(undo) => undo,
             Err(fault) => return refuse(self, fault.words()),
         };
@@ -244,10 +244,12 @@ impl Sessions {
         let act = format!("Undo {verb} thread");
         let entries = entries.iter().map(Uuid::to_string).collect::<Vec<_>>();
         self.thread_acts
-            .done(entries.join(" "), words, act, move |sessions| {
-                let undone = sessions.with_thread_note(session, |draft| undo.undo(draft));
-                sessions.wants_index_refresh |= undone.is_ok();
-                undone.map_err(|fault| fault.words().to_owned())
+            .swap(entries.join(" "), words, act, move |sessions| {
+                undo = sessions
+                    .with_thread_note(session, |draft| undo.undo(draft))
+                    .map_err(|fault| fault.words().to_owned())?;
+                sessions.wants_index_refresh = true;
+                Ok(())
             });
         true
     }

@@ -131,15 +131,16 @@ pub fn subtitle(entry: &Entry) -> String {
         }
         _ => category,
     };
-    if ["creature", "spell", "item"].contains(&entry.kind.as_str()) && !entry.flags.is_empty() {
-        format!(
-            "{} {} · {line}",
-            design::icons::WARN,
-            design::count(entry.flags.len(), "value not read", "values not read")
-        )
-    } else {
-        line
+    match values_not_read(entry) {
+        Some(words) => format!("{} {words} · {line}", design::icons::WARN),
+        None => line,
     }
+}
+
+pub fn values_not_read(entry: &Entry) -> Option<String> {
+    let count = entry.flags.len();
+    let read = ["creature", "spell", "item"].contains(&entry.kind.as_str());
+    (read && count > 0).then(|| design::count(count, "value not read", "values not read"))
 }
 
 pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
