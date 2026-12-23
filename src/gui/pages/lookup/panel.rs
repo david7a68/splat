@@ -494,11 +494,11 @@ fn result_line(
             .density(Density::Read)
             .on_click(show);
         room -= button.width(window);
-        let last = at + 1 == kinds.len();
-        let kept = if last {
+        // The last kind needs no room for the menu.
+        let kept = if at + 1 == kinds.len() {
             gpui::px(0.0)
         } else {
-            more(at > 0).width(window)
+            more(true).width(window)
         };
         if menu.is_none() && room >= kept {
             acts.push(button);
