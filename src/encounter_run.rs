@@ -4599,9 +4599,19 @@ mod tests {
                 let saved = open();
                 assert_eq!(saved.events().len(), 2);
                 assert_eq!(continue_blocked(saved.events(), true, earlier), None);
+                let played_fights = |saved: &Book| {
+                    saved
+                        .party_state(Some(played))
+                        .fights
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(played_fights(&saved), [earlier]);
                 run.redo();
                 tell(&mut book, &mut said, &mut run);
                 assert_eq!(last_play(open().events()), Some(run.id));
+                assert_eq!(played_fights(&open()), [earlier, run.id]);
                 assert_eq!(fs::read_to_string(&path).unwrap(), noted);
                 fs::write(&path, words).unwrap();
                 assert!(book.read_if_changed());

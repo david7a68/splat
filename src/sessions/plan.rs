@@ -266,7 +266,9 @@ pub(super) fn played_in(
 ) -> BTreeMap<Uuid, usize> {
     let mut played = BTreeMap::new();
     for event in events.iter().filter(|event| event.is_in(session)) {
-        let Some(run) = event.run else { continue };
+        let Some(run) = event.played_run() else {
+            continue;
+        };
         if carry && runs.unfinished_with_id(run).is_some() {
             continue;
         }
@@ -378,7 +380,8 @@ impl Rows {
         }
 
         let last = timeline::last_play(events);
-        let of_last = |event: &timeline::Event| event.is_in(note.session) && event.run == last;
+        let of_last =
+            |event: &timeline::Event| event.is_in(note.session) && event.played_run() == last;
         Self {
             list,
             changes,
@@ -771,7 +774,7 @@ impl Sessions {
         if book.unreadable().is_some() {
             rows.continues = None;
         }
-        let (xp, fights) = xp_in_note(body, &|id| super::rewards::is_played(book, id));
+        let (xp, fights) = xp_in_note(body, &|id| book.is_played_fight(id));
         if fights > 0 {
             let fights = crate::design::count(fights, "fight", "fights");
             let xp = crate::encounter_run::grouped_number(xp);

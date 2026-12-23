@@ -112,6 +112,11 @@ impl Event {
         }
     }
 
+    /// Undoing the start keeps the link if the DM wrote on the event.
+    pub fn played_run(&self) -> Option<Uuid> {
+        self.run.filter(|_| self.played_order > 0)
+    }
+
     fn has_fight_result(&self) -> bool {
         self.run.is_some() && !self.result.is_empty()
     }
@@ -204,7 +209,7 @@ pub fn party_state<'a>(played: impl Iterator<Item = (&'a Event, u64)>) -> PartyS
     let mut played: Vec<_> = played.collect();
     played.sort_by_key(|(event, _)| event.starting_hp_order());
     for (event, day) in played {
-        if let Some(run) = event.run {
+        if let Some(run) = event.played_run() {
             state.fights.push((run, event.label(day)));
         } else if event.kind == Kind::LongRest && event.restores {
             state = PartyState {
@@ -676,7 +681,7 @@ pub fn last_play(events: &[Event]) -> Option<Uuid> {
         .iter()
         .enumerate()
         .filter(|(_, event)| {
-            event.run.is_some() || (event.kind == Kind::LongRest && event.played_order > 0)
+            event.played_run().is_some() || (event.kind == Kind::LongRest && event.played_order > 0)
         })
         .max_by_key(|(at, event)| (event.played_order, *at))
         .and_then(|(_, event)| event.run)

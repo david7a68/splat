@@ -44,7 +44,7 @@ pub fn fights_that_keep_hp(
     let keeps = |event: &&Event| {
         event.kind == Kind::Encounter
             && event.is_in(session)
-            && event.run.is_some_and(|id| saved_runs.keeps_hp(id))
+            && event.played_run().is_some_and(|id| saved_runs.keeps_hp(id))
     };
     let kept = events.iter().filter(keeps);
     kept.map(|event| event.title.clone()).collect()
@@ -218,7 +218,7 @@ pub struct Book {
 #[derive(Clone)]
 struct RunUpdate {
     fact: RunFact,
-    previous: Option<String>,
+    previous_outcome: Option<String>,
     session: Option<Uuid>,
     played: bool,
     road: Option<Within>,
@@ -381,7 +381,9 @@ impl Shape {
             if let Some(run) = event.run {
                 shape.runs.entry(run).or_default().push(at);
             }
-            if event.run.is_some() || event.kind == Kind::Encounter {
+            if event.played_run().is_some()
+                || (event.run.is_none() && event.kind == Kind::Encounter)
+            {
                 shape.fought.extend(event.sessions());
             }
             if !event.marker.is_empty() {
@@ -951,6 +953,12 @@ impl Book {
             .get(at)
             .is_some_and(|event| event.id == id)
             .then_some(at)
+    }
+
+    pub fn is_played_fight(&self, id: &str) -> bool {
+        self.position(id)
+            .and_then(|at| self.events[at].played_run())
+            .is_some()
     }
 
     /// The places of a run's events, and the events.
@@ -1630,7 +1638,7 @@ impl Book {
     pub fn record_run(&mut self, fact: &RunFact, session: Option<Uuid>, played: bool) {
         self.record_update(RunUpdate {
             fact: fact.clone(),
-            previous: None,
+            previous_outcome: None,
             session,
             played,
             road: None,
@@ -1646,7 +1654,7 @@ impl Book {
         if alone && (self.unsaved() || self.unreadable().is_some()) {
             // A retry reads the saved round, even after several unsaved turns.
             if let Some(old) = waiting.filter(|old| old.fact.id == update.fact.id) {
-                update.previous = old.previous;
+                update.previous_outcome = old.previous_outcome;
             }
             self.run = Some(update);
         }
@@ -1668,7 +1676,10 @@ impl Book {
         let previous = before.filter(|old| old.id == fact.id || Some(old.id) == fact.copied_from);
         self.record_update(RunUpdate {
             fact: fact.clone(),
-            previous: previous.map(RunFact::result),
+            previous_outcome: previous.and_then(|old| match &old.state {
+                RunState::Ended(outcome) => Some(outcome.clone()),
+                _ => None,
+            }),
             session,
             played,
             road: road.cloned(),
@@ -1698,12 +1709,18 @@ impl Book {
             if setup && event.played_order == 0 {
                 return;
             }
-            let replace = (setup || event.result != result)
-                && piece.can_update_result(update.previous.as_deref());
-            if setup && replace && self.story.duplicate_id(&event.id).is_none() {
+            let automatic = if setup || event.result != result {
+                piece.automatic_result(update.previous_outcome.as_deref())
+            } else {
+                None
+            };
+            if setup
+                && let Some(old) = automatic
+                && self.story.duplicate_id(&event.id).is_none()
+            {
                 // A line written by hand can be in the piece without being a field.
                 let mut plain = new_event(event.id.clone());
-                plain.result = update.previous.unwrap_or_default();
+                plain.result = old.to_owned();
                 plain.played_order = event.played_order;
                 plain.within.clone_from(&event.within);
                 let mut generated = Story::default();
@@ -1721,6 +1738,7 @@ impl Book {
             } else {
                 (update.played || event.played_order == 0) && event.record_play(session, next)
             };
+            let replace = automatic.is_some();
             if replace {
                 event.result = result;
             }
@@ -2153,7 +2171,8 @@ mod tests {
 
     #[test]
     fn a_fight_records_itself_and_keeps_what_the_dm_wrote() {
-        let session = Some(Uuid::from_u128(1));
+        let session_id = Uuid::from_u128(1);
+        let session = Some(session_id);
         let campaign = Campaign::new(Some(STORY));
         let mut book = campaign.book();
         let ended = fact(RunState::Ended("Party won".into()));
@@ -2204,55 +2223,82 @@ mod tests {
         let result = "  - Result: Round 3\n";
         let note = "  - The orcs fled.\n";
         let other = "  - Result: The orcs fled.\n";
-        for (written, automatic) in [
-            (before.clone(), true),
-            (before.replace(result, other), false),
+        let named = "  - Result: Party won, round 1\n";
+        for (file, old, automatic) in [
+            (before.clone(), named, false),
+            (before.clone(), result, true),
+            (before.clone(), "  - Result: Round 2\n", true),
+            (before.clone(), "  - Result: Ended in round 1\n", true),
             (
-                before.replace(result, &format!("{result}    - The orcs fled.\n")),
+                before.clone(),
+                "  - Result: Party won with losses, round 3\n",
                 false,
             ),
-            (before.replace(result, &format!("\n{result}")), true),
-            (format!("{before}{note}"), true),
-            (before.replace(result, &format!("{note}{result}")), true),
-            (before.replace(result, &format!("{other}{result}")), false),
+            (before.clone(), other, false),
+            (
+                before.replace(result, &format!("{result}    - The orcs fled.\n")),
+                result,
+                false,
+            ),
+            (before.replace(result, &format!("\n{result}")), result, true),
+            (format!("{before}{note}"), result, true),
+            (
+                before.replace(result, &format!("{note}{result}")),
+                result,
+                true,
+            ),
+            (
+                before.replace(result, &format!("{other}{result}")),
+                result,
+                false,
+            ),
             (
                 format!("{before}\n- Event: **Copy** ^{id}\n  - Notes: Keep me.\n"),
+                result,
                 true,
             ),
         ] {
-            for (change, after) in [
-                (&setup, ""),
-                (&next, "  - Result: Round 4\n"),
-                (&ended, "  - Result: Party won, round 3\n"),
-            ] {
-                campaign.write(&before);
-                let mut book = campaign.book();
-                campaign.write(&written);
-                assert!(book.read_if_changed());
-                book.record_change(Some(&running), change, session, None);
-                book.save();
-                let mut expected = if automatic {
-                    written.replace(result, after)
-                } else {
-                    written.clone()
-                };
-                if change == &setup {
-                    expected = if written == before {
-                        STORY.into()
+            let written = file.replace(result, old);
+            for previous in [Some(&running), Some(&ended), None] {
+                let automatic = automatic || (old == named && previous == Some(&ended));
+                for (change, after) in [
+                    (&setup, ""),
+                    (&next, "  - Result: Round 4\n"),
+                    (&ended, "  - Result: Party won, round 3\n"),
+                ] {
+                    campaign.write(&before);
+                    let mut book = campaign.book();
+                    campaign.write(&written);
+                    assert!(book.read_if_changed());
+                    book.record_change(previous, change, session, None);
+                    book.save();
+                    let mut expected = if automatic {
+                        written.replace(old, after)
                     } else {
-                        expected.replace(" order=1", if automatic { "" } else { " order=0" })
+                        written.clone()
                     };
-                    if written != before && automatic {
-                        assert_eq!(get(&book, &id).result, "");
+                    if change == &setup {
+                        expected = if file == before && automatic {
+                            STORY.into()
+                        } else {
+                            expected.replace(" order=1", if automatic { "" } else { " order=0" })
+                        };
+                        if file != before && automatic {
+                            assert_eq!(get(&book, &id).result, "");
+                        }
                     }
-                }
-                assert_eq!(campaign.read(), expected, "{change:?} on {written}");
-                let mut reopened = campaign.book();
-                assert_eq!(reopened.events, book.events);
-                if change == &setup && !automatic {
-                    reopened.record_change(Some(&setup), &running, session, None);
-                    reopened.save();
-                    assert_eq!(campaign.read(), written, "restart with the DM’s Result");
+                    assert_eq!(campaign.read(), expected, "{change:?} on {written}");
+                    let mut reopened = campaign.book();
+                    assert_eq!(reopened.events, book.events);
+                    if change == &setup {
+                        assert_eq!(last_play(&reopened.events), None);
+                        assert!(!reopened.shape().fought(session_id));
+                    }
+                    if change == &setup && !automatic {
+                        reopened.record_change(Some(&setup), &running, session, None);
+                        reopened.save();
+                        assert_eq!(campaign.read(), written, "restart with the DM’s Result");
+                    }
                 }
             }
         }

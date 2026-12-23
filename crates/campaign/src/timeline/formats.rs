@@ -508,23 +508,30 @@ pub struct Piece {
 impl Piece {
     /// Splat owns only the single Result line it wrote. A second field can
     /// hide the first one's words in the parsed event.
-    pub fn can_update_result(&self, previous: Option<&str>) -> bool {
-        let result = &self.event.result;
-        if !result.is_empty() && Some(result.as_str()) != previous {
-            return false;
-        }
+    pub fn automatic_result(&self, previous_outcome: Option<&str>) -> Option<&str> {
+        let result = self.event.result.as_str();
         let (rows, ..) = rows(&self.words);
-        let Some(row) = rows.first() else {
-            return false;
-        };
-        let mut fields = row.owned(Field::Result);
-        match fields.next() {
-            None => result.is_empty(),
-            Some(line) => {
-                fields.next().is_none()
-                    && (result.is_empty() || line.value.strip_prefix("  - Result: ") == previous)
-            }
+        let mut fields = rows.first()?.owned(Field::Result);
+        let line = fields.next();
+        if fields.next().is_some() {
+            return None;
         }
+        if result.is_empty() {
+            return Some(result);
+        }
+        if line?.value.strip_prefix("  - Result: ")? != result {
+            return None;
+        }
+        let (words, round) = result.rsplit_once(' ')?;
+        if round.parse::<u64>().ok()?.to_string() != round {
+            return None;
+        }
+        // Sync or a missed save can leave the Timeline several rounds behind.
+        let automatic = matches!(words, "Round" | "Ended in round")
+            || previous_outcome.is_some_and(|outcome| {
+                !outcome.trim().is_empty() && words.strip_suffix(", round") == Some(outcome)
+            });
+        automatic.then_some(result)
     }
 }
 

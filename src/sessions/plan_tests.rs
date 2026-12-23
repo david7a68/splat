@@ -424,7 +424,8 @@ impl Road {
             let id = book.add(Kind::Encounter, session);
             let event = book.event_mut(&id).unwrap();
             event.title = fight.name.clone();
-            event.run = Some(Uuid::from_u128(run));
+            event.run = Some(Uuid::from_u128(run.into()));
+            event.record_play(session, run);
         }
         book.touch();
         book.save();
