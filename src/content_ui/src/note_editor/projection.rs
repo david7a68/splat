@@ -1,6 +1,6 @@
 //! The words that the open text area shows are the Markdown without its marks. A gap collapses marks
 //! to one caret stop, and a pair keeps two marks together when an edit crosses one of them.
-use super::{comments, floor_boundary, line_end, line_start, parse, replaced_text};
+use super::{comments, floor_boundary, line_start, parse, replaced_text};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use std::ops::Range;
 
@@ -570,7 +570,8 @@ impl Marks {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         let mut inlines: Vec<Pair> = Vec::new();
-        let (mut quoted_to, mut items) = (0, 0_usize);
+        let (mut quoted_to, mut items, mut broke) = (0, 0_usize, false);
+        let mut texts = Vec::new();
         let mut table = false;
         let events = parse(words);
         if seat.is_none() {
@@ -631,20 +632,28 @@ impl Marks {
                 *inner = inner.start.min(range.start)..range.end;
             }
             let raw = &words[range.clone()];
+            if let Event::Text(_) | Event::Code(_) | Event::Html(_) | Event::InlineHtml(_) = event {
+                texts.push(range.start);
+            }
             // The depth of an item is the indent of its lines, so the blanks before them are a mark.
-            let first = match event {
-                Event::Start(Tag::Paragraph | Tag::Heading { .. }) => Some(range.start),
-                Event::SoftBreak | Event::HardBreak => {
-                    let next = words.get(line_end(words, range.start) + 1..);
-                    next.map(|next| words.len() - next.trim_start_matches([' ', '\t', '>']).len())
-                }
-                _ => None,
-            };
-            if let Some(first) = first.filter(|_| items > 0) {
-                let line = line_start(words, first);
-                let other = words[line..first].trim_matches([' ', '\t', '>']);
-                if other.is_empty() {
-                    marks.prefixes.push(line..first);
+            let block = matches!(
+                event,
+                Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::BlockQuote(_))
+            );
+            let after_break = std::mem::replace(
+                &mut broke,
+                matches!(event, Event::SoftBreak | Event::HardBreak),
+            );
+            if items > 0 && (block || after_break) {
+                let line = line_start(words, range.start);
+                let before = &words[line..range.start];
+                // The parser starts an escaped letter after its escape.
+                let before = before.strip_suffix('\\').unwrap_or(before);
+                let marked = before.trim_end_matches([' ', '\t']);
+                if marked.trim_matches([' ', '\t', '>']).is_empty() {
+                    marks
+                        .prefixes
+                        .push(line + marked.len()..line + before.len());
                 }
             }
             match event {
@@ -739,6 +748,12 @@ impl Marks {
                 _ => {}
             }
         }
+        // A mark holds no word: it ends where the parser starts the text of its line.
+        for mark in &mut marks.prefixes {
+            let first = texts.get(texts.partition_point(|at| *at < mark.start));
+            mark.end = first.map_or(mark.end, |first| mark.end.min(*first));
+        }
+        marks.prefixes.retain(|mark| !mark.is_empty());
         if let Some(c) = comments {
             marks.comments.extend(
                 c.comments()
@@ -772,6 +787,17 @@ mod tests {
             ("one\n## **two**", "\n", " ", "one **two**"),
             ("> a\n> ## %%no%%[b](c)", "\n", " ", "> a %%no%%[b](c)"),
             ("> one\n> two", "one\n", "start\n", "> start\n> two"),
+            // A `>` or a `#` that the parser reads as text is a word.
+            ("- Roll\n      >= 10", "\n", "", "- Roll>= 10"),
+            ("Roll\n    >= 10", "\n", "", "Roll    >= 10"),
+            ("> Roll\n>      >= 10", "\n", "", "> Roll>= 10"),
+            (
+                "> ```\n> a\n> > b\n> ```",
+                "a\n",
+                "c",
+                "> ```\n> c> b\n> ```",
+            ),
+            ("Roll\n\n#gate\n---", "\n\n", " ", "Roll #gate\n---"),
             ("one\n## two", "one\n", "", "## two"),
             ("```\na\n> b\n```", "a\n", "c", "```\nc> b\n```"),
             ("**Mara Ash**", "Mara", "", " **Ash**"),
@@ -835,6 +861,7 @@ mod tests {
             ("- one\n    - *two*", 12, "two"),
             ("****", 0, "****"),
             ("- Ash\n  oak\n  - Elm", 2, "Ash\noak\n  - Elm"),
+            ("- Ash\n  \\> oak", 2, "Ash\n\\> oak"),
             ("- Ash\n\n  > oak\n  > elm", 7, "oak\nelm"),
             ("> - Ash\n>\n>   oak\n>   elm", 10, "oak\nelm"),
             ("Ash\n  oak", 0, "Ash\n  oak"),

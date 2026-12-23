@@ -2954,10 +2954,10 @@ its own caret, folds, find and Source.
 caret, with the same type, edge and width. A heading, emphasis, a code span and a link label keep their look
 while the DM types. The marks of a list item or a quote stay in their column, and every paragraph of an
 item has the indent of its depth. Each source line keeps its place, and one empty line beside a heading is
-the space of that heading. The rows keep their heights while the pointer is held, and blocks that a selection
-opens together keep the height they had. Code blocks, HTML, managed data and rules open as source. A block that
-Splat manages is one muted line (`⋯ Splat data`) until the caret enters it. An empty note says
-`Nothing written yet. Type [[ to link a note, or / for commands.`
+the space of that heading. The rows keep their heights while the pointer is held, and a selection moves
+nothing below it as long as its text fits in the height of its blocks. Code blocks, HTML, managed data and
+rules open as source. A block that Splat manages is one muted line (`⋯ Splat data`) until the caret enters it.
+An empty note says `Nothing written yet. Type [[ to link a note, or / for commands.`
 
 **Source.** Ctrl+E switches the focused editor between formatted text and Markdown and keeps the caret, the
 selection and the scroll position. Source has no previews; it uses the Reader's type with faint marks.

@@ -353,6 +353,9 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         // The indent of an item's line is no words: it goes with its line break.
         ("- First\n\n  ‸second", "backspace", "- First\n‸  second"),
         ("- First\n  ‸second", "backspace", "- First‸second"),
+        // A `>` that is text is a word, and it stays.
+        ("- Roll‸\n      >= 10 wins", "delete", "- Roll‸>= 10 wins"),
+        ("Roll‸\n    >= 10 wins", "delete", "Roll‸    >= 10 wins"),
         ("- ash\n\t+ birch‸", "enter", "- ash\n\t+ birch\n\t+ ‸"),
         ("- > ‸", "enter", "- ‸"),
         ("> a‸\n> b", "enter", "> a\n> ‸\n> b"),
@@ -2042,7 +2045,8 @@ fn tables_by_the_mouse() {
     let (from, end) = (bench.selection().start, bench.of(" | Bell"));
     let side = bench.cell_at("Bell") - point(px(0.), px(6.));
     bench.drag(gate, side);
-    assert!(from < end && bench.selection() == (from..end));
+    assert!(bench.of("gate |") < from && from < end);
+    assert_eq!(bench.selection(), from..end);
     bench.click_at_count(gate, 1);
     bench.click_at_count(gate, 2);
     bench.press("ctrl-b");
