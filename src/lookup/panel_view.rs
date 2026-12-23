@@ -564,6 +564,12 @@ impl Lookup {
     pub fn take_tracker_focus(&mut self) -> Option<(Uuid, String)> {
         self.here.tracker_focus.take()
     }
+
+    pub fn reading_tracker_history(&self) -> bool {
+        self.drawn() && !self.on_trackers() && matches!(self.showing(), Showing::Entry(_))
+            && matches!(self.here.trail.peek(Step::Back).map(|v| &v.shown),
+                Some(Shown::Tracker(note, _)) if self.current_id() == Some(*note))
+    }
 }
 
 /// What the reader shows, and the way back.

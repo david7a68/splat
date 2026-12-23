@@ -21,6 +21,7 @@ use gpui::{
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, point, prelude::*, px,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 const HERE: AskedIn = AskedIn::Trackers;
@@ -56,6 +57,7 @@ impl State {
 #[derive(Default)]
 struct Hold {
     scroll: ScrollHandle,
+    visible: RefCell<HashSet<NoticeRef>>,
     top: Cell<Pixels>,
     pressed: Cell<bool>,
     /// Above zero: blank room above the notices. Below: how far a view that is too short scrolls.
@@ -187,6 +189,10 @@ pub(crate) fn toggle(root: &mut SplatRoot) {
         state.jump = None;
         state.hold.spare.take();
         state.resume.set(root.app.lookup.on_trackers());
+        if state.resume.get() && root.app.trackers.due() > 0 {
+            state.find.clear();
+            state.hold = Rc::default();
+        }
     }
 }
 
@@ -356,15 +362,50 @@ fn render_body(
         .children(drafts)
         .child(body);
     let content = content.when(spare < px(0.0), |all| all.min_h(view.height - spare));
+    let heading = due_heading(root, cx);
     let column = kit::scroll_column("trackers-scroll", content).tracked(&hold.scroll);
     let column = column.ruled(footer.is_empty());
     let footer = kit::panes::message_footer("trackers-scroll", footer);
     kit::v_flex()
         .size_full()
+        .children(heading.map(|line| line.px(sides)))
         .child(div().flex_1().min_h_0().child(column))
         .children(footer.map(|footer| footer.px(sides)))
         .children(add)
         .into_any_element()
+}
+
+/// Keep the same height while the DM scrolls. Show the first notice whose
+/// words are out of view, including notices hidden by a search.
+fn due_heading(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
+    let due = &root.app.trackers.due_rows;
+    if due.is_empty() {
+        return None;
+    }
+    let hold = root.pages.trackers.hold.clone();
+    let visible = hold.visible.take();
+    let hidden = due.iter().find(|row| !visible.contains(&row.notice.id));
+    let mut line = kit::h_flex()
+        .flex_none()
+        .gap(S)
+        .h(Density::Read.control())
+        .child(kit::text::group_label("Due", due.len()).flex_none());
+    if let Some(row) = hidden {
+        let words = format!("{} is due", row.short);
+        let id = row.notice.id.clone();
+        let show = kit::Button::quiet("trackers-show-due", "Show")
+            .density(Density::Read)
+            .hint(words.clone())
+            .on_click(kit::clicked(cx, move |root| show(root, Some(id.clone()))));
+        line = line
+            .child(kit::text::one_line(Type::Body, colors().text, words).min_w_0().flex_1())
+            .child(show);
+    }
+    Some(line.child(kit::on_paint(move |_, window, _| {
+        if *hold.visible.borrow() != visible {
+            kit::refresh_next_frame(window);
+        }
+    })))
 }
 
 fn setup(
@@ -493,10 +534,6 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         })
         .collect();
     let first = paused.is_none();
-    if !due.is_empty() {
-        let heading = kit::group_heading("Due", due.len(), first);
-        column = column.child(heading.when(first, |heading| heading.pt(S)));
-    }
     for (at, row) in due.iter().enumerate() {
         let jump = jump.as_ref() == Some(&row.notice.id);
         let day = rules.day_marks.iter().find(|day| day.key == row.notice.key);
@@ -639,7 +676,16 @@ fn due_row(
         }
         focus
     };
-    let words = kit::body_text(row.under_heading.as_ref().unwrap_or(&row.words).clone());
+    let hold = view.state.hold.clone();
+    let notice = row.notice.id.clone();
+    let words = kit::body_text(row.under_heading.as_ref().unwrap_or(&row.words).clone())
+        .relative()
+        .child(kit::on_prepaint(move |bounds, _, _| {
+            let view = hold.scroll.bounds();
+            if bounds.top() >= view.top() && bounds.bottom() <= view.bottom() {
+                hold.visible.borrow_mut().insert(notice);
+            }
+        }));
     let results = |lines: &[String]| {
         let lines = lines.iter().cloned().map(kit::body_text);
         kit::v_flex().pl(L).children(lines)
@@ -852,7 +898,7 @@ impl View<'_> {
                     None => div().flex_none().w(Density::Read.control()),
                 });
             let wrong = self.asking.is_some_and(|ask| {
-                ask.invalid && matches!(&ask.asked, Asked::Value(at) if at.tracker == key && at.line.as_deref() == *line)
+                ask.invalid() && matches!(&ask.asked, Asked::Value(at) if at.tracker == key && at.line.as_deref() == *line)
             });
             block = block.child(line_row).children(wrong.then(number_help));
             if !def.quick.is_empty() {
@@ -956,7 +1002,7 @@ impl View<'_> {
                 let field = number_field(id, ask, cx).focus(self.focus_field);
                 let width = width.unwrap_or_default();
                 let words = &reference.label;
-                return amount_in_place(window, words, field, width, ask.invalid, self.focus_field);
+                return amount_in_place(window, words, field, width, ask.invalid(), self.focus_field);
             }
             let focus = self.state.stop(&id, window, cx);
             let button = kit::Button::secondary(id, label)
@@ -978,6 +1024,7 @@ impl View<'_> {
 }
 
 fn number_field(id: ElementId, ask: &Asking, cx: &Context<SplatRoot>) -> kit::TextField {
+    let owner = ask.asked.clone();
     kit::TextField::new(id, ask.typed.clone())
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.trackers.set_typed(&HERE, words)
@@ -989,5 +1036,9 @@ fn number_field(id: ElementId, ask: &Asking, cx: &Context<SplatRoot>) -> kit::Te
         .on_escape(kit::on_act(cx, |root| {
             root.app.trackers.end_asking(&HERE, false)
         }))
-        .on_blur(kit::on_act(cx, |root| root.app.trackers.blur_asking(&HERE)))
+        .on_blur(kit::on_act(cx, move |root| {
+            if root.app.trackers.asking(&HERE).is_some_and(|ask| ask.asked == owner) {
+                keep_place(root).blur_asking(&HERE);
+            }
+        }))
 }

@@ -25,8 +25,14 @@ pub struct Asking {
     pub asked: Asked,
     pub typed: String,
     pub(super) original: String,
-    pub invalid: bool,
+    pub(super) state: InputState,
     pub(super) from: AskedIn,
+}
+
+pub(super) enum InputState {
+    Editing,
+    Invalid,
+    Refused,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +42,10 @@ pub enum Asked {
 }
 
 impl Asking {
+    pub fn invalid(&self) -> bool {
+        matches!(self.state, InputState::Invalid)
+    }
+
     pub(super) fn still_shown(&self, rules: &Rules) -> bool {
         if self.asked.owner(rules) != Some(self.note) {
             return false;

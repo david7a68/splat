@@ -586,7 +586,7 @@ impl Trackers {
             asked,
             original: typed.clone(),
             typed,
-            invalid: false,
+            state: view::InputState::Editing,
             from: from.clone(),
         });
     }
@@ -602,15 +602,23 @@ impl Trackers {
     pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
         if let Some(asking) = self.asking.as_mut().filter(|asking| asking.from == *from) {
             words.clone_into(&mut asking.typed);
-            asking.invalid = false;
+            asking.state = view::InputState::Editing;
         }
     }
 
-    /// Leaving the field closes it only while nothing was typed.
+    /// A changed value is an edit. An action still needs Enter. A refused
+    /// write waits for an explicit retry, even when the panel closes.
     pub fn blur_asking(&mut self, from: &AskedIn) {
-        let untouched = |asking: &mut Asking| !asking.invalid && asking.typed == asking.original;
-        self.asking
-            .take_if(|asking| asking.from == *from && untouched(asking));
+        let Some(asking) = self.asking(from) else { return };
+        if !matches!(asking.state, view::InputState::Editing) {
+            return;
+        }
+        if asking.typed == asking.original {
+            self.end_asking(from, false);
+        } else if matches!(asking.asked, Asked::Value(_)) {
+            self.end_asking(from, true);
+            self.focus_asking = false;
+        }
     }
 
     /// Enter applies the number, and keeps the field when nothing was recorded. Escape closes it.
@@ -638,7 +646,11 @@ impl Trackers {
             }
         };
         if !done && asking.still_shown(&self.rules) {
-            asking.invalid = amount.is_none();
+            asking.state = if amount.is_none() {
+                view::InputState::Invalid
+            } else {
+                view::InputState::Refused
+            };
             self.focus_asking = true;
             self.asking = Some(asking);
         }
