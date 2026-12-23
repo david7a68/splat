@@ -439,6 +439,13 @@ impl Sessions {
         self.interrupted = Some(Interrupted { run, owner });
     }
 
+    /// The interrupted fight goes on in a copy of its file, which has its own id.
+    pub fn adopt_run_file(&mut self, previous: Uuid, current: Uuid) {
+        if let Some(of) = self.interrupted.as_mut().filter(|of| of.run == previous) {
+            of.run = current;
+        }
+    }
+
     pub fn run_destination(&self) -> Option<Uuid> {
         if let EventTarget::Interrupted(owner) = self.events_to {
             return owner;

@@ -650,6 +650,7 @@ impl Splat {
             for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
                 reader.adopt_run_file(campaign.id, previous, run.id());
             }
+            self.sessions.adopt_run_file(previous, run.id());
         }
         Some(result)
     }

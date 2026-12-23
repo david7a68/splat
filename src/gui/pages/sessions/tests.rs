@@ -5,11 +5,13 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::Page;
+use crate::encounter_run::Run;
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::theme::TypeFace;
 use crate::recording::Health;
 use gpui::px;
+use splat_campaign::file_batch::outside;
 use splat_content_ui::note_template::Date;
 
 const TITLE: &str = "Ash on the Road";
@@ -3600,11 +3602,18 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.open_session(ferry);
     shell.click_through(&switch[..2]);
     shell.click("Resume fight");
-    let run = shell.read_run(|run| run.id());
     let mut shell = shell.reopen(name);
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");
     assert_eq!(shell.explicit_play(), None);
+    // It keeps it in a copy of its file too.
+    let (file, run) = shell.read_run(|run| (run.path().unwrap().to_owned(), run.id()));
+    outside::write(&file, std::fs::read_to_string(&file).unwrap() + "\n").unwrap();
+    shell.click("Next turn");
+    assert!(shell.poll_until(100, |shell| shell.read_run(Run::has_disk_conflict)));
+    shell.click("Save as a new file");
+    let copy = shell.read_run(|run| run.id());
+    assert_ne!(copy, run);
     // It keeps it too when the DM takes its end back, and the way back to its play stays.
     for undo in [true, false] {
         shell.click_through(&["End fight…", "id:run-end-confirm"]);
@@ -3614,7 +3623,7 @@ fn resume_play_respects_the_fight_and_the_recording() {
             assert_eq!(destination, ferry, "the end is taken back");
         }
         let mut events = timeline_events(&mut shell).into_iter();
-        let event = events.find(|event| event.run == Some(run)).unwrap();
+        let event = events.find(|event| event.run == Some(copy)).unwrap();
         assert!(event.is_in(ferry) && !event.is_in(station));
         let offer = shell.read_app(|app| app.sessions.resume_offer().map(|place| place.session));
         assert_eq!(offer, ferry);
