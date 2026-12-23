@@ -831,6 +831,9 @@ impl<V: 'static> Keys<V> {
             } else if !list.focus_handle(cx).is_focused(window) {
                 return;
             }
+            if event.is_held && event.keystroke.key == "enter" {
+                return cx.stop_propagation();
+            }
             if keys.on_key(view, &event.keystroke, from_field, window, cx) {
                 cx.stop_propagation();
                 cx.notify();

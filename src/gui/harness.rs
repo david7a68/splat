@@ -1407,6 +1407,16 @@ impl Shell {
         self.after_dispatch(sent);
     }
 
+    /// An OS repeat after key_down, even if the first press moved focus.
+    pub(crate) fn repeat_key(&mut self, key: &str) {
+        let sent = self.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: self.key(key),
+            is_held: true,
+            prefer_character_input: false,
+        }));
+        self.after_dispatch(sent);
+    }
+
     pub(crate) fn key_up(&mut self, keystroke: &str) {
         let sent = self.release_key(self.key(keystroke));
         self.after_dispatch(sent);

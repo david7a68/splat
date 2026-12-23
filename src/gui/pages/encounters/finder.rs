@@ -74,10 +74,11 @@ pub(super) fn render(
 ) -> AnyElement {
     let focus = std::mem::take(&mut root.app.encounters.focus_search);
     let state = &mut root.pages.encounters.finder;
-    let focus = focus || (beside && matches!(state.reading, Some((Reading::Result, _))));
-    if focus {
+    let widened = beside && matches!(state.reading, Some((Reading::Result, _)));
+    if focus || widened {
         state.reading = None;
     }
+    let focus = focus || (widened && reader_has_focus(window));
     if !beside && state.reading.is_some() {
         return reader(root, roster, window, cx);
     }
@@ -441,6 +442,12 @@ fn result(
         None => stats(row),
     };
     let key = result_id(row);
+    let locate = move |root: &mut SplatRoot| {
+        use kit::RowIds as _;
+        let at = index(root, roster).row_of(&key)?;
+        Some((result_keys(roster, found(root, roster).rows.len()), at))
+    };
+    let inspect = locate.clone();
     let link = inspect_link(
         name_id(format!("result-read:{id}")),
         row.name.clone(),
@@ -448,9 +455,8 @@ fn result(
         window,
         cx,
         move |root| {
-            use kit::RowIds as _;
-            let at = index(root, roster).row_of(&key)?;
-            result_keys(roster, found(root, roster).rows.len()).set_active(root, at);
+            let (keys, at) = inspect(root)?;
+            keys.set_active(root, at);
             Some(Reading::Result)
         },
     );
@@ -496,8 +502,10 @@ fn result(
             .key_when("Enter", active && row.unavailable.is_none())
             .focus_handle(&focus)
             .blocked(row.unavailable.clone())
-            .on_click(page_act(cx, move |page| {
-                page.add_creature(roster, id, false)
+            .on_click(cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+                if let Some((keys, at)) = locate(root) {
+                    keys.act(root, at, window, cx);
+                }
             }));
         let mut add = div().id(name_id(format!("xp:{id}"))).relative().child(add);
         if let Some(hint) = hint.map(SharedString::from) {
@@ -624,12 +632,23 @@ pub(super) fn row_link(
 
 const READER: &str = "CreatureReader";
 
-pub(crate) fn escape_reader(root: &mut SplatRoot, window: &Window) -> bool {
-    if !window
+fn reader_has_focus(window: &Window) -> bool {
+    window
         .context_stack()
         .iter()
         .any(|key| key.contains(READER))
-    {
+}
+
+pub(crate) fn escape_reader(root: &mut SplatRoot, window: &Window) -> bool {
+    // Selecting text gives focus to the page. Its Results button is still on screen.
+    let shown = root
+        .pages
+        .encounters
+        .finder
+        .reading
+        .as_ref()
+        .is_some_and(|(_, back)| back.is_rendered(window));
+    if !(reader_has_focus(window) || shown && root.focus.is_focused(window)) {
         return false;
     }
     back_to_results(root);
