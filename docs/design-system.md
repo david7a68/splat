@@ -2687,26 +2687,30 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Shift+Enter is always a plain line break.
 - Words typed on the line under a list, a quote or a table are a paragraph: a blank line goes in with the first
   letter. A line that starts as a new item, quote or table row goes on with the block.
-- Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes
-  it a paragraph. An item that cannot move out becomes a paragraph where it is. When other lines would change with
-  it, nothing changes, and the editor says so. Backspace never takes one letter of a hidden mark.
-- Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. Elsewhere they move the
-  keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and Ctrl+[ also nest. Where Markdown
-  cannot hold an empty item one level in, formatted text draws it there and writes it with the first words, typed
-  or pasted. The lines after them get the same indent. A caret move, a press outside the note, Source and a change
-  of the file put the item back.
+- Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes it
+  a paragraph. An item that cannot move out becomes a paragraph where it is. When other lines would change with it,
+  nothing changes, and the editor says so. Backspace never takes one letter of a hidden mark.
+- Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. An item does not move out
+  while the next items of its list would become its children: select them too. Elsewhere the two keys move the
+  keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and Ctrl+[ also nest. Where Markdown cannot
+  hold an empty item one level in, formatted text draws it there and writes it with the first words, typed or
+  pasted. A space before those words changes nothing. The lines after them get the same indent. A caret move, a
+  press outside the note, Source and a change of the file put the item back.
 - Ctrl+B and Ctrl+I put the style on the selected words or take it away. Without a selection they switch it on for
-  the words typed next, over spaces, until the same key, a caret move or Enter. A hint shows the style at the
-  caret before the first letter. Pasted words do not take it. When the words cannot take the style, the editor
-  says so.
+  the words typed next, over spaces, until the same key, a caret move or Enter. A hint shows the style at the caret
+  before the first letter. Pasted words do not take it, and stay out of a style that the DM ended. When the words
+  cannot take the style, the editor says so.
 - `*`, `_`, `` ` ``, `~`, `[`, `(` and `"` typed over words on one line go around exactly those words, which stay
-  selected. A mark that would show as a letter, cut a style or change the target of a link changes nothing, and
-  the editor says so. `[` a second time, with nothing between, opens the link picker for them, as Ctrl+K does.
+  selected. They never take the place of the words. A mark over several lines or a hidden comment, or one that would
+  change other words, a style or a link, changes nothing, and the editor says why. `[` a second time, with nothing
+  between, opens the link picker for them, as Ctrl+K does.
 - Ctrl+Z and Ctrl+Shift+Z step through the draft's edits over all blocks. A pause of 1.5 seconds, a space after
   80 bytes, or a paste starts a new step. An act of the app on the note ends that history.
 
-A key that adds marks acts only when the Reader then draws the declared change and nothing else
-(`kit::markdown::keys`). So no key changes the target of a link or turns a paragraph into code.
+A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
+the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
+that it had. `splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and
+the editor says why.
 
 **Selection and clipboard.** A drag selects over blocks; a second press takes words and a third lines. A drag
 scrolls the note at its edge. In formatted text a selection over drawn blocks takes both marks of a pair, or

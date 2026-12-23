@@ -266,21 +266,6 @@ impl NoteState {
         (input.value(), selection)
     }
 
-    pub(super) fn insert(model: &mut NoteModel, words: &str) -> Option<Edit> {
-        model.cancel_style();
-        let view = model.display()?;
-        let range = view.selection.range();
-        let end = range.start + words.len();
-        let mut text = view.text.to_owned();
-        text.replace_range(range.clone(), words);
-        let taken = model.take_display(&text, ViewSelection::of(end..end, false), Some(range));
-        let Taken::Edited(mut edit) = taken else {
-            return None;
-        };
-        edit.joining = Joining::Alone;
-        Some(edit)
-    }
-
     pub(super) fn edited(&mut self, edit: Option<Edit>) -> bool {
         let made = edit.is_some();
         self.edits.extend(edit);
@@ -596,21 +581,25 @@ impl Ed<'_, '_> {
             self.sync(None);
             return self.type_over(text.get(typed).unwrap_or_default());
         }
-        if replaced.as_ref().is_some_and(|range| !range.is_empty())
-            && let Some(mark) = text.get(typed)
-            && self.surround(mark)
-        {
-            return;
-        }
-        match self.model.take_display(&text, selection, replaced) {
+        let shown = (self.model.revision(), before);
+        match self.model.type_display(&text, selection, replaced) {
             Taken::Edited(edit) => {
                 self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
-                self.words = SharedString::from(self.model.source().to_owned());
                 self.edits.push(edit);
                 self.pointer = Pointer::Idle;
                 self.last_click = None;
                 self.escape_armed = false;
                 self.reveal_caret();
+                self.show(shown, None);
+            }
+            Taken::Linked(edit) => {
+                self.edits.push(edit);
+                self.show(shown, None);
+                self.links_selection(false);
+            }
+            Taken::Refused(reason) => {
+                self.show(shown, None);
+                self.say_at_caret(reason);
             }
             _ if self.model.selection() != before => {
                 self.reveal_caret();
@@ -618,25 +607,6 @@ impl Ed<'_, '_> {
             }
             _ => {}
         }
-    }
-
-    /// A mark typed over selected words goes around them, or nowhere. `[[` links them, as Ctrl+K
-    /// does. `false`: the letter takes their place.
-    fn surround(&mut self, mark: &str) -> bool {
-        let before = (self.model.revision(), self.model.selection());
-        let first = (mark == "[").then(|| self.model.unbracket()).flatten();
-        let links = first.is_some();
-        let Some(edit) = first.map(Some).or_else(|| self.model.surround(mark)) else {
-            return false;
-        };
-        let made = self.edited(edit);
-        self.show(before, None);
-        if links {
-            self.links_selection(false);
-        } else if !made {
-            self.say_at_caret(super::spelling::NO_STYLE);
-        }
-        true
     }
 
     /// Words typed in a drag go over all that it selected.
@@ -807,7 +777,7 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn paste_words(&mut self, words: &str) -> bool {
-        let edit = self.program(|model| NoteState::insert(model, words));
+        let edit = self.program(|model| model.insert(words));
         self.edited(edit)
     }
 

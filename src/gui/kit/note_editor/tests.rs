@@ -16,6 +16,7 @@ use gpui::{
     px,
 };
 use splat_content_ui::note_draft::NoteBody;
+use splat_content_ui::note_editor::{HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE};
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
 use std::path::PathBuf;
@@ -369,6 +370,11 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("1. ash\n2. ‸", "backspace", "1. ash\n‸"),
         // An item that cannot go one level out loses its bullet where it is.
         (
+            "1. Market\n   1. ‸Buy\n   2. Sell",
+            "backspace",
+            "1. Market\n\n   ‸Buy\n\n   2. Sell",
+        ),
+        (
             "- ash\n  - ‸elm\n\n  tail",
             "backspace",
             "- ash\n\n  ‸elm\n\n  tail",
@@ -424,7 +430,7 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         bench.type_text(parts.next().unwrap());
         for part in parts {
             bench.press(&format!("ctrl-{}", &part[..1]));
-            let refused = bench.shows_text(super::spelling::NO_STYLE);
+            let refused = bench.shows_text(NO_STYLE);
             assert!(!refused, "{typed} is refused");
             for letter in part[1..].chars() {
                 bench.type_text(letter.encode_utf8(&mut [0; 4]));
@@ -443,9 +449,15 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
     bench.press("backspace");
     bench.expect(rows);
     assert!(bench.shows_text(super::keys::KEEPS_MARK));
+    // An item does not leave its level when the next item would become its child.
+    bench.set("- ash\n  - b‸irch\n  - elm");
+    bench.press("shift-tab");
+    bench.expect("- ash\n  - b‸irch\n  - elm");
+    assert!(bench.shows_text(super::keys::KEEPS_LEVEL));
+    bench.capture("note-editor__13-item-keeps-its-level__1200x800");
     bench.set("«Ash\n\nElm»");
     bench.press("ctrl-b");
-    assert!(bench.shows_text(super::spelling::NO_STYLE));
+    assert!(bench.shows_text(NO_STYLE));
     // The same keys in the note's Markdown source. An indent that waits ends with the view.
     bench.set("- ash\n- ‸");
     bench.press("tab ctrl-e backspace");
@@ -479,6 +491,7 @@ fn typed_words_are_the_block_that_they_look_like() {
         ("- ash‸", "shift-enter", "elm", "- ash\nelm‸"),
         // Tab moves a new item in at once. Markdown has it there with its first letter.
         ("- ash\n- ‸", "tab", "elm", "- ash\n  - elm‸"),
+        ("- ash\n- ‸", "tab", " elm", "- ash\n  - elm‸"),
         ("- ash\n- ‸", "tab backspace", "elm", "- ash\n- elm‸"),
         // A mark over words on one line goes around them, and they stay selected.
         ("Go «far» now", "", "**", "Go **«far»** now"),
@@ -488,8 +501,6 @@ fn typed_words_are_the_block_that_they_look_like() {
         ("See [[«Ford»]] now", "", "\"", "See \"«[[Ford]]»\" now"),
         // It never goes around other words than the selected ones.
         ("«Go **red» dragon**", "", "\"", "\"«Go **red»\" dragon**"),
-        ("«Go **red» dragon**", "", "*", "«Go **red» dragon**"),
-        ("«Go\n\nfar» now", "", "_", "_‸ now"),
     ] {
         bench.set(before);
         if !keys.is_empty() {
@@ -504,9 +515,20 @@ fn typed_words_are_the_block_that_they_look_like() {
         }
         assert_eq!(bench.marked(), before, "Undo of {keys} {typed}");
     }
-    bench.set("«Go **red» dragon**");
-    bench.type_text("_");
-    assert!(bench.shows_text(super::spelling::NO_STYLE));
+    // A mark that cannot go around them never takes their place, and the editor says why.
+    for (before, mark, why) in [
+        ("«Go **red» dragon**", "_", KEEPS_WORDS),
+        ("«Go\n\nfar» now", "_", NO_STYLE),
+        ("«Red %%secret%% Dragon»", "*", HIDDEN_WORDS),
+        ("Cast «Fly»(self) at dawn", "[", KEEPS_WORDS),
+    ] {
+        bench.set(before);
+        bench.type_text(mark);
+        assert_eq!(bench.marked(), before, "{mark} changes nothing");
+        assert!(bench.shows_text(why), "{mark} on {before:?} says {why}");
+    }
+    bench.press("backspace");
+    bench.expect("Cast ‸(self) at dawn");
     // A new item that Tab moved in is drawn there at once.
     bench.set("1. ash\n2. ‸");
     let at = bench.at(10).x;
@@ -916,6 +938,18 @@ fn copy_cut_and_paste() {
     bench.type_text("Old");
     bench.press("ctrl-shift-v ctrl-z");
     bench.expect("Old‸");
+    // Pasted words stay out of a style that the DM ended.
+    bench.clip(ClipboardItem::new_string(", then".into()));
+    for key in ["ctrl-v", "ctrl-shift-v"] {
+        bench.set("‸");
+        bench.press("ctrl-b");
+        bench.type_text("Ash");
+        bench.press("ctrl-b");
+        bench.press(key);
+        bench.expect("**Ash**, then‸");
+        bench.press("ctrl-z");
+        bench.expect_words("**Ash**");
+    }
     // Copied words keep their style and their link in another place.
     bench.set("See **«the ford»** now");
     bench.press("ctrl-c");
@@ -1473,8 +1507,8 @@ fn the_link_picker() {
     bench.type_text("\"");
     bench.press("ctrl-z");
     bench.type_text("[");
-    bench.expect("At dusk [[«Ash»]]");
-    bench.press("ctrl-z ctrl-z");
+    bench.expect("At dusk [«Ash»]");
+    bench.press("ctrl-z");
     bench.expect("At ‸ [Ash]");
     bench.set("«At dusk\n\nby the ford»");
     bench.press("ctrl-k");

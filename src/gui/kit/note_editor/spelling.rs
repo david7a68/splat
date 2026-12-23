@@ -2,7 +2,7 @@
 use super::field;
 use super::links::{self, LINK_SELECTION};
 use super::state::{Ed, NoteState, Target, edit, target};
-use crate::gui::kit::markdown::{KeyReader, LinkTarget, table};
+use crate::gui::kit::markdown::{LinkTarget, table};
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::menu::{self, LayerMenu, MenuItem};
 use crate::gui::kit::spelling::{self, Mark};
@@ -10,12 +10,10 @@ use crate::gui::kit::{self, Message, Tone};
 use crate::gui::theme::{Density, XS};
 use gpui::{Action, AnyElement, App, Bounds, ElementId, Entity, Pixels, Point, Window, prelude::*};
 use gpui_component::input as library;
-use splat_content_ui::note_editor::BlockKind;
 use splat_content_ui::note_editor::markdown_keys::{Declared, MarkdownKey};
 use splat_content_ui::note_editor::table::Cell;
+use splat_content_ui::note_editor::{BlockKind, NO_STYLE};
 use std::ops::Range;
-
-pub(super) const NO_STYLE: &str = "Select words in one paragraph or cell, outside code and marks.";
 
 /// An open menu. Its items act only while the note still holds `target`.
 pub(super) struct Popup {
@@ -50,21 +48,10 @@ fn menu_id(state: &Entity<NoteState>) -> ElementId {
 }
 
 impl NoteState {
-    fn format(&self, cx: &App) -> Format {
-        let reader = KeyReader::of(cx);
-        let style = |key| {
-            let proposal = self.model.markdown_proposal(key, |words, proposal| {
-                reader.accepts(
-                    words,
-                    proposal,
-                    self.host.links.from.as_ref(),
-                    self.host.managed,
-                )
-            });
-            match proposal?.declared {
-                Declared::Style { on, .. } => Some(!on),
-                _ => None,
-            }
+    fn format(&self) -> Format {
+        let style = |key| match self.model.markdown_proposal(key)?.declared {
+            Declared::Style { on, .. } => Some(!on),
+            _ => None,
         };
         Format {
             bold: style(MarkdownKey::Strong),
@@ -161,7 +148,7 @@ impl Ed<'_, '_> {
             let under = open.map(|at| input.index_for_mouse_position(at).0);
             point.is_none() || under.is_some_and(|at| (range.start..=range.end).contains(&at))
         });
-        let format = on_selection.then(|| self.format(self.cx));
+        let format = on_selection.then(|| self.format());
         let at = match (drawn, point) {
             (Some((at, _)), _) => Some(at),
             (None, Some(_)) => hit.and_then(|hit| self.source_byte(hit)),

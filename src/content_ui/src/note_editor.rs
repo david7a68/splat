@@ -9,11 +9,12 @@ pub mod callout;
 pub mod comments;
 mod display;
 pub(crate) use display::normalised_at;
-pub use display::{CopiedNote, NotePaste};
+pub use display::{CopiedNote, HIDDEN_WORDS, KEEPS_WORDS, NO_STYLE, NotePaste};
 pub mod folds;
 pub mod history;
 pub mod markdown_keys;
 pub mod projection;
+mod reader;
 pub mod table;
 use history::{Change, Edit, Joining, LinkEdit, Placement};
 pub use table::excess as excess_cells;
@@ -424,6 +425,10 @@ pub enum Taken {
     Same,
     Moved,
     Edited(Edit),
+    /// The `[` that the DM typed first is gone again: a second one links the selected words.
+    Linked(Edit),
+    /// The mark goes nowhere, for this reason.
+    Refused(&'static str),
 }
 
 pub type Revision = u64;
@@ -675,7 +680,7 @@ impl NoteModel {
     /// Ends what waits for the next key: a style, an indent or a second `[`. Each change of the
     /// words, the selection or the view comes here.
     pub fn stop_waiting(&mut self) {
-        self.cancel_style();
+        self.style = None;
         if matches!(self.since, Since::Nested | Since::Bracket(_)) {
             self.since = Since::Move;
         }
@@ -1065,7 +1070,6 @@ impl NoteModel {
     pub fn markdown_proposal(
         &self,
         key: markdown_keys::MarkdownKey,
-        reader: impl FnOnce(&str, &markdown_keys::Proposal) -> bool,
     ) -> Option<markdown_keys::Proposal> {
         let before = self.selection()?;
         let mut selection = before;
@@ -1079,7 +1083,7 @@ impl NoteModel {
         }
         if let Some(line) = self.fresh_line() {
             let mut proposal = markdown_keys::markdown_key(key, "", 0..0, false)
-                .filter(|proposal| reader("", proposal))?;
+                .filter(|proposal| reader::accepts("", proposal))?;
             let edit = &mut proposal.edit;
             edit.range = selection.range();
             edit.before = selection;
@@ -1101,33 +1105,33 @@ impl NoteModel {
         let edit = &proposal.edit.range;
         let cuts = |block: Range<usize>| block.start < edit.end && edit.start < block.end;
         let cuts_managed = self.managed_blocks().any(cuts);
-        (!cuts_managed && reader(&self.source, &proposal)).then_some(proposal)
+        (!cuts_managed && reader::accepts(&self.source, &proposal)).then_some(proposal)
     }
 
-    /// `Some(None)`: the key waits for the words typed next. `None`: it does nothing here.
-    pub fn markdown_key(
-        &mut self,
-        key: markdown_keys::MarkdownKey,
-        reader: impl Fn(&str, &markdown_keys::Proposal) -> bool,
-    ) -> Option<Option<Edit>> {
-        use markdown_keys::MarkdownKey::{Emphasis, Nest, Strong, Unlist, Unmark};
-        let mut proposal = self.markdown_proposal(key, &reader);
+    /// `Some(None)`: the key waits for the words typed next, or an item has no level to go to.
+    /// `None`: it does nothing here.
+    pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Option<Edit>> {
+        use markdown_keys::MarkdownKey::{Emphasis, Nest, Strong, Unlist, Unmark, Unnest};
+        let mut proposal = self.markdown_proposal(key);
         if key == Unmark && proposal.is_none() {
-            proposal = self.markdown_proposal(Unlist, &reader);
+            proposal = self.markdown_proposal(Unlist);
         }
         let caret = self.selection()?.range().is_empty();
-        if matches!(key, Strong | Emphasis) && caret && !self.source_view {
+        if matches!(key, Strong | Emphasis) && caret && !self.literal() {
             let mark = if key == Strong { 2 } else { 1 };
             return self.toggle_style(mark, proposal.is_some()).then_some(None);
         }
         if let Some(proposal) = proposal {
             return Some(Some(self.write(proposal.edit)));
         }
-        let waits = key == Nest && !self.source_view && self.nested("x", 1, reader).is_some();
-        waits.then(|| {
+        if key == Nest && !self.source_view && self.nested("x", 1).is_some() {
             self.since = Since::Nested;
-            None
-        })
+            return Some(None);
+        }
+        let range = self.selection()?.range();
+        let stays = matches!(key, Nest | Unnest)
+            && markdown_keys::markdown_key(key, &self.source, range, false).is_none();
+        stays.then_some(None)
     }
 
     pub fn is_nested(&self) -> bool {
@@ -1145,12 +1149,7 @@ impl NoteModel {
 
     /// The empty item at the caret one level deeper, with its first `words`. The lines after the
     /// first stand as the item does.
-    fn nested(
-        &self,
-        words: &str,
-        caret: usize,
-        reader: impl Fn(&str, &markdown_keys::Proposal) -> bool,
-    ) -> Option<Edit> {
+    fn nested(&self, words: &str, caret: usize) -> Option<Edit> {
         let before = self.selection().filter(|_| self.at_mark())?;
         let at = before.head.0;
         if at < line_end(&self.source, at) {
@@ -1166,7 +1165,7 @@ impl NoteModel {
         new.insert_str(at, &format!("{lead}{words}"));
         let caret = Selection::caret(at + lead.len() + caret.min(words.len()));
         let made = markdown_keys::propose(markdown_keys::MarkdownKey::Nest, &new, caret, None)?;
-        if words.is_empty() || !reader(&new, &made) {
+        if words.is_empty() || !reader::accepts(&new, &made) {
             return None;
         }
         new.replace_range(made.edit.range, &made.edit.text);
@@ -1194,18 +1193,14 @@ impl NoteModel {
             })
     }
 
-    pub fn paste_link(
-        &mut self,
-        pasted: &str,
-        reader: impl FnOnce(&str, &markdown_keys::LinkProposal) -> bool,
-    ) -> Option<Edit> {
+    pub fn paste_link(&mut self, pasted: &str) -> Option<Edit> {
         let selection = self.selection()?;
         let range = selection.range();
         if !self.can_pick(&range) {
             return None;
         }
         let proposal = markdown_keys::link_over(&self.source, range, selection.reversed(), pasted)?;
-        reader(&self.source, &proposal).then(|| self.write(proposal.edit))
+        reader::accepts_link(&self.source, &proposal).then(|| self.write(proposal.edit))
     }
 
     pub fn replace_matches(

@@ -28,10 +28,6 @@ fn implicit_target(link: LinkType) -> bool {
     )
 }
 
-fn own_name(link: LinkType) -> bool {
-    implicit_target(link) || matches!(link, LinkType::Autolink | LinkType::Email)
-}
-
 impl super::NoteModel {
     pub(super) fn paste_copied_link(&mut self, markdown: &str) -> Option<super::history::Edit> {
         let selected = self.view()?.selection.range();
@@ -282,36 +278,15 @@ impl Projection {
             source[pair.outer.start..].starts_with(['*', '_'])
                 && (pair.inner.start..=pair.inner.end).contains(&at)
         });
-        around.fold(0, |stars, pair| {
-            stars | (pair.inner.start - pair.outer.start)
+        // An escape can stand with the first mark, and a tab with the last.
+        around.fold(0, |stars, Pair { outer, inner, .. }| {
+            stars | (inner.start - outer.start).min(outer.end - inner.end)
         })
     }
 
-    /// Whether a pair's last mark ends at `at`.
-    pub(super) fn closes(&self, at: usize) -> bool {
-        self.pairs.iter().any(|pair| pair.outer.end == at)
-    }
-
-    /// Whether `range` has one mark of a pair in it and not the other.
-    pub(super) fn cuts(&self, range: &Range<usize>) -> bool {
-        let mut pairs = self.pairs.iter();
-        pairs.any(|pair| range.contains(&pair.outer.start) != range.contains(&pair.inner.end))
-    }
-
-    /// The number of pairs in `source`, and each link without its label. A label that is the name
-    /// of its target is a part of the link.
-    pub(super) fn marks(&self, source: &str) -> (usize, Vec<String>) {
-        let links = self.pairs.iter().filter_map(|pair| {
-            let name = own_name(pair.link?);
-            let end = if name {
-                pair.inner.start
-            } else {
-                pair.inner.end
-            };
-            let (open, close) = (pair.outer.start..pair.inner.start, end..pair.outer.end);
-            Some([&source[open], &source[close]].concat())
-        });
-        (self.pairs.len(), links.collect())
+    /// The last mark of each pair.
+    pub(super) fn last_marks(&self) -> impl Iterator<Item = Range<usize>> {
+        self.pairs.iter().map(|pair| pair.inner.end..pair.outer.end)
     }
 
     pub fn shown(&self, source: usize) -> usize {
@@ -537,7 +512,8 @@ pub(super) fn adjust_matches(
     protected.retain(|_| !literal);
     for pair in &marks.pairs {
         let Some(kind) = pair.link else { continue };
-        if implicit_target(kind) || !literal && own_name(kind) {
+        if implicit_target(kind) || !literal && matches!(kind, LinkType::Autolink | LinkType::Email)
+        {
             protected.push(pair.outer.clone());
         } else if !literal {
             protected.push(pair.outer.start..pair.inner.start);

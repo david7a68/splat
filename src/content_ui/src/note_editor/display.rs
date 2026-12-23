@@ -1,7 +1,8 @@
 //! The text area holds displayed text. All else holds bytes of the note's Markdown.
 use super::history::{Edit, Joining, LinkEdit};
-use super::markdown_keys::bare_line;
+use super::markdown_keys::{Declared, Proposal, bare_line};
 use super::projection::{Projection, copy_except};
+use super::reader::{CODE, EMPHASIS, STRONG, STRUCK, accepts};
 use super::{
     BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View, ViewSelection,
     common, floor_boundary, line_end, line_start, normalise_line_endings, owner, segments_with,
@@ -9,6 +10,9 @@ use super::{
 use std::{ops::Range, sync::Arc};
 
 const NOTE_CLIPBOARD: &str = "splat:markdown\n";
+pub const NO_STYLE: &str = "Select words in one paragraph or cell, outside code and marks.";
+pub const HIDDEN_WORDS: &str = "A hidden comment is in the selection. Select words beside it.";
+pub const KEEPS_WORDS: &str = "This mark would change other words, a style or a link here.";
 
 pub struct CopiedNote<'a> {
     text: Option<&'a str>,
@@ -59,7 +63,7 @@ impl NoteModel {
     }
 
     /// The text area shows the Markdown of the open block as it is written.
-    fn literal(&self) -> bool {
+    pub(super) fn literal(&self) -> bool {
         use BlockKind::{Code, Html, Managed, Rule, Table};
         self.source_view || matches!(self.seat_kind(), Some(Managed | Code | Table | Html | Rule))
     }
@@ -89,10 +93,6 @@ impl NoteModel {
         [None, Some("Italic"), Some("Bold"), Some("Bold and italic")][stars]
     }
 
-    pub fn cancel_style(&mut self) {
-        self.style = None;
-    }
-
     fn stars(&self, at: usize) -> usize {
         let map = self.projection().zip(self.view());
         map.map_or(0, |(map, view)| map.stars(view.text, at))
@@ -109,7 +109,7 @@ impl NoteModel {
         let stars = self.style.unwrap_or(around) ^ mark;
         let beside = around > 0 || view.text[..at].trim_end().ends_with(['*', '_']);
         let takes = stars == around || self.styled(stars, at, "x").is_some();
-        if !plain && !(beside && takes) {
+        if !takes || !(plain || beside) {
             return false;
         }
         self.style = Some(stars);
@@ -127,18 +127,40 @@ impl NoteModel {
         at: usize,
         added: &str,
     ) -> Option<(Range<usize>, String, usize)> {
-        let (text, words, around) = (self.view()?.text, added.trim(), self.stars(at));
+        let (seat, text) = (self.seat()?.range(), self.view()?.text);
+        let (words, around) = (added.trim(), self.stars(at));
         let (leaves, takes) = (around & !stars, stars & !around);
+        if takes > 0 && added.contains('\n') {
+            return None;
+        }
         let from = at + leaves;
         let closing = text.get(at..from)?;
-        if words.is_empty() || stars == around || !closing.trim_matches(['*', '_']).is_empty() {
+        let last_mark = |find: &dyn Fn(Range<usize>) -> bool| {
+            let map = self.projection();
+            map.is_some_and(|map| map.last_marks().any(find))
+        };
+        if words.is_empty()
+            || stars == around
+            || !closing.trim_matches(['*', '_']).is_empty()
+            || (leaves > 0 && !last_mark(&|mark| mark.start == at))
+        {
             return None;
         }
         let (lead, trail) = added.split_once(words)?;
         // Words after a space go on in the marks that end before it.
         let last = text[..from].trim_end_matches([' ', '\t']);
         let bare = last.trim_end_matches('*').len();
-        let goes_on = leaves == 0 && self.projection().is_some_and(|map| map.closes(last.len()));
+        let line = self.gap().filter(|line| seat == (line.at..line.at));
+        let (above, below) = line.map_or(("", ""), |line| (line.before, line.then));
+        // Pasted words can hold marks of their own. One letter shows that the style ends before it.
+        let marks = |c: &char| !matches!(c, '*' | '_' | '~' | '`' | '[' | '\\');
+        let letter = words.chars().next().filter(marks).unwrap_or('x');
+        let tried = if takes > 0 {
+            words.to_owned()
+        } else {
+            letter.to_string()
+        };
+        let goes_on = leaves == 0 && last_mark(&|mark| mark.end == last.len());
         let ended = if goes_on { last.len() - bare } else { 0 };
         [takes & ended, 0].into_iter().find_map(|kept| {
             let start = if kept > 0 { last.len() - kept } else { from };
@@ -151,84 +173,125 @@ impl NoteModel {
             } else {
                 start + put.len()
             };
-            let mut new = text.to_owned();
-            new.replace_range(start..from, &put);
-            let made = Projection::in_note(&new, 0..new.len());
-            let holds =
-                made.stars(&new, end) == stars && made.stars(&new, bare) == self.stars(bare);
-            holds.then_some((start..from, put, caret))
+            let new = format!("{above}{open}{tried}{marks}{}{below}", &"***"[..kept]);
+            let own = seat.start + start + above.len() + open.len();
+            let caret_now = Selection::caret(seat.start + at);
+            let made = Proposal {
+                edit: Edit::alone(
+                    seat.start + start..seat.start + from,
+                    new,
+                    caret_now,
+                    caret_now,
+                ),
+                declared: Declared::Words {
+                    own: own..own + tried.len(),
+                    stars,
+                },
+            };
+            accepts(&self.source, &made).then_some((start..from, put, caret))
         })
     }
 
-    /// A mark typed over words on one line goes around them, and they stay selected. `None`: it
-    /// takes their place, as a letter does. `Some(None)`: it goes nowhere, because it would cut a
-    /// style or change where a link goes.
-    pub fn surround(&mut self, mark: &str) -> Option<Option<Edit>> {
-        let (close, style) = match mark {
-            "*" | "_" | "`" | "~" => (mark, true),
-            "\"" => (mark, false),
-            "(" => (")", false),
-            "[" => ("]", false),
-            _ => return None,
-        };
-        let (before, start) = (self.selection()?, self.seat()?.start.0);
-        let mut range = before.range();
-        let words = &self.source[range.clone()];
-        if words.trim().is_empty() || words.contains('\n') || !self.can_pick(&range) {
+    /// Pastes `words` over the selection, as a step of its own. They take no style that waits, and
+    /// stay out of a style that the DM ended.
+    pub fn insert(&mut self, words: &str) -> Option<Edit> {
+        let around = self.stars(self.view()?.selection.head.0);
+        self.style = self.style.map(|stars| stars & around);
+        let view = self.display()?;
+        let range = view.selection.range();
+        let caret = Selection::caret(range.start + words.len());
+        let mut text = view.text.to_owned();
+        text.replace_range(range.clone(), words);
+        let Taken::Edited(mut edit) = self.take_display(&text, caret, Some(range)) else {
             return None;
-        }
-        if style {
-            // A mark beside a space shows as a letter.
-            range.start += words.len() - words.trim_start().len();
-            range.end = range.start + words.trim().len();
-        }
-        // The ends of the selection, else past the hidden marks beside them. Never over words.
-        let place = range.start - start..range.end - start;
-        let map = self.projection();
-        let outer = map.map(|map| {
-            let [from, to] = [place.start, place.end].map(|at| map.shown(at));
-            map.source(from, true)..map.source(to, false)
-        });
-        let cuts = |place: &Range<usize>| style && map.is_some_and(|map| map.cuts(place));
-        let places = std::iter::once(place).chain(outer);
-        let made = places.filter(|place| !cuts(place)).find_map(|place| {
-            let range = start + place.start..start + place.end;
-            let text = format!("{mark}{}{close}", &self.source[range.clone()]);
-            let after = Selection::of(range.start + 1..range.end + 1, before.reversed());
-            let mut new = self.clone();
-            let edit = new.write(Edit::alone(range, text, before, after));
-            self.keeps_marks(&new, style).then_some((new, edit))
-        });
-        Some(made.map(|(new, edit)| {
-            *self = new;
-            if mark == "[" {
-                self.since = Since::Bracket(before);
-            }
-            edit
-        }))
+        };
+        edit.joining = Joining::Alone;
+        Some(edit)
     }
 
-    /// Whether `new`, with a mark around the selected words, shows the same words selected, and the
-    /// styles and the links that were there. A `style` also shows no letter of its own.
-    fn keeps_marks(&self, new: &Self, style: bool) -> bool {
-        let shown = |model: &Self| {
-            let view = model.display()?;
-            let selected = view.text[view.selection.range()].trim().to_owned();
-            Some((selected, style.then(|| view.text.to_owned())))
+    /// Takes what the DM typed in the text area. A mark over selected words goes around them and
+    /// they stay selected, or it goes nowhere. It never takes their place.
+    pub fn type_display(
+        &mut self,
+        text: &str,
+        selection: ViewSelection,
+        replaced: Option<Range<usize>>,
+    ) -> Taken {
+        let selected = self.display().map(|view| view.selection.range());
+        let mark = selected
+            .filter(|selected| replaced.as_ref() == Some(selected))
+            .and_then(|selected| text.get(selected.start..selection.range().end));
+        mark.and_then(|mark| self.surround(mark))
+            .unwrap_or_else(|| self.take_display(text, selection, replaced))
+    }
+
+    /// `None`: the typed letters are no mark, or no words are selected.
+    fn surround(&mut self, mark: &str) -> Option<Taken> {
+        let (close, style) = match mark {
+            "*" | "_" => (mark, EMPHASIS | STRONG),
+            "`" => (mark, CODE),
+            "~" => (mark, STRUCK),
+            "\"" => (mark, 0),
+            "(" => (")", 0),
+            "[" => ("]", 0),
+            _ => return None,
         };
-        let marks = |model: &Self| {
-            let map = model.projection().zip(model.view());
-            map.map_or_else(Default::default, |(map, view)| map.marks(view.text))
+        if let Some(edit) = (mark == "[").then(|| self.unbracket()).flatten() {
+            return Some(Taken::Linked(edit));
+        }
+        let (before, start) = (self.selection()?, self.seat()?.start.0);
+        let range = before.range();
+        let words = &self.source[range.clone()];
+        if words.trim().is_empty() {
+            return None;
+        }
+        if self.touches_hidden_comment(&range) {
+            return Some(Taken::Refused(HIDDEN_WORDS));
+        }
+        if words.contains('\n') || !self.can_pick(&range) {
+            return Some(Taken::Refused(NO_STYLE));
+        }
+        let style = if self.literal() { 0 } else { style };
+        // The mark of a style beside a space, or a letter before an indent, does not stand there.
+        let from = range.start + words.len() - words.trim_start().len();
+        let bare = from..from + words.trim().len();
+        let range = if style > 0 { bare.clone() } else { range };
+        // The ends of the selection, else past the hidden marks beside them. Never over words.
+        let outer = self.projection().map(|map| {
+            let [from, to] = [range.start, range.end].map(|at| map.shown(at - start));
+            start + map.source(from, true)..start + map.source(to, false)
+        });
+        let outer = outer.filter(|outer| !self.touches_hidden_comment(outer));
+        let places = [Some(range), outer, Some(bare)].into_iter().flatten();
+        let edit = places.into_iter().find_map(|range| {
+            let text = format!("{mark}{}{close}", &self.source[range.clone()]);
+            let after = Selection::of(range.start + 1..range.end + 1, before.reversed());
+            let declared = match style {
+                0 => Declared::Letters,
+                _ => Declared::Style {
+                    before: range.clone(),
+                    after: after.range(),
+                    style,
+                    on: true,
+                    typed: true,
+                },
+            };
+            let edit = Edit::alone(range, text, before, after);
+            let made = Proposal { edit, declared };
+            (self.source_view || accepts(&self.source, &made)).then_some(made.edit)
+        });
+        let Some(edit) = edit else {
+            return Some(Taken::Refused(KEEPS_WORDS));
         };
-        let ((count, links), (now, targets)) = (marks(self), marks(new));
-        let mut targets = targets.into_iter();
-        let kept = links.iter().all(|link| targets.any(|now| now == *link));
-        self.literal() == new.literal()
-            && (self.literal() || (kept && count <= now && shown(self) == shown(new)))
+        let edit = self.write(edit);
+        if mark == "[" {
+            self.since = Since::Bracket(before);
+        }
+        Some(Taken::Edited(edit))
     }
 
     /// Takes back the `[` that the DM just typed over the selected words.
-    pub fn unbracket(&mut self) -> Option<Edit> {
+    fn unbracket(&mut self) -> Option<Edit> {
         let Since::Bracket(before) = self.since else {
             return None;
         };
@@ -294,7 +357,7 @@ impl NoteModel {
         (folded || (!text.is_empty() && markdown != text)).then_some((text, markdown))
     }
 
-    pub fn take_display(
+    pub(super) fn take_display(
         &mut self,
         text: &str,
         selection: ViewSelection,
@@ -328,7 +391,11 @@ impl NoteModel {
         let mut added = added.to_owned();
         let caret = view.selection.head.0;
         let typed = range == (shown.selection.head.0..shown.selection.head.0);
-        let style = self.style.filter(|_| typed && !added.contains('\n'));
+        if self.since == Since::Nested && typed && added.trim_matches([' ', '\t']).is_empty() {
+            // The item waits for its first word where Tab drew it.
+            return Taken::Same;
+        }
+        let style = self.style.filter(|_| typed);
         if let Some(made) = style.and_then(|stars| self.styled(stars, caret, &added)) {
             let caret;
             (range, added, caret) = made;
@@ -351,8 +418,8 @@ impl NoteModel {
             selection = Selection::caret(caret);
         }
         let caret = selection.head.0.saturating_sub(range.start);
-        let own_line = if self.since == Since::Nested && typed && !added.trim().is_empty() {
-            self.nested(&added, caret, |_, _| true)
+        let own_line = if self.since == Since::Nested && typed {
+            self.nested(&added, caret)
         } else if range.is_empty() && self.gap().is_none() {
             self.parted(seat.start.0 + range.start, &added, caret)
         } else {

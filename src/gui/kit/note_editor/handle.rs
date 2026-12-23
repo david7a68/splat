@@ -176,7 +176,7 @@ impl NoteHandle {
                 if !selection.range().is_empty() {
                     model.set_selection(model.caret(selection.head.get()));
                 }
-                NoteState::insert(model, words)
+                model.insert(words)
             })
         })
     }

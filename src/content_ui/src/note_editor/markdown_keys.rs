@@ -1,7 +1,8 @@
 //! The keys that rewrite Markdown around the selection. Each rule is a function of the words and
-//! the selection. The editor makes the edit only where the Reader agrees (`kit::markdown::keys`).
+//! the selection. The editor makes the edit only where the Reader agrees (`reader`).
 use super::history::Edit;
 use super::projection::Marks as Inline;
+use super::reader::{EMPHASIS, STRONG};
 use super::{Selection, comments, common, floor_boundary, is_block, line_end, line_start, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::iter::successors;
@@ -24,20 +25,33 @@ pub enum MarkdownKey {
 pub enum Declared {
     /// Enter in a list item with words: a new item after it in the same list.
     NewItem,
-    /// The item goes: its words and its own items stay, one level further out.
-    ItemGone,
+    /// The item goes: its words and its own items stay, one level further out. `restarts`: the
+    /// items after it begin again with their own number.
+    ItemGone {
+        restarts: bool,
+    },
     TaskGone,
     /// Enter on an empty nested item: it follows its parent item.
     ItemOut,
     /// Enter in a quote: a new line, or the end of the quote.
     QuoteLine,
-    /// The words `before` the edit are the words `after` it, with the key's style on or off.
+    /// The words `before` the edit are the words `after` it, with the key's `style` on or off. A
+    /// second `typed` mark can make another style of the first, or none.
     Style {
         before: Range<usize>,
         after: Range<usize>,
-        strong: bool,
+        style: usize,
         on: bool,
+        typed: bool,
     },
+    /// The words `own` are new, in the style `stars`.
+    Words {
+        own: Range<usize>,
+        stars: usize,
+    },
+    /// The mark at each end of the edit shows as a letter.
+    Letters,
+    /// Two marks with nothing between them, which show as letters.
     Pair,
     /// Tab or Shift+Tab: the items in the bytes `moved` are one level deeper or further out.
     Nest {
@@ -78,8 +92,8 @@ pub(super) fn propose(
     let reading = Reading::of(words);
     let ((range, text, after), declared) = match key {
         MarkdownKey::Enter => enter(&reading, selection)?,
-        MarkdownKey::Strong => toggle(&reading, selection, 2, cell.is_some())?,
-        MarkdownKey::Emphasis => toggle(&reading, selection, 1, cell.is_some())?,
+        MarkdownKey::Strong => toggle(&reading, selection, STRONG, cell.is_some())?,
+        MarkdownKey::Emphasis => toggle(&reading, selection, EMPHASIS, cell.is_some())?,
         MarkdownKey::Nest => nest(&reading, selection, false)?,
         MarkdownKey::Unnest => nest(&reading, selection, true)?,
         MarkdownKey::Unmark => unmark(&reading, selection.start)?,
@@ -320,6 +334,15 @@ impl<'a> Reading<'a> {
         ))
     }
 
+    /// The digits of the item after `i` in its list, and the number that the note shows there.
+    fn next_number(&self, i: usize) -> Option<(Range<usize>, String)> {
+        let items = self.items_of(self.nodes[i].parent?);
+        let next = items.iter().position(|&item| item == i)? + 1;
+        let (first, ..) = self.number(items[0])?;
+        let (_, digits, _) = self.number(*items.get(next)?)?;
+        Some((digits, first.saturating_add(next as u64).to_string()))
+    }
+
     fn line_marks(&self, line: Range<usize>) -> Option<(usize, Marks)> {
         let first = self.holder(&line, Kind::container)?;
         std::iter::once(first)
@@ -454,7 +477,10 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
             return Some(((start..end, text, caret..caret), Declared::QuoteLine));
         }
         let (quote, declared) = match node.kind {
-            ITEM => (quote_marks(&words[start..node.start]), Declared::ItemGone),
+            ITEM => (
+                quote_marks(&words[start..node.start]),
+                Declared::ItemGone { restarts: true },
+            ),
             _ => ("", Declared::QuoteLine),
         };
         return Some((plain_lines(words, start..end, quote, ""), declared));
@@ -532,7 +558,6 @@ fn unlist(reading: &Reading, at: usize) -> Option<(Rewrite, Declared)> {
     }
     let nested = reading.parent_item(item).is_some();
     let own = &words[line.start..node.start];
-    let lead = if nested { own } else { quote_marks(own) };
     let last = line_end(words, node.end);
     let mut text = words[at..line.end].to_owned();
     for line in words[line.end..last].split('\n').skip(1) {
@@ -550,20 +575,32 @@ fn unlist(reading: &Reading, at: usize) -> Option<(Rewrite, Declared)> {
             blank
         });
         let lead = if inside.is_empty() {
-            lead.trim_end()
+            own.trim_end()
         } else {
-            lead
+            own
         };
-        text = [&text, "\n", lead, inside].concat();
+        text.push('\n');
+        text.push_str(lead);
+        text.push_str(inside);
     }
-    let lines = line.start..last;
-    let made = if text.is_empty() && !nested {
-        let caret = lines.start + lead.len();
-        (lines, lead.to_owned(), caret..caret)
+    let (mut lines, empty) = (line.start..last, text.is_empty() && !nested);
+    let caret;
+    if empty {
+        quote_marks(own).clone_into(&mut text);
+        caret = lines.start + text.len()..lines.start + text.len();
     } else {
-        plain_lines(words, lines, lead, &text)
-    };
-    Some((made, Declared::ItemGone))
+        (lines, text, caret) = plain_lines(words, lines, own, &text);
+    }
+    // The next item begins a list of its own, with the number that it had. Over an empty line the
+    // list goes on.
+    let first = reading.items_of(node.parent?)[0] == item;
+    let next = reading.next_number(item).filter(|_| first || !empty);
+    if let Some((digits, number)) = next {
+        text.push_str(&words[lines.end..digits.start]);
+        text.push_str(&number);
+        lines.end = digits.end;
+    }
+    Some(((lines, text, caret), Declared::ItemGone { restarts: false }))
 }
 
 pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
@@ -584,20 +621,16 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
         Some((first, *last))
     })?;
     let list = nodes[first].parent?;
-    let siblings = reading.items_of(list);
     let old = reading.indent(first)?;
     let moved = line_start(words, nodes[first].start)..line_end(words, nodes[last].end);
     let (new, joined) = if out {
         let parent = reading.parent_item(first)?;
-        // What the parent holds after the list would become the last moved item's.
-        if nodes[parent].end > nodes[list].end {
-            return None;
-        }
         let items = reading.items_of(nodes[parent].parent?);
         let before = items.iter().filter(|&&i| i <= parent).count();
         (reading.indent(parent)?.to_owned(), Some((items[0], before)))
     } else {
-        let above = *siblings.iter().rfind(|&&i| i < first)?;
+        let siblings = reading.items_of(list).into_iter();
+        let above = siblings.take_while(|&i| i < first).last()?;
         match reading.nested_list(above) {
             Some(nested) => {
                 let items = reading.items_of(nested);
@@ -615,19 +648,12 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
         });
         (digits, count.unwrap_or(1).to_string())
     });
-    // Going out, the items after the moved ones become a list of the last one's, and only a
-    // list that starts at 1 can start right under words.
-    let next = siblings.iter().find(|&&i| out && i > last);
-    let restart = next
-        .filter(|_| reading.nested_list(last).is_none())
-        .and_then(|&next| Some((reading.number(next)?.1, "1".to_owned())));
     let wider = number.as_ref().map_or(0, |(digits, number)| {
         number.len().saturating_sub(digits.len())
     });
-    let through = line_end(words, nodes[if out { list } else { last }].end);
     let mut text = String::new();
     let mut at = moved.start;
-    for line in words[moved.start..through].split_inclusive('\n') {
+    for line in words[moved.clone()].split_inclusive('\n') {
         let own = at..at + line.len();
         at = own.end;
         if line.trim().is_empty() {
@@ -635,25 +661,24 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
             continue;
         }
         let mut rest = line.strip_prefix(old)?;
-        let inside = own.start < moved.end;
-        text.push_str(if inside { &new } else { old });
+        text.push_str(&new);
         // The words of an item with a wider number start further right, with all it holds.
-        let under = own.start > nodes[first].start && (own.start < nodes[first].end || !inside);
+        let under = own.start > nodes[first].start && own.start < nodes[first].end;
         if under && !rest.starts_with('\t') {
             text.push_str(&" ".repeat(wider));
         }
-        let mut numbers = [&number, &restart].into_iter().flatten();
-        if let Some((digits, number)) = numbers.find(|(digits, _)| own.contains(&digits.start)) {
+        let number = number.as_ref();
+        if let Some((digits, number)) = number.filter(|(digits, _)| own.contains(&digits.start)) {
             text.push_str(number);
             rest = &rest[digits.len()..];
         }
         text.push_str(rest);
     }
-    let was = &words[moved.start..through];
+    let was = &words[moved.clone()];
     if was == text {
         return None;
     }
-    let whole = [&words[..moved.start], &text, &words[through..]].concat();
+    let whole = [&words[..moved.start], &text, &words[moved.end..]].concat();
     // A place keeps its distance to the end of its line.
     let place = |at: usize| {
         let line = words[moved.start..at].matches('\n').count();
@@ -665,7 +690,7 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
         if whole_lines { start } else { start.max(kept) }
     };
     let (prefix, suffix) = common(was, &text);
-    let edit = moved.start + prefix..through - suffix;
+    let edit = moved.start + prefix..moved.end - suffix;
     let text = text[prefix..text.len() - suffix].to_owned();
     let after = place(selection.start)..place(selection.end);
     Some(((edit, text, after), Declared::Nest { moved, out }))
@@ -768,8 +793,9 @@ fn toggle_marks(
     let declared = Declared::Style {
         before: a..b,
         after: start..start + inner.len(),
-        strong: mark == 2,
+        style: mark,
         on,
+        typed: false,
     };
     Some((
         (range, text, map(selection.start)..map(selection.end)),

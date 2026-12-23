@@ -4,7 +4,7 @@ use super::field;
 use super::pointer::Pointer;
 use super::state::{Ed, Goal, NoteState, edit, event};
 use super::{NoteKeyAct, links};
-use crate::gui::kit::markdown::{KeyReader, table};
+use crate::gui::kit::markdown::table;
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use crate::gui::kit::{find, key_table, menu, rich_paste};
 use crate::gui::theme::{Type, TypeFace as _};
@@ -16,7 +16,8 @@ use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::{Cell, Insert, Move};
 use splat_content_ui::note_editor::{
-    BlockKind, CopiedNote, NoteByte, NoteModel, NotePaste, Selection, Stamped, Toward, slice,
+    BlockKind, CopiedNote, NO_STYLE, NoteByte, NoteModel, NotePaste, Selection, Stamped, Toward,
+    slice,
 };
 use std::ops::Range;
 
@@ -62,6 +63,7 @@ pub(super) enum Key {
 
 pub(super) const KEEPS_MARK: &str =
     "This list mark must stay. Other lines would change without it.";
+pub(super) const KEEPS_LEVEL: &str = "Other lines would change. Select them with this item.";
 
 /// Where Up or Down goes: the byte, the column to keep, and the table cell to open there.
 type Beside = (Option<NoteByte>, Option<Pixels>, Option<(Cell, usize)>);
@@ -230,16 +232,11 @@ impl Ed<'_, '_> {
     }
 
     fn markdown_key(&mut self, key: MarkdownKey) -> bool {
-        let reader = KeyReader::of(self.cx);
-        let (from, managed) = (self.host.links.from.clone(), self.host.managed);
-        let made = self.dm(|model| {
-            model.markdown_key(key, |words, proposal| {
-                reader.accepts(words, proposal, from.as_ref(), managed)
-            })
-        });
+        let made = self.dm(|model| model.markdown_key(key));
         let refused = match key {
-            MarkdownKey::Strong | MarkdownKey::Emphasis => Some(super::spelling::NO_STYLE),
+            MarkdownKey::Strong | MarkdownKey::Emphasis => Some(NO_STYLE),
             MarkdownKey::Unmark => Some(KEEPS_MARK),
+            MarkdownKey::Nest | MarkdownKey::Unnest => Some(KEEPS_LEVEL),
             _ => None,
         };
         if let Some(reason) = refused.filter(|_| made.is_none()) {
@@ -265,13 +262,7 @@ impl Ed<'_, '_> {
             self.attach_at(self.model.insert_place(), images);
             return true;
         }
-        let reader = KeyReader::of(self.cx);
-        let (from, managed) = (self.host.links.from.clone(), self.host.managed);
-        let link = self.dm(|model| {
-            model.paste_link(text.as_deref()?, |words, proposal| {
-                reader.accepts_link(words, proposal, from.as_ref(), managed)
-            })
-        });
+        let link = self.dm(|model| model.paste_link(text.as_deref()?));
         if self.edited(link) {
             return true;
         }
