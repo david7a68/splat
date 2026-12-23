@@ -48,7 +48,9 @@ pub(super) struct Draw {
 /// What stands behind the words of a document. `Placed` paints every ground before the marks of Find
 /// and of the selection, so a ground never covers a mark. A row gives its ground here, not with `bg`.
 #[derive(Clone, Default)]
-pub(super) struct Grounds(Rc<RefCell<Vec<(ContentMask<Pixels>, PaintQuad)>>>);
+pub(super) struct Grounds(Rc<RefCell<Vec<Ground>>>);
+
+type Ground = (ContentMask<Pixels>, PaintQuad);
 
 impl Grounds {
     pub fn add(&self, bounds: Bounds<Pixels>, color: Hsla, radius: Pixels, window: &Window) {
