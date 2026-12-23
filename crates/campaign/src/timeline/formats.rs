@@ -446,14 +446,21 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
     }
     let events: Vec<_> = rows.iter().map(|row| row.event.clone()).collect();
     let mut days = HashMap::new();
+    let mut first = None;
     for (row, day) in rows.iter().zip(day_numbers(&events)) {
         if let Some((typed, _)) = written_day(&row.head.value).filter(|(typed, _)| *typed != day) {
             days.insert(row.event.id.clone(), typed);
-            flags.push(Flag::new(
-                row.head.line,
-                format!("“Day {typed}” is day {day} in order. Splat renumbers it when it saves."),
-            ));
+            first.get_or_insert((row.head.line, typed, day));
         }
+    }
+    if let Some((line, typed, day)) = first {
+        let message = match days.len() {
+            1 => format!("“Day {typed}” is day {day} in order. Splat renumbers it when it saves."),
+            count => format!(
+                "{count} day numbers differ from the clock, starting here. Splat renumbers them when it saves."
+            ),
+        };
+        flags.push(Flag::new(line, message));
     }
     flags.sort_by_key(|flag| flag.line);
     let mut starts = rows.iter().map(|row| row.range().start);
@@ -916,6 +923,8 @@ mod tests {
             "Line 9: “Day 5” is day 1 in order. Splat renumbers it when it saves."
         );
         assert_eq!(edited(&outside, &none(), |_| ()), text);
+        let (_, flags) = parse(&outside.replace("## Day 2:", "## Day 6:"));
+        assert_eq!(flags.len(), 1, "one warning for all day numbers");
         let text = render(&[event(Kind::Day, "t-day", "Day")], &none());
         assert!(text.contains("## Day 1: Day\n"), "{text}");
         let day = &parse(&text).0[0];

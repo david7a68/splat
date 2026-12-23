@@ -207,7 +207,7 @@ fn each_page_says_what_it_is_for() {
         let new_world = format!("New {}", super::icons::DOWN);
         for (page, first, primary) in [
             (Page::Sessions, "id:session-empty-new", "New session…"),
-            (Page::Timeline, "Start with day 1", "Day 1"),
+            (Page::Timeline, "Start Day 1", "Start Day 1"),
             (Page::World, "id:world-empty-new-0", new_world.as_str()),
         ] {
             says(&mut shell, page, first);
@@ -662,7 +662,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.open_draft("New session");
     let title = shell.update_app(|app| app.sessions.form.clone().unwrap().title);
     assert_eq!(title, "The winter court");
-    shell.click_through(&["Create session", "Plan", "Add a scene"]);
+    shell.click_through(&["Create session", "Events", "Add a scene"]);
     assert!(!locked(&mut shell));
     shell.type_text("A warning");
     assert!(locked(&mut shell));
@@ -1001,7 +1001,7 @@ fn columns_keep_the_widths_the_dm_drags() {
 #[test]
 fn a_press_long_after_the_last_frame_keeps_its_undo() {
     let mut shell = Shell::new("gpui-still-press", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start with day 1"]);
+    shell.click_through(&["Timeline", "Start Day 1"]);
     let undo = || {
         let names = kit::probe::names();
         names.iter().any(|n| n.starts_with("Undo add Long rest"))

@@ -2,8 +2,10 @@
 use super::parse::{Block, Control, Embedded, FoldMark, FoldOf, Mode, Paragraph, Words};
 use super::rows::Row;
 use super::source::Look;
+use super::{
+    DrawnTask, Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select,
+};
 use super::{FOCUSED, SECTION_RULE_GAP, SectionLook, child, parse, rows, source, table, viewer};
-use super::{Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select};
 use super::{follow, task_name, words};
 use crate::gui::icons;
 use crate::gui::kit::focus::{self, Ring};
@@ -247,9 +249,8 @@ impl Draw {
                 self.source_block(at, muted(parse::COMMENT_MARK.to_owned()))
             }
             Block::Paragraph(p) => {
-                let spaced = !written
-                    && !matches!(self.doc.mode, Mode::Row { .. })
-                    && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
+                let spaced =
+                    !written && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
                 self.measured(v_flex())
                     .when(p.code_block, |body| {
                         body.rounded(RADIUS_CONTROL)
@@ -391,9 +392,6 @@ impl Draw {
             .on_click(move |_, window, cx| edit(range.clone(), window, cx))
         });
         let (file, caption) = match &embed.shown {
-            Embedded::Summary(words) => {
-                return kit::secondary_text(words.clone()).into_any_element();
-            }
             Embedded::Fault(words) => {
                 return kit::Message::new(kit::Tone::Warning, words.clone())
                     .small()
@@ -567,15 +565,48 @@ impl Draw {
                 .children(record)
                 .children(self.task_box(paragraph, window, cx))
         });
-        let room = match self.doc.mode {
-            Mode::Row { .. } => px(0.0),
-            _ => XL * paragraph.depth as f32,
-        };
+        let room = XL * paragraph.depth as f32;
         let lead = flex_row().flex_none().min_w(room).justify_end();
         flex_row()
             .child(lead.children(mark))
             .child(div().flex_1().min_w_0().child(words))
+            .children(self.task_end(at, paragraph, window, cx))
             .into_any_element()
+    }
+
+    /// It takes the height of the line, so a tick moves no row.
+    fn task_end(
+        &self,
+        at: usize,
+        paragraph: &Paragraph,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<impl IntoElement> {
+        let super::View::Formatted(visual) = &self.doc.view else {
+            return None;
+        };
+        let (end, done) = visual.task_end.as_ref().zip(paragraph.task)?;
+        let start = self.source[at].as_ref()?.range.start;
+        let words = &paragraph.words.written();
+        let leads = |link: &parse::Link| {
+            let to = follow::destination(&self.doc, &link.target, cx)?;
+            Some((link.range.clone(), to))
+        };
+        let links = paragraph.links.iter().filter_map(leads).collect();
+        let task = DrawnTask {
+            start,
+            done,
+            words,
+            links,
+            focus: self.focus("task-end", start, words, window, cx),
+        };
+        let end = end(&task, window, cx)?;
+        let place = flex_row().flex_none().items_center().pl(S);
+        let place = place.h(paragraph.words.line);
+        Some(match end {
+            super::AtEnd::Control(end) => source::control(place.child(end), self.presses.as_ref()),
+            super::AtEnd::Room(width) => place.child(div().w(width)),
+        })
     }
 
     fn words(
@@ -676,10 +707,7 @@ impl Draw {
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         let due = doc.column.is_some() && focus::due(&focus, window, cx);
         let name = follow::accessible_name(doc, &words, &target);
-        let to = match &doc.destinations {
-            Some(resolve) => resolve(&target, doc.file.as_ref(), cx),
-            None => follow::destination(doc, &target),
-        };
+        let to = follow::destination(doc, &target, cx);
         let link_id = self.part(format!("card-{control}"));
         let card = to.clone().map(|to| {
             let to = link_card::Subject::Link(to);

@@ -159,9 +159,20 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
 
     shell.update_app(|app| app.settings.simulate(NotConnected));
     shell.expect_painted("Rest party in Splat only", "offline");
+    // The rest ticks its reminder in the session in play, not in the one that the DM reads.
+    load_session(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
+    let played = session_file(&mut shell);
+    let (read, other) = synced_session(&mut shell);
+    shell.update_and_notify(move |root| root.app.sessions.select(Some(read)));
+    let files = || [&played, &other].map(|file| fs::read_to_string(file).unwrap());
+    let [before, unread] = files();
     shell.click(LONG);
     assert_eq!(rests(&mut shell), 1, "no ask: nothing leaves Splat");
     assert!(!shell.read_app(|app| app.rests.waiting()));
+    assert_eq!(
+        files(),
+        [before.replace("- [ ] Long", "- [x] Long"), unread]
+    );
     shell.click("Undo add Long rest");
     playing(&mut shell);
     shell.click(LONG);

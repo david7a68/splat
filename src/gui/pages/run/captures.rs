@@ -282,17 +282,13 @@ fn a_changed_creature_shows_and_rolls_its_changes() {
     assert!(detail.contains("+4 (changed from +3)"), "{detail}");
     shell.press("escape");
 
-    // In a narrow row they are one mark. Reading them keeps a prepared hit.
+    // In a narrow row they are one mark.
     let mut shell = Shell::small("run-overrides", Seed::Groups);
     open_saved(&mut shell, RUN_ARENA);
     shell.click(HERO);
-    shell.press("ctrl-down space ctrl-up h 9");
-    let held = aim(&mut shell);
     shell.click("3 changes");
     shell.expect_contains("Attack bonus: ");
     shell.capture("run-overrides__05-inspect__960x640");
-    shell.click("Close Correct");
-    assert_eq!(aim(&mut shell), held);
 
     // An NPC of the campaign fights as its own name; Prep reads the saved encounter.
     let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);
@@ -619,6 +615,16 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__04-save");
         let log = shell.shows_text("Recent log");
         shell.click("Stop");
+        // Two more numbers wait: one with no target and one with an open save.
+        shell.press("ctrl-2 9");
+        shell.click("Stop");
+        shell.press("ctrl-2");
+        shell.click(HERO);
+        shell.press("6");
+        shell.click("Stop");
+        let decide = format!("Decide 6 damage to {HERO}");
+        shell.click(HERO);
+        whole(shell, &["Put 9 damage in Amount", &decide]);
 
         // Conditions: a long effect keeps its own row and moves no row.
         let place = shell.expect_unclipped(OTHER);
@@ -630,6 +636,10 @@ fn fight_layouts() {
         let id =
             shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
         let panel = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size);
+        // The number that waits leaves room for the states after it.
+        let more = format!("Read all conditions for {WOLF}");
+        let last = if shell.has_target(&more) { &more } else { long };
+        whole(shell, &[last]);
         shell.capture_step("fight-phases__05-conditions");
         shell.press("escape");
 

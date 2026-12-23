@@ -105,9 +105,8 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
             what,
         })
     });
-    let planned = rows.list.iter().filter_map(|row| {
+    let planned = rows.list.iter().map(|row| {
         let (kind, what) = match &row.what {
-            What::Scene(_) => return None,
             What::Fight(at, day) => {
                 let fight = &plan.fights[*at];
                 let running = plan.open_encounter == Some(fight.id);
@@ -126,11 +125,11 @@ fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex
             What::Many(paths, true) => ("group", ComingWhat::Many(paths.clone())),
             What::Many(paths, false) => ("fight", ComingWhat::Many(paths.clone())),
         };
-        Some(Coming {
+        Coming {
             key: format!("{kind}-{}", row.name.to_lowercase()),
             name: row.name.clone(),
             what,
-        })
+        }
     });
     last.into_iter().chain(planned).collect()
 }

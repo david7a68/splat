@@ -5,14 +5,14 @@ A draft keeps the work it would take the DM to start again. The number of fields
 
 | Work | What Splat saves | What the DM still decides |
 | --- | --- | --- |
-| Session notes, campaign templates, World text in either reader or a tile, event notes in Plan and Timeline | The file after two seconds without an edit or ten seconds from the first edit, whichever comes first. A failed write keeps a local copy. | Resolve a conflict or retry a failed write. |
+| Session notes, campaign templates, World text in either reader or a tile, event notes in Events and Timeline | The file after two seconds without an edit or ten seconds from the first edit, whichever comes first. A failed write keeps a local copy. | Resolve a conflict or retry a failed write. |
 | Session details, new session, scene | Unfinished values, including invalid text, with their session or event | Save details, create or add. |
 | World and Lookup | Free text fields save on the same schedule as note text, except for Status during play. Local drafts keep pending fields, repairs, Log lines, Storyline outcomes, a new note’s form, answers and generated NPCs. | During play, save Status to record the change and its Log line together. Confirm relationship and visibility choices. Save or edit each restored field. **Unfinished answers** opens Questions. Type `/gen` in the same note to resume its NPC at the current cursor. |
 | Open threads | Unfinished tasks for each World entry and session | Open the same entry with that session in play. Save the thread to add the task to the session. |
 | Library and campaign packages | Source, repairs, forms, selections and moves excluded from review | Save, create, copy or apply. Check a change made outside Splat before replacing it. |
 | Settings | Rules and recording instructions. Credentials stay out of drafts. | Submit the form. |
 | Encounter and group prep | Rosters, overrides, notes, creature edits, loot and rolled previews | Accept the pending choice and save its owner. |
-| Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome and each participant’s DM note | Add, save or take the rest. Recovery sends no actions to a sheet. |
+| Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome, each participant’s DM note and the numbers that are not applied | Add, save, apply or take the rest. Recovery sends no actions to a sheet. |
 | DM screen and Trackers | Pending tile settings and choices in a Due notice | Reopen the same settings to finish. Save the settings or act on the notice. |
 
 Short inputs can reset when the window closes. These include names and folders for a campaign

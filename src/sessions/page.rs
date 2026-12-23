@@ -3,7 +3,8 @@
 use super::{
     ActFault, Clip, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template, body_of,
     clip::new_recording_path, create_note, folder_setting, insert_in_note, insert_in_plan,
-    list_templates, parts_of, plain_links, recording_title, update_details, without_own_heading,
+    list_templates, parts_of, plain_links, recording_title, said_of_plan, update_details,
+    without_own_heading,
 };
 use crate::design::{self, SaveWord, Status, colors, icons, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
@@ -70,16 +71,12 @@ pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
-    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, Scene, What,
-    fight_words, in_party_order,
+    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, What,
+    fight_words, in_party_order, scene_logs,
 };
 pub use plan_order::{Item, RowId};
-#[cfg(test)]
-pub(super) use recap::compact_plan_for_reading;
 pub use recap::{Comparison, LastTimeView};
-use recap::{
-    compact_plan, excerpt_source, has_written_text, recorded_events, words_to_read, written_prose,
-};
+use recap::{excerpt_source, recorded_events, words_to_read, written_prose};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,
@@ -901,9 +898,10 @@ impl Sessions {
         let Ok(body) = self.words_of(id) else {
             return self.no_groups.clone();
         };
-        let names = super::linked_names_in(&super::headings(body));
+        let plan = super::plan_entries_in(&super::headings(body));
         let targets = targets();
-        let groups = names.iter().filter_map(|link| targets.one_group(link));
+        let links = plan.iter().flat_map(|entry| &entry.links);
+        let groups = links.filter_map(|link| targets.one_group(&link.name));
         let groups = PlannedGroups::new(Arc::new(groups.collect()));
         self.tonight_links = Some(TonightLinks {
             read,
@@ -1406,7 +1404,7 @@ mod tests {
 
     #[test]
     fn a_link_update_and_its_undo_write_only_the_links() {
-        let (_dirs, [campaign, _]) = two_campaigns();
+        let (_dirs, [campaign, other]) = two_campaigns();
         let (mut sessions, mut book) = opened(&campaign);
         let folder = sessions.folder.clone().unwrap();
         let id = book.add(Kind::LongRest, None);
@@ -1480,6 +1478,62 @@ mod tests {
         sessions.update_event_links(&book, &id);
         assert!(says(&sessions, "No links changed."));
         assert_eq!(read(), [before[0].clone(), outside]);
+
+        // The next save fixes the heading. The link still needs an offer after a restart.
+        let (sessions, mut book) = opened(&other);
+        let first = book.add(Kind::Day, None);
+        let road = book.add(Kind::Travel, None);
+        book.edit_event(&road, |event| event.duration = "1 day".into());
+        let day = book.add(Kind::Day, None);
+        book.save();
+        let path = book.path().unwrap();
+        let story = fs::read_to_string(path)
+            .unwrap()
+            .replace("## Day 2", "## Day 3");
+        fs::write(path, story).unwrap();
+        let links = format!(
+            "[[Timeline#^{day}|Day 3]] and [[Timeline#^{day}|Arrival]] and [[Timeline#^{first}|Day 3]]."
+        );
+        let note = note_in(sessions.folder.as_deref().unwrap(), 2, "", &links);
+        let read = || fs::read_to_string(&note.path).unwrap();
+        let before = read();
+        book.reload();
+        book.add(Kind::Event, None);
+        book.save();
+        let (mut sessions, mut book) = opened(&other);
+        let offer = sessions.event_link_offer(&book, &day);
+        assert_eq!(
+            offer.map(|offer| offer.label).as_deref(),
+            Some("Update 1 link")
+        );
+        sessions.update_event_links(&book, &day);
+        assert_eq!(
+            read(),
+            before.replacen("|Day 3]]", "|Day 2]]", 1),
+            "only the old day link"
+        );
+        let refused = undo(&mut sessions, label);
+        assert_eq!(
+            (refused, read()),
+            (None, before),
+            "restore the written day link"
+        );
+
+        sessions.select(Some(note.id));
+        book.edit_event(&first, |event| event.title = "The ford".into());
+        for (id, words, changes) in [
+            (&day, "Day 3", true),
+            (&day, "Day 2", false),
+            (&first, "Day 3: The ford", true),
+            (&first, "Day 3: Old name", false),
+            (&first, "Day 1", true), // the title just changed
+            (&day, "the third day", false),
+            (&road, "Day 3", false),
+        ] {
+            sessions.gv_note_set(&format!("[[Timeline#^{id}|{words}]]"));
+            let offered = sessions.event_link_offer(&book, id).is_some();
+            assert_eq!(offered, changes, "day link {words}");
+        }
     }
 
     pub(super) fn bridge_fight(run: Uuid) -> timeline::RunFact {

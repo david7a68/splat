@@ -7,7 +7,7 @@ use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::library::tests::second_campaign;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
 use crate::sessions::page::PlanAct;
-use crate::timeline::{Event, Kind};
+use crate::timeline::{Event, Kind, Moment};
 use gpui::{px, size};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -114,6 +114,12 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.type_text("Rest at the mill");
     shell.press("enter");
     assert!(list_focused(&mut shell));
+    shell.capture("timeline-events__named-rest__1200x800");
+    assert_eq!(
+        shell.read(|root| root.pages.timeline.list.active(2)),
+        Some(1),
+        "Enter returns to the named rest"
+    );
     assert_eq!(event(&mut shell, &rest.id).title, "Rest at the mill");
 
     shell.type_in("Session of this event", "Camp");
@@ -164,7 +170,7 @@ fn events_are_added_edited_moved_and_deleted() {
 #[test]
 fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
     let mut shell = Shell::new("timeline-hints", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start with day 1", "Add long rest to Timeline"]);
+    shell.click_through(&["Timeline", "Start Day 1", "Add long rest to Timeline"]);
     shell.expect_unclipped("Hint for How long: 8 hours");
     shell.choose_menu("Kind of event", "Short rest");
     assert_eq!(events(&mut shell)[1].minutes(), 60);
@@ -198,15 +204,33 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     for (action, order, now) in [
         ("Add day 1 before the first event", &after[..], Some(4320)),
         ("Undo add Day 1", &before[..1], None),
-        ("Add Day", &before, Some(0)),
+        ("Start Day 1", &before, Some(0)),
         ("Move day 1 before the first event", &after, Some(4320)),
         ("Undo move Day 1", &before, Some(0)),
     ] {
         shell.click(action);
         assert_eq!(kinds(&mut shell), order, "{action}");
-        let clock = shell.read_app(|app| app.timeline.shape().now);
+        let clock = shell.read_app(|app| app.timeline.shape().now.map(Moment::minute));
         assert_eq!(clock, now, "{action}");
     }
+    shell.click("Move day 1 before the first event");
+    let road = events(&mut shell)[1].id.clone();
+    shell.click(&row(&road));
+    shell.capture("timeline-start-clock__journey__1200x800");
+    shell.click("Start Day 4");
+    shell.capture("timeline-start-clock__arrival__1200x800");
+    shell.click("Start Day 5");
+    shell.press("ctrl-s");
+    let text = fs::read_to_string(file(&mut shell)).unwrap();
+    let days: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("## Day "))
+        .collect();
+    assert_eq!(
+        days,
+        ["## Day 1", "## Day 4", "## Day 5"],
+        "arrival and the next day"
+    );
 }
 
 #[test]
@@ -216,7 +240,7 @@ fn session_notes_link_to_events() {
     new_session(&mut shell, "Ash on the Road");
     let session = shell.selected_session().unwrap();
     shell.click_through(&[
-        "Plan",
+        "Events",
         "Rest",
         "Add long rest to Timeline",
         "Add to notes: Long rest",
@@ -224,7 +248,7 @@ fn session_notes_link_to_events() {
     shell.update_app(|app| app.sessions.flush());
     let rest = events(&mut shell)[0].clone();
     assert_eq!(rest.session, Some(session));
-    shell.click_through(&["Timeline", "Add Day"]);
+    shell.click_through(&["Timeline", "Start Day 1"]);
     shell.click_through(&["Session of this event", "No session"]);
     let day = selected(&mut shell).unwrap();
     assert_eq!(event(&mut shell, &day).session, None);
@@ -268,7 +292,7 @@ fn add_to_keeps_the_live_session() {
     let other = shell.selected_session().unwrap();
     new_session(&mut shell, "Watch");
     let playing = shell.selected_session().unwrap();
-    shell.click_through(&["Play session", "id:nav-Timeline", "Start with day 1"]);
+    shell.click_through(&["Play session", "id:nav-Timeline", "Start Day 1"]);
     let destination =
         |shell: &mut Shell| shell.update_app(|app| app.sessions.timeline_destination());
     assert_eq!(destination(&mut shell), Some(playing));
@@ -336,7 +360,7 @@ fn a_second_timeline_file_has_links_that_refuse_when_it_is_gone() {
 #[test]
 fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     let mut shell = Shell::new("timeline-conflict", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start with day 1", "Add long rest to Timeline"]);
+    shell.click_through(&["Timeline", "Start Day 1", "Add long rest to Timeline"]);
     shell.type_text("Rest at the mill");
     shell.press("ctrl-s");
     let path = file(&mut shell);
@@ -451,7 +475,7 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
 #[test]
 fn event_notes_link_to_events_and_make_notes() {
     let mut shell = Shell::small("timeline-small", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start with day 1", "Add long rest to Timeline"]);
+    shell.click_through(&["Timeline", "Start Day 1", "Add long rest to Timeline"]);
     let [day, rest] = ids(&mut shell).try_into().unwrap();
     shell.capture("session-notes__18-timeline-event__960x640");
     shell.click(NOTES);
@@ -512,7 +536,7 @@ fn event_notes_link_to_events_and_make_notes() {
 #[test]
 fn notes_save_while_the_dm_types_and_at_the_close() {
     let mut shell = Shell::new("timeline-autosave", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start with day 1"]);
+    shell.click_through(&["Timeline", "Start Day 1"]);
     let day = selected(&mut shell).unwrap();
     let path = file(&mut shell);
     shell.click(NOTES);
@@ -810,9 +834,20 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
         assert_eq!(on_disk(&path, "t-f3-road").place, place, "autosaved");
         place
     };
-    shell.replace_in("Where", "North");
+    shell.type_in("Where", "N");
+    shell.type_text("orth");
+    assert_eq!(
+        place(&mut shell),
+        "North",
+        "typing continues past the first match"
+    );
     shell.click_through(&["Similar places", "North ford bridge"]);
     assert_eq!(place(&mut shell), "North ford bridge");
+    shell.capture("timeline-where__completed__1200x800");
+    shell.press("ctrl-z");
+    assert_eq!(place(&mut shell), "North", "the choice is a field edit");
+    shell.press("ctrl-shift-z enter");
+    assert!(list_focused(&mut shell), "Enter leaves Where for the event");
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains(prose) && saved.contains("^t-f3-road"));
 }
@@ -838,20 +873,17 @@ fn the_timeline_at_each_window_size() {
         },
         |shell| {
             let rest = selected(shell).unwrap();
-            for part in [
-                "Add long rest to Timeline",
-                "Title",
-                "Close details",
-                &row(&rest),
-            ] {
+            let width = shell.expect_unclipped("Title").size.width;
+            for part in ["Add long rest to Timeline", "Close details", &row(&rest)] {
                 shell.expect_unclipped(part);
             }
             let notes = shell.scroll_into_view(NOTES);
             let height = shell.expect_bounds(NOTES, "the notes").size.height;
             assert!(notes.y > px(0.));
-            (height, shell.whole_rows("timeline-row-t-"))
+            (height, shell.whole_rows("timeline-row-t-"), width)
         },
     );
+    assert!(views.narrow.2 < views.desktop.2, "more room for the title");
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.1 < views.desktop.1 && views.desktop.1 < views.tall.1);
     assert!(views.full_4k.0 > views.compact.0);

@@ -81,7 +81,11 @@ struct Node<'a> {
     kind: String,
     #[serde(borrow)]
     file: Option<&'a RawValue>,
-    #[serde(rename = "splatNoteId")]
+    #[serde(
+        default,
+        rename = "splatNoteId",
+        deserialize_with = "crate::canvas::optional"
+    )]
     note_id: Option<Uuid>,
 }
 

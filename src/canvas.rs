@@ -1,12 +1,15 @@
 //! A campaign canvas owns placements and hand-drawn arrows. World owns the
 //! notes. Only a checked write installs a new layout.
 use crate::design::memo::{Revised, Revision};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{
+    Value, json,
+    value::{RawValue, to_raw_value},
+};
 use splat_campaign::changes::Receipt;
 use splat_campaign::file_batch::{Change, FileAct};
 use splat_content::file_fault::FileFault;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -20,13 +23,65 @@ use crate::world::canvas::{path, relative};
 #[derive(Clone, Debug, Deserialize)]
 pub struct Card {
     pub id: String,
+    #[serde(default)]
     pub file: String,
-    #[serde(rename = "splatNoteId")]
+    #[serde(default, deserialize_with = "optional")]
+    pub color: Option<String>,
+    #[serde(skip)]
+    pub content: Content,
+    #[serde(default, rename = "splatNoteId", deserialize_with = "optional")]
     pub note_id: Option<Uuid>,
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// Only an entire Markdown file opens in the World editor.
+#[derive(Clone, Debug, Default)]
+pub enum Content {
+    #[default]
+    Note,
+    Text(String),
+    Link(String),
+    Group {
+        label: String,
+        background: Option<String>,
+    },
+    Image,
+    Other(String),
+}
+
+impl Card {
+    /// The six JSON Canvas preset colours and the author’s own RGB values are document data.
+    pub fn color(&self) -> Option<crate::design::Color> {
+        let hex = match self.color.as_deref()? {
+            "1" => "fb464c",
+            "2" => "e9973f",
+            "3" => "e0de71",
+            "4" => "44cf6e",
+            "5" => "53dfdd",
+            "6" => "a882ff",
+            custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
+        };
+        u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
+    }
+
+    pub fn note(&self) -> bool {
+        matches!(self.content, Content::Note)
+    }
+
+    pub fn caption(&self) -> &str {
+        match &self.content {
+            Content::Note | Content::Image => &self.file,
+            Content::Group { label, .. } => label,
+            Content::Text(text) => text
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("Text"),
+            Content::Link(url) | Content::Other(url) => url,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -36,29 +91,139 @@ pub struct Edge {
     pub from: String,
     #[serde(rename = "toNode")]
     pub to: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub label: String,
 }
 
-/// Keep stacking order, unfamiliar fields and nodes we cannot display.
-#[derive(Clone, Default, Deserialize, Serialize)]
+/// Bad optional metadata stays in the source and does not prevent reading the card.
+pub(crate) fn optional<
+    'de,
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+>(
+    d: D,
+) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
+type Fields = BTreeMap<String, Box<RawValue>>;
+
+fn fields(bytes: &[u8]) -> serde_json::Result<Fields> {
+    // Collecting straight into a map would discard all but the last copy of a field.
+    struct Unique;
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = Fields;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a canvas object")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut fields = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if fields.contains_key(&key) {
+                    return Err(serde::de::Error::custom(format!(
+                        "Duplicate field “{key}”."
+                    )));
+                }
+                fields.insert(key, map.next_value()?);
+            }
+            Ok(fields)
+        }
+    }
+    let mut reader = serde_json::Deserializer::from_slice(bytes);
+    let fields = serde::Deserializer::deserialize_map(&mut reader, Unique)?;
+    reader.end()?;
+    Ok(fields)
+}
+
+#[derive(Clone)]
+struct Item {
+    value: Value,
+    raw: Box<RawValue>,
+}
+
+impl std::ops::Deref for Item {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        &self.value
+    }
+}
+
+impl Item {
+    fn new(value: Value) -> Self {
+        Self {
+            raw: to_raw_value(&value).expect("JSON value"),
+            value,
+        }
+    }
+
+    fn read(raw: Box<RawValue>) -> serde_json::Result<Self> {
+        let mut value = serde_json::Map::new();
+        for (key, field) in fields(raw.get().as_bytes())? {
+            value.insert(key, serde_json::from_str(field.get())?);
+        }
+        Ok(Self {
+            value: Value::Object(value),
+            raw,
+        })
+    }
+
+    // Keep the source of fields that a move, label or reconnect did not change.
+    fn edit(&mut self, change: impl FnOnce(&mut Value)) {
+        let mut value = self.value.clone();
+        change(&mut value);
+        let mut raw = fields(self.raw.get().as_bytes()).expect("a parsed item");
+        raw.retain(|key, _| value.get(key).is_some());
+        for (key, field) in value.as_object().expect("an item") {
+            if self.value.get(key) != Some(field) {
+                raw.insert(key.clone(), to_raw_value(field).expect("JSON value"));
+            }
+        }
+        self.raw = to_raw_value(&raw).expect("JSON fields");
+        self.value = value;
+    }
+}
+
+#[derive(Clone, Default)]
 struct Document {
-    #[serde(default)]
-    nodes: Vec<Value>,
-    #[serde(default)]
-    edges: Vec<Value>,
-    #[serde(flatten)]
-    extra: Map<String, Value>,
+    nodes: Vec<Item>,
+    edges: Vec<Item>,
+    extra: Fields,
 }
 
 impl Document {
     fn parse(path: &str, text: &str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|error| format!("Cannot read {path}. {error}"))
+        Self::read(text.as_bytes()).map_err(|error| format!("Cannot read {path}. {error}"))
+    }
+
+    fn read(bytes: &[u8]) -> serde_json::Result<Self> {
+        let mut extra = fields(bytes)?;
+        let mut items = |key: &str| -> serde_json::Result<Vec<Item>> {
+            let Some(array) = extra.remove(key) else {
+                return Ok(Vec::new());
+            };
+            let raw: Vec<Box<RawValue>> = serde_json::from_str(array.get())?;
+            raw.into_iter().map(Item::read).collect()
+        };
+        Ok(Self {
+            nodes: items("nodes")?,
+            edges: items("edges")?,
+            extra,
+        })
     }
 
     fn text(&self) -> Result<String, String> {
-        let text = serde_json::to_string_pretty(self);
-        text.map(|text| text + "\n")
+        let mut fields = self.extra.clone();
+        for (key, items) in [("nodes", &self.nodes), ("edges", &self.edges)] {
+            let raw: Vec<_> = items.iter().map(|item| &item.raw).collect();
+            fields.insert(key.into(), to_raw_value(&raw).expect("JSON items"));
+        }
+        serde_json::to_string_pretty(&fields)
+            .map(|text| text + "\n")
             .map_err(|error| format!("Cannot save the canvas. {error}"))
     }
 }
@@ -144,13 +309,12 @@ fn check_cards(
     original: Option<Arc<FileAct>>,
     boards: &[(String, crate::world::Stamp)],
 ) -> Result<Option<Change>, String> {
-    // Include file nodes with a subpath, even though the board cannot display them.
     let uses = |node: &Value| {
-        let typed = &node["splatNoteId"];
-        let by_id = typed.as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(id);
+        let typed = Uuid::deserialize(&node["splatNoteId"]).ok();
+        let by_id = typed == Some(id);
         node["type"] == "file"
             && match target {
-                Some(t) => node["file"] == t.path && (typed.is_null() || by_id),
+                Some(t) => node["file"] == t.path && (typed.is_none() || by_id),
                 None => by_id,
             }
     };
@@ -167,7 +331,7 @@ fn check_cards(
         };
         // Text cards survive even when Undo takes back its own file card.
         let text =
-            |node: &Value| node["type"] == "text" && node["text"].as_str().is_some_and(linked);
+            |node: &Item| node["type"] == "text" && node["text"].as_str().is_some_and(linked);
         if document.nodes.iter().any(text) {
             return Err(format!("{path} links to this note. Remove the link first."));
         }
@@ -212,7 +376,7 @@ struct Layout {
 
 impl Layout {
     fn read(name: &str, bytes: &[u8]) -> Result<Self, String> {
-        let document = serde_json::from_slice(bytes).map_err(|error| error.to_string());
+        let document = Document::read(bytes).map_err(|error| error.to_string());
         let layout = document.and_then(Self::of);
         layout.map_err(|why| format!("Cannot read {name}.canvas. {why}"))
     }
@@ -229,28 +393,52 @@ impl Layout {
         }
         let mut layout = Self::default();
         for node in &document.nodes {
-            let file = node["file"].as_str().filter(|file| note_path(file));
-            if node["type"] != "file" || !node["subpath"].is_null() || file.is_none() {
-                continue;
-            }
-            let card =
-                Card::deserialize(node).map_err(|error| format!("Card {}. {error}", node["id"]))?;
+            let words = |key: &str| node[key].as_str().unwrap_or_default();
+            let mut card = match Card::deserialize(&node.value) {
+                Ok(card) => card,
+                Err(error)
+                    if node["type"] == "file" && node["file"].as_str().is_some_and(note_path) =>
+                {
+                    return Err(format!("Card {}. {error}", node["id"]));
+                }
+                Err(_) => continue,
+            };
+            card.content = match words("type") {
+                "file" if !words("subpath").is_empty() => {
+                    Content::Other(format!("{}{}", card.file, words("subpath")))
+                }
+                "file" if note_path(&card.file) => Content::Note,
+                "file" if crate::world::is_image(&card.file) => Content::Image,
+                "file" => Content::Other(card.file.clone()),
+                "text" => Content::Text(words("text").to_owned()),
+                "link" => Content::Link(words("url").to_owned()),
+                "group" => Content::Group {
+                    label: words("label").to_owned(),
+                    background: node["background"].as_str().map(str::to_owned),
+                },
+                kind => Content::Other(kind.to_owned()),
+            };
             if card.width <= 0 || card.height <= 0 {
+                if !card.note() {
+                    continue;
+                }
                 let file = card.file;
                 return Err(format!("Card “{file}” needs a positive width and height."));
             }
             let at = layout.cards.len();
             layout.positions.insert(card.id.clone(), at);
-            layout
-                .placements
-                .entry(card.file.clone())
-                .or_default()
-                .push(at);
+            if card.note() {
+                layout
+                    .placements
+                    .entry(card.file.clone())
+                    .or_default()
+                    .push(at);
+            }
             layout.cards.push(card);
         }
         for raw in &document.edges {
-            let edge =
-                Edge::deserialize(raw).map_err(|error| format!("Arrow {}. {error}", raw["id"]))?;
+            let edge = Edge::deserialize(&raw.value)
+                .map_err(|error| format!("Arrow {}. {error}", raw["id"]))?;
             if [&edge.from, &edge.to]
                 .into_iter()
                 .all(|id| layout.positions.contains_key(id))
@@ -487,12 +675,15 @@ impl Board {
         });
         check_note(file)?;
         link(&mut node, file, note_id);
-        self.change(("Added", "add"), "card", |file| file.nodes.push(node))?;
+        self.change(("Added", "add"), "card", |file| {
+            file.nodes.push(Item::new(node))
+        })?;
         Ok(id)
     }
 
     fn require(&self, id: &str) -> Result<&Card, String> {
         self.card(id)
+            .filter(|card| card.note())
             .ok_or_else(|| "Choose a card on this canvas.".into())
     }
 
@@ -502,8 +693,8 @@ impl Board {
             return Ok(());
         }
         self.change(("Moved", "move"), "card", |document| {
-            let node = item(&mut document.nodes, id);
-            (node["x"], node["y"]) = (x.into(), y.into());
+            item(&mut document.nodes, id)
+                .edit(|node| (node["x"], node["y"]) = (x.into(), y.into()));
         })
     }
 
@@ -511,26 +702,30 @@ impl Board {
         self.require(id)?;
         check_note(file)?;
         self.change(("Changed", "change to"), "card", |document| {
-            link(item(&mut document.nodes, id), file, note_id);
+            item(&mut document.nodes, id).edit(|node| link(node, file, note_id));
         })
     }
 
-    pub fn remove_card(&mut self, id: &str) -> Result<(), String> {
+    pub fn remove_card(&mut self, id: &str) -> Result<usize, String> {
         self.require(id)?;
+        let before = self.layout.document.edges.len();
         self.change(("Removed", "remove"), "card", |document| {
             document.nodes.retain(|node| node["id"] != id);
             document
                 .edges
                 .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
-        })
+        })?;
+        Ok(before - self.layout.document.edges.len())
     }
 
     pub fn connect(&mut self, from: &str, to: &str, label: &str) -> Result<(), String> {
         self.require(from)?;
-        self.require(to)?;
+        self.card(to).ok_or("Choose a card on this canvas.")?;
         let id = crate::hermetic::new_uuid().simple().to_string();
         let edge = json!({ "id": id, "fromNode": from, "toNode": to, "label": label });
-        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
+        self.change(("Added", "add"), "arrow", |file| {
+            file.edges.push(Item::new(edge))
+        })
     }
 
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
@@ -541,7 +736,7 @@ impl Board {
             return Ok(());
         }
         self.change(("Changed", "change to"), "arrow label", |document| {
-            item(&mut document.edges, id)["label"] = label.into();
+            item(&mut document.edges, id).edit(|edge| edge["label"] = label.into());
         })
     }
 
@@ -559,7 +754,7 @@ fn check_note(file: &str) -> Result<(), String> {
 }
 
 /// The callers looked the ID up in the layout of this same document.
-fn item<'a>(items: &'a mut [Value], id: &str) -> &'a mut Value {
+fn item<'a>(items: &'a mut [Item], id: &str) -> &'a mut Item {
     let mut items = items.iter_mut();
     items.find(|item| item["id"] == id).expect("a drawn item")
 }
@@ -584,9 +779,9 @@ mod tests {
         let mut board = Board::create(root.path(), "River").unwrap();
         let before = r#"{
           "nodes":[
-            {"id":"map","type":"text","text":"At high tide","x":0,"y":0,"width":80,"height":64},
+            { "id" : "map", "type":"text","text":"At high tide","x":0,"y":0,"width":80,"height":64},
             {"id":"a","type":"file","file":"Gone.md","x":-42,"y":24,"width":200,"height":150,
-             "color":"4","splatNoteId":"6cebc32d-4aa5-4f31-94f4-e417831f0b7d"},
+             "custom":{ "count" : 1.00 }, "color":"4","splatNoteId":"6cebc32d-4aa5-4f31-94f4-e417831f0b7d"},
             {"id":"b","type":"file","file":"Quay.md","x":240,"y":24,"width":190,"height":155}
           ],
           "edges":[{"id":"ab","fromNode":"a","fromSide":"right","toNode":"b"}],
@@ -604,12 +799,23 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("splatNoteId");
-        let after: Value = serde_json::from_slice(&fs::read(&board.path).unwrap()).unwrap();
+        let saved = fs::read_to_string(&board.path).unwrap();
+        let after: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(
             after, expected,
             "reconnecting changes only the note reference"
         );
 
+        let raw = before
+            .lines()
+            .find(|line| line.contains("At high tide"))
+            .unwrap()
+            .trim()
+            .trim_end_matches(',');
+        assert!(
+            saved.contains(raw) && saved.contains(r#"{ "count" : 1.00 }"#),
+            "the imported text node and plug-in field keep their exact JSON"
+        );
         let act = board.wrote.take().unwrap().act;
         let other = Board::create(root.path(), "Vote").unwrap();
         // A write the system refuses: the answer gives that cause and names the file, and the
@@ -648,7 +854,9 @@ mod tests {
         for omitted in [false, true] {
             if omitted {
                 let mut doc = board.layout.document.clone();
-                doc.edges[0].as_object_mut().unwrap().remove("label");
+                doc.edges[0].edit(|edge| {
+                    edge.as_object_mut().unwrap().remove("label");
+                });
                 outside::write(&board.path, doc.text().unwrap()).unwrap();
                 board.refresh().unwrap();
             }
@@ -698,6 +906,27 @@ mod tests {
     fn malformed_items_name_the_canvas_and_the_fault() {
         let root = tempfile::tempdir().unwrap();
         let board = Board::create(root.path(), "Bridge").unwrap();
+        for (field, text) in [
+            ("nodes", r#"{"nodes":[{"id":"first"}],"nodes":[]}"#),
+            ("edges", r#"{"edges":[{"id":"first"}],"edges":[]}"#),
+            (
+                "file",
+                r#"{"nodes":[{"id":"a","file":"A.md","file":"B.md"}]}"#,
+            ),
+            (
+                "label",
+                r#"{"edges":[{"id":"ab","label":"A","label":"B"}]}"#,
+            ),
+        ] {
+            outside::write(&board.path, text).unwrap();
+            let error = Board::open(root.path(), "Bridge").err().unwrap_or_default();
+            assert!(
+                error.contains("Bridge.canvas")
+                    && error.contains(field)
+                    && fs::read_to_string(&board.path).unwrap() == text,
+                "duplicate fields are refused without losing either copy: {field} {error}"
+            );
+        }
         for (nodes, fault) in [
             (json!([{"type":"text"}]), "text ID"),
             (json!([{"id":"a"},{"id":"a"}]), "Several items"),
@@ -711,6 +940,31 @@ mod tests {
             assert!(
                 problem.contains("Bridge.canvas") && problem.contains(fault),
                 "Bridge.canvas should report {fault}, got {problem}"
+            );
+        }
+
+        for kind in ["text", "link", "group"] {
+            let data = json!({
+                "nodes":[
+                    {"type":"file","id":"a","file":"A.md","x":0,"y":0,"width":90,"height":60,
+                        "color":4,"subpath":false,"splatNoteId":"mistyped"},
+                    {"type":"group","id":"b","x":0,"y":0,"width":90,"height":60,
+                        "color":{},"label":8,"background":true},
+                    {"type":kind,"id":"zero","x":1,"y":2,"width":0,"height":60}
+                ],
+                "edges":[{"id":"ab","fromNode":"a","toNode":"b","label":1}]
+            });
+            outside::write(&board.path, data.to_string()).unwrap();
+            let read = Board::open(root.path(), "Bridge");
+            assert!(
+                read.is_ok_and(|board| board
+                    .card("a")
+                    .is_some_and(|a| a.note() && a.note_id.is_none())
+                    && board.card("b").is_some_and(|b| matches!(&b.content,
+                        Content::Group { label, background: None } if label.is_empty()))
+                    && board.edge("ab").is_some_and(|edge| edge.label.is_empty())
+                    && board.warning().is_some()),
+                "bad metadata and a zero-sized {kind} leave the board usable"
             );
         }
 

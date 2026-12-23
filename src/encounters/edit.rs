@@ -518,7 +518,7 @@ impl Encounters {
             self.append(table, vec![new], &Sides::default(), (words, label));
             return;
         };
-        let (key, count) = (last.key.clone(), last.count.brings("") + 1);
+        let (key, count) = (last.key.clone(), last.number() + 1);
         self.row_added = Some(key.clone());
         let words = format!("Added “{name}”{place}. Count is now {count}.");
         self.row_act(table, &key, (words, label), &Sides::default(), |rows| {
@@ -819,20 +819,16 @@ impl Encounters {
     }
 }
 
-/// What a saved group brings to a roster. A party side joins one by one.
+/// What a saved group brings to a roster.
 pub(super) fn group_rows(group: &RunGroup) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for member in &group.members {
-        let side = member.overrides.side.as_deref().unwrap_or(&group.side);
-        let party = row_count::is_party(side);
-        for _ in 0..if party { member.count } else { 1 } {
-            rows.push(Row {
-                side: group.side.clone(),
-                count: RowCount::new(if party { 1 } else { member.count }),
-                overrides: member.overrides.to_mapping(),
-                ..Row::slot(member.entry.id, "enemies")
-            });
-        }
-    }
-    rows
+    group
+        .members
+        .iter()
+        .map(|member| Row {
+            side: group.side.clone(),
+            count: RowCount::new(member.count),
+            overrides: member.overrides.to_mapping(),
+            ..Row::slot(member.entry.id, "enemies")
+        })
+        .collect()
 }
