@@ -21,7 +21,7 @@ use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -305,6 +305,7 @@ pub struct Shape {
     session_ends: HashMap<Uuid, (usize, Option<Moment>)>,
     at: HashMap<String, usize>,
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
+    fought: HashSet<Option<Uuid>>,
     runs: HashMap<Uuid, Vec<usize>>,
     markers: HashMap<String, usize>,
 }
@@ -331,6 +332,9 @@ impl Shape {
             if let Some(run) = event.run {
                 shape.runs.entry(run).or_default().push(at);
             }
+            if event.run.is_some() || event.kind == Kind::Encounter {
+                shape.fought.extend(event.sessions());
+            }
             if !event.marker.is_empty() {
                 shape.markers.entry(event.marker.clone()).or_insert(at);
             }
@@ -351,6 +355,11 @@ impl Shape {
 
     pub fn of_session(&self, session: Option<Uuid>) -> &[usize] {
         self.sessions.get(&session).map_or(&[], Vec::as_slice)
+    }
+
+    /// An event of the session is a fight, also one that the DM recorded by hand.
+    pub fn fought(&self, session: Uuid) -> bool {
+        self.fought.contains(&Some(session))
     }
 }
 

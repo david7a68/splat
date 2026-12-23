@@ -147,7 +147,6 @@ pub(super) fn new_item(root: &mut SplatRoot) {
             root.pages.sessions.focus_template = true;
         }
     } else if !sessions.gv_locked() && !sessions.gv_form_open() {
-        sessions.leave_form();
         sessions.gv_open_form();
     }
 }
@@ -331,6 +330,12 @@ pub(crate) fn render(
         .or_else(|| form::delete_dialog(root, window, cx));
     let room = div().absolute().top_0().h_full().left(column.start);
     let start = kit::layer::scroll_room_start(kit::note_editor::frame_inset());
+    // One place for the results, so that no view of the page leaves one out.
+    let results = acts(root, "session-acts", cx);
+    let body = kit::Pane::form("session-page")
+        .fixed()
+        .child(body)
+        .messages(results);
     kit::v_flex()
         .relative()
         .size_full()
@@ -363,10 +368,8 @@ fn notes_view(
 ) -> (AnyElement, Columns) {
     let sessions = &root.app.sessions;
     let holding = sessions.gv_locked();
-    if !sessions.gv_form_open()
-        && !holding
-        && (sessions.gv_notes().is_empty() || sessions.gv_selected().is_none())
-    {
+    let empty = sessions.gv_notes().is_empty() && sessions.resume_offer().is_none();
+    if !sessions.gv_form_open() && !holding && (empty || sessions.gv_selected().is_none()) {
         let content = if sessions.gv_notes().is_empty() {
             let button = kit::Button::primary("session-empty-new", "New session")
                 .opens_form()
@@ -380,14 +383,9 @@ fn notes_view(
             )
             .into_any_element()
         } else {
-            list::render(root, width, false, cx)
+            list::render(root, false, cx)
         };
-        let footer = acts(root, "session-empty-acts", cx);
-        let pane = kit::Pane::form("session-empty")
-            .fixed()
-            .child(div().flex_1().min_h_0().child(content))
-            .messages(footer);
-        return (pane.into_any_element(), Columns::single(width));
+        return (content, Columns::single(width));
     }
     if matches!(content(sessions), Content::New) {
         let show_list = !sessions.gv_notes().is_empty() && width >= TWO_COLUMNS_FROM;
@@ -407,7 +405,7 @@ fn notes_view(
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let list = list::render(root, left.width(width, cx) - theme::S, false, cx);
+        let list = list::render(root, false, cx);
         let list = div().size_full().pr(theme::S).child(list);
         let body = kit::flex_row()
             .size_full()

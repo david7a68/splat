@@ -8,8 +8,9 @@ This reference describes how Splat behaves across pages. The
 
 - The campaign switcher stays above the pages in the sidebar. **DM screen** comes first: while a
   session is played it shows the party and the open fight as tiles on a grid. With no session in
-  play, choose **Resume** for a paused fight, **Play session** for the current note,
-  **New session** or **Arrange**. If several fights are paused, **Paused fights** opens the list.
+  play, choose **Resume session** if Splat closed during play, **Resume** for a paused fight,
+  **Play session** for the current note, **New session** or **Arrange**. If several fights are
+  paused, **Paused fights** opens the list.
 - **Encounters** includes the builder, initiative setup, live fight and results. Open another page
   to leave a fight open: the strip at the top shows the turn, **Next turn**, **Undo turn** and the
   way back. To put a fight aside, choose **Pause fight** on the run page. Resume it from

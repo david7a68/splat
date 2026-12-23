@@ -91,7 +91,7 @@ impl Sessions {
         }
     }
 
-    /// The results of the open session, or of the templates.
+    /// The results of the page, and those of the open session or of the templates.
     pub fn acts_here(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
         self.acts.shown(self.shown_owners())
     }
@@ -99,9 +99,12 @@ impl Sessions {
     pub fn shown_owners(&self) -> impl Fn(&str) -> bool + use<> {
         let templates = self.on_templates();
         let owners = [EACH_PAGE, self.selected.unwrap_or(EACH_PAGE)].map(|id| id.to_string());
-        move |owner| match templates {
-            true => owner.starts_with("template:"),
-            false => owners.iter().any(|own| own == owner),
+        move |owner| {
+            owner == owners[0]
+                || match templates {
+                    true => owner.starts_with("template:"),
+                    false => owner == owners[1],
+                }
         }
     }
 
@@ -423,7 +426,12 @@ impl Sessions {
             self.selected = None;
             self.scenes = Default::default();
             self.refresh();
-            if self.explicit_play() == Some(id) && self.gv_note_of(id).is_none() {
+            let waits = self.resume_offer().filter(|place| place.session == id);
+            let waits = waits.filter(|_| self.place_of(id).is_none()).cloned();
+            if waits.is_some() {
+                self.remember(None);
+                self.deleted_play = waits;
+            } else if self.explicit_play() == Some(id) && self.gv_note_of(id).is_none() {
                 self.gv_end_play();
             }
             self.select(next);
@@ -444,6 +452,10 @@ impl Sessions {
                         sessions.scene_drafts.undo(scene);
                     }
                     if sessions.place_of(id).is_some() {
+                        let waits = &mut sessions.deleted_play;
+                        if let Some(waits) = waits.take_if(|place| place.session == id) {
+                            sessions.remember(Some(waits));
+                        }
                         sessions.select(Some(id));
                     }
                     back
@@ -793,7 +805,7 @@ impl Sessions {
         self.template_draft = None;
         self.template = None;
         self.refresh();
-        self.select(self.notes.first().map(|note| note.id));
+        self.select(self.opens_with());
         if act == FolderAct::Move
             && let Some(moved) = now
         {
