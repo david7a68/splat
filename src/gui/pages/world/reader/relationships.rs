@@ -2,7 +2,7 @@
 use super::choices::ValueChoices;
 use super::{Host, SplatRoot, kit, new_place_choices, on_note, theme};
 use crate::lookup::ContentIndex;
-use crate::world::{self, Creation, reader::FieldCreation, reader::PickAct};
+use crate::world::{self, Creation, FieldCreation, Part};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window};
 use uuid::Uuid;
 
@@ -41,15 +41,6 @@ pub(super) fn creation(
     Some(new)
 }
 
-/// Changes the open form of the value `key`.
-fn change(root: &mut SplatRoot, host: Host, key: &str, f: impl FnOnce(&mut FieldCreation)) {
-    let picker = host.reader(root).picker.as_mut();
-    let picker = picker.filter(|picker| picker.key == key);
-    if let Some(creation) = picker.and_then(|picker| picker.creation.as_mut()) {
-        f(creation);
-    }
-}
-
 pub(super) fn preview(
     host: Host,
     id: Uuid,
@@ -66,7 +57,8 @@ pub(super) fn preview(
         window,
         cx,
         move |root, kind, _, _| {
-            change(root, host, key, |creation| creation.kind = kind);
+            host.reader(root)
+                .edit_link(id, |creation| creation.kind = kind);
             kit::Answer::Took
         },
     );
@@ -80,16 +72,18 @@ pub(super) fn preview(
         index,
         new_place_choices(exclude),
         cx,
-        move |root, place| change(root, host, key, |creation| creation.place = place),
+        move |root, place| {
+            host.reader(root)
+                .edit_link(id, |creation| creation.place = place)
+        },
     );
     let discard = kit::Button::quiet(host.id("world-link-discard"), "Discard draft");
-    let discard = discard.on_click(on_note(cx, host, id, |reader, _| {
-        reader.escape();
+    let discard = discard.on_click(on_note(cx, host, id, move |reader, _| {
+        reader.discard_waiting(id, Part::Link);
     }));
     let create = kit::Button::secondary(host.id("world-link-create"), "Create and link");
-    let new = creation.clone();
     let create = create.on_click(on_note(cx, host, id, move |reader, _| {
-        reader.pick(PickAct::Create(new.clone()));
+        reader.create_link(id);
     }));
     kit::v_flex()
         .gap(theme::XS)

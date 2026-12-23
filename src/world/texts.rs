@@ -364,12 +364,29 @@ impl WorldNotes {
     pub fn reader(&self) -> super::Reader {
         super::Reader::new(self.texts.clone())
     }
+
+    pub fn link_uses(&self, campaign: Uuid) -> Vec<DraftUse> {
+        let mut uses = Vec::new();
+        for (&(owner, source), draft) in self.texts.links.borrow().iter() {
+            if owner == campaign {
+                uses.push(DraftUse::of(None, Some(source), ""));
+                if let Some(place) = draft.creation.place {
+                    uses.push(DraftUse::of(None, Some(place), ""));
+                }
+            }
+        }
+        uses
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Texts {
     store: Rc<RefCell<Store>>,
+    /// One proposed link per campaign and source note, shared by World and Lookup.
+    pub(super) links: Rc<RefCell<LinkDrafts>>,
 }
+
+type LinkDrafts = BTreeMap<(Uuid, Uuid), super::LinkDraft>;
 
 #[derive(PartialEq)]
 struct TextStamp {

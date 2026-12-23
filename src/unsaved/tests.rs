@@ -206,7 +206,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         }
         Run => {
             open_saved(shell, RUN);
-            shell.click_through(&["Ember Cultist", "Correct"]);
+            shell.click_through(&["Ember Cultist", "Edit"]);
             shell.type_in("DM note", "Watch the door");
             shell.update_app(|app| app.encounters.simulate_sync_conflict("Brannoch Vale"));
             Case {

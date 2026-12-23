@@ -179,9 +179,10 @@ fn navigate(
 }
 
 /// After the page drew: the place that the window shows now.
-pub(crate) fn observe(root: &mut SplatRoot) {
+pub(crate) fn observe(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
     root.pages.world.jump.resume_text = None;
-    root.places.observe(&root.app);
+    root.places
+        .observe_from(&root.app, kit::pane_step::take_preview(window, cx));
     pages::canvas::history(root, false);
 }
 

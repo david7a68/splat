@@ -674,6 +674,13 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
                 let edit = ListAction::Edit(path.clone());
                 let id = format!("edit:{}", row.id.trim_start_matches("run:"));
                 content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
+            } else {
+                content.push(
+                    div()
+                        .w(kit::IconButton::SIZE)
+                        .flex_none()
+                        .into_any_element(),
+                );
             }
         }
         RowKind::Ready {
@@ -737,8 +744,14 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let id = format!("edit-group:{path}");
             content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
         }
-        RowKind::Past { .. } => {
-            content.push(facts.child(small(&row.detail)).into_any_element());
+        RowKind::Past { target, .. } => {
+            let runs = root.app.encounters.saved_files();
+            let detail = if target.id.is_some_and(|id| runs.duplicate_on_disk(id)) {
+                detail_line(&row.detail, false)
+            } else {
+                small(&row.detail)
+            };
+            content.push(facts.child(detail).into_any_element());
         }
     }
     if !matches!(row.kind, RowKind::Draft { .. }) {
