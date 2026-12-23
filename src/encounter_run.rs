@@ -677,10 +677,7 @@ impl Run {
     }
 
     pub fn current(&self) -> Option<usize> {
-        let state = &self.state;
-        (state.phase == Phase::Running)
-            .then(|| state.order[state.cursor])
-            .filter(|&at| state.participants[at].present)
+        self.state.current()
     }
 
     pub fn next_up(&self) -> Option<usize> {

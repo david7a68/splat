@@ -20,6 +20,7 @@ use splat::content::{
     sides::{self, Role, Sides},
 };
 use splat_campaign::changes::{ANY, Seen};
+use splat_content::matching::KeyedNames;
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::requests::Ask;
 use splat_session_records::encounters::{Template, Templates};
@@ -62,6 +63,7 @@ use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
 use snapshot::Snapshot;
 
+pub use crate::difficulty::{Rating, Word};
 pub use changes::*;
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
@@ -152,6 +154,8 @@ pub struct Encounters {
     ledger_inputs: Revised<Option<list::LedgerInputs>>,
     ledger: Memo<Revision, Arc<Ledger>>,
     ledger_clock: crate::encounter_run::WordsClock,
+    /// The name and the text of each encounter and group, by path, for the search of the list.
+    note_words: (Option<Revision>, KeyedNames<Box<str>>),
 
     settings: settings::Settings,
     run_folder_focus: bool,

@@ -8,8 +8,10 @@ use crate::gui::theme::{Density, L, LIST_MEASURE, M, MIN_TARGET, PANEL_MIN_WIDTH
 use gpui::px;
 use splat_content_ui::content_actions::content_issue_count;
 use splat_encounters_ui::encounters::{
-    Body, ItemKey, Ledger, ListAction, ListRow, RowItem, RowKind, Story,
+    Body, FoundBy, ItemKey, Ledger, ListAction, ListRow, RowItem, RowKind, Story,
 };
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub(super) const LEDGER_COLUMNS: Pixels =
@@ -39,7 +41,11 @@ pub(crate) struct Column {
     paused: Option<(usize, String)>,
     pub(crate) lines: Rc<[Line]>,
     index: Rc<kit::RowIndex>,
-    /// The first row of the section, else the first fight in progress.
+    /// What the search found in each row.
+    found: BTreeMap<usize, FoundBy>,
+    /// The words of a row that the search found and the row does not show else.
+    excerpts: RefCell<HashMap<usize, Option<SharedString>>>,
+    /// The best match, the first row of the section, else the first fight in progress.
     first: Option<usize>,
     pub(crate) list: gpui::ListState,
 }
@@ -55,16 +61,23 @@ pub(crate) enum Line {
     /// The names of the number columns.
     Columns,
     Divider,
+    NewGroup,
     Row(usize),
 }
 
 impl Column {
-    fn new(ledger: Arc<Ledger>, words: String, mut section: Section, jump: bool) -> Self {
+    fn new(
+        ledger: Arc<Ledger>,
+        words: String,
+        found: BTreeMap<usize, FoundBy>,
+        mut section: Section,
+        jump: bool,
+    ) -> Self {
         let mut runs = Vec::new();
         let mut drafts = Vec::new();
         let mut unread = Vec::new();
         let mut sections = [Vec::new(), Vec::new(), Vec::new()];
-        for at in ledger.find(&words) {
+        for &at in found.keys() {
             match ledger.rows[at].kind {
                 RowKind::Draft { group, .. } => drafts.push((at, usize::from(group))),
                 RowKind::Run { .. } => runs.push(at),
@@ -74,6 +87,8 @@ impl Column {
                 RowKind::Past { .. } => sections[2].push(at),
             }
         }
+        // A stable sort: equal matches keep the order of the list.
+        sections[0].sort_by_key(|at| found[at]);
         let counts = [0, 1, 2]
             .map(|at| sections[at].len() + drafts.iter().filter(|(_, tab)| *tab == at).count());
         if jump && counts[section as usize] == 0 {
@@ -112,6 +127,7 @@ impl Column {
                     .into_iter()
                     .map(Line::Words),
             );
+            lines.extend((section == Section::Groups && !searched).then_some(Line::NewGroup));
         } else if !rows.is_empty() && section != Section::History {
             lines.push(Line::Columns);
         }
@@ -140,7 +156,11 @@ impl Column {
         };
         let run = |at: &usize| matches!(kind(*at), Some(RowKind::Run { .. }));
         let open = |at: &usize| searched || !run(at);
-        let first = shown.clone().find(open).or(shown.next());
+        let best = |at: &usize| match lines[*at] {
+            Line::Row(row) => found.get(&row).copied(),
+            _ => None,
+        };
+        let first = shown.clone().filter(open).min_by_key(best).or(shown.next());
         let index = Rc::new(kit::RowIndex::new(lines.iter().map(id)));
         let list = gpui::ListState::new(lines.len(), gpui::ListAlignment::Top, px(400.0));
         Self {
@@ -149,6 +169,8 @@ impl Column {
             counts,
             paused,
             index,
+            found,
+            excerpts: RefCell::default(),
             first,
             list,
             lines: lines.into(),
@@ -162,6 +184,50 @@ impl Column {
             _ => None,
         }
     }
+
+    /// The line that shows why the search found row `at`, when `shown` does not say it.
+    fn excerpt(
+        &self,
+        at: usize,
+        shown: &[&str],
+        terms: &[String],
+        notes: Option<&str>,
+    ) -> Option<SharedString> {
+        let by = *self.found.get(&at)?;
+        if terms.is_empty() || by < FoundBy::Creature {
+            return None;
+        }
+        let mut kept = self.excerpts.borrow_mut();
+        let line = kept.entry(at).or_insert_with(|| {
+            let holds = |words: &str, term: &String| first_mark(words, term).is_some();
+            let row = &self.ledger.rows[at];
+            let told = |term: &&String| {
+                holds(&row.name, term) || shown.iter().any(|words| holds(words, term))
+            };
+            let term = terms.iter().find(|term| !told(term))?;
+            if by == FoundBy::Notes {
+                let (_, line) = crate::sessions::folder_read::excerpt(notes?, term)?;
+                return Some(line.into());
+            }
+            Some(around(&row.creatures, std::slice::from_ref(term)))
+        });
+        line.clone()
+    }
+}
+
+fn first_mark(words: &str, term: &String) -> Option<usize> {
+    let marks = crate::matching::marks(words, std::slice::from_ref(term));
+    marks.first().map(|mark| mark.start)
+}
+
+/// The words, cut so that a narrow row shows the first match.
+fn around(words: &str, terms: &[String]) -> SharedString {
+    let at = terms.iter().find_map(|term| first_mark(words, term));
+    at.map_or_else(
+        || words.to_owned(),
+        |at| crate::matching::cut_around(words, at, 90),
+    )
+    .into()
 }
 
 /// Why a section has no rows, and what to do.
@@ -176,7 +242,10 @@ fn nothing(ledger: &Ledger, section: Section, searched: bool) -> Vec<String> {
             let new = "No ready encounters. Choose New encounter.".to_owned();
             played.into_iter().chain([new]).collect()
         }
-        Section::Groups => vec!["No groups yet. Choose New group.".into()],
+        Section::Groups => {
+            let what = "A group is a set of creatures for any fight, for example a town watch.";
+            vec![what.into()]
+        }
         Section::History => ledger
             .history_empty
             .map(str::to_owned)
@@ -196,6 +265,32 @@ fn run(root: &mut SplatRoot, action: ListAction) {
     if let Some(active) = root.app.campaigns.active_campaign() {
         root.app.encounters.list_act(action, &active);
     }
+}
+
+fn new_button(
+    root: &SplatRoot,
+    id: &'static str,
+    group: bool,
+    cx: &Context<SplatRoot>,
+) -> kit::Button {
+    let button = if group {
+        let hint = "A reusable set of creatures to add to a running encounter";
+        kit::Button::quiet(id, "New group").hint(hint)
+    } else {
+        kit::Button::secondary(id, "New encounter")
+    };
+    button
+        .opens_form()
+        .icon(icons::ADD)
+        .blocked(root.app.encounters.new_blocked())
+        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            let page = &mut root.app.encounters;
+            if group {
+                page.new_group()
+            } else {
+                page.new_encounter()
+            }
+        }))
 }
 
 pub(super) fn render(
@@ -218,43 +313,20 @@ pub(super) fn render(
         )),
     };
     let body = root.app.encounters.list_body(&story);
-    let page = &root.app.encounters;
-    let blocked = page.new_blocked();
-    let new = |id: &'static str, group: bool, cx: &mut Context<SplatRoot>| {
-        let label = if group { "New group" } else { "New encounter" };
-        let button = if group {
-            let hint = "A reusable set of creatures to add to a running encounter";
-            kit::Button::quiet(id, label).hint(hint)
-        } else {
-            kit::Button::secondary(id, label)
-        };
-        button
-            .opens_form()
-            .icon(icons::ADD)
-            .blocked(blocked)
-            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                let page = &mut root.app.encounters;
-                if group {
-                    page.new_group()
-                } else {
-                    page.new_encounter()
-                }
-            }))
-    };
     let reload = kit::title::reload(
         "encounters-reload",
         "Read encounters and fights from disk again",
         page_act(cx, |page| page.reload()),
     )
-    .blocked(page.reload_blocked());
+    .blocked(root.app.encounters.reload_blocked());
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
     if !matches!(body, Body::Empty(_)) {
-        actions.push(new("encounters-new", false, cx).into());
-        actions.push(new("encounters-new-group", true, cx).into());
+        actions.push(new_button(root, "encounters-new", false, cx).into());
+        actions.push(new_button(root, "encounters-new-group", true, cx).into());
     }
     actions.push(reload.into());
-    let fixed = matches!(body, Body::Ledger(_));
+    let fixed = matches!(body, Body::Ledger(_) | Body::Empty(_));
     let content = match body {
         Body::Reading => {
             let text = kit::text(Type::Body, colors().muted, "Reading this campaign…");
@@ -267,8 +339,10 @@ pub(super) fn render(
         }
         Body::Nothing => div().into_any_element(),
         Body::Empty(found) => {
-            let first = new("encounters-first", false, cx).name("Create a first encounter");
-            let steps = kit::empty::steps([first, new("encounters-first-group", true, cx)]);
+            let first = new_button(root, "encounters-first", false, cx);
+            let first = first.name("Create a first encounter");
+            let group = new_button(root, "encounters-first-group", true, cx);
+            let steps = kit::empty::steps([first, group]);
             let (page, icon) = (crate::Page::Encounters, icons::ENCOUNTERS);
             let empty = crate::gui::pages::page_empty(page, icon, "No encounters yet", None, steps);
             let issues = (!found.is_empty()).then(|| issues(&found));
@@ -328,8 +402,9 @@ fn ledger_body(
         None => None,
     };
     if let Some(id) = &wanted {
-        let found = ledger.find(&root.pages.encounters.list.search);
-        if !found.iter().any(|at| ledger.rows[*at].id == *id) {
+        let search = &root.pages.encounters.list.search;
+        let found = root.app.encounters.find_rows(&ledger, search);
+        if !found.keys().any(|at| ledger.rows[*at].id == *id) {
             root.pages.encounters.list.search.clear();
         }
     }
@@ -362,7 +437,8 @@ fn ledger_body(
     };
     if !same {
         let jump = typed && wanted.is_none() && !words.trim().is_empty();
-        let column = Column::new(ledger, words.clone(), section, jump);
+        let found = root.app.encounters.find_rows(&ledger, &words);
+        let column = Column::new(ledger, words.clone(), found, section, jump);
         root.app.encounter_section = column.section;
         state.column = Some(column);
     }
@@ -579,7 +655,7 @@ fn search(words: &str, keys: &kit::Keys<SplatRoot>, cx: &mut Context<SplatRoot>)
         "encounters-list-search",
         words.to_owned(),
         "Search encounters, groups and fights by name",
-        "Find an encounter, group or fight by name…",
+        "Find by name, creature, session or note…",
         cx,
         |root: &mut SplatRoot, words| {
             words.clone_into(&mut root.pages.encounters.list.search);
@@ -611,6 +687,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         return div().into_any_element();
     };
     let ledger = Arc::clone(&column.ledger);
+    let terms = crate::matching::search_terms(&column.words, false);
     let row = match column.lines.get(at) {
         None => return div().into_any_element(),
         Some(Line::Issues) => return issues(&ledger.issues).into_any_element(),
@@ -619,6 +696,11 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         }
         Some(Line::Words(words)) => return kit::secondary_text(words.clone()).into_any_element(),
         Some(Line::Columns) => return column_names(column.section, compact).into_any_element(),
+        Some(Line::NewGroup) => {
+            let new = new_button(root, "encounters-tab-group", true, cx);
+            let new = new.name("Create a first group");
+            return kit::button::line([new]).into_any_element();
+        }
         Some(Line::Divider) => return div().pt(S).pb(L).child(kit::rule()).into_any_element(),
         Some(Line::Row(at)) => &ledger.rows[*at],
     };
@@ -640,9 +722,25 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             .w(width)
             .flex_none()
     };
-    let small = |words: &str| kit::text::one_line(Type::Small, c.muted, words.to_owned());
+    let small = |words: &str| {
+        let line = around(words, &terms);
+        kit::marked(Type::Small, c.muted, line, &terms)
+    };
     let title = kit::text::lines(Type::Body, c.text, row.name.clone(), 2);
+    let shown: &[&str] = match &row.kind {
+        RowKind::Ready { planned, .. } => &[&row.detail, planned.as_deref().unwrap_or_default()],
+        RowKind::Group { summary, .. } => &[summary],
+        _ => &[&row.detail],
+    };
+    let excerpt = match column.lines[at] {
+        Line::Row(place) => {
+            let notes = root.app.encounters.row_notes(row);
+            column.excerpt(place, shown, &terms, notes)
+        }
+        _ => None,
+    };
     let facts = kit::v_flex().flex_1().min_w_0().py(XS).child(title);
+    let facts = facts.children(excerpt.as_deref().map(small));
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
     let (mut content, mut below) = (Vec::new(), None);
     match &row.kind {

@@ -1,6 +1,7 @@
 //! The editor of an encounter or a group: its head, its columns and what stands around the rows.
 
 use super::*;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::links;
 use crate::gui::theme::{
     Density, FORM_WIDTH, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, READER_MEASURE,
@@ -8,7 +9,7 @@ use crate::gui::theme::{
 };
 use crate::state_context::Slot;
 use gpui::px;
-use splat_encounters_ui::encounters::{Fault, RowLine, Start, Table};
+use splat_encounters_ui::encounters::{Fault, Rating, RowLine, Start, Table, Word};
 
 pub(super) const NARROW: Pixels = px(760.0);
 const COLUMN_MOST: Pixels = px(640.0);
@@ -475,7 +476,39 @@ fn cost(root: &SplatRoot) -> Option<Div> {
         let color = if at == 0 || rated { c.text } else { c.muted };
         cost = cost.child(kit::text(ty, color, words));
     }
-    Some(cost)
+    let groups = root.app.encounters.all_groups().next().is_some();
+    Some(cost.children(groups.then(|| kit::secondary_text(" · without its groups"))))
+}
+
+/// How far the XP is, on the budgets of the three words.
+fn budget_bar(rating: &Rating) -> impl IntoElement {
+    let c = colors();
+    let [low, moderate, high] = rating.budgets;
+    let parts = [
+        (Word::Low, 0, low),
+        (Word::Moderate, low, moderate),
+        (Word::High, moderate, high),
+    ];
+    let parts = parts.into_iter().filter(|(_, from, to)| from < to);
+    let parts = parts.map(|(word, from, to)| {
+        let share = |part: u64, of: u64| gpui::relative(part as f32 / of as f32);
+        let full = share(rating.xp.clamp(from, to) - from, to - from);
+        let track = div().h(XS).w_full().bg(c.hairline);
+        let track = track.child(div().h_full().w(full).bg(c.muted));
+        let color = if word == rating.word { c.text } else { c.muted };
+        kit::v_flex()
+            .w(share(to - from, high))
+            .min_w_0()
+            .pr(HAIRLINE_WIDTH)
+            .child(track)
+            .child(kit::text(Type::Small, color, word.text()).text_right())
+    });
+    kit::flex_row()
+        .id("difficulty-budgets")
+        .w_full()
+        .pb(XS)
+        .with_tooltip(rating.budget_line())
+        .children(parts)
 }
 
 /// The others of the roster, by count and cost.
@@ -493,10 +526,9 @@ fn composition(root: &SplatRoot, lines: &[RowLine], cost: Option<Div>) -> Div {
     };
     let count = others().map(|line| line.count as usize).sum();
     let difficulty = page.difficulty();
-    let budgets = difficulty.as_ref().and_then(|difficulty| {
-        let rating = difficulty.rating.as_ref()?;
-        Some(kit::secondary_text(rating.budget_line()).pb(XS))
-    });
+    let budgets = difficulty
+        .as_ref()
+        .and_then(|difficulty| difficulty.rating.as_ref().map(budget_bar));
     kit::v_flex()
         .child(heading(label, count, div().children(cost)))
         .children(budgets)
@@ -544,7 +576,9 @@ fn roster(
     let mut pinned = None;
     match layout {
         Layout::Tabs(_) => heading = Some(title),
-        Layout::Stacked(_) => pinned = Some(title),
+        Layout::Stacked(_) => {
+            pinned = Some(div().pr(SCROLL_BAR_WIDTH).child(title).into_any_element());
+        }
         Layout::Beside(writing) => {
             let notes = section_title("Read-aloud and notes");
             let title = writing

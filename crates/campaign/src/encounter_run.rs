@@ -602,6 +602,29 @@ impl State {
         self.order.contains(&row)
     }
 
+    /// The row whose turn it is.
+    pub fn current(&self) -> Option<usize> {
+        (self.phase == Phase::Running)
+            .then(|| self.order[self.cursor])
+            .filter(|&row| self.participants[row].present)
+    }
+
+    pub fn summary(&self, id: Uuid) -> FightSummary {
+        let listed = self.listed();
+        let current = self.current();
+        FightSummary {
+            id,
+            ended: matches!(self.phase, Phase::Ended { .. }),
+            end_reason: self.phase.outcome_words(),
+            turn: listed.iter().position(|row| Some(*row) == current),
+            rows: listed
+                .into_iter()
+                .map(|row| FightRow::from(&self.participants[row]))
+                .collect(),
+            log: self.log.iter().rev().cloned().collect(),
+        }
+    }
+
     /// The creatures in the fight, as the file lists them.
     pub fn here(&self) -> impl Iterator<Item = (usize, &Participant)> {
         let placed: BTreeSet<usize> = self.order.iter().copied().collect();
@@ -993,6 +1016,8 @@ pub struct FightSummary {
     pub ended: bool,
     pub end_reason: String,
     pub rows: Vec<FightRow>,
+    /// The place in `rows` of the creature whose turn it is.
+    pub turn: Option<usize>,
     pub log: Vec<String>,
 }
 
@@ -1095,18 +1120,7 @@ pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String
 }
 
 pub fn saved_summary(run: &SavedRun) -> FightSummary {
-    let state = &run.state;
-    FightSummary {
-        id: run.id,
-        ended: matches!(state.phase, Phase::Ended { .. }),
-        end_reason: state.phase.outcome_words(),
-        rows: state
-            .listed()
-            .into_iter()
-            .map(|row| FightRow::from(&state.participants[row]))
-            .collect(),
-        log: state.log.iter().rev().cloned().collect(),
-    }
+    run.state.summary(run.id)
 }
 
 impl Participant {
