@@ -327,6 +327,8 @@ pub struct Shape {
     at: HashMap<String, usize>,
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
     fought: HashSet<Option<Uuid>>,
+    /// The sessions with an event of any kind but a new day.
+    eventful: HashSet<Option<Uuid>>,
     runs: HashMap<Uuid, Vec<usize>>,
     markers: HashMap<String, usize>,
 }
@@ -356,6 +358,9 @@ impl Shape {
             if event.run.is_some() || event.kind == Kind::Encounter {
                 shape.fought.extend(event.sessions());
             }
+            if event.kind != Kind::Day {
+                shape.eventful.extend(event.sessions());
+            }
             if !event.marker.is_empty() {
                 shape.markers.entry(event.marker.clone()).or_insert(at);
             }
@@ -381,6 +386,10 @@ impl Shape {
     /// An event of the session is a fight, also one that the DM recorded by hand.
     pub fn fought(&self, session: Uuid) -> bool {
         self.fought.contains(&Some(session))
+    }
+
+    pub fn eventful(&self, session: Uuid) -> bool {
+        self.eventful.contains(&Some(session))
     }
 }
 

@@ -1686,7 +1686,7 @@ fn log_from_play() {
     let id = shell.world_entry("NPCs/Wren.md", "npc", "");
     shell.reload_index(Some(id));
     let hidden = fs::read_to_string(&hobb).unwrap();
-    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n3. [x] Told [[Rowan]] about [[Unknown]] <!-- splat:check journey=t-road at=24 sum=12345678 -->\n";
+    let tasks = "1. [x] Met [the scout](../NPCs/Rowan.md) at dawn %% [[Hobb]] %%\n2. Rest\n   - [x] Saw [[Wren]]\n3. [x] Told [[Rowan]] about [[Unknown]] <!-- splat:check journey=t-road at=24 sum=12345678 -->\n4. [x] [[Rowan]], the guard, fled.\n";
     shell.replace_in_note(
         "## What happened\n",
         &format!("## What happened\n\n{tasks}"),
@@ -1696,6 +1696,7 @@ fn log_from_play() {
     for (task, line) in [
         ("Met the scout at dawn", ": Met the scout at dawn"),
         ("Told Rowan about", ": Told Rowan about Unknown"),
+        ("Rowan, the guard", ": Rowan, the guard, fled."),
     ] {
         let add = shell.target_starting(&*format!("Add to Log: {task}"));
         shell.click(&add);

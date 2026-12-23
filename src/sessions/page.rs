@@ -27,6 +27,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -251,7 +252,7 @@ pub struct Sessions {
     /// The sessions whose play ended while Splat was open.
     ended: std::collections::HashSet<Uuid>,
     /// The World notes from before the last play that began, for what the evening made.
-    before_play: Option<evening::Before>,
+    before_play: Option<Rc<evening::Before>>,
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
@@ -424,6 +425,7 @@ impl Sessions {
         self.reads = Default::default();
         self.travel = Default::default();
         self.threads = threads::State::default();
+        self.before_play = None;
         self.event_act = None;
         self.wants_move_run = None;
         self.campaign = active.cloned();

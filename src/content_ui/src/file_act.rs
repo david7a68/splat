@@ -6,6 +6,7 @@ use crate::note_editor::BlockKind;
 use indexmap::IndexMap;
 use splat_content::content::{Entry, below_key, line_key};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -167,7 +168,7 @@ impl PartialEq for Block<'_> {
     }
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct Section<'a> {
     chain: Chain<'a>,
     leading: &'a str,
@@ -175,6 +176,11 @@ struct Section<'a> {
 }
 
 impl<'a> Section<'a> {
+    fn name(&self) -> &'a str {
+        let heading = self.chain.last();
+        heading.map_or("the start of the note", |(_, words)| *words)
+    }
+
     fn read(body: &'a str) -> Vec<Self> {
         let body = body.strip_suffix('\n').unwrap_or(body);
         let headings = crate::note_draft::headings::headings(body);
@@ -293,6 +299,86 @@ impl<'a> Section<'a> {
     }
 }
 
+/// The sections that `long` has more than `short`, when the others stand in the same order.
+fn extra(long: &[Section], short: &[Section]) -> Option<Range<usize>> {
+    let count = long.len().saturating_sub(short.len());
+    if count == 0 {
+        return Some(0..0);
+    }
+    let same = |(a, b): (&Section, &Section)| a.chain == b.chain;
+    let pairs = long.iter().zip(short);
+    let first = pairs.take_while(|pair| same(*pair)).count();
+    let mut rest = long[first + count..].iter().zip(&short[first..]);
+    rest.all(same).then_some(first..first + count)
+}
+
+/// The empty lines at the end of the section above a section that comes or goes.
+fn settle_gap<'a>(above: &mut Section<'a>, left: &Section<'a>, old: &Section<'a>) {
+    let ends = [left, old].map(|section| section.blocks.last().map(|block| block.gap));
+    if let (Some(block), [Some(left), Some(old)]) = (above.blocks.last_mut(), ends)
+        && (block.gap == left || block.gap.is_empty())
+    {
+        block.gap = old;
+    }
+}
+
+/// Take the sections `made` of `left` away from `current` while they hold the same words.
+fn take_sections<'a>(
+    current: &mut Vec<Section<'a>>,
+    old: &[Section<'a>],
+    left: &[Section<'a>],
+    made: Range<usize>,
+) -> Result<(), String> {
+    let above = made.start - 1;
+    for section in &left[made] {
+        let mut places = (0..current.len()).filter(|i| current[*i].chain == section.chain);
+        let (Some(i), None) = (places.next(), places.next()) else {
+            return Err(format!(
+                "Cannot find a single section for “{}”.",
+                section.name()
+            ));
+        };
+        if current[i].blocks != section.blocks {
+            return Err(format!("The section “{}” changed.", section.name()));
+        }
+        if current[i - 1].chain == left[above].chain {
+            settle_gap(&mut current[i - 1], &left[above], &old[above]);
+        }
+        current.remove(i);
+    }
+    Ok(())
+}
+
+/// Put the sections `gone` of `old` back below the section that they followed.
+fn give_sections<'a>(
+    current: &mut Vec<Section<'a>>,
+    old: &[Section<'a>],
+    left: &[Section<'a>],
+    gone: Range<usize>,
+) -> Result<(), String> {
+    let above = gone.start - 1;
+    let new = &old[gone];
+    for section in new {
+        if current.iter().any(|now| now.chain == section.chain) {
+            return Err(format!(
+                "The note has a section “{}” again.",
+                section.name()
+            ));
+        }
+    }
+    let mut places = (0..current.len()).filter(|i| current[*i].chain == left[above].chain);
+    let (Some(i), None) = (places.next(), places.next()) else {
+        return Err(format!(
+            "Cannot find a single section for “{}”.",
+            left[above].name()
+        ));
+    };
+    settle_gap(&mut current[i], &left[above], &old[above]);
+    let new = new.iter().cloned();
+    current.splice(i + 1..i + 1, new);
+    Ok(())
+}
+
 fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
     if before == after {
         return Ok(now.into());
@@ -311,18 +397,18 @@ fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
             places.remove(&section.chain);
         }
     }
-    if old.len() != left.len() {
+    let (Some(made), Some(gone)) = (extra(&left, &old), extra(&old, &left)) else {
         return Err("The note’s sections changed.".into());
-    }
+    };
     let last_changed = left.last() != old.last() && left.last() == current.last();
-    for (old, left) in old.iter().zip(&left) {
+    let both = |i: &usize, own: &Range<usize>| !own.contains(i);
+    let kept_old = (0..old.len()).filter(|i| both(i, &gone)).map(|i| &old[i]);
+    let kept_left = (0..left.len()).filter(|i| both(i, &made)).map(|i| &left[i]);
+    for (old, left) in kept_old.zip(kept_left) {
         if old.blocks == left.blocks {
             continue;
         }
-        let name = left
-            .chain
-            .last()
-            .map_or("the start of the note", |(_, s)| *s);
+        let name = left.name();
         let i = places
             .get(&left.chain)
             .copied()
@@ -332,10 +418,27 @@ fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
             .apply(&old.blocks, &left.blocks)
             .map_err(|why| format!("Cannot put the text back in “{name}”. {why}"))?;
     }
+    let moved = !made.is_empty() || !gone.is_empty();
+    if !made.is_empty() {
+        take_sections(&mut current, &old, &left, made)?;
+    } else if !gone.is_empty() {
+        give_sections(&mut current, &old, &left, gone)?;
+    }
     let ends = |s: &str| s.ends_with('\n');
     let change_end = ends(before) != ends(after) && (after == now || last_changed);
-    assemble(&current, ends(if change_end { before } else { now }))
-        .ok_or_else(|| "The text would change another paragraph or row.".into())
+    let text = assemble(&current, ends(if change_end { before } else { now }))
+        .ok_or("The text would change another paragraph or row.")?;
+    // A section that comes or goes must not take or lose the ones below it.
+    fn chains<'a>(sections: &[Section<'a>]) -> Vec<Chain<'a>> {
+        sections
+            .iter()
+            .map(|section| section.chain.clone())
+            .collect()
+    }
+    if moved && chains(&Section::read(&text)) != chains(&current) {
+        return Err("The sections below it changed.".into());
+    }
+    Ok(text)
 }
 
 /// Joining Markdown can attach a line to a different item or turn words into a heading.

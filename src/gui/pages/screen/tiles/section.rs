@@ -763,16 +763,13 @@ fn missing(room: &Room, section: &Section, add: Option<bool>, name: Option<Strin
 
 /// The events of the session, for its empty What happened.
 fn add_events(room: &Room, section: &Section, session: Option<Uuid>) -> Option<AnyElement> {
-    use crate::sessions::page::evening::events_of;
-    let app = &room.root.app;
     let session = session.filter(|_| section.heading == crate::sessions::WHAT_HAPPENED)?;
-    let any = !events_of(&app.timeline, session).is_empty();
     let link = room.link("add-events", "Add the events so far", move |root, _, _| {
         let app = &mut root.app;
-        let events = events_of(&app.timeline, session);
-        let added = app.sessions.add_evening(session, &events, &[]);
+        let added = app.sessions.add_events(session, &app.timeline);
         super::super::taken(root, added);
     });
+    let any = room.root.app.timeline.shape().eventful(session);
     any.then(|| link.into_any_element())
 }
 

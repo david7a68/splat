@@ -1,10 +1,14 @@
 //! What an evening of play left: the events of the session, and the World notes made meanwhile.
 //! The DM adds both to the session's note in one act.
 use super::*;
-use crate::lookup::ContentIndex;
-use crate::sessions::{WHAT_HAPPENED, add_below, insert_in_note, section_text};
-use crate::timeline::Kind;
+use crate::lookup::{ContentIndex, NoteFile};
+use crate::sessions::{
+    Headings, NotShown, WHAT_HAPPENED, add_below, bare, inserted_in, section_text,
+};
+use crate::timeline::{Event, Kind};
+use splat_content_ui::requests::Evening;
 use std::collections::HashSet;
+use std::ops::Range;
 
 const PEOPLE: &str = "People and places";
 
@@ -14,43 +18,53 @@ pub(super) struct Before {
     notes: HashSet<Uuid>,
 }
 
-/// Each event of the session as one line, with its result. A new day is no event of the evening.
-pub fn events_of(book: &Book, session: Uuid) -> Vec<String> {
-    let shape = book.shape();
-    let events = shape.of_session(Some(session)).iter();
-    let events = events.map(|at| &book.events()[*at]);
-    let line = |event: &timeline::Event| {
-        let result = event
-            .result
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        match (event.label(0), result.as_str()) {
-            (label, "") => label,
-            (label, result) => format!("{label}: {result}"),
-        }
-    };
-    let events = events.filter(|event| event.kind != Kind::Day);
-    events.map(line).collect()
+/// What the note does not have yet: each event and each World note, by id, with its line.
+#[derive(Default)]
+struct Left {
+    events: Vec<(String, String)>,
+    notes: Vec<(Uuid, String)>,
 }
 
-/// The events that What happened does not name yet, and the links that People and places does not
-/// have yet.
-fn missing(body: &str, events: &[String], made: &[String]) -> (Vec<String>, Vec<String>) {
-    let written = |heading| {
-        section_text(body, heading)
-            .unwrap_or_default()
-            .to_lowercase()
+/// The events of the session. A new day is no event of the evening.
+fn events(book: &Book, session: Uuid) -> impl Iterator<Item = &Event> {
+    let places = book.shape().of_session(Some(session)).to_vec();
+    let events = places.into_iter().map(move |at| &book.events()[at]);
+    events.filter(|event| event.kind != Kind::Day)
+}
+
+/// The event with its result.
+fn line(event: &Event) -> String {
+    let result: Vec<_> = event.result.split_whitespace().collect();
+    match (event.label(0), result.join(" ")) {
+        (label, result) if result.is_empty() => label,
+        (label, result) => format!("{label}: {result}"),
+    }
+}
+
+/// Each event of the session as one line.
+pub fn events_of(book: &Book, session: Uuid) -> Vec<String> {
+    events(book, session).map(line).collect()
+}
+
+/// The events that the words of What happened do not have. They have an event by a link to it, or
+/// by a line of its own. One line stands for one event: first for the one with the same result.
+fn unwritten<'a>(happened: &str, events: impl Iterator<Item = &'a Event>) -> Vec<&'a Event> {
+    let linked = timeline::referenced_ids(happened);
+    let mut left: Vec<_> = events.filter(|event| !linked.contains(&event.id)).collect();
+    let lines = happened.lines().map(|line| bare(line).to_lowercase());
+    let mut lines: Vec<_> = lines.collect();
+    let whole = |event: &Event, written: &str| written == line(event).to_lowercase();
+    let named = |event: &Event, written: &str| {
+        let after = written.strip_prefix(&event.label(0).to_lowercase());
+        after.is_some_and(|after| after.is_empty() || after.starts_with(':'))
     };
-    let (happened, people) = (written(WHAT_HAPPENED), written(PEOPLE));
-    let title = |line: &String| line.split(": ").next().unwrap_or_default().to_lowercase();
-    let events = events
-        .iter()
-        .filter(|line| !happened.contains(&title(line)));
-    let made = made
-        .iter()
-        .filter(|link| !people.contains(&link.to_lowercase()));
-    (events.cloned().collect(), made.cloned().collect())
+    for is in [&whole as &dyn Fn(&Event, &str) -> bool, &named] {
+        left.retain(|event| {
+            let at = lines.iter().position(|written| is(event, written));
+            at.map(|at| lines.swap_remove(at)).is_none()
+        });
+    }
+    left
 }
 
 /// `2 events and 1 new note`.
@@ -61,9 +75,24 @@ fn count(events: usize, notes: usize) -> Option<String> {
     (!both.is_empty()).then(|| both.join(" and "))
 }
 
-fn list(lines: &[String]) -> String {
-    let lines = lines.iter().map(|line| format!("- {line}"));
-    lines.collect::<Vec<_>>().join("\n")
+/// The button of the offer.
+fn button(evening: &Evening) -> Option<String> {
+    let words = count(evening.events.len(), evening.notes.len())?;
+    Some(format!("Add {words}"))
+}
+
+/// Puts the lines in the section, or under a new heading, where the note shows them.
+fn put<Id>(
+    body: &mut String,
+    heading: &str,
+    lines: &[(Id, String)],
+) -> Result<Range<usize>, NotShown> {
+    let place = |found: &Headings<'_>| found.section(heading);
+    let lines = lines.iter().map(|(_, line)| format!("- {line}"));
+    let block = lines.collect::<Vec<_>>().join("\n");
+    let at = add_below(body, place, heading, &block);
+    inserted_in(body, place, at.clone())?;
+    Ok(at)
 }
 
 impl Sessions {
@@ -73,26 +102,59 @@ impl Sessions {
         let Some(session) = self.explicit_play() else {
             return;
         };
-        let begun = self.before_play.as_ref();
-        if begun.is_none_or(|before| before.session != session) {
+        if self.before_play.is_none() {
             let notes = index.items.iter();
             let notes = notes.filter(|item| crate::world::edit::editable(item, index));
             let notes = notes.map(|item| item.entry.id).collect();
-            self.before_play = Some(Before { session, notes });
+            self.before_play = Some(Rc::new(Before { session, notes }));
         }
     }
 
-    /// Links to the World notes made since the play of `session` began.
-    fn made_in(&self, session: Uuid, index: &ContentIndex) -> Vec<String> {
+    /// The World notes made since the play of `session` began.
+    fn made_in(&self, session: Uuid, index: &ContentIndex) -> Vec<Uuid> {
         let before = self.before_play.as_ref();
         let Some(before) = before.filter(|before| before.session == session) else {
             return Vec::new();
         };
-        let items = index.items.iter().enumerate();
-        let made = items.filter(|(_, item)| {
-            crate::world::edit::editable(item, index) && !before.notes.contains(&item.entry.id)
-        });
-        made.map(|(at, _)| index.link_to(at)).collect()
+        let items = index.items.iter();
+        let items = items.filter(|item| !before.notes.contains(&item.entry.id));
+        let made = items.filter(|item| crate::world::edit::editable(item, index));
+        made.map(|item| item.entry.id).collect()
+    }
+
+    /// What the open note does not have of `evening`. An event that moved to another session and a
+    /// World note that is gone are not in it. Each line is as the campaign has it now.
+    fn left_of(
+        &mut self,
+        evening: &Evening,
+        book: &Book,
+        index: Option<&ContentIndex>,
+    ) -> Option<Left> {
+        let root = self.campaign_root()?;
+        let draft = self.session_draft(evening.session)?;
+        let written = |heading| section_text(draft.body.as_str(), heading).unwrap_or_default();
+        let asked = events(book, evening.session);
+        let asked = asked.filter(|event| evening.events.contains(&event.id));
+        let events = unwritten(&written(WHAT_HAPPENED), asked);
+        let events = events.iter().map(|event| (event.id.clone(), line(event)));
+        let mut left = Left {
+            events: events.collect(),
+            notes: Vec::new(),
+        };
+        if let Some(index) = index.filter(|_| !evening.notes.is_empty()) {
+            let (people, from) = (written(PEOPLE), NoteFile::session(&root, &draft.path));
+            let lines = crate::world::lines::lines(&people, "", &HashMap::new());
+            let named = lines
+                .iter()
+                .flat_map(|line| line.resolved_targets(index, &from));
+            let named: HashSet<_> = named.collect();
+            let notes = evening.notes.iter().filter_map(|id| {
+                let at = index.position(*id).filter(|at| !named.contains(at))?;
+                Some((*id, index.link_to(at)))
+            });
+            left.notes = notes.collect();
+        }
+        Some(left)
     }
 
     /// The next steps on the result of End play.
@@ -100,21 +162,22 @@ impl Sessions {
         let Some(at) = self.place_of(session) else {
             return;
         };
-        let draft = self.session_draft(session);
-        if let Some(body) = draft.map(|draft| draft.body.as_str().to_owned()) {
-            let made = index.map(|index| self.made_in(session, index));
-            let made = made.unwrap_or_default();
-            let (events, made) = missing(&body, &events_of(book, session), &made);
-            if let Some(words) = count(events.len(), made.len()) {
-                let label = format!("Add {words}");
-                let offer = label.clone();
-                self.acts.offer_on(play::PLAY, label, move |sessions| {
-                    match sessions.add_evening(session, &events, &made) {
-                        Ok(()) => sessions.acts.withdraw(play::PLAY, &offer),
-                        Err(why) => sessions.acts.refuse(why),
-                    }
-                });
-            }
+        let made = index.map(|index| self.made_in(session, index));
+        let mut evening = Evening {
+            session,
+            events: events(book, session)
+                .map(|event| event.id.clone())
+                .collect(),
+            notes: made.unwrap_or_default(),
+        };
+        let left = self.left_of(&evening, book, index).unwrap_or_default();
+        evening.events = left.events.into_iter().map(|(id, _)| id).collect();
+        evening.notes = left.notes.into_iter().map(|(id, _)| id).collect();
+        if let Some(label) = button(&evening) {
+            let add = move |sessions: &mut Self| {
+                sessions.asks.push(Ask::Evening(evening.clone()));
+            };
+            self.acts.offer_on(play::PLAY, label, add);
         }
         let write = move |sessions: &mut Self| sessions.write_what_happened(session);
         self.acts.offer_on(play::PLAY, "Write what happened", write);
@@ -125,35 +188,62 @@ impl Sessions {
         }
     }
 
-    /// `events` go under What happened, and the links to `made` under People and places. What the
-    /// note names there by now stays out.
-    pub fn add_evening(
+    /// The DM pressed the offer. It goes when the note has it all.
+    pub fn take_evening(&mut self, evening: &Evening, book: &Book, index: Option<&ContentIndex>) {
+        match self.add_evening(evening, book, index) {
+            Ok(()) => {
+                let label = button(evening).unwrap_or_default();
+                self.acts.withdraw(play::PLAY, &label);
+            }
+            Err(why) => self.acts.refuse(why),
+        }
+    }
+
+    /// The events of the session so far go under What happened.
+    pub fn add_events(&mut self, session: Uuid, book: &Book) -> Result<(), String> {
+        let events = events(book, session).map(|event| event.id.clone());
+        let evening = Evening {
+            session,
+            events: events.collect(),
+            notes: Vec::new(),
+        };
+        self.add_evening(&evening, book, None)
+    }
+
+    /// The events go under What happened, and the links to the World notes under People and places.
+    /// What the note names there by now stays out.
+    fn add_evening(
         &mut self,
-        session: Uuid,
-        events: &[String],
-        made: &[String],
+        evening: &Evening,
+        book: &Book,
+        index: Option<&ContentIndex>,
     ) -> Result<(), String> {
-        self.gv_go_to_note(session)?;
-        let draft = self.session_draft(session).ok_or(play::NOT_OPEN)?;
-        let body = draft.body.as_str();
-        let (events, made) = missing(body, events, made);
-        let words = count(events.len(), made.len()).ok_or("The note has all of it already.")?;
-        let label = self.label_of(session).unwrap_or_default();
+        if index.is_none() && !evening.notes.is_empty() {
+            return Err("Splat reads the campaign’s notes. Try again in a moment.".into());
+        }
+        self.gv_go_to_note(evening.session)?;
+        let left = self.left_of(evening, book, index).ok_or(play::NOT_OPEN)?;
+        let words = count(left.events.len(), left.notes.len()).ok_or("Nothing is left to add.")?;
+        let label = self.label_of(evening.session).unwrap_or_default();
         let said = format!("Added {words} to “{label}”.");
         let mut end = 0;
         self.insert_line(format!("Undo add {words}"), |body| {
-            if !made.is_empty() {
-                let place = |found: &crate::sessions::Headings<'_>| found.section(PEOPLE);
-                add_below(body, place, PEOPLE, &list(&made));
+            if !left.events.is_empty() {
+                end = put(body, WHAT_HAPPENED, &left.events)?.end;
             }
-            if !events.is_empty() {
-                end = insert_in_note(body, &list(&events));
+            if !left.notes.is_empty() {
+                let before = body.len();
+                let at = put(body, PEOPLE, &left.notes)?;
+                // Links above the events move them down.
+                end = match end {
+                    0 => at.end,
+                    end if at.start <= end => end + body.len() - before,
+                    end => end,
+                };
             }
             Ok(said)
         })?;
-        if end > 0 {
-            self.show_added(end);
-        }
+        self.show_added(end);
         Ok(())
     }
 
@@ -166,5 +256,42 @@ impl Sessions {
         let opened = self.draft.is_some();
         self.focus_notes = opened.then_some(note::NoteLine::Play);
         self.asks.push(Ask::SessionsPage);
+    }
+}
+
+#[test]
+fn each_line_stands_for_one_event() {
+    let event = |id: &str, title: &str, result: &str| Event {
+        title: title.into(),
+        result: result.into(),
+        ..Event::new(id.into(), Kind::Event, None)
+    };
+    let events = [
+        event("t-1", "Rest", ""),
+        event("t-2", "Rest", ""),
+        event("t-3", "Ford", ""),
+        event("t-4", "Gate", "Open"),
+        event("t-5", "Gate", "Shut"),
+    ];
+    let left = |happened: &str| -> Vec<_> {
+        let left = unwritten(happened, events.iter());
+        left.iter().map(|event| &event.id[2..]).collect()
+    };
+    for (happened, ids) in [
+        ("", &["1", "2", "3", "4", "5"][..]),
+        (
+            "- Rest\n\nWaterford burned. Rest and Gate too.",
+            &["2", "3", "4", "5"],
+        ),
+        ("- Rest\n- rest\n* Ford: we swam", &["4", "5"]),
+        (
+            "- [[Timeline#^t-1|The crossing]]\n- Rest\n- Ford",
+            &["4", "5"],
+        ),
+        // The line with the same result is of that event. Another result does not add it again.
+        ("- Gate: Shut", &["1", "2", "3", "4"]),
+        ("- Gate: Broken\n- Gate: Shut", &["1", "2", "3"]),
+    ] {
+        assert_eq!(left(happened), ids, "{happened}");
     }
 }

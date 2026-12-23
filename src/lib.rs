@@ -1022,6 +1022,11 @@ impl Splat {
                     reader.open_log(note, &log.name, &log.words, Some(log.session));
                 }
             }
+            Ask::Evening(evening) => {
+                let index = self.lookup.index();
+                let (book, index) = (&self.timeline, index.as_deref());
+                self.sessions.take_evening(&evening, book, index);
+            }
             Ask::PlanLink(session, link) => {
                 if self.sessions.gv_selected() == Some(session) {
                     self.sessions.add_saved_to_plan(link);

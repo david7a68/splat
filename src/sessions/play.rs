@@ -106,6 +106,9 @@ impl Sessions {
             Some(resume) => {
                 self.acts.changed(PLAY);
                 self.deleted_play = None;
+                if self.explicit_play() != next {
+                    self.before_play = None;
+                }
                 self.places.insert(campaign.id, SessionPlace { resume })
             }
             None => self.places.remove(&campaign.id),
@@ -415,7 +418,12 @@ impl Sessions {
                 self.select(self.opens_with());
             }
             let words = format!("Play of “{label}” ended.");
-            let undo = move |sessions: &mut Self| sessions.play_at(&place);
+            let before = self.before_play.clone();
+            let undo = move |sessions: &mut Self| {
+                sessions.play_at(&place)?;
+                sessions.before_play.clone_from(&before);
+                Ok(())
+            };
             self.acts.done(PLAY, words, "Resume play", undo);
             self.acts.owned_by(super::files::EACH_PAGE);
         }

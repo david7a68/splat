@@ -849,10 +849,42 @@ mod tests {
                 "## Plan\n- B\n- A",
                 "## Plan for tonight\n- B\n- A",
             ),
+            // A section that the act added has other words, or has a section below it now.
+            (
+                "Rain.",
+                "Rain.\n\n## Log\n\n- A\n",
+                "Rain.\n\n## Log\n\n- A\n- B\n",
+            ),
+            (
+                "Rain.",
+                "Rain.\n\n## Log\n\n- A\n",
+                "Rain.\n\n## Log\n\n- A\n\n### Bram\n",
+            ),
+            ("Rain.", "Rain.\n\n## Log\n\n- A\n", "Rain.\n"),
+            ("Rain.\n\n## Log\n\n- A\n", "Rain.", "Rain.\n\n## Log\n"),
         ] {
             assert!(file_act::put_back(before, left, now).is_err(), "{now}");
         }
         for (before, left, now, expected) in [
+            // The sections that an act added go away, and come back, around the DM's later words.
+            (
+                "Rain.",
+                "Rain.\n\n## Log\n\n- A\n\n## People\n\n- Bram\n",
+                "Rain all night.\n\n## Log\n\n- A\n\n## People\n\n- Bram\n",
+                "Rain all night.",
+            ),
+            (
+                "Rain.\n\n## Log\n\n- A\n\n## People\n\n- Bram\n",
+                "Rain.",
+                "Rain all night.\n",
+                "Rain all night.\n\n## Log\n\n- A\n\n## People\n\n- Bram\n",
+            ),
+            (
+                "## Plan\n- A\n\n## Loot\nGold\n",
+                "## Plan\n- A\n- B\n\n## Loot\nGold\n\n## Log\n\n- C\n",
+                "## Plan\n- A\n- B\n\n## Loot\nGold\nSilver\n\n## Log\n\n- C\n\n## Rest\n",
+                "## Plan\n- A\n\n## Loot\nGold\nSilver\n\n## Rest\n",
+            ),
             (
                 "- A\n\nTalk.\n\nLater.",
                 "- A\n\nLater.",

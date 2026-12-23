@@ -216,7 +216,7 @@ impl timeline::page::PlanNames {
 }
 
 /// The Logs that a task of the note can go to: one for each World entry that its `words` link.
-/// Its words start the line. A name that only opens the line (`[[Rowan]]: ...`) is not one of them.
+/// Its words start the line, without the names of a label (`[[Rowan]]: ...`).
 pub fn scene_logs(
     words: &str,
     links: &[(Range<usize>, Destination)],
@@ -226,11 +226,20 @@ pub fn scene_logs(
     let (mut found, mut line, mut end) = (Vec::new(), String::new(), 0);
     let ends = |c: char| c.is_whitespace() || ":;,-–—".contains(c);
     let mut own = String::new();
-    for (range, to) in links {
+    // Links at the start with nothing but marks between them, up to a colon.
+    let (mut label, mut read) = (0, 0);
+    for (at, (range, _)) in links.iter().enumerate() {
+        if !words[read..range.start].trim_matches(ends).is_empty() {
+            break;
+        }
+        read = range.end;
+        if words[read..].trim_start().starts_with(':') {
+            label = at + 1;
+        }
+    }
+    for (at, (range, to)) in links.iter().enumerate() {
         own += &words[end..range.start];
-        let opens =
-            own.trim_matches(ends).is_empty() && words[range.end..].trim_start().starts_with(ends);
-        line += &words[end..if opens { range.start } else { range.end }];
+        line += &words[end..if at < label { range.start } else { range.end }];
         end = range.end;
         if let Destination::Object { id, path, .. } = to
             && let Some(at) = index.at_file(*id, path)
