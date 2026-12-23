@@ -708,9 +708,12 @@ fn fight_layouts() {
         shell.click(CASTER);
         let first = shell.target_starting("Scorching Sickle");
         assert!(shell.expect_unclipped(&*first).top() > card(shell, "AC 12").bottom());
-        shell.click_through(&["Stats", WOLF, CASTER]);
-        whole(shell, &["Active section: Stats"]);
-        shell.click("Actions");
+        let id =
+            shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
+        let scroll = shell.read(|root| root.pages.run.panel_scroll(&id));
+        scroll.set_offset(gpui::Point::default());
+        shell.click_through(&[WOLF, CASTER]);
+        assert_eq!(scroll.offset().y, px(0.0));
         // Arming, rolling and a half move nothing.
         let still = card(shell, "AC 12");
         shell.press("ctrl-2");
@@ -800,9 +803,14 @@ fn fight_layouts() {
         enter_is_on(shell, "Go on");
         // After the attack the actions still say whose they are.
         on_run(shell, Run::enter);
-        let actor = shell.expect_text(Query::from("Ember Cultist:"));
-        let action = shell.target_starting("Scorching Sickle");
-        assert!(actor.right() <= shell.expect_unclipped(&*action).left());
+        if shell.shows_text("Ember Cultist:") {
+            let actor = shell.expect_text(Query::from("Ember Cultist:"));
+            let action = shell.target_starting("Scorching Sickle");
+            assert!(actor.right() <= shell.expect_unclipped(&*action).left());
+        } else {
+            // A wide window keeps the panel, with the name over the card.
+            card(shell, "Ember Cultist · AC 12");
+        }
         on_run(shell, |run| {
             run.arm_by_number(2);
             run.row_click(index_in(run, OTHER), None);

@@ -521,7 +521,9 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
     let feedback = super::dock::amount_feedback(run, Panel::Reference, cx);
     let armed = run.armed_view();
     let slot = kit::v_flex().when(armed.is_some() || actions, |column| {
-        column.min_h(Type::Small.line_px() * 2.0 + theme::XS + Density::Read.control())
+        column
+            .min_h(Type::Small.line_px() * 2.0 + theme::XS * 2.0 + Density::Read.control())
+            .pb(theme::XS)
     });
     if let Some(armed) = armed {
         let hint = || kit::roll_link::armed_hint(&armed).into_any_element();
