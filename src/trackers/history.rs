@@ -6,7 +6,7 @@ use super::{
 };
 use crate::design::{Acts, count, signed};
 use ledger::{Action, Delta, Entry, Ledger, NoticeRef, Op};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 use uuid::Uuid;
 
@@ -168,6 +168,46 @@ pub struct Deletion {
     pub related: Vec<(Option<Uuid>, String)>,
 }
 
+impl super::Made {
+    /// A press must still be possible where it goes back. A later Done can follow a
+    /// roll, but two presses cannot both finish the same notice.
+    fn may_restore(
+        &self,
+        rules: &Rules,
+        today: &super::Today,
+        ledger: &Ledger,
+        next: &Ledger,
+    ) -> Result<(), String> {
+        if self.notice.is_some() {
+            let first = &self.entries[0].id;
+            let at = next
+                .changes
+                .iter()
+                .position(|entry| &entry.id == first)
+                .ok_or(super::LEDGER_CHANGED)?;
+            let before = super::replay_entries(rules, &next.changes[..at], today);
+            if before.notice_press(rules, &self.entries)? != self.notice {
+                return Err(super::LEDGER_CHANGED.into());
+            }
+            let ends: HashSet<_> = self.entries.iter().filter_map(Entry::ended).collect();
+            if !ends.is_empty()
+                && ledger
+                    .changes
+                    .iter()
+                    .filter_map(Entry::ended)
+                    .any(|id| ends.contains(id))
+            {
+                return Err(super::LEDGER_CHANGED.into());
+            }
+        }
+        let state = super::replay(rules, next, today);
+        if result_words(rules, next, &state, &self.entries) != self.words {
+            return Err(super::LEDGER_CHANGED.into());
+        }
+        Ok(())
+    }
+}
+
 impl Trackers {
     pub fn deletion(&self, place: Place, entry: &Entry) -> Deletion {
         let entries = with_dependents(&self.ledger, entry);
@@ -258,21 +298,7 @@ impl Trackers {
                     return Err(depends_on(&label(rules, ledger, from_ref(later))));
                 }
                 if let Some(press) = press {
-                    if press.notice.is_some() {
-                        let at = next
-                            .changes
-                            .iter()
-                            .position(|entry| own.contains(entry.id.as_str()))
-                            .ok_or(super::LEDGER_CHANGED)?;
-                        let before = super::replay_entries(rules, &next.changes[..at], today);
-                        if before.notice_press(rules, entries)? != press.notice {
-                            return Err(super::LEDGER_CHANGED.into());
-                        }
-                    }
-                    let state = super::replay(rules, &next, today);
-                    if result_words(rules, &next, &state, entries) != press.words {
-                        return Err(super::LEDGER_CHANGED.into());
-                    }
+                    press.may_restore(rules, today, ledger, &next)?;
                 }
                 Ok(op)
             })?;

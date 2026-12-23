@@ -354,6 +354,34 @@ fn with_day_marks(text: &str) -> String {
 
 #[test]
 fn day_marks_follow_the_campaigns_day_count() {
+    // A sync ended the wagon after the place where Redo would grant its seals.
+    let mut sync = race();
+    sync.edit_note(with_day_marks);
+    sync.add_event(Kind::Day, "");
+    sync.add_event(Kind::Travel, "2 days");
+    let t = &mut sync.trackers;
+    let wagon = t
+        .due_rows
+        .iter()
+        .find(|row| row.notice.key == "wagon")
+        .unwrap()
+        .clone();
+    let ticks: Vec<_> = wagon.checks.into_iter().map(|(_, tick)| tick).collect();
+    t.press_done(&wagon.notice, &ticks, clock_now(&mut sync.timeline));
+    assert_eq!(value(t, "seals", Some("Party")), 3);
+    assert_eq!(undo_act(t, "Supply wagon"), None);
+    let dismissed = Entry::test_notice("c-sync", wagon.notice.id, NoticeAct::Dismissed);
+    let outside = t.ledger.apply(&Op::Append(vec![dismissed])).unwrap();
+    let changed = outside.render(&sync.file()).unwrap();
+    sync.write_file(&changed);
+    assert_eq!(
+        redo_act(&mut sync.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(sync.file(), changed);
+    assert_eq!(value(&sync.trackers, "seals", Some("Party")), 0);
+    assert_eq!(sync.trackers.state.finished_days["wagon"], "Dismissed");
+
     let mut race = race();
     race.edit_note(with_day_marks);
     let days = |t: &Trackers, key: &str| {
