@@ -314,7 +314,7 @@ Read the part's doc comment and its callers. See
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface with no box and no focus ring, because the text cursor shows the keyboard. Use `TextEditor::inset` for the same text edge as a card with padding `S`. Use the note editor for link completion, repair, changes and removal | Document, source mode and actions |
 | Scroll a part of the page and a note as one | [`NoteEditor::above`](../src/gui/kit/note_editor/mod.rs) puts the part over the text and keeps the line that the DM types or reads in place | Supply the part. A row of it that the DM adds asks to be in view with `kit::reveal` |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` where the arrows open the row in the reader, and omit the card for the open result |
-| Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `parts` in a reader and `compact` elsewhere. The reader owns navigation and Find |
+| Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Use `compact` outside a reader. A reader prints the facts as its own rows, and owns navigation and Find |
 | Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) separates the name from each roll and marks the open spell. Every d20 roll has the same mode menu | Supply the resolved spell, level and optional roll. Give a compact attack button to `roll_link::button` |
 | Jump to a section or search excerpt | [`note_outline`](../src/gui/kit/note_outline.rs) numbers repeated headings. `NoteHandle::show_passage` reveals and marks the destination. Use [`Markdown::excerpt`](../src/gui/kit/markdown/mod.rs) with an [`Excerpt`](../src/gui/kit/markdown/jump.rs) for a read-only note | Supply the byte range in the current document and keep each visit with its pane |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
@@ -445,14 +445,14 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)`; for a changed file `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` | `whole`: the words are a fitted form; the whole words are its name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp, whole)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
-| Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit |
+| Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)` | `Label: a · b` with a muted label, on its own line. A line can end at a dot, and none starts with one. In a compact summary, keep the first word of each value with its label, each quantity with its unit, and a measure such as `30-ft` in one piece |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size)` | A round picture, or the name's initial on a quiet disc |
-| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview. A roll with no file keeps no preview: its answer stands beside the tile until the next press (`Ask::answers`) |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It keeps its underline and the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. With `roller` it rolls for that run row, else it previews |
-| Spell (`spell`) | `spell::parts(id, spell)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
+| Action tile (`action_tile`) | `action_tile::tile(id, Roll)` for an attack on a character’s sheet, `action_tile::spell(id, view, SpellHost::{Sheet(open), Reader}, toggle, rolls, track)`, `spell_heading(name, level)`, `spell_reader(heading, words)`, `Tile::take_keyboard(bool)` | A spell shows its name on up to two lines, then compact facts, with no icon, and its card until the description opens. A press on the name or facts reads it. Each effect has its own `Roll` or `Preview roll` row. Both targets take Tab, Enter and Space. The open tile has the selected fill and the mark at its left. On a sheet, put `spell_reader` directly below the tiles that opened it. `take_keyboard` gives a tile the keyboard when its text closes. Reserve the accent edge and stronger name for an armed action or roll preview. Each part of a roll has the underline. The hint stands above the tile (`tooltip::above`), so its numbers stay in view. A roll with no file keeps no preview: its answer stands beside the tile until the next press (`Ask::answers`) |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).row(label, detail, column).roller(Option<row>)`, `roll_link::button(button, ask, inspired)` | A number that rolls. It keeps its underline and the reader’s Tab stop. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. That menu shows the keys (`Shift+click`, `Ctrl+click`). The hint says only `Right-click for advantage.` With `roller` it rolls for that run row, else it previews |
+| Spell (`spell`) | `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell)` for the facts in one run | The labelled facts go above the description, and the classes below them on a muted line. `Concentration` shows only when it is `Yes`. In a fight, school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The active row follows a newly opened object and comes into view when the keyboard returns. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The active row follows a newly opened object and comes into view when the keyboard returns. While a search field has the keyboard, the live row has the fill and the bar at its left and no frame. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
@@ -480,7 +480,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Pager (`pager`) | `Pager::new(section, previous, next).count(words).name(words).on_turn(f)` or `.icons(name, f)` | Previous and next for a part that shows one page of a list |
 | Rail item (`nav`) | `NavItem::new(id, glyph, words).selected(bool).key(words).waiting(bool).count(Option<Button>).hint(..).on_click(f)` | The rail only. A page is selected with the fill and an accent bar. A press hides the hint until the pointer leaves the item, so the hint never covers the page that the press opened. With a key, the item is a panel beside the page: its accessible name is its word alone, and open is its expanded state |
 | NPC card (`npc_card`) | `npc_card::npc_parts(..)`, `npc_card::controls(..)`, `npc_card::actions(..)` | The rolled NPC and its rerolls, for a note's command and the DM screen's tile |
-| Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)`, `tooltip::anchored(id, words)`, `tooltip::anchored_named(id, words, name)` | Hints and blocked reasons. `anchored` shows without the pointer and stays clear of its control; the caller decides when to show it. `anchored_named` lets a test check its bounds |
+| Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::above(element, words)`, `tooltip::tip(words)`, `tooltip::anchored(id, words)`, `tooltip::anchored_named(id, words, name)` | Hints and blocked reasons. `above` keeps the element and the text below it in view. `anchored` shows without the pointer and stays clear of its control; the caller decides when to show it. `anchored_named` lets a test check its bounds |
 | Target | `named_target(element, role, label)`, `target(element, test_name)` | Give a custom control a role and a label the harness can also find. Use `target` only for test names, such as ids or layout markers |
 
 ### Menus, drop-downs and choices
@@ -838,7 +838,7 @@ save row in place through the first write so that it stays in reach on long form
 - A list item's mark (a bullet, a number, a task's box) stands in its own column. Each level is one step,
   and a wrapped line starts at the words' left edge, never under the mark.
 - A table row has fixed cell widths and a hairline, for Markdown tables and sheets. It has no stripes. Its
-  height follows its text.
+  height follows its text. A table with no heading in any column has no heading row in a reader.
 - A row whose object has unsaved work or a kept draft ends with one quiet mark (`Row::unsaved`,
   `kit::unsaved_mark`): the draft icon in the `unsaved` tone, named `Unsaved` for a screen reader and on
   hover. The object's title line shows the same mark. One function of the object's owner answers for the
@@ -924,7 +924,8 @@ A link to an object, and a row of a search result, shows a card with the object'
   read the spell.`), the roll, the facts and the whole description. The pointer can go from the link into
   the card. The wheel scrolls the card while the pointer is over it, and the page while the pointer is over
   the link. Page Up and Page Down scroll it from the keyboard. Escape or a press outside hides it.
-- A missing or ambiguous link says so in its card. An editable one also names the way to repair it.
+- A missing or ambiguous link says so in its card. An editable one also names the way to repair it, and
+  only such a card names a menu.
 - A middle click opens the object beside the page, in Lookup.
 
 ### Columns and side panels
@@ -1474,7 +1475,8 @@ under a draft, the draft stays, and no choice writes over the file.
 - Empty readers say `No entry open` or `No note open` and the first step.
 
 **A stat block** has a heavy rule, the identity, AC, HP and initiative, and a tight attribute table with
-right-aligned numbers. No card surrounds it.
+right-aligned numbers. No card surrounds it. `MOD` and `SAVE` stand once above each half of the table. An
+entry's picture stays `S` clear of the scroll bar.
 
 - A detail row's value keeps at least `VALUE_LEAST` beside its label. In a narrower column it goes under the
   label. Labels stand on the baseline of the value's first line, and every line has the 24 px pitch. A skill
@@ -1501,9 +1503,12 @@ right-aligned numbers. No card surrounds it.
 - New creatures keep identity, CR, speed and ability scores in the table. A creature template omits HP and AC
   until the DM sets them.
 
-**Spells and items** show each fact once, with no empty rows. Spells follow the book's order: Casting Time,
-Range, Components, Duration. Concentration and Ritual stand in those values, and only when true. An item's
-attunement is in its identity line.
+**Spells and items** show each fact once, with no empty rows, in the detail rows of a stat block. The identity
+line comes first, in italics: `Level 2 Evocation`, `Medium Armor`. Spells follow the book's order: Casting
+Time, Range, Components, Duration, then Classes in muted words. Concentration and Ritual stand in those
+values, and only when true. An item's attunement is in its identity line. Armor says `14 + Dex (max 2)`, a
+shield `+2`, and a weapon its damage, range, properties and mastery. How Splat keeps an item (`stackable`) is
+no fact.
 
 **Imported rules** reflow for reading, and the stored note does not change. Only a named paragraph such as
 `Acid Breath (Recharge 5–6).` gets a bold title (`design::reader::run_in_title`). Rows of numbers become a
@@ -1689,7 +1694,9 @@ notes`.
 
 **Results.** List five results, or all six when exactly six match. `Show all <N>`, Down or Page Down past
 the end lists every match in place, eight rows tall. New words return to five. The rows are 40 px: the name
-and muted details, then an excerpt with the found words marked (`kit::marked`). Search what the reader
+and muted details, then an excerpt with the found words marked (`kit::marked`). A row that matched by its name
+has its summary there: a note's own, the facts of a creature or an item, the first line of a rule or a session
+note, or the first words under a heading. The row's accessible name says both lines. Search what the reader
 shows, never hidden data, comments or source metadata. Exact titles and aliases come first, across entries,
 sessions and events, then headings and text. A heading has a row of its own with the file's path. Two World
 notes with the exact name show their types and paths, and none opens until the DM picks one.
@@ -3195,9 +3202,12 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
   Shift+Enter is always a plain line break.
 - Words typed on the line under a list, a quote or a table are a paragraph: a blank line goes in with the first
   letter. A line that starts as a new item, quote or table row goes on with the block.
-- Backspace at the first letter of an item takes the task box away, then moves the item one level out, then makes it
-  a paragraph. An item that cannot move out becomes a paragraph where it is. When other lines would change with it,
-  nothing changes, and the editor says so. Backspace never takes one letter of a hidden mark.
+- Backspace at the first letter of a block takes the mark of that block, the innermost one first. A heading becomes a
+  paragraph. A quote or a callout loses one level on all its lines, and its words stay in place. An item loses the task
+  box, then moves one level out, then becomes a paragraph. An item that cannot move out becomes a paragraph where it
+  is. When other lines would change with it, nothing changes, and the editor says so. On a later line of a quote,
+  Backspace joins the line to the one above. In a panel that shows one part of the note, the heading that makes the part
+  keeps its mark. Backspace never takes one letter of a hidden mark.
 - Tab and Shift+Tab in a list item move it one level in or out, with all that it holds. An item that moves out takes
   the next items of its list as its own. When a paragraph would change with it, nothing changes, and the editor says
   so. Elsewhere the two keys move the keyboard on. Escape, then Tab, leaves the note from a list too. Ctrl+] and
@@ -3217,7 +3227,8 @@ selection and the scroll position. Source has no previews; it uses the Reader's 
 
 A key that adds, moves or takes away marks acts only when the note then shows the same words, and each block that
 the DM did not select keeps its kind, level, parent, number and style. An item that begins a list keeps the number
-that it had. Only Shift+Tab changes other items: the next ones become children of the item that moves out.
+that it had. Shift+Tab also changes other items: the next ones become children of the item that moves out. Backspace
+at a quote changes all blocks in that quote.
 `splat_content_ui::note_editor::reader` owns this rule. When a key would break it, nothing changes, and the editor
 says why.
 
@@ -3853,6 +3864,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   why.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
+  A double click is one rest. A later press adds one more, and the result counts them:
+  `Added 2 long rests to Session 8.` Each Undo takes the last one back. An event that changed or went no longer
+  counts, and a refused Undo says why in a line of its own.
 - A rest that goes to D&D Beyond asks first where the DM chose it: in the footer of the DM screen or of Party, and
   under the **Add** strip in the plan. Name the rest, count the sheets, name who is skipped and say that D&D
   Beyond cannot undo it. `Cancel` comes first. When what the rest would do changed under the question, ask again.

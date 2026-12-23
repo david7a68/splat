@@ -11,6 +11,7 @@ use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
 use crate::gui::pages::party;
 use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
+use crate::gui::pages::screen::placement;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, Item};
@@ -1040,11 +1041,14 @@ fn title_line(
     let item = &index.items[at];
     let id = item.entry.id;
     let read = theme::Density::Read;
-    let quiet = |key, label| kit::Button::quiet(host.id(key), label).density(read);
+    let quiet = |key, label| {
+        // Lookup has no gutter: the words of each row start at the text edge.
+        let button = kit::Button::quiet(host.id(key), label);
+        button.density(read).flush()
+    };
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
-    let pin = host.id("world-pin");
-    let pin =
-        pinned.then(|| crate::gui::pages::screen::placement::pin_button(root, id, None, pin, cx));
+    let pin = placement::pin_control(host.id("world-pin")).flush();
+    let pin = pinned.then(|| placement::pin_button(root, id, None, pin, cx));
     let reader = host.reader(root);
     let facts = reader.title_facts(item, index);
     let logging = reader.log_view(item, index).is_some();
@@ -1120,7 +1124,10 @@ fn title_line(
         Host::World => theme::LIST_MEASURE,
     };
     // The menu of the file stays beside the actions that wrap.
-    let row = kit::wrapping_row().gap(theme::XS).min_w_0();
+    let row = kit::wrapping_row()
+        .gap_x(theme::S)
+        .gap_y(theme::XS)
+        .min_w_0();
     let row = kit::flex_row()
         .items_start()
         .gap(theme::XS)

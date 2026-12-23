@@ -409,6 +409,25 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
             "- ash\n\n‸elm\n\n- fir",
         ),
         ("1. ash\n2. ‸", "backspace", "1. ash\n‸"),
+        // It takes the mark of a heading, a quote and a box too, and the words stay in place.
+        (
+            "Ash\n\n> ## ‸Oak\n> Elm",
+            "backspace ctrl-backspace",
+            "Ash\n\n‸Oak\n\nElm",
+        ),
+        ("Ash\n\n## ‸Oak", "backspace backspace", "Ash\n‸Oak"),
+        ("- ## **‸Oak** elm", "backspace", "- ‸**Oak** elm"),
+        ("Ash\n\n- **‸Oak**", "backspace", "Ash\n\n‸**Oak**"),
+        ("Ash\n\n- ‸**Oak**", "backspace", "Ash\n\n‸**Oak**"),
+        // A link in a heading stays as it is.
+        (
+            "## ‸See [Gate](gate.md)",
+            "backspace",
+            "‸See [Gate](gate.md)",
+        ),
+        ("## ‸Meet [[Oak]]", "backspace", "‸Meet [[Oak]]"),
+        ("> [!warning] ‸Ice\n> Thin.", "backspace", "‸Ice\nThin."),
+        ("> Ash\n> ‸Elm", "backspace", "> Ash‸Elm"),
         // An item that cannot go one level out loses its bullet where it is.
         (
             "1. Market\n   1. ‸Buy\n   2. Sell",
@@ -449,6 +468,15 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
         ("Raven‸  \n\nLark", "ctrl-delete", "Raven‸\n\nLark"),
         ("Old «words»", "delete", "Old ‸"),
     ]);
+    // A press before the first letter of a closed item is at its mark too.
+    bench.set("Ash‸\n\n- **Oak**");
+    let oak = bench.of("Oak");
+    let oak = bench.at(oak);
+    bench.click_at(oak);
+    bench.press("backspace");
+    bench.expect_words("Ash\n\n**Oak**");
+    bench.press("ctrl-z");
+    bench.expect_words("Ash\n\n- **Oak**");
     // Letters typed before a key are a step of their own, and Redo goes forward again.
     bench.set("- Count‸");
     bench.type_text(" oaks");
@@ -531,6 +559,9 @@ fn typed_words_are_the_block_that_they_look_like() {
         ("> ash\n‸", "", "Elm", "> ash\n\nElm‸"),
         ("1. ash\n‸", "", "2. elm", "1. ash\n2. elm‸"),
         ("- ash\n  ‸", "", "elm", "- ash\n  elm‸"),
+        // Blanks on the line change nothing.
+        ("- ash\n‸  ", "", "Elm", "- ash\n\nElm‸  "),
+        ("> ash\n  ‸", "", "Elm", "> ash\n\n  Elm‸"),
         ("> ash‸", "enter", "elm", "> ash\n> elm‸"),
         (&format!("{table}‸"), "", "Elm", &format!("{table}\nElm‸")),
         (&format!("{table}‸"), "", "| c", &format!("{table}| c‸")),
@@ -575,6 +606,20 @@ fn typed_words_are_the_block_that_they_look_like() {
             bench.press("ctrl-z");
         }
         assert_eq!(bench.marked(), before, "Undo of {keys} {typed}");
+    }
+    // A pasted line that is a part of the block goes on with it, also after blanks.
+    for (before, pasted, after) in [
+        (
+            &*format!("{table}  ‸"),
+            "| c |",
+            &*format!("{table}  | c |‸"),
+        ),
+        ("> ash\n‸  ", "> elm", "> ash\n> elm‸  "),
+    ] {
+        bench.set(before);
+        bench.clip(pasted.to_owned());
+        bench.press("ctrl-v");
+        assert_eq!(bench.marked(), after, "paste on {before:?}");
     }
     // A mark that cannot go around them never takes their place, and the editor says why.
     for (before, mark, why) in [

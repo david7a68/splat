@@ -460,7 +460,7 @@ impl RenderOnce for Button {
             #[cfg(test)]
             let words = match value {
                 true => super::shown_text(words, &self.label),
-                false => words,
+                false => target(words, format!("label:{}", self.label)),
             };
             button.child(words.child(label))
         };

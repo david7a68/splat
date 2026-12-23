@@ -1038,7 +1038,8 @@ impl<V: 'static> Keys<V> {
         list.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
         let focus = list.focus_handle(cx);
-        let field = list.field.clone();
+        // Each row that the keys reach from the field opens, so the chosen look is its mark.
+        let field = list.field.clone().filter(|_| keys.live.is_none());
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));

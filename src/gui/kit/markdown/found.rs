@@ -134,13 +134,14 @@ pub(crate) enum Place {
 }
 
 /// The matches in drawn words, as shown bytes. A phrase is found across an icon (`added`) and
-/// across the hair spaces of capitals. A space that keeps a measure together is a space.
+/// across the hair spaces of capitals. A space or a hyphen that keeps a measure together is a
+/// plain one.
 pub(in crate::gui::kit) fn in_words(
     text: &str,
     added: &[Range<usize>],
     query: &Needle,
 ) -> Vec<Range<usize>> {
-    if added.is_empty() && !text.contains(['\u{a0}', '\u{200a}']) {
+    if added.is_empty() && !text.contains(['\u{a0}', '\u{200a}', '\u{2011}']) {
         return query.matches(text, 0..text.len());
     }
     let (mut plain, mut places) = (String::with_capacity(text.len()), Vec::new());
@@ -148,7 +149,11 @@ pub(in crate::gui::kit) fn in_words(
         if letter == '\u{200a}' || added.iter().any(|added| added.contains(&at)) {
             continue;
         }
-        plain.push(if letter == '\u{a0}' { ' ' } else { letter });
+        plain.push(match letter {
+            '\u{a0}' => ' ',
+            '\u{2011}' => '-',
+            _ => letter,
+        });
         places.resize(plain.len(), at..at + letter.len_utf8());
     }
     let found = query.matches(&plain, 0..plain.len()).into_iter();

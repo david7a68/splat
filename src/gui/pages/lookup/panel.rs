@@ -495,30 +495,30 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
     if !rest.is_empty() {
         line = line.child(kit::secondary_text(format!(" · {rest}")).truncate());
     }
+    let said = [&row.title, &row.detail].into_iter().chain(&row.line);
+    let said = said.filter(|words| !words.is_empty()).map(String::as_str);
+    let said = said.collect::<Vec<_>>().join(" · ");
     let excerpt = row.line.map(|line| match row.folder {
         true => kit::text::path_line(Type::Small, c.muted, line),
         false => kit::marked(Type::Small, c.muted, line, &row.terms),
     });
     Some(
-        Row::new(
-            ("lookup-result", at),
-            format!("{} · {}", row.title, row.detail),
-        )
-        .selected(row.selected)
-        .object(
-            to.filter(|_| !row.selected),
-            &root.pages.lookup.result_keys,
-            None,
-            window,
-        )
-        .drags(drag)
-        .child(
-            kit::v_flex()
-                .min_w_0()
-                .flex_1()
-                .child(line)
-                .children(excerpt),
-        ),
+        Row::new(("lookup-result", at), said)
+            .selected(row.selected)
+            .object(
+                to.filter(|_| !row.selected),
+                &root.pages.lookup.result_keys,
+                None,
+                window,
+            )
+            .drags(drag)
+            .child(
+                kit::v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(line)
+                    .children(excerpt),
+            ),
     )
 }
 
