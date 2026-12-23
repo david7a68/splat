@@ -187,8 +187,12 @@ pub fn starts_at(control: &FocusHandle, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The focused element left the window: an open layer keeps the keyboard, else the page has it.
+/// The focused element left the window. A field that this frame drew anew takes the keyboard back.
+/// Else an open layer keeps it, else the page has it.
 pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if let Some(take) = super::field::names(window, cx).anew.take() {
+        return take(window, cx);
+    }
     let layer = open(window, cx).filter(|popup| popup.drawn);
     let to = layer.and_then(|popup| popup.frame_focus.clone());
     window.focus(&to.unwrap_or_else(|| page.clone()), cx);

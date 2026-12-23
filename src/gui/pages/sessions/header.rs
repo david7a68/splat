@@ -58,9 +58,10 @@ pub(super) fn menu_open(root: &SplatRoot, window: &gpui::Window, cx: &gpui::App)
 fn action_menu(
     root: &mut SplatRoot,
     open: Option<Uuid>,
+    no_folder: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let blocked = super::busy(root);
+    let blocked = no_folder.or_else(|| super::busy(root));
     let subject = open.map_or("the Session page", |_| "this session");
     let menu = kit::MenuButton::more(menu_id(root), "session-actions-button", subject)
         .item(
@@ -73,6 +74,7 @@ fn action_menu(
         .item(
             kit::MenuItem::new("Templates")
                 .icon(icons::DOCUMENT)
+                .blocked(no_folder)
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.view = View::Templates;
                 })),
@@ -148,6 +150,7 @@ pub(super) fn render(
     let acts = open.filter(|_| !editing);
     let record = (live || acts.is_some() || session::asks_to_record(root, window, cx))
         .then(|| kit::title::Action::from(session::record_control(root, compact, window, cx)));
+    let no_folder = folder_missing.then_some(super::NO_FOLDER);
     let mut actions = Vec::new();
     if templates {
         if !root.app.sessions.gv_new_template_open() {
@@ -155,6 +158,7 @@ pub(super) fn render(
                 kit::Button::secondary("template-new", "New template")
                     .opens_form()
                     .icon(icons::ADD)
+                    .blocked(no_folder)
                     .on_click(kit::clicked(cx, super::new_item))
                     .into(),
             );
@@ -170,7 +174,7 @@ pub(super) fn render(
         actions.extend(planner::play_controls(root, id, compact, cx));
     }
     if !editing {
-        let menu = action_menu(root, open, cx);
+        let menu = action_menu(root, open, no_folder, cx);
         actions.push(kit::layer::column_menu(menu, columns.menu_columns(page)).into());
     }
 

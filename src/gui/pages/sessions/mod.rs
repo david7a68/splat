@@ -33,6 +33,7 @@ use std::ops::Range;
 
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
+const NO_FOLDER: &str = "The session folder is not available.";
 const SWITCH_BLOCKED: &str = "Other sessions wait until you choose what to keep.";
 const LIST_MAX: Pixels = px(420.0);
 const TWO_COLUMNS_FROM: Pixels = px(640.0);
@@ -386,7 +387,7 @@ pub(crate) fn render(
 
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let words = root.app.sessions.folder_problem();
-    let words = words.unwrap_or_else(|| "The session folder is not available.".to_owned());
+    let words = words.unwrap_or_else(|| NO_FOLDER.to_owned());
     let edit = kit::Button::secondary("session-choose-folder", "Edit session folder");
     let edit = edit.on_click(kit::clicked(cx, |root| {
         root.pages.campaigns.focus_session_folder = true;

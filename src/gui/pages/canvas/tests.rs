@@ -973,11 +973,7 @@ fn a_double_click_places_a_card() {
         shell.click_through(&[title, "Add note"]);
         let before = shell.expect_unclipped("New card position");
         if act == "resize" {
-            shell.in_window(|window, cx| {
-                window.resize(gpui::size(px(1200.), px(800.)));
-                window.bounds_changed(cx);
-            });
-            shell.settle();
+            shell.resize(1200., 800.);
         } else if act == "pan" {
             let gap = shell.expect_unclipped("Card Fallow Reach").origin + point(px(286.), px(9.));
             shell.drag(gap, gap + point(px(510.), px(0.)));

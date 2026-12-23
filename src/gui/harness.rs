@@ -1567,6 +1567,14 @@ impl Shell {
         assert_ne!(self.index_generation(), old, "a new index landed");
     }
 
+    pub(crate) fn resize(&mut self, width: f32, height: f32) {
+        self.in_window(|window, cx| {
+            window.resize(gpui::size(px(width), px(height)));
+            window.bounds_changed(cx);
+        });
+        self.settle();
+    }
+
     pub(crate) fn size(&mut self) -> Size<Pixels> {
         self.read_window(|window, _| window.viewport_size())
     }

@@ -86,20 +86,20 @@ impl Origin {
         let page = page.clone();
         let old = self.focus.upgrade();
         if !old.is_some_and(|focus| focus.is_rendered(window)) && page.is_focused(window) {
-            let wanted = super::field::wanted(window, cx);
-            *wanted = wanted
-                .take()
-                .or(self.field.map(|field| (field, page.clone())));
+            let names = super::field::names(window, cx);
+            names.wanted = names.wanted.take().or(self.field);
         }
         window.defer(cx, move |window, cx| {
-            *super::field::wanted(window, cx) = None;
-            if let Some(target) = self.focus.upgrade()
-                && target.is_rendered(window)
-                && window
-                    .focused(cx)
-                    .is_none_or(|now| now == page || !now.is_rendered(window))
-            {
-                window.focus(&target, cx);
+            let names = super::field::names(window, cx);
+            names.wanted = None;
+            let anew = names.anew.take();
+            let now = window.focused(cx);
+            if now.is_some_and(|now| now != page && now.is_rendered(window)) {
+                return;
+            }
+            match self.focus.upgrade() {
+                Some(target) if target.is_rendered(window) => window.focus(&target, cx),
+                _ => anew.into_iter().for_each(|take| take(window, cx)),
             }
         });
     }
@@ -163,6 +163,7 @@ pub(super) struct Drawn {
 
 pub(crate) fn begin_frame(window: &Window, cx: &mut App) {
     drawn(window, cx, |d| d.regions.clear());
+    super::field::names(window, cx).anew = None;
 }
 
 pub(crate) fn before_press(event: &gpui::MouseDownEvent, window: &mut Window, cx: &mut App) {

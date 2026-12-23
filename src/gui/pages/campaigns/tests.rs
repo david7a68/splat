@@ -877,6 +877,11 @@ fn data_integrity() {
     assert!(!shell.has_target("New session"));
     assert!(!shell.has_text(|words| words.contains("1 session")));
     shell.capture("data-integrity__07-session-folder-gone__1200x800");
+    shell.click("id:session-actions-button");
+    let texts = shell.texts().into_iter();
+    let why = texts.filter(|(words, _)| words == "The session folder is not available.");
+    assert_eq!(why.count(), 2, "a new session and Templates wait");
+    shell.press("escape");
     shell.click("Edit session folder");
     shell.expect_unclipped("Session folder");
     let before = shell.read_app(|app| app.sessions.folder_text().to_owned());

@@ -1502,14 +1502,36 @@ fn each_way_out_of_templates_leads_to_the_open_session() {
     assert!(!beside(&mut shell), "Lookup takes the room");
     shell.type_text(" Mara");
     assert_eq!(shell.read_app(scene).as_deref(), Some("Meet Mara"));
-    shell.press("ctrl-k");
-    shell.click_through(&[SCENE_FIELD, "id:session-actions-button"]);
-    shell.click("Templates");
+    shell.click_through(&["Close Lookup", SCENE_FIELD]);
+    assert!(beside(&mut shell));
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("ctrl-shift-\\");
     assert!(!beside(&mut shell), "the left panel takes the room");
     shell.type_text(" now");
     assert_eq!(shell.read_app(scene).as_deref(), Some("Meet Mara now"));
+    // The place of the field changes while the DM types in it: the caret stays in the words.
+    shell.press("left left left left");
+    shell.press("ctrl-shift-\\");
+    assert!(beside(&mut shell));
+    shell.type_text("a");
+    shell.resize(1200., 800.);
+    assert!(!beside(&mut shell));
+    shell.type_text("b");
+    shell.resize(1920., 1080.);
+    assert!(beside(&mut shell));
+    shell.type_text("c");
+    assert_eq!(shell.read_app(scene).as_deref(), Some("Meet Maraabc now"));
     assert_eq!(note_words(&mut shell), note);
+    shell.press("ctrl-k");
+    shell.click_through(&["id:session-actions-button", "Templates", "New template"]);
+    shell.type_text("Dun");
+    shell.resize(960., 640.);
+    shell.expect_bounds("All templates", "the narrow page");
+    shell.type_text("ge");
+    shell.resize(1920., 1080.);
+    shell.expect_no_target("All templates", "the list is beside the form");
+    shell.type_text("on");
+    assert_eq!(shell.read_app(name).as_deref(), Some("Dungeon"));
 }
 
 /// In each state the header has one line, with the acts in one place and one framed act, and the

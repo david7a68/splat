@@ -80,30 +80,31 @@ impl<M: InputModeKind> FieldState<M> {
     }
 }
 
-/// A page draws its fields anew when the DM comes back to it, so the keyboard finds one by its id.
-/// The page can have another layout then, so the id has no path: each field of a page that takes
-/// the keyboard back has an id of its own there.
+/// A page can draw a field anew while the DM types in it, such as after a resize, or when the DM
+/// comes back to the page. The keyboard then finds the field by its id. The layout can be another
+/// one, so the id has no path: each field has an id of its own on its page.
 #[derive(Default)]
 pub(super) struct Names {
-    now: Option<(WeakFocusHandle, ElementId)>,
-    wanted: Option<Wanted>,
+    now: Option<(WeakFocusHandle, ElementId, Range<usize>)>,
+    /// The field that a way back asks for.
+    pub(super) wanted: Option<ElementId>,
+    /// This frame drew that field, or the one with the keyboard, anew. It takes the keyboard after
+    /// the draw if no other control has it: a field that is still drawn keeps it, and so does a
+    /// search or a question that opens.
+    pub(super) anew: Option<super::OnAct>,
 }
-
-/// The field that takes the keyboard when this frame draws it, while `holder` still has it. When
-/// another control has it, such as a search or a question that opens, the wish ends.
-type Wanted = (ElementId, FocusHandle);
 
 /// The name of the field that has the keyboard with `focus`.
 pub(super) fn name_of(focus: &FocusHandle, window: &Window, cx: &App) -> Option<ElementId> {
-    let (now, name) = super::layer::get(window, cx)?.fields.now.as_ref()?;
+    let (now, name, _) = super::layer::get(window, cx)?.fields.now.as_ref()?;
     (now == focus).then(|| name.clone())
 }
 
-pub(super) fn wanted<'a>(window: &Window, cx: &'a mut App) -> &'a mut Option<Wanted> {
-    &mut super::layer::of(window, cx).fields.wanted
+pub(super) fn names<'a>(window: &Window, cx: &'a mut App) -> &'a mut Names {
+    &mut super::layer::of(window, cx).fields
 }
 
-/// The keyboard of a field in this frame. The field takes it when it `asks`, or by its name.
+/// The keyboard of a field in this frame. The field takes it now when it `asks`.
 fn keyboard<M: InputModeKind>(
     id: &ElementId,
     input: &Entity<InputBaseState<M>>,
@@ -111,14 +112,30 @@ fn keyboard<M: InputModeKind>(
     window: &mut Window,
     cx: &mut App,
 ) -> FocusHandle {
-    let wanted = wanted(window, cx).take_if(|(wanted, _)| wanted == id);
-    if asks || wanted.is_some_and(|(_, holder)| holder.is_focused(window)) {
+    if asks {
         input.update(cx, |input, cx| input.focus(window, cx));
     }
     let keyboard = input.read(cx).focus_handle(cx);
-    if keyboard.is_focused(window) {
-        let now = (keyboard.downgrade(), id.clone());
-        super::layer::of(window, cx).fields.now = Some(now);
+    let caret = input.read(cx).selected_range();
+    let holder = window.focused(cx);
+    let names = names(window, cx);
+    if holder.as_ref() == Some(&keyboard) {
+        names.now = Some((keyboard.downgrade(), id.clone(), caret));
+        return keyboard;
+    }
+    let caret = (names.now.as_ref())
+        .filter(|(now, name, _)| name == id && holder.is_some_and(|holder| *now == holder))
+        .map(|(_, _, caret)| caret.clone());
+    if caret.is_some() || names.wanted.as_ref() == Some(id) {
+        let input = input.clone();
+        names.anew = Some(Rc::new(move |window, cx| {
+            input.update(cx, |input, cx| {
+                if let Some(caret) = caret.clone() {
+                    input.set_selected_range(caret, cx);
+                }
+                input.focus(window, cx);
+            });
+        }));
     }
     keyboard
 }
