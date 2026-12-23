@@ -43,10 +43,6 @@ pub(super) fn draft_note(root: &SplatRoot, campaign: Uuid, index: &ContentIndex)
     let reader = &page.reader;
     let id = reader.showing()?;
     let draft = reader.unsaved(id)
-        || reader
-            .picker
-            .as_ref()
-            .is_some_and(|picker| picker.creation.is_some())
         || root.pages.world.threads.has_draft(campaign, id, index)
         || page.has_answer_text(Some(id));
     draft.then_some(id)

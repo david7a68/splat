@@ -3388,42 +3388,98 @@ fn a_linked_note_is_made_only_by_create() {
         shell.insert_text("captain");
         shell.press("enter");
     };
-    shell.open_note(watch);
-    propose(&mut shell, "Change Leader", "Nerava");
-    shell.type_in("Place for new note", "Quay");
-    shell.press("enter");
-    shell.click("Search the world");
-    shell.press("down");
-    shell.wait(std::time::Duration::from_millis(150));
-    shell.expect_world_note(watch, "an arrow keeps the linked note draft open");
-    shell.expect_words("Kept the draft open because it had unsaved changes.");
-    let open = shell.target_starting("Bridge Watch ·");
-    assert_ne!(
-        shell.expect_unclipped("Keyboard row").center().y,
-        shell.expect_unclipped(&open).center().y,
-        "the ring moved past the draft"
-    );
-    shell.expect_unclipped("Create and link");
-    shell.capture("world-link-drafts__kept__1200x800");
+    let tower = guild(&mut shell, "Tower Watch");
+    shell.open_note(tower);
+    shell.click_through(&["More actions for Tower Watch", "Delete note"]);
     shell.click_starting("Things to check · ");
     shell.press("down");
     shell.wait(std::time::Duration::from_millis(150));
-    assert_eq!(
-        shell.read_app(|app| app.world_page.view()),
-        View::Problems,
-        "the hidden linked note still holds the reader"
+    shell.expect_world_note(quay, "the walk from Things to check opens Quay");
+    let bridge = "Bridge Watch ·";
+    shell.click_starting(bridge);
+    propose(&mut shell, "Change Leader", "Nerava");
+    shell.type_in("Place for new note", "Quay");
+    shell.press("enter");
+    let kept = |shell: &mut Shell| {
+        let pane = if shell.lookup_open() {
+            "lookup-entry"
+        } else {
+            "world-reader"
+        };
+        let field = |name| Query::under((pane, watch.as_u128() as u64), name);
+        shell.expect_words("Nerava · Captain");
+        let place = shell.expect_unclipped(field("Place for new note"));
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(words, at)| words == "Quay" && place.contains(&at.center()))
+        );
+        shell.expect_unclipped(field("Create and link"));
+    };
+    shell.press("alt-left");
+    shell.expect_world_note(quay, "Back goes to the last stop");
+    shell.press("alt-right");
+    shell.expect_world_note(watch, "Forward goes to the source");
+    kept(&mut shell);
+    shell.click("Search the world");
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    assert_ne!(
+        shell.selected_world_note(),
+        Some(watch),
+        "the reader can leave a kept draft"
     );
-    shell.expect_words("“Bridge Watch” has unsaved changes.");
-    shell.expect_unclipped("Open note");
-    shell.capture("world-link-drafts__behind-checks__1200x800");
-    shell.click("Open note");
-    shell.expect_world_note(watch, "the refusal leads back to the draft");
-    shell.expect_words("Nerava · Captain");
-    let place = shell.read_app(|app| {
-        let picker = app.world_page.reader.picker.as_ref()?;
-        picker.creation.as_ref()?.place
-    });
-    assert_eq!(place, Some(quay));
+    shell.click_starting(bridge);
+    shell.press("down enter");
+    assert_ne!(shell.selected_world_note(), Some(watch));
+    shell.expect_no_target("Create and link", "another note has no form");
+    let row = shell.target_starting(bridge);
+    let row = shell.expect_unclipped(&row);
+    assert!(
+        probe::find_all("Unsaved")
+            .iter()
+            .any(|m| row.contains(&m.center()))
+    );
+    shell.capture("world-link-drafts__away__1200x800");
+    shell.click_starting(bridge);
+    kept(&mut shell);
+    shell.type_in("Search the world", "Quay");
+    shell.press("enter");
+    shell.expect_world_note(quay, "Enter opens the search result");
+    shell.press("ctrl-a backspace");
+    shell.click_starting(bridge);
+    kept(&mut shell);
+    shell.click("Undo delete Tower Watch");
+    shell.expect_world_note(tower, "Undo opens the restored note");
+    propose(&mut shell, "Change Leader", "Hest");
+    look_up(&mut shell, "Bridge Watch");
+    kept(&mut shell);
+    shell.capture("world-link-drafts__two-sources__1200x800");
+    shell.click("Close Lookup");
+    shell.expect_words("Hest · Captain");
+    shell.click("Discard draft");
+    shell.expect_no_target("Create and link", "only Tower Watch lost its form");
+    shell.click_starting(bridge);
+    kept(&mut shell);
+    shell.click_starting("Things to check · ");
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_world_note(quay, "a kept form lets the reader follow");
+    shell.click_starting(bridge);
+    kept(&mut shell);
+    let moved = source.with_file_name("Watch.md");
+    std::fs::rename(&source, &moved).unwrap();
+    shell.reload_index(Some(watch));
+    kept(&mut shell);
+    std::fs::remove_file(&moved).unwrap();
+    shell.reload_index(None);
+    shell.expect_contains("“Bridge Watch” is missing");
+    shell.capture("world-link-drafts__missing__1200x800");
+    std::fs::write(&source, &original).unwrap();
+    shell.open_note(watch);
+    kept(&mut shell);
+    shell.capture("world-link-drafts__returned__1200x800");
     assert_eq!(current(), original, "the form leaves the source alone");
     let made = dir.join("Captains/Nerava.md");
     assert!(!made.exists(), "only Create and link can make the note");
@@ -3435,6 +3491,10 @@ fn a_linked_note_is_made_only_by_create() {
     shell.click("Create and link");
     shell.reload_index(Some(watch));
     let captain = note_id(&mut shell, "Nerava");
+    shell.expect_no_target(
+        "Create and link",
+        "a successful creation ends its own draft",
+    );
     let place = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
         index.place_of(captain).map(|at| index.items[at].entry.id)
@@ -4502,6 +4562,14 @@ fn world_answers_stay_with_their_questions() {
     shell.press("down");
     shell.wait(std::time::Duration::from_millis(150));
     shell.expect_words("Kept the draft open because it had unsaved changes.");
+    shell.expect_unclipped("Save answer to Has Esen arrived?");
+    shell.click_starting("Questions ·");
+    shell.press("end");
+    shell.wait(std::time::Duration::from_millis(150));
+    assert_eq!(shell.read_app(|app| app.world_page.view()), View::Questions);
+    shell.expect_words("“Esen” has unsaved changes.");
+    shell.click("Open note");
+    shell.expect_world_note(esen, "the refusal leads back to the draft");
     shell.expect_unclipped("Save answer to Has Esen arrived?");
     let mut shell = shell.reopen(NAME);
     shell.show_page(Page::World);

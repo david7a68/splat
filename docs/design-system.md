@@ -2221,7 +2221,12 @@ rest under **Other notes**. A search keeps the two parts. Enter takes no note of
 note has a better name or the same name, also when only a part of it is typed. **Clear value** comes last while
 there is a value. **Add member** leaves out the members. A new note for a place has the same rule as the list: a location or a note of the campaign's own type.
 With words in the search, offer **Create** with the field's type, and **Create by type…** for another one. That
-form shows the path, the template and the place, and only **Create and link** writes. The button of a list opens
+form shows the path, the template and the place, and only **Create and link** writes. World and Lookup share one
+form per campaign and source note. It stays in memory until creation succeeds, the DM discards it or Splat closes.
+The reader can follow the arrows. The source keeps its Unsaved mark and shows the same form on return, also
+after a rename. If the source goes missing, the footer offers to copy the name or discard the draft.
+
+The button of a list opens
 a menu with **Add another…** and `Remove <name>` for each link. An open menu keeps each row with its link when
 the file changes the order. A write to a list keeps the raw text of the other
 links, and refuses when the list changed since the DM saw it. One plan (`Creation` in `src/world/creation.rs`) says what

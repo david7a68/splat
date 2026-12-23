@@ -638,14 +638,20 @@ fn may_leave(root: &mut SplatRoot) -> bool {
     if let Some(id) = held
         && !matches!(pane, Pane::Note(_))
     {
+        const MISSING: &str = "The note with unsaved changes is missing.";
         if let Some(at) = index.position(id) {
             let name = index.shown_name(at);
             page.acts.refuse(format!("“{name}” has unsaved changes."));
-            page.acts
-                .offer("Open note", move |page| page.press_note(id));
+            page.acts.offer("Open note", move |page| {
+                let index = page.reader.index.as_ref();
+                if index.is_some_and(|i| i.position(id).is_some()) {
+                    page.press_note(id);
+                } else {
+                    page.acts.refuse(MISSING);
+                }
+            });
         } else {
-            page.acts
-                .refuse("The note with unsaved changes is missing.");
+            page.acts.refuse(MISSING);
         }
         return false;
     }
