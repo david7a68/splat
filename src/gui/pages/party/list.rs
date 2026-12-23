@@ -196,6 +196,11 @@ fn inventory(
     kit::target(button, "id:party-shared").into_any_element()
 }
 
+const DELETE: &str = "Delete character";
+/// D&D Beyond says who is in a linked party.
+const LEAVES_THERE: &str =
+    "Remove this character from the D&D Beyond campaign, then refresh the party.";
+
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Ok(id) = id.parse::<Uuid>() else {
         let member = id.to_owned();
@@ -204,7 +209,9 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         };
         let copy = kit::RowCommand::menu("Copy sheet details", copy);
         let read = root.app.party.sheet(id).is_some();
-        return Vec::from_iter(read.then_some(copy));
+        let delete = kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, |_, _, _| {});
+        let delete = delete.blocked(Some(LEAVES_THERE));
+        return read.then_some(copy).into_iter().chain([delete]).collect();
     };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -214,9 +221,9 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         root.app.party.by_hand.delete(id);
         cx.notify();
     };
-    let member = by_hand.member(id).map(|_| {
-        kit::RowCommand::keyed(kit::RowAction::Delete, "Delete character", delete).blocked(unsaved)
-    });
+    let member = by_hand
+        .member(id)
+        .map(|_| kit::RowCommand::keyed(kit::RowAction::Delete, DELETE, delete).blocked(unsaved));
     member.into_iter().collect()
 }
 

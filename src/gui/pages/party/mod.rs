@@ -43,6 +43,8 @@ pub struct State {
     last_read: sheet::Kept<Option<Arc<Editor>>>,
     measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
+    /// The sheet whose Hit Dice open after its read.
+    dice_for: Option<splat_party::party::SheetOwner>,
     /// The keyboard goes back to `New character…` when the form closes.
     form_origin: kit::pane_step::Detour<()>,
     pub(crate) page: usize,
@@ -75,6 +77,7 @@ impl State {
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     inventory::poll(root);
     sheet::poll(root);
+    rest::open_dice(root);
     let here = root.app.page == crate::Page::Party;
     root.pages.party.reviewing &= here && root.app.party.unconfirmed();
 }
@@ -403,7 +406,7 @@ pub(crate) fn render(
     // A background reply must not wrap the whole action group onto another row
     // and move a different HP stepper under the pointer. Let the status wrap instead.
     let context = kit::v_flex()
-        .w((room * 0.25).clamp(px(184.), READER_MEASURE))
+        .w((room * 0.23).clamp(px(184.), READER_MEASURE))
         .flex_none()
         .min_h(Type::Small.line_px() * 2.)
         .justify_center()

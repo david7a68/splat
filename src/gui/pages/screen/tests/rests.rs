@@ -240,6 +240,57 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     );
 }
 
+/// `Choose Hit Dice…` goes to an editor that has not started. The dice open after its first read,
+/// but not after the DM has left the tab.
+#[test]
+fn chosen_hit_dice_open_after_the_first_read_of_the_sheet() {
+    let mut shell = resting("screen-rest-dice");
+    let party = members(&mut shell);
+    let ask = |shell: &mut Shell, at: usize| {
+        shell.click("DM screen");
+        let row = row_press(shell, "table", "narrow", at);
+        shell.right_click(&row);
+        shell.click(&format!("Short rest for {}…", party[at].1));
+    };
+    let read = |shell: &mut Shell, at: usize| {
+        let id = party[at].0.clone();
+        shell.wait_until("the editor of the sheet", move |root| {
+            let party = &root.app.party;
+            party.selected_sheet() == Some(id.as_str()) && party.combat().is_some()
+        });
+        shell.expect_no_target("Take short rest", "the sheet is not read yet");
+        shell.update_app(crate::gui::pages::party::tests::receive_sheet);
+    };
+    for at in [1, 2] {
+        let id = &party[at].0;
+        assert!(shell.read_app(|app| app.party.combat_for(id).is_none()));
+        ask(&mut shell, at);
+        shell.click("Choose Hit Dice…");
+        assert_eq!(shell.page(), Page::Party);
+        if at == 2 {
+            shell.click("Background");
+        }
+        read(&mut shell, at);
+        if at == 1 {
+            shell.expect_unclipped("Increase Fighter (d10)");
+            shell.expect_unclipped("Take short rest");
+            shell.capture("screen-rest-dice__01-dice__1920x1080");
+            shell.click("Cancel");
+        } else {
+            shell.click("Sync");
+            shell.expect_no_target("Take short rest", "the DM left the tab");
+        }
+    }
+    // The editor of a sheet does not start while Combat sync is off.
+    shell.update_app(|app| app.party.request_combat_sync(false));
+    ask(&mut shell, 3);
+    let dice = shell.expect_unclipped("Choose Hit Dice…").center();
+    shell.hint_at(dice, "Turn on Combat sync in Party to choose Hit Dice.");
+    shell.capture("screen-rest-dice__02-sync-off__1920x1080");
+    shell.click("Choose Hit Dice…");
+    assert_eq!(shell.page(), Page::Screen);
+}
+
 /// Rolls that arrive as the live stream sends them.
 fn rolls(shell: &mut Shell, ids: std::ops::Range<usize>, who: &str, private: bool) {
     shell.update_and_notify(|root| {
