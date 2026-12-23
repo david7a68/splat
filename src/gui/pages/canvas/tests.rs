@@ -6,7 +6,9 @@ use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
 };
-use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS};
+use crate::gui::theme::{
+    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS,
+};
 use gpui::{point, px};
 use serde_json::json;
 use splat::character::stable_id;
@@ -167,13 +169,16 @@ fn canvas_layout() {
             shell.click("Find a card");
             shell.capture_step("world-canvas-30__find");
             let choice = shell.expect_unclipped("Iron Factors · Faction");
-            assert_eq!(
-                choice.size.height,
-                crate::gui::theme::Density::Read.control()
-            );
+            assert_eq!(choice.size.height, Density::Read.control());
             shell.insert_text("faction");
             let field = shell.expect_unclipped("Find by name, type or file");
             assert!(field.right() < area.right() - SCROLL_BAR_WIDTH);
+            let row = shell.expect_unclipped("Iron Factors · Faction");
+            assert_eq!(
+                row.size.height,
+                Density::Read.control(),
+                "one line after filtering"
+            );
             shell.capture_step("world-canvas__cards");
             shell.press("escape escape");
             shell.click("Add note");
@@ -188,7 +193,11 @@ fn canvas_layout() {
             shell.capture_step("world-canvas__types");
             shell.click("Another type…");
             shell.expect_unclipped("Find or enter a type");
-            shell.press("escape");
+            shell.type_text("Harbour");
+            let row = shell.target_starting("Use “Harbour”");
+            let row = shell.expect_unclipped(&row).size.height;
+            assert_eq!(row, Density::Glance.row(), "a row of two lines");
+            shell.press("ctrl-a backspace escape");
             shell.expect_unclipped("Find or create a note");
             shell.click("Cancel");
             // The arrow form moves neither the board nor a card.
@@ -787,7 +796,8 @@ fn obsidian_canvas_layout() {
                 }
                 if arrow {
                     shell.capture_step("world-canvas-obsidian__folders");
-                    shell.press("escape escape");
+                    shell.press("ctrl-a backspace escape escape");
+                    shell.expect_unclipped("Find a card");
                 } else {
                     shell.press("escape");
                 }
@@ -1150,11 +1160,7 @@ fn a_double_click_places_a_card() {
         shell.click_through(&[title, "Add note"]);
         let before = shell.expect_unclipped("New card position");
         if act == "resize" {
-            shell.in_window(|window, cx| {
-                window.resize(gpui::size(px(1200.), px(800.)));
-                window.bounds_changed(cx);
-            });
-            shell.settle();
+            shell.resize(1200., 800.);
         } else if act == "pan" {
             let gap = shell.expect_unclipped("Card Fallow Reach").origin + point(px(286.), px(9.));
             shell.drag(gap, gap + point(px(510.), px(0.)));
@@ -2019,7 +2025,7 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     new_session_on_page(&mut shell, "Night");
     shell.choose_menu("Left panel view", "Canvas");
     let before = scale(&mut shell);
-    shell.click("Templates");
+    shell.click_through(&["id:session-actions-button", "Templates"]);
     shell.press("ctrl--");
     if scale(&mut shell) != before {
         faults.push(("Templates", false, "hidden canvas zoomed"));

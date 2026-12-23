@@ -138,18 +138,6 @@ fn inventory(
 ) -> AnyElement {
     let c = colors();
     let open = root.app.inventory_selected();
-    let stock = &root.app.party.reader.inventory;
-    let bags = stock.containers();
-    let summary = match stock.count() {
-        None => "D&D Beyond".to_owned(),
-        Some(0) => "Empty".to_owned(),
-        Some(n) => {
-            let stacks = crate::design::count(n - bags, "stack", "stacks");
-            let bags = crate::design::count(bags, "container", "containers");
-            let words = [stacks, bags].into_iter().filter(|words| !words.is_empty());
-            words.collect::<Vec<_>>().join(" · ")
-        }
-    };
     let label = "Party inventory";
     let focus = kit::focus::own_stop(&"party-shared".into(), window, cx);
     let button = kit::v_flex()
@@ -166,10 +154,8 @@ fn inventory(
         .relative()
         .when(open, kit::selected_look)
         .aria_toggled(open.into())
-        .with_tooltip(summary.clone())
         .child(kit::icon(icons::LOOT, Type::Heading, c.muted))
         .child(kit::text(Type::Strong, c.text, label).text_center())
-        .child(kit::secondary_text(summary).text_center())
         .on_click(kit::clicked(cx, |root| {
             if root.app.inventory_selected() {
                 root.app.party.reader.inventory.close();
