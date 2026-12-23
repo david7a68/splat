@@ -182,9 +182,9 @@ fn editor(
             }
         };
         let help = if crate::sessions::world_template(&name) {
-            "World fills the fields in {{ }} in each new note of this type."
+            "World fills {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}} for each new note of this type."
         } else {
-            "Splat fills the fields in {{ }} in each new session."
+            "Splat fills {{title}}, {{number}}, {{date}}, {{time}} and {{campaign}} in each new session."
         };
         let header = kit::v_flex().gap(S).pb(S);
         kit::Pane::editor("template", header.child(kit::help(help)).child(line), words)

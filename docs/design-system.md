@@ -3058,8 +3058,9 @@ the DM changes the date, the line of **Last time** gives the day in full. When t
 says why. It has its room also in the first session, so nothing moves. The file keeps `YYYY-MM-DD`, and a refused
 save keeps the words that the DM typed. Splat guesses nothing in a date that stands in the file. Up and Down step
 one day. **Save session**, Enter and Ctrl+S in a field save all three. Escape and **Cancel** discard the
-changes, with Undo, so that no later **Rename…** opens with old words. Another page, another session and a
-restart keep them. The note saves on its own: while the form is open, its state says `Note saved`.
+changes, so that no later **Rename…** opens with old words. Their Undo stays until the DM changes a field again.
+Another page, another session and a restart keep the changes. The note saves on its own: while the form is open,
+its state says `Note saved`.
 
 **New session.** The form has **Title (optional)**, then **Number** and **Date** side by side where they fit,
 then **Template** with a preview of the headings. The template starts at the last one used in this campaign. The

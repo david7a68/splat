@@ -190,19 +190,26 @@ impl Sessions {
     pub fn gv_step_date(&mut self, forward: bool, book: &Book) {
         let day = self.form.as_ref();
         let day = day.and_then(|form| self.form_day(form, book));
-        if let (Some(form), Some(day)) = (&mut self.form, day) {
-            form.date = day.stepped(forward);
+        if let Some(day) = day {
+            self.gv_form_set(FormField::Date, &day.stepped(forward));
         }
     }
 
+    /// The first new word in a form ends the Undo of its last discard. To open the form does not.
     pub fn gv_form_set(&mut self, field: FormField, words: &str) {
-        if let Some(form) = &mut self.form {
-            words.clone_into(match field {
-                FormField::Number => &mut form.number,
-                FormField::Title => &mut form.title,
-                FormField::Date => &mut form.date,
-                FormField::Template => &mut form.template,
-            });
+        let Some(form) = &mut self.form else {
+            return;
+        };
+        let old = match field {
+            FormField::Number => &mut form.number,
+            FormField::Title => &mut form.title,
+            FormField::Date => &mut form.date,
+            FormField::Template => &mut form.template,
+        };
+        if old != words {
+            words.clone_into(old);
+            let owner = form.owner();
+            self.acts.changed(form_key(owner));
         }
     }
 
@@ -223,7 +230,6 @@ impl Sessions {
             self.leave_form();
         }
         if self.form.is_none() {
-            self.acts.changed(form_key(session));
             let mut others = self.other_forms.iter();
             if let Some(at) = others.position(|form| form.owner() == session) {
                 self.form = Some(self.other_forms.swap_remove(at));
@@ -245,7 +251,8 @@ impl Sessions {
         let undo = format!("Undo discard of {name}");
         self.acts
             .done(form_key(owner), words, undo, move |sessions| {
-                if sessions.form.is_some() || sessions.gv_locked() {
+                let typed = sessions.form.as_ref().is_some_and(Form::changed);
+                if typed || sessions.gv_locked() {
                     return Err("Finish the open form or note first.".to_owned());
                 }
                 if owner.is_some_and(|id| sessions.place_of(id).is_none()) {

@@ -433,10 +433,12 @@ impl Sessions {
 
     /// The keyboard goes to a new line at the end of `What happened`, as Ctrl+J does.
     fn write_what_happened(&mut self, session: Uuid) {
-        if let Err(why) = self.gv_go_to_note(session) {
+        let found = self.place_of(session).ok_or(NO_FILE);
+        if let Err(why) = found.and_then(|_| self.gv_go_to_note(session)) {
             return self.acts.refuse(why);
         }
-        self.focus_notes = Some(super::note::NoteLine::Play);
+        let opened = self.draft.is_some();
+        self.focus_notes = opened.then_some(super::note::NoteLine::Play);
         self.asks.push(Ask::SessionsPage);
     }
 

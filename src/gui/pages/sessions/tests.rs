@@ -670,6 +670,7 @@ fn notebook_layout() {
     let capture = |shell: &mut Shell, view: &str| {
         shell.capture_step(&format!("session-notebook__{view}"));
     };
+    let beside = std::cell::RefCell::new(Vec::new());
     let views = crate::gui::harness::layout(
         "session-notebook",
         Seed::Campaign,
@@ -694,6 +695,13 @@ fn notebook_layout() {
             shell.expect_words(CROSSING);
             shell.expect_unclipped("Open compared session");
             shell.expect_words("Thursday 8 January 2026");
+            let split = shell.expect_unclipped("Resize sessions column");
+            let last = shell.text_bounds(|line| line == CROSSING).unwrap();
+            assert!(last.right() <= split.left());
+            assert!(split.right() < shell.expect_unclipped("Session title").left());
+            let column = split.left() - last.left();
+            let sizes = (column, last.size.height, split.size.height);
+            beside.borrow_mut().push(sizes);
             capture(shell, "new");
             shell.fixture_text("The drowned bell");
             shell.click("Create session");
@@ -870,6 +878,17 @@ fn notebook_layout() {
             capture(shell, "in-play");
             (draft.size, reference)
         },
+    );
+    // The last session beside the form: more of it on each line, and more lines of a long one.
+    let [minimum, narrow, compact, desktop, tall, wide] = beside.into_inner()[..] else {
+        panic!("one form at each size");
+    };
+    assert!(minimum.0 < compact.0 && compact.0 < desktop.0);
+    assert!(minimum.1 > compact.1 && compact.1 > desktop.1);
+    assert!(minimum.2 < narrow.2 && compact.2 < desktop.2 && desktop.2 < tall.2);
+    assert!(
+        wide.0 - desktop.0 < crate::gui::theme::L,
+        "the column ends at 640 px"
     );
     let small = [&views.minimum, &views.narrow, &views.compact];
     assert!(small.iter().all(|view| view.1.is_none()));
@@ -1241,17 +1260,35 @@ fn a_form_creates_and_edits_a_session() {
         "it moves nothing"
     );
     shell.press("ctrl-s");
-    shell.replace_in("Session title", "Mountain pass");
-    shell.press("escape");
-    assert!(shell.read_app(|app| app.sessions.form.is_none()));
-    shell.click(&format!("Undo discard of details for {label}"));
-    let restored = shell.session_form();
-    assert!(restored.title == "Mountain pass" && restored.date == "wrong");
+    let undo = format!("Undo discard of details for {label}");
+    // To open the form and close it unchanged is no edit: the words still come back.
+    for (leave, close) in [("Cancel", true), ("escape", false)] {
+        shell.replace_in("Session title", "Mountain pass");
+        shell.replace_in("Number", "x9");
+        match leave {
+            "Cancel" => shell.click(leave),
+            _ => shell.press(leave),
+        }
+        assert!(shell.read_app(|app| app.sessions.form.is_none()));
+        shell.click("Edit date");
+        assert_eq!(shell.session_form().title, "The Crossing", "{leave}");
+        if close {
+            shell.press("escape");
+        }
+        shell.click(&undo);
+        let restored = shell.session_form();
+        let restored = [restored.title, restored.number, restored.date];
+        assert_eq!(restored, ["Mountain pass", "x9", "wrong"], "{leave}");
+    }
     shell.replace_in("Session title", "The Crossing");
+    shell.replace_in("Number", "7");
     shell.press("ctrl-q");
     assert!(!shell.has_target("Save and close"), "the date is not valid");
     shell.press("escape");
+    shell.click_through(&["Cancel", "Edit date"]);
+    shell.expect_unclipped(&*undo);
     shell.replace_in("Date", "4 march");
+    shell.expect_no_target(&undo, "another edit of the form");
     shell.expect_words("Wednesday 4 March 2026");
     shell.press("ctrl-q");
     let read = || std::fs::read_to_string(&path).unwrap();
