@@ -121,6 +121,15 @@ fn expect_mixed_package(shell: &mut Shell) {
     let choice = shell.accessible("CheckBox", "Use Ashen Marches");
     assert_eq!(choice["toggled"], "Mixed");
 }
+
+fn relabel_entry(shell: &mut Shell, path: &std::path::Path) {
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("[The doorman]"), "{text}");
+    std::fs::write(path, text.replace("[The doorman]", "[The spy]")).unwrap();
+    shell.focus_window_again();
+    shell.expect_campaign_content();
+}
+
 #[test]
 fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");
@@ -248,6 +257,30 @@ fn packages_choose_and_discard() {
     }));
     assert_eq!(used(&mut shell), !before);
     shell.click("id:content-discard");
+
+    // Undo changes the choices. The current file supplies the label.
+    let path = shell.campaign().path.join("Campaign.md");
+    let wolf = crate::fixtures::module_entry_id("cinder_wolf");
+    let named = std::fs::read_to_string(&path).unwrap().replace(
+        &format!("[[{wolf}]]"),
+        "[The doorman](splat:ashen_marches:creatures/cinder_wolf)",
+    );
+    std::fs::write(&path, named).unwrap();
+    shell.focus_window_again();
+    shell.expect_campaign_content();
+    shell.click_starting("Ashen Marches · ");
+    shell.click("Choose whole package");
+    relabel_entry(&mut shell, &path);
+    shell.click("Undo use Ashen Marches");
+    expect_mixed_package(&mut shell);
+    shell.click("Use Ash Wraith");
+    shell.press("ctrl-s");
+    let saved = std::fs::read_to_string(path).unwrap();
+    assert!(
+        saved.contains(&ash.to_string())
+            && saved.contains("[The spy](splat:ashen_marches:creatures/cinder_wolf)"),
+        "{saved}"
+    );
 }
 
 fn run_settings_read(shell: &mut Shell) {
@@ -971,6 +1004,11 @@ fn list_formats_campaign() {
         ),
         1,
     );
+    let builtin = document.selections[0].package.id.unwrap();
+    let extra = extra.replace(
+        &format!(" ^{builtin}\n"),
+        &format!(" ^{builtin}\n  - Only: [The doorman](splat:dnd2024:creatures/goblin_warrior)\n"),
+    );
     fs::write(&path, extra).unwrap();
     shell.focus_window_again();
     shell.expect_campaign_content();
@@ -986,8 +1024,14 @@ fn list_formats_campaign() {
             shell.expect_campaign_content();
         }
     }
+    relabel_entry(shell, &path);
     shell.click("Undo remove Missing");
     shell.expect_campaign_content();
+    let restored = fs::read_to_string(&path).unwrap();
+    assert!(
+        restored.contains("[The spy](splat:dnd2024:creatures/goblin_warrior)"),
+        "{restored}"
+    );
     assert!(
         fs::read_to_string(&path)
             .unwrap()
