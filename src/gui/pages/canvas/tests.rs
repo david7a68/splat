@@ -800,6 +800,17 @@ fn obsidian_canvas_layout() {
                     "id":folder,"type":"file","file":file,"x":0,"y":800,"width":180,"height":100
                 }));
             }
+            let narrow = shell.size() == gpui::size(px(960.), px(640.));
+            let ruins = "The Ruins of the Sunken Temple";
+            if narrow {
+                for (id, side) in [("west", "West"), ("first", "East"), ("second", "East")] {
+                    let file = format!("{ruins} - {side}/Inn.md");
+                    write(shell, &file, "An inn.");
+                    doc["nodes"].as_array_mut().unwrap().push(json!({
+                        "id":id,"type":"file","file":file,"x":0,"y":900,"width":180,"height":100
+                    }));
+                }
+            }
             write(shell, BOARD, &doc.to_string());
             shell.reload_index(None);
             shell.focus_window_again();
@@ -830,6 +841,39 @@ fn obsidian_canvas_layout() {
                             && end.size.width >= px(36.)
                             && end.right() <= row.right()
                     );
+                }
+                if !arrow && narrow {
+                    let picture = shell.capture_pixels("long-folders__960x640");
+                    let scale = picture.width() as f32 / 960.;
+                    let pixel = |n| (f32::from(n) * scale).round() as u32;
+                    // The text probe reports the whole string even when the row cuts it.
+                    // Compare the ink at the end of each suffix, inside its visible box.
+                    let mut marks = Vec::new();
+                    for (id, end) in [
+                        ("west", "West)"),
+                        ("first", "East) 1"),
+                        ("second", "East) 2"),
+                    ] {
+                        let suffix = format!("({ruins} - {end}");
+                        let row = shell.expect_unclipped(&format!("Inn {suffix}"));
+                        let part = shell.expect_text(Query::child(
+                            "canvas-cards",
+                            format!("row:{id:?}"),
+                            &suffix,
+                        ));
+                        assert!(part.right() <= row.right() && part.size.width >= px(60.));
+                        let mut ink = Vec::new();
+                        for y in pixel(part.top())..pixel(part.bottom()) {
+                            for x in pixel(part.right() - px(60.))..pixel(part.right()) {
+                                ink.push(picture.get_pixel(x, y)[0] > 128);
+                            }
+                        }
+                        assert!(
+                            ink.contains(&true) && !marks.contains(&ink),
+                            "indistinct {end}"
+                        );
+                        marks.push(ink);
+                    }
                 }
                 if arrow {
                     shell.capture_step("world-canvas-obsidian__folders");
