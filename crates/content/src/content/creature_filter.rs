@@ -170,6 +170,13 @@ pub(super) const TYPES: [&str; 14] = [
     "Plant",
     "Undead",
 ];
+
+/// The type of a creature that this word names.
+pub fn creature_type(word: &str) -> Option<&'static str> {
+    let named = |known: &&str| known.eq_ignore_ascii_case(word.trim());
+    TYPES.into_iter().find(named)
+}
+
 pub(super) const DAMAGE_TYPES: [&str; 13] = [
     "Acid",
     "Bludgeoning",

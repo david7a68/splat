@@ -40,7 +40,7 @@ fn pending(query: &Query, index: Option<&ContentIndex>) -> Option<usize> {
     let at = query.suggesting()?;
     let filter = &query.filters[at];
     let resolved = filter.complete()
-        && index.is_some_and(|index| index.filter_target(filter.op, &filter.value).is_some());
+        && index.is_some_and(|index| index.takes_filter(filter.op, &filter.value));
     (!resolved).then_some(at)
 }
 
@@ -49,12 +49,17 @@ pub(super) fn empty(words: &str, index: Option<&ContentIndex>, things: &str) -> 
     if let Some(at) = pending(&query, index) {
         return match query.filters[at].op {
             Op::In => "Choose a place.",
-            Op::Type => "Choose a note type.",
+            Op::Type => "Choose a type.",
             Op::Mentions => "Choose a note.",
         }
         .to_owned();
     }
     crate::design::no_matches(things)
+}
+
+/// Only a World note has a place or a mention. A type can be of any entry.
+fn of_world(query: &Query) -> bool {
+    query.filters.iter().any(|filter| filter.op != Op::Type)
 }
 
 /// A chip for each filter: a press takes the filter out of the words.
@@ -133,14 +138,14 @@ fn controls(
         let name = if host == Host::Canvas {
             "Filter notes on canvas"
         } else {
-            "Filter World notes"
+            "Filter the results"
         };
         let trigger = host.id("filter");
         let menu = host.id("menu");
         let count = query.filters.len();
         let button = if in_menu {
             let words = match host {
-                Host::Tile => format!("World · {count}"),
+                Host::Tile if of_world(&query) => format!("World · {count}"),
                 _ => count.to_string(),
             };
             let button = kit::Button::quiet(trigger, words).icon(icons::FILTER);
@@ -178,7 +183,8 @@ fn controls(
         width,
     });
     if host != Host::World && !in_menu && query.filtered() {
-        let title = (host == Host::Lookup).then(|| kit::secondary_text("World notes"));
+        let world = host == Host::Lookup && of_world(&query);
+        let title = world.then(|| kit::secondary_text("World notes"));
         let row = kit::wrapping_row().gap(XS).min_w_0().children(title);
         column = column.child(row.children(chips(host, &edit, &query)));
     }

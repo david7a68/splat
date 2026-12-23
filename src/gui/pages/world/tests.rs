@@ -456,6 +456,19 @@ fn world_search_reads_place_and_type() {
             && shell.whole_rows("world-note-") == 2,
         "only the two NPCs in Ixdoash with the word reliquary"
     );
+    // Each word can be in another part of the note. Enter opens the best match.
+    shell.replace_in("Search the world", "npc sold");
+    assert!(
+        row_shown(shell, "Rook")
+            && row_shown(shell, "Nell")
+            && shell.whole_rows("world-note-") == 2,
+        "the type of a note is a word of it"
+    );
+    shell.replace_in("Search the world", "key nell");
+    assert!(row_shown(shell, "Nell") && shell.whole_rows("world-note-") == 1);
+    shell.press("enter");
+    let nell = note_id(shell, "Nell");
+    assert_eq!(shell.selected_world_note(), Some(nell));
     shell.click_through(&["Clear world search", "Filter notes"]);
     shell.type_in("In place…", "Old Gate");
     shell.press("enter");
@@ -2103,6 +2116,15 @@ fn world_broken_note_repair() {
     )
     .unwrap();
     shell.reload_index(None);
+    // The search finds the file by its name, and makes no second note with that name.
+    shell.type_in("Search the world", "broken");
+    let row = shell.target_starting("NPCs/Broken.md · ");
+    shell.expect_unclipped(&row);
+    assert!(!drawn(&mut shell, "No notes match. Try fewer words."));
+    shell.expect_no_target("Create “broken”…", "the file has this name");
+    shell.press("enter");
+    assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
+    shell.click_through(&["Close note", "Clear world search"]);
     shell.click("1 note cannot be read");
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
     assert!(shell.has_target("Go to line 4"), "{:?}", probe::names());

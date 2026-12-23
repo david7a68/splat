@@ -1,17 +1,45 @@
 //! The list of sessions: its search, its order and the state of each row.
 use super::*;
+use splat_content::matching::name_rank;
 use std::{cell::OnceCell, collections::HashMap, collections::HashSet, rc::Rc};
 
 type Twins = Arc<HashSet<Uuid>>;
 pub(super) type Key = (design::memo::Revision, u64, String);
 
-/// The sessions that a search finds, in the order of the notes, with what their rows say.
+/// The sessions that a search finds, the best first, with what their rows say. Without words, all in
+/// the order of the notes.
 #[derive(Default)]
 pub struct ListModel {
     pub rows: Vec<usize>,
     words: String,
     excerpts: Vec<OnceCell<Option<String>>>,
     twins: Twins,
+}
+
+impl ListModel {
+    pub fn row_of(&self, place: usize) -> Option<usize> {
+        match self.words.is_empty() {
+            true => self.rows.binary_search(&place).ok(),
+            false => self.rows.iter().position(|at| *at == place),
+        }
+    }
+}
+
+/// How well a session fits the words, the best first: its number, its title, its date, its text.
+fn rank(note: &Note, words: &str) -> u8 {
+    let number = words.strip_prefix("session").unwrap_or(words);
+    if number.trim_start_matches([' ', '#']).parse() == Ok(note.number) {
+        return 0;
+    }
+    let names = [&note.title, &note.label()].map(|name| name.trim().to_lowercase());
+    let tiers = names.iter().filter_map(|name| name_rank(name, words));
+    let all_in = |text: &str| splat_content::matching::words(words).all(|word| text.contains(word));
+    match tiers.min() {
+        Some(tier) => 1 + tier,
+        None if all_in(&names[1]) => 5,
+        None if all_in(&format!("{} {}", names[1], note.date)) => 6,
+        None => 7,
+    }
 }
 
 impl Sessions {
@@ -31,9 +59,11 @@ impl Sessions {
     }
 
     pub fn list_of(&self, words: &str, twins: Twins) -> ListModel {
+        let words = &*words.trim().to_lowercase();
         let found = self.folder_read.search(words).map(|ids| {
             let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.place_of(id)).collect();
-            rows.sort_unstable();
+            // The notes stand with the newest first.
+            rows.sort_by_cached_key(|&at| (rank(&self.notes[at], words), at));
             rows
         });
         ListModel {
@@ -47,8 +77,15 @@ impl Sessions {
     pub(super) fn next_in_list(&mut self, id: Uuid) -> Option<Uuid> {
         let list = self.gv_list();
         let place = self.place_of(id)?;
-        let after = list.rows.iter().find(|&&at| at > place);
-        let next = after.or_else(|| list.rows.iter().rfind(|&&at| at < place))?;
+        let next = match list.row_of(place) {
+            Some(row) => row.checked_add(1).and_then(|row| list.rows.get(row)),
+            None => list.rows.iter().find(|&&at| at > place),
+        };
+        let before = || match list.row_of(place) {
+            Some(row) => list.rows.get(row.checked_sub(1)?),
+            None => list.rows.iter().rfind(|&&at| at < place),
+        };
+        let next = next.or_else(before)?;
         Some(self.notes[*next].id)
     }
 
@@ -97,10 +134,7 @@ impl Sessions {
     }
 
     pub fn gv_list_selected(&self, model: &ListModel) -> Option<usize> {
-        model
-            .rows
-            .binary_search(&self.place_of(self.selected?)?)
-            .ok()
+        model.row_of(self.place_of(self.selected?)?)
     }
 
     /// The file of a session with a twin, and the line that the search found.

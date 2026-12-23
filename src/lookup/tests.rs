@@ -513,6 +513,23 @@ fn the_words_of_a_dm_find_what_the_dm_means() {
     for words in ["pierc", "abbess crypt"] {
         assert_eq!(titles(&mut lookup, words)[..3], nights, "{words}");
     }
+
+    // Each kind of the results has the count that its press then shows.
+    let fair = Written {
+        place: WrittenIn::Event("fair".into()),
+        ..written(9, "Winter fair", "A cold night in the port.")
+    };
+    lookup.set_written((1..=3).map(night).chain([fair]).collect());
+    lookup.set_query("cold");
+    let kinds = lookup.kinds().to_vec();
+    let has = |kind| kinds.iter().any(|(of, _)| *of == kind);
+    assert!(has(filters::Kind::Session) && has(filters::Kind::Event) && kinds.len() > 5);
+    for (kind, count) in kinds {
+        lookup.set_query("cold");
+        lookup.show_kind(kind);
+        assert_eq!(lookup.match_count(), count, "{kind:?}");
+        assert!(lookup.kinds().is_empty(), "{kind:?} is chosen");
+    }
 }
 
 /// The word index never changes what is found. Each query is read against every note too.

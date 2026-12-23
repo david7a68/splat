@@ -19,6 +19,8 @@ pub(super) struct Tables {
     pub names: BTreeMap<String, Vec<usize>>,
     pub world: imbl::Vector<usize>,
     pub world_set: RoaringBitmap,
+    /// What a search finds, by section.
+    pub sections: HashMap<presentation::Section, RoaringBitmap>,
 }
 
 impl Tables {
@@ -31,6 +33,12 @@ impl Tables {
                 "spell" => t.spells.push(at),
                 "creature" => t.creatures.push(at),
                 _ => {}
+            }
+            if item.searched() {
+                t.sections
+                    .entry(item.section)
+                    .or_default()
+                    .insert(at as u32);
             }
             if item.in_world() {
                 t.world.push_back(at);

@@ -1793,6 +1793,28 @@ fn the_list_finds_and_opens_sessions() {
     shell.type_text("gulls");
     assert_eq!(search(&mut shell), "gulls", "its words are selected");
     let field = "Search the sessions";
+    // The number comes first, then a title, then a text, each with the newest first. Enter opens
+    // the best match.
+    write(72, 72, "Session 72.md", "They meet on the road.");
+    shell.refresh_sessions();
+    for (words, number) in [
+        ("3", 3),
+        ("#7", 7),
+        ("session 4", 4),
+        ("road", 1),
+        ("lantern", 61),
+    ] {
+        shell.replace_in(field, words);
+        shell.press("enter");
+        let open = shell.read_app(|app| {
+            let open = app
+                .sessions
+                .gv_selected()
+                .and_then(|id| app.sessions.place_of(id));
+            app.sessions.gv_notes()[open.unwrap()].number
+        });
+        assert_eq!(open, number, "{words}");
+    }
     shell.replace_in(field, "session 70");
     let twin = |file: &str| format!("Session 70: Mill · 2026-02-01 · {file}");
     let (row, copy) = (twin("Session 70.md"), twin("Session 70 (copy).md"));

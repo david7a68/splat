@@ -325,6 +325,15 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     shell.press("ctrl-k");
     shell.expect_index();
     shell.type_text("spell");
+    // One press shows one kind. The chip takes the kind out again.
+    let spells = shell.target_starting("Spells ");
+    shell.click(&spells);
+    let found = shell.read_app(|app| (app.lookup.query().to_owned(), app.lookup.match_count()));
+    assert_eq!(found.0, "type:spells spell");
+    assert_eq!(format!("Spells {}", found.1), spells);
+    shell.expect_no_target(&spells, "one kind needs no choice");
+    let chip = shell.target_starting("Remove filter type:spells");
+    shell.click(&chip);
     crate::gui::kit::key_list::take_visits();
     shell.click("id:lookup-show-all");
     let count = shell.read_app(|app| app.lookup.result_count());

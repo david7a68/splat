@@ -18,7 +18,7 @@ Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
 Matches with a spelling correction come last.
 
-In the Library, and in the lists that add a creature or an item to an encounter:
+In the Library, in Lookup, in World, and in the lists that add a creature or an item to an encounter:
 
 - An entry must have every word, each in its name, its facts or its text. `ooze that splits`
   finds Black Pudding: Ooze is its type, and its text says `split`. Encounters does not read

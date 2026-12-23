@@ -18,6 +18,24 @@ const IN_QUESTION: [&str; 20] = [
     "should", "they", "we", "will", "work", "works", "would", "you",
 ];
 
+/// `type:` takes these too. The line of each entry has its kind as a word.
+const KINDS: [&str; 14] = [
+    "creature",
+    "monster",
+    "spell",
+    "item",
+    "rule",
+    "class",
+    "species",
+    "background",
+    "feat",
+    "encounter",
+    "npc",
+    "location",
+    "organization",
+    "event",
+];
+
 /// These can stand beside a word.
 const SIGNS: [char; 5] = [',', '.', ':', '?', '!'];
 
@@ -45,6 +63,14 @@ impl Asked {
     pub fn read(typed: &str) -> Self {
         let mut facts = Query::default();
         let mut tokens = quoted_tokens(&typed.to_lowercase());
+        for (token, _) in &mut tokens {
+            let kind = token.strip_prefix("type:").filter(|kind| {
+                KINDS.contains(kind) || KINDS.contains(&kind.strip_suffix('s').unwrap_or(kind))
+            });
+            if let Some(kind) = kind {
+                *token = kind.to_owned();
+            }
+        }
         tokens.retain(|(token, quoted)| *quoted || !facts.take(token));
         let joined = |tokens: &[(String, bool)]| {
             let words: Vec<_> = tokens.iter().map(|(token, _)| token.as_str()).collect();

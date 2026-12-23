@@ -446,14 +446,27 @@ fn results(
     let more = one || count < lookup.match_count();
     let all = more.then(|| {
         let words = format!("Show all {}", lookup.match_count());
-        kit::button::flush_line([Button::quiet("lookup-show-all", words)
+        Button::quiet("lookup-show-all", words)
             .hint("List every match, without more typing")
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
                 root.app.lookup.here.seen.show_all = true
-            }))])
+            }))
     });
-    kit::v_flex().child(list).children(all).into_any_element()
+    // A small tile keeps its room for the results.
+    let kinds = lookup.kinds().iter().filter(|_| page > 1);
+    let kinds = kinds.map(|&(kind, count)| {
+        let id = SharedString::from(format!("lookup-kind-{}", kind.label()));
+        Button::quiet(id, format!("{} {count}", kind.label()))
+            .hint("Show only these")
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.lookup.show_kind(kind)
+            }))
+    });
+    let line: Vec<_> = all.into_iter().chain(kinds).collect();
+    let line = (!line.is_empty()).then(|| kit::button::flush_line(line));
+    kit::v_flex().child(list).children(line).into_any_element()
 }
 
 /// The marks of its faults stay beside the title when a narrow row cuts the detail.

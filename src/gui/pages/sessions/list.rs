@@ -56,7 +56,8 @@ fn keys(
             taken
         },
     )
-    .start_at(open)
+    // While the DM searches, the best match comes first and Enter opens it.
+    .start_at(open.filter(|_| root.app.sessions.list_search.trim().is_empty()))
     .rows(
         move |_| std::rc::Rc::clone(&index),
         |root, id| {

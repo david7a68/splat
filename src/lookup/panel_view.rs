@@ -1226,6 +1226,19 @@ impl Lookup {
         self.matches().map_or(0, |found| found.hits.len())
     }
 
+    /// The kinds of the results and their counts, when the list does not show all of them at once.
+    pub fn kinds(&self) -> &[(filters::Kind, usize)] {
+        let found = self.matches();
+        let found = found.filter(|found| found.hits.len() > RESULTS_SHOWN + 1);
+        found.map_or(&[], |found| &found.kinds)
+    }
+
+    pub fn show_kind(&mut self, kind: filters::Kind) {
+        let words = kind.only(&self.here.query);
+        self.set_query(&words);
+        self.focus_search = SearchFocus::Selected;
+    }
+
     pub fn search_pending(&self) -> bool {
         matches!(self.here.search, Search::Pending(_))
     }

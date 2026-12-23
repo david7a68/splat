@@ -58,6 +58,7 @@ pub const SEARCHES: &[Search] = &[
     row("firebll", "LK", FIREBALL),
     row("grappel", "LK", GRAPPLE),
     row("how does grapple work", "LK", GRAPPLE),
+    row("how far can i jump", "LK", &["Jumping"]),
     row("cr 3 undead", "LFK", UNDEAD),
     row("undead cr:3", "LFK", UNDEAD),
     row(
@@ -116,6 +117,19 @@ pub const SEARCHES: &[Search] = &[
     // A kind is a word.
     row("monster ooze", "LFK", &["Black Pudding"]),
     row("npc abbess", "LKW", &["Sister Maelis Thorne"]).only(),
+    // A filter of World, alone and with words.
+    row(
+        "type:npc",
+        "KW",
+        &["Raven", "Sister Maelis Thorne", "The Raven", "The Who"],
+    )
+    .only(),
+    row("type:npc ledger", "KW", &["Sister Maelis Thorne"]).only(),
+    row("type:npc room", "KW", &[]).only(),
+    // `type:` takes a kind and a creature type too.
+    row("type:undead cr:3", "LFK", UNDEAD),
+    row("type:spell fireball", "LK", &FIREBALL.split_at(2).0),
+    row("type:monsters ooze", "LFK", &["Black Pudding"]),
 ];
 
 pub fn write_campaign(root: &Path) {
