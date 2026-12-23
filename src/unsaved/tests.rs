@@ -253,7 +253,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
 
 // Only an open entry has been claimed by the editor in this window. A file
 // still holding the pending bytes after a restart does not count.
-fn checkpoint(shell: &mut Shell, key: &str) -> Option<serde_json::Value> {
+pub(crate) fn checkpoint(shell: &mut Shell, key: &str) -> Option<serde_json::Value> {
     shell.update(|root, _, _| {
         root.checkpoint();
         root.app.recovery.files().find_map(|file| {

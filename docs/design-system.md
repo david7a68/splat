@@ -1469,10 +1469,13 @@ others open to read.
 
 | The page | The entry |
 | --- | --- |
-| No search and no filter | Opens, and the list goes to its section |
-| A scope that hides it | The same. The list widens: `The list now has everything on this computer, to show <name>.` The result of a new entry or a copy says it in the same line, so its Undo stays in view |
+| No search and no filter | Opens, and the list goes to its section. A filter that this section kept and that hides the entry is cleared |
+| A scope that hides it | The same. The list widens: `Splat changed the list to everything on this computer, to show <name>.` The result of a new entry or a copy says it in the same line (`to show it`), so its Undo stays in view |
 | A search or a filter | Opens. The list stays, and says `“<name>” is outside these results.` when it does not hold it |
 | An unsaved draft | The draft stays in the editor. A link opens in Lookup, a copy is only made, and Create waits |
+
+A copy waits to open while the Library reads its files again. When the DM opens another entry, asks for other
+rows or undoes the copy in that time, the copy stays closed.
 
 Back and Forward put back the file, the scope, the section with its order, the filters, the search and the
 place in the list.
@@ -1524,14 +1527,15 @@ the deleted note and offers `Undo close <name>`.
 
 **New entry.** The form has Entry name, Kind, Destination and Folder, then `Will create <path>` or why it
 cannot. It opens with the keyboard in Entry name. The kind starts as the section's (`Item` in Items), and as
-Creature in a section with no kind of its own. The folder starts as the kind's own, and another kind
-changes only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for
-a package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
+Creature in a section with no kind of its own. The folder starts as the kind's own, and another kind changes
+only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for a
+package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
 Create waits while the name is wrong or its file is there: `<path> is already there.` That covers a file that
-the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. When a draft blocks
-the form, name its entry and offer `Return to editor`. Discard names the new entry and leaves an Undo. Show
-`Created “<name>”.` with `Undo create <name>` in the entry's reader. A new creature starts in its empty Armor
-Class cell.
+the Library does not list. For an entry, `Open it` opens it, gives its row the keyboard and keeps the form as
+a draft. The form alone says why it waits: Enter adds no line to the page. When a draft blocks the form, name
+its entry and offer `Return to editor`. Discard names the new entry and leaves an Undo. Show `Created
+“<name>”.` with `Undo create <name>` in the entry's reader. A new creature starts in its empty Armor Class
+cell.
 
 **Manage packages.** `Add folder` registers a folder. A folder with the id of a registered package is a
 copy: say so, ask for a new name, and offer `Register as a new package`. Its result offers `Use the copy in
@@ -1666,24 +1670,27 @@ Build only the rows in view. A deletion takes the rest of its press and the entr
 raised. When it takes more than its own entry, ask first: name each change and its session, then `Cancel`
 and `Delete together`. The result names what went with it and has an Undo.
 
-**Copies.** `Copy to…` opens a dialog with Destination, Copy name (selected) and Folder, and says what it
-will write. The folder starts as the kind's own, as for a new entry, and holds each entry that the copy takes
-along. It checks what the entry needs. A copy to a package takes the campaign's own entries along that
-it links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review files and
-fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the name, say
-what a name link will do. A destination that changed since the review is refused, and a failed check offers
-`Try again`.
+**Copies.** `Copy to…` opens a dialog with Destination, Copy name (selected) and Folder, and says what it will
+write. The folder starts as the kind's own, as for a new entry, and holds each entry that the copy takes
+along. It checks what the entry needs. A copy to a package takes the campaign's own entries along that it
+links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review
+files and fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the
+name, say what a name link will do. A destination that changed since the review is refused, and a failed check
+offers `Try again`.
 
 `Cancel` and `Copy` stand at the right end and stay in place while the DM types, while the review waits and
-when Splat refuses a name: the dialog keeps the room of the warning and of the review. Once a field differs,
-`Clear changes` is at the left end, and `Undo clear` takes its place. Escape or `Cancel` keeps changed fields on this computer and says so (`Your copy of
-“<name>” is not made yet.`). The drafts menu lists each kept copy by its source and destination. To open one
-again checks it again and never submits it.
+when Splat refuses a name: the dialog keeps the room of the warning and of the last review, and the button
+keeps its words. A review with other lines can change both. Once a field differs, `Clear changes` is at the
+left end, and `Undo clear` takes its place. Escape or `Cancel` keeps changed fields on this computer and says
+so (`Your copy of “<name>” is not made yet.`). The drafts menu lists each kept copy by its source and
+destination. To open one again checks it again, with the words that the original has now, and never submits
+it.
 
 A copy closes the dialog and opens in the editor. The page has the one result: it names the copies and the
-folder, with Undo and `Show the original`. For a copy in another campaign the original stays open, and the
-result names the campaign to open. When the campaign's choice could not be saved, the copy stays and the
-result says where to choose it. Undo opens the original again. It waits while a roster uses the creature.
+folder, with Undo, and `Show the original` while the Library has it. For a copy in another campaign the
+original stays open, and the result names the campaign to open. When the campaign's choice could not be saved,
+the copy stays and the result says where to choose it. Undo opens the original again. It waits while a roster
+uses the creature.
 
 A package entry with a link that only this campaign can follow says so, and offers `Copy <name> to
 <package>`: one press copies that entry and links it. The Undo removes the copy and puts the link back.

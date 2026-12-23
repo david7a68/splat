@@ -149,6 +149,7 @@ fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
     {
         return root.app.library.report_error(why);
     }
+    root.app.library.acts.take_refusal();
     match fight {
         Fight::Draft(key) => {
             super::add_to_draft(root, key, id, &name, &path);
@@ -740,11 +741,18 @@ fn editor(
 ) -> AnyElement {
     let key = format!("{:?}-{}", file.0, file.1);
     let state = &mut root.pages.library;
-    let kept = state.editor.take().filter(|(kept, _)| *kept == key);
-    let returning = kept.is_some();
-    let (_, handle) = kept.unwrap_or_else(|| (key.clone(), kit::EditorHandle::new("", window, cx)));
-    state.editor = Some((key.clone(), handle.clone()));
     let library = &mut root.app.library;
+    // A new entry can take the path of one that is gone. It gets its own history.
+    let note = library.open_note().and_then(|note| note.entry.as_ref());
+    let id = note.map(|entry| entry.id);
+    let kept = state.editor.take().filter(|((kept, of), _)| {
+        let other = of.zip(id).is_some_and(|(of, id)| of != id);
+        *kept == key && !other
+    });
+    let returning = kept.is_some();
+    let ((_, of), handle) =
+        kept.unwrap_or_else(|| ((String::new(), id), kit::EditorHandle::new("", window, cx)));
+    state.editor = Some(((key.clone(), id.or(of)), handle.clone()));
     let draft = library.draft.shared();
     if let Some(focus) = library.focus.take() {
         handle.show_words(draft.clone(), window, cx);

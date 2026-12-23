@@ -1255,11 +1255,25 @@ fn dialogs() {
     // A button that waits is drawn without its border.
     let places =
         |shell: &mut Shell| ["Cancel", "Copy"].map(|name| shell.expect_unclipped(name).center());
-    shell.click("Copy to…");
-    let checking = places(&mut shell);
-    shell.click("Clear changes");
+    shell.click_through(&["Copy to…", "Clear changes"]);
     shell.press("escape");
-    open_copy(&mut shell);
+    shell.click("Copy to…");
+    let check = shell.update(|root, _, cx| {
+        cx.notify();
+        root.app.copy_dialog.as_mut().unwrap().hold()
+    });
+    shell.expect_words("Checking content dependencies…");
+    let checking = places(&mut shell);
+    drop(check);
+    shell.update_and_notify(|_| ());
+    shell.expect_words("Content loading stopped.");
+    assert_eq!(places(&mut shell), checking, "a check that stopped");
+    shell.click("Try again");
+    shell.wait_until("the copy plan", |root| {
+        root.app.copy_dialog.as_ref().unwrap().plan().is_some()
+    });
+    let saved =
+        |shell: &mut Shell| crate::unsaved::tests::checkpoint(shell, "library-copy").is_some();
     let drafts = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let names = root.unsaved_work().into_iter().map(|work| work.name);
@@ -1271,11 +1285,8 @@ fn dialogs() {
     let unchanged = places(&mut shell);
     assert_eq!(checking, unchanged, "the check of the entry moves nothing");
     let none = Vec::<String>::new();
-    assert_eq!(
-        drafts(&mut shell),
-        none,
-        "a dialog with no change is no draft"
-    );
+    assert_eq!(drafts(&mut shell), none);
+    assert!(!saved(&mut shell), "a dialog with no change is no draft");
     shell.click("Copy name");
     shell.press("ctrl-f ctrl-a");
     shell.type_text("Watch Aboleth");
@@ -1284,6 +1295,7 @@ fn dialogs() {
         dialog.name == "Watch Aboleth" && dialog.plan().is_some()
     });
     assert_eq!(drafts(&mut shell), ["Copy · Watch Aboleth"]);
+    assert!(saved(&mut shell));
     let clear = shell.expect_unclipped("Clear changes");
     assert_eq!(places(&mut shell), unchanged, "a name without the warning");
     shell.press("ctrl-a backspace");
@@ -1296,6 +1308,8 @@ fn dialogs() {
     let undo = shell.expect_unclipped("Undo clear");
     assert_eq!(undo.left(), clear.left());
     assert_eq!(places(&mut shell), unchanged, "a cleared form");
+    assert_eq!(drafts(&mut shell), none);
+    assert!(!saved(&mut shell), "a cleared form is no draft");
     shell.press("enter");
     shell.expect_unclipped("Clear changes");
     shell.click("Copy name");

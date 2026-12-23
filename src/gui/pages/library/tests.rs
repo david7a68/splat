@@ -1281,11 +1281,7 @@ fn library_to_encounter_copy() {
     wait_for_copy(&mut shell);
     let words = "Copied “Aboleth” to The Emberfall Marches/Creatures.";
     assert!(shell.shows_text(words), "the page has the one result");
-    assert!(shell.library_source_open(), "the copy opens, ready to edit");
-    shell.read_root_window(|root, window, cx| {
-        let editor = &root.pages.library.editor.as_ref().unwrap().1;
-        assert!(editor.focused(window, cx), "the keyboard is in the editor");
-    });
+    expect_editor_keyboard(&mut shell);
     assert_eq!(shell.library_search(), "aboleth", "the search stays");
     shell.expect_unclipped("Show the original");
     shell.capture("library-to-encounter__03-copied__1200x800");
@@ -1322,6 +1318,10 @@ fn library_to_encounter_copy() {
     reader_action(&mut shell, "Add to Deep Ford");
     assert_eq!(shell.page(), Page::Library);
     shell.expect_words("Added “Aboleth” from Creatures/Aboleth.md to “Deep Ford”.");
+    assert!(
+        !shell.has_text(|text| text.starts_with("Could not add")),
+        "the refusal ends when the same act goes through"
+    );
     shell.expect_unclipped("Open draft");
     shell.capture("library-to-encounter__03a-added-in-library__1200x800");
     shell.click("Undo copy Aboleth to The Emberfall Marches/Creatures");
@@ -1558,6 +1558,10 @@ fn a_new_entry_starts_from_its_section() {
     let words = "# Grey hood\n\nFor the ferryman.\n";
     std::fs::write(&plain, words).unwrap();
     reload(&mut shell);
+    shell.tab_to_active_row("id:library-search");
+    shell.press("home enter");
+    let other = open_name(&mut shell);
+    assert_ne!(other.as_deref(), Some("Grey cloak"));
     shell.click("id:library-new");
     shell.type_text("Grey hood");
     shell.expect_contains("Items/Grey hood.md is already there.");
@@ -1572,9 +1576,25 @@ fn a_new_entry_starts_from_its_section() {
     shell.capture("library-new__01-taken-name__1200x800");
     shell.press("enter");
     assert!(shell.read_app(|app| app.library.form == crate::library::Form::Entry));
+    let reasons = |text: &str| text == "Items/Grey cloak.md is already there.";
+    let reasons = shell
+        .texts()
+        .iter()
+        .filter(|(text, _)| reasons(text))
+        .count();
+    assert_eq!(reasons, 1, "the form alone says why it waits");
     assert_eq!(read(&file), made);
-    shell.click("Open it");
+    assert_eq!(open_name(&mut shell), other);
+    shell.click("Folder");
+    shell.press("tab tab enter");
     shell.expect_library_entry("Grey cloak");
+    let row = shell.target_starting("Grey cloak · ");
+    let row = shell.expect_unclipped(row.as_str());
+    let keyboard = shell.expect_unclipped("Keyboard row");
+    assert!(
+        row.contains(&keyboard.center()),
+        "the opened row has the keyboard"
+    );
     assert!(
         shell.read_app(|app| app.library.entry_draft()),
         "the form waits as a draft"
@@ -2796,6 +2816,16 @@ fn library_navigation() {
         top(&mut shell);
         shell.expect_library_entry("Ash Exposure");
     }
+    search(&mut shell, "ash exposure");
+    shell.click(Query::link("Watch by id"));
+    shell.expect_library_entry("Ashfall");
+    assert_eq!(
+        shell.library_search(),
+        "ash exposure",
+        "a link keeps the search"
+    );
+    shell.expect_words("“Ashfall” is outside these results.");
+    search(&mut shell, "");
     let mut document = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
     for folder in ["north", "south"] {
         let module =
@@ -2867,8 +2897,12 @@ fn share_to_package() {
     shell.expect_target("Copy 2 entries", "the dependency is copied with it");
     shell.expect_contains("name links ask you to choose.");
     shell.capture("share-to-package__01-private-dependency-shared-together__1200x800");
-    // Another id in Campaign.md stops the copy until the DM tries again.
+    // The copy goes on from the words that the original has now.
     shell.press("escape");
+    let orders = shell.campaign().path.join("Watch Orders.md");
+    std::fs::write(&orders, read(&orders) + "\nKeep the gate.\n").unwrap();
+    reload(&mut shell);
+    // Another id in Campaign.md stops the copy until the DM tries again.
     let file = shell.campaign_file();
     let (campaign, id) = (read(&file), shell.campaign().id.to_string());
     let other = campaign.replace(&id, &uuid::Uuid::new_v4().to_string());
@@ -2918,6 +2952,7 @@ fn share_to_package() {
         vec![splat::content::Reference::Id(captain.id)]
     );
     assert_ne!(captain.id, varra_id);
+    assert!(orders.body.contains("Keep the gate."));
     shell
         .expect_contains("Copied “Watch Orders”, “Captain Varra” to Ashen Marches/Watch/Captains.");
     shell.capture("share-to-package__03-shared-copy-created__1200x800");
@@ -3064,7 +3099,24 @@ fn copy_review_layout() {
             shell.replace_in("Copy name", "Orders for the Ford");
             wait_for_copy_plan(shell);
             assert_eq!(field, shell.expect_unclipped("Copy name"));
+            // An empty name moves no button, also under the files.
+            let refused = |shell: &mut Shell, capture: &str| {
+                let buttons = |shell: &mut Shell| {
+                    ["Cancel", "Copy 3 entries"].map(|name| shell.expect_unclipped(name).center())
+                };
+                let before = buttons(shell);
+                shell.click("Copy name");
+                shell.press("ctrl-a backspace");
+                assert!(shell.read_app(|app| app.copy_dialog.as_ref().unwrap().error().is_some()));
+                assert_eq!(buttons(shell), before, "{capture}");
+                shell.capture_layout(capture);
+                shell.type_text("Orders for the Ford");
+                wait_for_copy_plan(shell);
+                assert_eq!(buttons(shell), before, "{capture}");
+            };
+            refused(shell, "copy-review-no-name");
             shell.click("Review files and fields");
+            refused(shell, "copy-review-files-no-name");
             shell.capture_layout("copy-review-files");
             let expanded = shell.expect_unclipped("Copy 3 entries");
             (commit.origin.y, field.size.width, expanded.origin.y)
@@ -3231,6 +3283,8 @@ fn two_paused_copies_keep_their_inputs_after_a_move() {
         shell.click("Cancel");
     }
     shell.update_and_notify(|root| root.checkpoint());
+    let ashfall = root.join("Spells/Ashfall.md");
+    std::fs::write(&ashfall, read(&ashfall) + "\nThe ash glows.\n").unwrap();
     let mut shell = shell.restart("paused-copies", Exit::Crash);
     shell.press("escape");
     let path = root.join("Rules/Ash Exposure.md");
@@ -3285,6 +3339,26 @@ fn two_paused_copies_keep_their_inputs_after_a_move() {
     shell.expect_contains("Copied “Second copy” to The Emberfall Marches/Spells.");
     assert!(shell.library_dirty() && shell.library_draft() == draft);
     shell.expect_no_target("Show the original", "the editor did not leave the original");
+    let made = read(shell.campaign().path.join("Spells/Second copy.md"));
+    assert!(made.contains("The ash glows."), "the original as it is now");
+
+    // A package that left Splat keeps its files. A copy of one opens, with no original to show.
+    shell.update_and_notify(|root| root.app.library.save());
+    assert!(!shell.library_dirty());
+    std::fs::rename(root.join("Moved.md"), &path).unwrap();
+    shell.update_app(|app| {
+        let module = app.campaigns.modules()[0].clone();
+        app.campaigns.unregister_module(&module).unwrap();
+    });
+    loaded(&mut shell);
+    shell.click(menu);
+    shell.click_starting("Copy · ashen-marches/Rules/Ash Exposure.md → Campaign");
+    wait_for_copy_plan(&mut shell);
+    shell.click("Copy");
+    wait_for_copy(&mut shell);
+    shell.expect_library_entry("First copy");
+    assert!(shell.library_source_open(), "the copy opens, ready to edit");
+    shell.expect_no_target("Show the original", "the Library does not have it");
 }
 
 #[test]
@@ -3365,6 +3439,9 @@ fn copy_retries() {
     let written = std::fs::read(&file).expect("the package copy was saved");
     shell.expect_no_target("id:copy-create", "the copy is complete");
     shell.expect_contains("Splat could not choose it for this campaign.");
+    loaded(&mut shell);
+    shell.expect_library_entry("River Watch");
+    expect_editor_keyboard(&mut shell);
     shell.capture("copy-retries__01-choice-failed__1200x800");
     std::fs::write(&manifest, &campaign).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), written);
@@ -3436,6 +3513,24 @@ fn copy_to_two_folders() {
     reader_action(&mut shell, "Make NPC note");
     assert!(shell.page() == Page::World && shell.has_target("Undo create Aboleth"));
 
+    // Another copy at the path of one that is gone starts its own history in the editor.
+    shell.show_page(Page::Library);
+    shell.click("Undo copy Aboleth to The Emberfall Marches/South");
+    loaded(&mut shell);
+    search(&mut shell, "Ape");
+    open_row(&mut shell, "Ape · ");
+    reader_action(&mut shell, "Copy to…");
+    wait_for_copy_plan(&mut shell);
+    shell.replace_in("Copy name", "Aboleth");
+    shell.replace_in("Folder", "South");
+    wait_for_copy_plan(&mut shell);
+    shell.click("Copy");
+    wait_for_copy(&mut shell);
+    expect_editor_keyboard(&mut shell);
+    let words = shell.library_draft();
+    shell.press("ctrl-z");
+    assert_eq!(shell.library_draft(), words);
+
     // In a table the name gives way, so the folder still tells one copy from the other.
     let folders = ["Northern Reach/East", "Northern Reach/West"];
     let long = "Adult Black Dragon of the Drowned Watchtower";
@@ -3457,6 +3552,18 @@ fn copy_to_two_folders() {
         let texts = row_texts(&mut wide, row);
         assert!(texts.contains(&(folder.clone(), true)), "{texts:?}");
     }
+}
+
+#[track_caller]
+fn expect_editor_keyboard(shell: &mut Shell) {
+    assert!(
+        shell.library_source_open(),
+        "the entry opens, ready to edit"
+    );
+    shell.read_root_window(|root, window, cx| {
+        let editor = &root.pages.library.editor.as_ref().unwrap().1;
+        assert!(editor.focused(window, cx), "the keyboard is in the editor");
+    });
 }
 
 fn wait_for_copy(shell: &mut Shell) {

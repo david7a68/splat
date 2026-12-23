@@ -322,16 +322,16 @@ impl Library {
         );
     }
 
+    /// Make the entry of the form. The form itself says why it waits.
     pub fn create_entry(&mut self, campaigns: &Campaigns) {
-        if let Err(why) = self.create(campaigns) {
+        if self.create_blocked(campaigns).is_none()
+            && let Err(why) = self.create(campaigns)
+        {
             self.acts.refuse(why);
         }
     }
 
     fn create(&mut self, campaigns: &Campaigns) -> Result<(), String> {
-        if let Some(why) = self.create_blocked(campaigns) {
-            return Err(why);
-        }
         let (Some(owner), Some(loaded)) = (self.new_owner(campaigns), &self.loaded) else {
             return Ok(());
         };

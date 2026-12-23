@@ -565,13 +565,13 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
     fn new_cedar(b: &mut Bench) {
         b.library.open_new_entry();
         b.library.edit_new_entry(|form| {
-            form.set_kind("rule");
+            form.set_kind("spell");
             form.name = "Cedar".into();
         });
     }
     // A way, its act and its result. An entry with a result opens in the editor.
     type Way = (&'static str, fn(&mut Bench), Option<&'static str>);
-    let ways: [Way; 3] = [
+    let ways: [Way; 4] = [
         (
             "Create entry",
             |b| {
@@ -594,7 +594,7 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
                 };
                 b.copy(source, "Cedar");
             },
-            Some("Copied “Cedar” to Marches/Rules."),
+            Some("Copied “Cedar” to Marches/Spells."),
         ),
         (
             "Open it",
@@ -605,24 +605,35 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
             },
             None,
         ),
+        (
+            "A link",
+            |b| {
+                let at = b.at("Spells/Cedar.md");
+                b.library.open_link(at);
+            },
+            None,
+        ),
     ];
     let mut third = Filter::default();
     third.toggle(Facet::SpellLevel, "3");
-    let widened = "The list now has everything on this computer";
+    let widened = "Splat changed the list to everything on this computer, to show";
     for (way, act, result) in ways {
         for state in [
             "another kind",
             "a search",
             "a filter",
+            "a filter left in its kind",
             "another source",
             "a draft",
         ] {
             let case = format!("{way}, {state}");
-            let mut bench = Bench::new(&["Ash"]);
-            let file = bench.campaign.path.join("Rules/Cedar.md");
-            if way == "Open it" {
+            let mut bench = Bench::new(&[]);
+            bench.write("Ash.md", note_text("Ash", "spell", None));
+            bench.watch();
+            let file = bench.campaign.path.join("Spells/Cedar.md");
+            if result.is_none() {
                 fs::create_dir(file.parent().unwrap()).unwrap();
-                fs::write(&file, rule("Cedar")).unwrap();
+                fs::write(&file, note_text("Cedar", "spell", None)).unwrap();
                 bench.library.reload(&bench.ctx, &bench.campaigns);
                 bench.frame();
             }
@@ -630,9 +641,12 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
             bench.library.choose_section(Section::Items);
             match state {
                 "a search" => bench.library.set_search("ash"),
-                "a filter" => {
+                "a filter" | "a filter left in its kind" => {
                     bench.library.choose_section(Section::Spells);
                     bench.library.set_filter(third.clone());
+                    if state != "a filter" {
+                        bench.library.choose_section(Section::Items);
+                    }
                 }
                 "another source" => bench.library.choose_scope(Scope::Builtin),
                 "a draft" => drop(bench.draft("Ash.md", "My words.")),
@@ -658,20 +672,22 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
             if state == "a draft" {
                 assert_eq!(bench.library.draft_text(), draft, "{case}");
                 let peek = bench.library.peek_id().is_some();
-                assert_eq!(peek, way == "Open it", "{case}: Lookup");
+                assert_eq!(peek, result.is_none(), "{case}: Lookup");
                 assert_eq!(bench.files() == before, way != "Copy", "{case}");
-                let result = match way {
-                    "Create entry" => Some(("Save or discard “Ash” first.".to_owned(), false)),
-                    _ => result,
-                };
+                // The form has the reason, so the page says nothing more.
+                let result = result.filter(|_| way != "Create entry");
+                if way == "Create entry" {
+                    let why = bench.library.create_blocked(&bench.campaigns);
+                    assert_eq!(why.as_deref(), Some("Save or discard “Ash” first."));
+                }
                 let result = result.map(|(words, undo)| (words, undo, offers));
                 assert_eq!(newest, result, "{case}");
                 continue;
             }
             let edits = result.is_some();
             let shown = match (result, state == "another source") {
-                (Some((words, undo)), true) => Some((format!("{words} {widened}."), undo)),
-                (None, true) => Some((format!("{widened}, to show Cedar."), false)),
+                (Some((words, undo)), true) => Some((format!("{words} {widened} it."), undo)),
+                (None, true) => Some((format!("{widened} Cedar."), false)),
                 (result, false) => result,
             };
             let shown = shown.map(|(words, undo)| (words, undo, offers));
@@ -686,11 +702,45 @@ fn an_entry_that_the_list_did_not_open_follows_one_rule() {
                     assert_eq!(bench.library.outside(), Some("Cedar"), "{case}");
                 }
                 _ => {
-                    assert_eq!(now.section, Section::Rules, "{case}");
+                    assert_eq!(now.section, Section::Spells, "{case}");
                     assert!(bench.library.selected_row().is_some(), "{case}");
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_later_act_ends_the_copy_that_waits_for_its_load() {
+    type Act = fn(&mut Bench);
+    let acts: [(&str, Act, &str); 4] = [
+        ("a row", |b| b.library.press(b.at("Birch.md")), "Birch"),
+        ("the original", Bench::press_offer, "Ash"),
+        ("a search", |b| b.library.set_search("birch"), "Birch"),
+        (
+            "Undo",
+            |b| assert_eq!(b.undo("Undo copy Cedar to Marches/Rules"), None),
+            "Ash",
+        ),
+    ];
+    for (act, press, open) in acts {
+        let mut bench = Bench::new(&["Ash", "Birch"]);
+        bench.library.choose_scope(Scope::All);
+        bench.open("Ash.md");
+        let source = CopySource {
+            entry: Entry::parse("Ash.md", &bench.read("Ash.md")).unwrap(),
+            text: bench.read("Ash.md"),
+            root: Some(bench.module.path.clone()),
+            campaign: None,
+        };
+        bench.copy(source, "Cedar");
+        bench.library.begin(&bench.ctx, &mut bench.campaigns);
+        assert!(bench.library.loading(), "{act}");
+        press(&mut bench);
+        bench.frame();
+        assert_eq!(bench.library.open_name(), Some(open), "{act}");
+        assert!(!bench.library.source, "{act}: it opens to read");
+        assert_eq!(bench.refusal(), None, "{act}");
     }
 }
 

@@ -42,7 +42,8 @@ pub struct State {
     /// What the list shows, and whether its search still reads the text.
     query: Option<(Query, bool)>,
     folders: Option<(FolderKey, Vec<String>)>,
-    editor: Option<(String, kit::EditorHandle)>,
+    /// The editor, with its file and the id of the entry in it.
+    editor: Option<((String, Option<Uuid>), kit::EditorHandle)>,
 }
 
 impl State {

@@ -153,8 +153,13 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         let id = "library-return-to-editor";
         Some(quiet(id, "Return to editor", back, cx))
     } else if taken {
-        let open = |root: &mut SplatRoot| root.app.library.open_taken(&root.app.campaigns);
-        Some(quiet("library-open-taken", "Open it", open, cx))
+        // The button goes with the form, so the keyboard goes to the row.
+        let open = cx.listener(|root, _, window, cx| {
+            root.app.library.open_taken(&root.app.campaigns);
+            root.pages.library.keys.focus(window, cx);
+            cx.notify();
+        });
+        Some(kit::Button::quiet("library-open-taken", "Open it").on_click(open))
     } else {
         None
     };

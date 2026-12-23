@@ -5,7 +5,7 @@ use crate::{
         CampaignDocument, Catalogue, CopyPlan, CopySource, EntryUse, Made, WholePackages,
         check_destination, note_id,
     },
-    library::{OwnerKey, copy_folder},
+    library::{OwnerKey, copy_folder, read_disk},
     lookup::EntryFile,
     state_context::StateContext,
 };
@@ -42,13 +42,19 @@ impl CopyDraft {
         format!("{:?}:{}:{:?}", self.root, self.path, note_id(&self.text))
     }
 
+    /// The entry as its file has it now, else as it was when the copy began.
     fn source(&self, campaigns: &Campaigns) -> Option<CopySource> {
         if self.campaign.is_some() && campaigns.active_id() != self.campaign {
             return None;
         }
+        let file = self.root.as_deref();
+        let file = file.and_then(|root| read_disk(root, &self.path).ok()?);
+        let file = file.filter(|text| note_id(text) == note_id(&self.text));
+        let read = |text: String| Some((Entry::parse(&self.path, &text).ok()?, text));
+        let (entry, text) = file.and_then(read).or_else(|| read(self.text.clone()))?;
         Some(CopySource {
-            entry: Entry::parse(&self.path, &self.text).ok()?,
-            text: self.text.clone(),
+            entry,
+            text,
             root: self.root.clone(),
             campaign: self.campaign.and_then(|_| campaigns.active_campaign()),
         })
@@ -101,14 +107,14 @@ impl CopyDrafts {
         campaigns: &Campaigns,
         ctx: &StateContext,
     ) -> CopyDialog {
-        let paused = self.paused.iter().enumerate().find_map(|(at, draft)| {
-            let same = draft.path == source.entry.path && draft.root == source.root;
-            let old = same.then(|| draft.source(campaigns))??;
-            (old.entry.id == source.entry.id).then_some((at, old))
+        let paused = self.paused.iter().position(|draft| {
+            draft.path == source.entry.path
+                && draft.root == source.root
+                && note_id(&draft.text) == note_id(&source.text)
         });
-        if let Some((at, old)) = paused {
+        if let Some(at) = paused {
             self.checkpoint = Default::default();
-            return CopyDialog::restored(old, self.paused.remove(at), campaigns, ctx);
+            return CopyDialog::restored(source, self.paused.remove(at), campaigns, ctx);
         }
         CopyDialog::new(source, campaigns, ctx)
     }
@@ -169,7 +175,7 @@ impl CopyDrafts {
             dialog.folder = copy_folder(&dialog.source.entry).to_owned();
             dialog.destination = dialog.first_destination;
             dialog.not_used = false;
-            dialog.plan = None;
+            dialog.review = Review::Due;
         }
     }
 
@@ -229,6 +235,13 @@ fn load(source: &CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Loadi
     }))
 }
 
+/// What Splat knows about the copy that the answers ask for.
+enum Review {
+    Due,
+    Ready,
+    Refused(String),
+}
+
 /// A finished copy: its result, and where to go on.
 pub struct Copied {
     pub id: Uuid,
@@ -241,7 +254,9 @@ pub struct Copied {
     pub made: Made,
     /// The changed folder.
     pub root: PathBuf,
-    /// The source, unless the copy is in another campaign.
+    /// The Library can open the copy. It does not show another campaign.
+    pub opens: bool,
+    /// The source, when the Library still has its folder.
     pub original: Option<EntryFile>,
 }
 
@@ -255,7 +270,9 @@ pub struct CopyDialog {
     pub focus_name: bool,
     pub review_files: bool,
     contents: Loading<Contents>,
-    plan: Option<Result<CopyPlan, String>>,
+    review: Review,
+    /// The last copy that Splat could plan. It keeps its place in the dialog until the next one.
+    plan: Option<CopyPlan>,
 }
 
 impl CopyDialog {
@@ -274,6 +291,7 @@ impl CopyDialog {
             not_used: false,
             focus_name: true,
             review_files: false,
+            review: Review::Due,
             plan: None,
             source,
         }
@@ -295,7 +313,7 @@ impl CopyDialog {
         self.name = draft.name;
         self.folder = draft.folder;
         self.not_used = draft.not_used;
-        self.plan = None;
+        self.review = Review::Due;
         self.focus_name = true;
     }
 
@@ -324,16 +342,29 @@ impl CopyDialog {
         matches!(self.contents, Loading::Checking(_))
     }
 
-    /// Reads the contents and the destination again.
-    pub fn retry(&mut self, campaigns: &Campaigns, ctx: &StateContext) {
+    /// The dialog as it opens. Its check of the contents runs until the answer is dropped.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold(&mut self) -> impl Sized + use<> {
+        let (answer, checking) = mpsc::channel();
+        self.contents = Loading::Checking(checking);
+        self.review = Review::Due;
         self.plan = None;
+        answer
+    }
+
+    /// Reads the entry, the contents and the destination again.
+    pub fn retry(&mut self, campaigns: &Campaigns, ctx: &StateContext) {
+        if let Some(source) = self.inputs().source(campaigns) {
+            self.source = source;
+        }
+        self.review = Review::Due;
         self.contents = load(&self.source, campaigns, ctx);
     }
 
     /// Changes an answer, so the copy is planned again.
     pub fn edit(&mut self, edit: impl FnOnce(&mut Self)) {
         edit(self);
-        self.plan = None;
+        self.review = Review::Due;
     }
 
     pub fn selected<'a>(&self, destinations: &'a [Destination]) -> Option<&'a Destination> {
@@ -351,10 +382,11 @@ impl CopyDialog {
             Loading::Failed(_) => return None,
         };
         let Some(to) = self.selected(destinations) else {
+            self.review = Review::Due;
             self.plan = None;
             return Some("Choose a destination first.");
         };
-        if self.plan.is_none() {
+        if matches!(self.review, Review::Due) {
             let campaign = to.campaign.then_some(to.id);
             let (source, contents) = (&self.source, &contents.catalogue);
             let plan = CopyPlan::review(
@@ -365,18 +397,30 @@ impl CopyDialog {
                 &self.folder,
                 contents,
             );
-            self.plan = Some(plan);
+            self.review = match plan {
+                Ok(plan) => {
+                    self.plan = Some(plan);
+                    Review::Ready
+                }
+                Err(why) => Review::Refused(why),
+            };
         }
         None
     }
 
+    /// The copy that the answers ask for.
     pub fn plan(&self) -> Option<&CopyPlan> {
-        self.plan.as_ref()?.as_ref().ok()
+        self.last_plan()
+            .filter(|_| matches!(self.review, Review::Ready))
+    }
+
+    pub fn last_plan(&self) -> Option<&CopyPlan> {
+        self.plan.as_ref()
     }
 
     pub fn error(&self) -> Option<&str> {
-        match (&self.contents, &self.plan) {
-            (Loading::Failed(error), _) | (_, Some(Err(error))) => Some(error),
+        match (&self.contents, &self.review) {
+            (Loading::Failed(error), _) | (_, Review::Refused(error)) => Some(error),
             _ => None,
         }
     }
@@ -403,7 +447,7 @@ impl CopyDialog {
         if to.is_some_and(|to| self.choice_block(to, campaigns).is_some()) {
             return None;
         }
-        let (Some(Ok(plan)), Loading::Ready(contents)) = (&self.plan, &self.contents) else {
+        let (Some(plan), Loading::Ready(contents)) = (self.plan(), &self.contents) else {
             return None;
         };
         let written = to
@@ -422,7 +466,7 @@ impl CopyDialog {
         let (to, ((entry, act), usage)) = match written {
             Ok(written) => written,
             Err(error) => {
-                self.plan = Some(Err(error));
+                self.review = Review::Refused(error);
                 return None;
             }
         };
@@ -443,7 +487,7 @@ impl CopyDialog {
             .map(|name| format!("“{name}”"))
             .collect();
         let mut words = format!("Copied {} to {place}.", names.join(", "));
-        let mut original = self.source_file(campaigns);
+        let mut opens = true;
         match usage {
             EntryUse::Active(_, Some(choice)) => made = made.with_choice(*choice),
             EntryUse::Active(..) => {}
@@ -451,7 +495,7 @@ impl CopyDialog {
                 " Splat could not choose it for this campaign. {why} Choose it in Campaign → Packages."
             )),
             EntryUse::Elsewhere if to.campaign => {
-                original = None;
+                opens = false;
                 words.push_str(&format!(" Open {} to edit it.", to.label));
             }
             EntryUse::Elsewhere => {}
@@ -464,7 +508,8 @@ impl CopyDialog {
             path: plan.root.join(&plan.relative),
             made,
             root: plan.root.clone(),
-            original,
+            opens,
+            original: self.source_file(campaigns),
         })
     }
 

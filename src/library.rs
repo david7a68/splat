@@ -43,7 +43,7 @@ use uuid::Uuid;
 pub const EDITOR_MAX_WIDTH: f32 = 720.0;
 use design::CHANGED_ON_DISK as CHANGED_FILE_FIRST;
 const COPY_KEPT: &str = "copy draft";
-const WIDENED: &str = "The list now has everything on this computer";
+const WIDENED: &str = "Splat changed the list to everything on this computer, to show";
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
 
 /// What an act of the Library can reach.
@@ -265,6 +265,7 @@ impl Library {
                 return Err(format!("The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."));
             }
             made.undo(campaigns)?;
+            library.wanted = None;
             made.folders().for_each(|folder| library.wrote(folder));
             let open = library.open_file().map(|file| entry::file_object(&file));
             let original = original.as_ref().filter(|_| open.as_ref() == Some(&object));
@@ -282,17 +283,19 @@ impl Library {
         let label = format!("Undo copy {} to {}", copied.name, copied.place);
         let original = copied.original.clone();
         self.made(object, copied.made, (copied.words, label), original);
-        let Some(original) = copied.original.filter(|_| !self.dirty()) else {
+        if !copied.opens || self.dirty() {
             return;
-        };
-        self.acts
-            .offer("Show the original", move |desk: &mut World| {
-                let (library, _) = desk.library();
-                match library.entry_at(&original) {
-                    Some(at) => library.open_beside_search(at),
-                    None => library.acts.refuse(not_there(&original)),
-                }
-            });
+        }
+        if let Some(original) = copied.original {
+            self.acts
+                .offer("Show the original", move |desk: &mut World| {
+                    let (library, _) = desk.library();
+                    match library.entry_at(&original) {
+                        Some(at) => library.open_beside_search(at),
+                        None => library.acts.refuse(not_there(&original)),
+                    }
+                });
+        }
         self.edit_copy(copied.id);
     }
 
@@ -433,7 +436,7 @@ impl Library {
             return;
         };
         let just_saved = self.just_saved;
-        self.show(at, by);
+        self.show_again(at, by);
         self.just_saved = just_saved;
         if self.open_note().map(|note| &note.text) != text.as_ref()
             && let Some(file) = self.open_file()
@@ -530,7 +533,16 @@ impl Library {
         })
     }
 
+    /// Show an entry. One that waits for a load does not open over it, unless the list shows this one
+    /// by itself.
     fn show(&mut self, at: usize, by: OpenedBy) {
+        if by != OpenedBy::Preview {
+            self.wanted = None;
+        }
+        self.show_again(at, by);
+    }
+
+    fn show_again(&mut self, at: usize, by: OpenedBy) {
         let Some(note) = self.note(at).cloned() else {
             return;
         };
@@ -609,10 +621,9 @@ impl Library {
             self.view.scope = Scope::All;
             // The result of the entry has its name, and must stay in view with its Undo.
             let file = self.open_file().map(|file| entry::file_object(&file));
-            let words = format!("{WIDENED}.");
+            let words = format!("{WIDENED} it.");
             if !file.is_some_and(|file| self.acts.add_words(&file, &words)) {
-                self.acts
-                    .say("scope", format!("{WIDENED}, to show {name}."));
+                self.acts.say("scope", format!("{WIDENED} {name}."));
             }
         }
         self.follow_section(at);
@@ -639,12 +650,18 @@ impl Library {
         self.show_source();
     }
 
+    /// The list goes to the section of an entry. A filter that this section kept and that hides the
+    /// entry is cleared.
     fn follow_section(&mut self, at: usize) {
-        let Some(note) = self.note(at) else { return };
+        let Some(loaded) = &self.loaded else { return };
+        let note = &loaded.notes[at];
         self.view.section = match note.is_manifest() {
             true => Section::All,
             false => note.section(),
         };
+        if !note.is_manifest() && !loaded.index().passes(at, &self.view.filter()) {
+            self.view.set_filter(Default::default());
+        }
     }
 
     pub fn read_from_lookup(

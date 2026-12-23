@@ -6,7 +6,7 @@ use crate::gui::theme::{Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    Window, div,
+    Window, div, prelude::FluentBuilder as _,
 };
 use uuid::Uuid;
 
@@ -141,12 +141,17 @@ fn review(
         None => Some(dialog.error().or(waits).unwrap_or("Review the copy first.")),
     };
     let why = why.map(str::to_owned);
-    // The buttons stay in place while the review waits, and when Splat refuses it.
-    let lines = kit::v_flex().gap(XS);
-    let lines = lines.min_h(Type::Small.line_px() * 2. + XS);
-    let lines = match (planned, dialog.error()) {
-        (Some((plan, to)), _) => lines.children(files(dialog, plan, to)),
-        (None, Some(error)) => {
+    // The last plan keeps its room under the words that say why the copy waits, and the button keeps
+    // its label, so the buttons stay in place.
+    let last = dialog.last_plan().zip(to);
+    let slot = || kit::v_flex().gap(XS).col_start(1).row_start(1);
+    let shown = last.map(|(plan, to)| {
+        let lines = slot().children(files(dialog, plan, to));
+        lines.when(planned.is_none(), Styled::invisible)
+    });
+    let instead = match dialog.error() {
+        _ if planned.is_some() => None,
+        Some(error) => {
             let again = kit::clicked(cx, |root| {
                 act(root, |dialog, root| {
                     dialog.retry(&root.app.campaigns, &root.ctx)
@@ -154,11 +159,14 @@ fn review(
             });
             let again = kit::Button::secondary("copy-retry", "Try again").on_click(again);
             let failure = kit::Message::new(kit::Tone::Error, error.to_owned());
-            lines.child(failure.action(again))
+            Some(slot().pt(XS).child(failure.action(again)))
         }
-        (None, None) => lines.children(why.clone().map(kit::secondary_text)),
+        None => Some(slot().children(why.clone().map(kit::secondary_text))),
     };
-    let label = match planned.map_or(0, |(plan, _)| plan.shared.len()) {
+    let lines = div().grid().grid_cols(1);
+    let lines = lines.min_h(Type::Small.line_px() * 2. + XS);
+    let lines = lines.children(shown).children(instead);
+    let label = match last.map_or(0, |(plan, _)| plan.shared.len()) {
         0 => "Copy".to_owned(),
         more => format!("Copy {} entries", more + 1),
     };
@@ -204,14 +212,16 @@ fn files(dialog: &CopyDialog, plan: &CopyPlan, to: &Destination) -> Vec<AnyEleme
     lines
 }
 
-/// The words of each file, when the DM asks for them.
+/// The words of each file, when the DM asks for them. They keep their room while the copy waits.
 fn texts(
     dialog: &CopyDialog,
     waits: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let mono = |text: &str| kit::text(Type::Mono, colors().text, text.to_owned());
-    let plan = dialog.plan().filter(|_| dialog.review_files);
+    let plan = dialog.last_plan().filter(|_| dialog.review_files);
+    let body = kit::v_flex().gap(XS);
+    let body = body.when(waits.is_some(), Styled::invisible);
     let section = kit::Section::new("copy-files", "Review files and fields", plan.is_some())
         .blocked(waits)
         .on_toggle(kit::on_edit(cx, |root, show: &bool| {
@@ -221,9 +231,8 @@ fn texts(
         let shared = plan.shared.iter().map(|file| (&file.relative, &file.text));
         std::iter::once((&plan.relative, &plan.text)).chain(shared)
     });
-    files.fold(section, |section, (path, text)| {
-        section
-            .child(kit::group_heading(path, 0, false))
+    section.child(files.fold(body, |body, (path, text)| {
+        body.child(kit::group_heading(path, 0, false))
             .child(mono(text))
-    })
+    }))
 }
