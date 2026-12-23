@@ -119,7 +119,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     let note = &samples.notes[index];
     let source = kit::TextEditor::new(("g-draft", index), note.1.clone())
         .name("Session notes")
-        .fill()
+        .inset()
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             let samples = &mut root.gallery_mut().layouts;
             samples.notes[index].1 = words.to_owned();

@@ -110,9 +110,10 @@ src/gui/kit/markdown/mod.rs window-state 1
 
 # The start of a timer, and the update that ends it.
 src/gui/recovery.rs frame-clock 2
+src/note_draft.rs frame-clock 1
 src/recording.rs frame-clock 3
 src/sessions/page.rs frame-clock 1
-src/timeline.rs frame-clock 2
+src/timeline.rs frame-clock 1
 
 # The links hold the event list, so its address is its own while they live.
 src/gui/links.rs pointer-key 1

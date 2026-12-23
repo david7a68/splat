@@ -111,6 +111,9 @@ impl SplatRoot {
         let Self {
             app, pages, ctx, ..
         } = self;
+        if matches!(when, Checkpoint::Switch | Checkpoint::Close) {
+            pages.canvas.finish_text();
+        }
         app.recovery.next = frame_clock::now() + 1.;
         app.collect_drafts(pages, ctx);
         for file in app.recovery.files_mut() {

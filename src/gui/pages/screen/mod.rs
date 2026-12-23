@@ -30,6 +30,7 @@ pub(crate) use tiles::party::shows_rest;
 mod viewport;
 pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
+pub(crate) use tiles::current::show_section;
 pub(crate) use tiles::lookup::take_keyboard as lookup_take_keyboard;
 
 #[cfg(test)]
@@ -84,6 +85,8 @@ pub struct State {
     pub(crate) form: Option<settings::Form>,
     pub(crate) arrange: arrange::State,
     pub(crate) offered: tiles::Offered,
+    /// The section of play in this frame. It is the name of its tile.
+    section: Option<String>,
     pub(crate) composing: Option<tiles::Composing>,
 }
 
@@ -292,7 +295,7 @@ fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
     root.app.trackers.tiles_hidden(&gone);
     root.app.rests.end_asks(|asked| match asked {
         AskedIn::Tile { grid, tile } => gone(grid, tile),
-        AskedIn::Plan(_) => false,
+        AskedIn::Plan(_) | AskedIn::Party => false,
     });
 }
 
@@ -350,8 +353,16 @@ fn live_title(root: &SplatRoot, kind: &Kind) -> String {
     }
 }
 
+/// The name on the tile: the Current section tile has the name of the section it shows.
+fn shown_name(root: &SplatRoot, kind: &Kind) -> String {
+    let section = root.pages.screen.section.as_ref();
+    let section = section.filter(|_| *kind == Kind::CurrentScene);
+    section.cloned().unwrap_or_else(|| live_title(root, kind))
+}
+
 fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
     match kind {
+        Kind::CurrentScene => root.pages.screen.section.as_ref().map(|_| kind.title()),
         Kind::Section(section) => Some(match &section.target {
             screen::Target::Note(path) => path.clone(),
             screen::Target::ThisSession => "This session".to_owned(),
@@ -377,7 +388,7 @@ fn number_repeats(names: &mut [String]) {
 }
 
 fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
-    let titles = tabs.iter().map(|tab| live_title(root, &tab.kind));
+    let titles = tabs.iter().map(|tab| shown_name(root, &tab.kind));
     let titles: Vec<_> = titles.collect();
     let named = tabs.iter().zip(&titles).map(|(tab, title)| {
         let source = source_name(root, &tab.kind);
@@ -934,6 +945,8 @@ fn grid(
     let gesture = grid.gesture.clone();
     let reveal = grid.reveal.take();
     let titles = arranging.then(|| std::rc::Rc::new(destinations(root, &shown.grid)));
+    let section = (!arranging).then(|| planner::section_name(root)).flatten();
+    root.pages.screen.section = section;
     let mut tiles = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
         let revealed = reveal.as_ref() == Some(&tile.id);

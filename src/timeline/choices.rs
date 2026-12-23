@@ -27,7 +27,7 @@ pub fn sessions<'a>(
     let mut notes = notes.into_iter().peekable();
     let unassigned = notes
         .peek()
-        .map(|_| (Session::Unassigned, "Unassigned".to_owned(), None));
+        .map(|_| (Session::Unassigned, "No session".to_owned(), None));
     ChoiceList::new(unassigned.into_iter().chain(notes.map(|(id, path, label)| {
         let file = path.to_string_lossy().replace('\\', "/");
         (Session::Named(id), label, Some(file))

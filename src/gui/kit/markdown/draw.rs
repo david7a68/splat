@@ -788,8 +788,11 @@ impl Draw {
             let shown = link_card::prepare(&link_id, &to, keyboard, window, cx);
             (to, shown)
         });
-        let rolls = matches!(target, LinkTarget::Roll(_));
-        let answer = doc.ctx.clone().filter(|_| rolls);
+        let rolls = match &target {
+            LinkTarget::Roll(link) => Some(link.clone()),
+            _ => None,
+        };
+        let answer = doc.ctx.clone().zip(rolls);
         let modes = follow::modes(doc, &target);
         let press: kit::OnAct = {
             let (draw, focus, target) = (self.clone(), focus.clone(), target.clone());
@@ -799,8 +802,8 @@ impl Draw {
                     (LinkTarget::Missing(_), Some(repair), _) => {
                         return repair(control, window, cx);
                     }
-                    (LinkTarget::Roll(_), _, Some(ctx)) if doc.on_target.is_none() => {
-                        roll_link::pressed(ctx, &focus);
+                    (LinkTarget::Roll(link), _, Some(ctx)) if doc.on_target.is_none() => {
+                        roll_link::pressed(ctx, &focus, link);
                     }
                     _ => {}
                 }
@@ -857,7 +860,8 @@ impl Draw {
                     return element.into_any_element();
                 }
                 if let Some(ask) = &modes {
-                    let inspired = answer.as_ref().is_some_and(crate::rolls::inspired);
+                    let inspired = |(ctx, _): &(_, _)| crate::rolls::inspired(ctx);
+                    let inspired = answer.as_ref().is_some_and(inspired);
                     let focus = Some(focus.clone());
                     element =
                         roll_link::modes(element, link_id.clone(), ask.clone(), focus, inspired);
@@ -869,7 +873,11 @@ impl Draw {
                 element = element
                     .role(gpui::Role::Link)
                     .aria_label(SharedString::from(name.clone()))
-                    .children(roll_link::result(answer.as_ref(), &focus));
+                    .children(
+                        answer
+                            .as_ref()
+                            .and_then(|(ctx, link)| roll_link::result(Some(ctx), &focus, link)),
+                    );
                 let element = kit::target_as(element, words.clone(), Some(gpui::Role::Link));
                 if ring {
                     kit::target(element, format!("{FOCUSED}{words}")).into_any_element()

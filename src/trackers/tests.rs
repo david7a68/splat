@@ -224,15 +224,30 @@ fn a_race_runs_between_fights() {
     press(t, "seals", Some("Old Guard"), "Take seal");
     assert_eq!(value(t, "seals", Some("Party")), 0);
     assert_eq!(t.due_rows[0].short, "First seal for Old Guard");
+    assert!(
+        t.due_rows[0]
+            .words
+            .starts_with("Seals (Old Guard) reached 1. First seal.")
+    );
     press(t, "seals", Some("Old Guard"), "Lose seal");
     let words = "Seals for Old Guard changed to 0. First seal for Old Guard is no longer due.";
     assert_eq!((said(t).as_str(), t.due()), (words, 0));
 
     // One press that changes two trackers is one act.
     let actions = &t.quick_actions;
-    let soul = actions.iter().find(|a| a.reference.label == "Collect soul");
     let effects = "Elapsed race time +10, Souls in the jar +1";
-    assert_eq!(soul.unwrap().effects.as_deref(), Some(effects));
+
+    for (label, effect, suffix) in [
+        ("Enter room", "Elapsed race time +10", Some("+10")),
+        ("Lose seal", "Seals (Party) −1", Some("−1")),
+        ("Collect soul", effects, None),
+    ] {
+        let action = actions.iter().find(|a| a.reference.label == label).unwrap();
+        assert_eq!(
+            (action.effects.as_str(), action.suffix.as_deref()),
+            (effect, suffix)
+        );
+    }
     press(t, "race_clock", None, "Collect soul");
     let words = "Elapsed race time changed to 30. Souls in the jar changed to 1.";
     assert_eq!(said(t), words);
@@ -241,6 +256,7 @@ fn a_race_runs_between_fights() {
     assert_eq!(value(t, "souls", None), 0);
     // An Undo would take back the old value of a line that changed again.
     type_value(t, "souls", None, "4");
+    assert_eq!(t.history["souls"].last().unwrap().words, "Set to 4");
     press(t, "race_clock", None, "Collect soul");
     let why = undo_act(t, "Souls in the jar change");
     assert_eq!(why.as_deref(), Some("Undo or delete “Collect soul” first."));

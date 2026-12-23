@@ -52,6 +52,54 @@ impl Date {
         (date.to_string() == words).then_some(Self(date))
     }
 
+    /// A date as the DM types it: `2027-01-03`, `today`, `3 january`, `jan 3 2027`. Without a year
+    /// it is the one nearest to `today`, or with `to_come` the next one.
+    pub fn typed(words: &str, today: Self, to_come: bool) -> Option<Self> {
+        if let Some(date) = Self::parse(words) {
+            return Some(date);
+        }
+        let words = words.to_lowercase();
+        if words.trim() == "today" {
+            return Some(today);
+        }
+        let parts = words.split([' ', ',', '.']);
+        let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
+        let (first, second, year) = match *parts.as_slice() {
+            [first, second] => (first, second, None),
+            [first, second, year] if year.len() == 4 => (first, second, Some(year)),
+            _ => return None,
+        };
+        let day = |part: &str| {
+            let endings = ["st", "nd", "rd", "th"];
+            let number = endings.iter().find_map(|end| part.strip_suffix(end));
+            number.unwrap_or(part).parse::<i8>().ok()
+        };
+        let month = |part: &str| {
+            let name = |month| civil::date(2000, month, 1).strftime("%B").to_string();
+            (1..=12).find(|month| part.len() >= 3 && name(*month).to_lowercase().starts_with(part))
+        };
+        let (day, month) = match month(second) {
+            Some(month) => (day(first)?, month),
+            None => (day(second)?, month(first)?),
+        };
+        if let Some(year) = year {
+            return civil::Date::new(year.parse().ok()?, month, day)
+                .ok()
+                .map(Self);
+        }
+        // Eight years hold each 29 February.
+        (today.0.year() - 8..=today.0.year() + 8)
+            .filter_map(|year| civil::Date::new(year, month, day).ok())
+            .filter(|date| !to_come || *date >= today.0)
+            .min_by_key(|date| date.duration_since(today.0).abs())
+            .map(Self)
+    }
+
+    /// Such as `Sunday 3 January 2027`.
+    pub fn words(self) -> String {
+        self.0.strftime("%A %-d %B %Y").to_string()
+    }
+
     /// The month and the year, such as `Dec 2026`.
     pub fn month(self) -> String {
         self.0.strftime("%b %Y").to_string()
@@ -226,6 +274,41 @@ pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_reads_as_the_dm_types_it() {
+        let today = Date::parse("2026-12-23").unwrap();
+        // Each one for a session to come, then for one that was played.
+        for (words, next, nearest) in [
+            ("2025-01-03", "2025-01-03", "2025-01-03"),
+            ("Today", "2026-12-23", "2026-12-23"),
+            ("3 january", "2027-01-03", "2027-01-03"),
+            ("Dec 23rd", "2026-12-23", "2026-12-23"),
+            ("22 dec.", "2027-12-22", "2026-12-22"),
+            ("sept 1", "2027-09-01", "2026-09-01"),
+            ("29 feb", "2028-02-29", "2028-02-29"),
+            ("March 1, 2024", "2024-03-01", "2024-03-01"),
+        ] {
+            for (to_come, date) in [(true, next), (false, nearest)] {
+                let read = Date::typed(words, today, to_come).map(|date| date.0.to_string());
+                assert_eq!(read.as_deref(), Some(date), "{words}");
+            }
+        }
+        for words in [
+            "",
+            "3",
+            "january",
+            "3 ja",
+            "3 january 27",
+            "31 june",
+            "3 4",
+            "2027-1-3",
+        ] {
+            assert_eq!(Date::typed(words, today, false), None, "{words}");
+        }
+        let day = Date::typed("3 jan", today, true).unwrap();
+        assert_eq!(day.words(), "Sunday 3 January 2027");
+    }
 
     #[test]
     fn a_template_fills_its_names_and_keeps_its_properties() {

@@ -31,6 +31,7 @@ type Report = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
 #[derive(Default)]
 struct Entry {
     value: i64,
+    of: Option<SharedString>,
     typed: Option<String>,
 }
 
@@ -57,6 +58,7 @@ pub struct Stepper {
     name: SharedString,
     value: i64,
     range: RangeInclusive<i64>,
+    of: Option<SharedString>,
     well: Pixels,
     blocked: Option<SharedString>,
     shown: Shown,
@@ -81,6 +83,7 @@ impl Stepper {
             name: name.into(),
             value,
             range,
+            of: None,
             well: MIN_WELL,
             blocked: None,
             shown: Shown::Plain,
@@ -96,6 +99,9 @@ impl Stepper {
         beside,
         well(Pixels),
         blocked(reason),
+        /// What the number counts (`of 4 left`), as the caller shows it. Another meaning ends a typed
+        /// number, as another value does.
+        of(reason),
         /// How much one press changes; 1 or more.
         step(i64),
         on_escape(fn()),
@@ -187,9 +193,11 @@ impl RenderOnce for Stepper {
         let locked = field.blocked.is_some();
         let (words, current) = entry.update(cx, |e, _| {
             // Never submit an old number on blur. Unfinished words still need correction.
-            if e.value != field.value && e.current(shown, &range).is_some() {
+            let same = e.value == field.value && e.of == field.of;
+            if !same && e.current(shown, &range).is_some() {
                 e.typed = None;
             }
+            e.of = field.of;
             if let Some(kept) = &kept
                 && (kept.is_some() || e.current(shown, &range).is_none())
             {

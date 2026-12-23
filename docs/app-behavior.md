@@ -90,9 +90,10 @@ This reference describes how Splat behaves across pages. The
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** each leave a result with Undo. Undo refuses, with its reason, when a file or
   the campaign's choices changed since. An entry's row copies its link on Ctrl+C, and its menu
-  (Shift+F10 or a right-click) has **Copy link** and **Open in Lookup**.
+  (Shift+F10 or a right-click) has **Copy link** and each act of the entry. After **Delete entry**
+  the next entry of the list opens.
 - A World note or an encounter of the open campaign has **Open in World** or **Open in
-  Encounters**. A creature has **Open in Lookup**, where it stays while you open another one in
+  Encounters**. Each entry has **Open in Lookup**, where it stays while you open another one in
   the Library, so you can read the two side by side. In either place, use **Start fight** or
   **Add to fight** for a creature your campaign can use.
 - In World and Lookup, press a value under the title to change it there, or press the button after
@@ -160,16 +161,24 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
-- In World, **Rename** updates matching canvas cards, and the links in the text
-  cards. **Rename and keep alias** also saves the old name as an alias. Both
-  actions and **Update links** in Library update links and embeds that use the
-  old name. They keep the link text, heading and block. A note that changed on
-  disk since Splat read it keeps its words and is named in the result. Undo
-  puts back each note that holds what the rename wrote. It keeps a note that
-  holds other words, and names it. When a property or an event names the note
-  without a link, **Rename** refuses and names that file. It also refuses, as
-  does its Undo, while a file that it would write has unsaved words. A scene or
-  session form that you left and did not save does not count.
+- In World, **Rename** updates matching canvas cards, and the links in the
+  text cards. **Rename and keep alias** also saves the old name as an alias.
+  Both actions and **Update links** in Library update links and embeds that
+  use the old name. They keep the link text, heading and block. A note that
+  changed on disk since Splat read it keeps its words and is named in the
+  result. Undo of a rename gives each file that is as the rename left it its
+  exact words back. In a file that changed since, only the links go back, so
+  other words, another event and another rename stay. The same applies when
+  the exact words would lead to another note that now has the old name. A file
+  that the rename did not write keeps its links. So does a file that changed
+  since and had a link with the new name before the rename, because Splat
+  cannot tell its links apart. The result stands on the note that came back
+  and names each file that keeps the new name. Undo of **Update links** keeps
+  a file that changed since, and names it. When a property or an event names
+  the note without a link, **Rename** refuses and names that file. It also
+  refuses, as does its Undo, while a file that it would write has unsaved
+  words. A scene or session form that you left and did not save does not
+  count.
 - **Rename the file** first saves typed words and reads the campaign's files
   again, then follows each link as the reader does. It changes a link that
   names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)

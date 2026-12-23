@@ -154,6 +154,15 @@ impl Places {
         self.here.as_ref()?.card.as_deref()
     }
 
+    /// The World notes that the DM opened, the latest first.
+    pub(crate) fn world_notes(&self) -> impl Iterator<Item = Uuid> + '_ {
+        let places = self.here.iter().chain(self.trail.ahead(Step::Back));
+        places.filter_map(|place| match &place.item {
+            Item::World(at) => at.note,
+            _ => None,
+        })
+    }
+
     pub(crate) fn on_sheet(&self) -> bool {
         let here = self.here.as_ref();
         here.is_some_and(|here| matches!(here.item, Item::Sheet(..)))

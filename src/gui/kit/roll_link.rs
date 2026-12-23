@@ -11,11 +11,13 @@ use gpui::{
 };
 use splat::content::dice_text::RollLink;
 
-const PRESSED: Slot<gpui::WeakFocusHandle> = Slot::new("number-pressed");
-const SHOWN: Slot<(gpui::WeakFocusHandle, SharedString)> = Slot::new("number-shown");
+/// A press belongs to its control and its roll: after a read the control can hold another roll.
+type Pressed = (gpui::WeakFocusHandle, RollLink);
+const PRESSED: Slot<Pressed> = Slot::new("number-pressed");
+const SHOWN: Slot<(Pressed, SharedString)> = Slot::new("number-shown");
 
-pub(crate) fn pressed(ctx: &StateContext, key: &gpui::FocusHandle) {
-    ctx.set(PRESSED, key.downgrade());
+pub(crate) fn pressed(ctx: &StateContext, key: &gpui::FocusHandle, link: &RollLink) {
+    ctx.set(PRESSED, (key.downgrade(), link.clone()));
 }
 
 pub(crate) fn show(ctx: &StateContext, preview: Option<&str>, live: Option<&crate::rolls::Rolled>) {
@@ -35,9 +37,17 @@ pub(crate) fn dismiss(ctx: &StateContext, window: &mut Window) {
     }
 }
 
-pub(crate) fn result(ctx: Option<&StateContext>, focus: &gpui::FocusHandle) -> Option<gpui::Div> {
-    let (key, words) = ctx?.get(SHOWN)?;
-    (key == *focus).then(|| super::tooltip::anchored_named("number-result", words, "Roll result"))
+pub(crate) fn result(
+    ctx: Option<&StateContext>,
+    focus: &gpui::FocusHandle,
+    link: &RollLink,
+) -> Option<gpui::Div> {
+    let ctx = ctx?.clone();
+    let ((key, rolled), words) = ctx.get(SHOWN)?;
+    (key == *focus && rolled == *link).then(|| {
+        let away = move |window: &mut Window| dismiss(&ctx, window);
+        super::tooltip::pressable("number-result".into(), words, "Roll result", away)
+    })
 }
 
 pub fn armed_line(
@@ -111,6 +121,11 @@ impl RenderOnce for Modes {
             };
             let keyboard = self.keyboard.clone();
             let mut item = super::MenuItem::new(words);
+            item = match mode {
+                rolls::Mode::Advantage if !inspired => item.key("Shift+click"),
+                rolls::Mode::Disadvantage => item.key("Ctrl+click"),
+                _ => item,
+            };
             if at == 0 {
                 item = item.heading_before(rolls::link_label(&ask.link).to_owned());
             }
@@ -155,7 +170,7 @@ pub(crate) fn press(
 fn send(ask: rolls::Ask, control: Option<&gpui::FocusHandle>, window: &mut Window, cx: &mut App) {
     if let Some(host) = cx.try_global::<Host>() {
         if let Some(key) = control {
-            pressed(&host.0, key);
+            pressed(&host.0, key, &ask.link);
         }
         ask.send(&host.0);
         window.refresh();
@@ -264,10 +279,9 @@ impl RollNumber {
         ctx: Option<&StateContext>,
     ) -> gpui::Stateful<gpui::Div> {
         let c = colors();
-        let on_sheet = self.entry.sheet_id().is_some() && self.roller.is_none();
-        let answer = result(ctx.filter(|_| !on_sheet), keyboard);
+        let answer = result(ctx, keyboard, &self.link);
         let mut hint = rolls::hint(&self.link);
-        let name = format!("{} {}", rolls::link_label(&self.link), self.words);
+        let name = rolls::number_name(&self.link, &self.words);
         let ask = rolls::Ask {
             intent: rolls::Intent::Number,
             roller: self.roller,

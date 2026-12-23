@@ -7,7 +7,7 @@ use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::lookup::tests::read;
 use crate::gui::pages::reader::entry::quiet_frame;
 use crate::gui::theme::{Type, TypeFace as _};
-use gpui::px;
+use gpui::{Bounds, Pixels, px};
 use splat_character::character::EntitySnapshot;
 use splat_party::party::SHEETS_ASKED;
 
@@ -21,11 +21,6 @@ pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
         })
         .unwrap_or_else(|| panic!("Tab must reach {name}"));
     assert_eq!(bounds.intersect(&view), bounds, "the entry is visible");
-}
-
-fn selected_sheet(root: &crate::gui::SplatRoot) -> crate::rolls::RollSource {
-    let party = &root.app.party;
-    crate::rolls::RollSource::sheet(party.sheet(party.selected_sheet().unwrap()).unwrap())
 }
 
 impl Shell {
@@ -61,6 +56,45 @@ impl Shell {
             self.replace_in(Query::under("party-hand-scroll:new", field), words);
         }
     }
+}
+
+/// The answer stands at its control: this roll with this bonus, the dice, and the total that the
+/// rail shows. `roll` is how the rail names it (`Iselle Marrowind, Dagger: to hit`).
+#[track_caller]
+fn expect_answer(shell: &mut Shell, control: Bounds<Pixels>, roll: &str, bonus: i64) -> String {
+    let detail = shell.read_app(|app| app.number_preview().unwrap().detail.clone());
+    assert!(detail.starts_with(roll), "{roll}: {detail}");
+    let tip = shell.expect_unclipped("Roll result");
+    let near = control.dilate(px(24.)).intersects(&tip);
+    assert!(near && !control.intersects(&tip), "{control:?} {tip:?}");
+    let texts = shell.texts();
+    let mut texts = texts.iter().filter(|(_, at)| tip.contains(&at.center()));
+    let answer = texts.find(|(words, _)| words.contains(" · d20 "));
+    let answer = answer.expect("the dice").0.clone();
+    let total: i64 = answer.split(' ').next().unwrap().parse().unwrap();
+    let (what, die) = (roll.rsplit(": ").next().unwrap(), total - bonus);
+    let natural = format!(" · Natural {die}");
+    let natural = if matches!(die, 1 | 20) { &natural } else { "" };
+    let dice = format!("{total} {what}{natural} · d20 {die} + {bonus}");
+    assert_eq!(answer.lines().next(), Some(&*dice));
+    let totals = answer.lines().filter_map(|line| line.split(" · ").next());
+    shell.expect_words(&totals.collect::<Vec<_>>().join(" · "));
+    answer
+}
+
+/// The form of a new character closed, and its button has the keyboard.
+#[track_caller]
+fn expect_form_closed(shell: &mut Shell) {
+    assert!(shell.read_app(|app| {
+        app.party
+            .by_hand
+            .form
+            .as_ref()
+            .is_none_or(|f| f.id().is_some())
+    }));
+    let add = shell.expect_unclipped("New character…");
+    let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
+    assert_eq!(focused, Some(add), "New character… has the keyboard");
 }
 
 fn party(name: &str) -> Shell {
@@ -153,7 +187,7 @@ fn list_and_sheet() {
         if tab == "Stat block" {
             tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
-            shell.expect_target("Sheet roll", "attacks answer under the sheet name");
+            shell.expect_unclipped("Roll result");
             shell.expect_unclipped("id:rail-preview");
             shell.capture("party__04b-attack-preview__1200x800");
         }
@@ -337,6 +371,11 @@ fn fill_party(shell: &mut Shell, count: usize) {
 fn full_ribbon(shell: &mut Shell) {
     shell.open_linked_party();
     fill_party(shell, 80);
+    spend_wizard(shell);
+    shell.click_starting("Iselle Marrowind · ");
+}
+
+fn spend_wizard(shell: &mut Shell) {
     shell.read_changed("9100002", |wizard| {
         for (level, left, max) in [(1, 3, 4), (2, 0, 3), (3, 2, 2)] {
             let key = format!("spell_slots_{level}");
@@ -352,8 +391,12 @@ fn full_ribbon(shell: &mut Shell) {
             );
             wizard.initial.resources.insert(key, left);
         }
+        let raw = wizard.source.raw.as_object_mut().unwrap();
+        raw.insert(
+            "spellSlots".into(),
+            serde_json::json!([{"level": 1, "used": 1}, {"level": 2, "used": 3}]),
+        );
     });
-    shell.click_starting("Iselle Marrowind · ");
 }
 
 /// The sheet at the six sizes: the ribbon, the scores, the skills in reading order, the
@@ -366,6 +409,7 @@ fn linked_sheet_layout() {
             let ribbon = shell.expect_unclipped("Party members");
             let bag = shell.expect_unclipped("Party inventory");
             let tab = shell.expect_unclipped("Stat block");
+            shell.expect_unclipped("Rest party");
             assert!(ribbon.right() <= bag.left() && ribbon.bottom() <= tab.top());
             let order = shell.read_app(|app| {
                 let party = &app.party;
@@ -449,7 +493,36 @@ fn linked_sheet_layout() {
                     shell.capture_step(&format!("party-sheet-{}__layout", tab.to_lowercase()));
                 }
             }
-            (view.size, shell.whole_rows("party-member-"), whole)
+            let cards = shell.whole_rows("party-member-");
+            // Without a connection Sync keeps the values of the last read.
+            shell.update_app(|app| {
+                app.settings
+                    .simulate(crate::settings::Account::NotConnected)
+            });
+            shell.click("Sync");
+            spend_wizard(shell);
+            shell.expect_words("Read 3 h ago.");
+            shell.expect_unclipped("id:party-sync-connect");
+            for words in [
+                "Current HP: 27 of 38",
+                "Spell slots, level 1: 3 of 4 left",
+                "Spell slots, level 2: 0 of 3 left",
+                "Wizard Reserve: 2 of 3 left",
+            ] {
+                shell.expect_words(words);
+            }
+            let [first, second, third] = [1, 2, 3].map(|level| {
+                let slots = format!("Spell slots, level {level}: ");
+                shell
+                    .text_bounds(|words| words.starts_with(&slots))
+                    .unwrap()
+                    .top()
+            });
+            assert_eq!(first, second, "the slots share their lines");
+            assert_eq!(second == third, width >= px(1920.), "one line of slots");
+            shell.expect_no_target("Decrease Current HP", "nothing to change offline");
+            shell.capture_step("party-sheet-sync__layout");
+            (view.size, cards, whole)
         });
     assert!(
         views.minimum.0.height < views.compact.0.height
@@ -690,11 +763,26 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         };
         shell.press("home");
         let mut costs = vec![cost(&mut shell, None), cost(&mut shell, Some("right"))];
+        // How many sheets a quiet frame asks for.
+        let asked = |shell: &mut Shell| {
+            SHEETS_ASKED.set(0);
+            shell.update_and_notify(|_| {});
+            SHEETS_ASKED.get()
+        };
         shell.update_app(|app| {
             crate::gui::pages::sessions::tests::play_new_session(app);
             app.sessions.party_bar = Some(true);
+            assert_eq!(app.rest_blocker(&crate::rests::Who::Party), None);
         });
-        shell.click("Session");
+        // Only an open Rest menu asks each sheet if it can take the rest.
+        for menu in [&["Party", "Rest party"][..], &["Session", "Events", "Rest"]] {
+            let (menu, page) = menu.split_last().unwrap();
+            shell.click_through(page);
+            let closed = asked(&mut shell);
+            shell.click(menu);
+            assert_eq!(asked(&mut shell), closed + count, "{page:?}");
+            shell.press("escape");
+        }
         assert!((1..count).any(|n| shell.has_target(&format!("{n} more"))));
         costs.push(cost(&mut shell, None));
         shell.click("DM screen");
@@ -708,9 +796,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         shell.expect_index();
         let last = shell.read_app(|app| app.party.sheet("9100005").unwrap().definition.clone());
         read(&mut shell, &last.splat_name);
-        SHEETS_ASKED.set(0);
-        shell.update_and_notify(|_| {});
-        costs.push(SHEETS_ASKED.get());
+        costs.push(asked(&mut shell));
         costs
     };
     let few = costs(8);
@@ -823,7 +909,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "the hidden details are searchable");
     shell.expect_unclipped("Ash Veil");
-    shell.expect_words("30\u{a0}ft ·\u{a0}Action ·\u{a0}Concentration");
+    shell.expect_words("30\u{a0}ft\u{a0}· Action\u{a0}· Concentration");
     assert!(!shell.shows_text("A cloud of ash rises."));
     shell.capture("party-disclosures__02-cantrip__1200x800");
     shell.click("Filter this page");
@@ -868,27 +954,69 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         [first, second].map(|id| format!("id:party-member-{id}"))
     });
     shell.click_through(&[&first, "Stat block", "Dagger"]);
-    let dagger = shell
-        .attack_preview("Dagger")
-        .expect("the first sheet rolled");
-    shell.click(&second);
-    assert_eq!(
-        shell.attack_preview("Dagger"),
-        None,
-        "the second sheet has not rolled"
-    );
-    shell.expect_no_target("id:rail-preview", "the unrolled sheet has no rail result");
-    shell.click("Dagger");
-    let other = shell
-        .attack_preview("Dagger")
-        .expect("the second sheet rolled");
-    assert_ne!(dagger, other);
-    shell.click(&first);
-    shell.expect_unclipped(&dagger);
+    let dagger = shell.expect_unclipped("Dagger");
+    const DAGGER: &str = "Iselle Marrowind, Dagger: to hit";
+    let answer = expect_answer(&mut shell, dagger, DAGGER, 6);
+    shell.expect_words("Elf · Wizard · Level 6");
     shell.capture("party-disclosures__03-first-dagger__1200x800");
+    shell.click("Dagger");
+    let next = expect_answer(&mut shell, dagger, DAGGER, 6);
+    assert_ne!(answer, next, "each press has its own dice");
+    shell.read_changed("9100002", |sheet| {
+        let mut staff = sheet.character.attacks[0].clone();
+        staff["name"] = "Quarterstaff".into();
+        sheet.character.attacks.insert(0, staff);
+    });
+    let staff = shell.expect_unclipped("Quarterstaff");
+    assert_eq!(
+        staff.origin, dagger.origin,
+        "the staff has the dagger's place"
+    );
+    shell.expect_no_target("Roll result", "a read put another attack there");
     shell.click(&second);
-    shell.expect_unclipped(&other);
-    shell.capture("party-disclosures__04-second-dagger__1200x800");
+    shell.expect_no_target("Roll result", "the second sheet has not rolled");
+    shell.click("Dagger");
+    shell.expect_unclipped("Roll result");
+    shell.press("escape");
+    shell.expect_no_target("Roll result", "Escape ends the answer");
+}
+
+/// Words, a Save and its reason move no field of the form, and a form that closes gives the
+/// keyboard to the button that opens it.
+#[test]
+fn a_new_character_form_stands_still() {
+    let room = crate::gui::harness::layouts("party-new-form", Seed::Campaign, |shell| {
+        shell.update_app(|app| {
+            let _ = app.campaigns.link(None);
+        });
+        shell.click("Party");
+        let form = |shell: &mut Shell| {
+            ["Name", "Level", "Passive insight"].map(|name| {
+                let field = Query::under("party-hand-scroll:new", name);
+                shell.expect_bounds(field, "the form")
+            })
+        };
+        shell.press("ctrl-n");
+        let place = form(shell);
+        shell.press("escape");
+        expect_form_closed(shell);
+        shell.press("enter");
+        shell.type_text("Ana Brightwater");
+        let why = "Enter armor class.";
+        assert!(!shell.shows_text(why), "the DM still fills in the form");
+        assert_eq!(form(shell), place, "the first letter");
+        shell.press("ctrl-s");
+        shell.expect_words(why);
+        assert_eq!(form(shell), place, "a Save that needs a value");
+        shell.capture_step("party-new-form__layout");
+        shell.click("Discard");
+        assert_eq!(form(shell), place, "Discard empties the form");
+        shell.click("Cancel");
+        expect_form_closed(shell);
+        shell.size().height - place[2].bottom()
+    });
+    assert!(room.minimum >= px(0.), "the numbers show at every size");
+    assert!(room.minimum < room.compact && room.compact < room.desktop);
 }
 
 /// A campaign with no D&D Beyond link has a party made by hand. `New character…` opens a
@@ -907,10 +1035,16 @@ fn a_party_made_by_hand() {
     shell.block_campaign_drafts();
     shell.press("ctrl-n");
     shell.type_text("Ana Brightwater");
+    shell.press("escape");
     assert_eq!(
         shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
         "Ana Brightwater"
     );
+    // Enter saves, as Ctrl+S does. A refused one says why, and the keyboard stays in the field.
+    let focused = || crate::gui::kit::probe::focused().map(|(at, _)| at);
+    shell.press("enter");
+    shell.expect_words("Enter armor class.");
+    assert_eq!(focused(), shell.bounds("Name"));
     shell.replace_in("Level", "21");
     shell.expect_words("Level must be a whole number from 1 to 20.");
     shell.capture("party__13a-invalid-level__960x640");
@@ -924,12 +1058,25 @@ fn a_party_made_by_hand() {
     ] {
         shell.replace_in(Query::under("party-hand-scroll:new", field), words);
     }
-    shell.click("Guest");
     shell.capture("party__13-new-character__960x640");
+    let field = shell.expect_bounds("Passive perception", "before the first save");
+    assert_eq!(focused(), Some(field));
     shell.press("ctrl-s");
     let root = shell.campaign().path;
     let file = root.join("Characters/Ana Brightwater.md");
     assert!(file.exists(), "Ctrl+S writes the note");
+    assert_eq!(shell.expect_bounds("Passive perception", "after it"), field);
+    assert_eq!(focused(), Some(field), "the DM still writes in the field");
+    shell.press("backspace");
+    shell.type_text("4");
+    shell.press("enter");
+    let saved = |app: &crate::Splat| app.party.by_hand.members()[0].facts.perception;
+    assert_eq!(shell.read_app(saved), Some(14), "Enter saves the character");
+    assert_eq!(focused(), Some(field));
+    shell.press("backspace");
+    shell.type_text("3");
+    shell.click("Guest");
+    shell.press("ctrl-s");
     shell.read_app(|app| {
         let ana = &app.party.glances(&Default::default())[0];
         assert_eq!(
@@ -1144,6 +1291,10 @@ fn read_sheet(shell: &mut Shell) {
 }
 
 pub(crate) fn receive_sheet(app: &mut crate::Splat) {
+    receive_wand(app, serde_json::json!({"maxUses": 3, "numberUsed": 1}));
+}
+
+fn receive_wand(app: &mut crate::Splat, charges: serde_json::Value) {
     let id: u64 = app
         .party
         .selected_sheet()
@@ -1157,7 +1308,7 @@ pub(crate) fn receive_sheet(app: &mut crate::Splat) {
         "actions": {"class": [{"id": 1, "entityTypeId": 2, "name": "Second Wind", "limitedUse": {"numberUsed": 1}}]},
         "inventory": [
             {"id": 3, "quantity": 18, "definition": {"name": "Crossbow Bolts"}},
-            {"id": 4, "quantity": 1, "limitedUse": {"maxUses": 3, "numberUsed": 1}, "definition": {"name": "Wand of Web"}}
+            {"id": 4, "quantity": 1, "limitedUse": charges, "definition": {"name": "Wand of Web"}}
         ],
         "creatures": [{"id": 5, "name": "Grit", "removedHitPoints": 2, "temporaryHitPoints": 0, "definition": {"name": "Mastiff", "averageHitPoints": 5}}],
         "classes": [{"id": 6, "level": 6, "hitDiceUsed": 2, "definition": {"name": "Fighter", "hitDice": 10}}]
@@ -1275,12 +1426,11 @@ fn party_sync_editor() {
     assert!(!waiting(&mut shell), "a review sends nothing");
     read_sheet(&mut shell);
     shell.expect_words("Connected · Last read 3 h ago");
-    shell.expect_no_target("Spell slots spent", "this fighter has no spell slots");
+    shell.expect_no_target("Spell slots", "this fighter has no spell slots");
     shell.capture("signed-in__07-party-sync-editable__960x640");
     // A read, its reply and a failed read leave every control in its place.
     let controls = |shell: &mut Shell| {
         [
-            "Read now",
             "Decrease Current HP",
             "Increase Temporary HP",
             "Combat sync",
@@ -1307,7 +1457,11 @@ fn party_sync_editor() {
     shell.expect_words("Sync error");
     assert!(!shell.shows_text("No reply from this sheet."));
     shell.click(&format!("id:party-member-{}", owner.character));
-    shell.click("Read now");
+    let waits =
+        |shell: &mut Shell| shell.read_app(|app| app.party.combat().unwrap().retry_in().is_some());
+    assert!(waits(&mut shell));
+    shell.click("Refresh party");
+    assert!(!waits(&mut shell), "Refresh reads the open sheet at once");
     read_sheet(&mut shell);
     assert!(!shell.shows_text("No reply from this sheet."));
     // A rest whose reply is lost is never sent again.
@@ -1532,6 +1686,10 @@ fn a_member_by_hand_beside_the_linked_ones() {
     focus_ribbon(&mut shell);
     shell.press("end enter");
     shell.click_through(&["New character…", "Cancel"]);
+    expect_form_closed(&mut shell);
+    shell.click("New character…");
+    shell.press("escape");
+    expect_form_closed(&mut shell);
     shell.expect_words("Bex Hand");
     assert!(!shell.has_text(|s| s.contains("Last read")));
     shell.expect_bounds("Refresh party", "refresh stays on the manual form");
@@ -1568,6 +1726,9 @@ fn a_member_by_hand_beside_the_linked_ones() {
         );
     }
     shell.capture("signed-in__10-lookup-sheet__960x640");
+    shell.click("New character…");
+    shell.press("escape");
+    expect_form_closed(&mut shell);
     shell.click("Background");
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
     // Without a roster the choice of the DM holds too: the save of a member, and an Undo.
@@ -1654,7 +1815,23 @@ fn party_sync_editor_edits() {
     assert_eq!(values(&mut shell, "currency", "gp"), 145);
     shell.click(&first);
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
-    shell.click("Increase Wand of Web charges spent");
+    // A read between typing and Tab gives the number another meaning: 2 left, then 2 spent. The
+    // field starts again, and nothing goes.
+    shell.update_app(|app| receive_wand(app, serde_json::json!({"maxUses": 4, "numberUsed": 2})));
+    shell.expect_words("of 4 left");
+    shell.replace_in("Wand of Web charges", "1");
+    shell.update_app(|app| receive_wand(app, serde_json::json!({"numberUsed": 2})));
+    assert!(!shell.shows_text("of 4 left"));
+    shell.press("ctrl-a ctrl-c tab");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("2"));
+    assert_eq!(
+        values(&mut shell, "item/4", "charges"),
+        2,
+        "2 spent, as D&D Beyond says"
+    );
+    read_sheet(&mut shell);
+    shell.expect_words("of 3 left");
+    shell.click("Decrease Wand of Web charges");
     assert_eq!(values(&mut shell, "item/4", "charges"), 2);
     // A rest waits until the changes reach D&D Beyond.
     shell.click("Short rest…");
@@ -1673,6 +1850,7 @@ fn party_sync_editor_edits() {
         shell.wait(std::time::Duration::from_millis(100));
         assert!(shell.read_app(|app| app.party.combat().is_some_and(|sync| !sync.enabled)));
         shell.expect_no_target("Decrease Current HP", "a check does not enable edits");
+        shell.expect_words("Read 3 h ago. Turn on Combat sync to change these values.");
     }
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
@@ -1818,17 +1996,17 @@ fn party_sheet_review() {
     shell.update_app(|app| {
         let id = a.parse::<u64>().unwrap();
         app.party.simulate_sheet_read(
-            62,
+            70,
             &serde_json::json!({
                 "id":id, "canEdit":false,"removedHitPoints":2,"temporaryHitPoints":1
             }),
         );
     });
-    assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
+    assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 70 - 57);
     assert!(shell.read_app(|app| app.party.combat().unwrap().read_only()));
     shell.expect_words("HP conflict");
-    shell.expect_words("57/62 HP, 5 temporary HP");
-    shell.expect_words("60/62 HP, 1 temporary HP");
+    shell.expect_words("57 HP, 5 temporary HP");
+    shell.expect_words("68/70 HP, 1 temporary HP");
     shell.expect_words("HP from the last full sheet");
     shell.capture("party-sheet-review__04-permission__960x1080");
     let choice = shell.target_starting(&format!("{first} · HP conflict · Use "));
@@ -1841,6 +2019,11 @@ fn party_sheet_review() {
     shell.click(Query::under("party-review", "Unsent sheet changes"));
     shell.click(&format!("Discard changes to {second}"));
     let undo = format!("Undo discard {second}");
+    shell.click("Refresh party");
+    shell.click(&undo);
+    shell.click(Query::under("party-review", "Unsent sheet changes"));
+    shell.expect_words("HP: 58/62 HP, 6 temporary HP");
+    shell.click(&format!("Discard changes to {second}"));
     shell.expect_unclipped(&undo);
     shell.click_through(&[&format!("id:party-member-{b}"), "Combat sync"]);
     read_sheet(&mut shell);
@@ -1929,33 +2112,25 @@ fn party_sheet_campaigns() {
 #[test]
 fn sheet_numbers_roll() {
     use crate::gui::kit::probe;
-    use splat::content::dice_text::{D20, RollLink};
-
     let mut shell = party("party-rolls");
-    let (check, bonus) = shell.read_app(|app| {
+    let [check, bonus, stealth] = shell.read_app(|app| {
         let sheet = app
             .party
             .sheet(app.party.selected_sheet().unwrap())
             .unwrap();
-        ["strength_modifier", "skill_survival"]
+        ["strength_modifier", "skill_survival", "skill_stealth"]
             .map(|name| sheet.stat(name).unwrap())
-            .into()
     });
     let number = format!("Strength {}", crate::design::signed(check));
     let score = shell.expect_unclipped("party-score-strength");
     shell.right_click(&number);
     shell.expect_unclipped("Roll with advantage");
     shell.press("escape");
-    shell.expect_no_target("Sheet roll", "closing the mode menu keeps the dice still");
+    shell.expect_no_target("Roll result", "closing the mode menu keeps the dice still");
     shell.click_at(score.center());
-    let strength = RollLink::d20(D20::Check, check, "Strength");
-    let rolled = shell
-        .read(|root| {
-            crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&strength])
-        })
-        .expect("pressing the score previews Strength");
-    shell.expect_unclipped("Sheet roll");
-    assert!(shell.shows_text(&rolled[0]));
+    let control = shell.expect_unclipped(&number);
+    expect_answer(&mut shell, control, "Brannoch Vale: Strength check", check);
+    shell.expect_words("Dwarf · Fighter · Level 6");
     shell.capture("party-rolls__02-check__1200x800");
     shell.click("id:rail-preview");
     assert!(shell.has_text(|words| words.contains("Strength check")));
@@ -1979,8 +2154,17 @@ fn sheet_numbers_roll() {
     let again = prepared(&mut shell);
     let mut pairs = first.iter().zip(&again);
     assert!(first.len() > 1 && pairs.all(|(a, b)| std::sync::Arc::ptr_eq(a, b)));
-    shell.click("Strength −1");
-    let named = shell.read(|root| root.app.rail_roll(&root.ctx).unwrap().entry);
+    let arcana = shell.read_app(|app| {
+        let mut sheets = app.party.reader.sheets.values();
+        let sable = sheets.find(|sheet| sheet.definition.splat_name == "Sable Harrowgate");
+        sable.unwrap().stat("skill_arcana").unwrap()
+    });
+    let number = format!("Arcana {}", crate::design::signed(arcana));
+    shell.click(&number);
+    let control = shell.expect_unclipped(&number);
+    expect_answer(&mut shell, control, "Sable Harrowgate: Arcana", arcana);
+    shell.capture("party-rolls__04-lookup__1200x800");
+    let named = shell.read_app(|app| app.number_preview().unwrap().entry.clone());
     assert_eq!(named, "Sable Harrowgate");
     shell.press("escape");
     shell.click("World");
@@ -1997,13 +2181,20 @@ fn sheet_numbers_roll() {
         .expect("Tab reaches Survival");
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
     shell.press("enter");
-    let link = RollLink::d20(D20::Skill, bonus, "Survival");
-    let result = shell
-        .read(|root| crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&link]))
-        .expect("Enter previews Survival");
-    assert!(!result.is_empty());
-    shell.expect_unclipped("Sheet roll");
+    let answer = expect_answer(&mut shell, bounds, "Brannoch Vale: Survival", bonus);
     shell.capture("party-rolls__03-skill__960x640");
+    // The answer covers the skill above. A press on it takes it away and rolls nothing.
+    let tip = shell.expect_unclipped("Roll result");
+    let stealth = format!("Stealth {}", crate::design::signed(stealth));
+    let covered = shell
+        .expect_bounds(&*stealth, "the skill above")
+        .intersect(&tip);
+    assert!(covered.size.height > px(8.), "{covered:?}");
+    shell.click_at(covered.center());
+    shell.expect_no_target("Roll result", "the press takes the answer away");
+    let kept = shell.read_app(|app| app.number_preview().unwrap().answer.clone());
+    assert_eq!(kept, answer, "the rail keeps the first roll");
+    assert_eq!(probe::focused().map(|(at, _)| at), Some(bounds));
 }
 
 /// The party bar on the Session page during the fixture's fight. The fight's HP and conditions
@@ -2466,6 +2657,113 @@ fn crowded_fight(shell: &mut Shell) {
     });
     shell.click("Session");
     shell.expect_bounds("party-bar-items", "the party bar shows");
+}
+
+/// The party's rest from the header says where it goes and what stops it. Its Undo gives each
+/// member the HP of before.
+#[test]
+fn party_rest_from_the_header() {
+    use crate::gui::pages::sessions::tests::play_new_session;
+    const LONG: &str = "Rest party (long, full HP)";
+    const ASKED: &str = "Rest party (long)…";
+    const UNDO: &str = "Undo add Long rest";
+    let mut shell = Shell::sized("party-rest", Seed::Campaign, 960., 640.);
+    shell.click("Party");
+    shell.wait_until("every sheet", |root| {
+        let reader = &root.app.party.reader;
+        sheet_ready(root) && reader.members.iter().all(|m| reader.sheet(&m.id).is_some())
+    });
+    let rests = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let events = app.timeline.events().iter();
+            let rests = events.filter(|event| event.kind == crate::timeline::Kind::LongRest);
+            rests.count()
+        })
+    };
+    let before = rests(&mut shell);
+    let place = shell.expect_unclipped("Rest party");
+    let stopped = |shell: &mut Shell, item: &str, why: &str| {
+        shell.click_through(&["Party", "Rest party"]);
+        let items = shell.visible_words().filter(|words| words == why);
+        assert_eq!(items.count(), 2, "each rest says {why}");
+        let rested = rests(shell);
+        shell.click(item);
+        assert_eq!(rests(shell), rested, "{why}");
+        shell.press("escape");
+    };
+    shell.update_app(|app| _ = app.sessions.gv_end_play());
+    stopped(&mut shell, LONG, "No session is being played.");
+
+    // With no connection the rest goes on the Timeline at once. A form keeps its words.
+    shell.update_app(play_new_session);
+    shell.click("Party");
+    shell.new_member("Ana Brightwater", "15", "22");
+    let hp = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let members = app.party.glances(&Default::default());
+            let hp = members.iter().map(|member| (member.hp, member.max_hp));
+            hp.collect::<Vec<_>>()
+        })
+    };
+    let hurt = hp(&mut shell);
+    assert!(hurt.iter().any(|(hp, max)| hp < max), "{hurt:?}");
+    shell.click("Rest party");
+    let goes = shell.visible_words().filter(|words| words == "Splat only");
+    assert_eq!(goes.count(), 2);
+    shell.capture("party-rest__01-menu__960x640");
+    shell.click(LONG);
+    assert_eq!(rests(&mut shell), before + 1);
+    let full = hp(&mut shell);
+    assert!(full.iter().all(|(hp, max)| hp == max), "{full:?}");
+    shell.expect_unclipped(UNDO);
+    assert_eq!(shell.expect_unclipped("Rest party"), place);
+    shell.capture("party-rest__02-result__960x640");
+    shell.press("ctrl-z");
+    assert_eq!(
+        (rests(&mut shell), hp(&mut shell)),
+        (before, hurt),
+        "Ctrl+Z"
+    );
+    shell.expect_no_target(UNDO, "the rest is off the Timeline");
+    let form = |app: &crate::Splat| app.party.by_hand.form.as_ref().unwrap().form.name.clone();
+    assert_eq!(shell.read_app(form), "Ana Brightwater");
+
+    // The next act on the event ends the line of the rest.
+    shell.click_through(&["Rest party", LONG]);
+    shell.update_and_notify(|root| {
+        let timeline = &mut root.app.timeline;
+        let mut events = timeline.events().iter();
+        let rest = events.rfind(|event| event.kind == crate::timeline::Kind::LongRest);
+        let id = rest.unwrap().id.clone();
+        timeline.edit_event(&id, |event| event.notes = "We camp.".into());
+    });
+    shell.expect_no_target(UNDO, "it would take the DM's words");
+
+    // The sheets get the rest only after an answer. Ana has no sheet.
+    let before = rests(&mut shell);
+    shell.press("ctrl-s");
+    shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
+    shell.wait_until("the party's sheets", |root| {
+        let reader = &root.app.party.reader;
+        let mut members = reader.members.iter();
+        !reader.loading()
+            && members.len() == 5
+            && members.all(|member| reader.sheets.contains_key(&member.id))
+    });
+    const ASKS: &str = "Take a long rest for the party? It goes to 5 sheets on D&D Beyond, which \
+        cannot undo it. Skip Ana Brightwater on D&D Beyond. Everyone starts the next fight at full HP in Splat.";
+    shell.click("Rest party");
+    shell.expect_contains("D&D Beyond and Splat");
+    shell.capture("party-rest__03-menu-connected__960x640");
+    shell.click(ASKED);
+    shell.expect_contains(ASKS);
+    shell.capture("party-rest__04-asks__960x640");
+    shell.click("Cancel");
+    assert!(!shell.has_text(|text| text.contains("Take a long rest")));
+    assert_eq!(rests(&mut shell), before, "nothing was taken");
+
+    crowded_fight(&mut shell);
+    stopped(&mut shell, ASKED, crate::encounters::REST_BLOCKED_BY_RUN);
 }
 
 /// The bar and the DM screen's tile leave out the same values, and passive Perception last.
