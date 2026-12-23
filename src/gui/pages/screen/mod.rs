@@ -21,6 +21,7 @@ pub(crate) use settings::resume_draft;
 mod tabs;
 mod tile;
 mod tiles;
+pub(crate) use tiles::party::shows_rest;
 mod viewport;
 pub(crate) use arrange::request_trackers;
 pub(crate) use keys::{key_down, save_key, sections as key_sections};
@@ -52,7 +53,6 @@ pub(crate) struct Loaded {
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
     rehearsing: bool,
-    task: Option<splat_content_ui::note_editor::history::BodyRevision>,
     resume: Option<settings::Field>,
 }
 
@@ -564,6 +564,15 @@ pub(crate) fn render(
         }
     };
     let mut results = tracker_results(root, cx);
+    if let Some(session) = root.app.sessions.gv_explicit_play() {
+        results.extend(kit::acts(
+            "scene-task",
+            root.app.sessions.scene_task(session),
+            cx,
+            |root| &mut root.app.sessions,
+            |sessions| &mut sessions.acts,
+        ));
+    }
     results.extend(encounter_result(root, cx));
     results.extend(tiles::party::results(root, cx));
     embed(root, results);

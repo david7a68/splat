@@ -917,13 +917,16 @@ before writing. Keep later words. An action with no Undo asks first.
 
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** puts it back. A new action
 ends Redo. If its page or panel is hidden, the first press names the action and page. Press again
-to act. Other input cancels this choice. Holding the key acts once. A text field, note editor or
-Find field keeps its own keys. So does a fight on the Run page. A dialog takes neither key.
+to act. A plan shows the steps of its own session. Other input cancels this choice. Holding the key
+acts once. A text field, note editor or Find field keeps its own keys. On Run, a running fight
+has both keys to itself. In setup, after the fight and from the strip, its steps take their place
+among all changes. A dialog takes neither key.
 
 Call `Acts::swap` after a change. Capture the object, its old value and the expected new value.
 The closure checks and swaps the values on success. Use the same closure in both directions.
 Register each store and its page in `kit::undo_key`. Each keeps up to 100 steps until the campaign
-changes or closes. During conversion the one-way actions have no Redo. Those recorded by `done`
+changes or closes. For a delayed write, reserve its ticket at the press and publish it on success.
+During conversion the one-way actions have no Redo. Those recorded by `done`
 end on `changed`. A `checked` action checks its own saved values and can follow another on the same object.
 
 **Choices.** Safe choices come first, then `L`, then the one that loses something, in red. A message has at
@@ -3072,7 +3075,8 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - It shows the live section of the session in play, from just below its heading through its subheadings, with
   the scene's name above it and private reminders and their actions below a rule. The play bar, **Show in play**
   and **Resume** set the live section. The tile starts at the top when the live section changes.
-- It is read-only. A press on a task changes the session draft, with Undo until the next edit of that note.
+- It is read-only. A press on a task changes the session draft. The result in the screen footer has
+  Undo. Undo and Redo check that the task line still has the same words.
 - The band offers **Show current section** when a tab or the scroll hides the tile, and **Add Current section
   tile** when the grid has none.
 - With no session note, show `No session note is being played.` and `Open Session`. Say when the live note is

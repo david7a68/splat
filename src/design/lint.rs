@@ -1123,9 +1123,9 @@ fn the_shipped_code_keeps_the_design_rules() {
         }
     });
     // The three Reader instances share one field declaration.
-    let routes = include_str!("../gui/kit/undo_key.rs")
-        .matches("q.visit(")
-        .count();
+    // A run's added result shares the run step's ticket and route.
+    let table = include_str!("../gui/kit/undo_key.rs");
+    let routes = table.matches("q.visit(").count() + table.matches("q.fight(").count();
     if stores + 2 != routes {
         problems.push(format!(
             "Undo table has {routes} routes for {stores} stores and two more readers."

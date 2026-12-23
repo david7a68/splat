@@ -14,8 +14,7 @@ kit::key_table::actions! {
         TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
-        Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo a fight step. In Amount use U. Ctrl+Z edits the field",
-        Redo [Chord::CtrlShift("z")] => "Redo the step Undo took back",
+        Undo [Chord::Plain("u")] => "Undo a fight step. In Amount use U. Ctrl+Z edits the field",
         Select [Chord::Plain("up"), Chord::Plain("down")] => "Select another row",
         KeyboardRow [Chord::Ctrl("up"), Chord::Ctrl("down")] =>
             "Move the keyboard\u{2019}s row and keep the targets",
@@ -183,12 +182,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         run.close_arrivals();
         return true;
     }
-    if (setup || ended) && matches!(action, RunKey::Undo | RunKey::Redo) {
-        if action == RunKey::Undo {
-            run.undo();
-        } else {
-            run.redo();
-        }
+    if (setup || ended) && action == RunKey::Undo {
+        run.undo();
         return true;
     }
     if run.state().phase != Phase::Running {
@@ -234,7 +229,6 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
             }
         }
         RunKey::Undo => run.undo(),
-        RunKey::Redo => run.redo(),
         RunKey::Next => run.next_turn(),
         RunKey::Select => run.step_selection(if key == "up" { -1 } else { 1 }),
         RunKey::KeyboardRow => run.step_key_row(if key == "up" { -1 } else { 1 }),

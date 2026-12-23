@@ -945,10 +945,11 @@ impl Book {
 
     /// The results of the acts on the events of `session`, newest first.
     pub fn acts_in(&self, session: Option<Uuid>) -> impl Iterator<Item = &Act<Self>> {
-        self.acts.shown(move |id| {
-            let event = self.acted.get(id);
-            event.is_some_and(|event| event.is_in(session))
-        })
+        self.acts.shown(move |id| self.shows_act(id, session))
+    }
+
+    pub fn shows_act(&self, id: &str, session: Option<Uuid>) -> bool {
+        self.acted.get(id).is_some_and(|event| event.is_in(session))
     }
 
     pub fn act(&self, id: ResultOrder) -> Option<&Act<Self>> {

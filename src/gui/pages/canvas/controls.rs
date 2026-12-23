@@ -560,12 +560,7 @@ pub(super) fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<A
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
-    let here = state.tab();
-    let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
-    let here = here.map(super::Tab::key);
-    let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let acts = (state.active.acts)
-        .shown(|owner| here.as_deref() == Some(owner) || !open.iter().any(|key| key == owner));
+    let acts = state.active.acts.shown(state.shown_owners());
     lines.extend(kit::acts(
         "canvas-acts",
         acts,

@@ -47,7 +47,7 @@ This reference describes how Splat behaves across pages. The
   are not in their file yet. Its menu opens them.
 - Ctrl+Z takes back the latest change. If you cannot see its page or panel, press once to
   see the change and again to undo it. Ctrl+Shift+Z puts back changes that support Redo.
-  A text field and the Run page each keep their own history. A dialog takes neither key.
+  A focused text field and a running fight on Run each keep their own history. A dialog takes neither key.
   An **Undo** button takes back the change it names. Changing campaigns clears the history.
 - Drag a pane divider to resize it. Double-click it to reset it. With its divider
   focused, use Left or Right to resize it in 16 px steps or Home to reset it.

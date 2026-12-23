@@ -40,7 +40,7 @@ impl CampaignContent {
     pub fn hold_apply(&mut self, campaign: Uuid) -> HeldApply {
         self.review.campaign = Some(campaign);
         let (sender, receiver) = mpsc::channel();
-        let writing = true;
+        let writing = Some(ResultOrder::issue());
         self.review.pending = Some(Check { receiver, writing });
         HeldApply(sender)
     }

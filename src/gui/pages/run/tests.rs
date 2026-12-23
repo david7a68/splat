@@ -696,6 +696,13 @@ fn the_strip_runs_the_fight_from_other_pages() {
     let reminder = shell.read_run(|run| run.turn_reminders().unwrap().2);
     shell.expect_unclipped(&reminder);
     shell.capture("run-long-names__03-reminder-on-strip__1200x800");
+    shell.press("ctrl-z");
+    assert_eq!(
+        turn(&mut shell).unwrap(),
+        current,
+        "the strip can undo a turn"
+    );
+    shell.press("ctrl-shift-z");
     shell.click("id:run-strip-undo");
     assert_eq!(turn(&mut shell).unwrap(), current);
     assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
@@ -748,15 +755,21 @@ fn loot_and_xp_go_to_the_session_note_and_back() {
     assert!(written.contains("120 gp") && written.contains("XP "));
     shell.expect_no_target("Add rewards", "already recorded");
     shell.capture("run-loot__05-rewards-written__1200x800");
+    shell.press("ctrl-z");
+    assert!(
+        loot(&mut shell) == rolled && read() == before,
+        "rewards went last"
+    );
+    shell.click("Add rewards");
     // Loot and the note have their own Undo.
     shell.click("Undo: 3 loot rolls");
     assert!(loot(&mut shell).is_empty() && read() == written);
     shell.expect_words("The session note differs from the fight.");
-    shell.click("Undo add rewards");
-    assert_eq!(read(), before);
     let redo = shell.read_run(|run| run.redo_label().unwrap());
     shell.click(&redo);
     assert_eq!(loot(&mut shell), rolled);
+    shell.click("Undo add rewards");
+    assert_eq!(read(), before);
     shell.click_through(&["Include XP", "Add rewards"]);
     let written = read();
     assert!(written.contains("120 gp") && !written.contains("XP "));

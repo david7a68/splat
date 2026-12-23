@@ -287,12 +287,10 @@ impl Run {
         file.bytes().cloned()
     }
 
-    pub(super) fn push_step(&mut self, mut step: Step) {
+    pub(super) fn push_step(&mut self, step: Step) {
         if self.steps.len() == UNDO_LIMIT {
             self.steps.remove(0);
         }
-        step.id = self.next_step;
-        self.next_step += 1;
         self.added.clear();
         self.waiting = None;
         self.steps.push(step);
@@ -307,6 +305,17 @@ impl Run {
         });
     }
 
+    pub fn next_action(&self, redo: bool) -> Option<(ResultOrder, &str)> {
+        let step = if redo {
+            self.undone
+                .last()
+                .filter(|_| self.undone_at == ResultOrder::latest())?
+        } else {
+            self.steps.last()?
+        };
+        Some((step.id, &step.label))
+    }
+
     pub fn undo(&mut self) {
         self.error = self.travel(false).err();
     }
@@ -315,7 +324,10 @@ impl Run {
         self.error = self.travel(true).err();
     }
 
-    pub(super) fn travel(&mut self, forward: bool) -> Result<(), String> {
+    pub fn travel(&mut self, forward: bool) -> Result<(), String> {
+        if self.undone_at != ResultOrder::latest() {
+            self.undone.clear();
+        }
         let from = if forward { &self.undone } else { &self.steps };
         let Some(step) = from.last().cloned() else {
             return Ok(());
@@ -350,6 +362,7 @@ impl Run {
             if there.label == END_STEP {
                 self.undone.clear();
             } else {
+                self.undone_at = ResultOrder::latest();
                 self.undone.push(there);
             }
             if started {
@@ -420,7 +433,7 @@ impl Run {
     }
 
     pub fn redo_label(&self) -> Option<String> {
-        Some(format!("Redo: {}", self.undone.last()?.label))
+        Some(format!("Redo: {}", self.next_action(true)?.1))
     }
 
     pub fn undo_continues(&self) -> bool {

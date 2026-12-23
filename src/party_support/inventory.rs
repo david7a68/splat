@@ -3,7 +3,12 @@
 #[path = "inventory/wire.rs"]
 mod wire;
 
-use crate::{auth::Session, design::Acts, party_sync::Reader, state_context::StateContext};
+use crate::{
+    auth::Session,
+    design::{Acts, ResultOrder},
+    party_sync::Reader,
+    state_context::StateContext,
+};
 use splat_content::matching::{NameList, Shown};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -183,7 +188,7 @@ trait Service {
 enum Request {
     Refresh,
     Catalog,
-    Send(u64, Box<Change>),
+    Send(u64, Box<Change>, Option<ResultOrder>),
 }
 
 enum Reply {
@@ -207,7 +212,7 @@ fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result
                 (catalog, names)
             })));
         }
-        Request::Send(character, change) => (character, change),
+        Request::Send(character, change, _) => (character, change),
     };
     service.check_character(character)?;
     let before = service.read()?;
@@ -240,6 +245,8 @@ struct Count {
     from: Item,
     left: u32,
     at: Instant,
+    /// Undo and Redo send an existing step. Only a new count has a fresh ticket.
+    ticket: Option<ResultOrder>,
 }
 
 pub struct Review {
@@ -332,12 +339,19 @@ impl Inventory {
     }
 
     pub fn set_count(&mut self, item: &Item, left: u32) {
-        let count = self.counts.entry(item.id).or_insert_with(|| Count {
-            from: item.clone(),
-            left,
-            at: Instant::now(),
-        });
-        (count.left, count.at) = (left, Instant::now());
+        self.queue(item, left, Some(ResultOrder::issue()));
+    }
+
+    fn queue(&mut self, item: &Item, left: u32, ticket: Option<ResultOrder>) {
+        self.counts.insert(
+            item.id,
+            Count {
+                from: item.clone(),
+                left,
+                at: Instant::now(),
+                ticket,
+            },
+        );
     }
 
     pub fn review_quantity(&mut self, amount: &Result<i64, String>) {
@@ -466,9 +480,9 @@ impl Inventory {
     }
 
     fn accept(&mut self, reply: Result<Reply, String>) {
-        let sent = match self.pending.take().map(|(task, _)| task) {
-            Some(Request::Send(_, change)) => Some(*change),
-            _ => None,
+        let (sent, ticket) = match self.pending.take().map(|(task, _)| task) {
+            Some(Request::Send(_, change, ticket)) => (Some(*change), ticket),
+            _ => (None, None),
         };
         let refused = matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))));
         if refused && matches!(sent, Some(Change::Add(..))) {
@@ -487,7 +501,7 @@ impl Inventory {
                 self.items = Some(items);
                 self.error = None;
                 match (sent, result) {
-                    (Some(change), Some(Ok(()))) => self.say(&change),
+                    (Some(change), Some(Ok(()))) => self.say(&change, ticket),
                     (Some(change), Some(Err(why))) => self.refuse(&change, why),
                     _ => {}
                 }
@@ -534,21 +548,23 @@ impl Inventory {
         self.acts.say(refused(change.object()), why);
     }
 
-    fn say(&mut self, change: &Change) {
+    fn say(&mut self, change: &Change, ticket: Option<ResultOrder>) {
         self.acts.changed(refused(change.object()));
-        let (item, left) = match change {
-            Change::Leave(item, left) if *left > 0 => (item.clone(), *left),
+        let (id, mut item, mut left) = match (ticket, change) {
+            (Some(id), Change::Leave(item, left)) if *left > 0 => (id, item.clone(), *left),
             _ => return self.acts.say(change.object(), change.done()),
         };
         let undo = format!("Undo set {}", item.name);
-        self.acts.done(item.id, change.done(), undo, move |inv| {
-            let mut items = inv.items.iter().flatten();
-            let now = items.find(|now| item.left_as(now, left));
-            let now = now.filter(|_| !inv.counts.contains_key(&item.id)).cloned();
-            let now = now.ok_or("Not put back. The stack changed since then.")?;
-            inv.set_count(&now, item.quantity);
-            Ok(())
-        });
+        self.acts
+            .swap_at(id, item.id, change.done(), undo, move |inv| {
+                let mut items = inv.items.iter().flatten();
+                let now = items.find(|now| item.left_as(now, left));
+                let now = now.filter(|_| !inv.counts.contains_key(&item.id)).cloned();
+                let now = now.ok_or("Not put back. The stack changed since then.")?;
+                inv.queue(&now, item.quantity, None);
+                std::mem::swap(&mut item.quantity, &mut left);
+                Ok(())
+            });
     }
 }
 
@@ -604,14 +620,24 @@ impl Reader {
         let change = review.map(|review| review.change.clone());
         if let Some(change) = &change {
             self.inventory.question = None;
-            self.send_change(change.clone(), session, ctx);
+            self.send_change(change.clone(), Some(ResultOrder::issue()), session, ctx);
         }
         change.is_some()
     }
 
-    fn send_change(&mut self, change: Change, session: Session, ctx: &StateContext) {
+    fn send_change(
+        &mut self,
+        change: Change,
+        ticket: Option<ResultOrder>,
+        session: Session,
+        ctx: &StateContext,
+    ) {
         if let Some(character) = self.inventory_character() {
-            self.request_inventory(session, ctx, Request::Send(character, change.into()));
+            self.request_inventory(
+                session,
+                ctx,
+                Request::Send(character, change.into(), ticket),
+            );
         }
     }
 
@@ -633,7 +659,8 @@ impl Reader {
         let ready = counts.find(|count| !blocked && count.at.elapsed().as_millis() >= 500);
         if let Some(count) = ready {
             let change = Change::Leave(count.from.clone(), count.left);
-            self.send_change(change, session.clone(), ctx);
+            let ticket = count.ticket;
+            self.send_change(change, ticket, session.clone(), ctx);
         } else if !self.on_page || !inventory.open {
         } else if inventory.next.is_none_or(|next| Instant::now() >= next) {
             self.request_inventory(session.clone(), ctx, Request::Refresh);
@@ -849,7 +876,7 @@ mod tests {
         let alive = Arc::new(());
         let gate = Arc::downgrade(&alive);
         shop.lose_reply = true;
-        let send = Request::Send(1, add.into());
+        let send = Request::Send(1, add.into(), Some(ResultOrder::issue()));
         let reply = run(shop, send.clone(), &gate);
         inv.show();
         inv.enter_catalog(None);
@@ -1035,7 +1062,7 @@ mod tests {
         inv.enter_catalog(None);
         shop.lose_reply = true;
         let send = |inv: &mut Inventory, shop: &mut fixture::Shop, change: Change| {
-            let send = Request::Send(1, change.into());
+            let send = Request::Send(1, change.into(), Some(ResultOrder::issue()));
             inv.pending = Some((send.clone(), mpsc::channel().1));
             inv.accept(run(shop, send, &gate));
         };
@@ -1063,7 +1090,14 @@ mod tests {
         );
         assert_eq!(inv.stack(0).unwrap().quantity, 5);
         let remove = Change::Leave(inv.stack(0).unwrap().clone(), 0);
-        assert!(run(&mut shop, Request::Send(1, remove.into()), &Weak::new()).is_err());
+        assert!(
+            run(
+                &mut shop,
+                Request::Send(1, remove.into(), Some(ResultOrder::issue())),
+                &Weak::new()
+            )
+            .is_err()
+        );
         assert_eq!(shop.writes, 2, "a closed campaign cannot write");
     }
 }

@@ -415,6 +415,10 @@ fn the_starter_grid_is_ready_to_write() {
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
     shell.click("Open task: Warn the clerk.");
     shell.expect_session_words(&note.replace("[ ]", "[x]"), "a task in the scene");
+    shell.capture("undo__current-task__960x640");
+    shell.press("ctrl-z");
+    shell.expect_session_words(note, "the tick is the latest step");
+    shell.press("ctrl-shift-z");
     shell.click("Undo task");
     shell.expect_session_words(note, "and its Undo");
     shell.press("ctrl-shift-j");

@@ -217,6 +217,15 @@ impl State {
         self.reload();
     }
 
+    pub(crate) fn shown_owners(&self) -> impl Fn(&str) -> bool + use<> {
+        let here = self
+            .tab()
+            .filter(|tab| tab.acted == Some(tab.board.revision()));
+        let here = here.map(Tab::key);
+        let open: HashSet<_> = self.active.open.values().map(Tab::key).collect();
+        move |owner| here.as_deref() == Some(owner) || !open.contains(owner)
+    }
+
     fn tab(&self) -> Option<&Tab> {
         self.active.open.get(self.active.current.as_ref()?)
     }
@@ -845,6 +854,20 @@ fn put(
 fn beside_draft(root: &SplatRoot) -> bool {
     root.app.page == crate::Page::Sessions
         && root.app.sessions.gv_left_panel() == (Panel::Canvas, true)
+}
+
+pub(crate) fn shows_property(root: &SplatRoot, owner: &str) -> bool {
+    let at = selected(root).and_then(|id| resolved(root, id));
+    let open = at.and_then(|at| {
+        let index = root.app.lookup.index()?;
+        let item = index.items.get(at)?;
+        crate::world::edit::editable(item, &index).then_some(item.entry.id)
+    });
+    let reader = &root.pages.canvas.active.properties.reader;
+    open.is_some()
+        && reader
+            .as_ref()
+            .is_some_and(|reader| reader.shows_act(owner, open))
 }
 
 pub(crate) fn shown(root: &SplatRoot) -> bool {

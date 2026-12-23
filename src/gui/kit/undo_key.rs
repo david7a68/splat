@@ -2,6 +2,8 @@ use super::Button;
 use crate::Page::{self, *};
 use crate::design::{Acts, ResultOrder, acts::travel};
 use crate::gui::{SplatRoot, keys, pages};
+use crate::sessions::page::{RewardRow, event_key, road_key};
+use crate::{CampaignTab, SettingsTab};
 use gpui::{App, Context, KeyDownEvent, Window};
 
 pub fn undo_button(button: Button, press: impl Fn(&mut Window, &mut App) + 'static) -> Button {
@@ -15,58 +17,203 @@ enum Site {
     On(Page),
     Lookup,
     Trackers,
+    History,
     Board,
+    Property,
+    WorldNote,
+    LookupNote,
+    NoteFile,
+    Rows,
+    Thread,
+    CampaignForm,
+    InCampaign(CampaignTab),
+    DraftReview,
+    Fight,
     CampaignList,
 }
 use Site::*;
 
+struct Choice {
+    id: ResultOrder,
+    label: String,
+    owner: String,
+}
+
 impl Site {
-    fn location(self, root: &SplatRoot, id: ResultOrder) -> (&'static str, bool) {
+    fn location(self, root: &mut SplatRoot, step: &Choice) -> (&'static str, bool) {
+        let (id, owner) = (step.id, step.owner.as_str());
         let app = &root.app;
+        let session = app.sessions.gv_selected();
+        let plan = app.page == Sessions && app.sessions.agenda_open();
+        let group = app
+            .sessions
+            .gv_editing_group_here(app.encounters.group_open_in_plan());
+        let account = app.page == Settings && app.settings_tab == SettingsTab::Account;
+        let campaign = |tab| app.page == Campaign && app.campaign_tab() == tab;
+        let world = || pages::world::reading(root);
+        let lookup = || pages::lookup::reading(root);
         match self {
+            Rows => (
+                if app.encounters.group_open_in_plan() {
+                    Sessions.name()
+                } else {
+                    Encounters.name()
+                },
+                (app.page == Encounters || plan && group)
+                    && app.encounters.row_results().any(|act| act.id == id),
+            ),
             On(Encounters)
-                if app.page == Sessions
-                    && app.sessions.agenda_open()
-                    && (app.encounters.group_open_in_plan()
-                        || app
-                            .encounters
-                            .group_discard_in_plan()
-                            .is_some_and(|act| act.id == id)) =>
+                if plan
+                    && (group
+                        || app.sessions.group_session == session
+                            && app
+                                .encounters
+                                .group_discard_in_plan()
+                                .is_some_and(|act| act.id == id)) =>
             {
                 (Sessions.name(), true)
             }
             On(Timeline) => (
                 Timeline.name(),
-                app.page == Timeline || app.page == Sessions && app.sessions.agenda_open(),
+                app.page == Timeline
+                    || plan && !group && app.timeline.shows_act(owner, session)
+                    || app.page == Sessions && !plan && app.sessions.event_act == Some(id)
+                    || app.page == Screen && pages::screen::shows_rest(root, id),
             ),
-            On(page) => (
-                page.name(),
-                app.page == page || page == Sessions && root.notes_beside(),
+            On(Sessions) => {
+                let here = (app.page == Sessions || root.notes_beside())
+                    && app.sessions.shown_owners()(owner);
+                let link = app.page == Timeline
+                    && app.timeline_page.selected.as_deref().is_some_and(|event| {
+                        owner == event_key(event)
+                            || app
+                                .sessions
+                                .acts
+                                .of(road_key(event))
+                                .is_some_and(|act| act.id == id)
+                    });
+                let app = &mut root.app;
+                let ended = app.encounters.run().filter(|run| run.ended());
+                let reward = app.page == Run
+                    && ended.is_some_and(|run| {
+                        let row = app.sessions.gv_run_rewards(&mut app.timeline, run.id());
+                        matches!(row, Ok(Some(RewardRow::Ready(row, _))) if row.undo == Some(id))
+                    });
+                let task = app.page == Screen
+                    && app
+                        .sessions
+                        .gv_explicit_play()
+                        .is_some_and(|note| owner == format!("scene-task:{note}"));
+                (Sessions.name(), here || link || reward || task)
+            }
+            On(World) => (
+                World.name(),
+                app.page == World && app.world_page.shows_act(owner),
             ),
+            Thread => (
+                World.name(),
+                world().is_some_and(|id| owner.contains(&id.to_string())),
+            ),
+            On(Library) => (
+                Library.name(),
+                app.page == Library && app.library.shows_act(owner),
+            ),
+            On(Settings) => (
+                Settings.name(),
+                app.page == Settings && app.settings_tab == SettingsTab::Recording,
+            ),
+            On(page) => (page.name(), app.page == page),
             Lookup => ("Lookup", app.lookup.drawn() && !app.lookup.on_trackers()),
+            WorldNote => (
+                "World",
+                app.page == World && app.world_page.reader.shows_act(owner, world()),
+            ),
+            LookupNote => (
+                "Lookup",
+                lookup().is_some() && app.lookup.reader.shows_act(owner, lookup()),
+            ),
+            NoteFile => {
+                let files = &app.world_page.files;
+                (
+                    "World",
+                    app.page == World && files.shows_act(owner, world(), true)
+                        || lookup().is_some() && files.shows_act(owner, lookup(), false),
+                )
+            }
             Trackers => ("Trackers", app.lookup.on_trackers() || app.page == Screen),
-            Board => ("Canvas", pages::canvas::shown(root)),
-            CampaignList => ("Settings", app.page == Settings),
+            History => (
+                "Trackers",
+                [world(), lookup()]
+                    .into_iter()
+                    .flatten()
+                    .any(|note| owner.starts_with(&note.to_string())),
+            ),
+            Board => (
+                "Canvas",
+                pages::canvas::shown(root) && root.pages.canvas.shown_owners()(owner),
+            ),
+            Property => (
+                "Canvas",
+                pages::canvas::shown(root) && pages::canvas::shows_property(root, owner),
+            ),
+            Fight => (
+                Run.name(),
+                app.page == Run || pages::run::strip_height(root).is_some(),
+            ),
+            CampaignList => (Settings.name(), account),
+            CampaignForm => {
+                let c = &app.campaigns;
+                let editing = c.editing().is_some_and(|id| owner == id.to_string());
+                let local = c.form_open && !c.import_open() && owner == "local";
+                (
+                    Settings.name(),
+                    account && (editing || local)
+                        || campaign(CampaignTab::Link) && editing && c.editing_active(),
+                )
+            }
+            InCampaign(tab) => {
+                let made = tab == CampaignTab::RunSettings
+                    && app.lookup.on_trackers()
+                    && app.encounters.made_rule().is_some_and(|act| act.id == id);
+                (Campaign.name(), campaign(tab) || made)
+            }
+            DraftReview => ("Discarded drafts", false),
         }
     }
 }
 
 enum Command {
-    Latest(ResultOrder),
-    Find(ResultOrder, bool, Option<(ResultOrder, String)>),
-    Take(ResultOrder, ResultOrder, Option<String>),
+    Find(bool, Option<Choice>),
+    Take(ResultOrder, bool, Option<String>),
 }
 
 impl Command {
     fn visit<W: ?Sized>(&mut self, owner: &mut W, store: fn(&mut W) -> &mut Acts<W>) {
         match self {
-            Self::Latest(last) => *last = (*last).max(store(owner).latest),
-            Self::Find(last, redo, found) => {
-                *found = store(owner)
-                    .next(*last, *redo)
-                    .map(|(id, words)| (id, words.to_owned()));
+            Self::Find(redo, found) => {
+                *found = store(owner).next(*redo).map(|(id, label, owner)| Choice {
+                    id,
+                    label: label.into(),
+                    owner: owner.into(),
+                });
             }
-            Self::Take(id, last, why) => *why = travel(owner, store, *id, Some(*last)),
+            Self::Take(id, _, why) => *why = travel(owner, store, *id, true),
+        }
+    }
+
+    fn fight(&mut self, run: &mut crate::encounter_run::Run) {
+        match self {
+            Self::Find(redo, found) => {
+                *found = run.next_action(*redo).map(|(id, label)| Choice {
+                    id,
+                    label: label.into(),
+                    owner: String::new(),
+                });
+            }
+            Self::Take(_, redo, why) => {
+                *why = run.travel(*redo).err();
+                run.error.clone_from(why);
+            }
         }
     }
 }
@@ -83,25 +230,25 @@ macro_rules! stores {
 stores! { |r, q|
     On(Screen) => q.visit(&mut r.app.screen, |s| &mut s.acts),
     On(Encounters) => q.visit(&mut r.app.encounters, |s| &mut s.acts),
-    On(Encounters) => q.visit(&mut r.app.encounters, |s| &mut s.open.row_acts),
-    On(Campaign) => q.visit(&mut r.app.encounters, |s| s.settings_acts()),
-    On(Run) => if let Some(run) = r.app.encounters.run_mut() {
-        q.visit(run, |s| &mut s.added)
+    Rows => q.visit(&mut r.app.encounters, |s| &mut s.open.row_acts),
+    InCampaign(CampaignTab::RunSettings) => q.visit(&mut r.app.encounters, |s| s.settings_acts()),
+    Fight => if let Some(run) = r.app.encounters.run_mut() {
+        q.fight(run)
     },
     On(Sessions) => q.visit(&mut r.app.sessions, |s| &mut s.acts),
-    On(World) => q.visit(&mut r.app.sessions, |s| &mut s.thread_acts),
+    Thread => q.visit(&mut r.app.sessions, |s| &mut s.thread_acts),
     On(Timeline) => q.visit(&mut r.app.timeline, |s| &mut s.acts),
     Trackers => q.visit(&mut r.app, |s| &mut s.tracker_events),
     Trackers => q.visit(&mut r.app.trackers, |s| &mut s.acts),
-    Trackers => q.visit(&mut r.app.trackers, |s| &mut s.deleted),
+    History => q.visit(&mut r.app.trackers, |s| &mut s.deleted),
     On(World) => q.visit(&mut r.app.world_page, |s| &mut s.acts),
-    On(World) => q.visit(&mut r.app.world_page.reader, |s| &mut s.acts),
-    On(World) => q.visit(&mut r.app.world_page.files, |s| &mut s.acts),
-    On(World) => q.visit(&mut r.pages.world.threads, |s| &mut s.acts),
+    WorldNote => q.visit(&mut r.app.world_page.reader, |s| &mut s.acts),
+    NoteFile => q.visit(&mut r.app.world_page.files, |s| &mut s.acts),
+    Thread => q.visit(&mut r.pages.world.threads, |s| &mut s.acts),
     Lookup => q.visit(&mut r.app.lookup, |s| &mut s.acts),
-    Lookup => q.visit(&mut r.app.lookup.reader, |s| &mut s.acts),
+    LookupNote => q.visit(&mut r.app.lookup.reader, |s| &mut s.acts),
     Board => q.visit(&mut r.pages.canvas, |s| &mut s.active.acts),
-    Board => if let Some(reader) = r.pages.canvas.property_reader() {
+    Property => if let Some(reader) = r.pages.canvas.property_reader() {
         q.visit(reader, |s| &mut s.acts)
     },
     On(Party) => q.visit(&mut r.app.party, |s| &mut s.acts),
@@ -110,12 +257,12 @@ stores! { |r, q|
     On(Library) => q.visit(&mut r.app as &mut crate::library::World, |s| &mut s.library().0.acts),
     On(Library) => q.visit(r, |s| &mut s.pages.library.added),
     CampaignList => q.visit(&mut r.app.campaigns, |s| &mut s.acts),
-    On(Settings) => q.visit(&mut r.app.campaigns, |s| &mut s.forms),
-    On(Campaign) => q.visit(&mut r.app.campaigns, |s| &mut s.links),
-    On(Campaign) => q.visit(&mut r.app.campaigns, |s| &mut s.packages),
-    On(Campaign) => q.visit(&mut r.app.campaign_content, |s| &mut s.acts),
+    CampaignForm => q.visit(&mut r.app.campaigns, |s| &mut s.forms),
+    InCampaign(CampaignTab::Link) => q.visit(&mut r.app.campaigns, |s| &mut s.links),
+    InCampaign(CampaignTab::Packages) => q.visit(&mut r.app.campaigns, |s| &mut s.packages),
+    InCampaign(CampaignTab::Packages) => q.visit(&mut r.app.campaign_content, |s| &mut s.acts),
     On(Settings) => q.visit(&mut r.app.processing, |s| &mut s.acts),
-    On(Settings) => q.visit(r, |s| &mut s.draft_review.acts),
+    DraftReview => q.visit(r, |s| &mut s.draft_review.acts),
 }
 
 #[derive(Default)]
@@ -134,12 +281,6 @@ impl SplatRoot {
     ) {
         let redo = keys::is(keys::AppKey::Redo, event, cx);
         if !redo && !keys::is(keys::AppKey::Undo, event, cx)
-            || self.app.page == Run
-                && self
-                    .app
-                    .encounters
-                    .run()
-                    .is_some_and(pages::run::is_running)
             || self.app.window_dialog_open()
             || super::dialog::any_open(window, cx)
             || super::field::typing(window)
@@ -162,34 +303,39 @@ impl SplatRoot {
     }
 
     fn step(&mut self, redo: bool, prior: Option<(ResultOrder, bool)>) -> Option<String> {
-        if self.app.party.reader.inventory.writing() || self.app.campaign_content.applying() {
+        let fight = self.app.page == Run
+            && self
+                .app
+                .encounters
+                .run()
+                .is_some_and(pages::run::is_running);
+        if !fight
+            && (self.app.party.reader.inventory.writing() || self.app.campaign_content.applying())
+        {
             return Some("The change is still being saved.".into());
         }
-        let mut command = Command::Latest(ResultOrder::default());
-        for (_, visit) in STORES {
-            visit(self, &mut command);
-        }
-        let Command::Latest(last) = command else {
-            unreachable!()
-        };
         let entries = STORES.iter().filter_map(|(site, visit)| {
-            let mut q = Command::Find(last, redo, None);
-            visit(self, &mut q);
-            let Command::Find(_, _, Some((id, label))) = q else {
+            if fight && !matches!(site, Fight) {
+                return None;
+            }
+            let mut command = Command::Find(redo, None);
+            visit(self, &mut command);
+            let Command::Find(_, Some(step)) = command else {
                 return None;
             };
-            Some((id, label, *site, *visit))
+            Some((step, *site, *visit))
         });
         let next = if redo {
-            entries.min_by_key(|e| e.0)
+            entries.min_by_key(|e| e.0.id)
         } else {
-            entries.max_by_key(|e| e.0)
+            entries.max_by_key(|e| e.0.id)
         };
         let verb = if redo { "redo" } else { "undo" };
-        let Some((id, label, site, visit)) = next else {
+        let Some((step, site, visit)) = next else {
             return Some(format!("Nothing more to {verb}."));
         };
-        let (where_, here) = site.location(self, id);
+        let (where_, here) = site.location(self, &step);
+        let Choice { id, label, .. } = step;
         if !here && prior != Some((id, redo)) {
             self.undo.armed = Some((id, redo));
             return Some(format!("{where_} · {label} Press again to {verb}."));
@@ -203,13 +349,15 @@ impl SplatRoot {
                     return None;
                 }
             }
-            On(World) | Lookup | Board => pages::world::protect(self),
+            On(World) | Thread | WorldNote | NoteFile | Lookup | LookupNote | Board | Property => {
+                pages::world::protect(self)
+            }
             Trackers => {
                 pages::trackers::keep_place(self);
             }
             _ => {}
         }
-        let mut command = Command::Take(id, last, None);
+        let mut command = Command::Take(id, redo, None);
         visit(self, &mut command);
         let Command::Take(_, _, why) = command else {
             unreachable!()

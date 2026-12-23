@@ -162,10 +162,28 @@ impl Tone {
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ResultOrder(u64);
 
+thread_local! {
+    static LATEST: std::cell::Cell<ResultOrder> = const { std::cell::Cell::new(ResultOrder(0)) };
+}
+
 impl ResultOrder {
-    pub(crate) fn issue() -> Self {
+    /// Reserve a place before a delayed write. Only a confirmed step ends Redo.
+    pub fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub fn step() -> Self {
+        Self::issue().publish()
+    }
+
+    pub(crate) fn publish(self) -> Self {
+        LATEST.set(self.max(Self::latest()));
+        self
+    }
+
+    pub fn latest() -> Self {
+        LATEST.get()
     }
 }
 

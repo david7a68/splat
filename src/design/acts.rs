@@ -53,8 +53,6 @@ pub struct Acts<W: ?Sized> {
     here: Vec<Act<W>>,
     campaign: Option<Uuid>,
     open: String,
-    /// Survives even when the step ends before the next key press.
-    pub latest: ResultOrder,
     ended: ResultOrder,
 }
 
@@ -64,7 +62,6 @@ impl<W: ?Sized> Default for Acts<W> {
             here: Vec::new(),
             campaign: None,
             open: String::new(),
-            latest: ResultOrder::default(),
             ended: ResultOrder::default(),
         }
     }
@@ -97,7 +94,13 @@ impl<W: ?Sized> Acts<W> {
 
     /// A result with no Undo.
     pub fn say(&mut self, object: impl ToString, words: impl Into<String>) {
-        self.push(object.to_string(), words.into(), Kind::UntilChanged, None);
+        self.push(
+            ResultOrder::issue(),
+            object.to_string(),
+            words.into(),
+            Kind::UntilChanged,
+            None,
+        );
     }
 
     /// A one-way Undo that expires when the owner reports a change.
@@ -108,7 +111,19 @@ impl<W: ?Sized> Acts<W> {
         label: impl Into<String>,
         undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
+        self.done_at(ResultOrder::issue(), object, words, label, undo);
+    }
+
+    pub fn done_at(
+        &mut self,
+        id: ResultOrder,
+        object: impl ToString,
+        words: impl Into<String>,
+        label: impl Into<String>,
+        undo: impl FnMut(&mut W) -> Result<(), String> + 'static,
+    ) {
         self.push(
+            id.publish(),
             object.to_string(),
             words.into(),
             Kind::UntilChanged,
@@ -135,12 +150,24 @@ impl<W: ?Sized> Acts<W> {
         label: impl Into<String>,
         swap: impl FnMut(&mut W) -> Result<(), String> + 'static,
     ) {
-        self.done(object, words, label, swap);
+        self.swap_at(ResultOrder::issue(), object, words, label, swap);
+    }
+
+    pub fn swap_at(
+        &mut self,
+        id: ResultOrder,
+        object: impl ToString,
+        words: impl Into<String>,
+        label: impl Into<String>,
+        swap: impl FnMut(&mut W) -> Result<(), String> + 'static,
+    ) {
+        self.done_at(id, object, words, label, swap);
         self.here.last_mut().unwrap().kind = Kind::Swap;
     }
 
     fn push(
         &mut self,
+        id: ResultOrder,
         object: String,
         words: String,
         kind: Kind,
@@ -148,19 +175,16 @@ impl<W: ?Sized> Acts<W> {
     ) {
         self.changed(&object);
         self.changed(REFUSED);
-        let id = ResultOrder::issue();
-        if step.is_some() {
-            self.latest = id;
-            if let Some((at, _)) = self
+        if step.is_some()
+            && let Some((at, _)) = self
                 .here
                 .iter()
                 .enumerate()
                 .rev()
                 .filter(|(_, a)| a.run.is_some() && a.refused.is_none())
                 .nth(99)
-            {
-                self.here.remove(at);
-            }
+        {
+            self.here.remove(at);
         }
         let (undo, run) = step.unzip();
         self.here.push(Act {
@@ -274,8 +298,7 @@ impl<W: ?Sized> Acts<W> {
 
     /// An unrecorded edit ends keyboard travel past it. The owner still checks its buttons.
     pub fn end_steps(&mut self) {
-        self.ended = ResultOrder::issue();
-        self.latest = self.ended;
+        self.ended = ResultOrder::step();
     }
 
     pub fn remove_offer(&mut self, object: &str, label: &str) {
@@ -285,7 +308,8 @@ impl<W: ?Sized> Acts<W> {
     }
 
     /// A new step in any store ends the old Redo branch, even if it has since gone.
-    pub fn next(&mut self, latest: ResultOrder, redo: bool) -> Option<(ResultOrder, &str)> {
+    pub fn next(&mut self, redo: bool) -> Option<(ResultOrder, &str, &str)> {
+        let latest = ResultOrder::latest();
         self.here.retain_mut(|a| {
             a.button
                 .take_if(|b| b.back.is_some_and(|last| last < latest));
@@ -302,7 +326,13 @@ impl<W: ?Sized> Acts<W> {
                     Some(b) if redo && a.back.is_none() => Some(b.id),
                     _ => (a.back.is_some() == redo).then_some(a.id),
                 };
-                id.map(|id| (id, if id == a.id { a.words.as_str() } else { words }))
+                id.map(|id| {
+                    (
+                        id,
+                        if id == a.id { a.words.as_str() } else { words },
+                        a.owner.as_deref().unwrap_or(&a.object),
+                    )
+                })
             });
         if redo {
             steps.min_by_key(|s| s.0)
@@ -318,15 +348,15 @@ pub fn undo<W: ?Sized>(
     acts: impl Fn(&mut W) -> &mut Acts<W>,
     id: ResultOrder,
 ) -> Option<String> {
-    travel(world, acts, id, None)
+    travel(world, acts, id, false)
 }
 
-/// The key supplies the latest step across all stores. The button supplies no ticket limit.
+/// A key moves an existing step. A named button can take a step out of order.
 pub fn travel<W: ?Sized>(
     world: &mut W,
     acts: impl Fn(&mut W) -> &mut Acts<W>,
     id: ResultOrder,
-    latest: Option<ResultOrder>,
+    by_key: bool,
 ) -> Option<String> {
     let act = acts(world)
         .here
@@ -337,7 +367,7 @@ pub fn travel<W: ?Sized>(
     let why = run(world).err();
     let acts = acts(world);
     if !swap && why.is_none() {
-        acts.latest = ResultOrder::issue();
+        ResultOrder::step();
         acts.here.retain(|a| a.id != original);
         return None;
     }
@@ -354,20 +384,20 @@ pub fn travel<W: ?Sized>(
     act.refused = why.clone();
     if why.is_some() {
         act.dismissed = false;
-    } else if let Some(latest) = latest {
+    } else if by_key {
         let back = match &mut act.button {
             Some(b) if b.id == id => &mut b.back,
             _ => &mut act.back,
         };
-        *back = back.is_none().then_some(latest);
+        *back = back.is_none().then(ResultOrder::latest);
     } else {
-        acts.latest = ResultOrder::issue();
+        let ticket = ResultOrder::step();
         // The button on a failed Redo or inverse retries the move back to applied.
         if act.back.take().is_some() || act.button.as_ref().is_some_and(|b| b.back.is_none()) {
             act.button = None;
         } else {
             act.button = Some(Ticket {
-                id: acts.latest,
+                id: ticket,
                 back: None,
             });
         }
@@ -421,16 +451,16 @@ mod tests {
         undo(&mut w, |w| &mut w.acts, a);
         let mut states = Vec::new();
         for redo in [false, false, false, true, true, true, false] {
-            let last = w.acts.latest;
-            if let Some((id, _)) = w.acts.next(last, redo) {
-                travel(&mut w, |w| &mut w.acts, id, Some(last));
+            if let Some((id, ..)) = w.acts.next(redo) {
+                travel(&mut w, |w| &mut w.acts, id, true);
             }
             states.push(w.names.concat());
             w.acts.say("notice", "Ready.");
         }
-        w.acts.done("C", "", "C", |_| Ok(()));
-        w.acts.changed("C");
-        let dead = w.acts.next(w.acts.latest, true).is_none();
+        let mut other = World::default();
+        other.acts.done("C", "", "C", |_| Ok(()));
+        drop(other);
+        let dead = w.acts.next(true).is_none();
         let order = ["BA", "A", "", "A", "AB", "B", "BA"];
         assert!(states == order && dead, "ticket order and dead Redo");
     }
