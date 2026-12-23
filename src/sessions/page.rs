@@ -235,6 +235,9 @@ pub struct Sessions {
     pub places: BTreeMap<Uuid, play::SessionPlace>,
     /// The sessions whose play ended while Splat was open.
     ended: std::collections::HashSet<Uuid>,
+    /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
+    /// and play of another session ends it.
+    deleted_play: Option<play::Resume>,
     reopened_run: Option<play::ReopenedRun>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,
@@ -667,7 +670,7 @@ impl Sessions {
         self.refresh_recordings();
     }
 
-    fn destination(&self) -> Option<Option<Uuid>> {
+    pub(super) fn destination(&self) -> Option<Option<Uuid>> {
         match self.events_to {
             EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
             EventTarget::Playing(id) => Some(Some(id)),
@@ -686,7 +689,7 @@ impl Sessions {
         self.latest_destination()
     }
 
-    fn latest_destination(&self) -> Option<Uuid> {
+    pub(super) fn latest_destination(&self) -> Option<Uuid> {
         let first = || self.notes.first().map(|note| note.id);
         let today = self.days.get(&crate::hermetic::today()).copied();
         let id = today.or_else(first)?;

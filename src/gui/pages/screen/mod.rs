@@ -668,7 +668,7 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         Some((words, blocked, [resume, end])) => (Some(words), blocked, vec![resume, end]),
         None => (None, None, Vec::new()),
     };
-    let prepared = root.app.sessions.gv_list_playing();
+    let prepared = root.app.sessions.gv_opens_with();
     let prepared = prepared.filter(|_| last.is_none()).and_then(|id| {
         let note = root.app.sessions.gv_note_of(id)?;
         Some((id, note.label(), note.date.clone()))

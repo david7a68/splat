@@ -1,6 +1,6 @@
 //! The session in play: where its events go, and the place that a restart leaves for the DM.
 //! A saved place never starts play. Only the DM can accept it.
-use super::{Book, EventTarget, FolderFault, Sessions};
+use super::{Book, EventTarget, FolderFault, Form, Sessions, View};
 use serde::{Deserialize, Serialize};
 use splat_content_ui::note_draft::Refused;
 use splat_content_ui::note_template::Date;
@@ -71,7 +71,7 @@ impl Sessions {
     }
 
     /// The one place where a session goes in play or out of it.
-    fn remember(&mut self, choice: Option<Resume>) {
+    pub(super) fn remember(&mut self, choice: Option<Resume>) {
         let Some(campaign) = &self.campaign else {
             return;
         };
@@ -79,6 +79,7 @@ impl Sessions {
         let last = match choice {
             Some(resume) => {
                 self.acts.changed(PLAY);
+                self.deleted_play = None;
                 self.places.insert(campaign.id, SessionPlace { resume })
             }
             None => self.places.remove(&campaign.id),
@@ -193,12 +194,21 @@ impl Sessions {
         self.place().filter(|_| self.explicit_play().is_none())
     }
 
-    /// The session that the pages show until the DM opens one. Play that waits comes first, also
-    /// when its file is gone.
+    /// The session that the Session page, the DM screen and the Notes panel show until the DM opens
+    /// one: play, also when it waits and its file is gone, then the form that the last run left
+    /// open, then the session of today or the newest.
     pub(super) fn opens_with(&self) -> Option<Uuid> {
-        let waits = self.resume_offer().map(|place| place.session);
-        let first = || self.notes.first().map(|note| note.id);
-        waits.or_else(|| self.current()).or_else(first)
+        let here = |id: &Uuid| self.place_of(*id).is_some();
+        let play = self.place().map(|place| place.session);
+        let play = play.filter(|id| self.explicit_play().is_none() || here(id));
+        let form = self.form.as_ref().filter(|form| form.recovered);
+        let form = form.and_then(Form::owner).filter(here);
+        play.or(form).or_else(|| self.latest_destination())
+    }
+
+    pub fn gv_opens_with(&mut self) -> Option<Uuid> {
+        self.note_places();
+        self.opens_with()
     }
 
     pub fn keep_section(&mut self, session: Uuid, section: Section) {
@@ -268,11 +278,6 @@ impl Sessions {
         if self.resume_offer() != Some(offer) {
             return Err("This play ended or moved to another session.".to_owned());
         }
-        if self.form.is_some() {
-            self.refresh();
-        } else {
-            self.scan_folder();
-        }
         // Resume in the Notes panel goes on in that panel.
         let notes = self.notes_open;
         let resumed = self.play_at(offer);
@@ -284,10 +289,19 @@ impl Sessions {
     fn play_at(&mut self, place: &Resume) -> Result<(), String> {
         const NOT_OPEN: &str = "Splat could not open this session.";
         let id = place.session;
+        // The session shows first, so that the answer stands with it. A form with words stays open.
+        self.view = View::Notes;
+        self.form.take_if(|form| !form.changed());
+        match self.form {
+            Some(_) => self.refresh(),
+            None => self.scan_folder(),
+        }
+        if self.place_of(id).is_some() {
+            self.select(Some(id));
+        }
         if let Some(reason) = self.resume_blocked(id) {
             return Err(reason.to_owned());
         }
-        self.select(Some(id));
         let draft = self.draft.as_mut().filter(|_| self.selected == Some(id));
         let ready = draft.ok_or(NOT_OPEN)?.check_for_act(id);
         ready.map_err(|why| match why {

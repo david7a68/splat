@@ -2725,12 +2725,17 @@ note stays.
 
 The campaign keeps the last session and live section. After a restart that session opens, still **In play**,
 on the Session page, the DM screen and in the Notes panel. It comes before a form that the last run left open:
-the form stays a draft, and a line at the foot of the page leads back to it. **Resume session** and **End
-play** stand in the header, in the play bar, on the DM screen with no grid and in the Notes panel, which shows
-no other session while the offer waits. No new work goes to the session in play until the DM accepts. When the
-note is missing, unreadable, or in two files, the offer stands in its place and says why it must wait. When
-**Resume session** does nothing, the page says why. The live section follows a renamed heading. When its
-heading is gone or repeated, the DM chooses the section again.
+the form stays a draft, and a line at the foot of the page leads back to it. When no play waits, the three
+show the session whose form was left open, else the session of today or the newest. **Resume session** and
+**End play** stand in the header, in the play bar, on the DM screen with no grid and in the Notes panel, which
+shows no other session while the offer waits. No new work goes to the session in play until the DM accepts.
+When the note is missing, unreadable, or in two files, the offer stands in its place and says why it must
+wait. **Resume session** shows its session first: it closes **Templates**, and a form without changes. When it
+then does nothing, the page says why. The live section follows a renamed heading. When its heading is gone or
+repeated, the DM chooses the section again.
+
+The offer ends with **Resume session**, with **End play** or when another session is played. A delete of the
+session takes the offer away, and the Undo of the delete puts it back.
 
 The destination of new events is the session in play, else the highest-numbered session of today, else the
 newest. When it is not the open note, a line says where events go, with a button that opens that session.

@@ -422,9 +422,12 @@ impl Sessions {
             self.selected = None;
             self.scenes = Default::default();
             self.refresh();
-            // Also play that waits for the DM: no session is left to resume.
-            let played = self.place().is_some_and(|place| place.session == id);
-            if played && self.gv_note_of(id).is_none() {
+            let waits = self.resume_offer().filter(|place| place.session == id);
+            let waits = waits.filter(|_| self.place_of(id).is_none()).cloned();
+            if waits.is_some() {
+                self.remember(None);
+                self.deleted_play = waits;
+            } else if self.explicit_play() == Some(id) && self.gv_note_of(id).is_none() {
                 self.gv_end_play();
             }
             self.select(next);
@@ -445,6 +448,10 @@ impl Sessions {
                         sessions.scene_drafts.undo(scene);
                     }
                     if sessions.place_of(id).is_some() {
+                        let waits = &mut sessions.deleted_play;
+                        if let Some(waits) = waits.take_if(|place| place.session == id) {
+                            sessions.remember(Some(waits));
+                        }
                         sessions.select(Some(id));
                     }
                     back

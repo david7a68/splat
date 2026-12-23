@@ -322,7 +322,7 @@ pub(super) fn jump_to_heading(
 
 /// The empty DM screen names a prepared session. Never follow a later change of destination.
 pub(crate) fn play_prepared(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
-    if root.app.sessions.gv_list_playing() != Some(id) {
+    if root.app.sessions.gv_opens_with() != Some(id) {
         return;
     }
     let sessions = &mut root.app.sessions;

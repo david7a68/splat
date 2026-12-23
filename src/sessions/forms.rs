@@ -14,6 +14,9 @@ pub struct Form {
     pub template: String,
     #[serde(skip)]
     pub error: Option<String>,
+    /// The last run left it open, and the DM has not left it since.
+    #[serde(skip)]
+    pub(super) recovered: bool,
     opened: [String; 4],
 }
 
@@ -46,6 +49,7 @@ impl Form {
             date,
             template,
             error: None,
+            recovered: false,
             opened: Default::default(),
         };
         form.opened = form.words().map(str::to_owned);
@@ -170,8 +174,11 @@ impl Sessions {
     }
 
     pub fn leave_form(&mut self) {
-        self.other_forms
-            .extend(self.form.take().filter(Form::changed));
+        let form = self.form.take().filter(Form::changed);
+        self.other_forms.extend(form.map(|form| Form {
+            recovered: false,
+            ..form
+        }));
     }
 
     fn resume_form(&mut self, session: Option<Uuid>) -> bool {
@@ -391,7 +398,8 @@ impl Sessions {
             drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
         if let Some((active, others)) = work {
             self.other_forms = others;
-            if let Some(form) = active {
+            if let Some(mut form) = active {
+                form.recovered = true;
                 let owner = form.owner();
                 if let Some(id) = owner.filter(|id| self.place_of(*id).is_some()) {
                     self.select(Some(id));
@@ -419,16 +427,17 @@ impl Sessions {
             return;
         };
         let gone = self.place_of(waits).is_none();
-        if let Some(form) = (self.form).take_if(|form| gone || form.owner() != Some(waits)) {
+        let form = self.form.as_ref();
+        if let Some(form) = form.filter(|form| gone || form.owner() != Some(waits)) {
             let owner = form.owner();
             self.acts
                 .say(form_key(owner), form.close_line(&form.label()));
+            self.leave_form();
             self.acts.owned_by(super::files::EACH_PAGE);
             self.acts.offer("Continue editing", move |sessions| {
                 sessions.keep_editing(CloseWork::Form(owner));
                 sessions.asks.push(Ask::SessionsPage);
             });
-            self.other_forms.push(form);
         }
         self.select(Some(waits));
     }
