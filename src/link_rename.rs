@@ -146,7 +146,7 @@ impl Renames<'_> {
         }
         let marks = Marks::of(words);
         let place = Place { path, key: None };
-        let mut edits = link_edits(words, &marks.without_links(), |name| {
+        let mut edits = link_edits(words, &marks.without_links(), |_, name| {
             asked.link(To::Name(None, name.to_owned()), (self.link)(place, name))
         });
         if let Some(markdown) = self.markdown {
@@ -170,9 +170,19 @@ impl Renames<'_> {
                 let key = Some(key.as_deref().unwrap_or_default());
                 let mut marks = Marks::default();
                 marks.read(line, line.len() - line.trim_start().len()..line.len());
-                let found = link_edits(line, &marks.without_links(), |name| {
-                    let to = To::Name(key.map(str::to_owned), name.to_owned());
-                    asked.link(to, (self.link)(Place { path, key }, name))
+                let found = link_edits(line, &marks.without_links(), |at, name| {
+                    // YAML has two apostrophes for one in such a value.
+                    let quoted = in_apostrophes(&line[..at]);
+                    let name = match quoted {
+                        true => name.replace("''", "'"),
+                        false => name.to_owned(),
+                    };
+                    let follows = (self.link)(Place { path, key }, &name);
+                    let new = asked.link(To::Name(key.map(str::to_owned), name), follows)?;
+                    Some(match quoted {
+                        true => new.replace('\'', "''"),
+                        false => new,
+                    })
                 });
                 let moved = |(at, new): Edit| (start + at.start..start + at.end, new);
                 edits.extend(found.into_iter().map(moved));
@@ -255,7 +265,7 @@ impl Marks {
 fn link_edits(
     words: &str,
     skip: &[Range<usize>],
-    mut new_name: impl FnMut(&str) -> Option<String>,
+    mut new_name: impl FnMut(usize, &str) -> Option<String>,
 ) -> Vec<Edit> {
     let escaped = |at: usize| {
         let before = words[..at].bytes().rev();
@@ -278,7 +288,7 @@ fn link_edits(
                 let name = target.split('#').next().unwrap_or_default();
                 let at = start + at.start + 2 + (name.len() - name.trim_start().len());
                 let name = name.trim();
-                edits.extend(new_name(name).map(|new| (at..at + name.len(), new)));
+                edits.extend(new_name(at, name).map(|new| (at..at + name.len(), new)));
             }
             start += line.len();
         }
@@ -287,12 +297,27 @@ fn link_edits(
     edits
 }
 
+/// Whether the words after `before` stand in a `'…'` value of the properties.
+fn in_apostrophes(before: &str) -> bool {
+    let (mut open, mut last) = (None, ' ');
+    for c in before.chars() {
+        match open {
+            Some(quote) if c == quote && (quote == '\'' || last != '\\') => open = None,
+            None if matches!(c, '\'' | '"') && !last.is_alphanumeric() => open = Some(c),
+            _ => {}
+        }
+        last = c;
+    }
+    open == Some('\'')
+}
+
 /// The words with another name in each `[[link]]` that `new_name` changes, and how many it changed.
 pub fn rename_links_with(
     words: &str,
-    new_name: impl FnMut(&str) -> Option<String>,
+    mut new_name: impl FnMut(&str) -> Option<String>,
 ) -> (String, usize) {
-    let edits = link_edits(words, &Marks::of(words).without_links(), new_name);
+    let skip = Marks::of(words).without_links();
+    let edits = link_edits(words, &skip, |_, name| new_name(name));
     (with_edits(words, &edits), edits.len())
 }
 
@@ -734,14 +759,30 @@ mod tests {
 
     #[test]
     fn properties_that_would_not_read_stay_and_markdown_links_follow_the_file() {
-        let rule = by_name("Old", "Rook's");
-        let note = "---\nrelated: '[[Old]]'\n---\nSee [[Old]].\n";
+        let note = "---\nrelated: ['[[Old]]'\n---\nSee [[Old]].\n";
+        let rule = by_name("Old", "New");
         let renamed = renamed_in(note, "A.md", names(&rule));
         assert_eq!(
             (&*renamed.asked.stays, renamed.count),
             (&[PROPERTIES_STAY.into()][..], 1)
         );
-        assert_eq!(renamed.text, note.replace("See [[Old]]", "See [[Rook's]]"));
+        assert_eq!(renamed.text, note.replace("See [[Old]]", "See [[New]]"));
+        // YAML writes an apostrophe twice in `'…'` and one time elsewhere.
+        let note = |name: &str, twice: &str| {
+            format!(
+                "---\na: ['It''s [[{twice}]]', \"[[{name}|Ann's]]\"]\nb: Ann's [[{name}]]\n---\nSee [[{name}]].\n"
+            )
+        };
+        let (old, new) = (note("Rook's", "Rook''s"), note("Lee's Inn", "Lee''s Inn"));
+        for (from, to, before, after) in [
+            ("Rook's", "Lee's Inn", &old, &new),
+            ("Rook's", "Lee", &old, &note("Lee", "Lee")),
+            ("Lee", "Rook's", &note("Lee", "Lee"), &old),
+        ] {
+            let rule = by_name(from, to);
+            let renamed = renamed_in(before, "A.md", names(&rule));
+            assert_eq!((&renamed.text, renamed.count), (after, 4));
+        }
         let markdown = |_: &str, to: &str, angled: bool| {
             let leads = to.split('#').next() == Some("Places/Old.md");
             Ok(leads.then(|| to.replace("Old", &encoded("Gull (old)", angled))))
