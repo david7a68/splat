@@ -81,6 +81,8 @@ impl Scroller for ListState {
 pub struct ListPlaces {
     places: Places,
     laid: HashMap<&'static str, usize>,
+    /// Only the current order of each measured list. Search history keeps a single row per view.
+    orders: HashMap<&'static str, Vec<RowKey>>,
 }
 
 impl ListPlaces {
@@ -111,8 +113,24 @@ impl ListPlaces {
         state.splice(removed, inserted);
     }
 
-    pub fn rebuilt(&mut self, key: &PlaceKey) {
-        self.places.rebuilt(key);
+    pub fn measured(
+        &mut self,
+        key: &PlaceKey,
+        scroll: &ListState,
+        rebuilt: bool,
+        rows: impl Iterator<Item = RowKey>,
+    ) {
+        let order = self.orders.entry(key.list()).or_default();
+        if rebuilt {
+            let new: Vec<_> = rows.collect();
+            self.places.rebuilt(key, order, &new);
+            *order = new;
+        }
+        let top = || scroll.top(None);
+        let row = |at: usize| order.get(at).copied();
+        if let Some((index, within)) = self.places.keep(key, top, order.len(), row) {
+            scroll.show(index, within, None);
+        }
     }
 
     pub fn forget(&mut self, key: &PlaceKey) {
