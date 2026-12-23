@@ -2316,8 +2316,9 @@ mod tests {
         }
         let external = fs::read(&path).unwrap();
         let mut broken: serde_json::Value = serde_json::from_slice(&external).unwrap();
-        // A fight from before the campaign's rule for monsters at 0 HP has neither of its fields.
-        // It goes on as it was: the dead keep their turns, also one that dies now.
+        // A fight from before the campaign's rule for monsters at 0 HP has neither of its fields,
+        // and no count of the round. It goes on as it was: the dead keep their turns, also one that
+        // dies now.
         let mut old = broken.clone();
         let rule = old["initiative"].as_object_mut().unwrap();
         assert!(
@@ -2327,7 +2328,8 @@ mod tests {
         for row in old["state"]["participants"].as_array_mut().unwrap() {
             row.as_object_mut().unwrap().remove("out_at_zero");
         }
-        assert_ne!(old, broken);
+        let count = old["state"].as_object_mut().unwrap().remove("count");
+        assert_eq!(count, Some(15.into()));
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
         let mut old = Run::open(&path, campaign).unwrap();
         for hurt in [false, true] {
@@ -3690,6 +3692,86 @@ mod tests {
         let at = run.state().order[run.state().cursor];
         run.play(Command::Presence(at, true));
         assert_eq!(run.current(), Some(at));
+    }
+
+    /// Each count is said one time in a round, from the highest, whatever the DM changes in it.
+    #[test]
+    fn a_round_says_each_count_once() {
+        use Command::{Begin, Damage, Health, Initiative as Total, Next, Presence};
+        const COUNTS: [i64; 10] = [30, 25, 22, 20, 17, 15, 12, 10, 7, 3];
+        let a_to = |total| Total(0, Some(total));
+        let b_to = |total| Total(1, Some(total));
+        let c_to = |total| Total(2, Some(total));
+        let late = |total| Command::Join(guard_group("Late", 1), Some(total), Joins::Group);
+        let absent = |row| Presence(row, false);
+        let dead = || Health(0, Some(0), Some(20));
+        // A has 25, B 20, C 15 and D 10. The DM makes the changes in the setup (0), on the turn of
+        // A (1) or on the turn of B (2).
+        let cases: [(&str, usize, Vec<Command>); 22] = [
+            ("no change", 1, vec![]),
+            ("below nobody", 1, vec![a_to(22)]),
+            ("below one", 1, vec![a_to(17)]),
+            ("below two", 1, vec![a_to(12)]),
+            ("below all", 1, vec![a_to(5)]),
+            ("above, below the first", 2, vec![b_to(23)]),
+            ("above all", 2, vec![b_to(28)]),
+            ("down and up", 1, vec![a_to(5), a_to(21)]),
+            ("past a dead one", 1, vec![Damage(1, 99), a_to(17)]),
+            ("past an absent one", 1, vec![absent(1), a_to(17)]),
+            ("past both", 1, vec![absent(1), Damage(2, 99), a_to(12)]),
+            ("another goes up", 2, vec![c_to(23)]),
+            ("another goes down", 1, vec![b_to(5)]),
+            ("arrival above", 2, vec![late(22)]),
+            ("arrival below", 2, vec![late(17)]),
+            ("absent below", 2, vec![late(17), absent(4)]),
+            ("down, arrival above", 2, vec![b_to(5), late(22)]),
+            ("down, absent above", 2, vec![b_to(5), late(22), absent(4)]),
+            ("the current one goes", 2, vec![b_to(12), absent(1)]),
+            ("the current one dies", 2, vec![Damage(1, 99)]),
+            ("begin with a dead one", 0, vec![dead()]),
+            ("begin with two out", 0, vec![dead(), absent(1)]),
+        ];
+        // Undo takes the act back whole, and Redo does the same act.
+        fn act(run: &mut Run, command: Command, case: &str) {
+            let before = json(run);
+            run.play(command);
+            let after = json(run);
+            run.undo();
+            assert_eq!(json(run), before, "{case}: Undo");
+            run.redo();
+            assert_eq!(json(run), after, "{case}: Redo");
+        }
+        for (case, played, changes) in cases {
+            let four = rows_of(vec![creature(); 4]);
+            let mut run = Run::new(Uuid::new_v4(), "Round".into(), four, String::new()).unwrap();
+            for command in [a_to(25), b_to(20), c_to(15), Total(3, Some(10))] {
+                run.play(command);
+            }
+            // D has the reminders, and no case changes it.
+            for (letter, count) in ('a'..).zip(COUNTS) {
+                run.play(Command::Condition(3, format!("Bell {letter} at {count}")));
+            }
+            let start = run.log_len();
+            for command in [Begin, Next].into_iter().take(played).chain(changes) {
+                act(&mut run, command, case);
+            }
+            if played == 0 {
+                act(&mut run, Begin, case);
+            }
+            while run.state().round == 1 {
+                act(&mut run, Next, case);
+            }
+            let said: Vec<i64> = run.state().log[start..]
+                .iter()
+                .flat_map(|line| line.split("Bell ").skip(1))
+                .map(|bell| bell[5..].split('.').next().unwrap().parse().unwrap())
+                .collect();
+            // The first turn of round 2 also says the counts above it.
+            let first = run.row(run.current().unwrap()).initiative.unwrap();
+            let above = COUNTS.into_iter().filter(|count| *count > first);
+            let expected = Vec::from_iter(COUNTS.into_iter().chain(above));
+            assert_eq!(said, expected, "{case}");
+        }
     }
 
     #[test]

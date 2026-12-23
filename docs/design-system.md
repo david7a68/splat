@@ -2660,6 +2660,9 @@ and its reason.
 | `at 20` | A reminder when the turn passes that count |
 | `, start of turn`, `, end of Mara’s turn` | The turn that moves the rounds, uses or recharge. With no time it covers one turn |
 
+The round keeps the count that it reached (`State::count`). It only falls in a round, so each count is said one
+time, whatever the DM does to the totals. A count above the first creature is said with the first turn.
+
 An official condition's name with a time is that condition with a count. One state machine moves an effect:
 `effect::Time` holds its states and `Effect::step` is its one move function. A stat block gives its own counters
 when the creature joins (`effect::from_stat_block`): legendary actions and each `(Recharge X–Y)`, which come
