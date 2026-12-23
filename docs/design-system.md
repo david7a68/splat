@@ -1801,6 +1801,8 @@ When a press on a value or an action in Trackers, or its Undo, changes the notic
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
 below the list. The room ends as the DM scrolls, searches or presses Ctrl+T.
 
+Ctrl+Z takes back one tracker press. Ctrl+Shift+Z restores the same entries, rolls and result.
+An event made with `Add to Timeline` has its own Undo. Taking back the press leaves that event in place.
 An act's result says what changed (`Bell for Party changed to 1. First bell is due.`) and has its Undo. It
 offers `Show notice` when it raised one, and `Add to Timeline`, then `Show event` and `Undo add` while the
 event is there. An act records nothing when the rule note, `Trackers.md` or the campaign day changed since

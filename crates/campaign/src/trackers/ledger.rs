@@ -435,6 +435,9 @@ pub fn commit(
     let before = read_bytes(path).map_err(not_read)?;
     let ledger = parse_bytes(before.as_deref()).map_err(not_read)?;
     let op = build(&ledger)?;
+    if before.is_none() && matches!(op, Op::Restore(_)) {
+        return Err(LEDGER_CHANGED.into());
+    }
     let next = ledger.apply(&op)?;
     let old = String::from_utf8_lossy(before.as_deref().unwrap_or_default());
     let text = next.render(&old).map_err(not_saved)?;

@@ -337,7 +337,9 @@ edit.
 Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
 result in Trackers or on the DM screen to record it as a Major event. You
 can edit the result in the event's Notes. Use **Undo** on a result to reverse
-that action while Splat is open. If later changes depend on it, select
+that action while Splat is open. Ctrl+Z takes back one press at a time.
+Ctrl+Shift+Z restores the same numbers and rolls. A separate Timeline event
+stays until you undo its own addition. If later changes depend on an action, select
 **Review delete…** to see them, then **Cancel** or **Delete together**. To remove
 an older action, open the tracker's history in its house-rule note. Press
 Escape to return to the tracker.

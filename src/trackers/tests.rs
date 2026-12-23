@@ -191,6 +191,10 @@ fn a_race_runs_between_fights() {
         roll(t, 0);
         assert!(said(t).contains(&format!(" on Rival Track for {name}: ")));
     }
+    let rolled = (t.ledger.clone(), said(t));
+    assert_eq!(undo_act(t, "Rival Track roll"), None);
+    assert_eq!(redo_act(t), None);
+    assert_eq!((t.ledger.clone(), said(t)), rolled, "no new roll on Redo");
     // Only the latest roll of a turn can go, and a deleted one comes back only to its own turn.
     let words = "Undo or delete “Rival Track roll” first.";
     assert_eq!(undo_oldest(t, "Rival Track roll").as_deref(), Some(words));
@@ -547,6 +551,17 @@ fn a_definition_must_fit_its_trackers() {
 #[test]
 fn each_write_path_of_the_ledger_holds() {
     let mut race = race();
+    press(&mut race.trackers, "race_clock", None, "Enter room");
+    assert_eq!(undo_act(&mut race.trackers, "Enter room"), None);
+    fs::remove_file(race.ledger_file()).unwrap();
+    assert_eq!(
+        redo_act(&mut race.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert!(
+        !race.ledger_file().exists(),
+        "Redo did not recreate a moved file"
+    );
     // Press: the act is applied to the file as it is now, with another program's entry.
     let outside = "---\ntrackers_version: 1\nchanges:\n- id: c-0b51de00\n  tracker: favor\n  add: 2\n  why: Typed in Obsidian\n---\n";
     race.write_file(outside);

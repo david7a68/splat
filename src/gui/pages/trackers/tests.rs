@@ -707,6 +707,7 @@ fn quick_actions_amounts_and_values() {
         (count + 1, 0)
     );
     shell.expect_contains("stays on the Timeline.");
+    shell.capture("trackers__undo-keeps-event__1200x800");
     shell.press("ctrl-shift-z");
     assert_eq!(
         (events(&mut shell), value(&mut shell, "favor", None)),
@@ -940,6 +941,7 @@ fn a_notice_from_its_mark_to_done() {
     assert!(shell.shows_text("Next Old Guard · 0 of 3 rolled"));
     shell.press("ctrl-shift-z");
     assert!(shell.shows_text("Next Keyring · 1 of 3 rolled"));
+    shell.capture("trackers__redo-roll__960x640");
     shell.click("Undo: Rival Track roll");
     shell.click("Roll Rival Track");
     shell.capture("trackers__04-rolled__960x640");

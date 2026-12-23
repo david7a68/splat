@@ -78,6 +78,7 @@ fn a_quick_action_is_the_trackers_own_act() {
     shell.press("ctrl-shift-z");
     assert_eq!(clock(&mut shell), 10, "Redo from another tile");
     result_at_footer(&mut shell, "Undo: Enter room");
+    shell.capture("screen-quick__redo__1920x1080");
     shell.press("ctrl-z");
     shell.press("ctrl-t");
     shell.choose_menu("More actions for Elapsed race time", "Edit tracker…");
