@@ -1,5 +1,6 @@
 //! Amount: what the DM types, and what it does to the targets.
-use super::rolling::{RowChoice, Share, ask_ruling};
+use super::attack::Enter;
+use super::rolling::{Cast, RowChoice, Share, ask_ruling};
 use super::{Command, FocusTarget, Panel, Run};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,12 +90,12 @@ pub(super) fn amount_words(words: &str) -> String {
 }
 
 /// One number of the DM or of a roll, from its first digit until it is applied or dropped.
-/// `Run::numbers` is its only owner: Amount, an action and a badge know it by its id. The one in
-/// Amount is `Dock::held`; the others wait. Only `Run::end_number` and `Run::settle_numbers` end
-/// one, and they name it.
+/// `Run::numbers` is its only owner. The one in Amount is `Dock::held`; the others wait. An attack
+/// or a save has one number, and the number names it: `Run::spend` ends both.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Number {
-    /// The shares of one number, on several rows, have one id. A changed number is a new one.
+    /// The attack or the save that it belongs to (`Armed::id`). A number that the DM typed beside
+    /// them has its own. The shares of one number, on several rows, have one id.
     #[serde(skip)]
     pub(super) id: u64,
     /// The key of the row that takes it. None: the DM chose no target yet.
@@ -104,13 +105,14 @@ pub struct Number {
     pub(super) words: String,
     /// The number as Amount had it, before each row got its share.
     #[serde(skip)]
-    whole: String,
+    pub(super) whole: String,
     #[serde(skip)]
-    typed: bool,
+    pub(super) typed: bool,
     /// The save of its row is open, so the DM still decides what the row takes of it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     open: Option<OpenSave>,
-    /// The spell that starts with this hit: its caster's key and its name.
+    /// The spell that starts with this damage, if it did not start before: its caster's key and
+    /// its name.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     spell: Option<(String, String)>,
 }
@@ -134,6 +136,16 @@ pub(super) enum Applied {
     Waiting(Vec<Number>),
 }
 
+impl Applied {
+    pub(super) fn all(&self) -> &[Number] {
+        match self {
+            Self::None => &[],
+            Self::Field { number, .. } => std::slice::from_ref(number),
+            Self::Waiting(numbers) => numbers,
+        }
+    }
+}
+
 impl Run {
     fn aimed(&self) -> Option<&String> {
         let row = Some(self.page.selected).filter(|row| self.is_target(*row))?;
@@ -151,55 +163,74 @@ impl Run {
         self.held().map_or("", |number| &number.words)
     }
 
+    /// What the number in Amount does: `14 damage`.
+    pub fn pending_words(&self) -> Option<String> {
+        self.held().map(|number| amount_words(&number.words))
+    }
+
     pub fn amount_typed(&self) -> bool {
         self.held().is_some_and(|number| number.typed)
     }
 
-    pub(super) fn begin_number(&mut self, whole: String, typed: bool) -> u64 {
-        self.next_number += 1;
-        let id = self.next_number;
+    /// A number begins in Amount. It is the armed action's when the action has none.
+    pub(super) fn begin_number(&mut self, whole: String, typed: bool) {
+        let armed = self.armed().filter(|armed| {
+            armed.can_target(self.page.selected) && self.number_of(armed.id).is_none()
+        });
+        let own = armed.map(|armed| (armed.id, self.spell_of(armed)));
+        let (id, spell) = own.unwrap_or_else(|| (self.next_id(), None));
         self.hold(Number {
             id,
             whole,
             typed,
+            spell,
             ..Number::default()
         });
-        id
+    }
+
+    pub(super) fn next_id(&mut self) -> u64 {
+        self.next_number += 1;
+        self.next_number
+    }
+
+    /// The number of this attack or save: in Amount, or its share on a row.
+    pub(super) fn number_of(&self, id: u64) -> Option<&Number> {
+        self.numbers.iter().find(|number| number.id == id)
     }
 
     /// The whole number is in Amount, for the row that the panel names. The one that was there
     /// waits on its own row.
     fn hold(&mut self, number: Number) {
         self.leave_amount();
-        self.end_number(Some(number.id));
+        self.end_number(number.id);
         self.dock.held = Some(number.id);
         self.numbers.push(Number {
             row: self.aimed().cloned(),
             words: number.whole.clone(),
             open: None,
-            spell: None,
             ..number
         });
     }
 
     /// A number that left Amount comes back, if each share still waits as it left.
-    pub(super) fn take_back(&mut self, id: Option<u64>) {
-        let own = self.numbers.iter().filter(|number| Some(number.id) == id);
+    pub(super) fn take_back(&mut self, id: u64) {
+        let own = self.numbers.iter().filter(|number| number.id == id);
         let left: Vec<_> = own.cloned().collect();
         let Some(share) = left.first() else {
             return;
         };
         self.hold(share.clone());
-        if self.shares_to_leave() != left {
+        let shares = self.shares_to_leave();
+        if shares.len() != left.len() || !left.iter().all(|share| shares.contains(share)) {
             self.end_number(id);
             self.dock.held = None;
             self.numbers.extend(left);
         }
     }
 
-    /// The number was applied, dropped or replaced.
-    pub(super) fn end_number(&mut self, id: Option<u64>) {
-        self.numbers.retain(|number| Some(number.id) != id);
+    /// The number was dropped, or another one takes its place.
+    pub(super) fn end_number(&mut self, id: u64) {
+        self.numbers.retain(|number| number.id != id);
     }
 
     /// The DM changes the targets of the number in Amount.
@@ -231,7 +262,6 @@ impl Run {
                 Some((_, amount)) => Number {
                     words: self.damage_share(row, amount).to_string(),
                     open: self.open_save(row),
-                    spell: self.pending_spell(Some(row)),
                     ..number
                 },
                 None => number,
@@ -251,7 +281,9 @@ impl Run {
     /// The number waits on each of its rows.
     pub fn leave_amount(&mut self) {
         let shares = self.shares_to_leave();
-        self.end_number(self.held().map(|number| number.id));
+        if let Some(id) = self.held().map(|number| number.id) {
+            self.end_number(id);
+        }
         self.numbers.extend(shares);
         self.dock.held = None;
     }
@@ -311,7 +343,8 @@ impl Run {
     /// A number that has no target goes to Amount, for the row that the panel names.
     pub(super) fn take_untargeted(&mut self) {
         if let Some(number) = self.untargeted().cloned() {
-            self.hold(number);
+            self.end_number(number.id);
+            self.begin_number(number.whole, number.typed);
             self.page.focus = Some(FocusTarget::Amount);
         }
     }
@@ -363,57 +396,87 @@ impl Run {
     /// One step applies this share of each number. With none of it, the numbers go.
     pub(super) fn settle_numbers(&mut self, mut numbers: Vec<Number>, share: Share) {
         numbers.retain(|number| self.numbers.contains(number));
-        let applied = share != Share::Zero && !numbers.is_empty();
-        if applied {
-            // The action on screen goes on: this step is not its step.
-            let (held, offer) = (self.dock.held.take(), self.dock.offer.take());
-            let done = self.apply_numbers(&numbers, None, share);
-            (self.dock.held, self.dock.offer) = (held, offer);
-            if let Err(reason) = done {
-                self.error = Some(reason);
-                return;
-            }
-        }
-        self.numbers.retain(|number| !numbers.contains(number));
-        if applied && let Some(step) = self.steps.last_mut() {
-            step.numbers = Applied::Waiting(numbers);
+        if share == Share::Zero {
+            self.let_go(&numbers);
+        } else if !numbers.is_empty()
+            && let Err(reason) =
+                self.spend(Applied::Waiting(numbers.clone()), &numbers, None, share)
+        {
+            self.error = Some(reason);
+            return;
         }
         self.follow_with_keyboard();
     }
 
-    /// The one way from a number to its row, as one step. The spell of a hit starts with it.
-    fn apply_numbers(
+    /// The one way from a number to its rows, as one step that keeps the numbers for Undo. The
+    /// spell of an action starts with its damage, unless a step that stands cast it. The armed
+    /// action that a number belongs to is done, and Undo gives it back too.
+    fn spend(
         &mut self,
-        numbers: &[Number],
+        from: Applied,
+        shares: &[Number],
         press: Option<Act>,
         share: Share,
     ) -> Result<(), String> {
-        let spells = numbers.iter().filter_map(|number| number.spell.clone());
-        let spells: BTreeSet<_> = spells.collect();
-        let start = |(caster, spell): &(String, String)| {
-            self.concentration_command(self.row_of(caster)?, spell)
-        };
-        let mut commands: Vec<_> = spells.iter().filter_map(start).collect();
-        for number in numbers {
+        let own = from.all().iter().any(|it| self.is_own(it, press));
+        let cast = own.then(|| self.cast_now());
+        let mut commands = Vec::new();
+        let (mut cast_now, mut spells) = (Vec::new(), Vec::new());
+        for number in shares {
             let (act, amount) = Amount::read(&number.words)?.act(press)?;
             let row = number.row.as_deref().and_then(|key| self.row_of(key));
             commands.extend(row.map(|row| act.command(self, row, share.of(amount))));
+            if act == Act::Damage && !self.is_cast(number.id) {
+                cast_now.push(number.id);
+                spells.extend(&number.spell);
+            }
         }
-        let armed = self.pending_spell(None);
+        let starts = spells
+            .iter()
+            .filter_map(|(caster, spell)| self.concentration_command(self.row_of(caster)?, spell));
+        commands.splice(..0, starts.collect::<Vec<_>>());
         self.apply(Command::Several(commands))?;
-        if armed.is_some_and(|spell| spells.contains(&spell)) {
-            self.mark_cast();
+        self.let_go(from.all());
+        if let Some(step) = self.steps.last_mut() {
+            (step.cast, step.spells, step.numbers) = (cast, cast_now, from);
+        }
+        if own {
+            self.end_cast(true);
         }
         Ok(())
+    }
+
+    /// The number is the damage of the armed action.
+    fn is_own(&self, number: &Number, press: Option<Act>) -> bool {
+        let act = Amount::read(&number.words).and_then(|amount| amount.act(press));
+        let own = self.armed().is_some_and(|armed| armed.id == number.id);
+        own && matches!(act, Ok((Act::Damage, _)))
+    }
+
+    /// The numbers are applied or dropped, and an action aside that one belongs to is over.
+    fn let_go(&mut self, numbers: &[Number]) {
+        self.numbers.retain(|number| !numbers.contains(number));
+        let own = |cast: &mut Cast| numbers.iter().any(|number| cast.is_of(number.id));
+        self.waiting.take_if(own);
+    }
+
+    /// What a draft keeps for the row, or for no row. A spell that is cast does not start again.
+    pub(super) fn numbers_to_keep(&self, row: Option<&String>) -> Vec<Number> {
+        let waits = self.waits_for(row).into_iter().cloned();
+        let keep = |mut number: Number| {
+            number.spell.take_if(|_| self.is_cast(number.id));
+            number
+        };
+        waits.map(keep).collect()
     }
 
     /// The numbers that a saved draft keeps for the row, or for no row.
     pub(super) fn recover_numbers(&mut self, row: Option<&String>, saved: Vec<Number>) {
         let known = !self.waits_for(row).is_empty();
         for number in saved.into_iter().filter(|_| !known) {
-            self.next_number += 1;
+            let id = self.next_id();
             self.numbers.push(Number {
-                id: self.next_number,
+                id,
                 row: row.cloned(),
                 whole: number.words.clone(),
                 typed: true,
@@ -431,88 +494,105 @@ impl Run {
         self.page.focus = Some(FocusTarget::TypeAmount);
     }
 
-    /// The number that the DM changes is no more what a roll gave or a step applied.
+    /// The DM changes how much it is. The number still belongs to its attack or save.
     pub fn edit_amount(&mut self, words: String) {
         if self.amount() == words {
             return;
         }
-        self.end_number(self.held().map(|number| number.id));
         self.dock.forget_defended();
-        if !words.trim().is_empty() {
-            self.begin_number(words, true);
+        self.dock.refused = None;
+        let held = self.held().map(|number| number.id);
+        let mut numbers = self.numbers.iter_mut();
+        let number = numbers.find(|number| Some(number.id) == held);
+        match (number, words.trim().is_empty()) {
+            (Some(number), true) => {
+                let id = number.id;
+                self.end_number(id);
+            }
+            (Some(number), false) => {
+                (number.whole, number.words, number.typed) = (words.clone(), words, true);
+            }
+            (None, true) => {}
+            (None, false) => self.begin_number(words, true),
         }
-        (self.dock.refused, self.dock.offer) = (None, None);
     }
 
     pub fn use_amount(&mut self, press: Option<Act>) {
         let Some(number) = self.held().cloned() else {
             return;
         };
-        if let Err(reason) = self.spend_amount(press) {
+        if let Err(reason) = self.spend_amount(&number, press) {
             self.dock.refused = Some((number.words, reason));
             self.page.focus = Some(FocusTarget::Amount);
             return;
         }
         self.dock.refused = None;
-        self.end_number(Some(number.id));
-        if let Some(step) = self.steps.last_mut() {
-            step.numbers = Applied::Field {
-                number,
-                also: std::mem::take(&mut self.page.also),
-                shares: std::mem::take(&mut self.dock.shares),
-            };
-        }
+        self.end_number(number.id);
         self.clear_targets();
         self.follow_with_keyboard();
     }
 
+    /// Undo gives back the numbers that its step applied. `resume_cast` gives back the action of
+    /// one that has an action. Redo deals them again: none of them waits after it, also when the
+    /// DM changed one since. The shares that the step left on other rows stay.
     pub(super) fn travel_numbers(&mut self, step: &super::Step, forward: bool) {
-        match &step.numbers {
-            Applied::None => {}
-            Applied::Waiting(numbers) if forward => {
-                self.numbers.retain(|it| !numbers.contains(it));
+        let numbers = step.numbers.all();
+        if forward {
+            if numbers.iter().any(|it| Some(it.id) == self.dock.held) {
+                self.leave_amount();
+                self.clear_targets();
             }
-            Applied::Waiting(numbers) => self.numbers.extend(numbers.iter().cloned()),
-            Applied::Field { number, .. } if forward => {
-                if self.dock.held == Some(number.id) {
-                    self.clear_targets();
-                }
-                self.end_number(Some(number.id));
-            }
-            // A save restores its own targets and shares in resume_cast.
-            Applied::Field { number, .. } if step.cast.is_some() => {
-                self.numbers.push(number.clone())
-            }
-            Applied::Field {
-                number,
-                also,
-                shares,
-            } => {
-                let Some(row) = number.row.as_deref().and_then(|key| self.row_of(key)) else {
-                    return;
-                };
-                if self.save_caster().is_some() {
-                    self.put_action_aside();
-                } else {
-                    self.leave_amount();
-                }
-                self.select(row);
-                self.page.also.clone_from(also);
-                self.dock.shares.clone_from(shares);
-                self.hold(number.clone());
-            }
+            let whole = matches!(step.numbers, Applied::Field { .. });
+            let same =
+                |it: &Number, spent: &Number| it.id == spent.id && (whole || it.row == spent.row);
+            let stays = |it: &Number| !numbers.iter().any(|spent| same(it, spent));
+            return self.numbers.retain(stays);
         }
+        let Applied::Field {
+            number,
+            also,
+            shares,
+        } = &step.numbers
+        else {
+            return self.numbers.extend(numbers.iter().cloned());
+        };
+        if step.cast.is_some() {
+            return self.numbers.push(number.clone());
+        }
+        let Some(row) = number.row.as_deref().and_then(|key| self.row_of(key)) else {
+            return;
+        };
+        if self.save_caster().is_some() {
+            self.put_action_aside();
+        } else {
+            self.leave_amount();
+        }
+        self.select(row);
+        self.page.also.clone_from(also);
+        self.dock.shares.clone_from(shares);
+        self.hold(number.clone());
     }
 
-    fn spend_amount(&mut self, press: Option<Act>) -> Result<(), String> {
-        let (act, _) = Amount::read(self.amount())?.act(press)?;
+    fn spend_amount(&mut self, number: &Number, press: Option<Act>) -> Result<(), String> {
+        let (act, _) = Amount::read(&number.words)?.act(press)?;
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
         }
         if let Some(reason) = self.pending_save().filter(|_| act == Act::Damage) {
             return Err(reason);
         }
-        self.apply_numbers(&self.amount_shares(press), press, Share::Full)
+        let mut number = number.clone();
+        if !self.is_own(&number, press) {
+            // Healing is not the damage of the action, so the action can still have a number.
+            (number.id, number.spell) = (self.next_id(), None);
+        }
+        let from = Applied::Field {
+            number,
+            also: self.page.also.clone(),
+            shares: self.dock.shares.clone(),
+        };
+        let shares = self.amount_shares(press);
+        self.spend(from, &shares, press, Share::Full)
     }
 
     pub fn amount_refusal(&self) -> Option<&str> {
@@ -544,7 +624,11 @@ impl Run {
         } else if many && words.starts_with('+') {
             Some(format!("Enter heals {count} targets."))
         } else {
-            many.then(|| format!("{count} targets. Enter deals damage. H halves one share."))
+            let does = match self.enter_does() {
+                Some(Enter::RollDamage) => "rolls the damage",
+                _ => "deals damage",
+            };
+            many.then(|| format!("{count} targets. Enter {does}. H halves one share."))
         }
     }
 
@@ -667,14 +751,6 @@ mod tests {
         assert_eq!(run.amount_shares(None)[0].words, "4");
         run.toggle_target(0);
         assert!(run.takes_half(1) && !run.takes_half(0) && run.amount() == "9");
-        // An offer belongs to its own row.
-        run.edit_amount(String::new());
-        run.select(0);
-        run.offer_for_test(6);
-        run.take_hit_offer();
-        assert_eq!(run.amount(), "6");
-        run.select(2);
-        assert_eq!(run.amount(), "");
     }
 
     /// A second hit stays a second hit, with its own save, and one step applies both.

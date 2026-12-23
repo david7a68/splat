@@ -330,6 +330,15 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             gallery.picked = Some(pick);
             kit::Answer::Took
         });
+    let change = kit::IconButton::new("g-value-change", icons::DOWN, "Change next fight");
+    let next = kit::Link::object("g-value-link", "Bridge Ambush", None);
+    let next = kit::Picker::new("g-value-picker", "Next fight", Fights, cx)
+        .on_value(next.on_click(press(cx, "Bridge Ambush")), change)
+        .on_pick(|_, _, _, _| kit::Answer::Took);
+    let value = kit::Button::value("g-value", "watch captain").name("Change occupation");
+    let values = row()
+        .child(value.on_click(press(cx, "Change occupation")))
+        .child(next);
     let rematch = {
         let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
         match gallery.rematch {
@@ -356,6 +365,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .child(field("Kind", 220., kind.into_any_element()))
         .child(field("Fight", 240., fights.into_any_element()))
         .child(field("Rematch", 240., rematch.into_any_element()));
+    let fields = v_flex().gap(L).child(fields).child(values);
     let toggle = |field: fn(&mut Gallery) -> &mut bool| {
         kit::clicked(cx, move |root| {
             let value = field(root.gallery_mut());

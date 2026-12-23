@@ -88,6 +88,120 @@ fn the_pointer_moves_swaps_and_resizes_tiles() {
     shell.expect_painted("Nothing was put back. DM screen.json changed since.", "why");
 }
 
+/// A change of one tile leaves the others as they are, and `Done` gives back the view.
+#[test]
+fn arrange_holds_the_rows_and_gives_the_view_back() {
+    let mut shell = at("screen-arrange-view", crate::gui::WINDOW_SIZE);
+    harbour(&mut shell);
+    let party = tile_box(&mut shell, "party");
+    shell.click_through(&["Arrange", "Done"]);
+    assert_eq!(tile_box(&mut shell, "party"), party);
+    shell.expect_tile_focus("party", "with nothing moved, the first tile in view");
+    shell.click_through(&["Arrange", "Remove tile “Fights and groups”"]);
+    assert_eq!(tile_box(&mut shell, "party"), party, "one tile less");
+    shell.expect_tile_focus("what-happened", "the next tile");
+    shell.press("down down down");
+    let rows = tile_box(&mut shell, "what-happened").size.height;
+    assert!(
+        tile_box(&mut shell, "party").top() < party.top(),
+        "it scrolled"
+    );
+    shell.click("Done");
+    let fitted = tile_box(&mut shell, "party");
+    assert_eq!(fitted.top(), party.top(), "the view from before");
+    assert!(tile_box(&mut shell, "what-happened").size.height < rows);
+    for tile in ["party", "current-scene", "what-happened", "lookup"] {
+        shell.expect_unclipped(&*format!("id:screen-tile-table-{tile}-box"));
+    }
+    shell.expect_tile_focus("what-happened", "the tile that had it in Arrange");
+    shell.capture("screen-arrange-view__01-done__1200x800");
+    shell.click_through(&["Arrange", "Remove tile “What happened +1”"]);
+    shell.click_through(&["Remove tile “Lookup”", "Done"]);
+    let grown = tile_box(&mut shell, "party").size.height;
+    assert!(grown > party.size.height, "fewer rows grow into the room");
+
+    // No tile: the button that opened Arrange has the keyboard.
+    shell.click_through(&["Arrange", "Add grid", "Keep Grid 2", "Done"]);
+    shell.press("enter");
+    assert!(arranging(&mut shell));
+
+    // A grid that scrolls stays between its two pages of tiles, where no tile is whole.
+    let mut shell = at("screen-arrange-scroll", crate::gui::WINDOW_MIN_SIZE);
+    harbour(&mut shell);
+    write_screen(&mut shell, super::placement::TALL);
+    let top = tile_box(&mut shell, "party").top();
+    let between = gpui::point(px(0.), px(-230.));
+    shell.update_and_notify(move |root| {
+        root.pages.screen.grid("table").scroll.set_offset(between);
+    });
+    shell.click("Arrange");
+    shell.press("alt-down");
+    assert_ne!(tile_box(&mut shell, "party").top(), top + between.y);
+    shell.press("escape");
+    assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
+    shell.expect_tile_focus("clues", "the first title in view");
+    shell.click_through(&["Arrange", "Done"]);
+    assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
+    shell.expect_tile_focus("clues", "the tile that had it in play");
+
+    // The view from before shows a strip of the new tile. It moves to show the title.
+    shell.update_app(|app| app.screen_kept.row_height = Some(108));
+    for ends in ["Done", "escape"] {
+        write_screen(&mut shell, super::play::THREE);
+        shell.click("Arrange");
+        shell.choose_menu("Add tile", "Lookup");
+        match ends {
+            "Done" => shell.click(ends),
+            _ => shell.press(ends),
+        }
+        assert!(!arranging(&mut shell), "{ends}");
+        let new = focused_tile(&mut shell).expect("the new tile");
+        let (seen, scrolls) = super::placement::in_view(&mut shell);
+        let titled = seen.iter().any(|(tile, _)| *tile == new);
+        assert!(scrolls && titled, "{ends}: {new} in {seen:?}");
+        let scroll = shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone());
+        let top = tile_box(&mut shell, &new).top() - scroll.offset().y;
+        let strip = scroll.bounds().bottom() - top;
+        assert!(strip > px(0.) && strip < px(28.), "{ends}: {strip:?}");
+    }
+
+    // A title is in view although no whole row of its tile is.
+    write_screen(&mut shell, FAR);
+    shell.update_and_notify(|root| {
+        root.app.screen_kept.row_height = Some(112);
+        root.pages
+            .screen
+            .grid("table")
+            .scroll
+            .set_offset(gpui::point(px(0.), px(-300.)));
+    });
+    let fight = tile_box(&mut shell, "fight");
+    shell.click_through(&["Arrange", "Done"]);
+    assert_eq!(tile_box(&mut shell, "fight"), fight, "the view stays");
+    shell.expect_tile_focus("fight", "its title is in view");
+}
+
+/// Two short tiles with four free rows between them.
+const FAR: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+    {"id":"party","col":0,"row":0,"cols":4,"rows":2,"tabs":[{"id":"view","kind":"party"}]},
+    {"id":"fight","col":0,"row":6,"cols":4,"rows":2,"tabs":[{"id":"view","kind":"run"}]}]}]}"#;
+
+/// A tile that has the entry cannot take it again: the second copy goes in another one.
+#[test]
+fn an_entry_can_be_added_a_second_time() {
+    let mut shell = world_at("screen-arrange-twice", crate::gui::WINDOW_SIZE);
+    playing(&mut shell);
+    shell.expect_index();
+    shell.click("Arrange");
+    for name in ["Verori", "Cinder Wolf", "Verori"] {
+        shell.click_through(&["Add tile", "Entry"]);
+        shell.type_text(name);
+        shell.press("enter");
+    }
+    let file = shell.screen_file().read_to_string().unwrap();
+    assert_eq!(file.matches("\"name\":\"Verori\"").count(), 2, "{file}");
+}
+
 /// Events that arrive with no frame between them act on the grid shown at that moment.
 #[test]
 fn a_drag_ends_with_its_grid_and_its_measures() {

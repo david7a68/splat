@@ -1302,11 +1302,11 @@ impl Lookup {
                     shown.detail = format!("{} · {}", item.entry.path, shown.detail);
                 }
                 let summary = item.summary();
-                if shown.line.is_some()
-                    && !summary.is_empty()
+                if !summary.is_empty()
                     && let Some(rest) = shown.detail.strip_suffix(summary)
                 {
                     shown.detail = rest.trim_end_matches(" · ").to_owned();
+                    shown.line.get_or_insert_with(|| summary.to_owned());
                 }
             }
             Hit::Heading(at, n) => {

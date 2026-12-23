@@ -2,7 +2,10 @@
 use crate::file_batch::{self, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
 use crate::note_draft::not_saved_because;
-use splat_content::content::Entry;
+use crate::note_editor::BlockKind;
+use indexmap::IndexMap;
+use splat_content::content::{Entry, below_key, line_key};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -54,6 +57,325 @@ impl WriteUndo {
     pub fn restore_session(&self) -> Result<(), String> {
         restore(self, None, self.path()).map_err(|error| error.words(self.path()))
     }
+}
+
+/// Prepare one complete change on the current note. Only its owner may commit it.
+pub fn put_back(before: &str, after: &str, now: &str) -> Result<String, String> {
+    let parts = [before, after, now].map(|s| splat_content::split_note(s).unwrap_or(("", s)));
+    let (head, body) = put_back_parts(parts)?;
+    Ok(head + &body)
+}
+
+pub(crate) fn put_back_parts(parts: [(&str, &str); 3]) -> Result<(String, String), String> {
+    if parts[1] == parts[2] {
+        return Ok((parts[0].0.into(), parts[0].1.into()));
+    }
+    let heads = parts.map(|(head, _)| splat_content::normalise_line_endings(head));
+    let bodies = parts.map(|(_, body)| splat_content::normalise_line_endings(body));
+    let mut head = properties(heads.each_ref().map(|s| s.as_ref()))?;
+    let body = sections(bodies.each_ref().map(|s| s.as_ref()))?;
+    if !head.is_empty() && !head.ends_with('\n') && !body.is_empty() {
+        head.push('\n');
+    }
+    Ok((head, body))
+}
+
+/// Keep the exact lines of each key, including unindented list rows.
+fn properties([before, after, now]: [&str; 3]) -> Result<String, String> {
+    if before == after {
+        return Ok(now.into());
+    }
+    fn read(head: &str) -> Result<IndexMap<String, Vec<&str>>, String> {
+        let mut keys = IndexMap::new();
+        let mut lines = head.lines();
+        let error = "The note’s properties changed.";
+        let start = lines.next().ok_or(error)?;
+        if start.trim_start_matches('\u{feff}') != "---" || lines.next_back() != Some("---") {
+            return Err(error.into());
+        }
+        keys.insert(String::new(), vec![start]);
+        for line in lines {
+            if let Some(key) = line_key(line) {
+                if keys.insert(key.clone(), vec![line]).is_some() {
+                    return Err(format!("The property “{key}” occurs twice."));
+                }
+            } else if below_key(line) {
+                keys.last_mut().unwrap().1.push(line);
+            } else {
+                return Err(error.into());
+            }
+        }
+        Ok(keys)
+    }
+    let old = read(before)?;
+    let left = read(after)?;
+    let mut current = read(now)?;
+    // The opening fence is the predecessor of the first property.
+    let mut previous = 0;
+    for (key, lines) in old
+        .iter()
+        .chain(left.iter().filter(|(k, _)| !old.contains_key(*k)))
+    {
+        if old.get(key) != left.get(key) {
+            if current.get(key) != left.get(key) {
+                return Err(format!("The property “{key}” changed."));
+            }
+            if !old.contains_key(key) {
+                current.shift_remove(key);
+            } else if let Some(value) = current.get_mut(key) {
+                value.clone_from(lines);
+            } else {
+                current.shift_insert(previous + 1, key.clone(), lines.clone());
+            }
+        }
+        if let Some(at) = current.get_index_of(key) {
+            previous = at;
+        }
+    }
+    let mut lines: Vec<_> = current.into_values().flatten().collect();
+    lines.push("---");
+    if now.ends_with('\n') {
+        lines.push("");
+    }
+    Ok(lines.join("\n"))
+}
+
+type Chain<'a> = Vec<(u8, &'a str)>;
+
+/// Empty lines travel with the block above. Only its words identify it.
+#[derive(Clone, Copy)]
+struct Block<'a> {
+    words: &'a str,
+    gap: &'a str,
+    kind: BlockKind,
+}
+
+impl PartialEq for Block<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.words == other.words && self.kind == other.kind
+    }
+}
+
+#[derive(Default, PartialEq)]
+struct Section<'a> {
+    chain: Chain<'a>,
+    leading: &'a str,
+    blocks: Vec<Block<'a>>,
+}
+
+impl<'a> Section<'a> {
+    fn read(body: &'a str) -> Vec<Self> {
+        let body = body.strip_suffix('\n').unwrap_or(body);
+        let headings = crate::note_draft::headings::headings(body);
+        let mut sections = vec![Self::default()];
+        let mut chain = Chain::new();
+        let segments = crate::note_editor::segments(body);
+        for group in segments.chunk_by(|a, b| a.style_start == b.style_start) {
+            let at = group[0].text.start;
+            let last = group.last().unwrap();
+            let end = last.text.end;
+            if group[0].kind == BlockKind::Blank && body[at..end].trim().is_empty() {
+                let section = sections.last_mut().unwrap();
+                if let Some(block) = section.blocks.last_mut() {
+                    block.gap = &body[at - 1 - block.gap.len()..end];
+                } else {
+                    section.leading = &body[..(end + 1).min(body.len())];
+                }
+                continue;
+            }
+            let cut = if last.kind == BlockKind::Blank
+                && group.len() > 1
+                && body[last.text.clone()].trim().is_empty()
+            {
+                last.text.start - 1
+            } else {
+                end
+            };
+            let words = &body[at..cut];
+            if let Some(i) = headings.starting_at(at) {
+                let level = headings.as_slice()[i].level;
+                chain.retain(|(parent, _)| *parent < level);
+                chain.push((level, words));
+                sections.push(Self {
+                    chain: chain.clone(),
+                    ..Self::default()
+                });
+            }
+            sections.last_mut().unwrap().blocks.push(Block {
+                words,
+                gap: &body[cut..end],
+                kind: group[0].kind,
+            });
+        }
+        sections
+    }
+
+    /// Identify a whole block by its words, its occurrence and its neighbour above.
+    fn apply(&mut self, old: &[Block<'a>], left: &[Block]) -> Result<(), &'static str> {
+        let now = &mut self.blocks;
+        let first = old.iter().zip(left).take_while(|(a, b)| a == b).count();
+        let tail = old[first..]
+            .iter()
+            .rev()
+            .zip(left[first..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let removed = &left[first..left.len() - tail];
+        let restored = &old[first..old.len() - tail];
+        fn positions<'a>(blocks: &[Block<'a>]) -> HashMap<&'a str, Vec<usize>> {
+            let mut places = HashMap::new();
+            for (i, text) in blocks.iter().enumerate() {
+                places.entry(text.words).or_insert_with(Vec::new).push(i);
+            }
+            places
+        }
+        let [then, here] = [left, now.as_slice()].map(positions);
+        let changed = "The text changed.";
+        let above = "The line above it changed.";
+        let count = |b: &Block| then.get(b.words).map(Vec::len) == here.get(b.words).map(Vec::len);
+        // A replacement finds the words it left. A returning block also checks
+        // that the DM did not put it back already.
+        let check = if removed.is_empty() {
+            restored
+        } else {
+            removed
+        };
+        if !check.iter().all(count) {
+            return Err(changed);
+        }
+        let locate = |i: usize| {
+            let words = left[i].words;
+            let nth = then[words].binary_search(&i).ok()?;
+            here.get(words)?.get(nth).copied()
+        };
+        let at = if !removed.is_empty() {
+            locate(first).ok_or(changed)?
+        } else if first == 0 {
+            0
+        } else if count(&left[first - 1]) {
+            locate(first - 1).ok_or(above)? + 1
+        } else {
+            return Err(above);
+        };
+        if now.get(at..at + removed.len()) != Some(removed) {
+            return Err(changed);
+        }
+        if now[..at].last() != left[..first].last() {
+            return Err(above);
+        }
+        now.splice(at..at + removed.len(), restored.iter().copied());
+        if at > 0 && first > 0 && now[at - 1].gap == left[first - 1].gap {
+            now[at - 1].gap = old[first - 1].gap;
+        }
+        // A paragraph may now follow a row or another paragraph with no line between.
+        for edge in [at, at + restored.len()] {
+            let (above, below) = now.split_at_mut(edge);
+            if let (Some(last), Some(next)) = (above.last_mut(), below.first())
+                && last.gap.is_empty()
+                && matches!(last.kind, BlockKind::Item | BlockKind::Paragraph)
+                && next.kind == BlockKind::Paragraph
+            {
+                last.gap = "\n";
+            }
+        }
+        Ok(())
+    }
+}
+
+fn sections([before, after, now]: [&str; 3]) -> Result<String, String> {
+    if before == after {
+        return Ok(now.into());
+    }
+    let [old, left, mut current] = [before, after, now].map(Section::read);
+    let mut places = HashMap::new();
+    for (i, section) in current.iter().enumerate() {
+        places
+            .entry(section.chain.clone())
+            .and_modify(|at| *at = None)
+            .or_insert(Some(i));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for section in &left {
+        if !seen.insert(&section.chain) {
+            places.remove(&section.chain);
+        }
+    }
+    if old.len() != left.len() {
+        return Err("The note’s sections changed.".into());
+    }
+    let last_changed = left.last() != old.last() && left.last() == current.last();
+    for (old, left) in old.iter().zip(&left) {
+        if old.blocks == left.blocks {
+            continue;
+        }
+        let name = left
+            .chain
+            .last()
+            .map_or("the start of the note", |(_, s)| *s);
+        let i = places
+            .get(&left.chain)
+            .copied()
+            .flatten()
+            .ok_or_else(|| format!("Cannot find a single section for “{name}”."))?;
+        current[i]
+            .apply(&old.blocks, &left.blocks)
+            .map_err(|why| format!("Cannot put the text back in “{name}”. {why}"))?;
+    }
+    let ends = |s: &str| s.ends_with('\n');
+    let change_end = ends(before) != ends(after) && (after == now || last_changed);
+    assemble(&current, ends(if change_end { before } else { now }))
+        .ok_or_else(|| "The text would change another paragraph or row.".into())
+}
+
+/// Joining Markdown can attach a line to a different item or turn words into a heading.
+fn assemble(sections: &[Section], newline: bool) -> Option<String> {
+    let mut text = sections[0].leading.to_owned();
+    for (i, block) in sections.iter().flat_map(|s| &s.blocks).enumerate() {
+        if i > 0 {
+            text.push('\n');
+        }
+        text.push_str(block.words);
+        text.push_str(block.gap);
+    }
+    if newline && !text.is_empty() {
+        text.push('\n');
+    }
+    Section::read(&text)
+        .iter()
+        .map(|s| &s.blocks)
+        .eq(sections.iter().map(|s| &s.blocks))
+        .then_some(text)
+}
+
+/// Replace whole blocks at the given line numbers within one section, in order.
+pub fn reorder_blocks<'a>(
+    body: &'a str,
+    rows: impl Iterator<Item = (usize, &'a str, &'a str)>,
+) -> Option<String> {
+    let mut sections = Section::read(body);
+    let mut rows = rows.peekable();
+    let mut line = sections[0].leading.matches('\n').count();
+    for section in &mut sections {
+        let mut moved = false;
+        for block in &mut section.blocks {
+            let at = line;
+            line += 1 + block.words.matches('\n').count() + block.gap.matches('\n').count();
+            if let Some((_, old, new)) = rows.next_if(|(start, ..)| *start == at) {
+                if block.words != old {
+                    return None;
+                }
+                block.words = new;
+                moved = true;
+            }
+        }
+        if moved {
+            break;
+        }
+    }
+    if rows.next().is_some() {
+        return None;
+    }
+    assemble(&sections, body.ends_with('\n'))
 }
 
 #[derive(Debug)]

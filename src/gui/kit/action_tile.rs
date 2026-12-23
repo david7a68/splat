@@ -7,7 +7,7 @@ use crate::rolls::plain::{self, TileView};
 use crate::rolls::{RollSource, SpellOccurrence};
 use crate::state_context::StateContext;
 use gpui::{
-    AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use splat::content::dice_text::RollLink;
@@ -60,13 +60,6 @@ pub fn frame(tile: Control, armed: bool) -> Control {
     }
 }
 
-fn found(view: &TileView, find: Option<&kit::FindHandle>, id: &ElementId) -> Option<AnyElement> {
-    kit::find::row_mark(find, id, || {
-        let facts = view.facts.as_deref().unwrap_or("");
-        format!("{} {} {facts}", view.name, view.detail)
-    })
-}
-
 #[derive(IntoElement)]
 pub struct Tile {
     id: ElementId,
@@ -95,7 +88,7 @@ impl Tile {
         }
         Self {
             id,
-            element: element.with_tooltip(tip.join("\n\n")),
+            element: kit::tooltip::below(element, tip.join("\n\n")),
             focus: None,
             take_keyboard: false,
             card: None,
@@ -162,7 +155,7 @@ impl gpui::RenderOnce for Tile {
     }
 }
 
-pub fn tile(id: ElementId, roll: Roll<'_>, find: Option<&kit::FindHandle>) -> Tile {
+pub fn tile(id: ElementId, roll: Roll<'_>) -> Tile {
     let c = colors();
     let (view, armed) = (&roll.view, roll.armed());
     let keys = view.keys.clone();
@@ -182,8 +175,6 @@ pub fn tile(id: ElementId, roll: Roll<'_>, find: Option<&kit::FindHandle>) -> Ti
         .py(XS)
         .bg(c.raised)
         .map(|tile| frame(tile, armed))
-        .relative()
-        .children(found(view, find, &id))
         .child(heading)
         .when(!view.detail.is_empty(), |tile| {
             tile.child(kit::fact::secondary_summary(view.detail.clone()))
@@ -195,23 +186,24 @@ pub fn tile(id: ElementId, roll: Roll<'_>, find: Option<&kit::FindHandle>) -> Ti
     roll.tile(id, element)
 }
 
-pub enum SpellHost<'a> {
-    Sheet(bool, Option<&'a kit::FindHandle>),
-    Reader(Option<&'a kit::FindHandle>),
+pub enum SpellHost {
+    /// Its text opens below the tile. `true` while it is open.
+    Sheet(bool),
+    Reader,
 }
 
 pub fn spell<'a>(
     id: ElementId,
     mut view: TileView,
-    host: SpellHost<'_>,
+    host: SpellHost,
     toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     rolls: impl IntoIterator<Item = Roll<'a>>,
     mut track: impl FnMut(Tile, &str) -> Tile,
 ) -> gpui::Div {
     let c = colors();
-    let (open, reader, find) = match host {
-        SpellHost::Sheet(open, find) => (open, false, find),
-        SpellHost::Reader(find) => (false, true, find),
+    let (open, reader) = match host {
+        SpellHost::Sheet(open) => (open, false),
+        SpellHost::Reader => (false, true),
     };
     if open {
         view = view.without_spell_card();
@@ -235,26 +227,21 @@ pub fn spell<'a>(
             None => (roll.view.detail.as_str(), None),
         };
         let words = |words: String| kit::text(Type::Small, c.accent, words);
-        let label = format!("{branch}{verb} {bonus}");
-        let mark = kit::find::row_mark(find, &roll_id, || {
-            format!("{label} {}", damage.as_deref().unwrap_or_default())
-        });
-        let label = kit::roll_link::roll_label(words(label));
+        let part = |text: String| kit::roll_link::roll_label(words(text)).max_w_full();
         let line = kit::wrapping_row()
             .id(roll_id.clone())
             .min_h(MIN_TARGET)
             .mx(HAIRLINE_WIDTH)
             .px(S - HAIRLINE_WIDTH)
+            .pb(XS)
             .justify_between()
             .gap_x(XS)
             .cursor_pointer()
             .hover(|s| s.bg(c.selected))
             .role(gpui::Role::Button)
             .aria_label(format!("{verb} {}", roll.view.label))
-            .relative()
-            .children(mark)
-            .child(label.max_w_full())
-            .children(damage.map(|damage| words(damage).max_w_full()));
+            .child(part(format!("{branch}{verb} {bonus}")))
+            .children(damage.map(part));
         let line = kit::target(line, name.clone());
         if !reader {
             roll.view.name.clone_from(&view.name);
@@ -277,8 +264,6 @@ pub fn spell<'a>(
         .cursor_pointer()
         .hover(|s| s.border_color(c.focus))
         .when(!reader, |tile| tile.aria_expanded(open))
-        .relative()
-        .children(found(&view, find, &id))
         .child(kit::target(heading, format!("Spell name {}", view.name)))
         .when(!view.detail.is_empty(), |read| {
             read.child(kit::fact::secondary_summary(view.detail.clone()))

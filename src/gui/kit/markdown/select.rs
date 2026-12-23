@@ -3,7 +3,7 @@
 use super::placed::Hidden;
 use super::words::Line as Drawn;
 use super::{Block, Row, draw, source};
-use crate::gui::kit::{self, layer, spelling};
+use crate::gui::kit::{self, find, layer, spelling};
 use crate::gui::theme::MIN_TARGET;
 use crate::lookup::NoteFile;
 use gpui::{
@@ -418,6 +418,7 @@ pub(crate) struct Label {
     pub(super) spelling: Option<Vec<Range<usize>>>,
     pub(super) source: Option<(source::Recorder, Range<usize>, Rc<source::Map>)>,
     pub(super) links: Vec<(Range<usize>, PlaceLink)>,
+    found: Option<find::InLine>,
 }
 
 pub(super) type PlaceLink = Box<dyn Fn(Vec<Bounds<Pixels>>) -> Vec<AnyElement>>;
@@ -448,6 +449,43 @@ impl Label {
             spelling: None,
             source: None,
             links: Vec::new(),
+            found: None,
+        }
+    }
+
+    /// The boxes of each match in these words, if it is the current one, and if it starts here.
+    fn matches(&self) -> Vec<(Vec<Bounds<Pixels>>, bool, bool)> {
+        let Some((found, marks)) = self.found.as_ref().and_then(|f| Some((f, f.marks()?))) else {
+            return Vec::new();
+        };
+        let text = self.text.layout();
+        let lines = Drawn::of(text);
+        let all = marks.found.iter().enumerate();
+        all.filter_map(|(at, m)| {
+            let (range, starts) = found.part(m, &self.words)?;
+            let boxes = lines.iter().filter_map(|line| line.part(&range));
+            let mut boxes: Vec<_> = boxes.collect();
+            // An ellipsis stands for these words.
+            if boxes.is_empty() {
+                boxes.push(text.bounds());
+            }
+            Some((boxes, marks.current == Some(at), starts))
+        })
+        .collect()
+    }
+
+    fn reveal_match(&self, window: &mut Window, cx: &mut App) {
+        let found = self.found.as_ref();
+        let Some(found) = found.filter(|found| found.marks().is_some_and(|marks| marks.reveal))
+        else {
+            return;
+        };
+        let mut here = self.matches().into_iter();
+        if let Some((boxes, ..)) = here.find(|(_, current, starts)| *current && *starts)
+            && let Some(whole) = boxes.into_iter().reduce(|all, line| all.union(&line))
+        {
+            kit::reveal::ask(whole, kit::reveal::Align::Least, window, cx);
+            found.find.revealed();
         }
     }
 
@@ -544,6 +582,7 @@ impl Element for Label {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
+        self.found = find::label(&self.words, window, cx);
         self.text.request_layout(id, inspector, window, cx)
     }
 
@@ -558,6 +597,7 @@ impl Element for Label {
     ) -> Option<AnyElement> {
         self.text
             .prepaint(id, inspector, bounds, layout, window, cx);
+        self.reveal_match(window, cx);
         let layout = self.text.layout();
         if let Some((recorder, range, map)) = self.source.take() {
             recorder.words(layout.clone(), self.words.clone(), map, range);
@@ -594,6 +634,10 @@ impl Element for Label {
         cx: &mut App,
     ) {
         self.record(window, cx);
+        let found = self.matches().into_iter();
+        let found =
+            found.flat_map(|(boxes, current, _)| boxes.into_iter().map(move |b| (b, current)));
+        find::tint(found, window);
         let text = self.text.layout();
         #[cfg(test)]
         if self.position.is_none() {

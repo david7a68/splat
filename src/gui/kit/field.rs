@@ -270,10 +270,17 @@ impl TextField {
 }
 
 pub(crate) fn clears_on_escape(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains("FilledSearch"))
+    in_context("FilledSearch", window)
+}
+
+/// The keyboard is in a field that does something of its own on Escape.
+pub(crate) fn has_own_escape(window: &Window) -> bool {
+    in_context("OwnEscape", window)
+}
+
+fn in_context(name: &str, window: &Window) -> bool {
+    let stack = window.context_stack();
+    stack.iter().any(|context| context.contains(name))
 }
 
 impl RenderOnce for TextField {
@@ -364,7 +371,9 @@ impl RenderOnce for TextField {
             )
         });
         if set.search && !set.keeps_on_escape && !set.disabled && !value.is_empty() {
-            frame = frame.key_context("SplatTextField FilledSearch");
+            frame = frame.key_context("SplatTextField OwnEscape FilledSearch");
+        } else if escape.is_some() {
+            frame = frame.key_context("SplatTextField OwnEscape");
         }
         let words = div().flex_1().min_w_0().child(element);
         #[cfg(test)]

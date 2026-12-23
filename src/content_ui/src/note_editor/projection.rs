@@ -272,6 +272,23 @@ impl Projection {
                 .any(|c| c.start < range.end && range.start < c.end)
     }
 
+    /// The style at byte `at` of `source`, in stars: 2 for bold and 1 for italic.
+    pub(super) fn stars(&self, source: &str, at: usize) -> usize {
+        let around = self.pairs.iter().filter(|pair| {
+            source[pair.outer.start..].starts_with(['*', '_'])
+                && (pair.inner.start..=pair.inner.end).contains(&at)
+        });
+        // An escape can stand with the first mark, and a tab with the last.
+        around.fold(0, |stars, Pair { outer, inner, .. }| {
+            stars | (inner.start - outer.start).min(outer.end - inner.end)
+        })
+    }
+
+    /// The last mark of each pair.
+    pub(super) fn last_marks(&self) -> impl Iterator<Item = Range<usize>> {
+        self.pairs.iter().map(|pair| pair.inner.end..pair.outer.end)
+    }
+
     pub fn shown(&self, source: usize) -> usize {
         let i = self.gaps.partition_point(|g| g.bytes.start <= source);
         let at = self.gaps[..i].last().map_or(source, |gap| {

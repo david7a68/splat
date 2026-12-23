@@ -73,40 +73,10 @@ pub fn display_value(value: &Value) -> String {
 pub struct ItemSummary {
     pub identity: String,
     pub facts: Vec<(String, String)>,
-    /// Some facts are those of the rule book, because the copy from a sheet has fewer.
-    pub from_book: bool,
 }
 
 /// An item's identity line and its facts, as the book prints them.
 pub fn item_summary(entry: &Entry) -> Option<ItemSummary> {
-    let mut own = item_facts(entry)?;
-    if crate::lookup::entry_origin(Some(entry), true) != crate::lookup::Origin::Sheet {
-        return Some(own);
-    }
-    let mut books = splat::content::definitions::entries().ok()?.iter();
-    let named = |book: &&Entry| book.kind == "item" && book.name.eq_ignore_ascii_case(&entry.name);
-    let Some(book) = books.find(named).and_then(item_facts) else {
-        return Some(own);
-    };
-    if own.identity.len() < book.identity.len() && book.identity.ends_with(&own.identity) {
-        own.identity = book.identity;
-    }
-    let mut facts = std::mem::take(&mut own.facts);
-    for (label, printed) in book.facts {
-        let at = facts.iter().position(|(own, _)| *own == label);
-        let kept = at.map(|at| facts.remove(at).1);
-        let more = kept.as_ref().is_none_or(|kept| {
-            printed.len() > kept.len() && printed.starts_with(&format!("{kept} "))
-        });
-        own.from_book |= more;
-        let value = kept.filter(|_| !more).unwrap_or(printed);
-        own.facts.push((label, value));
-    }
-    own.facts.extend(facts);
-    Some(own)
-}
-
-fn item_facts(entry: &Entry) -> Option<ItemSummary> {
     let fields = entry.fields.get("splat_item")?;
     let item = fields.as_mapping()?;
     let (armor, weapon) = (&fields["armor"], &fields["weapon"]);
@@ -141,26 +111,52 @@ fn item_facts(entry: &Entry) -> Option<ItemSummary> {
     let feet = |key: &str| weapon[key].as_u64().filter(|feet| *feet > 0);
     let range = feet("range_feet").zip(feet("long_range_feet"));
     let names = fields["properties"].as_sequence().map(|properties| {
-        let names = properties.iter().filter_map(|property| shown(&property["name"]));
+        let names = properties
+            .iter()
+            .filter_map(|property| shown(&property["name"]));
         names.collect::<Vec<_>>().join(", ")
     });
     let properties = first(&[&fields["properties_text"]]).or(names);
     let price = measured(&fields["price"]).map(|price| price.to_uppercase());
     let facts = [
         ("Damage", damage(fields)),
-        ("Range", range.map(|(near, far)| format!("{near}/{far} ft."))),
-        ("Properties", properties.filter(|words| !matches!(words.as_str(), "" | "—"))),
-        ("Mastery", cased(first(&[&fields["mastery"], &weapon["mastery"]]))),
+        (
+            "Range",
+            range.map(|(near, far)| format!("{near}/{far} ft.")),
+        ),
+        (
+            "Properties",
+            properties.filter(|words| !matches!(words.as_str(), "" | "—")),
+        ),
+        (
+            "Mastery",
+            cased(first(&[&fields["mastery"], &weapon["mastery"]])),
+        ),
         ("AC", armor_class(armor).or(shown(&fields["armor_class"]))),
-        ("Strength", first(&[&armor["strength_minimum"], &armor["strength_requirement"]])),
+        (
+            "Strength",
+            first(&[&armor["strength_minimum"], &armor["strength_requirement"]]),
+        ),
         ("Stealth", stealth.then(|| "Disadvantage".into())),
-        ("Weight", measured(&fields["mass"]).filter(|mass| !mass.starts_with("0 "))),
+        (
+            "Weight",
+            measured(&fields["mass"]).filter(|mass| !mass.starts_with("0 ")),
+        ),
         ("Cost", price),
     ];
     // Splat's own words for how it keeps and counts an item are no facts of the book.
     const KNOWN: [&str; 11] = [
-        "damage", "armor_class", "price", "mass", "category", "rarity", "weapon_category",
-        "properties_text", "mastery", "stackable", "properties",
+        "damage",
+        "armor_class",
+        "price",
+        "mass",
+        "category",
+        "rarity",
+        "weapon_category",
+        "properties_text",
+        "mastery",
+        "stackable",
+        "properties",
     ];
     let more = item.iter().filter_map(|(key, value)| {
         let key = key.as_str().filter(|key| !KNOWN.contains(key))?;
@@ -172,7 +168,6 @@ fn item_facts(entry: &Entry) -> Option<ItemSummary> {
     Some(ItemSummary {
         identity,
         facts: facts.chain(more).collect(),
-        from_book: false,
     })
 }
 

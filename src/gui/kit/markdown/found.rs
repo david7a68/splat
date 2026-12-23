@@ -106,21 +106,33 @@ pub(crate) enum Place {
     Source(Range<usize>),
 }
 
-/// The matches in drawn words, as shown bytes. A phrase is found across an icon.
+/// The matches in drawn words, as shown bytes. A phrase is found across an icon (`added`) and
+/// across the hair spaces of capitals. A space that keeps a measure together is a space.
+pub(in crate::gui::kit) fn in_words(
+    text: &str,
+    added: &[Range<usize>],
+    query: &Needle,
+) -> Vec<Range<usize>> {
+    if added.is_empty() && !text.contains(['\u{a0}', '\u{200a}']) {
+        return query.matches(text, 0..text.len());
+    }
+    let (mut plain, mut places) = (String::with_capacity(text.len()), Vec::new());
+    for (at, letter) in text.char_indices() {
+        if letter == '\u{200a}' || added.iter().any(|added| added.contains(&at)) {
+            continue;
+        }
+        plain.push(if letter == '\u{a0}' { ' ' } else { letter });
+        places.resize(plain.len(), at..at + letter.len_utf8());
+    }
+    let found = query.matches(&plain, 0..plain.len()).into_iter();
+    found
+        .map(|found| places[found.start].start..places[found.end - 1].end)
+        .collect()
+}
+
 fn searched(words: &Words, query: &Needle) -> Vec<Range<usize>> {
     let added: Vec<_> = words.source.additions().collect();
-    let mut text = words.text.clone();
-    for added in added.iter().rev() {
-        text.replace_range(added.clone(), "");
-    }
-    let shown = |at| {
-        let before = |at, added: &Range<usize>| if added.start <= at { added.len() } else { 0 };
-        added.iter().fold(at, |at, added| at + before(at, added))
-    };
-    let found = query.matches(&text, 0..text.len()).into_iter();
-    found
-        .map(|found| shown(found.start)..shown(found.end - 1) + 1)
-        .collect()
+    in_words(&words.text, &added, query)
 }
 
 pub(super) fn exact_source(
@@ -168,7 +180,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
         .filter(|hole| cell.is_none() && hole.start < within.end && within.start < hole.end);
     let covered = hole.clone().unwrap_or(0..0);
     let inside = |at: usize| within.start <= at && at < within.end.max(within.start + 1);
-    let count = |words: &str| query.matches(words, 0..words.len()).len();
+    let count = |words: &str| in_words(words, &[], query).len();
     let input_matches = |found: &mut Vec<Match>, block, hole: Range<usize>| {
         for (range, source) in shown.in_input(&hole, &within, query) {
             let anchor = range.start;
@@ -218,7 +230,7 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                             continue;
                         };
                         let text = &cell.words.text;
-                        for bytes in query.matches(text, 0..text.len()) {
+                        for bytes in in_words(text, &[], query) {
                             let source =
                                 exact_source(&cell.words.source, text, bytes, shown.source);
                             found.push(Match::new(at, place.clone(), *start, source));

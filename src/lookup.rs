@@ -379,10 +379,10 @@ impl Item {
             let lines = world::lines::lines(&prose, &entry.name, &HashMap::new());
             matching::match_line(lines.iter().map(Line::words), terms)
         };
-        let facts = (entry.kind == "spell").then(|| crate::library::reader::spell_search(entry));
+        let facts = crate::library::reader::facts_search(entry);
         reading
             .and_then(|reading| line_in(&reading.summary))
-            .or_else(|| matching::match_line(facts.as_deref()?.lines(), terms))
+            .or_else(|| matching::match_line(facts.lines(), terms))
             .or_else(|| {
                 let body = splat::content::generated::searched_body(entry);
                 let body = crate::note_editor::comments::without_comments(&body);
@@ -392,8 +392,9 @@ impl Item {
                     reading.is_none() && crate::library::creature::supports(entry, &sections);
                 sections.iter().find_map(|section| {
                     let source = section.title == "Source text";
-                    let hidden =
-                        section.body.contains("<!-- splat:") || source && reading.is_some();
+                    let hidden = section.body.contains("<!-- splat:")
+                        || source && reading.is_some()
+                        || crate::library::reader::represented_item_source(entry, section.body);
                     let prose = if styled {
                         crate::library::creature::section_prose(entry, section)
                     } else {
@@ -1890,6 +1891,9 @@ pub struct WorldLists {
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
     pub places: Arc<ChoiceList<Uuid>>,
+    /// Organizations, then the other notes.
+    pub groups: Arc<ChoiceList<Uuid>>,
+    pub group_count: usize,
     pub parents: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
 }
@@ -1913,6 +1917,9 @@ impl WorldLists {
         index.sort_positions(&mut notes);
         let mut places = notes.clone();
         places.sort_by_key(|&at| kind(at) != WorldType::LOCATION);
+        let mut groups = notes.clone();
+        groups.sort_by_key(|&at| !world::is_group(&kind(at)));
+        let group_count = groups.partition_point(|&at| world::is_group(&kind(at)));
         let list = |before: Option<&Arc<ChoiceList<Uuid>>>,
                     rows: &mut dyn Iterator<Item = usize>| {
             let rows = rows.map(|at| {
@@ -1982,6 +1989,8 @@ impl WorldLists {
                 &mut notes.iter().copied().filter(parent),
             ),
             places: list(before.map(|b| &b.places), &mut places.iter().copied()),
+            groups: list(before.map(|b| &b.groups), &mut groups.iter().copied()),
+            group_count,
             creatures: list(
                 before.map(|b| &b.creatures),
                 &mut index.tables.creatures.iter().copied(),

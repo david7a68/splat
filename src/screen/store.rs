@@ -1,6 +1,6 @@
 //! The campaign's DM screen as its file holds it now, and the acts that change it.
 use super::file::{self, Screen};
-use super::{Clash, Grid, Kept, Kind, Pin, Place, Tab, Tile, new_id};
+use super::{Clash, Grid, Kept, Kind, Place, Tab, Tile, new_id};
 use crate::design::Acts;
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::state_context::StateContext;
@@ -144,6 +144,36 @@ impl ShownGrid {
     }
 }
 
+/// A new tab on its way into a grid.
+pub enum New {
+    Tab {
+        tile: String,
+        tab: Tab,
+    },
+    /// The tile in `beside` gives it room, and keeps that place.
+    Tile {
+        tile: Tile,
+        beside: Option<(String, Place)>,
+    },
+}
+
+impl New {
+    pub fn tab(tile: &str, kind: Kind) -> Self {
+        Self::Tab {
+            tile: tile.to_owned(),
+            tab: Tab::new(new_id(), kind),
+        }
+    }
+
+    /// The tile that shows it.
+    pub fn tile(&self) -> &str {
+        match self {
+            Self::Tab { tile, .. } => tile,
+            Self::Tile { tile, .. } => &tile.id,
+        }
+    }
+}
+
 impl Screen {
     pub(crate) fn grid(&self, id: &str) -> Option<&Arc<Grid>> {
         self.grids.iter().find(|grid| grid.id == id)
@@ -182,6 +212,32 @@ impl Screen {
         Ok((tile, at.ok_or_else(gone)?))
     }
 
+    fn add(&mut self, grid: &str, new: New) -> Result<(&'static str, String), String> {
+        let key = |tile| TileKey {
+            grid: grid.to_owned(),
+            tile,
+        };
+        let (tab, object) = match &new {
+            New::Tab { tab, .. } => (Some(tab), quoted(tab.kind.title())),
+            New::Tile { tile, .. } => (tile.tabs.first(), quoted(tile.title())),
+        };
+        let pin = tab.is_some_and(|tab| matches!(tab.kind, Kind::Entry(_)));
+        match new {
+            New::Tab { tile, tab } => {
+                let tile = self.tile_mut(&key(tile))?;
+                refuse_same(tile, &tab.kind, None)?;
+                tile.tabs.push(tab);
+            }
+            New::Tile { tile, beside } => {
+                if let Some((beside, keep)) = beside {
+                    self.tile_mut(&key(beside))?.place = keep;
+                }
+                self.grid_mut(grid)?.tiles.push(tile);
+            }
+        }
+        Ok((if pin { "pin" } else { "add" }, object))
+    }
+
     fn check(&self, undo: bool) -> Result<(), String> {
         let clashes = |grid: &Arc<Grid>| (0..grid.tiles.len()).find_map(|at| grid.clash(at));
         let Some(clash) = self.grids.iter().find_map(clashes) else {
@@ -217,6 +273,17 @@ fn read_or_built_in(bytes: Option<&[u8]>) -> Result<Screen, Unreadable> {
 
 fn gone() -> String {
     "It is no longer in DM screen.json.".to_owned()
+}
+
+/// What an act makes of the file, before the write.
+struct Made {
+    next: Screen,
+    grid: String,
+    was: Was,
+    words: String,
+    label: String,
+    /// The object of the result: a grid and the tiles that changed, its name, or all of it.
+    object: String,
 }
 
 enum Was {
@@ -425,51 +492,67 @@ impl DmScreen {
         })
     }
 
-    /// Make a change and keep its result: `change` answers the act's verb and its object. An
-    /// Undo shows the tab in `shows` again.
+    /// `change` answers the act's verb and its object. A change that leaves all as it was is none.
+    fn make(
+        &self,
+        change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
+    ) -> Result<Option<Made>, String> {
+        let before = self.read.as_ref().map_err(Unreadable::headline)?;
+        let mut next = before.clone();
+        let (verb, object) = change(&mut next)?;
+        if next == *before {
+            return Ok(None);
+        }
+        next.check(false)?;
+        let (grid, was, place) = between(before, &next);
+        let parts = match &was {
+            Was::Name(_) => "\nname".to_owned(),
+            Was::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
+            Was::Added | Was::Removed(..) => "\n*".to_owned(),
+        };
+        let label = match verb {
+            "change" => format!("Undo change to {object}"),
+            verb => format!("Undo {verb} {object}"),
+        };
+        Ok(Some(Made {
+            object: format!("{grid}{parts}"),
+            words: format!("{} {object}{place}.", past(verb)),
+            next,
+            grid,
+            was,
+            label,
+        }))
+    }
+
+    /// Make a change and keep its result. An Undo shows the tab in `shows` again.
     fn act(
         &mut self,
         shows: Option<Selection>,
         change: impl FnOnce(&mut Screen) -> Result<(&'static str, String), String>,
     ) -> Result<(), String> {
         self.fresh()?;
-        let before = self.read.clone().map_err(|why| why.headline())?;
-        let mut next = before.clone();
-        let (verb, object) = change(&mut next)?;
-        if next == before {
+        let Some(made) = self.make(change)? else {
             return Ok(());
-        }
-        next.check(false)?;
-        let (grid, was, place) = between(&before, &next);
+        };
+        let before = self.read.clone().map_err(|why| why.headline())?;
         let original = self.bytes.clone();
-        self.save(Some(file::write(&next)))?;
+        self.save(Some(file::write(&made.next)))?;
         self.original.get_or_insert(original);
-        for grid in before.grids.iter().chain(&next.grids) {
+        for grid in before.grids.iter().chain(&made.next.grids) {
             if !self.order.contains(&grid.id) {
                 self.order.push(grid.id.clone());
             }
         }
-
-        // An act belongs to a grid and the tiles it changed, to its name, or to it all.
-        let parts = match &was {
-            Was::Name(_) => "\nname".to_owned(),
-            Was::Tiles(tiles) => tiles.iter().map(|(id, _)| format!("\n#{id}")).collect(),
-            Was::Added | Was::Removed(..) => "\n*".to_owned(),
-        };
-        let object_key = format!("{grid}{parts}");
         let stale = self.acts.newest_first();
-        let stale = stale.filter(|act| overlap(&act.object, &object_key));
+        let stale = stale.filter(|act| overlap(&act.object, &made.object));
         for object in stale.map(|act| act.object.clone()).collect::<Vec<_>>() {
             self.acts.changed(object);
         }
-        let words = format!("{} {object}{place}.", past(verb));
-        let label = match verb {
-            "change" => format!("Undo change to {object}"),
-            verb => format!("Undo {verb} {object}"),
-        };
-        self.acts.done(object_key, words, label, move |screen| {
-            screen.put_back(&grid, &was, shows.clone())
-        });
+        let Made { grid, was, .. } = made;
+        self.acts
+            .done(made.object, made.words, made.label, move |screen| {
+                screen.put_back(&grid, &was, shows.clone())
+            });
         Ok(())
     }
 
@@ -559,12 +642,19 @@ impl DmScreen {
         })
     }
 
-    pub fn add_tile(&mut self, grid: &str, tile: Tile) -> Result<(), String> {
-        self.act(None, |screen| {
-            let object = quoted(tile.title());
-            screen.grid_mut(grid)?.tiles.push(tile);
-            Ok(("add", object))
-        })
+    /// Add a tab or a tile. An Undo shows the tab in `shows` again.
+    pub fn add(&mut self, grid: &str, new: New, shows: Option<Selection>) -> Result<(), String> {
+        self.act(shows, |screen| screen.add(grid, new))
+    }
+
+    /// The grid that `add` makes, with the number of results then. Nothing is written.
+    pub fn try_add(&self, grid: &str, new: New) -> Option<(Arc<Grid>, usize)> {
+        let made = self.make(|screen| screen.add(grid, new)).ok()??;
+        let stay = self
+            .acts
+            .newest_first()
+            .filter(|act| !Acts::is_refusal(act) && !overlap(&act.object, &made.object));
+        Some((made.next.grid(grid)?.clone(), stay.count() + 1))
     }
 
     pub fn remove_tile(&mut self, key: &TileKey) -> Result<(), String> {
@@ -593,36 +683,6 @@ impl DmScreen {
             screen.tile_mut(a)?.place = second;
             Ok(("swap", titles))
         })
-    }
-
-    pub fn split_tile(&mut self, key: &TileKey, keep: Place, new: Tile) -> Result<(), String> {
-        self.act(None, |screen| {
-            let object = quoted(new.title());
-            screen.tile_mut(key)?.place = keep;
-            screen.grid_mut(&key.grid)?.tiles.push(new);
-            Ok(("pin", object))
-        })
-    }
-
-    pub fn add_tab(
-        &mut self,
-        key: &TileKey,
-        kind: Kind,
-        shown: Option<String>,
-    ) -> Result<TabKey, String> {
-        let id = new_id();
-        self.act(Some((key.clone(), shown)), |screen| {
-            let tile = screen.tile_mut(key)?;
-            let mut verb = "add";
-            if let Kind::Entry(pin) = &kind {
-                refuse_same_entry(tile, pin, None)?;
-                verb = "pin";
-            }
-            let object = quoted(kind.title());
-            tile.tabs.push(Tab::new(&id, kind));
-            Ok((verb, object))
-        })?;
-        Ok(key.with(&id))
     }
 
     pub fn remove_tab(&mut self, key: &TabKey) -> Result<Option<String>, String> {
@@ -656,9 +716,9 @@ impl DmScreen {
             if tile.tabs[at].kind != *was {
                 return Err(CHANGED.to_owned());
             }
+            refuse_same(tile, &to, Some(&key.tab))?;
             let mut told = ("change", String::new());
             if let (Kind::Entry(old), Kind::Entry(pin)) = (was, &mut to) {
-                refuse_same_entry(tile, pin, Some(&key.tab))?;
                 pin.later.clone_from(&old.later);
                 told = ("replace", quoted(&pin.name));
             }
@@ -671,12 +731,21 @@ impl DmScreen {
     }
 }
 
-fn refuse_same_entry(tile: &Tile, pin: &Pin, except: Option<&str>) -> Result<(), String> {
+fn refuse_same(tile: &Tile, kind: &Kind, except: Option<&str>) -> Result<(), String> {
     let mut others = tile.tabs.iter().filter(|tab| Some(&*tab.id) != except);
-    if others.any(|tab| matches!(&tab.kind, Kind::Entry(held) if held.entry == pin.entry)) {
-        return Err("This entry is already in the tile.".to_owned());
+    let what = match kind {
+        Kind::Entry(_) => "entry",
+        _ => "section",
+    };
+    let same = |tab: &Tab| match (&tab.kind, kind) {
+        (Kind::Entry(held), Kind::Entry(pin)) => held.entry == pin.entry,
+        (Kind::Section(held), Kind::Section(section)) => held.same(section),
+        _ => false,
+    };
+    match others.any(same) {
+        true => Err(format!("This {what} is already in the tile.")),
+        false => Ok(()),
     }
-    Ok(())
 }
 
 fn quoted(name: impl std::fmt::Display) -> String {
@@ -727,11 +796,10 @@ fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
         .collect();
     let added = new.tiles.iter().filter(|tile| old.tile(&tile.id).is_none());
     tiles.extend(added.map(|tile| (tile.id.clone(), None)));
-    let first = &tiles[0].0;
-    let tile = new
-        .tile(first)
-        .or(old.tile(first))
-        .expect("the changed tile");
+    let added = tiles.iter().find(|(_, was)| was.is_none());
+    let (shown, _) = added.unwrap_or(&tiles[0]);
+    let tile = new.tile(shown).or(old.tile(shown));
+    let tile = tile.expect("the changed tile");
     let (col, row) = (tile.place.col + 1, tile.place.row + 1);
     let grid = after.label(&old.id).unwrap_or_default();
     let words = format!(" in {grid}, column {col}, row {row}");

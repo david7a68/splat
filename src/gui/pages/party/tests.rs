@@ -5,6 +5,7 @@ use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::lookup::tests::read;
+use crate::gui::pages::reader::entry::quiet_frame;
 use gpui::px;
 use splat_character::character::EntitySnapshot;
 use splat_party::party::SHEETS_ASKED;
@@ -1864,51 +1865,142 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         "the fight's HP goes with the fight"
     );
 }
-/// Find in Lookup has these words.
+/// Asks Find in Lookup for these words. The first match is the current one.
 fn finds(shell: &mut Shell, words: &str) -> bool {
     let find = shell.read(|root| root.pages.lookup.jump.find.clone());
-    let words = words.replace('\u{a0}', " ").replace('\u{200a}', "");
-    shell.in_window(|window, cx| find.excerpt(&words, 0, window, cx));
-    shell.settle();
-    find.current().is_some()
+    shell.finds(&find, words)
 }
 
-/// Find knows each word of a member in Lookup. It opens the fold that has the match, and the fold
-/// closes with Find or when the DM closes it.
+fn reader_scroll(shell: &mut Shell) -> gpui::ScrollHandle {
+    shell.update(|root, _, _| {
+        let id = root.app.lookup.current_id().expect("an open entry");
+        root.pages.lookup.jump.scroll(id)
+    })
+}
+
+/// Each text that the open reader draws, from its top to its end.
+fn reader_texts(shell: &mut Shell) -> std::collections::BTreeSet<String> {
+    // The buttons of the panel are not words of the character.
+    const BUTTONS: [&str; 2] = ["Open in Party", "Pin…"];
+    let scroll = reader_scroll(shell);
+    let (mut texts, mut top) = (std::collections::BTreeSet::new(), px(0.));
+    loop {
+        scroll.set_offset(gpui::point(px(0.), -top));
+        shell.update(|_, _, cx| cx.notify());
+        shell.settle();
+        let view = scroll.bounds();
+        let here = shell.texts().into_iter();
+        let here = here.filter(|(_, at)| view.contains(&at.center()));
+        texts.extend(here.map(|(words, _)| words));
+        let end = scroll.max_offset().y;
+        if top >= end {
+            break;
+        }
+        top = (top + view.size.height / 2.).min(end);
+    }
+    texts.retain(|words| !BUTTONS.contains(&&**words));
+    texts
+}
+
+fn not_found(shell: &mut Shell, texts: &std::collections::BTreeSet<String>) -> Vec<String> {
+    let scroll = reader_scroll(shell);
+    let find = shell.read(|root| root.pages.lookup.jump.find.clone());
+    shell.not_found(&find, &scroll, texts)
+}
+
+/// Find has each text that a member's reader draws, with its folds open and closed. It opens the
+/// fold that has the match, and the fold closes with Find or when the DM closes it.
 #[test]
 fn find_knows_every_word_of_a_member() {
-    let mut shell = Shell::sized("party-find", Seed::Campaign, 1200., 3000.);
+    let mut shell = Shell::sized("party-find", Seed::Campaign, 960., 640.);
     shell.wait_until("the sheet", |root| {
         root.app.party.sheet("9100002").is_some()
     });
     shell.read_changed("9100002", |wizard| {
         wizard.initial.conditions = vec![serde_json::json!({"name": "Frightened"})];
         add_cantrip(wizard);
+        let spells = wizard.source.raw["spells"]["class"].as_array_mut().unwrap();
+        let ash = &mut spells.last_mut().unwrap()["definition"]["description"];
+        // Longer than the pane, with the last words behind a link.
+        let more = "<p>The ash turns in the wind.</p>".repeat(30);
+        let link = "<p>Call <a href=\"https://example.org/pack\">the wolf</a> to help.</p>";
+        *ash = format!("{}{more}{link}", ash.as_str().unwrap()).into();
         let long = "Someone in most towns remembers you. ".repeat(12);
         let long = format!("<p>{long}</p><p>They ask a favor.</p>");
         wizard.source.raw["background"]["definition"]["featureDescription"] = long.into();
     });
+    shell.click("Party");
+    shell.new_member("Ana Brightwater", "16", "28");
+    for (field, words) in [
+        ("Level", "3"),
+        ("Class", "Fighter"),
+        ("Initiative modifier", "+2"),
+    ] {
+        shell.replace_in(Query::under("party-hand-scroll:new", field), words);
+    }
+    shell.press("ctrl-s");
+    let ana = shell.campaign().path.join("Characters/Ana Brightwater.md");
+    let note = std::fs::read_to_string(&ana).unwrap() + "\nAna owes **the ferryman** a coin.\n";
+    splat_campaign::file_batch::outside::write(&ana, note.as_bytes()).unwrap();
+    shell.reload_index(None);
     shell.show_page(Page::Encounters);
     shell.press("ctrl-k");
     shell.expect_index();
-    read(&mut shell, "Iselle Marrowind");
-    let top = shell.expect_bounds("Sheet comparisons", "the member's numbers");
-    let end = shell.text_bounds(|words| words == "Automatic and manual rules");
-    let end = end.expect("the sections of the note").top();
-    let inside = |at: gpui::Bounds<gpui::Pixels>| {
-        at.left() >= top.left() && at.top() >= top.top() && at.bottom() <= end
-    };
-    let words = shell.texts().into_iter().filter(|(_, at)| inside(*at));
-    let words: std::collections::BTreeSet<_> = words.map(|(words, _)| words).collect();
-    let shown = |name: &str| words.contains(name);
-    assert!(
-        shown("Sheet: Frightened") && shown("They ask a favor.") && shown("Equipped"),
-        "{words:?}"
-    );
-    let unknown = words.into_iter().filter(|words| !finds(&mut shell, words));
-    assert_eq!(unknown.collect::<Vec<_>>(), Vec::<String>::new());
-    shell.press("escape");
 
+    const SECTIONS: [&str; 2] = ["Automatic and manual rules", "File and source"];
+    for (name, folds, some) in [
+        (
+            "Iselle Marrowind",
+            &["Equipped Quarterstaff", "Fire Bolt", "Ash Veil"][..],
+            &[
+                "Sheet: Frightened",
+                "They ask a favor.",
+                "Call the wolf to help.",
+            ][..],
+        ),
+        (
+            "Ana Brightwater",
+            &[],
+            &["Fighter · Level 3", "Ana owes the ferryman a coin."],
+        ),
+    ] {
+        read(&mut shell, name);
+        let folds: Vec<_> = folds.iter().chain(&SECTIONS).collect();
+        for fold in &folds {
+            shell.click(**fold);
+        }
+        let texts = reader_texts(&mut shell);
+        for words in some.iter().chain(&[name]) {
+            assert!(texts.contains(*words), "{words} among {texts:?}");
+        }
+        assert_eq!(not_found(&mut shell, &texts), Vec::<String>::new(), "open");
+        shell.press("escape");
+        for fold in &folds {
+            shell.click(**fold);
+        }
+        let closed = reader_texts(&mut shell);
+        let hidden: Vec<_> = texts.difference(&closed).collect();
+        assert!(hidden.len() >= folds.len(), "closed: {hidden:?}");
+        assert_eq!(
+            not_found(&mut shell, &texts),
+            Vec::<String>::new(),
+            "closed"
+        );
+        shell.press("escape");
+        assert_eq!(
+            reader_texts(&mut shell),
+            closed,
+            "the folds close with Find"
+        );
+        assert_eq!(quiet_frame(&mut shell, name), Ok(()));
+    }
+
+    read(&mut shell, "Iselle Marrowind");
+    assert!(finds(&mut shell, "the wolf to help"));
+    shell.expect_unclipped("Current match");
+    shell.capture("party-find__01-in-a-long-spell__960x640");
+    assert!(!finds(&mut shell, "example.org"), "a hidden target");
+    shell.press("escape");
     for (words, fold, open) in [
         (
             "topple",
@@ -1922,8 +2014,7 @@ fn find_knows_every_word_of_a_member() {
         assert!(!shown(&mut shell), "{fold} is closed");
         shell.press("ctrl-f");
         shell.type_text(words);
-        assert!(shown(&mut shell), "Find opens {fold}");
-        shell.expect_unclipped("Current fact");
+        shell.expect_unclipped("Current match");
         shell.press("escape");
         assert!(!shown(&mut shell), "{fold} closes with Find");
         shell.press("ctrl-f");

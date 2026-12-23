@@ -198,16 +198,13 @@ fn action(out: &mut Out<'_>, paragraph: &str, action: &Action) {
     let title = title_of(chip);
     let ready = title.strip_prefix(&*name).unwrap_or_default().trim();
     let ready = ready.trim_matches(['(', ')']).to_owned();
-    let mark = out.fact_mark(|| format!("{number}{title}"));
     let id = out.next_id("action");
     let row = kit::h_flex()
         .id(id.clone())
-        .relative()
         .flex_grow(1.)
         .min_h(Density::Read.control())
         .flex_wrap()
         .gap_x(S)
-        .children(mark)
         .child(kit::icon(view.icon, Type::Body, c.accent))
         .child(kit::text::one_line(
             Type::Strong,
@@ -273,40 +270,65 @@ pub(super) fn action_text(
     let title = places.get(title_of(chip).len());
     let title = title.map_or(source.len(), |dot| dot + 1);
     let rest = source[title..].trim_start_matches(STYLE);
-    let mut end = source.len() - rest.trim_start().len();
-    let mut prose = String::new();
-    let mut closed = Vec::new();
+    let start = source.len() - rest.trim_start().len();
+    let (mut styles, mut closed) = (Vec::new(), Vec::new());
     for (event, range) in splat::content::note_events(source) {
         match event {
-            // A style that starts in the title and goes on after it.
-            Event::Start(tag @ (Tag::Strong | Tag::Emphasis))
-                if range.start < title && range.end > end =>
-            {
-                prose.push_str(if tag == Tag::Strong { "**" } else { "*" });
-            }
+            Event::Start(Tag::Strong) => styles.push((range, 2)),
+            Event::Start(Tag::Emphasis) => styles.push((range, 1)),
             Event::Start(Tag::Link { .. } | Tag::Image { .. }) | Event::Code(_) => {
                 closed.push(range);
             }
             _ => {}
         }
     }
-    for span in dice_text::find(&plain, name) {
+    let spans = dice_text::find(&plain, name).into_iter().map(|span| {
         let range = places[span.range.start]..places[span.range.end - 1] + 1;
-        let shown = &source[range.clone()];
-        let held = |closed: &Range<usize>| closed.contains(&range.start);
-        if range.start < end || shown != &plain[span.range.clone()] || closed.iter().any(held) {
+        (span, range)
+    });
+    let held = |at: usize| closed.iter().any(|closed| closed.contains(&at));
+    let spans = spans.filter(|(_, range)| range.start >= start && !held(range.start));
+    let spans: Vec<_> = spans.collect();
+    let is_save = |link: &RollLink| matches!(link, RollLink::SaveDc { .. });
+    // A roll is one link in one style: a style that has an end in it does not draw.
+    let (styles, cut): (Vec<_>, Vec<_>) = styles.into_iter().partition(|(style, mark)| {
+        let words = style.start + mark..style.end - mark;
+        let rolls = spans.iter().filter(|(span, _)| !is_save(&span.link));
+        let mut met = rolls.filter(|(_, roll)| roll.start < words.end && words.start < roll.end);
+        met.all(|(_, roll)| words.start <= roll.start && roll.end <= words.end)
+    });
+    let cut = cut.into_iter();
+    let cut = cut
+        .flat_map(|(style, mark)| [style.start..style.start + mark, style.end - mark..style.end]);
+    let cut: Vec<_> = cut.collect();
+    let write = |range: Range<usize>, prose: &mut String| {
+        let letters = source[range.clone()].char_indices();
+        let kept =
+            letters.filter(|(at, _)| !cut.iter().any(|cut| cut.contains(&(range.start + at))));
+        prose.extend(kept.map(|(_, letter)| letter));
+    };
+    // A style that starts in the title and goes on after it.
+    let goes_on = styles
+        .iter()
+        .filter(|(style, _)| style.start < title && style.end > start);
+    let mut prose: String = goes_on.map(|(_, mark)| &"**"[..*mark]).collect();
+    let mut end = start;
+    for (span, range) in spans {
+        // `Attack Roll: +17 to hit` names one number in two ways.
+        if range.start < end {
             continue;
         }
-        prose.push_str(&source[end..range.start]);
+        write(end..range.start, &mut prose);
         end = range.end;
-        if matches!(span.link, RollLink::SaveDc { .. }) {
-            prose.push_str(shown);
+        if is_save(&span.link) {
+            write(range, &mut prose);
             if span.link != chip.link && rolls::roller(ctx).is_some() {
                 let choose = span.link.markdown("Choose a target");
                 prose.push_str(&format!(" ({choose})"));
             }
             continue;
         }
+        let shown = &plain[span.range.clone()];
         let (link, words) = match plain::adjusted(ctx, &span.link) {
             RollLink::D20 { bonus, .. } => (RollLink::d20(D20::Attack, bonus, name), signed(bonus)),
             RollLink::Damage { parts, .. } => {
@@ -324,7 +346,7 @@ pub(super) fn action_text(
         };
         prose.push_str(&link.markdown(&words.replace(' ', "\u{a0}")));
     }
-    prose.push_str(&source[end..]);
+    write(end..source.len(), &mut prose);
     prose.into()
 }
 
@@ -423,7 +445,7 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
         row = row.child(action_tile::spell(
             parts::child(&id, format!("spell-{at}")),
             view,
-            action_tile::SpellHost::Reader(out.view.find.as_ref()),
+            action_tile::SpellHost::Reader,
             move |_, window, cx| open(window, cx),
             effects,
             |tile, name| {
@@ -524,7 +546,6 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
     let name = dice_text::ability(ability).unwrap_or(ability);
     let short = ability[..3].to_uppercase();
     let printed = value(entry, ability);
-    let mut words = format!("{short} {printed}");
     let mut row = kit::flex_row()
         .gap(XS)
         .child(cell(label, &short, Type::StatLabel, c.text))
@@ -532,19 +553,15 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
     if let Some(score) = stat(entry, ability) {
         let bonus = (score - 10).div_euclid(2);
         let link = RollLink::d20(D20::Check, bonus, name);
-        words.push_str(&format!(" {}", signed(bonus)));
         row = row.child(link_cell(out, modifier_cell, &signed(bonus), &link));
     } else {
         row = row.child(cell(modifier_cell, "—", Type::Stat, c.muted));
     }
     if let Some(bonus) = stat(entry, &format!("save_{ability}")) {
         let link = RollLink::d20(D20::Save, bonus, name);
-        words.push_str(&format!(" Save {}", signed(bonus)));
         row = row.child(link_cell(out, SAVE_CELL, &signed(bonus), &link));
     }
-    let id = out.child(format!("ability-{ability}"));
-    let mark = kit::find::row_mark(out.view.find.as_ref(), &id, || words);
-    row.relative().children(mark).into_any_element()
+    kit::find::line(row)
 }
 
 fn vitals(out: &mut Out<'_>, entry: &Entry) {
@@ -578,7 +595,6 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
             "HIT POINTS" => stat(entry, "max_hp"),
             _ => stat(entry, "initiative"),
         };
-        let mark = out.fact_mark(|| format!("{label} {shown}"));
         let value = match printed.filter(|_| number.is_none()) {
             Some(_) => kit::text(
                 Type::Prose,
@@ -589,15 +605,12 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
         };
         let note = printed.filter(|_| live.is_some_and(|live| live != number));
         let note = note.map(|words| format!("printed {}", creature::unbroken_dice(words)));
-        line = line.child(
-            kit::v_flex()
-                .relative()
-                .pr(S)
-                .child(kit::text(Type::Label, c.muted, label))
-                .child(value)
-                .children(note.map(kit::secondary_text))
-                .children(mark),
-        );
+        let fact = kit::v_flex()
+            .pr(S)
+            .child(kit::text(Type::Label, c.muted, label))
+            .child(value)
+            .children(note.map(kit::secondary_text));
+        line = line.child(kit::find::line(fact));
     }
     out.push(item(line));
 }
@@ -622,9 +635,7 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry) {
     if let Some(member) = out.view.member.take() {
         out.push(member.numbers);
     } else {
-        let words = creature::stat_identity(entry);
-        let mark = out.fact_mark(|| words.clone());
-        out.push(identity(words).relative().children(mark));
+        out.push(identity(creature::stat_identity(entry)));
         out.push(heavy_rule());
         out.push(kit::gap(S));
         vitals(out, entry);
@@ -666,7 +677,6 @@ pub(super) fn detail_rows(out: &mut Out<'_>, entry: &Entry, speed: bool) -> Vec<
                 continue;
             }
         }
-        let mark = out.fact_mark(|| format!("{label} {text}"));
         let row = match out.text.skills.clone().filter(|_| label == "Skills") {
             Some(words) => {
                 let id = out.next_id("skills");
@@ -678,7 +688,7 @@ pub(super) fn detail_rows(out: &mut Out<'_>, entry: &Entry, speed: bool) -> Vec<
             }
             None => stat_detail(label, text, color, out.window),
         };
-        rows.push(row.relative().children(mark).into_any_element());
+        rows.push(row);
     }
     rows
 }

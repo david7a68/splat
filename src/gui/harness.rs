@@ -936,6 +936,38 @@ impl Shell {
         kit::probe::unique_text(matches)
     }
 
+    /// Asks Find for words that a reader draws. The first match is the current one.
+    pub(crate) fn finds(&mut self, find: &kit::find::FindHandle, words: &str) -> bool {
+        // What the DM types: no icon, no hair space, and a plain space.
+        let typed = |letter: &char| !matches!(letter, '\u{200a}' | '\u{e000}'..='\u{f8ff}');
+        let words: String = words.chars().filter(typed).collect();
+        let words = words.replace('\u{a0}', " ");
+        self.in_window(|window, cx| find.excerpt(words.trim(), 0, window, cx));
+        self.settle();
+        find.current().is_some()
+    }
+
+    /// The texts that Find does not have, or whose match is not whole in view.
+    pub(crate) fn not_found(
+        &mut self,
+        find: &kit::find::FindHandle,
+        scroll: &gpui::ScrollHandle,
+        texts: &std::collections::BTreeSet<String>,
+    ) -> Vec<String> {
+        let mut lost = Vec::new();
+        for words in texts {
+            if !self.finds(find, words) {
+                lost.push(format!("no match: {words}"));
+                continue;
+            }
+            let (view, at) = (scroll.bounds(), self.bounds("Current match"));
+            if !at.is_some_and(|at| at.intersect(&view) == at) {
+                lost.push(format!("{at:?} is not in {view:?}: {words}"));
+            }
+        }
+        lost
+    }
+
     pub(crate) fn expect_text(&mut self, query: Query<'_>) -> Bounds<Pixels> {
         self.own_frame();
         query.text()
@@ -1069,6 +1101,18 @@ impl Shell {
             kit::probe::layout::overflow(bounds, room)
         );
         bounds
+    }
+
+    /// Tab from a field until a list has the keyboard: the ring of its active row, whole in view.
+    #[track_caller]
+    pub(crate) fn tab_to_active_row(&mut self, from: &str) -> Bounds<Pixels> {
+        self.click(from);
+        let reached = (0..30).any(|_| {
+            self.press("tab");
+            self.has_target("Keyboard row")
+        });
+        assert!(reached, "Tab reaches a list from {from}");
+        self.expect_unclipped("Keyboard row")
     }
 
     /// Another shell on this thread can have drawn last: then this window draws again.

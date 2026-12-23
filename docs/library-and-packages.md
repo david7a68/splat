@@ -3,10 +3,14 @@
 ## Find an entry
 
 1. Open **Library**. The active campaign stays selected.
-2. Choose **Available here**, **All sources**, one package or **Campaign only**.
+2. Choose **This campaign can use**, **Made for this campaign**, **Everything on this
+   computer** or one package.
 3. Search by name, text, path or section. Choose a kind such as **Creatures** to
    narrow the results. The best match opens. When another kind also has matches, the list
    says how many. Choose that line to see them with the same words.
+4. To choose from a list, press a heading such as **CR** or **Level** to sort by it.
+   Press it again to turn the order around. **Filter** keeps only the entries that you
+   need, for example the spells with Concentration or the items without Attunement.
 
 Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.

@@ -10,8 +10,8 @@ use crate::history::Step;
 use crate::lookup::panel_view::{Results, Showing};
 use crate::lookup::{Lookup, SearchFocus, Written, WrittenIn};
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    NavigationDirection, ParentElement, Styled, Window, actions, div,
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
+    Window, actions, div,
 };
 
 actions!(lookup, [Back, Forward,]);
@@ -129,8 +129,9 @@ pub(crate) fn press_step(
     }
 }
 
-/// The control with the keyboard left the window. When it was Lookup's, what Lookup shows in its
-/// place takes the keyboard, so no key falls through to the page behind.
+/// The control with the keyboard left the window. When it was Lookup's, the control behind a
+/// closed form or what Lookup shows in its place takes the keyboard, so no key falls through to the
+/// page behind.
 pub(crate) fn keeps_lost_focus(
     root: &mut SplatRoot,
     window: &Window,
@@ -141,6 +142,9 @@ pub(crate) fn keeps_lost_focus(
         || !root.app.lookup.drawn()
     {
         return None;
+    }
+    if let Some(control) = root.pages.lookup.jump.back(window) {
+        return Some(control);
     }
     cx.notify();
     if root.app.lookup.on_trackers() {
@@ -258,14 +262,7 @@ pub(crate) fn takes_input(
 ) -> gpui::Stateful<gpui::Div> {
     scope
         .surface_in(area, "Lookup")
-        .on_mouse_down(
-            MouseButton::Navigate(NavigationDirection::Back),
-            cx.listener(|root, _, window, cx| press_step(root, Step::Back, window, cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Navigate(NavigationDirection::Forward),
-            cx.listener(|root, _, window, cx| press_step(root, Step::Forward, window, cx)),
-        )
+        .child(crate::gui::places::side_buttons(cx, press_step))
 }
 
 fn frame(

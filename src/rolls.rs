@@ -243,7 +243,7 @@ pub fn with_mode_hint(link: &RollLink, mut words: String) -> String {
         if !words.is_empty() {
             words.push(' ');
         }
-        words.push_str("Right-click or Shift+F10 for more.");
+        words.push_str("Right-click for advantage.");
     }
     words
 }
@@ -262,7 +262,7 @@ pub fn inline_hint(link: &RollLink) -> String {
                 _ => d20_words(*what, label),
             };
             let bonus = signed_spaced(*bonus);
-            format!("Roll 1d20 {bonus}: {what}. Shift: advantage. Ctrl: disadvantage.")
+            format!("Roll 1d20 {bonus}: {what}.")
         }
         RollLink::Damage { label, parts } => {
             format!("Roll {}: {label} damage.", parts_text(parts))

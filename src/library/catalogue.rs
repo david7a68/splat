@@ -3,6 +3,8 @@
 pub mod class;
 #[path = "creature.rs"]
 pub mod creature;
+#[path = "facts.rs"]
+pub mod facts;
 #[path = "files.rs"]
 mod files;
 #[path = "index.rs"]
@@ -195,16 +197,26 @@ pub enum Scope {
 
 pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
     let name = match scope {
-        Scope::Uses => "Available here",
-        Scope::All => "All sources",
+        Scope::Uses => "This campaign can use",
+        Scope::All => "Everything on this computer",
         Scope::Builtin => BUILTIN_NAME,
         Scope::Package(id) => {
             let package = campaigns.registered_module(id);
             package.map_or("A package", |package| package.name.as_str())
         }
-        Scope::Campaign => "Campaign only",
+        Scope::Campaign => "Made for this campaign",
     };
     name.to_owned()
+}
+
+/// The scope inside a sentence: `No matches in …`.
+pub fn scope_words(campaigns: &Campaigns, scope: Scope) -> String {
+    match scope {
+        Scope::Uses => "what this campaign can use".to_owned(),
+        Scope::All => "everything on this computer".to_owned(),
+        Scope::Campaign => "what is made for this campaign".to_owned(),
+        Scope::Builtin | Scope::Package(_) => scope_name(campaigns, scope),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -216,6 +228,40 @@ pub struct Note {
     pub fault: Option<FileFault>,
     pub manifest_gone: bool,
     pub owner: Owner,
+}
+
+/// What a row says of its note.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowLine {
+    /// What is wrong with the file.
+    pub mark: Option<String>,
+    pub facts: String,
+    /// The facts that the line has no room for.
+    pub rest: String,
+    /// What tells it from another entry of its name: a heading near it, or its source.
+    pub source: String,
+    /// The same for two entries of one source.
+    pub folder: Option<String>,
+    /// Another entry has its name.
+    pub shared: bool,
+}
+
+impl RowLine {
+    pub fn whole(&self) -> String {
+        let folder = self.folder.iter().map(|folder| format!(" · {folder}"));
+        let folder: String = folder.collect();
+        let words = [&self.facts, &self.rest, &self.source, &folder];
+        self.marked(&words.map(String::as_str).concat())
+    }
+
+    /// The words after what is wrong with the file.
+    pub fn marked(&self, words: &str) -> String {
+        match &self.mark {
+            Some(mark) if words.is_empty() => format!("{} {mark}", icons::WARN),
+            Some(mark) => format!("{} {mark} · {words}", icons::WARN),
+            None => words.to_owned(),
+        }
+    }
 }
 
 impl Note {
@@ -691,6 +737,17 @@ impl Loaded {
 
     /// The note's kind and facts, then its source unless `scope` says it, then its place.
     pub fn subtitle(&self, at: usize, scope: Option<Scope>) -> String {
+        let facts = |_, entry: &Entry| (presentation::subtitle(entry), String::new());
+        let line = self.described(at, scope, facts);
+        line.whole()
+    }
+
+    fn described(
+        &self,
+        at: usize,
+        scope: Option<Scope>,
+        facts: impl Fn(usize, &Entry) -> (String, String),
+    ) -> RowLine {
         let note = &self.notes[at];
         let named = |other: &&Note| other.name().to_lowercase() == note.name().to_lowercase();
         let peers = self.at(What::Name, &note.name().to_lowercase()).iter();
@@ -698,6 +755,7 @@ impl Loaded {
             .filter(|&&peer| peer != at)
             .map(|&peer| &self.notes[peer]);
         let mut peers = peers.filter(named);
+        let shared = peers.clone().next().is_some();
         let source = match &note.owner {
             Owner::Builtin => peers
                 .any(|peer| peer.owner.editable())
@@ -706,8 +764,13 @@ impl Loaded {
             Owner::Campaign(_) if scope == Some(Scope::Campaign) => None,
             owner => Some(owner.source()),
         };
-        let mut line = match (&note.entry, &note.fault) {
-            (Some(entry), _) => presentation::subtitle(entry),
+        let mut rest = String::new();
+        let words = match (&note.entry, &note.fault) {
+            (Some(entry), _) => {
+                let (words, more) = facts(at, entry);
+                rest = more;
+                words
+            }
             (None, Some(fault)) => format!("{} {}", icons::ERROR, fault.cause()),
             (None, None) => {
                 let (_, line) = crate::content_workspace::repair_problem(&note.path, &note.text);
@@ -736,28 +799,36 @@ impl Loaded {
         // Rules of one chapter can have one name: the heading near each tells them apart.
         let twins = self.at(What::Name, &note.name().to_lowercase()).iter();
         let twins = twins.filter(|&&twin| twin != at && self.notes[twin].owner == note.owner);
-        let mut twins = twins.filter_map(|&twin| self.notes[twin].entry.as_ref());
-        if twins.any(|twin| presentation::subtitle(twin) == line) {
-            line.push_str(&self.near_heading(at).unwrap_or_default());
+        let mut twins = twins.filter_map(|&twin| Some((twin, self.notes[twin].entry.as_ref()?)));
+        let same = twins.any(|(twin, entry)| facts(twin, entry).0 == words);
+        let near = same.then(|| self.near_heading(at)).flatten();
+        let source = source.map(|source| format!(" · {source}"));
+        RowLine {
+            mark: None,
+            facts: words,
+            rest,
+            source: near.into_iter().chain(source).collect(),
+            folder,
+            shared,
         }
-        for part in source.into_iter().chain(folder.as_deref()) {
-            line.push_str(&format!(" · {part}"));
-        }
-        line
     }
 
-    /// A list row's second line: what is wrong with the file, then its subtitle.
+    /// The row of a note in a list. The list of one kind does not name the kind.
     pub fn row_line(
         &self,
         at: usize,
-        scope: Scope,
+        ((scope, section), sorted): (index::Place, Option<facts::Fact>),
         index: Option<&crate::lookup::ContentIndex>,
-    ) -> String {
-        let line = self.subtitle(at, Some(scope));
-        match self.row_mark(at, index) {
-            Some(mark) => format!("{mark} · {line}"),
-            None => line,
-        }
+    ) -> RowLine {
+        let named = section == Section::All;
+        let line = self.described(at, Some(scope), |at, entry| {
+            let facts = self.index().facets(at);
+            facts
+                .and_then(|facets| facts::line(entry, facets, named, sorted))
+                .unwrap_or_else(|| (presentation::subtitle(entry), String::new()))
+        });
+        let mark = self.row_mark(at, index);
+        RowLine { mark, ..line }
     }
 
     /// A saved roster of the campaign, outside the `changing` files, that needs the creature.

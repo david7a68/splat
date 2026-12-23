@@ -53,6 +53,7 @@ fn part(id: &'static str, places: &[usize]) -> Part {
     });
     Part {
         id: ElementId::Name(id.into()),
+        folds: Vec::new(),
         found: Rc::new(Revised::new(found.collect())),
         replace: None,
     }

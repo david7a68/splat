@@ -1,5 +1,5 @@
 //! The parts of an entry's text: facts, prose and headings, planned once and drawn in order.
-use super::parts::{detail, fact, identity, item};
+use super::parts::{detail, identity, item, stat_detail};
 use super::stat_block::{Prose, Spells, draw_prose};
 use super::{LibraryWidth, Out, prose_text};
 use crate::design::reader::human_label;
@@ -19,7 +19,6 @@ pub(super) enum Part {
     Identity(SharedString),
     Facts(Vec<(String, String)>),
     Heading(SharedString),
-    Help(SharedString),
     Prose(SharedString),
     Sections(SharedString),
     Rules(Prose),
@@ -149,21 +148,17 @@ pub(super) fn plan(
     if let Some(entry) = entry {
         let casting = entry.fields.get("splat_spell");
         let head = match reader::item_summary(entry) {
-            Some(item) => Some((item.identity, item.facts, item.from_book)),
+            Some(item) => Some((item.identity, item.facts)),
             None => casting.map(|casting| {
                 let identity = reader::spell_identity(casting);
-                (identity, reader::spell_facts(casting), false)
+                (identity, reader::spell_facts(casting))
             }),
         };
-        if let Some((identity, facts, from_book)) = head {
+        if let Some((identity, facts)) = head {
             if !identity.is_empty() {
                 parts.push(Part::Identity(identity.into()));
             }
             parts.push(Part::Facts(facts));
-            if from_book {
-                let words = "The sheet has fewer facts. The rest are from the rule book.";
-                parts.push(Part::Help(words.into()));
-            }
         }
         let (facts, completion) = reader::preparation_parts(entry);
         parts.push(Part::Facts(facts));
@@ -226,23 +221,23 @@ pub(super) fn draw(
     for part in parts {
         match part {
             Part::NextColumn => splits.push(out.items.len()),
-            Part::Identity(words) => {
-                let mark = out.fact_mark(|| words.to_string());
-                out.push(identity(words.clone()).relative().children(mark));
-            }
+            Part::Identity(words) => out.push(identity(words.clone())),
             Part::Facts(rows) if rows.is_empty() => {}
             Part::Facts(rows) => {
-                let rows: Vec<_> = rows
-                    .iter()
-                    .map(|(label, value)| fact(out, label, value.clone()))
-                    .collect();
+                let rows = rows.iter().map(|(label, value)| {
+                    let color = match label.as_str() {
+                        "Classes" => colors().muted,
+                        _ => colors().text,
+                    };
+                    stat_detail(label, value.clone(), color, out.window)
+                });
+                let rows: Vec<_> = rows.collect();
                 out.push(kit::v_flex().pb(S).children(rows));
             }
             Part::Heading(title) => {
                 super::combat::section(out, title);
                 out.section_heading(title.clone(), at_top && out.items.len() == start);
             }
-            Part::Help(words) => out.push(super::parts::help(words.clone())),
             Part::Prose(text) => out.prose(text),
             Part::Sections(text) => out.sections(text),
             Part::Rules(prose) => draw_prose(out, prose, &mut spells),

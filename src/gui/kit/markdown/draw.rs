@@ -21,6 +21,7 @@ use gpui::{
     StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div, img,
     prelude::*, px,
 };
+use std::borrow::Cow;
 use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher, Hash};
 use std::ops::Range;
 use std::rc::Rc;
@@ -746,7 +747,7 @@ impl Draw {
             let shown = card.as_ref().and_then(|(_, shown)| shown.clone());
             let layer = shown
                 .zip(whole)
-                .map(|(shown, whole)| link_card::layer(shown, Some(whole), editable.is_some()));
+                .map(|(shown, whole)| link_card::layer(shown, Some(whole)));
             let place = |(line, bounds): (usize, &Bounds<Pixels>)| {
                 let height = bounds.size.height.max(MIN_TARGET);
                 let id = draw.part(format!("link-{control}-{line}-{}", draw.version));
@@ -868,7 +869,11 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> placed::HoleRow {
-        let Hole { range, mut element } = hole;
+        let Hole {
+            range,
+            mut element,
+            nested,
+        } = hole;
         let mut covered = rows::in_range(&self.rows, &range);
         // An open item starts at its words; the row draws its mark.
         let item = covered.start.checked_sub(1).and_then(|row| {
@@ -879,7 +884,11 @@ impl Draw {
             && let Block::Paragraph(p) = &self.blocks[at]
         {
             covered = row..covered.end.max(row + 1);
-            element = self.marked(at, p, false, element, window, cx);
+            let mut p = Cow::Borrowed(p);
+            if nested {
+                p.to_mut().nest();
+            }
+            element = self.marked(at, &p, false, element, window, cx);
         }
         let area = div().id(self.part("hole")).w_full().child(element);
         let area = source::control(area, self.presses.as_ref()).into_any_element();

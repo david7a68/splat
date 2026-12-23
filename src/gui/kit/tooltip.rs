@@ -65,6 +65,19 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
     }
 }
 
+/// A tip that leaves its element in view.
+pub(super) fn below(
+    element: gpui::Stateful<gpui::Div>,
+    words: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    let (words, at) = (words.into(), std::rc::Rc::new(std::cell::Cell::default()));
+    let drawn = at.clone();
+    element
+        .relative()
+        .child(super::on_prepaint(move |bounds, _, _| drawn.set(bounds)))
+        .tooltip(move |window, cx| line_tip(words.clone(), at.get())(window, cx))
+}
+
 pub(super) fn line_tip(
     words: SharedString,
     line: Bounds<Pixels>,

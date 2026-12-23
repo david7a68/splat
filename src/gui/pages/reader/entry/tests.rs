@@ -480,6 +480,21 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
         let words = text(source);
         assert!(words.starts_with(shown), "{source}: {words}");
     }
+    // Bold or italic words in a damage are one roll with it. A note link behind stays a link.
+    for (hit, shown) in [
+        ("**7** (2d4 + 2)", "Hit: [7 (2d4 + 2)]("),
+        ("*7 (2d4 + 2)*", "Hit: *[7 (2d4 + 2)]("),
+        ("7 (**2d4 + 2**)", "Hit: [7 (2d4 + 2)]("),
+        ("**7 (2d4** + 2)", "Hit: [7 (2d4 + 2)]("),
+    ] {
+        let after = " Piercing damage. See **the [[./ice_wolf|wolf]]**.";
+        let words = text(&format!("Bite. Hit: {hit}{after}")).replace('\u{a0}', " ");
+        assert!(
+            words.starts_with(shown) && words.ends_with(after),
+            "{hit}: {words}"
+        );
+        assert_eq!(words.matches("](<splat-roll:").count(), 1, "{words}");
+    }
     let two = "Bite. Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Piercing damage. A wet target takes 3 (1d6) Cold damage plus 2 (1d4) Acid damage.".to_owned();
     let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
     let creatures = index.items.iter().map(|item| &item.entry);

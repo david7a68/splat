@@ -4,7 +4,6 @@ use std::fmt::Display;
 
 pub use crate::design::fact::words;
 
-
 /// The label is quiet, so the eye lands on the value beside it.
 pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) -> Div {
     let quiet = HighlightStyle::color(colors().muted);
@@ -32,8 +31,7 @@ pub fn secondary_summary(words: String) -> Div {
     let mut previous = "";
     for word in words.split(' ') {
         if !line.is_empty() {
-            let joined =
-                word == "·" || previous.ends_with(':') || previous.parse::<u64>().is_ok();
+            let joined = word == "·" || previous.ends_with(':') || previous.parse::<u64>().is_ok();
             line.push(if joined { '\u{a0}' } else { ' ' });
         }
         // A measure such as `30-ft` stays on one line.

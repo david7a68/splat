@@ -242,7 +242,10 @@ In a list, **Enter** starts the next item with a bullet, the next number
 or an empty task box. This also works after words in a later paragraph of
 an item. If the first bullet would turn the text above it into a heading,
 Splat adds a blank line before the list. Press **Enter** on an empty item
-to end the list. In a nested list, the item moves out one level.
+to end the list. In a nested list, the item moves out one level. Press
+**Tab** to move an item in one level and **Shift+Tab** to move it out.
+Press **Backspace** at the first letter of an item to take away its task
+box, then its level, then its bullet.
 In a quote, **Enter** continues the quote. A blank quoted line keeps both
 paragraphs in the quote. Press **Enter** on an empty quote after a bullet
 to keep just the bullet.
@@ -256,9 +259,12 @@ Use **Link** with words on one line to search for a note. Press **F1** and
 look under **In a note** for these shortcuts.
 
 Press **Ctrl+B** or **Ctrl+I** again to remove that style. With no selection
-in formatted text, press the key and start typing. If you move the caret
-before you type, the file stays unchanged. In **Source**, the keys insert
-the Markdown marks immediately.
+in formatted text, press the key and type. All words have the style until
+you press the key again, press **Enter** or move the caret. In **Source**,
+the keys insert the Markdown marks immediately.
+
+Type `*`, `_`, `` ` ``, `~`, `(`, `[` or `"` over selected words to put the
+marks around them. Type `[[` over them to choose a note to link.
 
 Type `#` after a note name to complete a heading, or `#^` for a block.
 Leave out the note name to choose a place in this note. Type `|` and
@@ -356,9 +362,10 @@ an event with a length. The button names the day it will start. After a
 one-day journey from Day 1, choose **Start Day 2** to mark the arrival.
 Choose **Start Day 3** to go on to the next day.
 A long rest adds 8 hours and a short rest adds 1 hour by default.
-Use a duration such as `3 days` or `an hour` to set another length. An unreadable
-length shows a warning and leaves the clock in place. A fight leaves the clock
-in place too.
+Type a length such as `3h`, `ninety minutes`, `an hour and a half` or `2 days and 4 hours`.
+Splat shows the time it counts under **How long** and saves your words. It counts
+`overnight` and `all night` as 8 hours. If it cannot read the whole length, it warns
+you and leaves the clock in place. A fight with no length leaves the clock in place too.
 
 - Open an event in **Events** to edit **Title** and **Notes**, or follow
   **Timeline** to edit **How long** and **Where**. A new event there starts closed

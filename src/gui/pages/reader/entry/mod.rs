@@ -70,7 +70,6 @@ pub struct EntryView {
     words: (Revision, Revision),
     make: Option<Box<dyn FnOnce() -> EntryText>>,
     links: Arc<dyn Links>,
-    empty_value_block: bool,
     values: Option<RunValues>,
     combat: Option<combat::Card>,
     /// The present numbers of a party member, in place of those that the note holds.
@@ -159,7 +158,6 @@ impl EntryView {
             words,
             make: Some(Box::new(make)),
             links,
-            empty_value_block: false,
             values: None,
             combat: None,
             member: None,
@@ -210,11 +208,6 @@ impl EntryView {
 
     pub fn library(mut self) -> Self {
         self.layout = Layout::Library;
-        self
-    }
-
-    pub fn empty_value_block(mut self, empty: bool) -> Self {
-        self.empty_value_block = empty;
         self
     }
 
@@ -332,6 +325,8 @@ impl EntryView {
             .read(cx)
             .clone();
         let (caller, related) = (self.text.take(), self.related.take());
+        // The text of a World note has its own Find, and a Replace that counts the matches.
+        let find = self.find.clone().filter(|_| caller.is_none());
         let mut out = Out {
             view: self,
             text: &text,
@@ -346,7 +341,7 @@ impl EntryView {
         };
         out.flags();
         let flagged = !out.items.is_empty();
-        let lead_gap = flagged || (!out.view.empty_value_block && out.view.layout != Layout::Tile);
+        let lead_gap = flagged || out.view.layout != Layout::Tile;
         if lead_gap && (caller.is_some() || text.summary.is_some() || !text.stat_head) {
             out.push(kit::gap(L));
         }
@@ -373,7 +368,7 @@ impl EntryView {
             ))
             .children(out.items)
             .child(kit::markdown::select::end());
-        (body.into_any_element(), width)
+        (kit::find::searched(find.as_ref(), body), width)
     }
 }
 
@@ -466,11 +461,6 @@ impl Out<'_> {
     fn next_id(&mut self, name: &str) -> ElementId {
         self.count += 1;
         self.child(format!("{name}-{}", self.count))
-    }
-
-    fn fact_mark(&mut self, words: impl FnOnce() -> String) -> Option<AnyElement> {
-        let id = self.next_id("fact");
-        kit::find::row_mark(self.view.find.as_ref(), &id, words)
     }
 
     fn measured(&self, element: impl IntoElement) -> AnyElement {
@@ -648,9 +638,7 @@ impl Out<'_> {
     /// are not the present ones.
     fn old_numbers(&mut self, hp: &str) {
         let words = format!("The numbers below are from the last save of this note. Now: {hp}.");
-        let mark = self.fact_mark(|| words.clone());
-        let line = parts::item(kit::Message::new(kit::Tone::Warning, words));
-        self.push(line.relative().children(mark));
+        self.push(parts::item(kit::Message::new(kit::Tone::Warning, words)));
     }
 
     fn content(&mut self, resolved: Arc<Resolved>) {
@@ -824,6 +812,17 @@ pub(crate) fn lookup_head(
         .into_any_element()
 }
 
+/// The picture of an entry, and the size that it has beside the title.
+fn art(entry: &Entry, cx: &App) -> Option<(std::path::PathBuf, Pixels)> {
+    Some((crate::art::entry_art(&host(cx)?, entry)?, XXL * 2.0))
+}
+
+/// The width of the title in one line, with its picture beside it.
+pub(crate) fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App) -> Pixels {
+    let picture = art(entry, cx).map(|(_, size)| M + size + S);
+    kit::measure::width(window, Type::Display, title) + picture.unwrap_or_default()
+}
+
 pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
     let mut words: Vec<&str> = subtitle.split(" · ").collect();
     if let Some(entry) = entry {
@@ -841,7 +840,7 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         }
         words.retain(|part| Some(*part) != rarity.as_deref());
     }
-    let art = entry.and_then(|entry| crate::art::entry_art(&host(cx)?, entry));
+    let art = entry.and_then(|entry| art(entry, cx));
     let words = kit::v_flex()
         .flex_1()
         .min_w(XXL)
@@ -850,15 +849,15 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
             colors().text,
             title.to_owned(),
         )))
-        .child(parts::help(words.join(" · ")));
+        .children((!subtitle.is_empty()).then(|| parts::help(words.join(" · "))));
     kit::flex_row()
         .items_start()
         .gap(M)
         .child(words)
-        .children(art.map(|path| {
-            let size = XXL * 2.0;
+        .children(art.map(|(path, size)| {
             let art = img(path).size(size).object_fit(ObjectFit::Contain);
-            kit::target(div().size(size).flex_none().child(art), title.to_owned())
+            let art = div().size(size).mr(S).flex_none().child(art);
+            kit::target(art, title.to_owned())
         }))
         .into_any_element()
 }

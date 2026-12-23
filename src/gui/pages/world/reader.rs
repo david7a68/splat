@@ -174,6 +174,13 @@ impl Host {
         keys.find_map(|key| InlineField::of_key(key))
     }
 
+    /// Where the keyboard waits in the pane while no control there has it.
+    fn rest(self, root: &SplatRoot) -> gpui::FocusHandle {
+        let panel = root.pages.lookup.panel_focus.as_ref();
+        let panel = panel.filter(|_| self == Host::Lookup);
+        panel.unwrap_or(&root.focus).clone()
+    }
+
     pub(crate) fn jump(self, root: &mut SplatRoot) -> &mut Jump {
         match self {
             Host::World => &mut root.pages.world.jump,
@@ -258,6 +265,12 @@ impl Jump {
         recent_mut(&mut self.visits, key, limit, Default::default)
     }
 
+    /// The control behind a Log line or a field that just closed.
+    pub(crate) fn back(&self, window: &Window) -> Option<gpui::FocusHandle> {
+        let log = || self.log_origin.back(window);
+        self.form_origin.back(window).or_else(log)
+    }
+
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
     }
@@ -281,45 +294,106 @@ impl Jump {
     }
 }
 
-fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window) -> bool {
-    let Some(field) = host.focused_field(window) else {
+/// What has the keyboard in the reader of a note.
+enum Keyboard {
+    /// A value of the note, or the message of that value.
+    Field(InlineField),
+    /// The text of the note, in this campaign.
+    Text(Uuid, Uuid),
+    /// Another field with its own Escape, such as the Log line.
+    Own,
+    /// No edit, but a form is open around it.
+    Form,
+}
+
+/// The one answer for Escape and Ctrl+S: the edit in the pane that has the keyboard.
+fn keyboard(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<(Host, Keyboard)> {
+    use super::super::lookup;
+    let (host, note) = if lookup::has_keyboard(root, window, cx) {
+        (Host::Lookup, lookup::reading(root)?)
+    } else if root.focus.contains_focused(window, cx) {
+        (Host::World, super::reading(root)?)
+    } else {
+        return None;
+    };
+    let text = host.jump(root).writing(window, cx);
+    let reader = host.reader(root);
+    let edit = if let Some((campaign, note)) = text {
+        Keyboard::Text(campaign, note)
+    } else if let Some(field) = host.focused_field(window) {
+        Keyboard::Field(field)
+    } else if kit::field::has_own_escape(window) {
+        Keyboard::Own
+    } else if reader.form || reader.picker.is_some() {
+        Keyboard::Form
+    } else {
+        return None;
+    };
+    (reader.showing() == Some(note)).then_some((host, edit))
+}
+
+/// Escape in the reader with the keyboard, before the page and the side panels: the edit ends,
+/// then the form around it. `Some(false)` leaves the key to the edit itself.
+pub(crate) fn escape_key(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Option<bool> {
+    let (host, edit) = keyboard(root, window, cx)?;
+    let reader = host.reader(root);
+    match edit {
+        Keyboard::Text(..) | Keyboard::Own => return Some(false),
+        Keyboard::Field(field) => {
+            reader.leave_field(field);
+            window.focus(&host.rest(root), cx);
+        }
+        Keyboard::Form => {
+            reader.escape();
+        }
+    }
+    settle_shown(root, host);
+    Some(true)
+}
+
+/// Ctrl+S on the same edit as Escape.
+pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    let Some((host, edit)) = keyboard(root, window, cx) else {
         return false;
     };
-    let reader = host.reader(root);
-    if reader.field_unsaved(field) {
-        reader.save_field(field);
+    match edit {
+        Keyboard::Text(campaign, note) => root.app.world_notes.texts().save_now(campaign, note),
+        Keyboard::Own => return false,
+        Keyboard::Field(field) => host.reader(root).finish_field(field),
+        Keyboard::Form => host.reader(root).save_form(None),
     }
-    if let Some((_, index)) = super::world(root) {
-        host.settle(root, &index);
-    }
+    settle_shown(root, host);
     true
 }
 
-pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, _: &gpui::App) -> bool {
-    let lookup = &mut root.app.lookup;
-    if !lookup.drawn() {
-        return false;
+fn settle_shown(root: &mut SplatRoot, host: Host) {
+    if let Some((_, index)) = super::world(root) {
+        host.settle(root, &index);
     }
-    if lookup.generated_on_screen() && super::super::lookup::panel::generated_focused(window) {
-        lookup.save_generated(&mut root.app.world_page.files);
-        return true;
-    }
-    field_save_key(root, Host::Lookup, window)
 }
 
-pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    let on_page = root.app.page == crate::Page::World;
-    for host in [Host::Lookup, Host::World] {
-        let visible = match host {
-            Host::Lookup => root.app.lookup.drawn(),
-            Host::World => on_page,
-        };
-        if visible && let Some((campaign, id)) = host.jump(root).writing(window, cx) {
-            root.app.world_notes.texts().save_now(campaign, id);
-            return true;
-        }
+/// After each draw: saves the fields that the keyboard left.
+pub(crate) fn end_draw(root: &mut SplatRoot, window: &Window) {
+    let pressed = root.ctx.get(crate::gui::PRESSED).is_some();
+    let ends = [Host::World, Host::Lookup].map(|host| host.reader(root).end_draw(pressed));
+    if ends.contains(&true) {
+        kit::refresh_next_frame(window);
     }
-    on_page && field_save_key(root, Host::World, window)
+}
+
+pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window) -> bool {
+    let lookup = &mut root.app.lookup;
+    let here = lookup.drawn()
+        && lookup.generated_on_screen()
+        && super::super::lookup::panel::generated_focused(window);
+    if here {
+        lookup.save_generated(&mut root.app.world_page.files);
+    }
+    here
 }
 
 pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
@@ -474,37 +548,33 @@ pub(crate) fn render_reader(
         .child(kit::markdown::select::entry(
             host.id(("world-entry", id.as_u128() as u64)),
             Some(crate::lookup::NoteFile::of(&item.entry)),
-        ))
-        .child(title_line(root, host, at, index, campaign, cx));
+        ));
+    let title = title_line(root, host, at, index, campaign, window, cx);
+    let values = values::values(root, host, item, index, window, cx);
+    let top = kit::v_flex().flex_1().min_w_0().child(title).child(values);
+    let top = kit::flex_row().items_start().gap(theme::M).child(top);
+    let top = top.children(values::picture(host, item, index));
+    column = column.child(top.max_w(theme::LIST_MEASURE));
 
     let log = host.reader(root).log_view(item, index);
-    let fields_open = host.reader(root).open_fields().next().is_some();
-    let field_focused = fields_open && host.focused_field(window).is_some();
-    let page = root.focus.clone();
+    let reader = host.reader(root);
+    let field_open = reader.types();
+    let form_open = reader.form || field_open;
+    let page = host.rest(root);
     let owner = (campaign.id, id);
     let jump = host.jump(root);
     jump.log_origin
         .show(owner, log.is_some(), &page, window, cx);
-    jump.form_origin.show(owner, fields_open, &page, window, cx);
-    host.reader(root).form_focused =
-        (log.is_some() && log_focused) || field_focused || (writable && text_focused);
+    jump.form_origin.show(owner, form_open, &page, window, cx);
+    host.reader(root).form_focused = (log.is_some() && log_focused) || (writable && text_focused);
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));
+    column = column.child(faults(host, item, index, facts.warnings.clone(), cx));
     if !stories::is_story(item) && !duplicate {
         column = column.children(super::stories::for_note(index, at, host, cx));
-    }
-    column = column.child(faults(host, item, index, facts.warnings.clone(), cx));
-    let mut empty_values = false;
-    if item.entry.kind == "world" {
-        let rows = host.reader(root).value_rows(item, index);
-        empty_values = rows.is_empty() && !fields_open && !crate::world::fights(&item.entry);
-        if !empty_values {
-            column = column.child(values::values(root, host, item, index, rows, window, cx));
-        }
     }
     if world && !facts.has_prose && !writable {
         let none = kit::secondary_text("Nothing written yet.");
         column = column.child(div().pt(theme::L).child(none));
-        empty_values = false;
     }
     let text = writable.then(|| text_editor(root, host, item, index, campaign, window, cx));
     if host == Host::World && world {
@@ -530,12 +600,8 @@ pub(crate) fn render_reader(
     } else {
         let related = kit::v_flex().children(history.flatten()).children(related);
         let entry = (shared, at, facts.unflagged.clone());
-        let text = (empty_values, text);
         column.child(entry_text(root, host, entry, text, related, cx))
     };
-    if world && writable {
-        column = column.child(type_menu(host, item, window, cx));
-    }
     column
         .child(kit::markdown::select::end())
         .into_any_element()
@@ -549,7 +615,7 @@ fn entry_text(
         usize,
         Option<Arc<crate::design::memo::Revised<splat::content::Entry>>>,
     ),
-    (empty_values, text): (bool, Option<AnyElement>),
+    text: Option<AnyElement>,
     related: impl IntoElement,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -563,7 +629,7 @@ fn entry_text(
     let links = index.clone();
     let member = (host == Host::Lookup).then(|| {
         let place = party::sheet::Host::Reader {
-            key: "lookup",
+            key: "lookup".into(),
             find: root.pages.lookup.jump.find.clone(),
             open: std::rc::Rc::new(follow_destination(host, cx)),
         };
@@ -591,8 +657,7 @@ fn entry_text(
         },
         links,
     );
-    view.empty_value_block(empty_values)
-        .member(member.flatten())
+    view.member(member.flatten())
         .when_some(text, |view, text| match host {
             Host::World => view.editor(text),
             Host::Lookup => view.text(text),
@@ -869,7 +934,7 @@ fn text_editor(
         move |root: &mut SplatRoot, event: &gpui::KeyDownEvent, window, cx| {
             let key = &event.keystroke;
             if !selected && key.key == "escape" && !key.modifiers.modified() {
-                window.focus(&root.focus, cx);
+                window.focus(&host.rest(root), cx);
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -982,6 +1047,7 @@ fn title_line(
     at: usize,
     index: &Arc<ContentIndex>,
     campaign: &Campaign,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let item = &index.items[at];
@@ -1043,11 +1109,17 @@ fn title_line(
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
     let menu = super::files::title_menu(root, host, item, campaign, cx);
-    let head = if host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world" {
-        let member = party::member_line(root, id);
+    let object = host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world";
+    let member = object.then(|| party::member_line(root, id)).flatten();
+    // Another object opens in Library at the same match, and its title is not the same there.
+    let find = (!object || member.is_some()).then(|| host.jump(root).find.clone());
+    let head_words = if object {
         entry::lookup_head(item, &facts.title, member, cx)
     } else {
-        entry::title_with_art(&facts.title, &facts.kind_line, Some(&item.entry), cx)
+        // A note that the DM can change has its type in the line of its values.
+        let changes = edit::editable_text(item, index);
+        let kind_line = if changes { "" } else { &facts.kind_line };
+        entry::title_with_art(&facts.title, kind_line, Some(&item.entry), cx)
     };
     let width = match host {
         Host::Lookup => theme::READER_MEASURE,
@@ -1060,9 +1132,15 @@ fn title_line(
         .gap(theme::XS)
         .child(kit::button::flush_row(row.children(actions)))
         .children(menu.map(|menu| div().flex_none().child(menu)));
-    kit::v_flex()
-        .w_full()
-        .child(div().max_w(width).child(head))
+    let title = entry::title_width(&facts.title, &item.entry, window, cx);
+    let head = div().flex_grow(1.0).flex_basis(title).min_w_0();
+    kit::wrapping_row()
+        .items_start()
+        .gap_x(theme::M)
+        .child(
+            head.max_w(width)
+                .child(kit::find::searched(find.as_ref(), head_words)),
+        )
         .child(row)
         .into_any_element()
 }
@@ -1084,7 +1162,7 @@ fn log_field(
         if reader.showing() == Some(id) {
             reader.save_log();
             host.settle(root, index);
-            window.focus(&root.focus, cx);
+            window.focus(&host.rest(root), cx);
         }
     });
     // Escape closes an empty line only: the words stay.
@@ -1093,7 +1171,7 @@ fn log_field(
         if empty_line {
             host.reader(root).discard_log();
         }
-        window.focus(&root.focus, cx);
+        window.focus(&host.rest(root), cx);
     });
     let discard = on_note(cx, host, id, |reader, _| reader.discard_log());
     let cancel = if empty_line {
@@ -1252,12 +1330,14 @@ fn type_menu(
         Host::World => "world-make-type",
         Host::Lookup => "lookup-make-type",
     };
-    let label = match item.is_world_note() {
-        true => "Give this note a type",
-        false => "Change type",
+    let action = match item.is_world_note() {
+        true => kit::world_type::Action::Change("Plain note".into(), "Give this note a type"),
+        false => {
+            let kind = crate::world::type_label(&crate::world::world_type(&item.entry));
+            kit::world_type::Action::Change(kind, "Change type")
+        }
     };
-    let action = kit::world_type::Action::Choose(label);
-    let menu = kit::world_type::menu_for(menu, action, window, cx, move |root, kind, _, _| {
+    kit::world_type::menu_for(menu, action, window, cx, move |root, kind, _, _| {
         super::footer::protect(root);
         if host.reader(root).showing() == Some(id)
             && let Some((_, index)) = super::world(root)
@@ -1266,6 +1346,5 @@ fn type_menu(
             host.settle(root, &index);
         }
         kit::Answer::Took
-    });
-    div().pt(theme::M).child(menu)
+    })
 }
