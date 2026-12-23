@@ -773,7 +773,7 @@ pub fn plan_section(found: &Headings<'_>) -> Option<Section> {
         "Plan",
         "The plan",
         "Tonight",
-        "Tonight's plan",
+        "Tonight’s plan",
         "Plan for the session",
         "Session plan",
         "Prep",
@@ -793,7 +793,7 @@ pub fn plan_section(found: &Headings<'_>) -> Option<Section> {
     let own = || {
         let mut other_end = 0;
         found.iter().enumerate().find_map(|(at, heading)| {
-            let name = heading.words.replace('’', "'");
+            let name = heading.words.replace('\'', "’");
             let is_in = |names: &[&str]| names.iter().any(|one| one.eq_ignore_ascii_case(&name));
             if heading.lines.start < other_end {
                 return None;
