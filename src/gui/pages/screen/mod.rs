@@ -2,7 +2,7 @@
 use crate::encounter_run::RunTarget;
 use crate::encounters::{Encounters, ListAction};
 use crate::gui::pages::sessions::planner;
-use crate::gui::theme::{self, L, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::persistence::Campaign;
 use crate::rests::AskedIn;
@@ -1010,11 +1010,19 @@ fn grid(
         tiles.push(place.into_any_element());
     }
     let content = if let Some(titles) = titles {
-        arrange::board(root, &shown, &titles, gauge, &handle, tiles, cx)
+        arrange::board(root, &shown, &titles, gauge, &handle, tiles, window, cx)
     } else if tiles.is_empty() {
         let words = "This grid has no tiles. Choose Arrange to add one.";
         let words = kit::text(Type::Body, colors().muted, words);
-        div().pt(S).child(words).into_any_element()
+        let words = kit::v_flex().items_start().gap(S).pt(S).child(words);
+        let start = |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+            arrange::set(root, true, window, cx);
+        };
+        let start = kit::Button::secondary("screen-empty-arrange", "Arrange")
+            .blocked(root.app.screen.temporary().then_some(ARRANGE_WAITS))
+            .density(Density::Read)
+            .on_click(cx.listener(move |root, _, window, cx| start(root, window, cx)));
+        words.child(start).into_any_element()
     } else {
         let tiles = div().relative().w_full().h(px(height)).children(tiles);
         tiles.into_any_element()

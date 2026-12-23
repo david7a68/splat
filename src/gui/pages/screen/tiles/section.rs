@@ -643,10 +643,11 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
     let populated = editing.is_some() || matches!(found, Found::Words(_));
     if room.arranging && populated {
         let words = match found {
-            Found::Words(range) => &text[range],
-            _ => "",
+            Found::Words(range) => range,
+            _ => 0..0,
         };
-        return View::body(Body::Content(room.preview(words)));
+        let prose = kit::TileProse::new(room.id("still"), text);
+        return View::body(Body::Content(prose.still(words)));
     }
     if editing.is_none() {
         keyboard_to_tile(room);

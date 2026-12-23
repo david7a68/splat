@@ -26,6 +26,7 @@ fn locate(field: &Field, screen: &DmScreen) -> (String, Option<&'static str>) {
     let mut gone = None;
     let label = match field {
         Field::Name(_) => "Grid name".to_owned(),
+        Field::NewGrid(_) => "New grid".to_owned(),
         Field::NewSection(_) => "New section tile".to_owned(),
         Field::NewQuick(_) => "New quick actions tile".to_owned(),
         Field::AddSection(_, tile) => {
@@ -68,7 +69,7 @@ fn locate(field: &Field, screen: &DmScreen) -> (String, Option<&'static str>) {
 const NO_TILE: &str = "Restore this tile in DM screen.json to open the draft.";
 
 fn durable(field: &Field) -> bool {
-    !matches!(field, Field::Name(_))
+    !matches!(field, Field::Name(_) | Field::NewGrid(_))
 }
 
 impl State {

@@ -141,6 +141,19 @@ pub(super) fn remove(
     }
 }
 
+/// The tab that has the keyboard in the line of a tile.
+pub(super) fn with_keyboard(
+    root: &SplatRoot,
+    key: &TileKey,
+    tile: &Tile,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Option<TabKey> {
+    let focus = kit::focus::own_stop(&id(key, "selection"), window, cx);
+    let tab = super::selected(root, key, tile)?;
+    (tile.tabs.len() > 1 && focus.is_focused(window)).then(|| key.with(&tab.id))
+}
+
 pub(super) fn move_items(
     mut menu: kit::MenuButton,
     key: &TabKey,
@@ -273,7 +286,8 @@ pub(super) fn add_menu(
 #[derive(Clone)]
 pub(super) enum Destination {
     Tile(TileKey, bool),
-    NewTile(String),
+    /// A tile, at the free cell that the DM pressed.
+    NewTile(String, Option<super::arrange::FreeCell>),
 }
 
 pub(super) fn catalog(
@@ -302,7 +316,7 @@ pub(super) fn catalog(
                 tile.and_then(|tile| too_small(tile, spec.least))
             }
             Destination::Tile(..) => Some("This grid has the Lookup tab.".to_owned()),
-            Destination::NewTile(_) => Some("This grid has the Lookup tile.".to_owned()),
+            Destination::NewTile(..) => Some("This grid has the Lookup tile.".to_owned()),
         };
         let dest = dest.clone();
         let act = on_grid(
@@ -310,8 +324,8 @@ pub(super) fn catalog(
             &grid.id,
             arranging,
             move |root, window, cx| match &dest {
-                Destination::NewTile(grid) => {
-                    super::arrange::add(root, grid, Some(kind.clone()), window, cx);
+                Destination::NewTile(grid, at) => {
+                    super::arrange::add(root, grid, Some(kind.clone()), *at, window, cx);
                 }
                 Destination::Tile(key, _) if matches!(kind, Kind::Section(_)) => {
                     let field = Field::AddSection(key.grid.clone(), key.tile.clone());

@@ -37,9 +37,9 @@ fn choose(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut Co
     {
         close(root, window, cx);
         match dest {
-            Destination::NewTile(grid) => {
+            Destination::NewTile(grid, at) => {
                 let entry = Kind::Entry(Pin::of(&index, found));
-                super::arrange::add(root, &grid, Some(entry), window, cx);
+                super::arrange::add(root, &grid, Some(entry), at, window, cx);
             }
             Destination::Tile(key, _) => entries::pin(root, &key, &index, found, window, cx),
         }
@@ -53,7 +53,7 @@ pub(super) fn dialog(
 ) -> Option<AnyElement> {
     let grid = match &root.pages.screen.grid_search.as_ref()?.dest {
         Destination::Tile(key, _) => root.app.screen.tile(key).map(|_| key.grid.clone()),
-        Destination::NewTile(grid) => Some(grid.clone()),
+        Destination::NewTile(grid, _) => Some(grid.clone()),
     };
     if !grid.is_some_and(|grid| acts_on(root, &grid, true)) {
         root.pages.screen.grid_search = None;

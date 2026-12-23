@@ -77,6 +77,13 @@ impl TileProse {
         )
     }
 
+    /// The words as [`Self::section`] shows them, with no control that takes the keyboard. The
+    /// caller puts a layer over them for the pointer.
+    pub(crate) fn still(self, body: Range<usize>) -> AnyElement {
+        let words = self.0.read_note().still();
+        Self::show(words.start(body.start).end(body.end))
+    }
+
     pub(crate) fn editor(id: ElementId, snapshot: Snapshot, links: NoteLinks) -> NoteEditor {
         NoteEditor::new(id, snapshot, links)
             .marked_by_caller()

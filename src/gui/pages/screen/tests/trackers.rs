@@ -193,7 +193,9 @@ fn an_amount_is_refused_when_its_action_or_session_changed() {
     shell.press("escape");
     changed(&mut shell, &words);
     // A change of grid ends the field, before the keys that follow it.
-    shell.click_through(&["Arrange", "Add grid", "Keep Grid 2", "Done"]);
+    shell.click("Arrange");
+    super::arrange::add_grid(&mut shell);
+    shell.click("Done");
     shell.press("ctrl-1");
     ask(&mut shell, "17");
     shell.pointer_batch(vec![

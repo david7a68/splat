@@ -147,6 +147,17 @@ fn an_entry_that_is_pinned_is_selected() {
     assert_eq!(copied, "unchanged", "the drag selects no words");
     let held = file.read().unwrap();
     let undo = undo_named(&mut shell, "Undo pin");
+    // At the edge of a tile a drop takes a half of it.
+    let other = tile_box(&mut shell, "other");
+    let edge = gpui::point(other.center().x, other.bottom() - px(12.));
+    let pin = shell.scroll_into_view("Pin to DM screen");
+    shell.drag(pin, edge);
+    shell.settle();
+    let new = focused_tile(&mut shell).expect("the new tile");
+    let place = place_of(&mut shell, &new).unwrap();
+    assert_eq!((place.col, place.row, place.span.rows), (6, 4, 4));
+    shell.press("ctrl-z");
+    file.expect_bytes(&held, "Undo of a split");
     shell.click("tab Due");
     let verori = shell.read_app(|app| app.lookup.current_id().unwrap());
     shell.show_page(Page::Library);
@@ -658,7 +669,7 @@ fn the_expected_result_of_a_place_is_what_the_page_draws() {
             };
             let (_, result) = expected(&mut shell, &kind, None);
             shell.update(|root, window, cx| {
-                arrange::add(root, "table", Some(kind), window, cx);
+                arrange::add(root, "table", Some(kind), None, window, cx);
             });
             shell.settle();
             shell.click("Done");
