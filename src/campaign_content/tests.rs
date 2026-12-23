@@ -198,7 +198,8 @@ pub fn applied_changes_reload_the_catalogue_and_failures_are_shown(
     assert!(page.review.failure.is_some());
 }
 
-/// Walk up to seven steps, then try Save. A package choice has one-way Undo.
+/// Try Save after all short paths and both longer paths through a second Clear.
+/// The package actions have one-way Undo.
 #[test]
 fn an_outside_link_survives_package_choices() {
     use crate::content_workspace::{IndexedEntry, builtin_manifest};
@@ -209,11 +210,13 @@ fn an_outside_link_survives_package_choices() {
         Save,
         Discard,
         UndoDiscard,
-        Outside,
+        Outside { label: bool },
+        Untick,
+        Tick,
         Reload,
     }
     use Step::*;
-    const GUIDE: &str = "[The guide](splat:dnd2024:creatures/goblin_boss)";
+    let guide = "[The guide](splat:dnd2024:creatures/goblin_boss)";
     let (dir, campaign) = splat_content_ui::test_support::temp_campaign(|root| {
         Campaign::local(Uuid::new_v4(), "Test", root)
     });
@@ -221,10 +224,24 @@ fn an_outside_link_survives_package_choices() {
     let entry = builtin_manifest();
     let id = entry.id;
     let mut catalogue = Catalogue::default();
+    let [wolf, scout] = ["Wolf", "Scout"].map(|name| {
+        let text = crate::library::note_text(name, "creature", None);
+        let entry = splat::content::Entry::parse(&format!("{name}.md"), &text).unwrap();
+        let creature = entry.id;
+        catalogue.entries.insert(
+            creature,
+            IndexedEntry {
+                entry,
+                owner: id,
+                private: false,
+            },
+        );
+        creature
+    });
     catalogue.modules.push(ModuleIndex {
         id,
         name: entry.name.clone(),
-        entries: vec![],
+        entries: vec![wolf, scout],
         private: false,
     });
     catalogue.entries.insert(
@@ -236,10 +253,10 @@ fn an_outside_link_survives_package_choices() {
         },
     );
     let catalogue = Arc::new(catalogue);
-    let start = CampaignDocument::new(&campaign).unwrap().text.replace(
-        &format!("^{id}"),
-        &format!("^{id}\n  - Only: [The spy](splat:dnd2024:creatures/goblin_warrior)"),
-    );
+    let whole = CampaignDocument::new(&campaign).unwrap().text;
+    let link = format!("[[{wolf}]]");
+    let alias = format!("[[{wolf}|The guide]]");
+    let selected = whole.replace(&format!("^{id}"), &format!("^{id}\n  - Only: {link}"));
     let read = || {
         Snapshot::new(
             CampaignDocument::load(&campaign).unwrap(),
@@ -247,12 +264,24 @@ fn an_outside_link_survives_package_choices() {
         )
     };
     let file = || fs::read_to_string(&path).unwrap();
-    let mut todo = vec![vec![]];
+    let mut todo = vec![(&whole, vec![]), (&selected, vec![])];
+    for label in [false, true] {
+        let edit = Outside { label };
+        todo.push((
+            &selected,
+            vec![Clear, Save, Undo, edit, Reload, Clear, Undo],
+        ));
+        todo.push((
+            &selected,
+            vec![Clear, Save, edit, Undo, Reload, Clear, Undo],
+        ));
+    }
     let mut count = 0;
-    let mut outside = 0;
+    let mut witnessed = BTreeSet::new();
     let mut lost = Vec::new();
-    while let Some(steps) = todo.pop() {
-        fs::write(&path, &start).unwrap();
+    while let Some((start, steps)) = todo.pop() {
+        fs::write(&path, start).unwrap();
+        let mut outside = None;
         let mut page = CampaignContent {
             snapshot: Some(read()),
             ..Default::default()
@@ -260,7 +289,11 @@ fn an_outside_link_survives_package_choices() {
         for &step in &steps {
             match step {
                 Clear => page.toggle_package(id, false),
+                Untick | Tick => page.toggle_entry(id, scout, step == Tick),
                 Undo | UndoDiscard => {
+                    if let Some(edit) = outside {
+                        witnessed.insert(edit);
+                    }
                     let object = if step == Undo {
                         id.to_string()
                     } else {
@@ -271,11 +304,17 @@ fn an_outside_link_survives_package_choices() {
                 }
                 Save => page.save_now(),
                 Discard => page.discard_choices(),
-                Outside => {
-                    let text =
-                        file().replace("goblin_warrior)", &format!("goblin_warrior), {GUIDE}"));
-                    assert!(text.contains(GUIDE));
-                    fs::write(&path, text).unwrap();
+                Outside { label } => {
+                    let text = file();
+                    let enabled = text.contains("- [x]");
+                    outside = Some((enabled, label));
+                    let words = if label {
+                        alias.clone()
+                    } else {
+                        format!("{link}, {guide}")
+                    };
+                    assert!(text.contains(&link));
+                    fs::write(&path, text.replace(&link, &words)).unwrap();
                 }
                 Reload => {
                     let (send, load) = mpsc::channel();
@@ -286,15 +325,21 @@ fn an_outside_link_survives_package_choices() {
             }
         }
         count += 1;
-        if steps.len() < 7 {
+        if steps.len() < 5 {
             let mut offer = |step| {
                 let mut more = steps.clone();
                 more.push(step);
-                todo.push(more);
+                todo.push((start, more));
             };
             offer(Reload);
-            if page.snapshot.as_ref().unwrap().choices.chosen(id).is_some() {
+            let current = page.snapshot.as_ref().unwrap();
+            if let Some(choice) = current.choices.chosen(id) {
                 offer(Clear);
+                if choice.selection == Selection::All {
+                    offer(Untick);
+                } else if !current.closure.direct.contains(&scout) {
+                    offer(Tick);
+                }
             }
             if page.acts.of(id).is_some() {
                 offer(Undo);
@@ -308,22 +353,23 @@ fn an_outside_link_survives_package_choices() {
             if page.save_state().unwrap().can_save() {
                 offer(Save);
             }
-            if !steps.contains(&Outside) && file().contains("- [ ]") {
-                offer(Outside);
+            if outside.is_none() && file().contains(&link) {
+                offer(Outside { label: false });
+                offer(Outside { label: true });
             }
         }
-        if steps.contains(&Outside) {
-            outside += 1;
+        if let Some((_, label)) = outside {
             page.save_now();
-            if !file().contains(GUIDE) {
+            if !file().contains(if label { alias.as_str() } else { guide }) {
                 lost.push(steps);
             }
         }
     }
-    eprintln!("{count} package paths, {outside} with outside edits");
-    assert!(
-        outside >= 658,
-        "the walk must reach all known outside edits"
+    eprintln!("{count} package paths, {} failures", lost.len());
+    assert_eq!(
+        witnessed.len(),
+        4,
+        "outside edit, Undo and Save: {witnessed:?}"
     );
     assert!(lost.is_empty(), "lost The guide after {lost:?} then Save");
 }
