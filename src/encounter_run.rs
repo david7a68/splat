@@ -2107,6 +2107,9 @@ mod tests {
                 names[0]
             )));
             assert!(line.contains("’s turn. Rally at 25.") && !line.contains("Lair action"));
+            // The refill stands in the turn that it starts, not in the turn before.
+            let refill = format!("{}: Legendary actions back to 2.", names[0]);
+            assert!(line.contains(&refill) && run.logged(&refill) == 1, "{line}");
             assert_eq!(reminders(&run), Some("Rally at 25".into()));
             assert_eq!(
                 counters(&run),

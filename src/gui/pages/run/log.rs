@@ -1,6 +1,7 @@
 //! The fight's Log by round and turn. The newest turn is first, and its lines stand in the order
 //! in which they happened, so the damage follows its attack.
 use super::{CopyOf, named, panel};
+use crate::design::memo::Revision;
 use crate::encounter_run::{Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -23,7 +24,7 @@ enum Row {
 /// The rows of one Log at one revision of its run.
 #[derive(Default)]
 pub(super) struct Shown {
-    of: Option<(uuid::Uuid, u64, usize)>,
+    of: Option<(uuid::Uuid, Revision, usize)>,
     rows: Rc<Vec<Row>>,
     list: Option<ListState>,
 }
@@ -69,7 +70,7 @@ impl Shown {
     /// The list has one row above those of the Log.
     fn follow(&mut self, run: &Run) -> (Rc<Vec<Row>>, ListState) {
         let log = &run.state().log;
-        let of = (run.id(), **run.revision(), log.len());
+        let of = (run.id(), run.revision().revision(), log.len());
         if self.of != Some(of) {
             if self.of.is_none_or(|(id, ..)| id != run.id()) {
                 *self = Self::default();

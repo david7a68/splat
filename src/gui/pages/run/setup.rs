@@ -137,7 +137,7 @@ fn top(
     // The rows keep their places while the DM types. This says how the fight will go.
     let order = ready.then(|| {
         let rows = run.state().order.iter().map(|row| &run.rows()[*row]);
-        let rows = rows.filter(|p| p.present).enumerate();
+        let rows = rows.filter(|p| p.starts(run.initiative())).enumerate();
         let rows = rows.map(|(at, p)| format!("{}. {}", at + 1, p.shown_name()));
         Vec::from_iter(rows).join("\n")
     });
@@ -198,8 +198,9 @@ fn rows(run: &Run, window: &mut Window, cx: &mut Context<SplatRoot>) -> gpui::Di
     let mut shared = std::collections::HashMap::<&str, usize>::new();
     for (place, &index) in run.state().order.iter().enumerate() {
         if people[index].present {
-            rank += 1;
-            places[index] = (Some(place), everyone_set.then_some(rank));
+            let starts = people[index].starts(run.initiative());
+            rank += usize::from(starts);
+            places[index] = (Some(place), (starts && everyone_set).then_some(rank));
             if let Some(key) = &people[index].shared_roll {
                 *shared.entry(key).or_default() += 1;
             }

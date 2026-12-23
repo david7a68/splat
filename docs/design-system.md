@@ -2841,8 +2841,8 @@ words do not fit. The steps last until the run closes, at most 100.
   `Undo no longer takes back 2 earlier steps.` The Log names them.
 
 **The Log** goes by round and turn (`src/gui/pages/run/log.rs`). The newest turn is first, and its lines stand in
-the order in which they happened. A turn with no lines shows only while it is the newest. Each line says who did
-what to whom: `Cinder Wolf 1, Bite → Iselle Marrowind: 19 vs AC 13 (1d20 + 4: [15]).`, then
+the order in which they happened. What the start of a turn does (a reminder, a refill, a recharge) stands in that
+turn. A turn with no lines shows only while it is the newest. Each line says who did what to whom: `Cinder Wolf 1, Bite → Iselle Marrowind: 19 vs AC 13 (1d20 + 4: [15]).`, then
 `13 damage to Iselle Marrowind (Cinder Wolf 1, Bite); 14 HP left.` An attack line gives no verdict, because the DM
 can rule after it. The dice of a damage roll are muted. `Copy log` copies the text oldest first.
 

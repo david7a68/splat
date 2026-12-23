@@ -2499,6 +2499,12 @@ mod tests {
                 if way == "the row goes" {
                     continue;
                 }
+                if (begin, way) == ("rolled", "Pause and read again") {
+                    run.settle_unapplied(None, true);
+                    let from = format!(" ({}, ", run.row(0).shown_name());
+                    assert!(run.last_log().contains(&from), "{}", run.last_log());
+                    continue;
+                }
                 run.leave_amount();
                 run.settle_unapplied(None, false);
                 let dealt = run.rows().iter().map(life).collect();
@@ -2823,8 +2829,10 @@ mod tests {
             (&vec![Some(17), Some(17), Some(10)], steps + 1)
         );
         assert!(
-            run.logged("2 damage to Guard 2") == 1
-                && run.logged("Fire Breath), 3 from temporary HP; 10 HP left.") == 1,
+            run.logged("2 damage to Guard 2 (Guard 1, Fire Breath)") == 1
+                && run.logged(
+                    "10 damage to Guard 3 (Guard 1, Fire Breath), 3 from temporary HP; 10 HP left."
+                ) == 1,
             "{:?}",
             run.state().log
         );
