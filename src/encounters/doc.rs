@@ -775,7 +775,7 @@ pub(super) fn setup_of<T: serde::de::DeserializeOwned>(
     let path = &entry.path;
     let data = entry.fields.get(field).cloned().unwrap_or_default();
     serde_yaml_ng::from_value(data)
-        .map_err(|e| format!("{path} needs repair in Library → Campaign only: {e}"))
+        .map_err(|e| format!("{path} needs repair in Library → Made for this campaign: {e}"))
 }
 
 #[derive(Clone, Serialize, Deserialize)]

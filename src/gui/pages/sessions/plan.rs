@@ -295,9 +295,7 @@ fn add_strip(
     let unreadable = root.app.timeline.unreadable();
     let blocked = unreadable.map(|_| "The timeline file must be repaired first.");
     let add = |kind| {
-        on(cx, move |sessions, book, plan| {
-            sessions.add_event(kind, book, plan.saved_runs)
-        })
+        cx.listener(move |root, _, window, cx| timeline::add_kind(root, kind, None, window, cx))
     };
     let rest_blocked = root.app.plan_rest_blocker();
     let sends = root.app.rest_on_sheets(&Who::Party);
@@ -364,7 +362,12 @@ fn add_strip(
         .child(group)
         .child(scene)
         .child(rests)
-        .child(more)
+        .child(
+            div()
+                .relative()
+                .child(more)
+                .children(timeline::choices(root, window, cx)),
+        )
         .into_any_element()
 }
 
@@ -1128,18 +1131,15 @@ fn travel_block(
     let book = &root.app.timeline;
     let (event, start) = (&book.events()[at], book.shape().times[at]);
     let (key, length) = (event.id.clone(), event.duration.clone());
-    let help = travel::span(start, &length).or_else(|| {
-        let unread = crate::timeline::read_duration(&length).is_none();
-        unread.then(|| crate::timeline::LENGTH_HELP.to_owned())
-    });
     let focus = std::mem::take(&mut root.app.sessions.travel().focus_length);
-    let length =
+    let field =
         detail::event_field(&key, "How long", |event| &mut event.duration, length, cx).focus(focus);
+    let length = detail::length_field(field, &event.duration, travel::span(start, &event.duration));
     let plans = |name: &str| rows.plans(name);
     let block = checks::render_in(root, checks::Host::Plan, &key, (&tables, &plans), cx);
     kit::v_flex()
         .pt(XS)
-        .child(kit::field("How long", help.map(Into::into), None, length))
+        .child(length)
         .child(block)
         .into_any_element()
 }

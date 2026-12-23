@@ -5,6 +5,9 @@ pub mod attach;
 pub mod canvas;
 #[path = "world/checks.rs"]
 pub mod checks;
+#[path = "world/creation.rs"]
+mod creation;
+pub use creation::*;
 #[path = "world/details.rs"]
 mod details;
 pub use details::*;
@@ -785,7 +788,6 @@ fn until(entry: &Entry) -> Option<&str> {
 
 pub fn ago(date: &str) -> Option<u64> {
     let date = date.trim().to_lowercase();
-    let date = date.strip_prefix("about ").unwrap_or(&date);
     timeline::read_duration(date.strip_suffix(" ago")?.trim())
 }
 
@@ -909,6 +911,8 @@ pub struct WorldDefinition {
     pub prompt: &'static str,
     extra_fields: &'static [&'static str],
     default_status: Option<&'static str>,
+    /// The usual words of its status, the most usual first.
+    pub(crate) statuses: &'static [&'static str],
     sections: &'static str,
 }
 
@@ -937,7 +941,7 @@ impl WorldDefinition {
 
 macro_rules! world_types {
     ($($id:ident: $key:literal, $label:literal, $description:literal, $prompt:literal,
-        $extra:expr, $status:expr, $sections:expr;)+) => {
+        $extra:expr, $status:expr, $statuses:expr, $sections:expr;)+) => {
         impl WorldType {
             $(pub const $id: Self = WorldDefinition::$id.kind();)+
         }
@@ -945,7 +949,8 @@ macro_rules! world_types {
             $(pub const $id: Self = Self {
                 key: $key, label: $label, description: $description,
                 command: concat!("Create ", $label), prompt: $prompt,
-                extra_fields: $extra, default_status: $status, sections: $sections,
+                extra_fields: $extra, default_status: $status, statuses: $statuses,
+                sections: $sections,
             };)+
         }
         pub const BUILTINS: &[WorldDefinition] = &[$(WorldDefinition::$id,)+];
@@ -955,19 +960,19 @@ macro_rules! world_types {
 world_types! {
     NPC: "npc", "NPC", "A person you play", "NPC name",
         &["home", "creature", "occupation", "species", "pronouns", "disposition", "role"],
-        Some("alive"), sections::NPC;
+        Some("alive"), &["alive", "dead", "missing"], sections::NPC;
     LOCATION: "location", "location", "A place", "Location name",
         &["category", "controlled_by", "population", "government", "environment", "connected_locations"],
-        None, sections::LOCATION;
+        None, &["standing", "ruined", "abandoned"], sections::LOCATION;
     ORGANIZATION: "organization", "organization", "A group or guild", "Organization name",
         &["home", "category", "leader", "disposition", "allies", "rivals", "territory"],
-        None, sections::ORGANIZATION;
+        None, &["active", "in hiding", "disbanded"], sections::ORGANIZATION;
     EVENT: "event", "event", "World history", "Event name",
         &["when", "until", "category", "participants", "caused_by", "related_storyline", "outcome"],
-        None, sections::EVENT;
+        None, &["planned", "under way", "over"], sections::EVENT;
     STORYLINE: "storyline", "storyline", "A lead or goal", "Storyline title",
         &["category", "priority", "quest_giver", "involved_parties", "relevant_locations",
-          "parent_storyline", "reward"], Some("lead"), stories::TEMPLATE;
+          "parent_storyline", "reward"], Some("lead"), &stories::STAGES, stories::TEMPLATE;
 }
 
 impl WorldType {
@@ -999,6 +1004,16 @@ impl WorldType {
 
     pub fn is_none(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Why a note cannot keep this type: the check of the saved format.
+    pub fn problem(&self) -> Option<String> {
+        (!self.is_none() && !splat::content::formats::type_word(self.as_str())).then(|| {
+            format!(
+                "“{}” cannot be a type. Start with a letter. Use at most 40 letters, numbers, spaces, - or _.",
+                self.as_str()
+            )
+        })
     }
 }
 
@@ -1244,7 +1259,7 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     if lost("creature") {
         add("Stat block not found".into());
     }
-    let found = index.groups_of(entry);
+    let (kind, found) = (world_type(entry), index.groups_of(entry));
     for (at, value) in link_values(entry, "part_of").iter().enumerate() {
         let target = match found.get(at) {
             Some((name, target)) if *name == link_name(value, "Group") => *target,
@@ -1256,7 +1271,7 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     }
     related::each_relationship(entry, index, |key, _, target| {
         if target.is_none() {
-            add(format!("{} link not found", link_label(key)));
+            add(format!("{} link not found", link_label(key, &kind)));
         }
     });
     let count = problems.len();
@@ -1502,9 +1517,9 @@ pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String
     if let Some(problem) = invalid_entry_path(relative, campaign, &folder) {
         return Some(problem);
     }
-    index
-        .campaign_file(campaign.id, relative)
-        .map(|_| format!("{relative}{TAKEN_ENTRY_NAME}"))
+    let unread = index.broken_world.iter().any(|(path, _)| path == relative);
+    (unread || index.campaign_file(campaign.id, relative).is_some())
+        .then(|| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
 
 pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<String, String> {
@@ -1512,11 +1527,15 @@ pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<Strin
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
     let index = index.ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-    let relative = new_entry_path(Some(index), name, &WorldType::NPC);
-    match entry_path_problem(index, &relative) {
-        Some(reason) => Err(reason),
-        None => Ok(relative),
-    }
+    destination(index, name, &WorldType::NPC)
+}
+
+/// The file of a new note, or why there can be none.
+pub fn destination(index: &ContentIndex, name: &str, kind: &WorldType) -> Result<String, String> {
+    let relative = new_entry_path(Some(index), name, kind);
+    let problem = kind.problem();
+    let problem = problem.or_else(|| entry_path_problem(index, &relative));
+    problem.map_or(Ok(relative), Err)
 }
 
 pub fn planned_entry(
@@ -1528,6 +1547,9 @@ pub fn planned_entry(
     let name = name.trim();
     if name.is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
+    }
+    if let Some(problem) = kind.problem() {
+        return Err(problem);
     }
     let relative = new_entry_path(index, name, kind);
     let folder =
@@ -1772,75 +1794,21 @@ fn picked_link(index: &ContentIndex, at: usize, multiple: bool) -> Value {
     }
 }
 
-fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<String, String> {
-    let name = name.trim();
-    let stem = sessions::file_safe(name);
-    let taken =
-        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_));
-    if stem == name && !taken && !name.contains(['#', '|', '[', ']', '^']) {
-        return Ok(format!("[[{name}]]"));
-    }
-    let path = relative.trim_end_matches(".md");
-    if path.contains(['#', '|', '[', ']', '^']) {
-        return Err(format!(
-            "A link cannot name {relative}, because its path has #, |, [, ] or ^. Nothing was made."
-        ));
-    }
-    let shown: String = name
-        .chars()
-        .filter(|c| !matches!(c, '|' | '[' | ']'))
-        .collect();
-    Ok(format!("[[{path}|{shown}]]"))
-}
-
-struct PlannedNote {
-    relative: String,
-    name: String,
-    kind: WorldType,
-    place: Option<Value>,
-}
-
-impl PlannedNote {
-    fn of(
-        campaign: &Campaign,
-        index: &ContentIndex,
-        name: &str,
-        kind: &WorldType,
-        place: Option<Value>,
-    ) -> Result<(Value, Self), String> {
-        let relative = planned_entry(campaign, Some(index), name, kind)?;
-        let link = new_note_link(index, name, &relative)?.into();
-        let (name, kind) = (name.to_owned(), kind.clone());
-        Ok((
-            link,
-            Self {
-                relative,
-                name,
-                kind,
-                place,
-            },
-        ))
-    }
-
-    fn make(self, texts: &texts::Texts, campaign: &Campaign) -> Result<MadeNote, String> {
-        let place = self.place.map(|place| ("in", place));
-        let made = create_at(campaign, self.relative, place, &self.name, &self.kind, "")?;
-        texts.file_written(&campaign.path.join(&made.relative));
-        Ok(made)
-    }
-}
-
 fn logged_in_play(key: &str) -> bool {
     matches!(key, "in" | "home" | "part_of" | "status")
 }
 
-fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Value) -> String {
-    let label = match key {
-        "in" => "Place",
-        "home" => "Home base",
-        "part_of" => "Part of",
-        _ => "Status",
-    };
+/// Whether notes of this type have members.
+pub(crate) fn is_group(kind: &WorldType) -> bool {
+    matches!(kind.as_str(), "organization" | "faction")
+}
+
+fn log_words(
+    index: &ContentIndex,
+    (key, label): (&str, &str),
+    before: Option<&Value>,
+    after: &Value,
+) -> String {
     let one = |value: &Value| -> String {
         if key == "status" {
             return match value.as_str().map(str::trim) {
@@ -1889,7 +1857,11 @@ fn set_value(
     }
     let mut after = fields::patch(text, key, stored)?;
     if let Some(stamp) = stamp.filter(|_| logged_in_play(key)) {
-        let words = log_words(index, key, before.as_ref(), shown);
+        let label = match key {
+            "status" => "Status",
+            key => link_label(key, &world_type(&entry)),
+        };
+        let words = log_words(index, (key, label), before.as_ref(), shown);
         after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
     Ok((before, Some(after)))

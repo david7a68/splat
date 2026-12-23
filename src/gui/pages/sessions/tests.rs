@@ -1706,6 +1706,11 @@ fn words_beside_a_page_go_into_the_note() {
         let blank = match page {
             Page::Run => run_blank(&mut shell),
             Page::Library => page_blank(&mut shell, Corner::BottomRight),
+            // Under the rule of the header.
+            Page::Settings => {
+                let header = shell.expect_unclipped("Page header");
+                header.bottom_left() + gpui::point(px(8.0), px(-4.0))
+            }
             Page::Screen => {
                 let party = shell.expect_bounds("tile Party", "the party tile");
                 let next = shell.expect_bounds("tile Fights and groups", "the tile below");
@@ -1744,7 +1749,7 @@ fn words_beside_a_page_go_into_the_note() {
     shell.click(Page::Library.name());
     let (row, file) = shell.read_app(|app| {
         let rows = 0..app.library.found().unwrap().len();
-        rows.filter_map(|row| app.library.entry_row(row, None))
+        rows.filter_map(|row| app.library.entry_row(row, None, &[]))
             .find_map(|row| Some((row.at, row.file?)))
             .expect("a Library row with an entry")
     });

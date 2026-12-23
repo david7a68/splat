@@ -24,12 +24,17 @@ pub(super) trait Host: 'static {
     fn gallery(&self) -> &Gallery;
     fn gallery_mut(&mut self) -> &mut Gallery;
     fn page_focus(&self) -> &gpui::FocusHandle;
+    fn room(&self, window: &Window, cx: &gpui::App) -> gpui::Pixels;
 }
 
 #[cfg(test)]
 impl Host for super::SplatRoot {
     fn page_focus(&self) -> &gpui::FocusHandle {
         &self.focus
+    }
+
+    fn room(&self, window: &Window, cx: &gpui::App) -> gpui::Pixels {
+        self.page_width(window, cx)
     }
 
     fn gallery(&self) -> &Gallery {
@@ -229,29 +234,45 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
     let tabs = kit::Segmented::new("g-pages", ["Controls", "List and editor"], page).on_select(
         kit::on_edit(cx, |root, at: &usize| root.gallery_mut().page = *at),
     );
-    let mut actions = vec![tabs.into()];
+    let dialog = kit::Button::secondary("g-open-dialog", "Open dialog");
+    let dialog = dialog.on_click(kit::clicked(cx, |root| root.gallery_mut().dialog = true));
+    let status = kit::Status::new(
+        icons::WARN,
+        "2 files need fixing",
+        theme::colors().result.warning,
+    );
+    let draft = kit::Status::new(icons::DRAFT, "Draft", theme::colors().muted);
+    let state = kit::MenuButton::status("g-state", kit::status_link("g-state", draft))
+        .item(kit::MenuItem::new("Ready").on_click(press(cx, "Ready")));
+    let sort = kit::MenuButton::new("g-sort", kit::Button::quiet("g-sort-button", "Sort"))
+        .item(kit::MenuItem::new("By name").on_click(press(cx, "By name")));
+    let mut header = kit::Header::new("Kit gallery").tabs(tabs);
+    // The dialog and the name of the last act belong to this view.
     if page == 0 {
-        actions.push(
-            kit::Button::secondary("g-open-dialog", "Open dialog")
-                .on_click(kit::clicked(cx, |root| root.gallery_mut().dialog = true))
-                .into(),
-        );
+        header = header
+            .count(Some("Sample data only"))
+            .status(Some(
+                kit::status_link("g-files", status).on_click(press(cx, "Files to fix")),
+            ))
+            .status(Some(state))
+            .quiet(sort)
+            .quiet(kit::Button::quiet("g-quiet", "Quiet act").on_click(press(cx, "Quiet act")))
+            .main(dialog)
+            .more(kit::MenuItem::new("Rare act").on_click(press(cx, "Rare act")));
     }
+    let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
         controls(root.gallery(), window, cx)
     } else {
         layouts::editor(root, cx)
     };
     kit::tabs::scope(v_flex().size_full(), "g-pages")
+        .on_action(|_: &super::keys::NewItem, window, cx| kit::new_key::press(window, cx))
         .on_action(cx.listener(|root, _: &super::Save, _, cx| {
             root.gallery_mut().receipt = Some("Save".into());
             cx.notify();
         }))
-        .child(kit::page_header(
-            "Kit gallery",
-            Some("Sample data only".into()),
-            actions,
-        ))
+        .child(header)
         .child(div().flex_1().min_h_0().child(body))
 }
 
@@ -331,6 +352,19 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             gallery.picked = Some(pick);
             kit::Answer::Took
         });
+    let change = kit::IconButton::new("g-value-change", icons::DOWN, "Change next fight");
+    let next = kit::Link::object("g-value-link", "Bridge Ambush", None);
+    let next = kit::Picker::new("g-value-picker", "Next fight", Fights, cx)
+        .on_value(next.on_click(press(cx, "Bridge Ambush")), change)
+        .removal(Some("Clear value"))
+        .on_pick(|root, pick, _, _| {
+            root.gallery_mut().picked = Some(pick);
+            kit::Answer::Took
+        });
+    let value = kit::Button::value("g-value", "watch captain").name("Change occupation");
+    let values = row()
+        .child(value.on_click(press(cx, "Change occupation")))
+        .child(next);
     let rematch = {
         let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
         match gallery.rematch {
@@ -357,6 +391,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .child(field("Kind", 220., kind.into_any_element()))
         .child(field("Fight", 240., fights.into_any_element()))
         .child(field("Rematch", 240., rematch.into_any_element()));
+    let fields = v_flex().gap(L).child(fields).child(values);
     let toggle = |field: fn(&mut Gallery) -> &mut bool| {
         kit::clicked(cx, move |root| {
             let value = field(root.gallery_mut());

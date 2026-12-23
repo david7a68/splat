@@ -78,6 +78,24 @@ impl FightStatus<'_> {
     }
 }
 
+/// Where a manual entry goes.
+#[derive(Clone, Copy)]
+pub enum Insertion<'a> {
+    Here(Kind, Option<&'a str>),
+    FirstDay(Option<&'a str>),
+    DayHere(Option<&'a str>),
+    FightRest(&'a str),
+}
+
+impl<'a> Insertion<'a> {
+    pub fn after(self) -> Option<&'a str> {
+        match self {
+            Self::Here(_, id) | Self::FirstDay(id) | Self::DayHere(id) => id,
+            Self::FightRest(id) => Some(id),
+        }
+    }
+}
+
 pub fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Day => icons::DAY,
@@ -94,9 +112,23 @@ pub fn time_warning(event: &Event) -> Option<String> {
     event.time_not_read().then(words)
 }
 
-pub const LENGTH_HELP: &str =
-    "A number and a unit move the clock, such as 4 hours, 1 day or half a day.";
-pub const TIME_REPAIR: &str = "Write a number and a unit, such as 4 hours, 1 day or half a day.";
+pub const TIME_REPAIR: &str = "Try 3h or 2 days.";
+
+pub fn duration_words(minutes: u64) -> String {
+    if minutes == 0 {
+        return "0 minutes".into();
+    }
+    [
+        count((minutes / DAY) as usize, "day", "days"),
+        count((minutes % DAY / HOUR) as usize, "hour", "hours"),
+        count((minutes % HOUR) as usize, "minute", "minutes"),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 pub const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full HP in Splat.";
 
 /// `restores`: the saved fights that the rest did not change, when the event is a rest that restores.
@@ -1240,8 +1272,12 @@ impl Book {
         self.events[at].label(self.made_shape().days[at])
     }
 
+    pub fn needs_first_day(&self) -> bool {
+        !self.events.is_empty() && self.made_shape().now.is_none()
+    }
+
     pub fn start_clock(&mut self, session: Option<Uuid>) -> Option<String> {
-        (!self.events.is_empty() && self.made_shape().now.is_none())
+        self.needs_first_day()
             .then(|| self.add_at(0, Event::new(new_id(), Kind::Day, session)))
     }
 
@@ -1250,10 +1286,58 @@ impl Book {
         self.add_at(self.session_end(session), event)
     }
 
-    pub fn rest_after_fight(&mut self, id: &str, session: Option<Uuid>) -> Option<String> {
-        let at = self.position(id)?;
-        self.events[at].run?;
-        Some(self.add_at(at + 1, Event::new(new_id(), Kind::LongRest, session)))
+    /// A gap is named by the event above it, even if filters hide the next one.
+    fn gap(&self, after: Option<&str>) -> Result<usize, &'static str> {
+        match after {
+            None => Ok(0),
+            Some(id) => self
+                .position(id)
+                .map(|at| at + 1)
+                .ok_or("That event is no longer in the timeline. Nothing changed."),
+        }
+    }
+
+    /// The successor in the file must have been the successor on screen too.
+    /// A save, a rename or moving the pair together leaves the gap intact.
+    pub fn check_gap(&self, drawn: &Shape, after: Option<&str>) -> Result<(), &'static str> {
+        let now = self.gap(after)?;
+        let changed = "The timeline changed. Nothing moved.";
+        let then = match after {
+            Some(id) => drawn.at.get(id).ok_or(changed)? + 1,
+            None => 0,
+        };
+        let same = match self.events.get(now) {
+            Some(next) => drawn.at.get(&next.id) == Some(&then),
+            None => then == drawn.days.len(),
+        };
+        same.then_some(()).ok_or(changed)
+    }
+
+    pub fn insert(
+        &mut self,
+        entry: Insertion<'_>,
+        session: Option<Uuid>,
+    ) -> Result<String, &'static str> {
+        use Insertion::*;
+        let anchor = entry.after();
+        let changed = "The timeline changed. Check where Day 1 starts.";
+        let (kind, gap) = match entry {
+            FirstDay(_) => return self.start_clock(session).ok_or(changed),
+            DayHere(_) if !self.needs_first_day() => return Err(changed),
+            DayHere(None) => (Kind::Day, self.events.len()),
+            DayHere(_) => (Kind::Day, self.gap(anchor)?),
+            Here(Kind::Day, _) if self.needs_first_day() => return Err(changed),
+            Here(kind, None) => return Ok(self.add(kind, session)),
+            Here(kind, _) => (kind, self.gap(anchor)?),
+            FightRest(_) => {
+                let gap = self.gap(anchor)?;
+                self.events[gap - 1]
+                    .run
+                    .ok_or("This event is no longer a linked fight. No rest added.")?;
+                (Kind::LongRest, gap)
+            }
+        };
+        Ok(self.add_at(gap, Event::new(new_id(), kind, session)))
     }
 
     pub fn add_long_rest(&mut self, session: Uuid) -> String {
@@ -1331,17 +1415,11 @@ impl Book {
     }
 
     fn move_to(&mut self, at: usize, after: Option<&str>) -> Result<usize, &'static str> {
-        let to = match after {
-            None => 0,
-            Some(after) if *after == self.events[at].id => {
-                return Err("An event cannot go after itself. Nothing moved.");
-            }
-            Some(after) => {
-                let gone = "That event is no longer in the timeline. Nothing moved.";
-                let before = self.position(after).ok_or(gone)?;
-                if before < at { before + 1 } else { before }
-            }
-        };
+        if after == Some(&self.events[at].id) {
+            return Err("An event cannot go after itself. Nothing moved.");
+        }
+        let gap = self.gap(after)?;
+        let to = gap - usize::from(at < gap);
         let event = self.events.remove(at);
         self.events.insert(to, event);
         self.story.place(at, to);
@@ -1674,10 +1752,19 @@ mod tests {
 
     #[test]
     fn a_conflict_keeps_both_versions_until_the_dm_chooses() {
+        // Notes update the row. A new length also changes the clock.
+        check_conflict("The bell rings.", "");
+        check_conflict("", "about 3h");
+    }
+
+    fn check_conflict(notes: &str, length: &str) {
         let campaign = Campaign::new(Some(STORY));
         let mut book = campaign.book();
         let disk = campaign.replace("**Mill**", "**Windmill**");
-        book.edit_event("t-ferry", |event| event.notes = "The bell rings.".into());
+        book.edit_event("t-ferry", |event| {
+            event.notes = notes.into();
+            event.duration = length.into();
+        });
         book.save();
         assert!(book.conflict(), "a change of another event asks too");
         assert_eq!(campaign.read(), disk);
@@ -1687,6 +1774,12 @@ mod tests {
         let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
         restart(&campaign, &mut book, &mut drafts);
         assert!(book.conflict(), "a restart finds the draft");
+        let check = |book: &Book| {
+            let ferry = get(book, "t-ferry");
+            assert_eq!(ferry.notes, notes);
+            assert_eq!(ferry.duration, length);
+        };
+        check(&book);
         assert_eq!(book.compared().unwrap(), (draft.clone(), shown.clone()));
         let later = campaign.replace("**Windmill**", "**Old mill**");
         book.overwrite(&draft, &shown);
@@ -1707,6 +1800,7 @@ mod tests {
         book.overwrite(&draft, &shown);
         assert_eq!(campaign.read(), *draft);
         assert!(!book.unsaved());
+        check(&campaign.book());
     }
 
     #[test]
@@ -2058,24 +2152,123 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_sums_whole_parts_in_any_order() {
+        let parts = [
+            ("1d", DAY),
+            ("two days", 2 * DAY),
+            ("half an hour", 30),
+            ("an hour and a half", 90),
+            ("1.5 hr", 90),
+            ("one and a half days", 2160),
+            ("3h", 180),
+            ("fifteen minutes", 15),
+            ("20 min", 20),
+        ];
+        let joins = [" ", " and ", ",", ", and "];
+        let mut seed = 42_u64;
+        let mut pick = |n| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as usize % n
+        };
+        for _ in 0..1000 {
+            let mut text = String::new();
+            let mut expected = 0;
+            for _ in 0..=pick(6) {
+                if !text.is_empty() {
+                    text.push_str(joins[pick(joins.len())]);
+                }
+                let (part, minutes) = parts[pick(parts.len())];
+                text.push_str(part);
+                expected += minutes;
+            }
+            let text = text.replace(' ', [" ", "   ", "\t"][pick(3)]);
+            let text: String = text
+                .chars()
+                .map(|c| [c, c.to_ascii_uppercase()][pick(2)])
+                .collect();
+            assert_eq!(read_duration(&text), Some(expected), "{text}");
+            assert_eq!(read_duration(&format!("{text} and")), None, "{text}");
+        }
+    }
+
+    #[test]
     fn the_clock_reads_lengths_and_numbers_days() {
-        for (words, minutes) in [
-            ("8 hours", Some(480)),
-            ("An hour", Some(60)),
-            ("1.5 hours", Some(90)),
-            ("2 weeks", Some(14 * DAY)),
-            ("1 month", Some(30 * DAY)),
-            ("1 year", Some(360 * DAY)),
-            ("half a day", Some(720)),
-            ("Half an hour", Some(30)),
-            ("a few hours", None),
-            ("", None),
-            ("3", None),
-            ("-1 day", None),
-            ("3 days and a bit", None),
-            ("half a day more", None),
+        // The first three are all the lengths in the campaign seeds.
+        for (words, previous, newly_read) in [
+            ("", None, None),
+            ("10 minutes", Some(10), None),
+            ("half a day", Some(720), None),
+            ("8 hours", Some(480), None),
+            ("An hour", Some(60), None),
+            ("1.5 hours", Some(90), None),
+            ("1.5 days", Some(2160), None),
+            ("a week", Some(7 * DAY), None),
+            ("2 weeks", Some(14 * DAY), None),
+            ("1 month", Some(30 * DAY), None),
+            ("1 year", Some(360 * DAY), None),
+            ("Half an hour", Some(30), None),
+            ("3h", None, Some(180)),
+            ("90 min", None, Some(90)),
+            ("three hours", None, Some(180)),
+            ("about 3 hours", None, Some(180)),
+            ("around 2h", None, Some(120)),
+            ("roughly a day", None, Some(DAY)),
+            ("~3h", None, Some(180)),
+            ("one minute", None, Some(1)),
+            ("two minutes", None, Some(2)),
+            ("four minutes", None, Some(4)),
+            ("five minutes", None, Some(5)),
+            ("six minutes", None, Some(6)),
+            ("seven minutes", None, Some(7)),
+            ("eight minutes", None, Some(8)),
+            ("nine minutes", None, Some(9)),
+            ("ten minutes", None, Some(10)),
+            ("eleven minutes", None, Some(11)),
+            ("twelve hrs", None, Some(720)),
+            ("fifteen minutes", None, Some(15)),
+            ("twenty minutes", None, Some(20)),
+            ("thirty minutes", None, Some(30)),
+            ("forty minutes", None, Some(40)),
+            ("fifty minutes", None, Some(50)),
+            ("sixty minutes", None, Some(60)),
+            ("ninety minutes", None, Some(90)),
+            ("one and a half days", None, Some(2160)),
+            ("an hour and a half", None, Some(90)),
+            ("overnight", None, Some(480)),
+            (" All  NIGHT. ", None, Some(480)),
+            ("2 days and 4 hours", None, Some(2 * DAY + 4 * HOUR)),
+            ("1d, 4hr", None, Some(DAY + 240)),
+            ("1D,2hr, and half an hour", None, Some(DAY + 150)),
+            ("0 min", None, Some(0)),
+            ("0.4 min and 0.4 min", None, Some(1)),
+            ("2 hours 3 hours", None, Some(300)),
+            ("4 hours 2 days", None, Some(2 * DAY + 240)),
+            ("a tenday", None, None),
+            ("2-3 days", None, None),
+            ("2 to 3 days", None, None),
+            ("1,5 days", None, None),
+            ("3 miles", None, None),
+            ("2 days and", None, None),
+            ("3h of travel", None, None),
+            ("2h,", None, None),
+            ("-1h", None, None),
+            ("2h and -1h", None, None),
+            ("4294967295 minutes and 1 min", None, None),
+            ("a few hours", None, None),
+            ("3", None, None),
+            ("-1 day", None, None),
+            ("3 days and a bit", None, None),
+            ("half a day more", None, None),
         ] {
+            let minutes = previous.or(newly_read);
             assert_eq!(read_duration(words), minutes, "{words}");
+            let journey = event(Kind::Travel, words);
+            assert_eq!(journey.minutes(), minutes.unwrap_or(0), "{words}");
+            assert_eq!(
+                journey.time_not_read(),
+                !words.is_empty() && minutes.is_none(),
+                "{words}"
+            );
         }
         use Kind::{Day, Encounter, LongRest, ShortRest, Travel};
         for (events, days, now) in [

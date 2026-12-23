@@ -750,6 +750,7 @@ impl Encounters {
                 .chain(doc.loot.iter().cloned())
                 .chain(rows.map(|id| id.to_string()));
             crate::world::texts::DraftUse {
+                field: None,
                 note: None,
                 path: doc.path.clone(),
                 words: words.collect::<Vec<_>>().join("\n"),

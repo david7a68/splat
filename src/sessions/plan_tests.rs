@@ -10,7 +10,7 @@ use crate::{
     encounter_run::{RunGroup, SavedRunInfo, Standing},
     persistence::Campaign,
     sessions::{NewNote, Note, create_note, headings},
-    timeline::{Check, page::PlanNames},
+    timeline::{Check, Kind, page::PlanNames},
 };
 use std::fs;
 
@@ -187,6 +187,128 @@ fn each_link_of_the_plan_is_read_one_way() {
     assert_eq!(planned, [targets.one_group("île").unwrap()]);
 }
 
+/// The numbers are line identities. An outside edit changes those same identities in
+/// both orders. The oracle never searches for the words that Undo is meant to find.
+#[test]
+fn note_steps_keep_each_outside_line_at_its_own_place() {
+    let targets = targets(&["A", "B", "C"].map(fight), &[]);
+    let mut seed = 8923_u32;
+    let mut pick = |n| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 12) as usize % n
+    };
+    for run in 0..200 {
+        let mut page = Page::new(&[""]);
+        let note = page.notes[0].id;
+        let id = format!("session_id: {note}");
+        let alias = if pick(2) == 0 { "- Fox" } else { "  - Fox" };
+        // Names in the bank can repeat. Only the number identifies the line.
+        let bank = "---|id|aliases:|alias|---|## Plan|- [[A]]|- [[B]]|- [[C]]|child|## Story|\
+                    At noon.|Meet Bram|## Debts|- Paid 5 gp.|## Log||- One.|tags:|- dock|\
+                    - Paid 5 gp.|Meet [[Bram]]|Bring silver.|- harbor|- Three.|- Paid 5 gp.";
+        let mut lines: Vec<_> = bank.split('|').collect();
+        lines[1] = &id;
+        lines[3] = alias;
+        lines[9] = ["  - silver", "  - salt"][pick(2)];
+        let act = run % 5;
+        let newline = pick(2) == 0;
+        let crlf = pick(2) == 0;
+        let render = |order: &[usize], lines: &[&str], end: bool| {
+            let text = order
+                .iter()
+                .map(|&i| lines[i])
+                .collect::<Vec<_>>()
+                .join("\n");
+            text + if end { "\n" } else { "" }
+        };
+        let mut before: Vec<_> = (0..18).collect();
+        let mut after = before.clone();
+        page.write(0, &render(&before, &lines, newline));
+        page.it.draft.as_mut().unwrap().follow_disk();
+        let rows = Rc::new(read(page.words(), &targets));
+        if act == 3 {
+            let ids: Vec<_> = rows.list.iter().map(|r| r.id.clone().unwrap()).collect();
+            page.it
+                .move_row(&mut Book::default(), &rows, "A", &ids, (0, 2));
+            after[6..10].rotate_left(1);
+        } else if act == 4 {
+            page.it.remove_row(&rows.list[1]);
+            after.remove(7);
+        } else {
+            let draft = page.it.draft.as_mut().unwrap();
+            let undo = draft
+                .apply_with_properties(note, |file| {
+                    match act {
+                        0 => {
+                            after.push(20);
+                            crate::world::lines::add_log(file, "Paid 5 gp.")
+                        }
+                        1 => {
+                            after[12] = 21;
+                            Ok(file.replacen("Meet Bram", "Meet [[Bram]]", 1))
+                        }
+                        _ => {
+                            after.splice(4..4, [18, 19]);
+                            let tags = serde_yaml_ng::Value::Sequence(vec!["dock".into()]);
+                            crate::content::patch_fields(file, &[("tags", Some(tags))])
+                        }
+                    }
+                    .map_err(ActFault::Why)
+                })
+                .unwrap();
+            page.it
+                .note_done("Changed note".into(), "Undo change".into(), undo);
+        }
+        let end = newline || act == 0;
+        assert_eq!(page.file(0), render(&after, &lines, end), "act {act}");
+        let overlap = run < 5 || pick(3) == 0;
+        let mut back_end = newline;
+        if overlap {
+            match act {
+                0 => {
+                    lines[20] = "- Paid 10 gp.";
+                    if pick(2) == 0 {
+                        after.push(25); // The same words, written again by another reader.
+                    }
+                }
+                1 => {
+                    lines[11] = "At dawn.";
+                    lines[21] = "Seek [[Bram]]";
+                }
+                2 => after.insert(6, 23),
+                3 if run == 3 || pick(2) == 0 => after.insert(10, 22),
+                3 => after.insert(7, 24),
+                _ => lines[6] = "- New neighbour",
+            }
+        } else if act == 0 && pick(2) == 0 {
+            after.push(24);
+            before.push(24);
+            back_end = true;
+        } else {
+            lines[14] = ["- More.", "- [[A]]", "- One.", "- Paid 10 gp."][pick(4)];
+        }
+        let outside = render(&after, &lines, end);
+        let separator = if crlf { "\r\n" } else { "\n" };
+        page.write(0, &outside.replace('\n', separator));
+        for redo in [false, true] {
+            let disk = page.file(0);
+            let ticket = page.it.acts.next(redo).unwrap().id;
+            let why = acts::undo(&mut page.it, |s| &mut s.acts, ticket);
+            assert_eq!(why.is_some(), overlap, "run {run}, redo {redo}, {why:?}");
+            if overlap {
+                assert_eq!(page.file(0), disk);
+                break;
+            }
+            let expected = if redo {
+                outside.clone()
+            } else {
+                render(&before, &lines, back_end)
+            };
+            assert_eq!(page.file(0), expected, "run {run}, redo {redo}");
+        }
+    }
+}
+
 #[test]
 fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
     let fights = [fight("Bridge")];
@@ -248,10 +370,16 @@ fn undo_follows_a_moved_note_and_not_a_copy() {
         page.it.scan_folder();
         page.it.follow_left();
         if copy {
-            assert!(page.it.acts.is_empty(), "two notes of one id have no Undo");
+            let saved = fs::read(&moved).unwrap();
+            let ticket = page.it.acts.next(false).unwrap().id;
+            let why = acts::undo(&mut page.it, |it| &mut it.acts, ticket);
+            assert!(why.unwrap().contains("Two files"));
+            assert_eq!(fs::read(&moved).unwrap(), saved);
+            assert_eq!(fs::read(page.dir.path().join("S.md")).unwrap(), saved);
             continue;
         }
         page.it.select(Some(page.notes[1].id));
+        let before_other = page.file(1);
         page.it.remove_row(&rows.list[0]);
         let other = page.file(1);
         assert!(!other.contains("- [[Bridge]]"));
@@ -263,8 +391,8 @@ fn undo_follows_a_moved_note_and_not_a_copy() {
         page.it.select(Some(page.notes[1].id));
         let outside = format!("{other}Edited outside.\n");
         page.write(1, &outside);
-        assert!(page.undo("Removed “").is_some());
-        assert_eq!(page.file(1), outside);
+        assert_eq!(page.undo("Removed “"), None);
+        assert_eq!(page.file(1), before_other + "Edited outside.\n");
     }
 }
 
@@ -450,8 +578,8 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     road.plan("Shrine").unwrap();
     let outside = road.page.file(0) + "Outside.\n";
     road.page.write(0, &outside);
-    assert!(road.page.undo("to the plan").is_some());
-    assert_eq!(road.page.file(0), outside);
+    assert_eq!(road.page.undo("to the plan"), None);
+    assert_eq!(road.page.file(0), format!("{before}Outside.\n"));
 
     // Its session is open and holds words that are not saved: both are written.
     road.page.write(0, &before);

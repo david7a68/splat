@@ -414,6 +414,110 @@ fn visible_links_win_and_ambiguous_links_fail() {
         entry.fields["splat_encounter"]["roster"][0]["creature"]["id"],
         goblin.id.to_string()
     );
+
+    // Two rows can link to the same creature under different names.
+    let sample = "[goblin warrior](splat:dnd2024:creatures/goblin_warrior)";
+    let key = "book:creatures/warden";
+    for (kind, field) in [
+        ("encounter", "splat_encounter"),
+        ("encounter_group", "splat_encounter_group"),
+        ("campaign", "splat_packages"),
+    ] {
+        let campaign = kind == "campaign";
+        let bar = if campaign { "|" } else { "\\|" };
+        let note = |first: Option<&str>, last: &str| {
+            let text = fixture(kind);
+            if campaign {
+                let items = first.map_or_else(|| last.to_owned(), |s| format!("{s}, {last}"));
+                return text.replace(
+                    "## Packages",
+                    &format!("## Packages\n\n- [x] Book\n  - Only: {items}"),
+                );
+            }
+            let line = text.lines().find(|line| line.contains(sample)).unwrap();
+            let mut rows = line.replace(sample, last);
+            if let Some(first) = first {
+                let row = line
+                    .replace(sample, first)
+                    .replace("actor_one", "actor_first");
+                rows = format!("{row}\n{rows}");
+            }
+            text.replace(line, &rows)
+        };
+        let remove_first = |text: &str| {
+            edit(text, field, |value| {
+                let rows = match kind {
+                    "encounter" => &mut value["roster"],
+                    "encounter_group" => &mut value["members"],
+                    _ => &mut value[0]["selection"]["entries"],
+                };
+                rows.as_sequence_mut().unwrap().remove(0);
+            })
+        };
+        let named = format!("[The doorman](splat:{key})");
+        let another = format!("[First](splat:{key})");
+        assert_eq!(
+            remove_first(&note(Some(&another), &named)),
+            note(None, &named)
+        );
+        let id = format!(" %% splat id={} %%", goblin.id);
+        let mut warden = goblin.clone();
+        warden.name = "Frost Warden".into();
+        warden.key = Some(key.into());
+        let wiki = note(None, &format!("[[Frost Warden{bar}The doorman]]"));
+        let backup = if campaign { "" } else { &id };
+        assert_eq!(
+            list_formats::write_references(&wiki, [&warden]).unwrap(),
+            note(None, &format!("{named}{backup}"))
+        );
+        // The group editor resolves the link before it edits the member.
+        if kind == "encounter_group" {
+            let mut group = parse(&wiki);
+            list_formats::resolve(&mut group, &formats::Readable::new([&warden]), &wiki);
+            let updated =
+                formats::patch_model(&wiki, &[(field, Some(group.fields[field].clone()))]).unwrap();
+            assert_eq!(
+                list_formats::write_references(&updated, [&warden]).unwrap(),
+                note(None, &named)
+            );
+        }
+        for (stem, name, alias, custom) in [
+            ("Guard", "Guard", None, None),
+            ("Guard", "Guard", Some("Guard"), None),
+            ("Guard- East", "Guard: East", Some("Guard: East"), None),
+            ("Guard", "Guard", Some("The doorman"), Some("The doorman")),
+        ] {
+            let path = format!("Old/{stem}");
+            let suffix = alias.map_or(String::new(), |name| format!("{bar}{name}"));
+            let old = format!("[[{path}{suffix}]]{id}");
+            let first = format!("[[{path}{bar}First]]{id}");
+            for (to, title, package) in [
+                (path.as_str(), name, false),
+                ("New/Guard", name, false),
+                (path.as_str(), "Captain", false),
+                ("Frost Warden", "Frost Warden", true),
+            ] {
+                let mut target = goblin.clone();
+                target.path = format!("{to}.md");
+                target.name = title.into();
+                target.key = package.then(|| key.into());
+                let label = custom.unwrap_or(title);
+                let new = if package {
+                    format!("[{label}](splat:{key}){id}")
+                } else {
+                    format!("[[{to}{bar}{label}]]{id}")
+                };
+                for text in [note(None, &old), remove_first(&note(Some(&first), &old))] {
+                    let written = list_formats::write_references(&text, [&target]).unwrap();
+                    assert_eq!(written, note(None, &new), "{kind} {old} to {to}");
+                    assert_eq!(
+                        list_formats::write_references(&written, [&target]).unwrap(),
+                        written
+                    );
+                }
+            }
+        }
+    }
 }
 #[test]
 fn fmt_f1_flat_scalar_edit_preserves_position_comment_and_all_noise() {
@@ -550,6 +654,23 @@ fn copied_roster_rows_get_their_own_slot_and_a_party_member_stays_once() {
             parse(&saved).fields["splat_encounter"]["roster"][0],
             roster[0]
         );
+    }
+}
+
+#[test]
+fn an_alias_has_no_blank_ends_and_a_blank_one_is_no_name() {
+    let head = "splat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: world";
+    for (aliases, names) in [
+        (
+            "aliases: ['Reed Marsh ', '', ' ', Fen]",
+            vec!["Reed Marsh", "Fen"],
+        ),
+        ("aliases: ' Reed Marsh'", vec!["Reed Marsh"]),
+        ("alias: 'Reed Marsh '", vec!["Reed Marsh"]),
+        ("aliases: ['']", vec![]),
+    ] {
+        let entry = parse(&format!("---\n{head}\nsplat_name: Bank\n{aliases}\n---\n"));
+        assert_eq!(formats::aliases(&entry), names, "{aliases}");
     }
 }
 

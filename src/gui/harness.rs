@@ -1071,6 +1071,18 @@ impl Shell {
         bounds
     }
 
+    /// Tab from a field until a list has the keyboard: the ring of its active row, whole in view.
+    #[track_caller]
+    pub(crate) fn tab_to_active_row(&mut self, from: &str) -> Bounds<Pixels> {
+        self.click(from);
+        let reached = (0..30).any(|_| {
+            self.press("tab");
+            self.has_target("Keyboard row")
+        });
+        assert!(reached, "Tab reaches a list from {from}");
+        self.expect_unclipped("Keyboard row")
+    }
+
     /// Another shell on this thread can have drawn last: then this window draws again.
     fn own_frame(&mut self) {
         let window = self.read(|root| root.probe_window);
@@ -1501,6 +1513,29 @@ impl Shell {
             self.read_app(|app| app.lookup.index().is_some() && !app.lookup.busy()),
             "the content index is ready"
         );
+    }
+
+    pub(crate) const RELOADED: &str = "Splat read the files again.";
+
+    /// Press Reload from disk in Settings. Gives the line under it.
+    #[track_caller]
+    pub(crate) fn reload_from_disk(&mut self) -> String {
+        if self.page() != crate::Page::Settings {
+            self.click("Settings");
+        }
+        self.click("id:settings-reload");
+        self.reload_line()
+    }
+
+    #[track_caller]
+    pub(crate) fn reload_line(&mut self) -> String {
+        // The next control below the line.
+        self.scroll_into_view("id:settings-keys");
+        let button = self.expect_bounds("id:settings-reload", "the command");
+        let under = |at: &Bounds<Pixels>| at.top() >= button.bottom() && at.right() > button.left();
+        let lines = self.texts().into_iter().filter(|(_, at)| under(at));
+        let line = lines.min_by_key(|(_, at)| at.top());
+        line.expect("a line under Reload from disk").0
     }
 
     /// Read the campaign again after a fixture edit.

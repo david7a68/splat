@@ -52,19 +52,23 @@ pub enum Content {
     Other(String),
 }
 
+/// Both cards and arrows take the six JSON Canvas colours or the author’s own RGB.
+fn color(value: &str) -> Option<crate::design::Color> {
+    let hex = match value {
+        "1" => "fb464c",
+        "2" => "e9973f",
+        "3" => "e0de71",
+        "4" => "44cf6e",
+        "5" => "53dfdd",
+        "6" => "a882ff",
+        custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
+    };
+    u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
+}
+
 impl Card {
-    /// The six JSON Canvas preset colours and the author’s own RGB values are document data.
     pub fn color(&self) -> Option<crate::design::Color> {
-        let hex = match self.color.as_deref()? {
-            "1" => "fb464c",
-            "2" => "e9973f",
-            "3" => "e0de71",
-            "4" => "44cf6e",
-            "5" => "53dfdd",
-            "6" => "a882ff",
-            custom => custom.strip_prefix('#').filter(|rgb| rgb.len() == 6)?,
-        };
-        u32::from_str_radix(hex, 16).ok().map(crate::design::Color)
+        color(self.color.as_deref()?)
     }
 
     pub fn note(&self) -> bool {
@@ -93,6 +97,29 @@ pub struct Edge {
     pub to: String,
     #[serde(default, deserialize_with = "optional")]
     pub label: String,
+    #[serde(default, rename = "fromSide", deserialize_with = "optional")]
+    pub from_side: Option<Side>,
+    #[serde(default, rename = "toSide", deserialize_with = "optional")]
+    pub to_side: Option<Side>,
+    #[serde(default, rename = "toEnd", deserialize_with = "optional")]
+    pub to_end: Option<String>,
+    #[serde(default, deserialize_with = "optional")]
+    color: Option<String>,
+}
+
+impl Edge {
+    pub fn color(&self) -> Option<crate::design::Color> {
+        color(self.color.as_deref()?)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
 }
 
 /// Bad optional metadata stays in the source and does not prevent reading the card.
@@ -688,13 +715,28 @@ impl Board {
     }
 
     pub fn move_card(&mut self, id: &str, x: i32, y: i32) -> Result<(), String> {
-        let card = self.require(id)?;
-        if (card.x, card.y) == (x, y) {
+        self.move_cards(&BTreeMap::from([(id.to_owned(), (x, y))]))
+    }
+
+    pub fn move_cards(&mut self, positions: &BTreeMap<String, (i32, i32)>) -> Result<(), String> {
+        let mut changed = false;
+        for (id, pos) in positions {
+            let card = self.require(id)?;
+            changed |= (card.x, card.y) != *pos;
+        }
+        if !changed {
             return Ok(());
         }
-        self.change(("Moved", "move"), "card", |document| {
-            item(&mut document.nodes, id)
-                .edit(|node| (node["x"], node["y"]) = (x.into(), y.into()));
+        let object = match positions.len() {
+            1 => "card".to_owned(),
+            n => format!("{n} cards"),
+        };
+        self.change(("Moved", "move"), &object, |document| {
+            for node in &mut document.nodes {
+                if let Some(&(x, y)) = node["id"].as_str().and_then(|id| positions.get(id)) {
+                    node.edit(|node| (node["x"], node["y"]) = (x.into(), y.into()));
+                }
+            }
         })
     }
 
@@ -707,13 +749,20 @@ impl Board {
     }
 
     pub fn remove_card(&mut self, id: &str) -> Result<usize, String> {
-        self.require(id)?;
+        self.remove_cards(&HashSet::from([id.to_owned()]))
+    }
+
+    pub fn remove_cards(&mut self, ids: &HashSet<String>) -> Result<usize, String> {
+        for id in ids {
+            self.require(id)?;
+        }
+        let chosen = |id: &Value| id.as_str().is_some_and(|name| ids.contains(name));
         let before = self.layout.document.edges.len();
         self.change(("Removed", "remove"), "card", |document| {
-            document.nodes.retain(|node| node["id"] != id);
+            document.nodes.retain(|node| !chosen(&node["id"]));
             document
                 .edges
-                .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
+                .retain(|edge| !chosen(&edge["fromNode"]) && !chosen(&edge["toNode"]));
         })?;
         Ok(before - self.layout.document.edges.len())
     }

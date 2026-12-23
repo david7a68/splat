@@ -305,6 +305,9 @@ fn reference(text: &str) -> Result<Value, String> {
         if let Some(id) = machine(text, "id") {
             return Ok(map([("id", id.into()), ("link", raw.into())]));
         }
+        if custom_label(&raw).is_some() {
+            return Ok(map([("key", key.into()), ("link", raw.into())]));
+        }
         return Ok(map([("key", key.into())]));
     }
     if raw.starts_with("[[") && raw.ends_with("]]") {
@@ -339,6 +342,9 @@ fn reference(text: &str) -> Result<Value, String> {
 }
 fn show_reference(value: &Value) -> String {
     if let Some(link) = value["link"].as_str() {
+        if value["key"].as_str() == Some(visible_target(link)) {
+            return link.to_owned();
+        }
         let mut shown = link.to_owned();
         for key in ["id", "key"] {
             if let Some(v) = value[key].as_str() {
@@ -1330,9 +1336,6 @@ pub(super) fn patch_parsed(
                 let after = member_cells(b, group);
                 for (i, &(column, _)) in old.columns.iter().enumerate() {
                     let changed = match column {
-                        Column::Creature => {
-                            clean_reference(a.get("creature")) != clean_reference(b.get("creature"))
-                        }
                         Column::Changes if !group && old.needs_hp(was, b) => true,
                         Column::Note if !group && old.needs_slot(was, b) => true,
                         _ => before[i] != after[i],
@@ -1374,17 +1377,6 @@ pub(super) fn patch_parsed(
         return Err("Edit changed another value. The file was kept.".into());
     }
     Ok(after)
-}
-fn clean_reference(value: Option<&Value>) -> Option<Value> {
-    value.map(|value| {
-        let mut value = value.clone();
-        if let Some(map) = value.as_mapping_mut()
-            && (map.contains_key("id") || map.contains_key("key"))
-        {
-            map.remove("link");
-        }
-        value
-    })
 }
 fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
     let mut existing = Mapping::new();
@@ -1429,24 +1421,31 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
     write_resolved_except(text, entries, &Default::default())
 }
 
-fn resolved_link(target: &Entry, reference: &Value, original: Option<&str>) -> String {
+/// A generated label follows a rename. Compare it with the old path, before
+/// the target supplies a new path or changes the link to a package key.
+fn custom_label(raw: &str) -> Option<&str> {
+    if let Some(inside) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+        let link = super::links::Inside::of(inside);
+        let label = link.label?;
+        let path = super::links::LinkText::of(link.target).name;
+        let stem = path.trim_end_matches(".md").rsplit('/').next()?;
+        let unsafe_char = |c: char| c.is_control() || "<>:\"/\\|?*#[]^".contains(c);
+        let file = label.trim().replace(unsafe_char, "-");
+        return (!label.is_empty() && file.trim_matches([' ', '.']) != stem).then_some(label);
+    }
+    let (label, key) = raw.strip_prefix('[')?.split_once("](splat:")?;
+    let name = key.strip_suffix(')')?.rsplit('/').next()?.replace('_', " ");
+    (label != name).then_some(label)
+}
+
+fn resolved_link(target: &Entry, reference: &Value, table: bool) -> String {
+    let label = custom_label(words(reference, "link")).unwrap_or(&target.name);
     let mut shown = if let Some(key) = &target.key {
-        let visible = original.map(visible).unwrap_or_default();
-        let label = visible
-            .strip_prefix('[')
-            .and_then(|s| s.split_once("](splat:"))
-            .map(|p| p.0)
-            .filter(|label| *label != key.rsplit('/').next().unwrap_or(key).replace('_', " "))
-            .unwrap_or(&target.name);
         format!("[{label}](splat:{key})")
     } else {
-        format!(
-            "[[{}|{}]]",
-            target.path.trim_end_matches(".md"),
-            target.name
-        )
+        format!("[[{}|{label}]]", target.path.trim_end_matches(".md"))
     };
-    let backup = if original.is_some() {
+    let backup = if table {
         target.key.is_none() || reference.get("key").is_none()
     } else {
         reference.get("id").is_some()
@@ -1484,7 +1483,7 @@ pub fn write_resolved_except(
                     Err(error) => return Err(error),
                 };
                 let target = entries.entry(id).ok_or("Creature not found")?;
-                let shown = resolved_link(target, &reference, Some(&cell.value));
+                let shown = resolved_link(target, &reference, true);
                 if cell.value != shown {
                     patches.push((cell.range.clone(), self::cell(&shown)));
                 }
@@ -1513,7 +1512,7 @@ pub fn write_resolved_except(
                     .ok()
                     .and_then(|id| entries.entry(id));
                 shown.push(if let Some(target) = target {
-                    resolved_link(target, &reference, None)
+                    resolved_link(target, &reference, false)
                 } else {
                     show_reference(&reference)
                 });
@@ -1556,7 +1555,9 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                     if !m.contains_key("id")
                         && let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
                     {
-                        m.remove("link");
+                        if custom_label(&raw).is_none() {
+                            m.remove("link");
+                        }
                         m.insert("key".into(), key.clone().into());
                     } else {
                         m.remove("key");

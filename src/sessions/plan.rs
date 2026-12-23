@@ -15,7 +15,7 @@ use crate::{
         ActFault, Draft, Headings, NoteUndo, PlanLine, PlanLink, add_scene, bare, change_line,
         plain_links, plan_entries_in, ticked, xp_in_note,
     },
-    timeline::{self, Book, Kind, checks},
+    timeline::{self, Book, checks},
     world::SceneSession,
 };
 use splat::content::links::same_name;
@@ -858,9 +858,11 @@ impl Sessions {
         self.with_note(note, |draft| draft.apply(note, change))
     }
 
-    pub(super) fn undo_write(&mut self, note: Uuid, undo: &NoteUndo) -> Result<(), String> {
-        self.with_note(note, |draft| undo.undo(draft))
-            .map_err(|fault| fault.words().to_owned())
+    pub(super) fn swap_note(&mut self, undo: &mut NoteUndo) -> Result<(), String> {
+        *undo = self
+            .with_note(undo.note, |draft| undo.undo(draft))
+            .map_err(|fault| fault.words().to_owned())?;
+        Ok(())
     }
 
     /// A change of the open plan with its result and Undo, or why nothing changed.
@@ -879,11 +881,11 @@ impl Sessions {
         }
     }
 
-    pub fn add_event(&mut self, kind: Kind, book: &mut Book, runs: &SavedRuns) {
-        if book.unreadable().is_some() {
-            return;
-        }
-        let id = book.add(kind, self.selected);
+    pub fn add_event(&mut self, entry: timeline::Insertion<'_>, book: &mut Book, runs: &SavedRuns) {
+        let id = match book.insert(entry, self.selected) {
+            Ok(id) => id,
+            Err(why) => return self.acts.refuse(why),
+        };
         let to = self.added_to_name(self.selected);
         book.record_added(&id, to.as_deref(), runs);
         self.scenes.open = None;

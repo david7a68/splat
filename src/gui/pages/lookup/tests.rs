@@ -142,6 +142,35 @@ fn a_search_by_keys_and_the_way_back() {
     assert_eq!(shell.lookup_entry_name().as_ref(), Some(&recent[1].1));
     mouse(&mut shell, "id:lookup-forward", Forward);
     assert_eq!(shell.lookup_entry_name(), goblin);
+    shell.press("ctrl-k");
+    shell.type_text("Archmage");
+    shell.press("enter");
+    let reader = entry(&mut shell);
+    for _ in 0..30 {
+        if shell
+            .bounds("Prestidigitation")
+            .is_some_and(|b| b.top() >= reader.top() && b.bottom() <= reader.bottom())
+        {
+            break;
+        }
+        shell.scroll(
+            reader.center(),
+            gpui::ScrollDelta::Lines(gpui::point(0., -8.)),
+            Default::default(),
+        );
+    }
+    let spell = shell.expect_unclipped("Prestidigitation").center();
+    let hover = crate::gui::pages::reader::tests::rest_pointer;
+    hover(&mut shell, spell);
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    let card = shell.expect_unclipped("Link card");
+    let over = card.intersect(&reader).center();
+    assert!(reader.contains(&over) && card.contains(&over));
+    hover(&mut shell, over);
+    shell.expect_unclipped("Link card");
+    shell.button_at(over, gpui::MouseButton::Navigate(Back), Default::default());
+    assert_eq!(shell.page(), page, "Back over the preview stays in Lookup");
+    assert_eq!(shell.lookup_entry_name(), goblin);
     // A link to several notes asks. Every way out keeps the entry that was open.
     let (files, label) = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
@@ -660,7 +689,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
         shell.click_through(&["Save NPC", "Place for new note"]);
         shell.capture(&format!("lookup-recover-place__{label}__960x640"));
         if label == "World" {
-            shell.click(Query::child("world-new-place", "clear", "Clear place"));
+            shell.click(Query::child("world-new-place", "removal", "Clear place"));
         } else {
             shell.click("Clear place");
         }
@@ -724,10 +753,11 @@ fn npc_in_lookup() {
     shell.press("ctrl-k");
     shell.type_text("Rook Ambry");
     for name in [
-        "Change Status",
-        "Change Part of",
-        "Add to Log",
+        "Change type",
+        "Change Place",
         "Change Stat block",
+        "Add field",
+        "Add to Log",
         "File and source",
     ] {
         shell.expect_bounds(name, "a field of the NPC");

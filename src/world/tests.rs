@@ -81,6 +81,14 @@ impl Desk {
         texts.set_drafts(self.reader.draft_uses());
     }
 
+    fn lookup(&self) -> Reader {
+        let mut lookup = Reader::new(self.reader.texts().clone());
+        lookup.compact = true;
+        lookup.follow_index(Some(&self.campaign()), Some(&self.index), true);
+        lookup.open_item(self.item(HOB));
+        lookup
+    }
+
     fn item(&self, path: &str) -> &Item {
         &self.index.items[self.index.at_path(path).unwrap()]
     }
@@ -130,6 +138,11 @@ impl Desk {
         let mut left = self.reader.acts.newest_first().filter(|act| act.id == id);
         left.next()
             .map_or(Ok(()), |act| Err(act.refused.clone().unwrap()))
+    }
+
+    fn key(&mut self, redo: bool) -> Option<String> {
+        let id = self.reader.acts.next(redo).unwrap().id;
+        design::acts::undo(&mut self.reader, |reader| &mut reader.acts, id)
     }
 
     fn undo_file(&mut self) -> Result<(), String> {
@@ -280,16 +293,15 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
             "{name}: only the change goes"
         );
 
-        // Words from outside after the act refuse its Undo. The act keeps its line until the
-        // files are read again, and then ends.
+        // A later paragraph stays through both directions of the change.
         write(&mut desk);
-        let later = desk.read(HOB) + "From another machine.\n";
+        let added = "\nFrom another machine.\n";
+        let later = desk.read(HOB) + added;
         desk.put(HOB, &later);
-        let why = desk.undo().unwrap_err();
-        assert!(why.contains("changed"), "{name}: {why}");
-        assert_eq!(desk.read(HOB), later, "{name}");
-        desk.load();
-        assert_eq!(desk.undo().unwrap_err(), "No Undo.", "{name}");
+        for (redo, expected) in [(false, back + added), (true, later)] {
+            assert_eq!(desk.key(redo), None, "{name}");
+            assert_eq!(desk.read(HOB), expected, "{name}");
+        }
 
         // A file that cannot be read, or is gone, is not written and not made again.
         for broken in [Some("---\nsplat_schema: 2\nsplat_id: [\n---\n"), None] {
@@ -319,7 +331,7 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
 }
 
 #[test]
-fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
+fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo_button() {
     let mut desk = Desk::hob(&NEAR);
     WRITES[0].1(&mut desk);
     let first = desk.read(HOB);
@@ -330,6 +342,12 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     assert_eq!(desk.read(HOB), first, "Undo takes back the last act only");
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
 
+    // A sync changes the same property that an older step would replace.
+    let changed = first.replace("missing", "wounded");
+    desk.put(HOB, &changed);
+    assert!(desk.key(false).unwrap().contains(HOB));
+    assert_eq!(desk.read(HOB), changed);
+
     WRITES[1].1(&mut desk);
     let written = desk.read(HOB);
     let copy = Desk::new(&[(HOB, &written)]);
@@ -338,6 +356,86 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     (desk.reader).follow_index(Some(&other), Some(&index), false);
     assert_eq!(desk.undo().unwrap_err(), "No Undo.");
     assert_eq!((copy.read(HOB), desk.read(HOB)), (written.clone(), written));
+}
+
+#[test]
+fn later_words_meet_a_note_step_in_either_direction() {
+    use InlineField::{Occupation, Status};
+    const OTHER: &str = "NPCs/Old Hob.md";
+    for redo in [false, true] {
+        let change = || {
+            let mut desk = Desk::hob(&[]);
+            WRITES[0].1(&mut desk);
+            let written = desk.read(HOB);
+            assert!(written.contains("missing"));
+            if redo {
+                assert_eq!(desk.key(false), None);
+            }
+            desk.load();
+            (desk, if redo { written } else { hob() })
+        };
+        let (mut desk, back) = change();
+        let body = edit::editor_body(&desk.item(HOB).entry.body, "Hob");
+        desk.type_text(HOB, &format!("{body}At the gate.\n"));
+        assert_eq!(desk.key(redo), None);
+        assert_eq!(desk.read(HOB), back.clone() + "At the gate.\n");
+
+        for field in [Occupation, Status] {
+            let (mut desk, _) = change();
+            let now = desk.read(HOB) + "Later words.\n";
+            desk.put(HOB, &now);
+            desk.load();
+            let mut lookup = desk.lookup();
+            lookup.press_change(field.key());
+            lookup.set_field_text(field, "wounded");
+            desk.reader.texts().set_drafts(lookup.draft_uses());
+            let why = desk.key(redo);
+            if field == Status {
+                let why = why.unwrap();
+                assert!(why.contains(HOB) && why.contains("Status"));
+                assert_eq!(desk.read(HOB), now);
+            } else {
+                assert_eq!(why, None);
+                assert_eq!(desk.read(HOB), back.clone() + "Later words.\n");
+            }
+            assert_eq!(lookup.field_words(field), Some("wounded"));
+            lookup.save_field(field);
+            assert!(desk.read(HOB).contains("wounded"));
+        }
+
+        let (mut desk, _) = change();
+        let now = desk.read(HOB);
+        desk.put(HOB, &now.replace("calm", "angry"));
+        assert_eq!(desk.key(redo), None);
+        assert_eq!(desk.read(HOB), back.replace("calm", "angry"));
+
+        let id = |n| Uuid::from_u128(n).to_string();
+        let overlap = now.replace(if redo { "alive" } else { "missing" }, "wounded");
+        let replaced = now.replace(&id(1), &id(2));
+        for (file, copy) in [
+            (Some(&overlap), false),
+            (Some(&replaced), false),
+            (None, true),
+            (Some(&now), true),
+            (None, false),
+        ] {
+            let (mut desk, _) = change();
+            let path = desk.dir.path().join(HOB);
+            if copy {
+                desk.put(OTHER, &now);
+            }
+            match file {
+                Some(words) => desk.put(HOB, words),
+                None => fs::remove_file(&path).unwrap(),
+            }
+            desk.load();
+            assert!(desk.key(redo).unwrap().contains(HOB));
+            assert_eq!(fs::read_to_string(path).ok().as_ref(), file);
+            if copy {
+                assert_eq!(desk.read(OTHER), now);
+            }
+        }
+    }
 }
 
 #[test]
@@ -372,6 +470,7 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
         assert_eq!(shown(&desk).as_deref(), Some("asleep"));
         desk.reader.overwrite_field(status);
         assert_eq!(desk.read(HOB), with("missing"));
+        desk.hold();
         desk.undo().unwrap();
         assert_eq!(desk.read(HOB), with("asleep"));
     }
@@ -510,9 +609,8 @@ fn a_group_change_writes_only_its_own_group() {
     };
     let add = |desk: &mut Desk| WRITES[2].1(desk);
     let remove = |desk: &mut Desk| {
-        desk.reader.press_change("part_of");
-        let seen = link_values(&desk.item(HOB).entry, "part_of").to_vec();
-        desk.reader.pick(PickAct::Remove(0, seen));
+        let link = link_values(&desk.item(HOB).entry, "part_of")[0].clone();
+        desk.reader.remove_link("part_of", &link);
     };
     type Case<'a> = (&'a str, String, String, &'a dyn Fn(&mut Desk));
     let cases: [Case; 9] = [
@@ -611,6 +709,158 @@ fn a_group_change_writes_only_its_own_group() {
     assert_eq!(desk.read(HOB), expected);
 }
 
+/// Each row is what a value holds. Its three words are for the typed names `Night Ferry`,
+/// `night ferry` and `Night Ferry #2`. Each letter in a word is for one folder of the new note:
+/// `Homes`, the campaign's own folder and `District #2`.
+/// `k`: the held link finds the new note, so the DM's words stay. `w`: Splat writes a new link.
+/// `r`: Splat refuses, because that link needs the folder and cannot name it.
+const CREATE: &[(&[&str], [&str; 3])] = &[
+    (&[], ["www", "www", "wwr"]),
+    (&["[[Night Ferry]]"], ["kkk", "kkk", "wwr"]),
+    (&["[[night ferry]]"], ["kkk", "kkk", "wwr"]),
+    (&["[[Night Ferry|Ferry]]"], ["kkk", "kkk", "wwr"]),
+    (&["[[Night Ferry#Deck]]"], ["kkk", "kkk", "wwr"]),
+    (&["night ferry"], ["kkk", "kkk", "wwr"]),
+    (&["[[Homes/Night Ferry]]"], ["kww", "kww", "wwr"]),
+    (&["[[Night Ferry 2]]"], ["www", "www", "kkk"]),
+    (&["[[Old Quay]]"], ["www", "www", "wwr"]),
+    (&["[[Palm]]"], ["www", "www", "wwr"]),
+    // A list keeps its other links and their order.
+    (
+        &["[[Old Quay]]", "[[Night Ferry|Ferry]]", "[[Gilded Hand]]"],
+        ["kkk", "kkk", "wwr"],
+    ),
+];
+
+#[test]
+fn create_has_one_plan_for_each_held_value_name_and_folder() {
+    const REFUSED: &str =
+        "A link cannot name District #2/Night Ferry 2.md, because its path has #, |, [, ] or ^.";
+    let folders = ["Homes/", "", "District #2/"];
+    let keys = [("part_of", "organization"), ("in", "location")];
+    let cases = keys
+        .iter()
+        .flat_map(|key| CREATE.iter().map(move |row| (*key, row)));
+    let cases = cases.flat_map(|case| (0..folders.len()).map(move |at| (case, at)));
+    for ((((key, kind), (held, expected)), at), folder) in cases.map(|case| (case, folders[case.1]))
+    {
+        let list = key == "part_of";
+        if !list && held.len() > 1 {
+            continue;
+        }
+        let note = |held: &[&str]| {
+            // YAML needs quotes only for the brackets.
+            let quoted = |link: &str| match link.starts_with('[') {
+                true => format!("'{link}'"),
+                false => link.to_owned(),
+            };
+            let field = match held {
+                [] => String::new(),
+                [one] if !list => format!("splat_{key}: {}\n", quoted(one)),
+                held => {
+                    let links: String = held
+                        .iter()
+                        .map(|link| format!("- {}\n", quoted(link)))
+                        .collect();
+                    format!("splat_{key}:\n{links}")
+                }
+            };
+            hob().replace("splat_mood: calm\n", &format!("splat_mood: calm\n{field}"))
+        };
+        let original = note(held);
+        // The folder of the note that is there is the folder of the next one.
+        let hand = format!("{folder}Gilded Hand.md");
+        let fields = format!("splat_type: {kind}\naliases: [Palm]");
+        let mut desk = Desk::new(&[
+            (HOB, &original),
+            (&hand, &typed(5, "Gilded Hand", &fields, "")),
+        ]);
+        desk.show(HOB);
+        let hob = desk.item(HOB).entry.id;
+        let create = |desk: &mut Desk, name: &str| {
+            let new = FieldCreation::of(key, name, None).unwrap();
+            let plan = Creation::of(&desk.index, hob, key, &new);
+            desk.reader
+                .press_change(if list { "part_of" } else { "in" });
+            desk.reader.pick(PickAct::Create(new));
+            plan
+        };
+        let names = ["Night Ferry", "night ferry", "Night Ferry #2"];
+        for (name, expected) in names.iter().zip(expected) {
+            let row = format!("{key} {held:?}, {name} in {folder:?}");
+            let path = format!("{folder}{}.md", name.replace('#', ""));
+            let link = match name.contains('#') {
+                true => format!("[[{}|{name}]]", path.trim_end_matches(".md")),
+                false => format!("[[{name}]]"),
+            };
+            let written = match list {
+                true => note(&[held, &[link.as_str()][..]].concat()),
+                false => note(&[&link]),
+            };
+            let plan = create(&mut desk, name);
+            let (link, after) = match &expected[at..=at] {
+                "r" => {
+                    assert_eq!(plan, Creation::Refused(REFUSED.into()), "{row}");
+                    assert_eq!(desk.reader.acts.refusal(), Some(REFUSED), "{row}");
+                    assert_eq!(
+                        (desk.read(HOB), desk.exists(&path)),
+                        (original.clone(), false)
+                    );
+                    continue;
+                }
+                "w" => (Some(link), written),
+                _ => (None, original.clone()),
+            };
+            let made = path.clone();
+            assert_eq!(plan, Creation::Makes { path: made, link }, "{row}");
+            assert_eq!(desk.reader.acts.refusal(), None, "{row}");
+            assert_eq!((desk.read(HOB), desk.exists(&path)), (after, true), "{row}");
+            desk.load();
+            let new = desk.index.at_path(&path);
+            let links = world_field(&desk.item(HOB).entry, key).unwrap().clone();
+            let links = links.as_sequence().cloned().unwrap_or(vec![links]);
+            let leads = links.iter().map(|link| desk.index.world_value_target(link));
+            assert_eq!(leads.filter(|to| *to == new).count(), 1, "{row}: one link");
+            desk.undo().unwrap();
+            assert_eq!(
+                (desk.read(HOB), desk.exists(&path)),
+                (original.clone(), false),
+                "{row}"
+            );
+            desk.load();
+        }
+        // The name and the alias of a note are taken, also with a folder before them.
+        for name in ["Gilded Hand", "palm", "Elsewhere/Palm"] {
+            let taken = desk.index.at_path(&hand).unwrap();
+            assert_eq!(
+                create(&mut desk, name),
+                Creation::Taken(taken),
+                "{key} {held:?}"
+            );
+            let why =
+                format!("{hand} has this name already. Choose that note, or change the name.");
+            assert_eq!(desk.reader.acts.refusal(), Some(why.as_str()));
+            assert_eq!(desk.read(HOB), original);
+        }
+        // Gate waits for the ferry, so a pier in Gate cannot hold it.
+        let place = |link: &str| format!("splat_type: location\nsplat_in: '[[{link}]]'");
+        let gate = typed(6, "Gate", &place("Night Ferry|the ferry"), "");
+        desk.put("Locations/Gate.md", &gate);
+        desk.put("Locations/Pier.md", &typed(7, "Pier", &place("Gate"), ""));
+        desk.load();
+        let pier = desk.item("Locations/Pier.md").entry.id;
+        for (name, loops) in [("Night Ferry", true), ("Old Quay", false)] {
+            let new = FieldCreation::of(key, name, Some(pier)).unwrap();
+            let plan = Creation::of(&desk.index, hob, key, &new);
+            let why = "This would create a place loop. Choose another place.";
+            match loops {
+                true => assert_eq!(plan, Creation::Refused(why.into()), "{key} {held:?}"),
+                false => assert!(matches!(plan, Creation::Makes { .. }), "{key}: {plan:?}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     let make = |desk: &mut Desk| {
@@ -648,16 +898,63 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.reader.discard_log();
     desk.hold();
     let object = object(desk.campaign().id, desk.item(HOB).entry.id, "");
-    let id = desk.reader.acts.of(object).unwrap().id;
+    let id = desk.reader.acts.of(&object).unwrap().id;
     design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, hob()));
 
-    // The file already holds another place: no note is made for a link that is not written.
-    let moved = hob().replace("splat_mood", "splat_in: '[[Gate]]'\nsplat_mood");
+    // The file already holds another place: no note is made for a link that is not there. The link
+    // that Splat read finds no note, or there is none.
+    let place =
+        |link: &str| hob().replace("splat_mood", &format!("splat_in: '{link}'\nsplat_mood"));
+    let (lost, moved) = (place("[[Old Ford|the ford]]"), place("[[Gate]]"));
+    for before in [hob(), lost.clone()] {
+        desk.put(HOB, &before);
+        desk.load();
+        desk.put(HOB, &moved);
+        make(&mut desk);
+        assert_eq!((desk.exists(ford), desk.read(HOB)), (false, moved.clone()));
+        // A sync put a file at the path of the new note.
+        desk.put(HOB, &before);
+        desk.put(ford, "From a sync.\n");
+        make(&mut desk);
+        let now = (desk.read(ford), desk.read(HOB));
+        assert_eq!(now, ("From a sync.\n".into(), before));
+        fs::remove_file(desk.dir.path().join(ford)).unwrap();
+    }
+    // The link finds the new note as it stands. Later words in its note end the Undo, as they do
+    // when Splat wrote the link: they can use the new note too.
+    desk.put(HOB, &lost);
     desk.load();
-    desk.put(HOB, &moved);
     make(&mut desk);
-    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, moved));
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (true, lost.clone()));
+    let later = lost + "Meet at [[Old Ford]].\n";
+    desk.put(HOB, &later);
+    assert!(desk.undo().is_err(), "before Splat reads the later words");
+    assert!(desk.reader.acts.of(&object).is_some());
+    desk.load();
+    assert!(desk.reader.acts.of(&object).is_none(), "the Undo is gone");
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (true, later));
+    // World and Lookup each made a note for a link of Hob. No Undo writes Hob, so both work.
+    fs::remove_file(desk.dir.path().join(ford)).unwrap();
+    let both = place("[[Old Ford]]'\nsplat_part_of: '[[Night Ferry]]");
+    desk.put(HOB, &both);
+    desk.load();
+    make(&mut desk);
+    let mut lookup = desk.lookup();
+    lookup.press_change("part_of");
+    let new = FieldCreation::of("part_of", "Night Ferry", None).unwrap();
+    lookup.pick(PickAct::Create(new));
+    let ferry = "Organizations/Night Ferry.md";
+    assert!(desk.exists(ford) && desk.exists(ferry));
+    let undo = |reader: &mut Reader| {
+        let id = reader.acts.of(&object).unwrap().id;
+        design::acts::undo(reader, |reader| &mut reader.acts, id);
+        assert!(reader.acts.of(&object).is_none(), "nothing refuses it");
+    };
+    undo(&mut lookup);
+    assert_eq!((desk.exists(ford), desk.exists(ferry)), (true, false));
+    undo(&mut desk.reader);
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, both));
 }
 
 #[test]
@@ -731,16 +1028,32 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.undo().unwrap();
     assert_eq!(desk.read(story), before);
 
-    // A change in play writes its own line, and one Undo takes both back.
+    // In play no timer saves a status. It saves when the keyboard leaves its field, with its own
+    // line, and one Undo takes both back. The field closes when the pointer is up.
     desk.show(HOB);
     desk.reader.played = Some("[[Session 2]]".into());
-    WRITES[0].1(&mut desk);
+    let status = InlineField::Status;
+    desk.field(status, "missing");
+    desk.reader.types_in(status);
+    desk.reader.end_draw(false);
+    assert_eq!(desk.reader.next_field_save(), None);
+    desk.reader.end_draw(true);
+    assert_eq!(desk.reader.field_words(status), Some("missing"));
     let played = desk.read(HOB);
+    desk.reader.end_draw(false);
+    assert_eq!(desk.reader.field_words(status), None);
     assert!(played.contains("splat_status: missing # Checked.\n"));
-    assert!(
-        played.contains("- [[Session 2]]: Status alive → missing."),
-        "{played}"
+    let line = "- [[Session 2]]: Status alive → missing.\n";
+    assert_eq!(played.matches(line).count(), 1, "{played}");
+    let edited = played.replace("Status alive", "Corrected status");
+    desk.put(HOB, &edited);
+    assert!(desk.undo().unwrap_err().contains("Log"));
+    assert_eq!(
+        desk.read(HOB),
+        edited,
+        "the status must stay with its Log entry"
     );
+    desk.put(HOB, &played);
     desk.undo().unwrap();
     assert_eq!(desk.read(HOB), hob());
 
@@ -749,10 +1062,40 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.put(HOB, &hob().replace("\n## Log\n", ""));
     desk.reader.save_log();
     let line = "\n## Log\n\n- [[Session 1]], Day 2: Told who burned the ropes.\n";
-    assert_eq!(desk.read(HOB), hob().replace("\n## Log\n", line));
+    let first = hob().replace("\n## Log\n", line);
+    assert_eq!(desk.read(HOB), first);
+    desk.load();
+    let mut lookup = desk.lookup();
+    lookup.add_to_log();
+    lookup.set_log_words("Second entry.");
+    lookup.save_log();
+    assert!(
+        desk.undo().is_err(),
+        "the second entry still needs its heading"
+    );
+    assert_eq!(desk.read(HOB), format!("{first}- Second entry.\n"));
+    desk.put(HOB, &first);
     desk.crash();
     desk.show(HOB);
     assert!(desk.reader.log_view(desk.item(HOB), &desk.index).is_none());
+
+    // The Log ends without a line break. Lookup writes another entry after World.
+    let mut book = Desk::hob(&[]);
+    let one = hob() + "\n- One.";
+    book.put(HOB, &one);
+    book.load();
+    WRITES[3].1(&mut book);
+    let mut next = book.lookup();
+    next.add_to_log();
+    next.set_log_words("Three.");
+    next.save_log();
+    book.undo().unwrap();
+    assert_eq!(book.read(HOB), format!("{one}\n- Three.\n"));
+    assert_eq!(book.key(true), None);
+    let debt = format!("{one}\n- Paid 10 gp.\n\n## Debts\n\n- Rode north.\n");
+    book.put(HOB, &debt);
+    assert!(book.key(false).unwrap().contains("Log"));
+    assert_eq!(book.read(HOB), debt);
 
     // A press on the stamp takes the session and day of now, and one more press removes both.
     desk.reader.played = Some("[[Session 2]]".into());
@@ -1440,6 +1783,7 @@ fn note_text_reads_as_obsidian_reads_it() {
 #[test]
 fn dates_and_types_read_in_words() {
     assert_eq!(ago("About 2 years ago"), Some(2 * 12 * 30 * 24 * 60));
+    assert_eq!(ago("around two days and 3h ago"), Some(51 * 60));
     assert_eq!(ago("a year ago"), ago("1 year ago"));
     assert_eq!((ago("long ago"), ago("2 years")), (None, None));
     for (fields, words, warning) in [

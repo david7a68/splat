@@ -72,7 +72,7 @@ fn status_line(status: &Status, underlined: bool) -> Div {
                 .text_color(status.icon_color.unwrap_or(status.color))
                 .child(status.icon.clone()),
         )
-        .child({
+        .children((!status.word.is_empty()).then(|| {
             let word = div()
                 .ty(Type::Small)
                 .min_w_0()
@@ -80,7 +80,7 @@ fn status_line(status: &Status, underlined: bool) -> Div {
             #[cfg(test)]
             let word = super::shown_text(word, &status.word);
             word.child(status.word.clone())
-        })
+        }))
 }
 
 #[derive(IntoElement)]
@@ -101,6 +101,26 @@ pub fn status_link(id: impl Into<ElementId>, status: Status) -> StatusLink {
 impl StatusLink {
     pub(super) fn named(mut self, id: ElementId) -> Self {
         self.press.id = id;
+        self
+    }
+
+    pub(super) fn width(&self, window: &Window) -> gpui::Pixels {
+        let icon = super::measure::icon_width(window, Type::Small, &self.status.icon);
+        XS * 2. + icon + self.words_width(window)
+    }
+
+    /// The part of the width that [`Self::brief`] takes away.
+    pub(super) fn words_width(&self, window: &Window) -> gpui::Pixels {
+        XS + super::measure::width(window, Type::Small, &self.status.word)
+    }
+
+    /// The icon alone, with the words in the hint.
+    pub(super) fn brief(mut self) -> Self {
+        let words = std::mem::take(&mut self.status.word);
+        self.press.hint = Some(match self.press.hint.take() {
+            Some(hint) => format!("{words}. {hint}").into(),
+            None => words,
+        });
         self
     }
 

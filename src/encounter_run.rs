@@ -3,6 +3,8 @@ use crate::design::ResultOrder;
 use crate::state_context::StateContext;
 #[path = "encounter_run/ad_hoc.rs"]
 pub mod ad_hoc;
+#[path = "encounter_run/attack.rs"]
+pub mod attack;
 #[path = "encounter_run/dock.rs"]
 pub mod dock;
 pub use splat_campaign::encounter_run::effect;
@@ -850,7 +852,7 @@ impl Run {
             let (claim, saved) = drafts.claim(&self.draft_editor, field("amount"));
             let key = p.key.clone();
             self.recover_numbers(Some(&key), saved.unwrap_or_default());
-            let waits = self.waits_for(Some(&key));
+            let waits = self.numbers_to_keep(Some(&key));
             claim.changes(drafts, !waits.is_empty(), || waits);
             if let Some(sync) = self.syncs.get_mut(&index) {
                 sync.recover_rest(drafts, &row);
@@ -858,7 +860,7 @@ impl Run {
         }
         let (claim, saved) = drafts.claim(&self.draft_editor, key::run(&owner, "amount"));
         self.recover_numbers(None, saved.unwrap_or_default());
-        let free = self.waits_for(None);
+        let free = self.numbers_to_keep(None);
         claim.changes(drafts, !free.is_empty(), || free);
         let arrival = key::run(&owner, "arrival");
         let saved = !self.unsaved;

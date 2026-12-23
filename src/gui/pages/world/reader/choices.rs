@@ -1,24 +1,29 @@
 //! The notes and stat blocks that a value can name.
-use super::{SplatRoot, kit};
+use super::{Host, SplatRoot, kit, relationships};
 use crate::lookup::ContentIndex;
-use crate::world::{SuggestedPlace, type_label, world_type};
-use gpui::{AnyElement, Context};
+use crate::world::{Creation, SuggestedPlace, WorldType, aliases, type_label, world_type};
+use gpui::{AnyElement, Context, SharedString};
 use splat_content::matching::choices::{ChoiceList, Found};
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use uuid::Uuid;
 
-pub(crate) const NEEDS_TYPE: &str = "Give this note a type in World before linking it here.";
-
 pub(super) struct ValueChoices {
     pub(super) key: &'static str,
+    /// The note of the value, then the notes that the value has already.
     pub(super) leave_out: Vec<Uuid>,
+    /// Where the value stands, when a new note can be made for it.
+    creates: Option<Host>,
 }
 
+/// What the Place of a note can name.
 pub(crate) fn place_choices(note: Uuid) -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
-    ValueChoices {
-        key: "new_parent",
-        leave_out: vec![note],
-    }
+    ValueChoices::new("in", [note])
+}
+
+/// The locations that can hold a new note.
+pub(crate) fn new_place_choices(note: Uuid) -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
+    ValueChoices::new("new_parent", [note])
 }
 
 pub(crate) fn creation_place(
@@ -31,7 +36,7 @@ pub(crate) fn creation_place(
     if current.is_none() && !SuggestedPlace::available(index) {
         return None;
     }
-    let source = place_choices(Uuid::nil());
+    let source = new_place_choices(Uuid::nil());
     let current = kit::world_type::Place::Suggested(current);
     Some(kit::world_type::place(
         id,
@@ -48,57 +53,133 @@ pub(crate) fn creation_place(
 }
 
 impl ValueChoices {
-    fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
-        let choices = &index.world_lists;
-        match self.key {
-            "in" | "home" | "connected_locations" | "territory" | "relevant_locations" => {
-                &choices.places
-            }
-            "new_parent" => &choices.parents,
-            "creature" => &choices.creatures,
-            "member" => &choices.members,
-            _ => &choices.notes,
+    pub(super) fn new(key: &'static str, leave_out: impl Into<Vec<Uuid>>) -> Self {
+        Self {
+            key,
+            leave_out: leave_out.into(),
+            creates: None,
         }
     }
 
-    /// The campaign's notes that match the words, the best first. The flag says that a note with
-    /// exactly this name cannot be the value.
-    fn notes(&self, index: &ContentIndex, words: &str) -> (Vec<usize>, bool) {
+    pub(super) fn creating(mut self, host: Host) -> Self {
+        self.creates = Some(host);
+        self
+    }
+
+    /// What Create does with the typed name.
+    fn creation(&self, root: &SplatRoot, name: &str) -> Option<Creation> {
+        let (host, note) = (self.creates?, *self.leave_out.first()?);
+        let new = relationships::creation(root, host, note, self.key, name)?;
+        let index = root.app.lookup.index()?;
+        Some(Creation::of(&index, note, self.key, &new))
+    }
+
+    /// The notes that are no choice: the note of the value, then the notes that it has already.
+    fn left_out(&self, index: &ContentIndex) -> Vec<Uuid> {
+        let members = self.leave_out.first().filter(|_| self.key == "member");
+        let members = members.into_iter().flat_map(|group| index.members(*group));
+        let members = members.map(|&at| index.items[at].entry.id);
+        self.leave_out.iter().copied().chain(members).collect()
+    }
+
+    fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
+        self.parts(index).0
+    }
+
+    /// The notes that the value can name. In a list of two parts, the notes of the type that the
+    /// value asks for come first: their count, and the heading of the others.
+    fn parts<'a>(
+        &self,
+        index: &'a ContentIndex,
+    ) -> (&'a ChoiceList<Uuid>, Option<(usize, &'static str)>) {
+        let lists = &index.world_lists;
+        let (two, others) = match self.key {
+            "in" | "home" | "connected_locations" | "territory" | "relevant_locations" => {
+                (&lists.places, "Your own types")
+            }
+            "part_of" | "controlled_by" | "allies" | "rivals" | "involved_parties" => {
+                (&lists.groups, "Other notes")
+            }
+            "new_parent" => return (&lists.parents, None),
+            "creature" => return (&lists.creatures, None),
+            "member" => return (&lists.members, None),
+            _ => return (&lists.notes, None),
+        };
+        (&two.notes, Some((two.first, others)))
+    }
+
+    /// The campaign's notes that match the words: the first part of the list before the other,
+    /// and the best before the rest.
+    fn named(&self, index: &ContentIndex, words: &str) -> Matches {
         let names = index.filter_options(crate::lookup::filters::Op::Mentions);
-        let found = names.find(words, &[]);
-        let list = self.list(index);
-        let mut unavailable = false;
+        let hits = names.find(words, &[]);
+        let (list, parts) = self.parts(index);
+        let left_out: HashSet<_> = self.left_out(index).into_iter().collect();
+        let mut found = Matches {
+            words: words.to_owned(),
+            ..Matches::default()
+        };
         let mut ranked = Vec::new();
-        for row in 0..found.len() {
-            let at = found.place(row).and_then(|place| names.key_at(place));
+        for row in 0..hits.len() {
+            let at = hits.place(row).and_then(|place| names.key_at(place));
             let Some(&at) = at else { continue };
             let item = &index.items[at];
-            let Some((tier, _)) = item.name_match(words) else {
+            let Some((tier, _)) = item.name_match(words).filter(|_| item.is_private()) else {
                 continue;
             };
-            if !item.is_private() {
-                continue;
-            }
             let id = item.entry.id;
-            let excluded = self.leave_out.contains(&id);
-            let place = list.place(&id).filter(|_| !excluded);
-            if place.is_none() {
-                if self.key == "new_parent" || tier != 0 {
-                    continue;
-                }
-                unavailable = true;
-                if excluded {
-                    continue;
-                }
+            if let Some(place) = list.place(&id).filter(|_| !left_out.contains(&id)) {
+                let other = parts.is_some_and(|(first, _)| place >= first);
+                ranked.push((other, tier, place, at));
             }
-            ranked.push((tier, place.unwrap_or(usize::MAX), at));
         }
         ranked.sort_unstable();
-        (
-            ranked.into_iter().map(|(_, _, at)| at).collect(),
-            unavailable,
-        )
+        for at in index.notes_named(words) {
+            if ranked.iter().any(|&(.., row)| row == at) {
+                found.named = Named::Row;
+                break;
+            }
+            found.named = Named::Note(at);
+        }
+        let first = ranked.partition_point(|(other, ..)| !other);
+        found.second_part = parts.map(|(_, others)| (first, others));
+        found.ranked = ranked.into_iter().map(|(.., at)| at).collect();
+        found
     }
+
+    /// Why the note `at` is no choice of the value.
+    fn why_not(&self, index: &ContentIndex, at: usize) -> String {
+        let entry = &index.items[at].entry;
+        let (name, kind) = (&entry.name, world_type(entry));
+        match self.left_out(index).iter().position(|id| *id == entry.id) {
+            Some(0) => return format!("“{name}” is this note."),
+            Some(_) => return format!("“{name}” is linked here already."),
+            None => {}
+        }
+        if entry.kind != "world" || kind.is_none() {
+            return format!("“{name}” has no type. Give it a type in World first.");
+        }
+        if self.key == "new_parent" && kind == WorldType::LOCATION {
+            return format!("“{name}” cannot hold a new note. Open it in World to see why.");
+        }
+        let asked = match self.key {
+            "member" => "an NPC",
+            _ => "a location",
+        };
+        let kind = type_label(&kind);
+        format!("“{name}” is not {asked}. Its type is {kind}.")
+    }
+}
+
+/// What has exactly the typed name, as its name or an alias.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Named {
+    /// Nothing, so a new note can have it.
+    #[default]
+    Nothing,
+    Row,
+    /// A note that is no choice.
+    Note(usize),
 }
 
 #[derive(Default)]
@@ -106,8 +187,10 @@ pub(super) struct Matches {
     /// Every choice, when there are no words.
     listed: Option<Found>,
     ranked: Vec<usize>,
+    /// The matches before the other notes, and the heading of those.
+    second_part: Option<(usize, &'static str)>,
     words: String,
-    unavailable: bool,
+    named: Named,
 }
 
 impl kit::PickerSource<SplatRoot> for ValueChoices {
@@ -123,14 +206,18 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         let index = root.app.lookup.index()?;
         let mut matches = Matches::default();
         if words.trim().is_empty() {
-            matches.listed = Some(self.list(&index).find("", &self.leave_out));
+            let (list, parts) = self.parts(&index);
+            let left_out = self.left_out(&index);
+            let out: BTreeSet<_> = left_out.iter().filter_map(|id| list.place(id)).collect();
+            let left = |first| first - out.range(..first).count();
+            matches.second_part = parts.map(|(first, others)| (left(first), others));
+            matches.listed = Some(list.find("", &left_out));
         } else if self.key == "creature" {
             matches.ranked = index.creatures_matching(words, usize::MAX);
             let left_out = |&at: &usize| self.leave_out.contains(&index.items[at].entry.id);
             matches.ranked.retain(|at| !left_out(at));
         } else {
-            (matches.ranked, matches.unavailable) = self.notes(&index, words);
-            matches.words = words.to_owned();
+            matches = self.named(&index, words);
         }
         Some(matches)
     }
@@ -157,19 +244,62 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             return Some(0);
         };
         let index = root.app.lookup.index()?;
-        let clear = found.ranked.is_empty() || index.unique_first(&found.ranked, words);
-        (!found.unavailable && clear).then_some(0)
+        let first = found.second_part.map_or(0, |(first, _)| first);
+        let (groups, others) = found.ranked.split_at(first);
+        let tier = |notes: &[usize]| Some(index.items[*notes.first()?].name_match(words)?.0);
+        let clear = match (tier(groups), tier(others)) {
+            (None, None) => true,
+            (None, _) => index.unique_first(others, words),
+            // Another note with a better name is not passed over in silence.
+            (Some(group), other) => {
+                let first = other.is_none_or(|other| group <= other);
+                first && index.unique_first(groups, words)
+            }
+        };
+        // Nor is one that shares a title or an alias with the first, in the other part.
+        let same = found.ranked.first().is_some_and(|first| {
+            let entry = &index.items[*first].entry;
+            let names = std::iter::once(&*entry.name).chain(aliases(entry));
+            let mut named = names.flat_map(|name| index.notes_named(name));
+            named.any(|at| at != *first && found.ranked.contains(&at))
+        });
+        (clear && !same && !matches!(found.named, Named::Note(_))).then_some(0)
     }
 
-    fn allow_create(&self, _: &SplatRoot, found: &Option<Matches>, words: &str) -> bool {
-        let available = found.as_ref().is_some_and(|found| !found.unavailable);
-        available && !crate::lookup::filters::Query::parse(words).filtered()
+    fn second_part(&self, found: &Option<Matches>) -> Option<(usize, &'static str)> {
+        found.as_ref()?.second_part
+    }
+
+    fn allow_create(&self, root: &SplatRoot, found: &Option<Matches>, words: &str) -> bool {
+        let free = |found: &Matches| found.named == Named::Nothing;
+        let free = found.as_ref().is_some_and(free);
+        let taken = || matches!(self.creation(root, words), Some(Creation::Taken(_)));
+        free && !crate::lookup::filters::Query::parse(words).filtered() && !taken()
+    }
+
+    fn unusable(
+        &self,
+        root: &SplatRoot,
+        found: &Option<Matches>,
+        name: &str,
+        creates: bool,
+    ) -> Option<SharedString> {
+        let (index, found) = (root.app.lookup.index()?, found.as_ref()?);
+        let why = match found.named {
+            Named::Row => return None,
+            Named::Note(at) => self.why_not(&index, at),
+            Named::Nothing => {
+                let plan = self.creation(root, name);
+                let plan = plan.filter(|plan| creates || matches!(plan, Creation::Taken(_)));
+                plan?.made(&index).err()?
+            }
+        };
+        Some(why.into())
     }
 
     fn create_detail(&self, root: &SplatRoot, words: &str) -> Option<kit::picker::Detail> {
-        let kind = crate::world::field_creation(self.key)?.kind();
         let index = root.app.lookup.index()?;
-        let path = crate::world::new_entry_path(Some(&index), words, &kind);
+        let (path, _) = self.creation(root, words)?.made(&index).ok()?;
         Some(kit::picker::Detail::Path(path.into()))
     }
 
@@ -210,12 +340,8 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             let near = [row.wrapping_sub(1), row + 1];
             let mut near = near.iter().filter_map(|&row| found.ranked.get(row));
             let tied = near.any(|&other| tier(other) == tier(at));
-            let blocked = list.place(&entry.id).is_none();
-            let detail = (alias.is_some() || tied || blocked).then(|| {
+            let detail = (alias.is_some() || tied).then(|| {
                 words.push_str(&format!(" · {}", type_label(&world_type(entry))));
-                if blocked {
-                    words.push_str(" · Unavailable");
-                }
                 Detail::Path(entry.path.clone().into())
             });
             Some(kit::PickerRow {
