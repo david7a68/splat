@@ -2,7 +2,7 @@
 use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::attack::Enter;
 use crate::encounter_run::dock::{Act, Amount};
-use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run};
+use crate::encounter_run::{Field, FocusTarget, Panel, RowFocus, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
@@ -29,7 +29,7 @@ pub(super) fn render(
         let names: Vec<_> = names.map(|row| run.rows()[row].shown_name()).collect();
         names.join(", ")
     });
-    let one = several.map(|_| "Choose one creature first.");
+    let one = several.map(|_| view::ONE_FIRST);
     let compact = run.page.hide_panel;
     let elsewhere = !compact && panel != Panel::Reference;
     let narrow = compact || width < px(404.0);
@@ -162,7 +162,7 @@ pub(super) fn render(
     let correcting = run.page.panel == Panel::Record;
     let correct = kit::Button::quiet("run-edit", "Edit")
         .density(Density::Read)
-        .blocked(one)
+        .blocked(one.filter(|_| !correcting))
         .selected(correcting)
         .on_click(on_run(cx, move |run| {
             if correcting {
@@ -383,7 +383,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     .icon(icons::CONCENTRATING)
     .density(Density::Read)
     .selected(on && several.is_none())
-    .blocked(several.map(|_| "Choose one creature first."))
+    .blocked(several.map(|_| view::ONE_FIRST))
     .hint(format!(
         "{action} concentration (Alt+C). It records your ruling only."
     ))

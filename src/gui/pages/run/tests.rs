@@ -340,12 +340,58 @@ fn an_amount_hits_heals_halves_and_comes_back() {
         run.undo();
     });
     assert_eq!((both(&mut shell), aim(&mut shell)), (one, held));
-    let marks = ["alt-c alt-a", "alt-c alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
+    // With a time it is the same: the target that has it keeps its own time.
+    let clocks = |shell: &mut Shell| {
+        [&*name, CASTER].map(|name| {
+            let mut all = row(shell, name).conditions;
+            all.retain(|condition| condition.named("Frightened"));
+            all
+        })
+    };
+    give(&mut shell, CASTER, "Frightened 2 rounds, start of turn");
+    let before = clocks(&mut shell);
+    assert_eq!((before[0].len(), before[1].len()), (0, 1));
+    shell.press("e");
+    shell.type_text("Frightened 10 rounds");
+    shell.press("enter");
+    let after = clocks(&mut shell);
+    assert!(after[0][0].words().contains("10"), "{after:?}");
+    assert_eq!(after[1], before[1], "its own time stays");
+    shell.type_text("Frightened 3 rounds");
+    shell.press("enter");
+    shell.expect_words("Each target has Frightened. Choose one creature to change it.");
+    assert_eq!(clocks(&mut shell), after);
+    shell.press("ctrl-a backspace enter");
+    on_run(&mut shell, Run::undo);
+    assert_eq!(clocks(&mut shell), before);
+    on_run(&mut shell, Run::undo);
+    // Concentration is for one creature: by key as with the button.
+    shell.press("alt-c");
+    let refused = shell.read_run(|run| run.error.clone());
+    assert_eq!(refused.as_deref(), Some("Choose one creature first."));
+    let marks = ["alt-a", "alt-a ctrl-a backspace 4 alt-t"].map(|keys| {
         shell.press(keys);
         let p = row(&mut shell, &name);
         (p.concentrates(), p.present, p.temporary_hp == 4)
     });
-    assert_eq!(marks, [(true, false, false), (false, true, true)]);
+    assert_eq!(marks, [(false, false, false), (false, true, true)]);
+
+    // Edit stays on its creature, by name, and a second target is one for the whole panel.
+    shell.click(CASTER);
+    shell.press("alt-c");
+    assert!(row(&mut shell, CASTER).concentrates());
+    shell.click("Edit");
+    ctrl_click(&mut shell, WOLF);
+    whole(&mut shell, &["Selected: 2 targets"]);
+    shell.expect_words("Edit Ember Cultist");
+    shell.press("e");
+    shell.type_text("Bless 10 rounds");
+    shell.press("enter enter");
+    for name in [CASTER, WOLF] {
+        assert!(states(&mut shell, name).contains("Bless 10"), "{name}");
+    }
+    shell.click("id:run-edit");
+    assert_eq!(panel(&mut shell), Panel::Reference);
 }
 
 /// The DM looks at the table: a number that is not applied waits on its creature, says so, and
@@ -940,9 +986,18 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.click("id:run-strip-back");
     play(&mut shell, Command::Note(0, "Redo after Begin".into()));
     let fought = state(&mut shell);
+    let [one, two, other] = [PLAYER, &*npc, SABLE].map(|name| index(&mut shell, name));
+    on_run(&mut shell, |run| {
+        run.select(one);
+        run.toggle_target(two);
+    });
+    assert_eq!(shell.read_run(Run::subjects).len(), 2);
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("ctrl-z ctrl-z");
     assert_eq!(phase(&mut shell), Phase::Setup);
+    shell.click(&format!("Detail of {SABLE}"));
+    let subjects = shell.read_run(Run::subjects);
+    assert_eq!(subjects, [other], "Setup has no second target");
     shell.press("ctrl-shift-z ctrl-shift-z");
     assert_eq!(state(&mut shell), fought);
     let events = fights(&mut shell);

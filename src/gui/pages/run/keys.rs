@@ -271,7 +271,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::Conditions => run.conditions_for(run.key_row()),
         RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
-        RunKey::Concentration => run.toggle_concentration(run.key_row()),
+        RunKey::Concentration => run.concentrate_by_key(),
         RunKey::Cast => return run.cast_next(run.key_row()),
         RunKey::Absent => run.toggle_turns(run.key_row()),
         RunKey::Hit => run.make_it(true),

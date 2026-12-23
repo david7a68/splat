@@ -100,6 +100,10 @@ pub(super) fn render(
         }
         top = match panel {
             Panel::Reference | Panel::Conditions => top,
+            // The targets can be several. Edit is about one, by name.
+            Panel::Record if run.several().is_some() => {
+                top.child(heading(panel, format!("Edit {}", p.shown_name()), cx))
+            }
             _ => top.child(heading(panel, fight_title(panel).to_owned(), cx)),
         };
     } else {
