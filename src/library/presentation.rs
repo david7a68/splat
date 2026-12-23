@@ -22,6 +22,7 @@ pub enum Section {
 }
 
 impl Section {
+    /// The groups of the sections. A list of all kinds has the kinds in the same order.
     pub const GROUPS: &[(&str, &[Self])] = &[
         ("", &[Self::All]),
         (

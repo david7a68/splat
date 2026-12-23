@@ -10,6 +10,7 @@ use gpui::{
     SharedString, Styled, Subscription, Window, div, prelude::*,
 };
 use gpui_base::input::{InputBaseState, InputMode, InputModeKind, TextareaMode};
+use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use std::ops::Range;
 use std::rc::Rc;
@@ -450,6 +451,14 @@ pub struct TextEditor {
     set: EditorSettings,
 }
 
+#[derive(Default, PartialEq)]
+enum Surface {
+    #[default]
+    Field,
+    Document,
+    Inset,
+}
+
 #[derive(Default)]
 struct EditorSettings {
     placeholder: SharedString,
@@ -458,7 +467,7 @@ struct EditorSettings {
     rows: Option<usize>,
     wrapped_line: Option<super::OnAct>,
     mono: bool,
-    fill: bool,
+    surface: Surface,
     on_change: Option<OnChange>,
     focus: bool,
     handle: Option<EditorHandle>,
@@ -588,12 +597,22 @@ impl TextEditor {
         read_only(bool),
         focus(bool),
         mono,
-        fill,
         name(text),
         rows(usize),
         text_type(Type),
         placeholder(impl Into<SharedString>),
         on_change(fn(&str)),
+    }
+
+    pub fn fill(mut self) -> Self {
+        self.set.surface = Surface::Document;
+        self
+    }
+
+    /// Fill a surface whose reading text starts one small space from the edge.
+    pub fn inset(mut self) -> Self {
+        self.set.surface = Surface::Inset;
+        self
     }
 
     pub fn follow_links(mut self, from: Option<crate::lookup::NoteFile>) -> Self {
@@ -648,7 +667,11 @@ impl RenderOnce for TextEditor {
             .appearance(false)
             .readonly(set.read_only)
             .aria_label(name.clone());
-        let area = match (&set.wrapped_line, set.fill) {
+        let fill = set.surface != Surface::Field;
+        let inset = set.surface == Surface::Inset;
+        let small = gpui_component::Size::Small;
+        let area = area.when(inset, |area| area.with_size(small));
+        let area = match (&set.wrapped_line, fill) {
             (Some(_), _) => area,
             (None, true) => area.h_full(),
             _ => area.h(height + gpui_component::Size::default().input_py() * 2.0),
@@ -657,7 +680,7 @@ impl RenderOnce for TextEditor {
             .font(ty.font())
             .text_size(ty.size_px())
             .line_height(ty.line_px());
-        let mut frame = frame(focused, height, set.fill)
+        let mut frame = frame(focused, height, fill)
             .key_context(input_context(TYPING, input.read(cx).is_composing()))
             .ty(ty)
             .text_color(colors().text)
@@ -665,7 +688,13 @@ impl RenderOnce for TextEditor {
             .w_full()
             .child(area)
             .child(caret_mark(input.clone()))
-            .when(set.fill, |frame| frame.h_full().min_h_0());
+            .when(fill, |frame| frame.h_full().min_h_0())
+            .when(inset, |frame| {
+                frame
+                    .border_0()
+                    .px(S - small.input_px())
+                    .py(S - small.input_py())
+            });
         if let Some(enter) = set.wrapped_line {
             let field = input.clone();
             frame =

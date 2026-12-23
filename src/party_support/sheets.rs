@@ -1,6 +1,6 @@
 //! The party: its sheets, the HP that each member has now, and what the pages show of a sheet.
 use crate::library::reader::SpellDisplay;
-use crate::party_bar::{Glance, HpFrom, Source};
+use crate::party_bar::{Glance, HpFrom, Source, common_source, known};
 use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use crate::{
@@ -14,6 +14,7 @@ pub use splat::character::list as array;
 use splat::character::{self, EntitySnapshot};
 use splat::content::dice_text::{ABILITIES, D20, DamagePart, OnSave, RollLink, plain_dice};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
+use splat_content::combat::Pool;
 use splat_content::memo::Memo;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -121,6 +122,8 @@ impl std::fmt::Display for Member<'_> {
         }
     }
 }
+
+const REST_FILLS_HP: &str = "A long rest in Splat fills only HP.";
 
 pub struct CurrentHp {
     pub hp: Option<i64>,
@@ -258,6 +261,26 @@ impl Party {
         self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
     }
 
+    /// The sheet does not know the long rest that `sheet_hp` counts.
+    pub fn rest_note(
+        &self,
+        run: &BTreeMap<Uuid, FightRow>,
+        record: &EntitySnapshot,
+    ) -> Option<String> {
+        let (now, sheet) = (self.sheet_hp(run, record), &record.initial);
+        let apart = now.hp != Some(sheet.hp);
+        let used = |(key, pool): (&String, &Pool)| {
+            let left = sheet.resources.get(key);
+            left.is_some_and(|left| *left < pool.max)
+        };
+        let used = record.definition.splat_resources.iter().any(used)
+            || sheet.hit_dice_spent.values().any(|spent| *spent > 0);
+        let hp = || format!(", which says {} HP", fraction(sheet.hp, known(now.max)));
+        let hp = apart.then(hp).unwrap_or_default();
+        let words = format!("From the sheet{hp}. {REST_FILLS_HP}");
+        (now.from == HpFrom::LongRest && (apart || used)).then_some(words)
+    }
+
     /// The death saves that go with `sheet_hp`. A fight that ended and a rest leave none.
     pub fn death_saves(
         &self,
@@ -382,43 +405,49 @@ impl Party {
         party
     }
 
+    /// Where most members' HP comes from, and who differs. A member made by hand has no other
+    /// place to read.
     pub fn glance_source(&self, glances: &[Glance]) -> Source {
-        let hand = |g: &Glance| g.by_hand && g.hp_from == HpFrom::Sheet;
-        let kinds: BTreeSet<_> = glances.iter().map(|g| (&g.hp_from, hand(g))).collect();
-        let kinds: Vec<_> = kinds.into_iter().collect();
-        let (icon, word, short) = match kinds.as_slice() {
-            [] | [(HpFrom::Sheet, false)] => {
-                let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
-                let oldest = sheets.min_by_key(|record| record.source.fetched_at);
-                if let Some(oldest) = oldest {
-                    let fresh = connection(self.connected);
-                    return Source {
-                        icon: fresh.icon,
-                        word: format!("Oldest sheet read {}", record_age(oldest)),
-                        short: "Sheets",
-                        sheet_age: Some(record_age(oldest)),
-                        color: fresh.color,
-                    };
-                }
-                (icons::WARN, "No sheets yet".to_owned(), "No sheets")
-            }
-            [(from, _)] => match from {
-                HpFrom::Fight => (icons::RUN, "From the open fight".into(), "This fight"),
-                HpFrom::LongRest => (icons::LONG_REST, "After the long rest".into(), "Long rest"),
-                HpFrom::Tonight(name) => (icons::ENCOUNTERS, format!("After {name}"), "Last fight"),
-                HpFrom::Sheet => (icons::PARTY, "From the Party page".into(), "Party page"),
-            },
-            _ => {
-                let words = "HP sources vary by character";
-                (icons::PARTY, words.into(), "Mixed HP")
-            }
-        };
-        Source {
+        const MIXED: &str = "Mixed HP";
+        let plain = |icon, word: String, short| Source {
             icon,
             word,
             short,
             sheet_age: None,
             color: colors().muted,
+        };
+        let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
+        let oldest = sheets.min_by_key(|record| record.source.fetched_at);
+        let by_hand = !glances.is_empty() && glances.iter().all(|member| member.by_hand);
+        let source = match (common_source(glances), oldest) {
+            (HpFrom::Fight, _) => plain(icons::RUN, "From the open fight".into(), "This fight"),
+            (HpFrom::LongRest, _) => {
+                plain(icons::LONG_REST, "After the long rest".into(), "Long rest")
+            }
+            (HpFrom::Tonight(name), _) => {
+                plain(icons::ENCOUNTERS, format!("After {name}"), "Last fight")
+            }
+            (HpFrom::Sheet, Some(oldest)) => {
+                let (fresh, age) = (connection(self.connected), record_age(oldest));
+                Source {
+                    icon: fresh.icon,
+                    word: format!("Oldest sheet read {age}"),
+                    short: "Sheets",
+                    sheet_age: Some(age),
+                    color: fresh.color,
+                }
+            }
+            _ if by_hand => plain(icons::PARTY, "From the Party page".into(), "Party page"),
+            _ => plain(icons::WARN, "No sheets yet".into(), "No sheets"),
+        };
+        let mut apart = glances.iter().filter(|member| member.hp_apart);
+        match (apart.next(), apart.next()) {
+            (None, _) => source,
+            (Some(one), None) => {
+                let word = format!("{}, except {}", source.word, one.first_name);
+                plain(source.icon, word, MIXED)
+            }
+            _ => plain(icons::PARTY, "HP sources vary by character".into(), MIXED),
         }
     }
 
@@ -640,11 +669,11 @@ pub fn casts_from_slots(record: &EntitySnapshot) -> bool {
 
 pub const BACKGROUND_PAGE: usize = 5;
 pub const SHEET_PAGES: [(usize, &str); 6] = [
-    (0, "Overview"),
+    (0, "Stat block"),
     (1, "Actions"),
     (2, "Spells"),
     (3, "Equipment"),
-    (4, "Features"),
+    (4, "Traits"),
     (BACKGROUND_PAGE, "Background"),
 ];
 
@@ -1317,6 +1346,31 @@ mod sheet_now_tests {
                 Some(fact)
             );
         }
+    }
+
+    #[test]
+    fn a_long_rest_in_splat_says_what_the_sheet_still_holds() {
+        let no_fight = std::collections::BTreeMap::new();
+        let mut party = super::Party::default();
+        let mut note = |full, hp, slots: i64, dice| {
+            party.set_tonight(Some(super::Tonight::new(0, full)));
+            let mut record = wizard(10);
+            record.initial.hp = hp;
+            record.initial.hit_dice_spent.insert("8".into(), dice);
+            for left in record.initial.resources.values_mut() {
+                *left = slots;
+            }
+            party.rest_note(&no_fight, &record)
+        };
+        let whole = "A long rest in Splat fills only HP.";
+        let hurt = format!("From the sheet, which says 17/25 HP. {whole}");
+        assert_eq!(note(true, 17, 1, 0), Some(hurt.clone()));
+        assert_eq!(note(true, 17, 2, 0), Some(hurt));
+        let used = format!("From the sheet. {whole}");
+        assert_eq!(note(true, 25, 1, 0), Some(used.clone()));
+        assert_eq!(note(true, 25, 2, 1), Some(used), "only a Hit Die");
+        assert_eq!(note(true, 25, 2, 0), None, "the sheet took the rest too");
+        assert_eq!(note(false, 17, 1, 1), None, "no rest, or its Undo");
     }
 
     #[test]

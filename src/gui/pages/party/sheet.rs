@@ -2,6 +2,7 @@
 //! own actions (`page_body`).
 mod stat_block;
 mod stats;
+use super::sync_editor::LastRead;
 use crate::design::memo::Revision;
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
@@ -17,11 +18,12 @@ use gpui::{
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot, profile};
 use splat_content::combat::Pool;
+use splat_party::combat_sync::editor::{self, Editor};
 use splat_party::combat_sync::fraction;
 use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
-    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words, sheet_chips,
-    sheet_entries, signed, skill_order, spell_dc, text, val,
+    casts_from_slots, definition_words, has_spells, overview_death_saves, plain_words, record_age,
+    sheet_chips, sheet_entries, signed, skill_order, spell_dc, text, val,
 };
 use splat_party::party_bar::known;
 use std::{collections::HashMap, sync::Arc};
@@ -91,12 +93,21 @@ fn id(words: String) -> ElementId {
     ElementId::Name(words.into())
 }
 
-type Kept<K, V> = std::cell::RefCell<Option<(K, Arc<[V]>)>>;
-/// The entries of each page of a sheet, for one version of it. Two sheets can be on screen.
-pub(super) type Entries =
-    std::cell::RefCell<HashMap<(Uuid, usize), Kept<(Revision, String), SheetEntry>>>;
+/// One read of one sheet.
+type Version = (Revision, Uuid, String);
+pub(super) type Kept<T> = std::cell::RefCell<Option<(Version, T)>>;
+/// The entries of each page of a sheet. Two sheets can be on screen.
+pub(super) type Entries = std::cell::RefCell<HashMap<(Uuid, usize), Kept<Arc<[SheetEntry]>>>>;
 
-fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V]>) -> Arc<[V]> {
+fn version(root: &SplatRoot, record: &EntitySnapshot) -> Version {
+    (
+        root.app.party.reader.revision.revision(),
+        record.definition.splat_id,
+        record.source.content_hash.clone(),
+    )
+}
+
+fn kept<T: Clone>(slot: &Kept<T>, of: Version, make: impl FnOnce() -> T) -> T {
     let mut slot = slot.borrow_mut();
     if slot.as_ref().is_none_or(|(key, _)| *key != of) {
         *slot = Some((of, make()));
@@ -106,13 +117,16 @@ fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V
 
 pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) -> Arc<[SheetEntry]> {
     let make = || sheet_entries(record, page).into();
-    let version = (
-        root.app.party.reader.revision.revision(),
-        record.source.content_hash.clone(),
-    );
     let mut entries = root.pages.party.entries.borrow_mut();
     let slot = entries.entry((record.definition.splat_id, page));
-    kept(slot.or_default(), version, make)
+    kept(slot.or_default(), version(root, record), make)
+}
+
+/// The combat values of the last read.
+fn last_read(root: &SplatRoot, id: &str) -> Option<Arc<Editor>> {
+    let record = root.app.party.reader.sheets.get(id)?;
+    let make = || editor::as_read(record.clone()).map(Arc::new);
+    kept(&root.pages.party.last_read, version(root, record), make)
 }
 
 /// The host of a sheet, and whose sheet it is. A sheet has one search for all its tabs and widths.
@@ -257,12 +271,13 @@ pub(super) fn view(
                 roller: None,
                 death_saves: root.app.party.death_saves(&state.fight, record),
                 conditions: super::conditions(root, id, Some(record)),
+                rest_note: root.app.party.rest_note(&state.fight, record),
                 room,
                 compact: window.viewport_size().height <= px(700.),
             };
             stats.panel()
         };
-        let summary = identity(root, record, &selected, separate);
+        let summary = identity(record, &selected, separate);
         if !separate {
             let name = record.definition.splat_name.clone();
             column = column
@@ -299,12 +314,20 @@ pub(super) fn view(
     column = column.child(tabs).child(kit::rule());
     let owner = root.app.party.selected_owner().filter(|_| connected);
     let sync = root.app.party.combat();
-    if let (true, Some(_), Some(owner)) = (editing, record, owner) {
-        let name = root.app.party.reader.member_name(&selected);
-        let host = super::sync_editor::Host::Party(owner);
-        let panel = super::sync_editor::panel(host, sync, name, Some(state), window, cx);
-        body = body.child(panel);
-    } else if let Some(record) = record.filter(|_| !editing) {
+    if let (true, Some(record)) = (editing, record) {
+        let read = LastRead {
+            editor: last_read(root, &selected),
+            age: record_age(record),
+        };
+        body = body.child(match owner {
+            Some(owner) => {
+                let name = root.app.party.reader.member_name(&selected);
+                let host = super::sync_editor::Host::Party(owner);
+                super::sync_editor::panel(host, sync, name, Some((state, read)), window, cx)
+            }
+            None => read.offline(cx),
+        });
+    } else if let Some(record) = record {
         let hint = match page {
             0 => format!("Find {}…", stat_block::searches(columns)),
             _ => format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
@@ -367,21 +390,13 @@ pub(super) fn comparisons(
     kit::target(row, "Sheet comparisons")
 }
 
-fn identity(root: &SplatRoot, record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
+fn identity(record: &EntitySnapshot, selected: &str, named: bool) -> gpui::Div {
     use kit::WithTooltip as _;
     let c = colors();
     let url = format!("https://www.dndbeyond.com/characters/{selected}");
-    let summary = if let Some(roll) = RollSource::sheet_preview(&root.ctx, record) {
-        let total = kit::text::one_line(Type::Strong, c.accent, roll.total).id("party-sheet-roll");
-        let total = kit::named_target(total, gpui::Role::Label, roll.detail.clone());
-        kit::target(total.with_tooltip(roll.detail), "Sheet roll").into_any_element()
-    } else {
-        let line = splat_party_page::class_line(record);
-        kit::text::one_line(Type::Small, c.muted, line.clone())
-            .id("party-class")
-            .with_tooltip(line)
-            .into_any_element()
-    };
+    let line = splat_party_page::class_line(record);
+    let summary = kit::text::one_line(Type::Small, c.muted, line.clone());
+    let summary = summary.id("party-class").with_tooltip(line);
     let name = named.then(|| {
         let name = record.definition.splat_name.clone();
         let line = kit::text::one_line(Type::Strong, c.text, name.clone());
@@ -433,6 +448,7 @@ pub(crate) fn page_body(
                 .death_saves
                 .and_then(|saves| overview_death_saves(live.hp, saves)),
             conditions: super::condition_lines(Some(&live.conditions), Some(record)),
+            rest_note: None,
             room: room.get(),
             compact: false,
         };
@@ -497,6 +513,7 @@ pub(super) fn below(
         roller: None,
         death_saves: party.death_saves(&root.pages.party.fight, record),
         conditions: Vec::new(),
+        rest_note: party.rest_note(&root.pages.party.fight, record),
         room,
         compact: false,
     };
@@ -636,7 +653,7 @@ fn printed(
     }
     let title = match page {
         ACTIONS_PAGE => "Actions",
-        _ => "Features & traits",
+        _ => "Traits",
     };
     let entries = entries(root, record, page);
     let rows = entries.iter().enumerate().map(|(at, entry)| {
@@ -764,7 +781,7 @@ fn entry_row(
 
 pub(super) const SYNC_PAGE: usize = SHEET_PAGES.len();
 const PARTY_PAGES: [(usize, &str); 4] = [
-    (0, "Stat block"),
+    SHEET_PAGES[0],
     SHEET_PAGES[EQUIPMENT_PAGE],
     SHEET_PAGES[BACKGROUND_PAGE],
     (SYNC_PAGE, "Sync"),

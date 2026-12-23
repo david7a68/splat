@@ -818,7 +818,9 @@ impl<V: 'static> Keys<V> {
         (self.rows.as_ref()?.index)(view).id(row)
     }
 
+    /// A heading gives way to the first row after it.
     pub fn track_active(&self, view: &mut V, row: usize) {
+        let row = self.object_row(view, row, true);
         let id = self.id(view, row);
         let list = (self.owner)(view);
         list.track_row(row, id);
@@ -1053,7 +1055,8 @@ impl<V: 'static> Keys<V> {
         list.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
         let focus = list.focus_handle(cx);
-        let field = list.field.clone();
+        // Each row that the keys reach from the field opens, so the chosen look is its mark.
+        let field = list.field.clone().filter(|_| keys.live.is_none());
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));

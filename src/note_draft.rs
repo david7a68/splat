@@ -39,6 +39,20 @@ impl<T: Copy + Ord + std::ops::Add<Duration, Output = T>> SaveDeadline<T> {
     }
 }
 
+impl SaveDeadline<Duration> {
+    fn now() -> Duration {
+        Duration::from_secs_f64(splat_design::frame_clock::now().max(0.0))
+    }
+
+    pub fn edited_now(previous: Option<Self>) -> Self {
+        Self::edited(previous, Self::now())
+    }
+
+    pub fn remaining(self) -> Duration {
+        self.due.saturating_sub(Self::now())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum DraftState {
     Clean,

@@ -22,15 +22,22 @@ pub(crate) const INLINE_LIMIT: usize = 4096;
 /// Goes up when a kept row holds other words for the same note, so that Splat makes it again.
 const PROSE: u8 = 6;
 
+/// The words of an entry that a reader shows: no comment, and no HP that Splat wrote in a sheet.
+pub(crate) fn visible_body(entry: &Entry) -> String {
+    let body = content::generated::searched_body(entry);
+    crate::note_editor::comments::without_comments(&body).into_owned()
+}
+
 pub(crate) fn prose(entry: &Entry) -> String {
     if entry.kind == "world" {
         return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
     }
-    let body = content::generated::searched_body(entry);
-    let visible = crate::note_editor::comments::without_comments(&body);
-    let body = content::stat_blocks::reading_body(entry, &visible);
-    let mut out = crate::library::reader::spell_search(entry);
+    let body = content::stat_blocks::reading_body(entry, &visible_body(entry));
+    let mut out = crate::library::reader::facts_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {
+        if crate::library::reader::represented_item_source(entry, section.body) {
+            continue;
+        }
         let source = if content::has_data_marker(section.body) {
             section.body.to_owned()
         } else {

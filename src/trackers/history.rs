@@ -40,9 +40,16 @@ pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<Str
         let (key, words) = match &entry.action {
             Action::Change(change) => {
                 let line = change.instance.as_ref();
-                let line = line.map_or(String::new(), |name| format!("{name} "));
-                let label = label(rules, &changes, one);
-                let words = format!("{label}: {line}{}", amount(change.amount));
+                let words = if change.why.is_none()
+                    && let Delta::Set { set, .. } = change.amount
+                {
+                    let line = line.map_or(String::new(), |name| format!("{name}: "));
+                    format!("{line}Set to {set}")
+                } else {
+                    let line = line.map_or(String::new(), |name| format!("{name} "));
+                    let label = label(rules, &changes, one);
+                    format!("{label}: {line}{}", amount(change.amount))
+                };
                 (&change.tracker, words)
             }
             Action::Notice { notice, .. } => {

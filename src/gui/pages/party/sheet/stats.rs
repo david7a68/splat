@@ -13,6 +13,8 @@ pub(super) struct Stats<'a> {
     pub roller: Option<usize>,
     pub death_saves: Option<String>,
     pub conditions: Vec<String>,
+    /// Why what is left can be older than the HP.
+    pub rest_note: Option<String>,
     pub room: Pixels,
     pub compact: bool,
 }
@@ -85,7 +87,10 @@ impl Stats<'_> {
     fn roll(&self, part: String, stat: &str, what: D20, name: &str) -> Option<kit::RollNumber> {
         let bonus = self.record.stat(stat)?;
         let link = RollLink::d20(what, bonus, crate::design::reader::human_label(name));
-        let (words, source) = (crate::design::signed(bonus), RollSource::sheet(self.record));
+        let (words, source) = (
+            crate::design::signed(bonus),
+            RollSource::text(&self.record.definition.splat_name),
+        );
         let number = kit::RollNumber::new(self.id(part), words, Type::Numeral, link, source);
         Some(number.roller(self.roller))
     }
@@ -256,6 +261,7 @@ impl Stats<'_> {
             .children(saves)
             .children(self.conditions.iter().map(condition))
             .children(group("Resources left", self.resources()))
+            .children(self.rest_note.clone().map(kit::help))
             .children(group("Defenses & senses", defenses.chain(senses).collect()))
             .children(group("Languages & proficiencies", known))
     }

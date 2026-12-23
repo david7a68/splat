@@ -298,6 +298,11 @@ mod tests {
             ..Glance::default()
         };
         let read = Some(9);
+        let words = |party: &[Glance]| crate::party::Party::default().glance_source(party).word;
+        assert_eq!(
+            words(&[member(read, true, HpFrom::Sheet)]),
+            "From the Party page"
+        );
         let mut party = vec![
             member(None, false, HpFrom::Sheet),
             member(read, true, HpFrom::Sheet),
@@ -310,6 +315,15 @@ mod tests {
         };
         assert_eq!(apart(&mut party), [false, false, true, false]);
         assert_eq!(common_source(&party), HpFrom::Fight);
+        party[2].first_name = "Oren".into();
+        assert_eq!(words(&party), "From the open fight, except Oren");
+        party[2].hp_from = HpFrom::LongRest;
+        party.push(member(read, false, HpFrom::Fight));
+        party.push(member(read, false, HpFrom::Tonight("Ambush".into())));
+        apart(&mut party);
+        assert_eq!(words(&party), "HP sources vary by character");
+        party.truncate(4);
+        party[2].hp_from = HpFrom::Sheet;
         party.push(member(read, false, HpFrom::Sheet));
         assert_eq!(apart(&mut party), [false, false, false, true, false]);
         assert_eq!(common_source(&party), HpFrom::Sheet);

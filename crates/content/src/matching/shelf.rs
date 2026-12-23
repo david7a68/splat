@@ -104,6 +104,7 @@ pub struct Shelf {
 }
 
 /// A part of a search and the entries that have it in their line.
+#[derive(Clone)]
 struct Had {
     part: Part,
     /// Its word and the other forms of it, or its words together.
@@ -120,6 +121,7 @@ struct Had {
 const FURTHEST: usize = u8::MAX as usize - 10;
 
 /// The entries that a search finds, in no order.
+#[derive(Clone)]
 pub struct Answer {
     /// The words as typed, and without the small words.
     phrases: Vec<String>,

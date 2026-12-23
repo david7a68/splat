@@ -258,24 +258,21 @@ fn party_label(root: &SplatRoot, rest: Rest) -> String {
 }
 
 pub(crate) fn rest_menu(
-    mut menu: kit::MenuButton,
+    menu: kit::MenuButton,
     root: &mut SplatRoot,
     key: &TabKey,
+    window: &Window,
     cx: &Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let blocked = root.app.tile_rest_blocker(&Who::Party);
-    for rest in Rest::BOTH {
+    party::rest_menu(menu, &mut root.app, (window, cx), |rest| {
         let act = ask(rest, Who::Party, key);
-        let item = kit::MenuItem::new(party_label(root, rest)).blocked(blocked.clone());
-        let act = tile::on(key, cx, move |root, _, window, cx| act(root, window, cx));
-        menu = menu.item(item.on_click(act));
-    }
-    menu
+        tile::on(key, cx, move |root, _, window, cx| act(root, window, cx))
+    })
 }
 
 /// Under the last player. A tile too narrow for the words has the rests in its menus only.
 fn foot(room: &mut Room) -> Option<AnyElement> {
-    let blocked = room.root.app.tile_rest_blocker(&Who::Party);
+    let blocked = room.root.app.rest_blocker(&Who::Party);
     let on_sheets = room.root.app.rest_on_sheets(&Who::Party);
     let buttons = Rest::BOTH.map(|rest| {
         let act = ask(rest, Who::Party, &room.key);
@@ -284,10 +281,11 @@ fn foot(room: &mut Room) -> Option<AnyElement> {
             Rest::Long => "party-long",
         };
         let whole = party_label(room.root, rest);
-        let (words, hint) = match on_sheets {
-            true => (format!("{}…", rest.title()), whole.clone()),
-            false => (rest.title().to_owned(), format!("{whole} · Splat only")),
+        let words = match on_sheets {
+            true => format!("{}…", rest.title()),
+            false => rest.title().to_owned(),
         };
+        let hint = format!("{whole} · {}", room.root.app.party_rest_goes());
         kit::Button::quiet(room.id(part), words)
             .icon(rest.icon())
             .name(whole)
@@ -330,12 +328,9 @@ fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
 }
 
 pub(crate) fn shows_rest(root: &mut SplatRoot, id: crate::design::ResultOrder) -> bool {
-    party_tiles(root).first().is_some_and(|key| {
-        root.app
-            .rest_said(&asked_in(key))
-            .undo
-            .is_some_and(|(ticket, _)| ticket == id)
-    })
+    let tiles = party_tiles(root);
+    let first = tiles.first();
+    first.is_some_and(|key| root.app.shows_rest(&asked_in(key), id))
 }
 
 pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
@@ -393,8 +388,8 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
     let content = div().relative().w_full().child(content).children(tip);
     let member = glance.id.clone();
     let one = Who::One(member.clone());
-    let blocked = root.app.tile_rest_blocker(&one);
-    let for_party = root.app.tile_rest_blocker(&Who::Party);
+    let blocked = root.app.rest_blocker(&one);
+    let for_party = root.app.rest_blocker(&Who::Party);
     let hover_width = layout.rests.filter(|_| !glance.by_hand);
     let titled = |rest: Rest| format!("{} for {}", rest.title(), glance.name);
     let asides = Rest::BOTH.map(|rest| Control {
@@ -414,6 +409,7 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
     });
     let together = Rest::BOTH.map(|rest| Control {
         blocked: for_party.clone(),
+        hint: Some(root.app.party_rest_goes().to_owned()),
         ruled: rest == Rest::BOTH[0],
         ..Control::new(party_label(root, rest), "", ask(rest, Who::Party, key))
     });

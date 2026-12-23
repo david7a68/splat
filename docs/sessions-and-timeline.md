@@ -22,9 +22,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   or a long rest for that player. **Short rest** and **Long rest** under the rows
   take one for the whole party. Right-click a player, or press Shift+F10 on
   them, for the same rests when a small tile has no room for the icons.
+  **Rest** at the top of the **Party** page has the party's two rests too.
   Close the fight first. A rest for one player needs a connected sheet. When
-  the hint says **Splat only**, a party rest adds a Timeline event immediately.
-  With connected sheets, check the list before you send the rest to D&D Beyond.
+  the hint or the menu says **Splat only**, a party rest adds a Timeline event
+  immediately. With connected sheets, check the list before you send the rest to
+  D&D Beyond.
   Undo removes only the Timeline event and its starting HP rule.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
   settings, as buttons. Select one, or press its number (1 to 9) while the tile
@@ -50,7 +52,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Ctrl+Shift+O** to find another note by number, date, title or text.
 - To change the title or number, choose **Rename…** from the menu at the end of
   the header. To change the date, select it beside the title. Enter a date as
-  YYYY-MM-DD. Use Up or Down to change the date by one day. Select **Save
+  YYYY-MM-DD, `today`, or a day and a month such as `3 January`. Splat shows the
+  full date under the fields. Use Up or Down to change the date by one day. Select **Save
   session**, press Ctrl+S or press Enter to apply all three fields. Escape keeps
   the draft for later. **Cancel** discards the edit, with Undo.
 - Press **Ctrl+N**, or choose **New session…** from the menu at the end of the
@@ -66,7 +69,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   divider to resize it. Double-click it or press **Home** to reset it.
 - Choose **Canvas** to arrange notes beside the draft. It shares your
   [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
-  type a name and press Enter. **Add note** finds a note by its name or text.
+  type a name and press Enter. Double-click empty space for a text card.
+  **Add note** finds a note by its name or text.
   To use the name for a new card, select **Create note** for a plain note
   or **Create by type** for a World entry. **Another type…** lets you find
   or enter a custom type. **Event** creates a World history
@@ -147,6 +151,10 @@ on the Session page or in the play bar to finish. If Splat closes during play, i
 that session again. Choose **Resume session** to go on or **End play** to finish.
 **Play session** asks first when you already played a session with a past date.
 
+On the DM screen, the **Current section** tile shows one section of the session’s note, with its name as the
+title. Go to the next or the previous section with the buttons in the title, or press **Ctrl+Shift+Page Down**
+and **Ctrl+Shift+Page Up** from any tile. Select **Sections** to choose one. **Enter** on the tile opens the note there.
+
 ### Starting HP and rests
 
 A new fight starts each player at the HP from their last fight in this
@@ -167,9 +175,9 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   event without that effect. This never changes sheets.
 - **In play** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
-  Hit Dice. The DM screen offers the same actions. Before sending, Splat names the
-  characters whose sheets can take the rest. **Undo add Long rest** removes
-  the event and its HP ruling. D&D Beyond cannot undo a rest.
+  Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat gives the
+  number of sheets that get the rest and names the characters that it skips. **Undo add Long rest**
+  removes the event and its HP ruling. D&D Beyond cannot undo a rest.
 
 To spend Hit Dice, use the character's **Sync** tab on **Party**. A confirmed
 long rest for one character from Party or the DM screen makes the next setup
@@ -321,11 +329,12 @@ in the old folder. They drop out of view when Splat opens the new folder.
 
 ### Link a name as you write
 
-Type `[[` and a name, or select words and press Ctrl+K. Press Enter to accept
-the highlighted row. If names tie, use the arrow keys to choose a file.
-If a name you type matches only the text of other notes, Enter creates a
-plain note. You can still choose one of the other notes. If you started
-with selected words that match only text, choose a row or change the search.
+Type `[[` to see the notes of tonight: the ones this note and the session’s note
+link to, then the ones you opened last. Type a name to search the campaign and
+the books. Your own notes come first. You can also select words and press Ctrl+K.
+Press Enter to accept the highlighted row, or use the arrow keys to choose another.
+If no name has your words, Enter creates a plain note. You can still choose one of
+the notes that has them in its text.
 Press Ctrl+K at an unfinished `[[` link to resume it.
 
 Choose **Create by type…** to make an NPC, location or another type of note.
@@ -387,7 +396,7 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
 - Press **Escape** or choose **Close details** to return to the list. Search for a
   date such as `Day 3` to see only that day. Open a match to see the line
   in **Notes** or the saved encounter check. Lookup finds these checks too.
-  Choose **Unassigned** to find events without a session. Use the arrow
+  Choose **No session** to find events without a session. Use the arrow
   keys and Enter to open a result.
 - Use **Ctrl+N** to choose an event to add. To fill a gap, point at the line beside the events and
   press **+**, choose **Add event after…** on the row above or press **Ctrl+Enter** on that row.

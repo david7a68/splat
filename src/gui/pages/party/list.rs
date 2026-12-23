@@ -140,7 +140,14 @@ pub(super) fn list(
     let card = |root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>| {
         Member::of(root, &glances[at]).card((step, height), (&keys, at), cx)
     };
-    let line = keys.strip(NAME, root, (room, step), card, window, cx);
+    let line = match count {
+        // The form of the first character stands below, where it stays after its first save.
+        0 => {
+            let words = kit::help(super::NO_CHARACTERS);
+            kit::h_flex().h_full().child(words).into_any_element()
+        }
+        _ => keys.strip(NAME, root, (room, step), card, window, cx),
+    };
     let inventory = (bag > Pixels::ZERO).then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()
         .w_full()
@@ -417,7 +424,7 @@ impl<'a> Member<'a> {
         at: (&kit::Keys<SplatRoot>, usize),
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
-        let room = (width * 0.4).clamp(CARD_MIN, px(220.));
+        let room = (width * 0.5).clamp(CARD_MIN, px(320.));
         let button = self.button(height, at, cx).child(self.who().flex_1());
         let button = button.child(self.numbers(room).w(room).flex_none());
         self.hinted(div()).child(button).into_any_element()

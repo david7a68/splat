@@ -73,9 +73,15 @@ pub struct LibraryIndex {
     revision: Revision,
 }
 
+/// The number of a row that is a heading.
+const HEADING: u32 = u32::MAX;
+
 /// The rows of a list or a search.
+#[derive(Clone)]
 pub struct Found {
     notes: Arc<[u32]>,
+    /// The rows that are headings, with their words and what the rows under them have in common.
+    headings: Vec<(usize, &'static str, Place)>,
     rows: Vec<Option<u32>>,
     answer: Option<Answer>,
     /// The notes that have a part of the search only in their text.
@@ -102,7 +108,42 @@ impl Found {
     }
 
     pub fn note(&self, row: usize) -> Option<usize> {
-        self.notes.get(row).map(|&at| at as usize)
+        let at = self.notes.get(row).filter(|at| **at != HEADING)?;
+        Some(*at as usize)
+    }
+
+    pub fn heading(&self, row: usize) -> Option<&'static str> {
+        let heading = self.headings.iter().find(|(at, ..)| *at == row);
+        heading.map(|(_, words, _)| *words)
+    }
+
+    /// The sources and the kind that the heading over this row says.
+    pub fn group(&self, row: usize) -> Option<Place> {
+        let group = self.headings.iter().rfind(|(at, ..)| *at < row);
+        group.map(|(.., place)| *place)
+    }
+
+    /// The row after this note's row, or else the one before it.
+    pub fn beside(&self, note: usize) -> Option<usize> {
+        let row = self.row_of(note)?;
+        let mut rows = (row + 1..self.len()).chain((0..row).rev());
+        rows.find_map(|row| self.note(row))
+    }
+
+    /// Take the row of a deleted note away. The next read of the files makes the list again.
+    pub fn remove(&mut self, note: usize) {
+        let Some(row) = self.row_of(note) else { return };
+        let mut notes = self.notes.to_vec();
+        notes.remove(row);
+        self.notes = notes.into();
+        self.rows[note] = None;
+        for later in self.rows.iter_mut().flatten() {
+            *later -= u32::from(*later as usize > row);
+        }
+        for (later, ..) in &mut self.headings {
+            *later -= usize::from(*later > row);
+        }
+        self.typo_from -= usize::from(self.typo_from > row);
     }
 
     pub fn row_of(&self, note: usize) -> Option<usize> {
@@ -149,7 +190,7 @@ impl Found {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn notes(&self) -> Vec<usize> {
-        self.notes.iter().map(|&at| at as usize).collect()
+        (0..self.len()).filter_map(|row| self.note(row)).collect()
     }
 }
 
@@ -432,6 +473,53 @@ impl LibraryIndex {
         }
     }
 
+    /// The list of all kinds in groups: what the DM opened last, what the campaign made, then the
+    /// kinds. Each note has one row.
+    pub fn grouped(&self, scope: Scope, recent: impl Iterator<Item = usize>) -> Found {
+        let all = self.place((scope, Section::All));
+        let recent = recent.filter(|&at| self.row_in(&all, at).is_some());
+        let own = match scope {
+            Scope::Uses | Scope::All => self.place((Scope::Campaign, Section::All)),
+            _ => Arc::default(),
+        };
+        // World and Encounters have a page of their own.
+        let other = [Section::World, Section::Encounters, Section::Unreadable];
+        let own = own.iter().copied();
+        let own = own.filter(|&at| !other.contains(&self.sections[at as usize]));
+        let mut groups = vec![
+            (
+                "Recent",
+                (scope, Section::All),
+                recent.map(number).collect(),
+            ),
+            (
+                super::MADE_HERE,
+                (Scope::Campaign, Section::All),
+                own.collect::<Vec<_>>(),
+            ),
+        ];
+        let kinds = Section::GROUPS.iter().flat_map(|(_, kinds)| *kinds);
+        for &kind in kinds.filter(|kind| **kind != Section::All) {
+            let place = (scope, kind);
+            groups.push((kind.label(), place, self.place(place).to_vec()));
+        }
+        let mut listed = vec![false; self.order.len()];
+        let (mut notes, mut headings) = (Vec::new(), Vec::new());
+        for (words, place, mut group) in groups {
+            group.retain(|&at| !std::mem::replace(&mut listed[at as usize], true));
+            if !group.is_empty() {
+                headings.push((notes.len(), words, place));
+                notes.push(HEADING);
+                notes.extend(group);
+            }
+        }
+        let len = notes.len();
+        Found {
+            headings,
+            ..self.found(notes.into(), None, len)
+        }
+    }
+
     /// The manifest of a package.
     pub fn about(&self, package: Uuid) -> Option<usize> {
         self.abouts.get(&package).copied()
@@ -448,7 +536,8 @@ impl LibraryIndex {
     /// The row of each note in a list.
     fn rows_of(&self, list: &[u32]) -> Vec<Option<u32>> {
         let mut rows = vec![None; self.order.len()];
-        for (row, &at) in list.iter().enumerate() {
+        let notes = list.iter().enumerate().filter(|(_, at)| **at != HEADING);
+        for (row, &at) in notes {
             rows[at as usize] = Some(number(row));
         }
         rows
@@ -536,6 +625,7 @@ impl LibraryIndex {
         Found {
             rows: self.rows_of(&notes),
             notes,
+            headings: Vec::new(),
             answer,
             excerpts: HashMap::new(),
             typo_from,

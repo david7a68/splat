@@ -418,25 +418,15 @@ pub(crate) fn open(
     cx.notify();
 }
 
-fn pin_control(element: impl Into<ElementId>) -> kit::Button {
-    kit::Button::quiet(element, "Pin…")
+pub(crate) const PIN: &str = "Pin…";
+pub(crate) const PIN_NAME: &str = "Pin to DM screen";
+
+pub(crate) fn pin_control(element: impl Into<ElementId>) -> kit::Button {
+    kit::Button::quiet(element, PIN)
         .icon(icons::PIN)
         .density(Density::Read)
-        .name("Pin to DM screen")
-        .hint("Pin to DM screen")
-}
-
-pub(crate) fn pin_width(window: &Window) -> gpui::Pixels {
-    pin_control("pin").width(window)
-}
-
-pub(crate) fn pin_button(
-    root: &SplatRoot,
-    id: uuid::Uuid,
-    element: impl Into<ElementId>,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    Some(pin_controls(root, id, element, cx)?.0)
+        .name(PIN_NAME)
+        .hint(PIN_NAME)
 }
 
 pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
@@ -446,7 +436,13 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
     };
     let issue = super::tiles::section::pin_issue(root, &section);
     let unreadable = root.app.screen.screen().is_err().then_some(UNREADABLE);
-    let whole = pin_button(root, root.app.lookup.current_id()?, "lookup-world-pin", cx)?;
+    let whole = pin_button(
+        root,
+        root.app.lookup.current_id()?,
+        None,
+        pin_control("lookup-world-pin").flush(),
+        cx,
+    )?;
     let hint = format!("Pin “{}” to the DM screen", section.heading);
     let button = kit::Button::quiet("lookup-pin-section", "Pin section…")
         .density(Density::Read)
@@ -459,42 +455,54 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
     Some(kit::wrapping_row().gap(XS).child(section).child(whole))
 }
 
-pub(crate) fn pin_controls(
+/// The file of an entry that the DM screen can have, and why its pin waits.
+pub(crate) fn pins(
     root: &SplatRoot,
     id: uuid::Uuid,
-    element: impl Into<ElementId>,
-    cx: &mut Context<SplatRoot>,
-) -> Option<(AnyElement, kit::MenuItem)> {
+) -> Option<(crate::lookup::EntryFile, Option<&'static str>)> {
     root.app.campaigns.active_id()?;
     let index = root.app.lookup.index()?;
     let at = index.position(id)?;
-    let file = index.entry_file(at)?;
     let single = matches!(screen::resolve_at(&index, at), Resolved::One(_));
     let blocked = match root.app.screen.screen() {
         Err(_) => Some(UNREADABLE),
         Ok(_) => (!single).then_some("More than one file has this entry."),
     };
+    Some((index.entry_file(at)?, blocked))
+}
+
+pub(crate) fn pin_file(
+    root: &mut SplatRoot,
+    file: &crate::lookup::EntryFile,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if let Some(kind) = dragged(root, file) {
+        open(root, kind, window, cx);
+    }
+}
+
+/// The button and its source to drag. `waits` is the reason of the page.
+pub(crate) fn pin_button(
+    root: &SplatRoot,
+    id: uuid::Uuid,
+    waits: Option<gpui::SharedString>,
+    button: kit::Button,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let (file, blocked) = pins(root, id)?;
+    let blocked = waits.or(blocked.map(Into::into));
+    let index = root.app.lookup.index()?;
+    let name = index.items[index.position(id)?].entry.name.clone();
     let target = file.clone();
-    let press = move |root: &mut SplatRoot,
-                      _: &gpui::ClickEvent,
-                      window: &mut Window,
-                      cx: &mut Context<SplatRoot>| {
-        if let Some(kind) = dragged(root, &target) {
-            open(root, kind, window, cx);
-        }
-    };
-    let button = pin_control(element)
+    let free = blocked.is_none();
+    let button = button
         .blocked(blocked)
-        .on_click(cx.listener(press.clone()));
+        .on_click(cx.listener(move |root, _, window, cx| pin_file(root, &target, window, cx)));
     let button = div().id(("drag-pin", id.as_u128() as u64)).child(button);
-    let ghost = kit::drag::Ghost::new(icons::PIN, index.items[at].entry.name.clone());
-    let source = kit::drag::source(button, blocked.is_none().then_some((file, ghost)));
-    let item = kit::MenuItem::new("Pin…")
-        .icon(icons::PIN)
-        .accessible_name("Pin to DM screen")
-        .blocked(blocked)
-        .on_click(cx.listener(press));
-    Some((source.into_any_element(), item))
+    let ghost = kit::drag::Ghost::new(icons::PIN, name);
+    let source = kit::drag::source(button, free.then_some((file, ghost)));
+    Some(source.into_any_element())
 }
 
 fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {

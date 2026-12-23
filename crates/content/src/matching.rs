@@ -64,6 +64,23 @@ pub fn name_rank(name: &str, query: &str) -> Option<u8> {
     }
 }
 
+/// How well a name fits the words that the DM typed for it, the best first: the whole name, its
+/// start, the start of a later word, a part of a word. Then the shorter name is better.
+pub fn name_fit(name: &str, words: &str) -> Option<(u8, usize)> {
+    let starts = |(at, _): (usize, &str)| {
+        let before = name[..at].chars().next_back();
+        before.is_none_or(|c| !c.is_alphanumeric())
+    };
+    let fit = match () {
+        () if name == words => 0,
+        () if name.starts_with(words) => 1,
+        () if name.match_indices(words).any(starts) => 2,
+        () if name.contains(words) => 3,
+        () => return None,
+    };
+    Some((fit, name.chars().count()))
+}
+
 pub fn names_lower_word(text: &str, name: &str) -> bool {
     occurrence(text, name) == Some(2)
 }
