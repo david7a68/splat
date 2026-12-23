@@ -1492,6 +1492,10 @@ fn remove_package_in_use() {
     let text = text
         .replace(&id, &uuid::Uuid::from_u128(1).to_string())
         .replace(wolf, "Cinder Wolf");
+    // No row of the copy has an id from the package.
+    let rows = text.split_inclusive('\n');
+    let text: String = rows.filter(|row| !row.contains("actor_cultist")).collect();
+    assert!(text.contains("[[Cinder Wolf]]"), "{text}");
     std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
     std::fs::write(&twin, text).unwrap();
     shell.show_page(Page::Encounters);
