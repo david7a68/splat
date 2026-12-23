@@ -178,7 +178,7 @@ Moving the current participant takes effect after **Next turn**.
   order: the row shows the oldest DC, and its menu says how many more are due.
   A failed save ends the rest. The saves stay when you close and reopen the
   fight.
-- At 0 HP concentration ends, and no save is due.
+- A fall to 0 HP ends concentration, and no save is due.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell that needs concentration starts it

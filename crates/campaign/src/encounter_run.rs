@@ -424,7 +424,8 @@ impl Participant {
             self.successes = 0;
             self.failures = 0;
         }
-        if hp == Some(0) {
+        // The DM can mark it again for a creature that is at 0 HP.
+        if hp == Some(0) && self.hp != Some(0) {
             self.mark_concentration(false);
         }
         self.hp = hp;
@@ -673,7 +674,8 @@ impl State {
 
     fn start(&mut self, next: NextTurn) -> Result<String, String> {
         let ending = self.order[self.cursor];
-        let from = self.participants[ending].initiative;
+        // The current creature can have a lower total than a place that this round did not reach.
+        let from = self.participants[ending].initiative.max(next.first);
         if next.new_round {
             self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
         }
@@ -815,6 +817,8 @@ impl State {
     /// The one answer to who has the next turn. It can be the current creature.
     pub fn turn_after(&self, roster_ties: bool) -> Option<NextTurn> {
         let (order, from) = self.rest_of_round(roster_ties);
+        let first = order.get(from);
+        let first = first.and_then(|row| self.participants[*row].initiative);
         let mut passed = Vec::new();
         for at in (from..order.len()).chain(0..from) {
             let row = order[at];
@@ -822,6 +826,7 @@ impl State {
                 return Some(NextTurn {
                     row,
                     new_round: at < from,
+                    first,
                     order,
                     passed,
                 });
@@ -860,6 +865,8 @@ impl State {
 pub struct NextTurn {
     pub row: usize,
     new_round: bool,
+    /// The total of the first place that this round did not reach, also of one that is passed.
+    first: Option<i64>,
     /// The order when it starts.
     order: Vec<usize>,
     /// The rows that cannot take their turn.
