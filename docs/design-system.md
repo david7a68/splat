@@ -1858,7 +1858,8 @@ beside the session draft.
 
 **JSON Canvas.** Draw each item at its saved position and size. If the fields and arrows leave fewer
 than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
-Keep Edit label and Remove arrow in its menu. Draw groups behind their contents. Keep text, web links,
+Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
+note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind their contents. Keep text, web links,
 pictures, other files and references to part of a note on the board and in Overview. They have no note
 editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
 colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.

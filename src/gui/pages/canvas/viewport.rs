@@ -431,32 +431,72 @@ fn header(
         handle = kit::drag::in_place(handle.cursor_grab(), drag, moved);
     }
     let bar = kit::h_flex().w_full().flex_none().gap(XS).child(handle);
-    if connecting || drawn.card.width < 160 {
+    if connecting || drawn.card.width < 160 || drawn.note.is_none() {
         return bar.into_any_element();
     }
-    let done = drawn.editing.then(|| {
-        kit::Button::quiet(named("done", id), "Done")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, super::cancel))
-    });
-    let session = root.app.sessions.gv_selected_note();
-    let session = session.filter(|_| owner.is_some() && super::beside_draft(root));
-    let insert = session.map(|session| {
-        let name = format!("Insert link to {title}");
-        kit::IconButton::new(named("insert", id), icons::LINK, name)
-            .hint(format!("Insert {title} in {}", session.label()))
-            .on_click(super::actions::insert_link(root, id, cx))
-    });
-    let open = owner.map(|owner| {
-        let name = format!("Open {title} in World");
-        kit::IconButton::new(named("open", id), icons::OPEN_OUT, name.clone())
-            .hint(format!("{name}. Alt+Left returns to the canvas."))
-            .on_click(cx.listener(move |root, _, window, cx| owner.open(root, window, cx)))
-    });
-    bar.children(done)
-        .children(open)
-        .children(insert)
+    let actions = note_actions(root, drawn, revision, cx);
+    bar.children(actions.into_iter().map(|(_, button)| button))
         .into_any_element()
+}
+
+/// Every note action has a menu entry. A roomy card also shows its shortcut.
+fn note_actions(
+    root: &SplatRoot,
+    drawn: &Drawn<'_>,
+    revision: Revision,
+    cx: &Context<SplatRoot>,
+) -> Vec<(kit::MenuItem, AnyElement)> {
+    let (id, title) = (&drawn.card.id, &drawn.title);
+    let Some(owner) = super::Subject::current(root, id) else {
+        let click = || {
+            let card = id.clone();
+            seen(cx, revision, move |root| super::reconnect(root, &card))
+        };
+        let button = kit::Button::secondary(named("reconnect", id), "Reconnect")
+            .density(Density::Read)
+            .on_click(click());
+        return vec![(
+            kit::MenuItem::new("Reconnect").on_click(click()),
+            button.into_any_element(),
+        )];
+    };
+    let mut actions = Vec::new();
+    if drawn.editing {
+        let click = || kit::clicked(cx, super::cancel);
+        let button = kit::Button::quiet(named("done", id), "Done")
+            .density(Density::Read)
+            .on_click(click());
+        actions.push((
+            kit::MenuItem::new("Done").on_click(click()),
+            button.into_any_element(),
+        ));
+    }
+    let click = || {
+        let owner = owner.clone();
+        cx.listener(move |root, _, window, cx| owner.open(root, window, cx))
+    };
+    let name = format!("Open {title} in World");
+    let button = kit::IconButton::new(named("open", id), icons::OPEN_OUT, name.clone())
+        .hint(format!("{name}. Alt+Left returns to the canvas."))
+        .on_click(click());
+    let open = kit::MenuItem::new("Open in World")
+        .icon(icons::OPEN_OUT)
+        .on_click(click());
+    actions.push((open, button.into_any_element()));
+    if super::beside_draft(root)
+        && let Some(session) = root.app.sessions.gv_selected_note()
+    {
+        let click = || super::actions::insert_link(root, id, cx);
+        let name = format!("Insert link to {title}");
+        let button = kit::IconButton::new(named("insert", id), icons::LINK, name)
+            .hint(format!("Insert {title} in {}", session.label()))
+            .on_click(click());
+        let insert = kit::MenuItem::new("Insert link")
+            .icon(icons::LINK)
+            .on_click(click());
+        actions.push((insert, button.into_any_element()));
+    }
+    actions
 }
 
 fn press_card(root: &mut SplatRoot, id: &str, window: &mut Window, cx: &mut gpui::App) {
@@ -637,8 +677,10 @@ fn with_menu(
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
         let revision = layout.revision;
+        let actions = note_actions(root, drawn, revision, cx)
+            .into_iter()
+            .map(|(item, _)| item);
         let arrows = super::board(root)
-            .filter(|_| drawn.compact)
             .into_iter()
             .flat_map(|board| layout.outgoing(board, id))
             .flat_map(|edge| {
@@ -652,21 +694,10 @@ fn with_menu(
                         .on_click(seen(cx, revision, remove)),
                 ]
             });
-        super::controls::card_menu(root, menu, id, revision, arrows, cx).at(at)
+        super::controls::card_menu(root, menu, id, revision, actions.chain(arrows), cx).at(at)
     });
     let frame = frame.on_mouse_down(MouseButton::Right, press);
     frame.on_key_down(key).children(open)
-}
-
-fn missing_note(card: &Card, cx: &Context<SplatRoot>) -> AnyElement {
-    let id = card.id.clone();
-    let reconnect = kit::Button::secondary(named("reconnect", &id), "Reconnect")
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, move |root| super::reconnect(root, &id)));
-    let path = kit::text::path_line(Type::Small, colors().muted, card.file.clone());
-    let column = kit::v_flex().flex_1().min_h_0().gap(XS);
-    let column = column.child(kit::secondary_text("Check the note path"));
-    column.child(path).child(reconnect).into_any_element()
 }
 
 fn imported(
@@ -884,7 +915,16 @@ fn render_card(
             kit::target(body, format!("Edit {}", drawn.title)).into_any_element()
         }
     } else {
-        missing_note(card, cx)
+        let path = kit::text::path_line(Type::Small, colors().muted, card.file.clone());
+        let actions = note_actions(root, &drawn, layout.revision, cx);
+        kit::v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap(XS)
+            .child(kit::secondary_text("Check the note path"))
+            .child(path)
+            .children(actions.into_iter().map(|(_, button)| button))
+            .into_any_element()
     };
     frame = frame.child(body);
     if connecting {

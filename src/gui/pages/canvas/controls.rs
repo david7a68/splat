@@ -276,7 +276,7 @@ pub(super) fn card_menu(
     menu: gpui::ElementId,
     id: &str,
     revision: Revision,
-    arrows: impl Iterator<Item = kit::MenuItem>,
+    actions: impl Iterator<Item = kit::MenuItem>,
     cx: &Context<SplatRoot>,
 ) -> kit::LayerMenu {
     let mut layer = kit::LayerMenu::new(menu);
@@ -298,7 +298,7 @@ pub(super) fn card_menu(
             None => item.blocked(Some("Reconnect the note first.")),
         });
     }
-    for action in arrows {
+    for action in actions {
         layer = layer.item(action);
     }
     let id = id.to_owned();
@@ -397,9 +397,12 @@ fn card_controls(root: &mut SplatRoot, width: Pixels, cx: &mut Context<SplatRoot
     let words = ("canvas-overview", icons::SCREEN, "Overview");
     let toggle = small_button(words, hint, (width < px(320.), Some(overview)), toggle);
     row = row.child(card_picker(root, picking, cx)).child(toggle);
-    let id = tab.selected().filter(|id| {
-        !overview && !searching && tab.board.card(id).is_some_and(crate::canvas::Card::note)
-    }).map(str::to_owned);
+    let id = tab
+        .selected()
+        .filter(|id| {
+            !overview && !searching && tab.board.card(id).is_some_and(crate::canvas::Card::note)
+        })
+        .map(str::to_owned);
     let Some(id) = id else {
         return row.into_any_element();
     };

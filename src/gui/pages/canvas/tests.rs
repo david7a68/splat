@@ -285,7 +285,7 @@ fn obsidian_canvas_layout() {
                     "Wait for the tide.\n".repeat(12)
                 ));
                 nodes[2]["file"] = json!("Canal.png");
-                nodes[4]["height"] = json!(120);
+                nodes[4]["height"] = json!(160);
                 write(shell, BOARD, &doc.to_string());
                 shell.focus_window_again();
                 assert!(
@@ -319,6 +319,16 @@ fn obsidian_canvas_layout() {
                     "when the arrow takes the editor space Enter opens World"
                 );
                 shell.press("alt-left");
+                doc["edges"].as_array_mut().unwrap().remove(0);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                shell.click("Card Setting");
+                shell.press("enter");
+                assert!(
+                    shell.has_target("Canvas note text"),
+                    "without the arrow the same card fits the editor"
+                );
+                shell.press("escape");
                 let examined = |shell: &mut Shell| {
                     shell.read(|root| root.pages.canvas.tab().unwrap().view.examined())
                 };
@@ -352,6 +362,51 @@ fn obsidian_canvas_layout() {
             && views.tall < views.full_4k,
         "extra height and width each reveal more imported cards: {views:?}"
     );
+}
+
+#[test]
+fn note_actions_at_both_card_sizes() {
+    let mut shell = world("canvas-note-actions", 960., 640.);
+    let mut doc: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+    for session in [false, true] {
+        if session {
+            new_session_on_page(&mut shell, "The last ferry");
+            shell.choose_menu("Left panel view", "Canvas");
+        }
+        for (width, height) in [(276, 280), (140, 60)] {
+            for (file, title) in [(MARA, "Card Mara Venn"), ("Gone.md", "Card Gone.md")] {
+                let present = file == MARA;
+                let node = &mut doc["nodes"][0];
+                node["width"] = json!(width);
+                node["height"] = json!(height);
+                node["file"] = json!(file);
+                write(&mut shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                shell.right_click(title);
+                if session && width == 140 {
+                    shell.capture(if present {
+                        "session-canvas__insert-menu__960x640"
+                    } else {
+                        "session-canvas__reconnect-menu__960x640"
+                    });
+                }
+                let has = |name| Query::menu(name).starting().is_some();
+                assert!(
+                    has("Open in World") == present
+                        && has("Insert link") == (session && present)
+                        && has("Reconnect") != present
+                        && has("Remove from canvas")
+                        && has("Edit label · Goes home?")
+                        && has("Remove arrow · Goes home?")
+                        && shell.has_target("Copy note")
+                        && shell.has_target("Copy note link")
+                        && shell.has_target("Copy note file"),
+                    "the card menu keeps every action: session {session}, width {width}, {file}"
+                );
+                shell.press("escape");
+            }
+        }
+    }
 }
 
 #[test]

@@ -25,11 +25,11 @@ pub struct Card {
     pub id: String,
     #[serde(default)]
     pub file: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub color: Option<String>,
     #[serde(skip)]
     pub content: Content,
-    #[serde(rename = "splatNoteId")]
+    #[serde(default, rename = "splatNoteId", deserialize_with = "optional")]
     pub note_id: Option<Uuid>,
     pub x: i32,
     pub y: i32,
@@ -91,16 +91,108 @@ pub struct Edge {
     pub from: String,
     #[serde(rename = "toNode")]
     pub to: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub label: String,
 }
 
-/// Keep the source of each node, arrow and extension. Serialize only an item that changed.
+/// Bad optional metadata stays in the source and does not prevent reading the card.
+pub(crate) fn optional<
+    'de,
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+>(
+    d: D,
+) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
+}
+
+type Fields = BTreeMap<String, Box<RawValue>>;
+
+fn fields(bytes: &[u8]) -> serde_json::Result<Fields> {
+    // Collecting straight into a map would discard all but the last copy of a field.
+    struct Unique;
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = Fields;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a canvas object")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut fields = BTreeMap::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if fields.contains_key(&key) {
+                    return Err(serde::de::Error::custom(format!(
+                        "Duplicate field “{key}”."
+                    )));
+                }
+                fields.insert(key, map.next_value()?);
+            }
+            Ok(fields)
+        }
+    }
+    let mut reader = serde_json::Deserializer::from_slice(bytes);
+    let fields = serde::Deserializer::deserialize_map(&mut reader, Unique)?;
+    reader.end()?;
+    Ok(fields)
+}
+
+#[derive(Clone)]
+struct Item {
+    value: Value,
+    raw: Box<RawValue>,
+}
+
+impl std::ops::Deref for Item {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        &self.value
+    }
+}
+
+impl Item {
+    fn new(value: Value) -> Self {
+        Self {
+            raw: to_raw_value(&value).expect("JSON value"),
+            value,
+        }
+    }
+
+    fn read(raw: Box<RawValue>) -> serde_json::Result<Self> {
+        let mut value = serde_json::Map::new();
+        for (key, field) in fields(raw.get().as_bytes())? {
+            value.insert(key, serde_json::from_str(field.get())?);
+        }
+        Ok(Self {
+            value: Value::Object(value),
+            raw,
+        })
+    }
+
+    // Keep the source of fields that a move, label or reconnect did not change.
+    fn edit(&mut self, change: impl FnOnce(&mut Value)) {
+        let mut value = self.value.clone();
+        change(&mut value);
+        let mut raw = fields(self.raw.get().as_bytes()).expect("a parsed item");
+        raw.retain(|key, _| value.get(key).is_some());
+        for (key, field) in value.as_object().expect("an item") {
+            if self.value.get(key) != Some(field) {
+                raw.insert(key.clone(), to_raw_value(field).expect("JSON value"));
+            }
+        }
+        self.raw = to_raw_value(&raw).expect("JSON fields");
+        self.value = value;
+    }
+}
+
 #[derive(Clone, Default)]
 struct Document {
-    nodes: Vec<Value>,
-    edges: Vec<Value>,
-    source: BTreeMap<String, Box<RawValue>>,
+    nodes: Vec<Item>,
+    edges: Vec<Item>,
+    extra: Fields,
 }
 
 impl Document {
@@ -109,86 +201,30 @@ impl Document {
     }
 
     fn read(bytes: &[u8]) -> serde_json::Result<Self> {
-        // Collecting straight into a map would discard all but the last copy of a field.
-        struct Fields;
-        impl<'de> serde::de::Visitor<'de> for Fields {
-            type Value = BTreeMap<String, Box<RawValue>>;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a canvas object")
-            }
-
-            fn visit_map<M: serde::de::MapAccess<'de>>(
-                self,
-                mut map: M,
-            ) -> Result<Self::Value, M::Error> {
-                let mut fields = BTreeMap::new();
-                while let Some(key) = map.next_key::<String>()? {
-                    if fields.contains_key(&key) {
-                        return Err(serde::de::Error::custom(format!(
-                            "Duplicate field “{key}”."
-                        )));
-                    }
-                    fields.insert(key, map.next_value()?);
-                }
-                Ok(fields)
-            }
-        }
-        let mut reader = serde_json::Deserializer::from_slice(bytes);
-        let source = serde::Deserializer::deserialize_map(&mut reader, Fields)?;
-        reader.end()?;
-        let items = |key: &str| serde_json::from_str(source.get(key).map_or("[]", |raw| raw.get()));
+        let mut extra = fields(bytes)?;
+        let mut items = |key: &str| -> serde_json::Result<Vec<Item>> {
+            let Some(array) = extra.remove(key) else {
+                return Ok(Vec::new());
+            };
+            let raw: Vec<Box<RawValue>> = serde_json::from_str(array.get())?;
+            raw.into_iter().map(Item::read).collect()
+        };
         Ok(Self {
             nodes: items("nodes")?,
             edges: items("edges")?,
-            source,
+            extra,
         })
     }
 
     fn text(&self) -> Result<String, String> {
-        self.encode()
-            .map(|text| text + "\n")
-            .map_err(|error| format!("Cannot save the canvas. {error}"))
-    }
-
-    fn encode(&self) -> serde_json::Result<String> {
-        let mut fields = self.source.clone();
+        let mut fields = self.extra.clone();
         for (key, items) in [("nodes", &self.nodes), ("edges", &self.edges)] {
-            let array = fields.get(key).map_or("[]", |raw| raw.get());
-            let raw: Vec<&RawValue> = serde_json::from_str(array)?;
-            let mut originals = HashMap::new();
-            for item in raw {
-                let value: Value = serde_json::from_str(item.get())?;
-                originals.insert(
-                    value["id"].as_str().unwrap_or_default().to_owned(),
-                    (value, item),
-                );
-            }
-            let mut out = Vec::with_capacity(items.len());
-            for value in items {
-                let id = value["id"].as_str().unwrap_or_default();
-                let item = match originals.get(id) {
-                    Some((old, raw)) if old == value => (*raw).to_owned(),
-                    Some((old, raw)) => {
-                        // A move can change x and y on a node with plug-in data.
-                        let mut fields: BTreeMap<String, Box<RawValue>> =
-                            serde_json::from_str(raw.get())?;
-                        let values = value.as_object().expect("an item has an ID");
-                        fields.retain(|name, _| values.contains_key(name));
-                        for (name, field) in values {
-                            if old.get(name) != Some(field) {
-                                fields.insert(name.clone(), to_raw_value(field)?);
-                            }
-                        }
-                        to_raw_value(&fields)?
-                    }
-                    None => to_raw_value(value)?,
-                };
-                out.push(item);
-            }
-            fields.insert(key.into(), to_raw_value(&out)?);
+            let raw: Vec<_> = items.iter().map(|item| &item.raw).collect();
+            fields.insert(key.into(), to_raw_value(&raw).expect("JSON items"));
         }
         serde_json::to_string_pretty(&fields)
+            .map(|text| text + "\n")
+            .map_err(|error| format!("Cannot save the canvas. {error}"))
     }
 }
 
@@ -274,11 +310,11 @@ fn check_cards(
     boards: &[(String, crate::world::Stamp)],
 ) -> Result<Option<Change>, String> {
     let uses = |node: &Value| {
-        let typed = &node["splatNoteId"];
-        let by_id = typed.as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(id);
+        let typed = Uuid::deserialize(&node["splatNoteId"]).ok();
+        let by_id = typed == Some(id);
         node["type"] == "file"
             && match target {
-                Some(t) => node["file"] == t.path && (typed.is_null() || by_id),
+                Some(t) => node["file"] == t.path && (typed.is_none() || by_id),
                 None => by_id,
             }
     };
@@ -295,7 +331,7 @@ fn check_cards(
         };
         // Text cards survive even when Undo takes back its own file card.
         let text =
-            |node: &Value| node["type"] == "text" && node["text"].as_str().is_some_and(linked);
+            |node: &Item| node["type"] == "text" && node["text"].as_str().is_some_and(linked);
         if document.nodes.iter().any(text) {
             return Err(format!("{path} links to this note. Remove the link first."));
         }
@@ -358,7 +394,7 @@ impl Layout {
         let mut layout = Self::default();
         for node in &document.nodes {
             let words = |key: &str| node[key].as_str().unwrap_or_default();
-            let mut card = match Card::deserialize(node) {
+            let mut card = match Card::deserialize(&node.value) {
                 Ok(card) => card,
                 Err(error)
                     if node["type"] == "file" && node["file"].as_str().is_some_and(note_path) =>
@@ -368,7 +404,7 @@ impl Layout {
                 Err(_) => continue,
             };
             card.content = match words("type") {
-                "file" if !node["subpath"].is_null() => {
+                "file" if !words("subpath").is_empty() => {
                     Content::Other(format!("{}{}", card.file, words("subpath")))
                 }
                 "file" if note_path(&card.file) => Content::Note,
@@ -383,6 +419,9 @@ impl Layout {
                 kind => Content::Other(kind.to_owned()),
             };
             if card.width <= 0 || card.height <= 0 {
+                if !card.note() {
+                    continue;
+                }
                 let file = card.file;
                 return Err(format!("Card “{file}” needs a positive width and height."));
             }
@@ -398,8 +437,8 @@ impl Layout {
             layout.cards.push(card);
         }
         for raw in &document.edges {
-            let edge =
-                Edge::deserialize(raw).map_err(|error| format!("Arrow {}. {error}", raw["id"]))?;
+            let edge = Edge::deserialize(&raw.value)
+                .map_err(|error| format!("Arrow {}. {error}", raw["id"]))?;
             if [&edge.from, &edge.to]
                 .into_iter()
                 .all(|id| layout.positions.contains_key(id))
@@ -415,8 +454,8 @@ impl Layout {
 /// Each position belongs to the file at the time of removal.
 #[derive(Default)]
 struct Missing {
-    nodes: HashMap<String, (usize, Value)>,
-    arrows: HashMap<String, (usize, Value)>,
+    nodes: HashMap<String, (usize, Item)>,
+    arrows: HashMap<String, (usize, Item)>,
 }
 
 pub struct Wrote {
@@ -652,7 +691,9 @@ impl Board {
         });
         check_note(file)?;
         link(&mut node, file, note_id);
-        self.change(("Added", "add"), "card", |file| file.nodes.push(node))?;
+        self.change(("Added", "add"), "card", |file| {
+            file.nodes.push(Item::new(node))
+        })?;
         Ok(id)
     }
 
@@ -668,8 +709,8 @@ impl Board {
             return Ok(());
         }
         self.change(("Moved", "move"), "card", |document| {
-            let node = item(&mut document.nodes, id);
-            (node["x"], node["y"]) = (x.into(), y.into());
+            item(&mut document.nodes, id)
+                .edit(|node| (node["x"], node["y"]) = (x.into(), y.into()));
         })
     }
 
@@ -677,7 +718,7 @@ impl Board {
         self.require(id)?;
         check_note(file)?;
         self.change(("Changed", "change to"), "card", |document| {
-            link(item(&mut document.nodes, id), file, note_id);
+            item(&mut document.nodes, id).edit(|node| link(node, file, note_id));
         })
     }
 
@@ -752,7 +793,9 @@ impl Board {
         self.card(to).ok_or("Choose a card on this canvas.")?;
         let id = crate::hermetic::new_uuid().simple().to_string();
         let edge = json!({ "id": id, "fromNode": from, "toNode": to, "label": label });
-        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
+        self.change(("Added", "add"), "arrow", |file| {
+            file.edges.push(Item::new(edge))
+        })
     }
 
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
@@ -763,7 +806,7 @@ impl Board {
             return Ok(());
         }
         self.change(("Changed", "change to"), "arrow label", |document| {
-            item(&mut document.edges, id)["label"] = label.into();
+            item(&mut document.edges, id).edit(|edge| edge["label"] = label.into());
         })
     }
 
@@ -781,7 +824,7 @@ fn check_note(file: &str) -> Result<(), String> {
 }
 
 /// The callers looked the ID up in the layout of this same document.
-fn item<'a>(items: &'a mut [Value], id: &str) -> &'a mut Value {
+fn item<'a>(items: &'a mut [Item], id: &str) -> &'a mut Item {
     let mut items = items.iter_mut();
     items.find(|item| item["id"] == id).expect("a drawn item")
 }
@@ -881,7 +924,9 @@ mod tests {
         for omitted in [false, true] {
             if omitted {
                 let mut doc = board.layout.document.clone();
-                doc.edges[0].as_object_mut().unwrap().remove("label");
+                doc.edges[0].edit(|edge| {
+                    edge.as_object_mut().unwrap().remove("label");
+                });
                 outside::write(&board.path, doc.text().unwrap()).unwrap();
                 board.refresh().unwrap();
             }
@@ -931,15 +976,25 @@ mod tests {
     fn malformed_items_name_the_canvas_and_the_fault() {
         let root = tempfile::tempdir().unwrap();
         let board = Board::create(root.path(), "Bridge").unwrap();
-        for field in ["nodes", "edges"] {
-            let text = format!(r#"{{"{field}":[{{"id":"first"}}],"{field}":[]}}"#);
-            outside::write(&board.path, &text).unwrap();
+        for (field, text) in [
+            ("nodes", r#"{"nodes":[{"id":"first"}],"nodes":[]}"#),
+            ("edges", r#"{"edges":[{"id":"first"}],"edges":[]}"#),
+            (
+                "file",
+                r#"{"nodes":[{"id":"a","file":"A.md","file":"B.md"}]}"#,
+            ),
+            (
+                "label",
+                r#"{"edges":[{"id":"ab","label":"A","label":"B"}]}"#,
+            ),
+        ] {
+            outside::write(&board.path, text).unwrap();
             let error = Board::open(root.path(), "Bridge").err().unwrap_or_default();
             assert!(
                 error.contains("Bridge.canvas")
                     && error.contains(field)
                     && fs::read_to_string(&board.path).unwrap() == text,
-                "duplicate canvas arrays are refused without losing either copy: {error}"
+                "duplicate fields are refused without losing either copy: {field} {error}"
             );
         }
         for (nodes, fault) in [
@@ -955,6 +1010,31 @@ mod tests {
             assert!(
                 problem.contains("Bridge.canvas") && problem.contains(fault),
                 "Bridge.canvas should report {fault}, got {problem}"
+            );
+        }
+
+        for kind in ["text", "link", "group"] {
+            let data = json!({
+                "nodes":[
+                    {"type":"file","id":"a","file":"A.md","x":0,"y":0,"width":90,"height":60,
+                        "color":4,"subpath":false,"splatNoteId":"mistyped"},
+                    {"type":"group","id":"b","x":0,"y":0,"width":90,"height":60,
+                        "color":{},"label":8,"background":true},
+                    {"type":kind,"id":"zero","x":1,"y":2,"width":0,"height":60}
+                ],
+                "edges":[{"id":"ab","fromNode":"a","toNode":"b","label":1}]
+            });
+            outside::write(&board.path, data.to_string()).unwrap();
+            let read = Board::open(root.path(), "Bridge");
+            assert!(
+                read.is_ok_and(|board| board
+                    .card("a")
+                    .is_some_and(|a| a.note() && a.note_id.is_none())
+                    && board.card("b").is_some_and(|b| matches!(&b.content,
+                        Content::Group { label, background: None } if label.is_empty()))
+                    && board.edge("ab").is_some_and(|edge| edge.label.is_empty())
+                    && board.warning().is_some()),
+                "bad metadata and a zero-sized {kind} leave the board usable"
             );
         }
 

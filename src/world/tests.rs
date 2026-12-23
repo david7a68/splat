@@ -868,6 +868,56 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
 }
 
 #[test]
+fn canvas_writes_keep_the_source_of_untouched_items() {
+    const MAP: &str = "Canvases/Map.canvas";
+    let plugin = r#"{ "depth" : 1.00, "name" : "\u0074ide" }"#;
+    let a = r#"{ "id":"a", "type":"file", "file":"Bank.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
+    let b = r#"{ "id":"b", "type":"file", "file":"NPCs\/Hob.md","x":1,"y":0,"width":90,"height":80,"plugin":PLUGIN }"#.replace("PLUGIN", plugin);
+    let text =
+        r#"{ "id":"t","type":"text","text":"\u0054ide","x":0,"y":1,"width":90,"height":60 }"#;
+    let arrow = r#"{ "id":"ab","fromNode":"a","toNode":"b","label":"\u0054ide","plugin":PLUGIN }"#
+        .replace("PLUGIN", plugin);
+    let original = format!(r#"{{"nodes":[{a},{b},{text}],"edges":[{arrow}],"extra":{plugin}}}"#);
+    for (act, keep_a, keep_b) in [
+        ("move", false, true),
+        ("new note", true, true),
+        ("new arrow", true, true),
+        ("remove", true, true),
+        ("remove and rename", true, false),
+        ("reconnect", false, true),
+        ("rename", true, false),
+    ] {
+        let mut desk = Desk::hob(&[(MAP, &original)]);
+        let mut board = crate::canvas::Board::open(desk.dir.path(), "Map").unwrap();
+        match act {
+            "move" => board.move_card("a", 200, 300).unwrap(),
+            "new note" => {
+                board.add("Quay.md", None, 0, 1, 90, 80).unwrap();
+            }
+            "new arrow" => board.connect("b", "a", "New").unwrap(),
+            "reconnect" => board.reconnect("a", "Quay.md", None).unwrap(),
+            "rename" => desk.rename(HOB, "Rook", true).unwrap(),
+            _ => {
+                board.remove_card("a").unwrap();
+                if act == "remove and rename" {
+                    desk.rename(HOB, "Rook", true).unwrap();
+                }
+                board.restore("a").unwrap();
+            }
+        }
+        let saved = desk.read(MAP);
+        assert!(
+            saved.contains(text)
+                && saved.contains(&arrow)
+                && saved.contains(&a) == keep_a
+                && saved.contains(&b) == keep_b
+                && saved.matches(plugin).count() == 4,
+            "each untouched item keeps its source after {act}: {saved}"
+        );
+    }
+}
+
+#[test]
 fn canvas_undo_only_adds_missing_items() {
     use serde_json::{Value, json};
     const MAP: &str = "Canvases/Map.canvas";
