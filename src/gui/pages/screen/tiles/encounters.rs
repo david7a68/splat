@@ -300,12 +300,7 @@ fn press(act: Act, held: Option<String>) -> RowAct {
 }
 
 /// The button of a row. A blocked one has an icon and says why.
-fn button(
-    room: &Room,
-    row: &Coming,
-    blocked: Option<&str>,
-    run: Option<Uuid>,
-) -> Option<Control> {
+fn button(room: &Room, row: &Coming, blocked: Option<&str>, run: Option<Uuid>) -> Option<Control> {
     let act = Act::of(row, run)?;
     let encounters = &room.root.app.encounters;
     let held = match (&row.what, &act) {
@@ -342,7 +337,11 @@ fn row(
     let (link, second, accessible) = match &row.what {
         ComingWhat::Played(_, act, encounter) => {
             let last = matches!(act, Some(Act::Continue(_)));
-            let read = if last { "Read last fight" } else { "Read fight" };
+            let read = if last {
+                "Read last fight"
+            } else {
+                "Read fight"
+            };
             let verb = encounter.map_or("Open Session", |_| read);
             let color = if act.is_some() { c.text } else { c.muted };
             let second = long(Vec::new()).text_color(color).into_any_element();

@@ -1,6 +1,7 @@
 //! The grid in Play: the fight and the party, the states with no grid, the scene, grids and keys.
 use super::*;
 use crate::encounter_run::Command;
+use crate::fixtures::{RUN, RUN_12, RUN_20};
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
 use crate::lookup::Place;
 
@@ -43,8 +44,8 @@ fn play_shows_the_party_and_the_fight() {
     shell.click("id:screen-table-5:fight-view-open-fight");
     assert_eq!(shell.page(), Page::Run, "Back to fight");
     shell.click("DM screen");
-    let summary = shell.text_bounds(|text| text.contains("bloodied"));
-    let summary = summary.expect("the summary").center();
+    let summary = shell.target_starting("turn of ");
+    let summary = shell.expect_unclipped(&*summary).center();
     assert!(fight.contains(&summary));
     shell.click_at(summary);
     assert_eq!(shell.page(), Page::Run, "the summary opens the fight");
@@ -212,10 +213,34 @@ fn a_paused_fight_resumes_from_the_screen() {
 
     let mut shell = Shell::sized("resume-pick", Seed::LargeRosters, 960., 1080.);
     new_session_on_page(&mut shell, "The ferry");
+    shell.click("DM screen");
+    let menu = "More actions for this session";
+    let names = [RUN, RUN_12, RUN_20].map(|name| format!("Resume fight · {name}"));
+    shell.click(menu);
+    for name in &names {
+        shell.expect_unclipped(Query::menu(name));
+    }
+    shell.capture("resume-pick__01-menu__960x1080");
+    shell.press("escape");
+    // The wide bar has one button for them. During play it offers no fight of another evening.
+    shell.resize(SIZES[1].0, SIZES[1].1);
+    shell.click("Paused fights (3)");
+    shell.expect_unclipped(Query::menu(RUN));
+    shell.capture("resume-pick__02-button__1920x1080");
+    shell.press("escape");
     shell.click("Play session");
-    shell.choose_menu("More actions for this session", "Paused fights (3)");
-    assert_eq!(shell.page(), Page::Encounters);
-    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    shell.expect_no_target("Paused fights (3)", "old fights stay in Encounters");
+    shell.click(menu);
+    assert!(!shell.has_target(names[0].as_str()), "in the menu too");
+    shell.press("escape");
+    let none = "No upcoming fights or groups.";
+    shell.expect_tile_text("fights-and-groups", none, "the empty state");
+    shell.expect_unclipped(in_table("fights-and-groups", "Open Session"));
+    shell.click("End play");
+    shell.click("DM screen");
+    shell.choose_menu("Paused fights (3)", RUN_12);
+    let open = shell.read_run(|run| run.name.clone());
+    assert_eq!((shell.page(), &*open), (Page::Run, RUN_12));
 }
 
 /// One row of tiles, with free room below.

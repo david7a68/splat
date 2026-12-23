@@ -86,7 +86,10 @@ fn order(run: &Run, running: bool, height: Pixels) -> Option<AnyElement> {
     let rows = listed.iter().map(|row| turn(run, *row, current));
     let more = (more > 0).then(|| {
         let words = format!("{} more", more + 1);
-        kit::h_flex().h(MIN_TARGET).pl(ICON_SLOT).child(muted(words))
+        kit::h_flex()
+            .h(MIN_TARGET)
+            .pl(ICON_SLOT)
+            .child(muted(words))
     });
     let rows = kit::v_flex().w_full().children(rows).children(more);
     Some(rows.into_any_element())
@@ -118,7 +121,14 @@ fn turn(run: &Run, row: usize, current: Option<usize>) -> gpui::Div {
         .w_full()
         .gap(XS)
         .child(div().w(ICON_SLOT).flex_none().children(mark))
-        .child(kit::h_flex().flex_1().min_w_0().gap(S).child(name).children(conditions))
+        .child(
+            kit::h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(S)
+                .child(name)
+                .children(conditions),
+        )
         .children(state)
         .child(kit::hp::readout(one.hp(), one.max_hp));
     kit::target(row, format!("turn of {}", one.shown_name()))

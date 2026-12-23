@@ -3900,7 +3900,8 @@ fn resume_play_respects_the_fight_and_the_recording() {
     shell.click("Stop recording");
     shell.open_session(ferry);
     shell.click_through(&switch[..2]);
-    shell.click("Resume fight");
+    shell.expect_no_target("Resume fight", "an old fight is not of this play");
+    shell.click_through(&["Encounters", "Resume fight"]);
     let mut shell = shell.reopen(name);
     let destination = shell.read_app(|app| app.sessions.run_destination());
     assert_eq!(destination, ferry, "the fight keeps its session");

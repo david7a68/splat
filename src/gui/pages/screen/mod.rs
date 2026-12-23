@@ -715,8 +715,7 @@ impl Paused {
     pub(super) fn item(self, words: String, cx: &Context<SplatRoot>) -> kit::MenuItem {
         let id = format!("resume-{}", self.target.path.display());
         let item = kit::MenuItem::keyed(id, words).detail(self.state);
-        item.blocked(self.blocked)
-            .on_click(resume(self.target, cx))
+        item.blocked(self.blocked).on_click(resume(self.target, cx))
     }
 
     pub(super) fn words(&self) -> String {

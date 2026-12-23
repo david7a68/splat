@@ -474,7 +474,10 @@ pub fn roster_body<'a>(
                     let now = now.or_else(|| creature.stat(key));
                     now.map_or_else(|| "?".to_owned(), |now| now.to_string())
                 };
-                let ac = stat(changed.as_ref().and_then(|now| now.armor_class), "armor_class");
+                let ac = stat(
+                    changed.as_ref().and_then(|now| now.armor_class),
+                    "armor_class",
+                );
                 let hp = stat(changed.as_ref().and_then(|now| now.max_hp), "max_hp");
                 let name = changed.map(|now| now.name);
                 let link = match name.filter(|name| *name != creature.name) {
@@ -501,8 +504,7 @@ pub fn roster_body<'a>(
             None => lines.push((line, count.get())),
         }
     }
-    let (party, others): (Vec<_>, Vec<_>) =
-        sides.into_iter().partition(|(side, _)| is_party(side));
+    let (party, others): (Vec<_>, Vec<_>) = sides.into_iter().partition(|(side, _)| is_party(side));
     let of = |link: &str, count: u64| match count {
         1 => link.to_owned(),
         _ => format!("{count} × {link}"),
