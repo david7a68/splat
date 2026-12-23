@@ -2163,7 +2163,8 @@ creature keeps its row and its turn but adds no XP.
 **A row** shows its count, its name, then side and stats, and last its fault or its `Changed` link. Edit and the
 menu stand at the right edge. Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
 has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
-Remove. A party member counts once and has no Duplicate.
+Remove. A character with a sheet counts once and has no Duplicate. Other creatures keep their count on every
+side, including Party.
 
 **Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
 (Best match while the DM searches), CR and Recent. Hover over Add, or focus it, to see the fight after it:
