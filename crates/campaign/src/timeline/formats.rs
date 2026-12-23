@@ -272,6 +272,24 @@ fn unknown_value(value: &str) -> serde_yaml_ng::Value {
     serde_yaml_ng::from_str(value).unwrap_or_else(|_| value.into())
 }
 
+/// Whether two values read alike: the same kind, and the same parts in each list and mapping. Only
+/// the words in the parts can differ, and a key can hold a link too.
+fn same_shape(a: &serde_yaml_ng::Value, b: &serde_yaml_ng::Value) -> bool {
+    use serde_yaml_ng::Value;
+    match (a, b) {
+        (Value::Sequence(a), Value::Sequence(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_shape(a, b))
+        }
+        (Value::Mapping(a), Value::Mapping(b)) => {
+            let mut both = a.iter().zip(b);
+            a.len() == b.len()
+                && both.all(|((a_key, a), (b_key, b))| same_shape(a_key, b_key) && same_shape(a, b))
+        }
+        (Value::Tagged(a), Value::Tagged(b)) => a.tag == b.tag && same_shape(&a.value, &b.value),
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
+}
+
 fn scalar(value: &str) -> String {
     match unknown_value(value) {
         serde_yaml_ng::Value::String(words) => words,
@@ -762,15 +780,17 @@ pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Even
 /// Where that gives other words than an edit of the value (an escape, a quote), the value is
 /// written again. The id of an event that has none comes from its title, so the event gets that id
 /// with the new title; a day with no line for Splat has no place for one, and its title stays.
-/// `None`: a list would read as plain text after its edit.
+/// `None`: a list or a mapping would read in another way after its edit.
 pub fn map_words(
     text: &str,
     mut find: impl FnMut(&str) -> Vec<Edit>,
 ) -> Option<(Option<String>, bool)> {
-    // YAML reads `[[Bram]]` as a list, but here it is a link.
-    let is_list = |value: &str| {
-        let read = unknown_value(value);
-        !value.starts_with("[[") && (read.is_sequence() || read.is_mapping())
+    // Text has a way of its own below, and a check is always text. YAML reads `[[Bram]]` as a list,
+    // but here it is one link.
+    let reads_alike = |value: &str, new: &str| {
+        let one_link = value.starts_with("[[") && value.find("]]") == Some(value.len() - 2);
+        let before = unknown_value(value);
+        one_link || before.is_string() || same_shape(&before, &unknown_value(new))
     };
     let mut found = find(text).into_iter().peekable();
     let mut before = |end: usize| {
@@ -810,7 +830,7 @@ pub fn map_words(
                         .map(|(at, new)| (at.start - start..at.end - start, new));
                     let inside: Vec<_> = inside.map(|(at, new)| (at, new.clone())).collect();
                     let new = with_edits(value, &inside);
-                    if is_list(value) && !is_list(&new) {
+                    if *field == Field::Other && !reads_alike(value, &new) {
                         return None;
                     }
                     if scalar(&new) == after {

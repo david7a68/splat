@@ -1664,15 +1664,33 @@ fn a_rename_and_its_undo_wait_for_unsaved_words_in_each_file_that_they_write() {
     );
 }
 
-/// The quotes of a property and of a list end at the apostrophe of the new name.
+/// The quotes of a property and of a list end at the apostrophe of the new name, and its comma
+/// makes two items of one.
 #[test]
 fn a_timeline_that_would_not_read_with_the_new_name_stays() {
     let book = "Sessions/Timeline.md";
-    let front = "---\ntimeline_version: 3\nhome: '[[Hob]]'\n---\n- Travel: [[Hob]] ^road\n";
-    let list = "---\ntimeline_version: 3\n---\n- Travel: [[Hob]] ^road\n  - NPCs: ['[[Hob]]', '[[Ada]]']\n  - Guide: [[Hob]]\n";
-    for words in [front, list] {
+    let file = |home: &str, field: &str| {
+        format!(
+            "---\ntimeline_version: 3\n{home}---\n- Travel: [[Hob]] ^road\n  - Guide: [[Hob]]\n{field}"
+        )
+    };
+    for (home, field, name) in [
+        ("home: '[[Hob]]'\n", "", "Rook's"),
+        ("", "  - NPCs: ['[[Hob]]', '[[Ada]]']\n", "Rook's"),
+        (
+            "",
+            "  - Watches: [['[[Ada]]', '[[Hob]]'], ['[[Fern]]', '[[Lee]]']]\n",
+            "Rook's",
+        ),
+        (
+            "",
+            "  - Escorts: {guide: [[Hob]], scout: [[Ada]]}\n",
+            "Rook, the Red",
+        ),
+    ] {
+        let words = &*file(home, field);
         let mut desk = Desk::hob(&[(book, words)]);
-        desk.rename(HOB, "Rook's", false).unwrap();
+        desk.rename(HOB, name, false).unwrap();
         assert_eq!(desk.read(book), words);
         let kept = desk.kept_files();
         assert!(
@@ -1684,6 +1702,18 @@ fn a_timeline_that_would_not_read_with_the_new_name_stays() {
         desk.rename(HOB, "Rook", false).unwrap();
         assert_eq!(desk.read(book), words.replace("[[Hob]]", "[[Rook]]"));
     }
+    // One link is a link, and not a list with another number of items. A check is text, and a key
+    // can hold a link.
+    let words = &*file(
+        "",
+        "  - Check at 6h: 3 · They meet: [[Hob]]\n  - Weather: By [[Hob]]: rain\n",
+    );
+    let mut desk = Desk::hob(&[(book, words)]);
+    desk.rename(HOB, "Rook, the Red", false).unwrap();
+    assert_eq!(
+        desk.read(book),
+        words.replace("[[Hob]]", "[[Rook, the Red]]")
+    );
 }
 
 #[test]
