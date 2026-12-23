@@ -1168,7 +1168,7 @@ impl NoteModel {
             key,
             markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
         ) {
-            proposal.edit = markdown_keys::numbered(&self.source, proposal.edit);
+            proposal.edit = markdown_keys::numbered(&self.source, &proposal.edit)?;
         }
         Some(proposal)
     }
@@ -1239,7 +1239,7 @@ impl NoteModel {
         let text = new[prefix..new.len() - suffix].to_owned();
         let edit = Edit::alone(range, text, before, made.edit.after);
         // The words come in after the numbers are right, so their own numbers stay.
-        let mut edit = markdown_keys::numbered(&self.source, edit);
+        let mut edit = markdown_keys::numbered(&self.source, &edit)?;
         let (from, letter) = (edit.range.start, edit.after.head.0 - 1);
         let new = reader::applied(&self.source, &edit);
         let item = &new[line_start(&new, letter)..letter];

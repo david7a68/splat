@@ -675,57 +675,57 @@ fn unquote(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     Some((made, Declared::QuoteGone { inside, mark }))
 }
 
-/// The edit with the numbers that the note shows. Only a number that the DM wrote in another way
-/// stays, also when its item moves. Right under words, Markdown takes only a list that starts at 1.
-pub(super) fn numbered(words: &str, edit: Edit) -> Edit {
-    let after = applied(words, &edit);
+/// The edit with the numbers that the note shows. A number that the DM wrote in another way stays,
+/// also when its item moves. Right under words Markdown takes only a list that starts at 1, and a
+/// wider number can put the lines under an item outside it. Then fewer numbers change: the first
+/// way that keeps each item in its place.
+pub(super) fn numbered(words: &str, edit: &Edit) -> Option<Edit> {
+    let after = applied(words, edit);
     let from = edit.range.start;
     let (old, new) = (Reading::of(words).numbers(), Reading::of(&after).numbers());
-    let (mut lists, mut wrong) = (HashMap::new(), Vec::new());
-    // A key makes or takes only the first item from there on: the others keep their order.
-    for (left, item) in (0..new.len()).rev().zip(new) {
-        let was = old.iter().rev().nth(left);
-        let was = was.filter(|was| was.digits.start >= from);
-        let next: Option<u64> = lists.get(&item.list).copied();
-        let above = line_start(&after, item.digits.start).saturating_sub(1);
-        let own = was.filter(|was| was.number != was.shown);
-        let own = own.filter(|_| next.is_some() || bare_line(&after, above));
-        let number = match own.map(|own| own.number).or(next) {
-            Some(number) if item.digits.start >= from => number,
-            _ => item.number,
-        };
-        lists.insert(item.list, next.unwrap_or(number).saturating_add(1));
-        if number != item.number {
-            wrong.push((item.digits, number.to_string()));
-        }
-    }
-    let Some((last, _)) = wrong.last() else {
-        return edit;
-    };
-    let tail = after.len() - last.end.max(from + edit.text.len());
-    let (mut whole, mut selection) = (after.clone(), edit.after);
-    for (digits, number) in wrong.into_iter().rev() {
-        whole.replace_range(digits.clone(), &number);
-        selection = selection.map(|at| match at < digits.end {
-            true => at,
-            false => at - digits.len() + number.len(),
-        });
-    }
-    // A wider number can put the lines under an item outside it.
     let place = |words: &str| {
         let mut shown = read(words);
         shown.iter_mut().for_each(|shown| shown.number = None);
         shown
     };
-    if !same(&place(&after), &place(&whole), None) {
-        return edit;
-    }
-    Edit {
-        range: from..words.len() - tail,
-        text: whole[from..whole.len() - tail].to_owned(),
-        after: selection,
-        ..edit
-    }
+    let placed = place(&after);
+    // `first`: the first item of a new list keeps the number of the DM too. `others`: the numbers
+    // that the DM did not choose count on.
+    let ways = [(true, true), (true, false), (false, true), (false, false)];
+    ways.into_iter().find_map(|(first, others)| {
+        let (mut lists, mut wrong) = (HashMap::new(), Vec::new());
+        // A key makes or takes only the first item from there on: the others keep their order.
+        for (left, item) in (0..new.len()).rev().zip(&new) {
+            let was = old.iter().rev().nth(left);
+            let was = was.filter(|was| was.digits.start >= from);
+            let next: Option<u64> = lists.get(&item.list).copied();
+            let own = was.filter(|was| was.number != was.shown && (first || next.is_some()));
+            let number = match own.map(|own| own.number).or(next.filter(|_| others)) {
+                Some(number) if item.digits.start >= from => number,
+                _ => item.number,
+            };
+            lists.insert(item.list, next.unwrap_or(number).saturating_add(1));
+            if number != item.number {
+                wrong.push((&item.digits, number.to_string()));
+            }
+        }
+        let last = wrong.last().map_or(0, |(last, _)| last.end);
+        let tail = after.len() - last.max(from + edit.text.len());
+        let (mut whole, mut selection) = (after.clone(), edit.after);
+        for (digits, number) in wrong.into_iter().rev() {
+            whole.replace_range(digits.clone(), &number);
+            selection = selection.map(|at| match at < digits.end {
+                true => at,
+                false => at - digits.len() + number.len(),
+            });
+        }
+        same(&placed, &place(&whole), None).then(|| Edit {
+            range: from..words.len() - tail,
+            text: whole[from..whole.len() - tail].to_owned(),
+            after: selection,
+            ..edit.clone()
+        })
+    })
 }
 
 /// Takes the task box from the item of the line. Without one, a nested item goes one level out.

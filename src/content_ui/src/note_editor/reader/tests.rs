@@ -13,7 +13,7 @@ fn press(key: MarkdownKey, marked: &str) -> Option<String> {
     if !accepts(&words, &proposal) {
         return None;
     }
-    let edit = numbered(&words, proposal.edit);
+    let edit = numbered(&words, &proposal.edit)?;
     let mut after = applied(&words, &edit);
     let selected = edit.after.range();
     if selected.is_empty() {
@@ -76,6 +76,11 @@ fn keys_change_only_what_they_say() {
         ),
         (
             Nest,
+            "1. Map\n   ~~~\n   X\n   ~~~\n7. Gate‸",
+            Some("1. Map\n   ~~~\n   X\n   ~~~\n   7. Gate‸"),
+        ),
+        (
+            Nest,
             "1. ash\n2. birch‸\n3. fir\n\n3. oak",
             Some("1. ash\n   1. birch‸\n2. fir\n\n3. oak"),
         ),
@@ -130,6 +135,12 @@ fn keys_change_only_what_they_say() {
             Some("- ash\n- ‸elm\n  - fir"),
         ),
         (Unlist, "5. ‸a\n7. b\n9. c", Some("‸a\n\n7. b\n9. c")),
+        // `1999.` would put the bullet outside its item.
+        (
+            Unlist,
+            "1. ‸History\n1998. That was the year\n3. Notes\n   - clue",
+            Some("‸History\n\n1998. That was the year\n3. Notes\n   - clue"),
+        ),
         (
             Unlist,
             "> 3. ‸ash\n>    - elm\n> 4. fir",
