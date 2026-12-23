@@ -65,7 +65,7 @@ fn focus_list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatR
     window.focus(&focus, cx);
 }
 
-/// Escape in a field gives the keyboard to the open event's row, or to its menu.
+/// Leaving a field gives the keyboard to the open event's row, or to its menu.
 fn leave_field(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let row = list::open_row(root).filter(|_| !root.app.timeline_page.narrow);
     if let Some(row) = row {

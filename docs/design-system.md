@@ -2857,7 +2857,8 @@ too.
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
 new events. A choice there holds until the DM leaves the page and does not change play. A new event opens with
-the focus on its title.
+the focus on its title. Enter in Title, How long or Where takes the keyboard to the open row, or to the
+event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
 **The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days
 number themselves. The length takes words (`4 hours`, `1 day`, `half a day`); one that the clock cannot count
