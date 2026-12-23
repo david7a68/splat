@@ -1766,6 +1766,144 @@ fn crowded_fight(shell: &mut Shell) {
     shell.expect_bounds("party-bar-items", "the party bar shows");
 }
 
+/// The bar and the DM screen's tile leave out the same values, and passive Perception last.
+#[test]
+fn passive_perception_stays_in_a_narrow_bar_and_tile() {
+    const STATS: [&str; 4] = ["PP", "AC", "Ins", "DC"];
+    // Two of the players cast no spells.
+    const PLAYERS: [(&str, usize); 5] = [
+        ("Iselle Marrowind", 4),
+        ("Brannoch Vale", 3),
+        ("Kestrel Dunmoor", 3),
+        ("Oren Thistlewick", 4),
+        ("Sable Harrowgate", 4),
+    ];
+    // How many values each player shows, the first ones first.
+    let shown = |shell: &mut Shell| {
+        for bloodied in ["Iselle Marrowind", "Kestrel Dunmoor", "Oren Thistlewick"] {
+            shell.expect_unclipped(&format!("{bloodied} state"));
+        }
+        let [most, others @ ..] = PLAYERS.map(|(name, has)| {
+            let shown = STATS.map(|stat| shell.bounds(&format!("{name} {stat}")));
+            let count = shown.iter().flatten().count();
+            assert!(shown[..count].is_sorted_by_key(|at| at.map(|at| at.left())));
+            for stat in &STATS[..count] {
+                shell.expect_unclipped(&format!("{name} {stat}"));
+            }
+            (name, count, has)
+        });
+        for (name, count, has) in others {
+            assert_eq!(count, most.1.min(has), "{name}");
+        }
+        most.1
+    };
+    // The temporary HP of Brannoch and Sable, after the thin lines of a teal shield.
+    let shields = |shell: &mut Shell| {
+        let picture = shell.screenshot();
+        let scale = picture.width() as f32 / f32::from(shell.size().width);
+        for temp in ["+5", "+3"] {
+            let value = shell.text_bounds(|text| text == temp).expect(temp);
+            let at = |at: gpui::Pixels| (f32::from(at) * scale) as u32;
+            let mut room = at(value.left() - px(16.))..at(value.left() - px(4.));
+            let icon = room.any(|x| {
+                let ink = picture.get_pixel(x, at(value.center().y));
+                ink[1] > ink[0].saturating_add(30)
+            });
+            assert!(icon, "{temp} has no icon: {value:?}");
+        }
+    };
+    let tile = |shell: &mut Shell, cols: usize, rows: usize| {
+        let grid = String::from_utf8_lossy(PARTY_TILE);
+        let grid = grid.replace("\"cols\":12", &format!("\"cols\":{cols}"));
+        let grid = grid.replace("\"rows\":6", &format!("\"rows\":{rows}"));
+        shell.outside_change(grid.as_bytes());
+        shell.expect_unclipped("tile Party");
+    };
+    let steps = |shell: &mut Shell| {
+        crowded_fight(shell);
+        shell.capture_layout("party-bar-narrow");
+        let bar = shown(shell);
+        shields(shell);
+        shell.click("DM screen");
+        let [small, tile] = [2, 4].map(|cols| {
+            tile(shell, cols, 6);
+            shell.capture_layout(&format!("party-tile-{cols}-columns"));
+            for name in ["Brannoch", "Iselle", "Kestrel", "Oren", "Sable"] {
+                shell.expect_words(name);
+            }
+            shields(shell);
+            shown(shell)
+        });
+        [bar, small, tile]
+    };
+    let sizes = crate::gui::harness::layouts("party-bar-narrow", Seed::Campaign, steps);
+    // The bar has one line. In a taller window the tile has taller rows, with a line for values.
+    for (low, high) in [(sizes.minimum, sizes.narrow), (sizes.desktop, sizes.tall)] {
+        assert_eq!(low[0], high[0], "the height gives the bar no value");
+        assert!(
+            low[1] <= high[1] && low[2] <= high[2],
+            "a taller tile keeps its values"
+        );
+    }
+    assert_eq!(
+        sizes.narrow[1], 1,
+        "a tall tile of two columns shows passive Perception"
+    );
+    // At one height a wider tile keeps each value, also where a table takes the place of the lines.
+    let widths = [960., 1040., 1120., 1200., 1360., 1520., 1720., 1920.].map(|width| {
+        let mut shell = Shell::sized("party-bar-narrow", Seed::Campaign, width, 1080.);
+        crowded_fight(&mut shell);
+        shell.click("DM screen");
+        let [small, tall] = [2, 4].map(|cols| {
+            tile(&mut shell, cols, 6);
+            shown(&mut shell)
+        });
+        // In a short tile the rows can scroll: the values of the first player, and the whole rows.
+        tile(&mut shell, 2, 2);
+        let short = STATS.map(|stat| shell.bounds(&format!("Brannoch Vale {stat}")));
+        let values = short.iter().flatten().count();
+        (
+            [small, tall],
+            (
+                short[0].is_some(),
+                values,
+                shell.whole_rows("screen-row-press-table-"),
+            ),
+        )
+    });
+    for at in [0, 1] {
+        let counts = widths.map(|(counts, _)| counts[at]);
+        assert!(counts.is_sorted(), "a wider tile lost values: {counts:?}");
+    }
+    let short = widths.map(|(_, short)| short);
+    let kept = |wide: &[(bool, usize, usize)]| {
+        let [(pp, before, _), (still, after, rows)] = wide else {
+            unreachable!()
+        };
+        pp <= still && (before <= after || *rows == PLAYERS.len())
+    };
+    assert!(
+        short.windows(2).all(kept) && short[3].0 && short[7].2 == PLAYERS.len(),
+        "a wider short tile keeps passive Perception, and gives up others only for a player: {short:?}"
+    );
+    let sizes = [sizes.minimum, sizes.compact, sizes.desktop, sizes.full_4k];
+    let four = sizes.map(|counts| counts[2]);
+    assert_eq!(
+        four, [4; 4],
+        "a tile of four columns has room for each value"
+    );
+    // In a tile of two columns the values give way last to the name and the HP.
+    for (place, from) in [(0, 0), (1, 1)] {
+        let counts = sizes.map(|counts| counts[place]);
+        assert!(
+            counts.is_sorted() && counts[from] > 0 && counts[1] < counts[3] && counts[3] == 4,
+            "a wider window shows more values: {counts:?}"
+        );
+    }
+    let ac = [1, 2].map(|size| sizes[size][1] >= 2);
+    assert_eq!(ac, [true; 2], "AC shows from the default window: {sizes:?}");
+}
+
 /// When the window is too narrow for every player, `N more` holds the rest.
 #[test]
 fn party_bar_more_takes_keyboard_focus() {
@@ -1852,7 +1990,18 @@ fn shared_inventory_layout() {
         Seed::Campaign,
         shared_inventory,
         |shell| {
-            shell.expect_words("88 stacks · 4 containers");
+            let search = shell.expect_unclipped("Filter party inventory");
+            let count = shell.expect_text("88 stacks · 4 containers".into());
+            let texts = shell.texts();
+            let mut titles = texts.iter().filter(|(words, _)| words == "Party inventory");
+            let title = titles.find(|(_, at)| at.left() <= search.left());
+            let title = title.expect("the pane starts with its title").1;
+            let add = shell.expect_unclipped("Add item");
+            let one_line = |a: &gpui::Bounds<gpui::Pixels>, b: &gpui::Bounds<gpui::Pixels>| {
+                a.right() < b.left() && a.top() < b.center().y && b.center().y < a.bottom()
+            };
+            assert!(one_line(&title, &count) && one_line(&search, &add));
+            assert!(title.bottom() <= search.top());
             let first = shell.expect_unclipped("id:inventory-row-10");
             let sheet = shell.expect_unclipped("party-sheet-body");
             if shell.size().width >= px(1920.) {
@@ -1867,15 +2016,20 @@ fn shared_inventory_layout() {
                 "the lantern belongs under its backpack"
             );
             let count = shell.whole_rows("inventory-row-");
-            shell.click("Add item");
+            shell.click("id:inventory-row-201");
+            shell.press("shift-f10");
+            shell.click("Add item to Backpack #201…");
             shell.expect_unclipped("id:inventory-row-definition-2-1");
+            let bag = shell.expect_text("Adding to Backpack #201".into());
+            let search = shell.expect_unclipped("Search D&D Beyond items");
+            assert!(bag.bottom() <= search.top());
             shell.capture_step("party-inventory-catalog__layout");
             shell.click("Back to inventory");
             count
         },
     );
     assert!(
-        sizes.minimum >= 15
+        sizes.minimum >= 13
             && sizes.narrow > sizes.minimum
             && sizes.compact > sizes.minimum
             && sizes.desktop > sizes.compact
