@@ -672,6 +672,8 @@ impl Marks {
                 // A quote has one `>` on each of its lines, after those of the quotes around it.
                 Event::Start(Tag::BlockQuote(_)) => {
                     let mut line = line_start(words, range.start);
+                    let column =
+                        range.start - quoted.get(&line).map_or(line, |&to| to.min(range.start));
                     for text in words[line..range.end].split_inclusive('\n') {
                         let end = line + text.len();
                         let from = match quoted.get(&line) {
@@ -680,7 +682,10 @@ impl Marks {
                             _ => line.max(range.start),
                         };
                         let rest = words[from..end].trim_start_matches([' ', '\t']);
-                        if let Some(rest) = rest.strip_prefix('>') {
+                        // After more blanks than the first line has and three, it is a letter.
+                        if end - from - rest.len() <= column + 3
+                            && let Some(rest) = rest.strip_prefix('>')
+                        {
                             let rest = rest.strip_prefix([' ', '\t']).unwrap_or(rest);
                             marks.prefixes.push(from..end - rest.len());
                             quoted.insert(line, end - rest.len());
@@ -797,6 +802,8 @@ mod tests {
             ("- Roll\n      >= 10", "\n", "", "- Roll>= 10"),
             ("Roll\n    >= 10", "\n", "", "Roll    >= 10"),
             ("> Roll\n>      >= 10", "\n", "", "> Roll     >= 10"),
+            ("> `a\n    > b`", "\n", "", "> `a    > b`"),
+            ("- > Ash\n  > Elm", "\n", "", "- > AshElm"),
             (
                 "> ```\n> a\n> > b\n> ```",
                 "a\n",

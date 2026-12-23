@@ -702,6 +702,16 @@ proptest! {
                     doc.model.settle();
                 }
                 7 | 8 => doc.mark_over(pick.0, pick.1, flag)?,
+                9 if flag => {
+                    let parts = segments(&words);
+                    let start = parts[pick.0 % parts.len()].text.start;
+                    doc.model.set_selection(doc.model.caret(start));
+                    if doc.model.takes_mark()
+                        && let Some(edit) = doc.model.markdown_key(Unmark).flatten()
+                    {
+                        doc.hand(edit);
+                    }
+                }
                 9 => {
                     let mark = item.and_then(|item| item.mark.clone());
                     doc.model.set_selection(doc.model.caret(mark.map_or(0, |mark| mark.end)));

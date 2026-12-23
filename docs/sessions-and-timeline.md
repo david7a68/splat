@@ -248,7 +248,8 @@ Splat adds a blank line before the list. Press **Enter** on an empty item
 to end the list. In a nested list, the item moves out one level. Press
 **Tab** to move an item in one level and **Shift+Tab** to move it out.
 Press **Backspace** at the first letter of an item to take away its task
-box, then its level, then its bullet.
+box, then its level, then its bullet. At the first letter of a heading, a
+quote or a callout, it takes the mark away and keeps the words.
 In a quote, **Enter** continues the quote. A blank quoted line keeps both
 paragraphs in the quote. Press **Enter** on an empty quote after a bullet
 to keep just the bullet.

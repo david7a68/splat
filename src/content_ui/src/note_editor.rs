@@ -648,6 +648,27 @@ impl NoteModel {
             })
     }
 
+    /// The caret is at the first letter of a heading, a quote or an item whose mark is hidden:
+    /// Backspace takes the mark. The heading that makes the part keeps its mark.
+    pub fn takes_mark(&self) -> bool {
+        let Some((view, now)) = self.display().zip(self.selection()) else {
+            return false;
+        };
+        let (first, at) = (view.selection.head.get() == 0, now.head.0);
+        let block = self.owner(at);
+        let part = self.part.as_ref().filter(|part| {
+            matches!(part.rule, PartRule::ToTheEnd(_)) && part.range.start == block.text.start
+        });
+        let makes_part = part.is_some() && matches!(block.kind, BlockKind::Heading(_));
+        let formatted = !self.source_view && self.active_cell().is_none();
+        self.at_mark()
+            || (formatted
+                && now.range().is_empty()
+                && self.fresh_line().is_none()
+                && !makes_part
+                && markdown_keys::takes_mark(&self.source, at, first))
+    }
+
     /// The empty line that the last edit put the caret on: the next words go there.
     pub fn writing_line(&self) -> Option<NoteByte> {
         let at = self.selection()?.head;
@@ -1124,7 +1145,16 @@ impl NoteModel {
         let edit = &proposal.edit.range;
         let cuts = |block: Range<usize>| block.start < edit.end && edit.start < block.end;
         let cuts_managed = self.managed_blocks().any(cuts);
-        (!cuts_managed && reader::accepts(&self.source, &proposal)).then_some(proposal)
+        if cuts_managed || !reader::accepts(&self.source, &proposal) {
+            return None;
+        }
+        if !matches!(
+            key,
+            markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
+        ) {
+            proposal.edit = markdown_keys::numbered(&self.source, proposal.edit);
+        }
+        Some(proposal)
     }
 
     /// `Some(None)`: the key waits for the words typed next, or an item has no level to go to.
@@ -1132,7 +1162,7 @@ impl NoteModel {
     pub fn markdown_key(&mut self, key: markdown_keys::MarkdownKey) -> Option<Option<Edit>> {
         use markdown_keys::MarkdownKey::{Emphasis, Nest, Strong, Unlist, Unmark, Unnest};
         let mut proposal = self.markdown_proposal(key);
-        if key == Unmark && proposal.is_none() {
+        if key == Unmark && proposal.is_none() && self.at_mark() {
             proposal = self.markdown_proposal(Unlist);
         }
         let caret = self.selection()?.range().is_empty();
@@ -1200,10 +1230,11 @@ impl NoteModel {
         let range = prefix..self.source.len() - suffix;
         let text = new[prefix..new.len() - suffix].to_owned();
         let after = Selection::caret(letter + to_caret.len());
-        Some(Edit {
+        let edit = Edit {
             joining: Joining::NewThought,
             ..Edit::alone(range, text, before, after)
-        })
+        };
+        Some(markdown_keys::numbered(&self.source, edit))
     }
 
     pub fn in_list_item(&self) -> bool {

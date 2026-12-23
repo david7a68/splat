@@ -404,6 +404,17 @@ fn keys_edit_the_markdown_and_undo_in_one_step() {
             "- ash\n\n‸elm\n\n- fir",
         ),
         ("1. ash\n2. ‸", "backspace", "1. ash\n‸"),
+        // It takes the mark of a heading, a quote and a box too, and the words stay in place.
+        (
+            "Ash\n\n> ## ‸Oak\n> Elm",
+            "backspace ctrl-backspace",
+            "Ash\n\n‸Oak\n\nElm",
+        ),
+        ("Ash\n\n## ‸Oak", "backspace backspace", "Ash\n‸Oak"),
+        ("> [!warning] ‸Ice\n> Thin.", "backspace", "‸Ice\nThin."),
+        ("> Ash\n> ‸Elm", "backspace", "> Ash‸Elm"),
+        // The items below keep the right number in the file.
+        ("1. ash‸\n2. elm", "enter", "1. ash\n2. ‸\n3. elm"),
         // An item that cannot go one level out loses its bullet where it is.
         (
             "1. Market\n   1. ‸Buy\n   2. Sell",
@@ -526,6 +537,15 @@ fn typed_words_are_the_block_that_they_look_like() {
         ("> ash\n‸", "", "Elm", "> ash\n\nElm‸"),
         ("1. ash\n‸", "", "2. elm", "1. ash\n2. elm‸"),
         ("- ash\n  ‸", "", "elm", "- ash\n  elm‸"),
+        // Blanks on the line change nothing.
+        ("- ash\n‸  ", "", "Elm", "- ash\n\nElm‸  "),
+        ("> ash\n  ‸", "", "Elm", "> ash\n\n  Elm‸"),
+        (
+            "1. ash\n2. ‸\n3. fir",
+            "tab",
+            "elm",
+            "1. ash\n   1. elm‸\n2. fir",
+        ),
         ("> ash‸", "enter", "elm", "> ash\n> elm‸"),
         (&format!("{table}‸"), "", "Elm", &format!("{table}\nElm‸")),
         (&format!("{table}‸"), "", "| c", &format!("{table}| c‸")),

@@ -179,7 +179,7 @@ fn hidden(words: &str) -> Vec<String> {
     out
 }
 
-fn applied(words: &str, edit: &Edit) -> String {
+pub(super) fn applied(words: &str, edit: &Edit) -> String {
     let mut after = words.to_owned();
     after.replace_range(edit.range.clone(), &edit.text);
     after
@@ -192,7 +192,8 @@ pub(super) fn accepts(words: &str, proposal: &Proposal) -> bool {
 
 fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
     use Declared::{
-        ItemGone, ItemOut, Letters, Link, Nest, NewItem, Pair, QuoteLine, Style, TaskGone, Words,
+        HeadingGone, ItemGone, ItemOut, Letters, Link, Nest, NewItem, Pair, QuoteGone, QuoteLine,
+        Style, TaskGone, Words,
     };
     let edit = &proposal.edit;
     let selected = edit.before.range();
@@ -352,6 +353,33 @@ fn declared(words: &str, proposal: &Proposal) -> Option<bool> {
         TaskGone => {
             let at = nth_mark(&before, items.checked_sub(1)?)?;
             before[at].char = '•';
+        }
+        HeadingGone => {
+            for shown in &mut before {
+                if edit.range.contains(&shown.at) && !shown.mark() {
+                    shown.kind = None;
+                }
+            }
+            // Words that start with the mark of an item are that item, as typed words are.
+            if let Some(at) = nth_mark(&after, items).filter(|&at| own.contains(&after[at].at)) {
+                let mark = after.remove(at);
+                let digits = mark.number.map_or(0, |number| number.to_string().len());
+                before.drain(at..at + digits + 1);
+                for shown in &mut before[at..] {
+                    let inside = edit.range.contains(&shown.at);
+                    shown.depth += usize::from(inside);
+                    shown.item = match shown.item {
+                        _ if inside => Some(items),
+                        item => item.map(|item| item + usize::from(item >= items)),
+                    };
+                }
+            }
+        }
+        QuoteGone { inside, mark } => {
+            before.retain(|shown| !mark.contains(&shown.at));
+            for shown in &mut before {
+                shown.quotes -= usize::from(inside.contains(&shown.at));
+            }
         }
         ItemOut => {
             let own = items.checked_sub(1);
