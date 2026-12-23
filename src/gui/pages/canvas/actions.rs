@@ -375,7 +375,7 @@ fn create(
             super::choose_card(root, &id);
             root.pages.canvas.viewport().added(&id);
             root.pages.canvas.set_editor(Some(super::note::State::New));
-            card
+            card.map(|placement| (id, placement))
         }
         Err(why) => {
             let file = &made.relative;
@@ -386,14 +386,15 @@ fn create(
             None
         }
     };
-    let card = card.map(world::files::SavedCard::Canvas);
-    let placed = card.is_some();
+    let (placed, card) = card.unzip();
     let files = &mut root.app.world_page.files;
-    let note = files.record(&campaign, made, card);
-    if placed && let Some(act) = files.acts.newest_first().next() {
+    files.record(&campaign, made, card.map(world::files::SavedCard::Canvas));
+    if let Some(id) = placed
+        && let Some(act) = files.acts.newest_first().next()
+    {
         root.pages
             .canvas
-            .compact(super::Compact::Created(note, act.id));
+            .compact(super::Compact::Created(id, act.id));
     }
     Ok(())
 }

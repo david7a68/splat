@@ -1435,6 +1435,25 @@ fn new_notes_start_in_their_world_template() {
     assert_eq!(read(&mut shell, BOARD), before);
     shell.expect_no_target("Undo add card", "the card went with its note");
 
+    // Draw the frame that starts the index read, before the answer can land.
+    shell.type_in("Add note", "West jetty");
+    shell.in_window(|window, cx| {
+        let key = gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(key.clone(), cx);
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: key }),
+            cx,
+        );
+        window.refresh();
+        window.draw(cx).clear(cx);
+        assert!(probe::find("Undo create West jetty").is_some());
+        assert!(
+            probe::find("Undo add card").is_none(),
+            "one result before indexing"
+        );
+    });
+    shell.click("Undo create West jetty");
+    assert_eq!(read(&mut shell, BOARD), before);
     // Undo the placement and its note separately. Redo cannot bring back a broken card.
     shell.type_in("Add note", "South jetty");
     shell.choose_menu("Create by type", "Location");
@@ -2553,6 +2572,17 @@ fn the_pointer_moves_a_card_and_the_view() {
     let card = format!("Card {name}");
     let edit = format!("Edit {name}");
     let insert = format!("Insert link to {name}");
+    shell.type_text("Beacon");
+    shell.expect_contains("Press Enter to create");
+    shell
+        .update(|_, window, cx| crate::gui::kit::field::compose_in_focused_field("岬", window, cx));
+    shell.press("enter");
+    assert!(
+        board(&mut shell).cards().is_empty(),
+        "the input method owns Enter"
+    );
+    shell.expect_unclipped("Find or create a note");
+    shell.click_through(&["Cancel", "Add note"]);
     shell.type_text("Cliffs/../Lamp");
     shell.expect_contains("Use a visible file name");
     shell.press("enter");

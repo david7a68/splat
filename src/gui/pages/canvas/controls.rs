@@ -467,22 +467,21 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
 fn compact(root: &SplatRoot) -> Option<(crate::design::ResultOrder, Option<String>)> {
     let state = &root.pages.canvas;
     let tab = state.tab()?;
-    let (id, display) = tab.compact?;
+    let &(id, ref display) = tab.compact.as_ref()?;
     let act = state.active.acts.of(tab.key())?;
     if act.id != id || act.refused.is_some() || tab.acted != Some(tab.board.revision()) {
         return None;
     }
     match display {
         super::Compact::Move => Some((id, Some(act.undo.clone()?))),
-        super::Compact::Created(note, creation) => {
-            let at = super::resolved(root, selected(root)?)?;
-            let open = root.app.lookup.index()?.items[at].entry.id;
+        super::Compact::Created(card, creation) => {
+            // The placement already knows the card while World is indexing its new file.
             let files = &root.app.world_page.files;
-            (note == open
+            (card == selected(root)?
                 && files
                     .acts
-                    .shown(|owner| files.shows_act(owner, Some(open), true))
-                    .any(|act| act.id == creation && !act.dismissed && act.refused.is_none()))
+                    .newest_first()
+                    .any(|act| act.id == *creation && !act.dismissed && act.refused.is_none()))
             .then_some((id, None))
         }
     }

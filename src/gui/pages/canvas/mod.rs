@@ -97,10 +97,9 @@ impl Selection {
     }
 }
 
-#[derive(Clone, Copy)]
 enum Compact {
     Move,
-    Created(Uuid, ResultOrder),
+    Created(String, ResultOrder),
 }
 
 struct Tab {
