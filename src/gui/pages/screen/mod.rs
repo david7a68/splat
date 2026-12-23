@@ -8,7 +8,6 @@ use crate::persistence::Campaign;
 use crate::rests::AskedIn;
 use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
 use crate::screen::{View, resolved::Resolved};
-use crate::sessions::page::play::OnScreen;
 use crate::world::StartFight;
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -689,10 +688,7 @@ impl Paused {
     /// During play only the fights of its session: an old one stays in Encounters.
     pub(super) fn all(root: &SplatRoot) -> Vec<Self> {
         let app = &root.app;
-        let played = match app.sessions.on_screen() {
-            OnScreen::Playing(session) => Some(session),
-            _ => None,
-        };
+        let played = app.sessions.explicit_play();
         let of_play = |run: &&SavedRunInfo| {
             played.is_none() || run.id.and_then(|id| app.timeline.run_session(id)) == played
         };

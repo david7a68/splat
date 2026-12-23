@@ -298,17 +298,15 @@ impl EntryView {
     ) -> (AnyElement, LibraryWidth) {
         let make = self.make.take();
         let library = self.layout == Layout::Library;
+        let columns = if three { "wide" } else { "text" };
         let (text, width) = window
             .use_keyed_state(
-                parts::child(&self.id, if three { "wide" } else { "text" }),
+                parts::child(&self.id, format!("{columns}-{}", self.others)),
                 cx,
-                |_, _| {
-                    type Key = ((Revision, Revision), u64);
-                    Memo::<Key, (Arc<EntryText>, LibraryWidth)>::new()
-                },
+                |_, _| Memo::<(Revision, Revision), (Arc<EntryText>, LibraryWidth)>::new(),
             )
             .update(cx, |kept, _| {
-                kept.get_or((self.words, self.others), || {
+                kept.get_or(self.words, || {
                     let mut text = make.expect("an entry view is drawn once")();
                     let width = if library && !text.stat_head {
                         details::library_columns(&mut text.parts, three)

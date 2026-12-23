@@ -427,7 +427,7 @@ impl Sessions {
             .filter(|id| self.note_places().contains_key(id))
     }
 
-    pub(super) fn explicit_play(&self) -> Option<Uuid> {
+    pub fn explicit_play(&self) -> Option<Uuid> {
         match self.events_to {
             EventTarget::Playing(id) => Some(id),
             _ => None,
