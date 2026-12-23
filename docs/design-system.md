@@ -288,6 +288,7 @@ Read the part's doc comment and its callers. See
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
 | Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing. After `stands_for(control)` it prefers the control whose place the form took, unless the DM was writing before | Identify the owner, the page and when the detour is open. Give `pane_step::form` the action for Escape after the inner control has finished |
+| Give a short effect beside a button label | [`Button::suffix`](../src/gui/kit/button.rs) shows the amount in small muted type, separate from the shortcut | Give the full effect in the hint |
 | Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
@@ -413,7 +414,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Text (`text`) | `text(Type, Hsla, words)`, `body_text(words)`, `secondary_text(words)`, `text::one_line(Type, Hsla, words)`, `text::lines(Type, Hsla, words, n)`, `text::path_line(Type, Hsla, path)`, `text::with_strong(words, ranges)`, `text::run_in(name, note, words)`, `text::parted(Type, Hsla, words, parts)`, `marked(Type, Hsla, words, terms)`, `icon(glyph, Type, Hsla)`, `rule()`, `gap(px)` | `lines` cuts the last line with `…`. `path_line` cuts a path at its start. `run_in` starts a text with its strong name, as a book prints a trait. `parted` gives parts of a line their own look. `marked` shows each search term as typed. It also marks each word in a term, because the search finds those words apart: `ferry-man` marks `ferry man` and `ferry` alone. It leaves out a word of one letter and the words of a term with a space. A session row opens at the first word of the search that its title and date do not hold |
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
-| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
+| Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.suffix(Option<words>)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
@@ -832,7 +833,7 @@ save row in place through the first write so that it stays in reach on long form
   action wider than a whole row takes a row of its own and cuts its words there.
 - A group heading belongs to its first row and stays whole with it. It has no space above it where it
   starts its column.
-- In Trackers, keep the Due heading with the notices. Separate notices with a hairline.
+- In Trackers, keep the Now due heading with the notices. Separate notices with a hairline.
 - A list item's mark (a bullet, a number, a task's box) stands in its own column. Each level is one step,
   and a wrapped line starts at the words' left edge, never under the mark.
 - A table row has fixed cell widths and a hairline, for Markdown tables and sheets. It has no stripes. Its
@@ -1726,7 +1727,7 @@ and start at the top. Focus the search when the last control is gone or outside 
 tracker is in play.
 
 `Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
-action shows all its lines, else only the lines that match. The order is `Due`, `Pinned`, `More trackers`,
+action shows all its lines, else only the lines that match. The order is `Now due`, `Pinned`, `More trackers`,
 `Coming up`, `Finished`, `Day marks`, then the problems, each with `Open note`. Use `Pinned` and the fold of
 `More trackers` only when both groups have a tracker and the filter is empty. A tracker that cannot be read
 is one of the problems, with its reason; the others go on.
@@ -1740,6 +1741,7 @@ If the tracker data block has a YAML comment, leave the whole block alone on cre
 and Undo. Name the file, block `Save tracker` and make `Open note` the main action as soon as
 the form opens. Offer the same link when Delete or Undo cannot change the block.
 With notes but none in play, also offer `Campaign → Rules and runs`.
+Name unsaved switches in Trackers and point to `Save run settings`. Keep the saved rules in play until Save.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.
 
@@ -1749,8 +1751,9 @@ Use the title row or the search row so the list keeps its height. `Show` clears 
 goes to the start of the named notice.
 When the value falls back and no roll, `Done` or `Dismiss` names the notice, it ends
 (`<name> is no longer due.`), and Undo brings it back. Start
-with the notice's words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
-with its results below. Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
+with the tracker, line and mark it reached, then the notice’s words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
+with its results below. Bring the new result into view for a roll or a typed die.
+Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button is blocked
 with `Each name has its roll.` Proposed changes start ticked, and `Done` applies the ticked ones. `Dismiss`
 is in the menu of a notice with proposed changes, and says that it applies none.
@@ -1763,9 +1766,12 @@ the notice that can act.
 
 **Values and actions.** The value button has `Numeral`, `/ goal` and the edit icon. Enter, Space or a press
 opens its field with the number selected, at the same width and height. A tracker with `per` has a line for
-each name, `L` under its heading. Actions stand below the line. An action that asks for an amount ends with
-`…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists the
-effects of an action that changes more than its own line. Enter applies the number and Escape cancels.
+each name, `XS` under its heading. Fit its actions between the name and the value, wrapping when necessary.
+Reserve a sign and four digits, or more for a longer goal or value, so the actions stay in place.
+Omit the Enter hint in this shorter field.
+A tracker with one value keeps its actions below it. An action that asks for an amount ends with
+`…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
+Show a fixed change beside the label when the label has no number and the action changes only this line. Enter applies the number and Escape cancels.
 Leaving a changed value, including closing Trackers, applies it once. On a click, apply it when the
 button comes up, before the action runs. Switching programs keeps the field open. An unchanged number
 closes the field without a write, even if the spelling changed. An action with a typed amount waits for
@@ -3371,6 +3377,7 @@ A press opens Trackers at the notice or the upcoming mark.
 
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
 filter by kind, a search that fills the space and a filter that shows the short session name.
+Use `No session` in both the filter and the event. Explain on the empty page that days count story time.
 The search reads titles, places, notes, results and checks;
 `day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
 Reserve room for the count of events outside the filters so the fields stay in place as the DM types.
@@ -3415,7 +3422,9 @@ when the menu opened. Day numbers in the
 file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
-tables**. The form and the **Events** row show one line for each check. Before the first day, use
+tables**. In the form, show the checks just below the clock. Bring them into view when the DM chooses a table.
+Size **Roll all** to its words. Explain that earlier rolls stay only once there is a roll.
+The form and the **Events** row show one line for each check. Before the first day, use
 `At departure` or `After 8 hours`. Once the clock starts, use `Day 3` or `Day 3, 08:00`. The DM rolls it,
 types a roll, or rolls all empty lines. A result that links an encounter or a group offers **Plan “<name>”**,
 which adds it to the plan of the journey's session. Splat rolls and offers; it never plans or starts a fight

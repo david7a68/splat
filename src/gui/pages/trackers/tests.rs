@@ -274,6 +274,16 @@ fn the_first_house_rule() {
     shell.expect_no_target(MAKE_HOUSE_RULE, "there is a note to turn on");
     shell.click(RULES_ROUTE);
     assert_eq!(shell.page(), crate::Page::Campaign);
+    shell.click("House rules");
+    let pending = "“House rules” is switched on but not saved.";
+    shell.expect_contains(pending);
+    assert!(!shell.read_app(|app| app.trackers.in_play()));
+    shell.capture("trackers__pending-rule__1200x800");
+    shell.click_through(&[RULES_ROUTE, "Save run settings"]);
+    shell.expect_unclipped("Good deed");
+    shell.click("House rules");
+    shell.expect_contains("“House rules” is switched off but not saved.");
+    shell.expect_unclipped("Good deed");
 }
 
 #[test]
@@ -519,6 +529,8 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-t");
     shell.click("Events");
     shell.capture("trackers__02-trackers-beside-the-plan__1200x800");
+    let enter = shell.expect_unclipped("Enter room");
+    shell.hint_at(enter.center(), "Elapsed race time +10");
     shell.click("Enter room");
     assert_eq!(value(&mut shell, "race_clock", None), 10);
     shell.press("ctrl-t");
@@ -948,7 +960,15 @@ fn a_notice_from_its_mark_to_done() {
     shell.click("First due notice");
     shell.expect_focus("Roll Encounters (1, 1d6)");
     press_in_view(&mut shell, "Roll Encounters (2, 1d8)");
-    assert!(shell.has_text(|words| words.starts_with("Encounters: ")));
+    let answer = shell
+        .text_bounds(|words| words.starts_with("Encounters: "))
+        .expect("second table result");
+    let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+    assert_eq!(
+        view.intersect(&answer),
+        answer,
+        "the second table's answer is in view"
+    );
     // A later action replaces the result. The heading still offers the hidden notice.
     press_in_view(&mut shell, "Crowd loves it");
     shell.expect_text(Query::under("trackers-sign", "Bell is due"));
@@ -978,6 +998,25 @@ fn a_notice_from_its_mark_to_done() {
     shell.expect_focus("Roll Encounters (1, 1d6)");
     shell.expect_contains("A Brown Bear enters the Pit");
     shell.capture("trackers__show-long-notice__960x640");
+
+    // With older results open, the second table barely fits. Reveal the new
+    // answer even when the first one has scrolled out of view.
+    let die = "Enter a roll for Encounters (2, 1d8)";
+    let roll = if shell.has_text(|s| s.starts_with("Encounters: 8 ")) {
+        "7"
+    } else {
+        "8"
+    };
+    press_in_view(&mut shell, die);
+    shell.type_in(die, roll);
+    shell.press("enter");
+    let result = format!("Encounters: {roll} ");
+    let answer = shell
+        .text_bounds(|s| s.starts_with(&result))
+        .expect("the typed result");
+    let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
+    assert_eq!(view.intersect(&answer), answer);
+    shell.capture("trackers__second-table__960x640");
 
     press_in_view(&mut shell, "Cistern or Sands");
     assert_eq!(shell.due_count(), 2);
@@ -1124,11 +1163,74 @@ fn tracker_panel_layout() {
         Seed::Campaign,
         |shell| {
             race_in_play(shell);
+            shell.press("ctrl-t");
+            shell.capture_step("trackers__teams");
+            let take = shell.expect_bounds("Take seal: Old Guard", "the team action");
+            let team_value = shell.expect_bounds("Set value: Seals · Old Guard", "the team value");
+            let next = shell.expect_bounds("Take seal: Keyring", "the next team");
+            let lose = shell.expect_bounds("Lose seal: Old Guard", "the other action");
+            let (_, name) = shell
+                .unique_text(|text, b| text == "Old Guard" && b.top() < next.top())
+                .expect("team name");
+            assert_eq!(take.center().y, team_value.center().y);
+            assert_eq!(take.center().y, lose.center().y);
+            assert!(
+                name.center().y >= take.top() && name.center().y <= take.bottom(),
+                "{name:?} {take:?}"
+            );
+            assert!(
+                next.top() - take.top() < take.size.height * 2.,
+                "{take:?} {next:?}"
+            );
+            shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();
             let (before, rest) = note.split_once("> trackers:\n").unwrap();
             let (_, after) = rest.split_once("> ```\n").unwrap();
             let change = |members: &str| format!("{before}{members}> ```\n{after}");
+            let team = change(
+                "> trackers:\n>   seals: {name: Seals, per: [Party], start: 9, goal: 100, quick: [{label: Take seal, add: 1}, {label: Lose seal, add: -1}]}\n",
+            );
+            shell.outside_change_of("Tournament.md", team.as_bytes(), |root| {
+                root.app
+                    .trackers
+                    .rules
+                    .def("seals")
+                    .is_some_and(|def| def.goal == Some(100))
+            });
+            shell.press("ctrl-t");
+            let buttons = |shell: &mut Shell| {
+                ["Take seal: Party", "Lose seal: Party"].map(|name| shell.expect_unclipped(name))
+            };
+            let before = buttons(shell);
+            shell.click("Take seal: Party");
+            assert_eq!(value(shell, "seals", Some("Party")), 10);
+            assert_eq!(buttons(shell), before);
+            shell.click("Set value: Seals · Party");
+            assert_eq!(buttons(shell), before);
+            shell.press("escape");
+            let no_goal = team.replace("goal: 100, ", "");
+            shell.outside_change_of("Tournament.md", no_goal.as_bytes(), |root| {
+                root.app
+                    .trackers
+                    .rules
+                    .def("seals")
+                    .is_some_and(|def| def.goal.is_none())
+            });
+            let before = buttons(shell);
+            for (start, press, end) in [
+                ("99", "Take seal: Party", 100),
+                ("-9", "Lose seal: Party", -10),
+            ] {
+                shell.click("Set value: Seals · Party");
+                shell.type_text(start);
+                shell.press("enter");
+                assert_eq!(buttons(shell), before);
+                shell.click(press);
+                assert_eq!(value(shell, "seals", Some("Party")), end);
+                assert_eq!(buttons(shell), before);
+            }
+            shell.press("ctrl-t");
             let empty = change("> trackers: {}\n");
             shell.outside_change_of("Tournament.md", empty.as_bytes(), |root| {
                 !root.app.trackers.rules.empty_notes.is_empty()
