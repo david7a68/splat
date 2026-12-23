@@ -417,6 +417,7 @@ impl NoteEditor {
             .jump_in(&editor.scroll)
             .find(find)
             .find_input(editor.find_input())
+            .passage(editor.passage(cx))
             .replace(find::Replacer {
                 editor: state.entity_id(),
                 edit: Rc::new(move |at, window, cx| {
@@ -655,7 +656,6 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let hints = menu.is_none().then(|| editor.link_hints(cx));
         let hint = (focused && menu.is_none()).then(|| caret_hint(editor, window, cx));
-        let passage = state.clone();
         let content = div()
             .id(self.part("drop"))
             .relative()
@@ -663,9 +663,6 @@ impl RenderOnce for NoteEditor {
             .cursor_text()
             .on_drag_move(holds(&state, Dropped::Files))
             .on_drag_move(holds(&state, Dropped::Entry))
-            .child(super::on_paint(move |_, window, cx| {
-                passage.read(cx).paint_passage(window, cx);
-            }))
             .child(column)
             .children(hints.into_iter().flatten())
             .children(keep_caret(&state, cx))

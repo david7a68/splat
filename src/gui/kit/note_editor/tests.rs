@@ -1264,19 +1264,26 @@ fn the_caret_stays_in_view() {
     let note = bench.note.clone();
     bench.update(move |_, window, cx| note.jump_to(far, window, cx));
     assert!(in_view(&mut bench) && bench.selection() == (far..far));
-    bench.load(&long);
-    let note = bench.note.clone();
-    bench.update(move |_, window, cx| note.show_passage(far..far + 8, window, cx));
-    let at = place(&bench, &bench.note, far).expect("the passage is drawn");
-    let row = |bench: &mut Bench| {
-        let (x, y) = (f32::from(at.x) as u32, f32::from(at.y) as u32);
-        let shot = bench.shell.screenshot();
-        let row = (x + 3..x + 40).map(|x| *shot.get_pixel(x, y));
-        row.collect::<Vec<_>>()
-    };
-    let marked = row(&mut bench);
-    bench.wait(Duration::from_millis(2100));
-    assert_ne!(marked, row(&mut bench), "the mark goes");
+    let secret = "Ash.\n\n> [!secret] Key\n> One reed hides it.";
+    for (words, at) in [(&*long, far), (secret, secret.find("reed").unwrap())] {
+        bench.load(words);
+        let note = bench.note.clone();
+        bench.update(move |_, window, cx| note.show_passage(at..at + 4, window, cx));
+        let at = place(&bench, &bench.note, at).expect("the passage is drawn");
+        let row = |bench: &mut Bench| {
+            let (x, y) = (f32::from(at.x) as u32, f32::from(at.y) as u32);
+            let shot = bench.shell.screenshot();
+            let row = (x + 3..x + 20).map(|x| *shot.get_pixel(x, y));
+            row.collect::<Vec<_>>()
+        };
+        let marked = row(&mut bench);
+        bench.wait(Duration::from_millis(2100));
+        assert_ne!(
+            marked,
+            row(&mut bench),
+            "the mark of {words:?} shows, and goes"
+        );
+    }
     // A drag held below the column scrolls it, and the selection follows.
     bench.set(&format!("‸{long}"));
     bench.click_word("Line 0 ");
@@ -1559,44 +1566,67 @@ fn find_and_replace_in_the_note() {
     bench.update(move |_, window, cx| note.focus(window, cx));
     bench.press("ctrl-z");
     bench.expect_words("The ferry waits. The **barge** sinks.\n\n- One ferry");
-    // The marks of Find and of a drag show on each ground: a box, code, and code in a line.
-    let boxes = "By `reed 9` here.\n\n> [!read-aloud] Dusk\n> A reed bends low.\n\n> [!secret] Key\n> One reed hides it.\n\n> [!warning] Ice\n> No reed holds you.\n\n```\nreed 3, 6\n```\n\nThe end.";
+    // Each mark shows on each ground: code in a line, a box, a code block and a rolled row.
+    let boxes = "By `reed 9` here.\n\n> [!read-aloud] Dusk\n> A reed bends low.\n\n> [!secret] Key\n> One reed hides it.\n\n> [!warning] Ice\n> No reed holds you.\n\n```\nroll reed 3\n```\n\n<!-- splat:rolls key=gift dice=1d6 -->\n\n| d6 | Gift |\n| --- | --- |\n| 1-6 | A reed pipe |\n\nThe end.";
     bench.set(&format!("{boxes}‸"));
-    let differs = |picture: &image::RgbaImage, mark: &Bounds<Pixels>| {
-        let scale = picture.width() as f32 / 1200.;
-        let ink = |x: Pixels| {
-            let y = f32::from(mark.top()) + 1.;
-            *picture.get_pixel((f32::from(x) * scale) as u32, (y * scale) as u32)
-        };
-        ink(mark.left() + px(1.)) != ink(mark.right() + px(2.))
+    bench.click("Roll 1d6");
+    bench.select(boxes.len()..boxes.len(), false);
+    let top = |bench: &mut Bench| {
+        let note = bench.note.clone();
+        bench.update(move |_, _, cx| note.scroll(cx).set_offset(Point::default()));
     };
-    bench.press("ctrl-f");
-    bench.type_text("reed");
-    kit::markdown::FOUND.take();
-    let picture = bench.capture_pixels("note-editor__19-marks-on-grounds__1200x800");
-    let found = kit::markdown::FOUND.take();
-    assert!(found.len() >= 5, "{found:?}");
-    for (mark, _) in &found {
-        assert!(
-            differs(&picture, mark),
-            "the ground covers the match at {mark:?}"
-        );
-    }
-    bench.press("escape");
-    let (from, to) = (bench.of("By"), bench.of(" 3, 6"));
-    let (from, to) = (bench.at(from), bench.at(to));
-    bench.hold_and_move(from, to);
-    kit::markdown::TINTED.take();
+    top(&mut bench);
+    let reeds: Vec<_> = boxes.match_indices("reed").map(|(at, _)| at).collect();
+    // The colour over the first letter of each `reed`.
+    let inks = |bench: &mut Bench, picture: &image::RgbaImage| {
+        let scale = picture.width() as f32 / 1200.;
+        let ink = |at: &usize| {
+            let note = bench.note.clone();
+            let words = place(bench, &note, *at).map(|at| at + point(px(1.), px(-9.)));
+            let cell = |drawn: &str| drawn == "A reed pipe";
+            let at = words.unwrap_or_else(|| bench.text_bounds(cell).unwrap().origin);
+            *picture.get_pixel(
+                (f32::from(at.x) * scale) as u32,
+                (f32::from(at.y) * scale) as u32,
+            )
+        };
+        reeds.iter().map(ink).collect::<Vec<_>>()
+    };
     let picture = bench.screenshot();
-    let tinted = kit::markdown::TINTED.take();
-    assert!(tinted.len() >= 8, "{tinted:?}");
-    for mark in &tinted {
-        assert!(
-            differs(&picture, mark),
-            "the ground covers the selection at {mark:?}"
-        );
+    let plain = inks(&mut bench, &picture);
+    let mut covered = Vec::new();
+    for mark in ["passage", "match", "selection"] {
+        match mark {
+            "passage" => {
+                let note = bench.note.clone();
+                bench.update(move |_, window, cx| note.mark_passage(0..boxes.len(), window, cx));
+            }
+            "match" => {
+                bench.press("ctrl-f");
+                bench.type_text("reed");
+            }
+            _ => {
+                bench.press("escape");
+                top(&mut bench);
+                let (from, to) = (bench.of("By"), bench.of("The end"));
+                let (from, to) = (bench.at(from), bench.at(to));
+                bench.hold_and_move(from, to);
+            }
+        }
+        let picture = bench.capture_pixels(&format!("note-editor__19-{mark}-on-grounds__1200x800"));
+        let shown = inks(&mut bench, &picture).into_iter().zip(&plain);
+        let under = reeds
+            .iter()
+            .zip(shown)
+            .filter(|(_, (now, plain))| now == *plain);
+        covered.extend(under.map(|(at, _)| (mark, boxes[*at..].lines().next())));
+        // The mark of the passage goes, so that it cannot stand for the next one.
+        bench.wait(Duration::from_millis(2100));
     }
-    bench.release(to);
+    assert_eq!(covered, [], "a ground covers these marks");
+    let end = bench.of("The end");
+    let end = bench.at(end);
+    bench.release(end);
 }
 
 /// A campaign with two notes of one name, a note with a heading, and a book's creature.
