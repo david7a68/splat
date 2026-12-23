@@ -1483,7 +1483,7 @@ fn plan_fight_picker_search() {
     ];
     add_fights(shell, &files);
     shell.type_in(menu, "bridge ambush");
-    shell.target_starting("Bridge Ambush · Encounters · ");
+    shell.expect_bounds("Bridge Ambush · Encounters", "the first file");
     shell.capture("session-plan__03-two-fights-of-one-name__1200x800");
     shell.click_starting("Bridge Ambush · Encounters/North · ");
     shell.expect_in_note(

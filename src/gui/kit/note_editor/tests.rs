@@ -2077,7 +2077,8 @@ fn the_link_picker() {
     // The row after Create makes an NPC, with one more press of an arrow.
     bench.set("Met ‸");
     bench.type_text("[[Edda Voss");
-    bench.expect_unclipped("Create location “Edda Voss” · Locations/Edda Voss.md");
+    let place = bench.target_starting("Create location “Edda Voss” · Locations/Edda Voss.md");
+    bench.expect_unclipped(&place);
     bench.capture("note-editor__08-new-name__1200x800");
     bench.press("down enter");
     bench.expect("Met [[Edda Voss]]‸");
