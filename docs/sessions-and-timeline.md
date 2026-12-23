@@ -22,9 +22,11 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   or a long rest for that player. **Short rest** and **Long rest** under the rows
   take one for the whole party. Right-click a player, or press Shift+F10 on
   them, for the same rests when a small tile has no room for the icons.
+  **Rest** at the top of the **Party** page has the party's two rests too.
   Close the fight first. A rest for one player needs a connected sheet. When
-  the hint says **Splat only**, a party rest adds a Timeline event immediately.
-  With connected sheets, check the list before you send the rest to D&D Beyond.
+  the hint or the menu says **Splat only**, a party rest adds a Timeline event
+  immediately. With connected sheets, check the list before you send the rest to
+  D&D Beyond.
   Undo removes only the Timeline event and its starting HP rule.
 - A **Quick actions** tile shows the house rules' quick actions you chose in its
   settings, as buttons. Select one, or press its number (1 to 9) while the tile
@@ -168,7 +170,7 @@ Open **Rest** in **Events**. Each part has a short and a long rest.
   event without that effect. This never changes sheets.
 - **In play** applies the rest to the session in play and adds its event. The heading says whether
   it also goes to D&D Beyond. A long rest starts the next fight at full HP. A short rest spends no
-  Hit Dice. The DM screen offers the same actions. Before sending, Splat names the
+  Hit Dice. The DM screen and **Party** offer the same actions. Before sending, Splat names the
   characters whose sheets can take the rest. **Undo add Long rest** removes
   the event and its HP ruling. D&D Beyond cannot undo a rest.
 

@@ -155,7 +155,17 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     shell.click("Take long rest");
     assert!(rests(&mut shell) == 0);
     shell.expect_painted(&format!("Skip {other} on D&D Beyond."), "the new list");
+    // Then no sheet can take it: the reason has the place of the question.
+    let sheets = shell.update_app(|app| std::mem::take(&mut app.party.reader.sheets));
+    shell.click("Take long rest");
+    let stopped = "No player’s sheet can take a rest now.";
+    shell.expect_painted(stopped, "the reason");
+    shell.expect_no_target("Take long rest", "only Cancel is left");
+    shell.capture("screen-rest-one__03-stopped__1920x1080");
     shell.click("Cancel");
+    shell.expect_absent(stopped, "Cancel");
+    assert!(rests(&mut shell) == 0);
+    shell.update_app(|app| app.party.reader.sheets = sheets);
 
     shell.update_app(|app| app.settings.simulate(NotConnected));
     let last = row_press(&mut shell, "table", "narrow", 4);
@@ -165,6 +175,11 @@ fn a_row_rests_one_player_and_an_offline_party_rests_in_splat() {
     assert!((px(0.)..=crate::gui::theme::L).contains(&gap), "{gap:?}");
     let at = shell.expect_unclipped(LONG).center();
     shell.hint_at(at, "Rest party (long, full HP) · Splat only");
+    click_in(&mut shell, "wide", "Tab actions for Party");
+    let goes = shell.visible_words().filter(|words| words == "Splat only");
+    assert_eq!(goes.count(), 2, "each rest in the menu says where it goes");
+    shell.capture("screen-rest-one__04-tab-menu__1920x1080");
+    shell.press("escape");
     // The rest ticks its reminder in the session in play, not in the one that the DM reads.
     load_session(&mut shell, "## Plan for tonight\n\n- [ ] Long rest\n");
     let played = session_file(&mut shell);

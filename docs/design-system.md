@@ -3304,8 +3304,8 @@ opens comes into view. Ctrl+Home goes to the first line of the note, and Page Up
 **Add strip.** **Fight** and **Group** list what the campaign has, with a new one first. **Scene** opens a field
 below the rows; Enter writes `- [ ] <words>` in the plan section and brings the line into view in the note.
 Unfinished words stay with their session. **Rest** offers a reminder in the plan, an event on the Timeline, or a
-rest in play. **More to add** offers **Start Day N**, Travel or a Major event on the Timeline. The words
-**In play** name where a rest goes: Splat only, or also D&D Beyond.
+rest in play. **More to add** offers **Start Day N**, Travel or a Major event on the Timeline. The heading
+**In play** says where a rest goes (`party_rest_goes`).
 
 **Rows.** A row has an icon, its name, one main action and a menu. Its second line gives the day, then the
 facts, then the state. One row is open at a time.
@@ -3778,20 +3778,24 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   whole status in hover. In a narrow tile this line stands under the title and starts where the title starts.
 - **Rests.** A player's row has a short and a long rest while the pointer or keyboard is on it, and the row's
   menu always has them with the party's. **Short rest** and **Long rest** for the party stand under the
-  last player, and the hint says who rests and `Splat only` when no sheet takes it. In a small tile the players
-  come first: the source goes before a player does, and so do the two buttons. They go too when they cost passive
-  Perception.
+  last player, and the hint says who rests and where the rest goes: `D&D Beyond and Splat` or `Splat only`. In a
+  small tile the players come first: the source goes before a player does, and so do the two buttons. They go too
+  when they cost passive Perception.
+- Party's header and the session's plan offer the party's rests too. The words, the question, the reason and the
+  result come from one place (`src/rests.rs`). A menu says where the rest goes, and each item that is off says
+  why.
 - Without a connection or a linked player, a party rest goes on the Timeline of the session in play at once,
   with Undo. A long rest gives everyone full HP at the start of the next fight. A short rest spends no Hit Dice.
-- A rest that goes to D&D Beyond asks first, in the DM screen's footer: name the rest, count the sheets, name
-  who is skipped and say that D&D Beyond cannot undo it. `Cancel` comes first. When what the rest would do
-  changed under the question, ask again. One player's short rest also offers the choice of Hit Dice in Party.
-  One player's rest goes to that sheet only and adds no event.
+- A rest that goes to D&D Beyond asks first, in the footer of the page or panel where the DM chose it: name the
+  rest, count the sheets, name who is skipped and say that D&D Beyond cannot undo it. `Cancel` comes first. When
+  what the rest would do changed under the question, ask again. When the rest cannot go any more, its reason
+  takes the place of the question, with `Cancel` only. One player's short rest also offers the choice of Hit
+  Dice in Party. One player's rest goes to that sheet only and adds no event.
 - Block a rest with its reason during an open fight, while another rest waits for its answer, and when no sheet
   can take it. A party rest also needs players, a session in play and a readable Timeline.
 - The result says what went on the Timeline and what each sheet answered. `Undo add Long rest` removes the event
-  only. A sheet that did not take the rest is a fault line of its own with its reason. The session's plan offers
-  the party's rests by the same rules (`src/rests.rs`).
+  only. A sheet that did not take the rest is a fault line of its own with its reason. The DM screen and Party
+  show the last rest until the next one. Its line ends when its event has a newer act.
 
 ### Encounter tile
 
@@ -3855,18 +3859,19 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   when that member's differs (`Glance::mark_sources`). Sync edits the sheet's own value.
 - The row menu of a linked member has `Copy sheet details`: what the import made of the sheet, for a report. The
   page shows none of it.
-- The header has the `Combat sync` switch, one button for the next step to the sheets, `New character` and the
-  state. The button is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the last waits with the
-  retry time after a failure. The state gives the connection, `Last read …` and the HP source in a fixed width, so
-  a background read moves no control.
+- The header has the `Combat sync` switch, `Rest`, one button for the next step to the sheets, `New character`
+  and the state. `Rest` opens the party's [short and long rest](#party-tile). It keeps its place and width when a
+  rest is off. The button to the sheets is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the
+  last waits with the retry time after a failure. The state gives the connection, `Last read …` and the HP
+  source in a fixed width, so a background read moves no control.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
   the last character of each campaign again on this computer. A linked character that the saved copy lacks
   keeps its place until the roster comes and says who left.
 - Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back to
   the list, never to another of them. The list then has the keyboard.
-- The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
-  edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
-  character note that Splat cannot read, and each result with its Undo.
+- The page's one footer holds the results and faults of the page: a rest's question and result, a failed read, a
+  sheet file with the DM's own edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`),
+  storage warnings, a character note that Splat cannot read, and each result with its Undo.
 
 ### The sheet
 

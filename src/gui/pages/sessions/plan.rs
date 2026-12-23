@@ -261,16 +261,13 @@ fn add_strip(
     let rest_blocked = root.app.plan_rest_blocker();
     let sends = root.app.rest_on_sheets(&Who::Party);
     let session = root.app.sessions.gv_selected();
-    let play = match sends {
-        true => "In play · D&D Beyond",
-        false => "In play · Splat only",
-    };
+    let play = format!("In play · {}", root.app.party_rest_goes());
     let icon = crate::timeline::kind_icon(Kind::LongRest);
     let mut rests = kit::MenuButton::new(
         "plan-add-rest",
         button("plan-add-rest-button", "Rest", icon),
     );
-    for (part, heading) in ["Reminder in the plan", "Timeline only", play]
+    for (part, heading) in ["Reminder in the plan", "Timeline only", &play]
         .into_iter()
         .enumerate()
     {
@@ -282,7 +279,7 @@ fn add_strip(
             ];
             let item = kit::MenuItem::new(labels[part]).icon(rest.icon());
             let item = match rest {
-                Rest::Short => item.heading_before(heading),
+                Rest::Short => item.heading_before(heading.to_owned()),
                 Rest::Long => item,
             };
             rests = rests.item(match part {

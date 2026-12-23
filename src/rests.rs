@@ -1,5 +1,5 @@
-//! Rests taken in play, from the DM screen's party tile and the plan of the session in play. The
-//! party's rest goes on the Timeline and to each linked sheet; one player's goes to their sheet.
+//! Rests taken in play, from Party, the DM screen's party tile and the plan of the session in play.
+//! The party's rest goes on the Timeline and to each linked sheet; one player's goes to their sheet.
 use crate::design::ResultOrder;
 use crate::state_context::StateContext;
 use crate::timeline::Kind;
@@ -80,6 +80,7 @@ pub(crate) enum Who {
 pub(crate) enum AskedIn {
     Tile { grid: String, tile: String },
     Plan(Uuid),
+    Party,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -91,6 +92,8 @@ pub(crate) struct Ask {
     asked_in: AskedIn,
     sheets: Vec<Target>,
     local: Vec<String>,
+    /// What stopped the rest when the DM took it. The question is over, and only Cancel is left.
+    pub(crate) refused: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -220,7 +223,7 @@ impl crate::Splat {
         let mut words = Vec::new();
         let mut undo = None;
         if let Some(act) = stands
-            && matches!(asked_in, AskedIn::Tile { .. })
+            && !matches!(asked_in, AskedIn::Plan(_))
         {
             words.extend(act.refused.clone());
             words.push(act.words.clone());
@@ -259,6 +262,12 @@ impl crate::Splat {
         }
     }
 
+    /// The Undo of this act is on screen where a rest was asked.
+    pub(crate) fn shows_rest(&self, asked_in: &AskedIn, act: ResultOrder) -> bool {
+        let undo = self.rest_said(asked_in).undo;
+        undo.is_some_and(|(id, _)| id == act)
+    }
+
     pub(crate) fn undo_rest(&mut self) {
         if let Some(event) = self.rests.done.as_ref().and_then(|done| done.event) {
             self.timeline.undo(event);
@@ -287,7 +296,15 @@ impl crate::Splat {
         *who != Who::Party || (linked && self.settings.login().is_some())
     }
 
-    pub(crate) fn tile_rest_blocker(&mut self, who: &Who) -> Option<String> {
+    /// Where the party's rest goes, in the words of each place that offers it.
+    pub(crate) fn party_rest_goes(&self) -> &'static str {
+        match self.rest_on_sheets(&Who::Party) {
+            true => "D&D Beyond and Splat",
+            false => "Splat only",
+        }
+    }
+
+    pub(crate) fn rest_blocker(&mut self, who: &Who) -> Option<String> {
         let party = *who == Who::Party;
         let hold = if !self.party.has_members() {
             Some("No players in this campaign’s party yet.")
@@ -342,12 +359,13 @@ impl crate::Splat {
         if self.plan_in_play().is_none() {
             return Some("Open the session in play to rest the party.".into());
         }
-        self.tile_rest_blocker(&Who::Party)
+        self.rest_blocker(&Who::Party)
     }
 
     fn can_ask_in(&mut self, asked_in: &AskedIn) -> bool {
         match asked_in {
             AskedIn::Tile { .. } => true,
+            AskedIn::Party => self.page == crate::Page::Party,
             AskedIn::Plan(id) => {
                 self.page == crate::Page::Sessions && self.plan_in_play() == Some(*id)
             }
@@ -356,7 +374,7 @@ impl crate::Splat {
 
     fn rest_now(&mut self, rest: Rest, who: Who, asked_in: AskedIn) -> Option<Ask> {
         let campaign = self.campaign_id()?;
-        if !self.can_ask_in(&asked_in) || self.tile_rest_blocker(&who).is_some() {
+        if !self.can_ask_in(&asked_in) || self.rest_blocker(&who).is_some() {
             return None;
         }
         let sends = self.rest_on_sheets(&who);
@@ -374,6 +392,7 @@ impl crate::Splat {
             },
             local: local.map(|member| member.facts.name.clone()).collect(),
             who,
+            refused: None,
         })
     }
 
@@ -389,7 +408,11 @@ impl crate::Splat {
 
     pub(crate) fn answer_rest(&mut self, choose_dice: bool, ctx: &StateContext) -> Option<String> {
         let ask = self.rests.ask.take()?;
-        let now = self.rest_now(ask.rest, ask.who.clone(), ask.asked_in.clone())?;
+        let Some(now) = self.rest_now(ask.rest, ask.who.clone(), ask.asked_in.clone()) else {
+            let refused = self.rest_blocker(&ask.who);
+            self.rests.ask = refused.is_some().then_some(Ask { refused, ..ask });
+            return None;
+        };
         if now != ask {
             self.rests.ask = Some(now);
             return None;
@@ -501,11 +524,6 @@ impl crate::Splat {
     }
 
     #[cfg(test)]
-    pub(crate) fn rest_blocker(&mut self, who: &Who) -> Option<String> {
-        self.tile_rest_blocker(who)
-    }
-
-    #[cfg(test)]
     pub(crate) fn simulate_rest_answer(&mut self, id: &str, taken: Result<(), String>) {
         let record = self.party.sheet(id).cloned();
         if let Some((_, sending)) = self.rests.sending.iter().find(|(one, _)| one == id) {
@@ -562,8 +580,8 @@ mod tests {
 
         let expect = |app: &mut Splat, state, party_tile, one_tile, plan| {
             for (surface, actual, expected) in [
-                ("party tile", app.tile_rest_blocker(&party), party_tile),
-                ("one sheet tile", app.tile_rest_blocker(&one), one_tile),
+                ("party tile", app.rest_blocker(&party), party_tile),
+                ("one sheet tile", app.rest_blocker(&one), one_tile),
                 ("session plan", app.plan_rest_blocker(), plan),
             ] {
                 assert_eq!(actual.as_deref(), expected, "{state}, {surface}");
@@ -592,6 +610,15 @@ mod tests {
         assert!(again.contains("No sheet is linked now."), "{again}");
         app.rests.cancel();
         connect(&mut app, Account::Connected);
+
+        // The question of Party goes when the DM leaves the page.
+        app.page = crate::Page::Party;
+        app.ask_rest(Rest::Long, Who::Party, AskedIn::Party);
+        app.follow_rests();
+        assert!(app.rests.asked(&AskedIn::Party).is_some());
+        app.page = crate::Page::Sessions;
+        app.follow_rests();
+        assert!(app.rests.asked(&AskedIn::Party).is_none());
 
         app.party.reader.sheets.remove(first.id).unwrap();
         let unread = Some("Brannoch Vale’s sheet: Splat has not read it yet.");
