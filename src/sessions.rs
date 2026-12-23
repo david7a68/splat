@@ -1510,6 +1510,17 @@ impl ActFault {
             Self::NotShown(_) => "The note would not show these lines, so nothing was written.",
         }
     }
+
+    /// As `words`, for a place that does not show the note: a note that waits has its name.
+    pub fn words_of(&self, note: Option<&str>) -> String {
+        match (self, note) {
+            (Self::Changed | Self::Missing, Some(note)) => {
+                let named = format!("The note of {note}");
+                self.words().replacen("The note", &named, 1)
+            }
+            _ => self.words().to_owned(),
+        }
+    }
 }
 
 impl From<Refused> for ActFault {

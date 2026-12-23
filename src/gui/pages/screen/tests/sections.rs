@@ -248,8 +248,12 @@ fn section_tiles_share_the_notes_one_draft() {
         root.app.sessions.gv_conflict()
     });
     assert!(conflict, "the DM has a choice");
-    shell.expect_tile_text("b", "changed on disk.", "the tile says so");
-    shell.expect_unclipped(Query::under("screen-tile-notes-b-box", "Choose in Notes"));
+    let waits = |shell: &mut Shell| {
+        let said = painted(shell).matches("changed on disk.").count();
+        assert_eq!(said, 1, "the page says it once, with the choices");
+        shell.expect_unclipped("Overwrite with my draft");
+    };
+    waits(&mut shell);
     shell.type_text(" Mist.");
     shell.press("ctrl-s");
     let more = draft.replace("Fog.", "Fog. Mist.");
@@ -261,7 +265,7 @@ fn section_tiles_share_the_notes_one_draft() {
     );
     shell.capture("screen-section-draft__02-conflict__1920x1080");
     shell.update_and_notify(|root| root.app.sessions.notes_open = false);
-    shell.expect_unclipped(Query::under("screen-tile-notes-b-box", "Choose in Session"));
+    waits(&mut shell);
 }
 
 /// The input method's letters land where the DM composed them, whatever changes meanwhile.
@@ -311,7 +315,7 @@ fn a_composition_ends_in_the_words_it_began_in() {
     let other = fs::read_to_string(&other_file).unwrap();
     let played = shell.update_app(|app| app.sessions.gv_played());
     assert_eq!(played, first, "a sync alone does not switch play");
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(newer)));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(newer).is_ok()));
     assert_eq!(shell.selected_session(), first, "while the DM composes");
     commit(&mut shell, "a", "楓");
     assert_eq!(shell.selected_session(), Some(newer), "then it follows");
@@ -432,7 +436,7 @@ fn a_tile_that_cannot_write_reads_and_says_why() {
     set_note(&mut shell, "Words in a conflict.\n");
     let mill = session_file(&mut shell);
     edit_on_disk_then_flush(&mut shell);
-    shell.update_and_notify(|root| assert!(root.app.sessions.switch_play(session.unwrap())));
+    shell.update_and_notify(|root| assert!(root.app.sessions.play_shown(session.unwrap()).is_ok()));
     shell.click("DM screen");
     assert_eq!(tile_box(&mut shell, "log"), log, "play moves no tile");
     reads(&mut shell);

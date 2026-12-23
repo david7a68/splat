@@ -360,6 +360,11 @@ impl Sessions {
             }
             return;
         }
+        self.read_folder();
+    }
+
+    /// The folder as it is now. The open note follows its file, unless its words wait.
+    pub(super) fn read_folder(&mut self) {
         let gone = self.gv_selected_note().is_none();
         self.refresh();
         let Some(id) = self.selected else {
@@ -1138,7 +1143,7 @@ mod tests {
             sessions.acts_here().any(|act| act.words == words)
         };
         sessions.select(Some(newest));
-        assert!(sessions.gv_start_play(newest));
+        assert!(sessions.play_shown(newest).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(InPlay));
         // Its file goes, and comes back later.
         let file = path(&mut sessions, newest);
@@ -1155,7 +1160,7 @@ mod tests {
         assert_eq!(sessions.gv_explicit_play(), Some(newest));
         // Another session takes play. The first one was played.
         sessions.select(Some(today));
-        assert!(sessions.gv_start_play(today));
+        assert!(sessions.play_shown(today).is_ok());
         assert_eq!(sessions.stage(newest, &book), Some(Played));
         // The open note waits for a choice, so the page does not leave it.
         sessions.select(Some(later));

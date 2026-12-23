@@ -474,9 +474,10 @@ impl Sessions {
         note: Uuid,
         act: impl FnOnce(&mut Draft) -> Result<R, ActFault>,
     ) -> Result<R, String> {
+        let name = self.gv_name_of(note);
         let why = |fault| match fault {
             ActFault::LineChanged => "The note changed after they were added.".to_owned(),
-            fault => fault.words().to_owned(),
+            fault => fault.words_of(name.as_deref()),
         };
         let folder = self
             .folder

@@ -448,7 +448,8 @@ either side of the comparison.
 
 - On **Session** and in the **Notes** panel, keep writing in the local draft.
   Select **Compare changes** to see both versions and **Hide comparison** to close them.
-  You can still record. The warning stays at the bottom of the window when you close the panel.
+  You can still play and record. The DM screen shows your draft. The warning stays at the bottom of the window
+  when you close the panel. Until you choose, Splat adds no rewards to this note and ticks no rest in it.
   Resolve the conflict before opening another session.
   - **Copy my draft** copies the whole draft as Markdown to the clipboard.
     Both versions stay intact.

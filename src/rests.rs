@@ -151,13 +151,15 @@ fn whose_sheets(who: &Who, names: &[String]) -> String {
 type Refused = Option<String>;
 type Answer = Option<Result<(), Refused>>;
 
-/// The last rest: its Timeline event and each sheet's answer (`None` until it comes).
+/// The last rest: its Timeline event, why the plan does not have its tick, and each sheet's answer
+/// (`None` until it comes).
 struct Rested {
     campaign: Uuid,
     session: Option<Uuid>,
     rest: Rest,
     who: Who,
     event: Option<ResultOrder>,
+    not_ticked: Option<String>,
     sheets: Vec<(Target, Answer)>,
 }
 
@@ -193,7 +195,9 @@ impl Rests {
     }
 
     pub(crate) fn dismiss_fault(&mut self) {
-        for (_, answer) in self.done.iter_mut().flat_map(|done| &mut done.sheets) {
+        let Some(done) = &mut self.done else { return };
+        done.not_ticked = None;
+        for (_, answer) in &mut done.sheets {
             if let Some(Err(why)) = answer {
                 *why = None;
             }
@@ -259,6 +263,8 @@ impl crate::Splat {
                 sheet.name
             ))
         });
+        let not_ticked = done.not_ticked.clone().filter(|_| stands.is_some());
+        let faults = not_ticked.into_iter().chain(faults);
         let fault = faults.collect::<Vec<_>>().join(" ");
         Said {
             words: (!words.is_empty()).then(|| words.join(" ")),
@@ -431,15 +437,12 @@ impl crate::Splat {
 
     fn take_rest(&mut self, ask: Ask, ctx: Option<&StateContext>) {
         let session = self.settings.campaign_session().1;
-        let event = match ask.who {
-            Who::Party => {
-                let event = self.add_rest_event(ask.rest);
-                if event.is_none() {
-                    return;
-                }
-                event
-            }
-            Who::One(_) => None,
+        let (event, not_ticked) = match ask.who {
+            Who::Party => match self.add_rest_event(ask.rest) {
+                Some((event, ticked)) => (Some(event), ticked.err()),
+                None => return,
+            },
+            Who::One(_) => (None, None),
         };
         let mut sheets = Vec::new();
         for sheet in ask.sheets {
@@ -468,11 +471,12 @@ impl crate::Splat {
             rest: ask.rest,
             who: ask.who,
             event,
+            not_ticked,
             sheets,
         });
     }
 
-    fn add_rest_event(&mut self, rest: Rest) -> Option<ResultOrder> {
+    fn add_rest_event(&mut self, rest: Rest) -> Option<(ResultOrder, Result<(), String>)> {
         let played = self.sessions.gv_played()?;
         let book = &mut self.timeline;
         let id = match rest {
@@ -482,8 +486,7 @@ impl crate::Splat {
         book.edit_event(&id, |event| event.title = event.kind.word().to_owned());
         let to = self.sessions.added_to_name(Some(played));
         let act = book.record_added(&id, to.as_deref(), &self.encounters.saved_runs())?;
-        self.sessions.complete_rest(played, rest.title());
-        Some(act)
+        Some((act, self.sessions.complete_rest(played, rest.title())))
     }
 
     pub(crate) fn follow_rests(&mut self) {
@@ -565,7 +568,7 @@ mod tests {
         };
         let (live, previous) = (note(PLAIN_TONIGHT), note(PLAIN_LAST));
         app.sessions.open(live);
-        assert!(app.sessions.gv_start_play(live));
+        assert!(app.sessions.play_shown(live).is_ok());
 
         let [first, second, ..] = &HEROES;
         for hero in [first, second] {
@@ -658,7 +661,7 @@ mod tests {
         expect(&mut app, "not playing", no_play, None, wrong_plan);
 
         app.sessions.open(live);
-        assert!(app.sessions.gv_start_play(live));
+        assert!(app.sessions.play_shown(live).is_ok());
         app.encounters
             .refresh_now(&campaign, app.campaigns.modules());
         let saved = app

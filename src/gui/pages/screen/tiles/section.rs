@@ -304,11 +304,7 @@ fn session_here(root: &mut SplatRoot) -> Option<(Uuid, Option<&'static str>)> {
 /// The note of the session on the screen.
 fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
     let (session, read_only) = session_here(root).ok_or(Stop::NoSession)?;
-    let sessions = &mut root.app.sessions;
-    // The words of an open draft in conflict show too, with the way to the choice.
-    let open = sessions.gv_selected() == Some(session);
-    let draft = sessions.gv_note_snapshot().filter(|_| open);
-    let words = draft.or_else(|| sessions.gv_shown_snapshot(session));
+    let words = root.app.sessions.gv_shown_snapshot(session);
     let words = words.ok_or_else(|| not_opened(root, session))?;
     Ok(Source {
         read_only,
@@ -577,7 +573,7 @@ pub(super) fn tick_scene(
         return Err(why);
     }
     let sessions = &root.app.sessions;
-    let open = sessions.gv_selected() == Some(session) && !sessions.gv_conflict();
+    let open = sessions.gv_selected() == Some(session);
     let seen = seen.filter(|seen| open && seen.revision == revision);
     // Opening the note for this edit makes a new revision of the same words.
     let now = sessions.gv_note_snapshot().zip(seen);
@@ -710,30 +706,6 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
     if let Some((tone, words)) = source.notice {
         let message = kit::Message::new(tone, words.clone()).small();
         view = view.under(words, message);
-    }
-    if let Some(session) = session
-        && room.root.app.sessions.gv_selected() == Some(session)
-        && room.root.app.sessions.gv_conflict()
-        && let Some(note) = room.root.app.sessions.gv_note_of(session)
-    {
-        let words = format!("“{}” changed on disk.", note.label());
-        let panel = room.root.app.sessions.notes_open && !room.root.app.lookup.open;
-        let place = match panel {
-            true => "Choose in Notes",
-            false => "Choose in Session",
-        };
-        let choose = room.link("choose", place, move |root, _, cx| {
-            if panel {
-                root.app.lookup.open = false;
-                root.app.sessions.notes_open = true;
-            } else {
-                root.show_page(crate::Page::Sessions, cx);
-            }
-        });
-        let color = theme::colors().result.warning;
-        let line = kit::wrapping_row().gap_x(theme::S);
-        let line = line.child(kit::text(Type::Small, color, words.clone()).min_w_0());
-        view = view.under(words, line.child(choose.small().wrap()));
     }
     view
 }
