@@ -272,10 +272,6 @@ fn plain_evening_states() {
     let before = shell.expect_unclipped("Note text");
     assert!(before.size.height >= Type::Prose.line_px() * 10.);
     shell.capture("plain-evening__02-session-tonight: Travel row open__1200x800");
-    shell.click("Shorter list");
-    assert!(shell.expect_unclipped("Note text").size.height > before.size.height);
-    shell.click("Taller list");
-    assert_eq!(shell.expect_unclipped("Note text"), before);
     shell.click_through(&[
         "Road to the ford",
         "id:plan-row-- [[Shrine of Cinders]]-0-0",
@@ -333,7 +329,8 @@ fn plain_evening_states() {
     assert!(hp(&mut shell, "57"), "the same file has new HP");
     std::fs::copy(&path, path.with_file_name("Twin.json")).unwrap();
     shell.update_app(|app| app.check_files());
-    shell.settle();
+    // `Add rewards` showed its block in the note. The key shows the plan again.
+    shell.press("ctrl-shift-e ctrl-shift-e");
     shell.expect_contains("Several files use run");
 }
 

@@ -67,7 +67,8 @@ pub(crate) fn render(
             message.into_any_element()
         }
         NotesPanel::Note { .. } => {
-            let (editor, drawn) = super::note::render(root, super::NoteView::Panel, window, cx);
+            let (editor, drawn) =
+                super::note::render(root, super::NoteView::Panel, None, window, cx);
             text = drawn;
             editor
         }
