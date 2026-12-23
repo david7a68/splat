@@ -296,6 +296,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     };
     let name = kit::TextField::new("g-name", gallery.name.clone())
         .name("Name")
+        .text_type(theme::Type::Title)
         .placeholder(gallery.kind.unwrap_or("Choose a kind"))
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)

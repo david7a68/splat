@@ -103,11 +103,13 @@ impl Runs {
         self.seen = Seen::begin(folder.as_deref().ok().map(|path| (path, ANY)));
         let read = folder.map_err(RunFolderFault::Setting).and_then(|folder| {
             let mut files = self.index.files();
-            let all = self.unread.is_some() || self.rows.is_empty();
-            match how {
-                Again::First => files.list(&folder, campaign.id).map(Some),
-                Again::Changes { written } => files.changes(&folder, campaign.id, written || all),
-            }
+            let all = match how {
+                Again::First => true,
+                Again::Changes { written } => {
+                    written || self.unread.is_some() || self.rows.is_empty()
+                }
+            };
+            files.changes(&folder, campaign.id, &campaign.path, all)
         });
         let Some(read) = read.transpose() else { return };
         self.missing = None;

@@ -192,6 +192,10 @@ impl Encounters {
         own.chain(groups)
     }
 
+    pub fn row_unfinished(&self, key: &str) -> bool {
+        self.all_typed().any(|typed| half_typed(typed, key))
+    }
+
     /// The unfinished text of a row, or of a whole draft under its `key`.
     pub fn typed(&self, key: &str, field: &str) -> Option<&str> {
         let name = format!("{key}:{field}");
@@ -509,7 +513,7 @@ impl Encounters {
         let id = new.creature.as_ref().and_then(|creature| creature.id);
         let last = rows.last().filter(|last| {
             more && !copying(last)
-                && !self.all_typed().any(|typed| half_typed(typed, &last.key))
+                && !self.row_unfinished(&last.key)
                 && id.is_some_and(|id| last.takes_one_more(id, &snapshot.catalogue))
         });
         let label = format!("Undo add {name}");

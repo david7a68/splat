@@ -366,7 +366,7 @@ impl Encounters {
     /// owns its roster. A paused fight owns its participants independently of the note.
     pub fn fight_blocked(&self, id: Uuid, resume: Option<&RunTarget>) -> Option<String> {
         if let Some(target) = resume {
-            return self.resume_blocked(target);
+            return self.resume_blocked(target, false);
         }
         if let Some(editor) = self.editor(id).filter(|open| open.draft.is_some()) {
             return self.new_fight(editor).err();
@@ -391,7 +391,7 @@ impl Encounters {
             .or_else(|| template.start_blocked().map(str::to_owned))
     }
 
-    pub(super) fn resume_blocked(&self, target: &RunTarget) -> Option<String> {
+    pub(super) fn resume_blocked(&self, target: &RunTarget, file_named: bool) -> Option<String> {
         if let Some(reason) = self.plan_blocked() {
             return Some(reason.into());
         }
@@ -399,6 +399,9 @@ impl Encounters {
         let id = target.id?;
         if runs.unique(id).is_some() {
             return None;
+        }
+        if file_named && runs.duplicate_on_disk(id) {
+            return Some(splat_session_records::encounter_run::KEEP_ONE_SAVE.to_owned());
         }
         let directory = self.run_directory(self.active.as_ref()?)?;
         runs.resolve(&directory, id).err().map(|why| why.message())
@@ -500,7 +503,7 @@ impl Encounters {
                     return Ok(Fight::Return);
                 }
                 let target = run.target();
-                self.resume_blocked(&target)
+                self.resume_blocked(&target, false)
                     .map_or(Ok(Fight::Resume(target)), Err)
             }),
         };

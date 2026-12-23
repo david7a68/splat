@@ -672,6 +672,13 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
                 let edit = ListAction::Edit(path.clone());
                 let id = format!("edit:{}", row.id.trim_start_matches("run:"));
                 content.push(icon(id, icons::EDIT, words, None, edit, cx).into_any_element());
+            } else {
+                content.push(
+                    div()
+                        .w(kit::IconButton::SIZE)
+                        .flex_none()
+                        .into_any_element(),
+                );
             }
         }
         RowKind::Ready {

@@ -273,6 +273,7 @@ impl Snapshot {
         &self,
         row: &Row,
         group: &str,
+        open: bool,
         live: Option<&Party>,
         tables: Option<&crate::loot_editor::Sources>,
     ) -> RowLine {
@@ -289,7 +290,10 @@ impl Snapshot {
             _ => None,
         };
         let side = row.side_now(group);
-        let mut facts = vec![side_fact(side)];
+        let mut facts = Vec::new();
+        if !group.is_empty() || side != "enemies" {
+            facts.push(side_fact(side));
+        }
         let sheet = live
             .zip(creature)
             .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
@@ -304,11 +308,15 @@ impl Snapshot {
             let stats = stat_facts(entry, creature.member.is_some(), stats, initial);
             facts.extend(stats.iter().map(|words| fact(words)));
         }
+        let initiative = row.initiative_group().trim();
+        if !open && !initiative.is_empty() {
+            facts.push(fact(&format!("Initiative {initiative}")));
+        }
         let name = row.name(self);
         if let Some(entry) = entry {
             let source = creature.and_then(|creature| creature.source.as_deref());
             facts.extend(source.map(fact));
-            if row.overrides.contains_key("name") {
+            if !open && row.overrides.contains_key("name") {
                 facts.push(fact(&format!("as {}", entry.name)));
             }
         }
@@ -341,7 +349,7 @@ impl Snapshot {
         let npc =
             |entry| row.overrides.len() == 1 && self.npc_name_for(entry, &row.overrides).is_some();
         let changed = entry
-            .filter(|entry| !row.overrides.is_empty() && !npc(entry))
+            .filter(|entry| !open && !row.overrides.is_empty() && !npc(entry))
             .map(|entry| {
                 values.as_ref().map_or_else(
                     |_| "Changed".into(),
@@ -390,7 +398,13 @@ impl Encounters {
         let copy_at = self.copy_target();
         let mut characters = BTreeSet::new();
         let lines = draft.rows.iter().map(|row| {
-            let mut line = snapshot.row_line(row, "", live, tables.as_deref());
+            let mut line = snapshot.row_line(
+                row,
+                "",
+                self.open.expanded.as_ref() == Some(&row.key),
+                live,
+                tables.as_deref(),
+            );
             let linked = |id| snapshot.creature(id).is_some_and(|c| c.linked);
             if let Some(id) = line.creature.filter(|id| linked(*id)) {
                 let name = &line.name;
@@ -419,7 +433,13 @@ impl Encounters {
         };
         let tables = crate::loot_editor::sources(ctx);
         let lines = group.rows.iter().enumerate().map(|(at, row)| {
-            let mut line = snapshot.row_line(row, &group.more.side, None, tables.as_deref());
+            let mut line = snapshot.row_line(
+                row,
+                &group.more.side,
+                self.open.expanded.as_ref() == Some(&row.key),
+                None,
+                tables.as_deref(),
+            );
             let number = || group.lines().get(at).copied();
             let words = |cause: &str| member_fault(&line.name, Some(&line.base), number(), cause);
             let gone = line.gone.as_ref().map(|gone| words(&gone.words));

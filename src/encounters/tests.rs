@@ -2164,6 +2164,17 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     let runs = desk.runs();
     assert_eq!(runs.len(), 2, "{runs:?}");
     assert!(runs[1].contains("Duplicate identity:"), "{runs:?}");
+    for (row, file) in runs.iter().zip([&path, &copy]) {
+        let short = file
+            .strip_prefix(&active.path)
+            .unwrap()
+            .display()
+            .to_string();
+        assert!(
+            row.contains(&short) && row.matches(".json").count() == 1,
+            "{row}"
+        );
+    }
     let run = desk.page.run_mut().unwrap();
     run.apply(Command::End("Won".into())).unwrap();
     // The end is not on disk yet: another fight does not take its place.

@@ -92,6 +92,13 @@ impl Row {
         }
     }
 
+    pub fn initiative_group(&self) -> &str {
+        self.extra
+            .get("initiative_group")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
     pub fn number(&self) -> u64 {
         self.count.get()
     }
