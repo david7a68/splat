@@ -92,7 +92,7 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
                 entry.path
             ),
         ),
-        (Some(item), _) => super::place_note(root, item, placement),
+        (Some(item), _) => super::place_note(root, item, Some(placement)),
         _ => super::error(root, "The note changed. Choose it again.".into()),
     }
 }
@@ -325,7 +325,7 @@ fn create(
     let Some(name) = creation_title(root) else {
         return Ok(());
     };
-    let Mode::Search(placement @ Placement::Add(_)) = &root.pages.canvas.mode else {
+    let Mode::Search(placement @ Placement::Add { .. }) = &root.pages.canvas.mode else {
         return Ok(());
     };
     let placement = placement.clone();

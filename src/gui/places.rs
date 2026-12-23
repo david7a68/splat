@@ -105,17 +105,37 @@ pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Conte
 
 actions!(window_history, [Back, Forward]);
 
-/// The keys, and the mouse's side buttons. Over Lookup both are Lookup's own.
+/// A raised card can hide its panel's hitbox. Use the visible bounds on bubble,
+/// so Lookup (panel or tile) gets the press before the window.
+pub(super) fn side_buttons(
+    cx: &Context<SplatRoot>,
+    step: fn(&mut SplatRoot, Step, &mut Window, &mut Context<SplatRoot>),
+) -> gpui::Canvas<()> {
+    let press = cx.listener(move |root, way: &NavigationDirection, window, cx| {
+        let way = match way {
+            NavigationDirection::Back => Step::Back,
+            NavigationDirection::Forward => Step::Forward,
+        };
+        step(root, way, window, cx);
+    });
+    kit::on_paint(move |bounds, window, _| {
+        let area = bounds.intersect(&window.content_mask().bounds);
+        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+            if !phase.capture()
+                && let MouseButton::Navigate(way) = event.button
+                && area.contains(&event.position)
+            {
+                press(&way, window, cx);
+            }
+        });
+    })
+}
+
 pub(super) fn listeners(surface: Surface, cx: &mut Context<SplatRoot>) -> Surface {
-    let press = |step| {
-        cx.listener(move |root, _: &gpui::MouseDownEvent, window, cx| {
-            navigate(root, step, None, window, cx);
-        })
-    };
-    let (back, forward) = (press(Step::Back), press(Step::Forward));
     surface
-        .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), back)
-        .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), forward)
+        .child(side_buttons(cx, |root, step, window, cx| {
+            navigate(root, step, None, window, cx)
+        }))
         .on_action(cx.listener(|root, _: &Back, window, cx| {
             navigate(root, Step::Back, None, window, cx);
         }))
