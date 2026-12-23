@@ -883,6 +883,7 @@ shows them. A page keeps no second active row or scroll for such a list.
   Give it the object that the pane shows, from the condition that the pane uses. With
   `.with_reader(beside, may_leave)`, mark the reader's controls with `pane_step::reader`. When a draft
   keeps the reader, show the reason, leave the draft open and keep the ring on the row the arrow chose.
+  Check the reader even when another pane covers it. Name the hidden note and let the DM open it again.
   `.opens_as_it_moves(total, f)` opens each row that the keys reach at once. Use `suggest` for a ranked default and `replace_results` when the source
   restores the chosen row from new results. A resize that changes the column count keeps the active row in view.
 - `Keys::rows` gives every object a menu, `.menus_on(|id| ..)` only some, and `.no_menus()` none.

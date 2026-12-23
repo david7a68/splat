@@ -632,9 +632,25 @@ fn may_leave(root: &mut SplatRoot) -> bool {
     let Some((campaign, index)) = super::world(root) else {
         return false;
     };
-    let page = &root.app.world_page;
-    let draft = match page.pane(&index) {
-        Pane::Note(at) => super::reader::holds_draft(root, campaign.id, index.items[at].entry.id),
+    let held = super::reader::draft_note(root, campaign.id, &index);
+    let page = &mut root.app.world_page;
+    let pane = page.pane(&index);
+    if let Some(id) = held
+        && !matches!(pane, Pane::Note(_))
+    {
+        if let Some(at) = index.position(id) {
+            let name = index.shown_name(at);
+            page.acts.refuse(format!("“{name}” has unsaved changes."));
+            page.acts
+                .offer("Open note", move |page| page.press_note(id));
+        } else {
+            page.acts
+                .refuse("The note with unsaved changes is missing.");
+        }
+        return false;
+    }
+    let draft = match pane {
+        Pane::Note(_) => held.is_some(),
         Pane::Checks(View::Questions) => page.has_answer_text(None),
         Pane::Repair => page.open_repair().is_some_and(|repair| repair.dirty()),
         Pane::Creation => {
@@ -643,9 +659,7 @@ fn may_leave(root: &mut SplatRoot) -> bool {
         _ => false,
     };
     if draft {
-        root.app
-            .world_page
-            .acts
+        page.acts
             .refuse("Kept the draft open because it had unsaved changes.");
     }
     !draft

@@ -37,18 +37,19 @@ pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
     then: "\n\n",
 };
 
-/// Words in the note or in a form that belongs to this reader.
-pub(super) fn holds_draft(root: &SplatRoot, campaign: Uuid, id: Uuid) -> bool {
+/// The reader keeps its note even while another pane covers it.
+pub(super) fn draft_note(root: &SplatRoot, campaign: Uuid, index: &ContentIndex) -> Option<Uuid> {
     let page = &root.app.world_page;
     let reader = &page.reader;
-    reader.unsaved(id)
-        || reader.showing() == Some(id)
-            && reader
-                .picker
-                .as_ref()
-                .is_some_and(|picker| picker.creation.is_some())
-        || root.pages.world.threads.has_draft(campaign, id)
-        || page.has_answer_text(Some(id))
+    let id = reader.showing()?;
+    let draft = reader.unsaved(id)
+        || reader
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.creation.is_some())
+        || root.pages.world.threads.has_draft(campaign, id, index)
+        || page.has_answer_text(Some(id));
+    draft.then_some(id)
 }
 
 /// Runs an act on the reader while it still shows the note `id`, then goes where the act leads.

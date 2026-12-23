@@ -3405,6 +3405,25 @@ fn a_linked_note_is_made_only_by_create() {
     );
     shell.expect_unclipped("Create and link");
     shell.capture("world-link-drafts__kept__1200x800");
+    shell.click_starting("Things to check · ");
+    shell.press("down");
+    shell.wait(std::time::Duration::from_millis(150));
+    assert_eq!(
+        shell.read_app(|app| app.world_page.view()),
+        View::Problems,
+        "the hidden linked note still holds the reader"
+    );
+    shell.expect_words("“Bridge Watch” has unsaved changes.");
+    shell.expect_unclipped("Open note");
+    shell.capture("world-link-drafts__behind-checks__1200x800");
+    shell.click("Open note");
+    shell.expect_world_note(watch, "the refusal leads back to the draft");
+    shell.expect_words("Nerava · Captain");
+    let place = shell.read_app(|app| {
+        let picker = app.world_page.reader.picker.as_ref()?;
+        picker.creation.as_ref()?.place
+    });
+    assert_eq!(place, Some(quay));
     assert_eq!(current(), original, "the form leaves the source alone");
     let made = dir.join("Captains/Nerava.md");
     assert!(!made.exists(), "only Create and link can make the note");
@@ -4564,10 +4583,20 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.expect_no_target("Thread", "Escape closes an untouched thread");
     shell.expect_focus("Add thread…");
     shell.click("Add thread…");
+    shell.click("Search the world");
+    shell.press("up");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_world_note(esen, "an automatic link alone lets the reader follow");
+    shell.click_starting("Ira · ");
     let thread = "[[Ira]] owes a chart.";
     shell.replace_in("Thread", thread);
     shell.press("escape");
     shell.expect_bounds("Thread", "Escape keeps the words");
+    shell.click("Search the world");
+    shell.press("up");
+    shell.wait(std::time::Duration::from_millis(150));
+    shell.expect_world_note(ira, "the thread has words now");
+    shell.expect_words("Kept the draft open because it had unsaved changes.");
     shell.click("Discard thread on Ira");
     shell.click("Undo discard of thread on Ira");
     show(&mut shell, esen);
