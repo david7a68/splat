@@ -1998,6 +1998,7 @@ fn find_knows_every_word_of_a_member() {
     read(&mut shell, "Iselle Marrowind");
     assert!(finds(&mut shell, "the wolf to help"));
     shell.expect_unclipped("Current match");
+    shell.capture("party-find__01-in-a-long-spell__960x640");
     assert!(!finds(&mut shell, "example.org"), "a hidden target");
     shell.press("escape");
     for (words, fold, open) in [

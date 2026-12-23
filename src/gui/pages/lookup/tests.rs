@@ -969,6 +969,9 @@ fn whole_rules_and_party_member_layout() {
         let rules = rules.count();
         read(shell, "Archmage");
         shell.capture_step("lookup-rules__02-spellcaster");
+        let title = shell.unique_text(|words, _| words == "Archmage");
+        let title = title.expect("the title").1.size.height;
+        assert!(title < gpui::px(40.), "the title has one line: {title:?}");
         read(shell, "Aboleth");
         shell.press("ctrl-f");
         shell.type_text("grappled");

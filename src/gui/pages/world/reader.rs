@@ -1132,7 +1132,7 @@ fn title_line(
         .gap(theme::XS)
         .child(row.children(actions))
         .children(menu.map(|menu| div().flex_none().child(menu)));
-    let title = kit::measure::width(window, theme::Type::Display, &facts.title);
+    let title = entry::title_width(&facts.title, &item.entry, window, cx);
     let head = div().flex_grow(1.0).flex_basis(title).min_w_0();
     kit::wrapping_row()
         .items_start()

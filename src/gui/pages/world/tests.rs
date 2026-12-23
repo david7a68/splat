@@ -3410,6 +3410,8 @@ fn find_reads_the_title_and_the_values_of_a_note() {
         );
         assert!(shell.finds(&find, "watch"));
         shell.expect_words("1 of 3");
+        let reader = if lookup { "01-lookup" } else { "02-world" };
+        shell.capture(&format!("world-find-values__{reader}__960x640"));
     }
     shell.press("ctrl-h");
     shell.expect_words("1 of 1");

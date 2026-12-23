@@ -812,6 +812,17 @@ pub(crate) fn lookup_head(
         .into_any_element()
 }
 
+/// The picture of an entry, and the size that it has beside the title.
+fn art(entry: &Entry, cx: &App) -> Option<(std::path::PathBuf, Pixels)> {
+    Some((crate::art::entry_art(&host(cx)?, entry)?, XXL * 2.0))
+}
+
+/// The width of the title in one line, with its picture beside it.
+pub(crate) fn title_width(title: &str, entry: &Entry, window: &Window, cx: &App) -> Pixels {
+    let picture = art(entry, cx).map(|(_, size)| M + size);
+    kit::measure::width(window, Type::Display, title) + picture.unwrap_or_default()
+}
+
 pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
     let mut words: Vec<&str> = subtitle.split(" · ").collect();
     if let Some(entry) = entry {
@@ -829,7 +840,7 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         }
         words.retain(|part| Some(*part) != rarity.as_deref());
     }
-    let art = entry.and_then(|entry| crate::art::entry_art(&host(cx)?, entry));
+    let art = entry.and_then(|entry| art(entry, cx));
     let words = kit::v_flex()
         .flex_1()
         .min_w(XXL)
@@ -843,8 +854,7 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
         .items_start()
         .gap(M)
         .child(words)
-        .children(art.map(|path| {
-            let size = XXL * 2.0;
+        .children(art.map(|(path, size)| {
             let art = img(path).size(size).object_fit(ObjectFit::Contain);
             kit::target(div().size(size).flex_none().child(art), title.to_owned())
         }))
