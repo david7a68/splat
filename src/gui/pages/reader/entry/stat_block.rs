@@ -506,6 +506,18 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
     keyboard.on(number, &name).into_any_element()
 }
 
+fn ability_head(saves: bool) -> gpui::Div {
+    let [label, score, modifier] = ABILITY_CELLS;
+    let head = |words, width| {
+        let words = kit::text(Type::Label, colors().muted, words).whitespace_nowrap();
+        kit::flex_row().w(px(width)).justify_end().child(words)
+    };
+    kit::flex_row()
+        .gap(XS)
+        .child(head("MOD", label + score + modifier + f32::from(XS) * 2.))
+        .children(saves.then(|| head("SAVE", SAVE_CELL)))
+}
+
 fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
     let c = colors();
     let [label, score, modifier_cell] = ABILITY_CELLS;
@@ -526,10 +538,9 @@ fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {
         row = row.child(cell(modifier_cell, "—", Type::Stat, c.muted));
     }
     if let Some(bonus) = stat(entry, &format!("save_{ability}")) {
-        let save = format!("Save {}", signed(bonus));
         let link = RollLink::d20(D20::Save, bonus, name);
-        words.push_str(&format!(" {save}"));
-        row = row.child(link_cell(out, SAVE_CELL, &save, &link));
+        words.push_str(&format!(" Save {}", signed(bonus)));
+        row = row.child(link_cell(out, SAVE_CELL, &signed(bonus), &link));
     }
     let id = out.child(format!("ability-{ability}"));
     let mark = kit::find::row_mark(out.view.find.as_ref(), &id, || words);
@@ -594,7 +605,10 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
 pub(super) fn abilities(out: &Out<'_>, entry: &Entry) -> Option<AnyElement> {
     ABILITIES.iter().find(|a| stat(entry, a).is_some())?;
     let halves = ABILITIES.chunks(3).map(|half| {
-        kit::v_flex().children(half.iter().map(|ability| ability_row(out, entry, ability)))
+        let saves = |ability: &&str| stat(entry, &format!("save_{ability}")).is_some();
+        kit::v_flex()
+            .child(ability_head(half.iter().any(saves)))
+            .children(half.iter().map(|ability| ability_row(out, entry, ability)))
     });
     let table = kit::flex_row().flex_wrap().gap_x(XL).children(halves);
     Some(out.measured(item(table)))

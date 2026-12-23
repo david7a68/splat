@@ -17,7 +17,7 @@ use std::{
 pub(crate) const INLINE_LIMIT: usize = 4096;
 
 /// Goes up when `prose` gives other words for the same note, so that a kept row is made again.
-const PROSE: u8 = 3;
+const PROSE: u8 = 4;
 
 pub(crate) fn prose(entry: &Entry) -> String {
     if entry.kind == "world" {
@@ -26,8 +26,11 @@ pub(crate) fn prose(entry: &Entry) -> String {
     let body = content::generated::searched_body(entry);
     let visible = crate::note_editor::comments::without_comments(&body);
     let body = content::stat_blocks::reading_body(entry, &visible);
-    let mut out = crate::library::reader::spell_search(entry);
+    let mut out = crate::library::reader::facts_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {
+        if crate::library::reader::represented_item_source(entry, section.body) {
+            continue;
+        }
         let source = if content::has_data_marker(section.body) {
             section.body.to_owned()
         } else {

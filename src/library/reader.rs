@@ -21,16 +21,22 @@ pub fn source_facts(source: &str) -> (Vec<(String, String)>, String) {
 
 /// The facts that the page has for an item or a spell.
 pub fn shown_facts(entry: &Entry) -> Vec<String> {
-    let item = item_summary_parts(entry).unwrap_or_default();
+    let item = item_summary(entry).unwrap_or_default();
     let casting = entry.fields.get("splat_spell");
     let casts = casting.map(spell_facts).unwrap_or_default();
-    let kind = casting.and_then(super::spell_kind).map(|(_, kind)| {
+    let kind = casting.map(|casting| {
         let classes = casts.iter().find(|(label, _)| label == "Classes");
-        format!("{kind} {}", classes.map_or("", |(_, names)| names))
+        let names = classes.map_or("", |(_, names)| names);
+        format!("{} {names}", spell_identity(casting))
     });
-    let rows = item.facts.iter().chain(&item.details).chain(&casts);
+    let rows = item.facts.iter().chain(&casts);
     let rows = rows.map(|(label, value)| format!("{label} {value}"));
     rows.chain(kind).chain([item.identity]).collect()
+}
+
+/// The words of a value that the note has.
+pub fn shown(value: &Value) -> Option<String> {
+    (!blank(value)).then(|| display_value(value))
 }
 
 pub fn display_value(value: &Value) -> String {
@@ -55,10 +61,11 @@ pub fn display_value(value: &Value) -> String {
             })
             .collect::<Vec<_>>()
             .join(" · "),
-        _ => serde_yaml_ng::to_string(value)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+        _ => {
+            let words = serde_yaml_ng::to_string(value).unwrap_or_default();
+            let words = words.trim();
+            words.strip_suffix(".0").unwrap_or(words).to_owned()
+        }
     }
 }
 
@@ -66,18 +73,62 @@ pub fn display_value(value: &Value) -> String {
 pub struct ItemSummary {
     pub identity: String,
     pub facts: Vec<(String, String)>,
-    pub details: Vec<(String, String)>,
+    /// Some facts are those of the rule book, because the copy from a sheet has fewer.
+    pub from_book: bool,
 }
 
-pub fn item_summary_parts(entry: &Entry) -> Option<ItemSummary> {
+/// An item's identity line and its facts, as the book prints them.
+pub fn item_summary(entry: &Entry) -> Option<ItemSummary> {
+    let mut own = item_facts(entry)?;
+    if crate::lookup::entry_origin(Some(entry), true) != crate::lookup::Origin::Sheet {
+        return Some(own);
+    }
+    let mut books = splat::content::definitions::entries().ok()?.iter();
+    let named = |book: &&Entry| book.kind == "item" && book.name.eq_ignore_ascii_case(&entry.name);
+    let Some(book) = books.find(named).and_then(item_facts) else {
+        return Some(own);
+    };
+    if own.identity.len() < book.identity.len() && book.identity.ends_with(&own.identity) {
+        own.identity = book.identity;
+    }
+    let mut facts = std::mem::take(&mut own.facts);
+    for (label, printed) in book.facts {
+        let at = facts.iter().position(|(own, _)| *own == label);
+        let kept = at.map(|at| facts.remove(at).1);
+        let more = kept.as_ref().is_none_or(|kept| {
+            printed.len() > kept.len() && printed.starts_with(&format!("{kept} "))
+        });
+        own.from_book |= more;
+        let value = kept.filter(|_| !more).unwrap_or(printed);
+        own.facts.push((label, value));
+    }
+    own.facts.extend(facts);
+    Some(own)
+}
+
+fn item_facts(entry: &Entry) -> Option<ItemSummary> {
     let fields = entry.fields.get("splat_item")?;
     let item = fields.as_mapping()?;
-    let kinds = ["weapon_category", "category", "rarity"];
-    let kinds = kinds.into_iter().filter_map(|key| item.get(key));
-    let kinds: Vec<_> = kinds
-        .map(|value| presentation::book_case(&display_value(value)))
-        .collect();
-    let mut identity = kinds.join(", ");
+    let (armor, weapon) = (&fields["armor"], &fields["weapon"]);
+    let first = |values: &[&Value]| values.iter().find_map(|value| shown(value));
+    let cased = |words: Option<String>| words.map(|words| presentation::book_case(&words));
+    let kind = cased(shown(&fields["category"]));
+    let group = cased(first(&[
+        &armor["category"],
+        &fields["weapon_category"],
+        &weapon["category"],
+    ]));
+    let kind = match (group, kind) {
+        (Some(group), Some(kind)) if group == "Shield" => Some(format!("{kind} ({group})")),
+        (Some(group), Some(kind)) if !group.ends_with(&kind) => Some(format!("{group} {kind}")),
+        (group, kind) => group.or(kind),
+    };
+    let rarity = cased(shown(&fields["rarity"]));
+    let mut identity = [kind, rarity]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
     match fields["equipment"]["attunement"].as_str() {
         None | Some("none" | "") => {}
         Some("required") => identity.push_str(" (Requires Attunement)"),
@@ -86,45 +137,92 @@ pub fn item_summary_parts(entry: &Entry) -> Option<ItemSummary> {
             identity.push_str(&format!(" (Requires Attunement {value})"));
         }
     }
-    let mut facts = Vec::new();
-    if let Some(ac) = fields["armor"].get("base_ac") {
-        facts.push(("Base AC".into(), display_value(ac)));
-    }
-    for (key, label) in [
-        ("damage", "Damage"),
-        ("armor_class", "Armor class"),
-        ("price", "Cost"),
-        ("mass", "Weight"),
-    ] {
-        let Some(value) = item.get(key) else { continue };
-        let pair = |amount: &str, unit: &str| {
-            let amount = display_value(value.get(amount)?);
-            let unit = value.get(unit).map(display_value).unwrap_or_default();
-            Some(format!("{amount} {unit}"))
-        };
-        let simple = value.as_mapping().is_some_and(|map| map.len() <= 2);
-        let words = simple.then(|| pair("value", "unit").or_else(|| pair("expression", "type")));
-        let words = words.flatten().unwrap_or_else(|| display_value(value));
-        facts.push((label.into(), words));
-    }
-    let shown = [
-        "damage",
-        "armor_class",
-        "price",
-        "mass",
-        "category",
-        "rarity",
-        "weapon_category",
-    ];
-    let details = item.iter().filter_map(|(key, value)| {
-        let key = key.as_str().filter(|key| !shown.contains(key))?;
-        let label = key.trim_end_matches("_text").replace('_', " ");
-        (!value.is_mapping() && !value.is_sequence()).then(|| (label, display_value(value)))
+    let stealth = armor["stealth_disadvantage"] == true || armor["stealth"] == "disadvantage";
+    let feet = |key: &str| weapon[key].as_u64().filter(|feet| *feet > 0);
+    let range = feet("range_feet").zip(feet("long_range_feet"));
+    let names = fields["properties"].as_sequence().map(|properties| {
+        let names = properties.iter().filter_map(|property| shown(&property["name"]));
+        names.collect::<Vec<_>>().join(", ")
     });
+    let properties = first(&[&fields["properties_text"]]).or(names);
+    let price = measured(&fields["price"]).map(|price| price.to_uppercase());
+    let facts = [
+        ("Damage", damage(fields)),
+        ("Range", range.map(|(near, far)| format!("{near}/{far} ft."))),
+        ("Properties", properties.filter(|words| !matches!(words.as_str(), "" | "—"))),
+        ("Mastery", cased(first(&[&fields["mastery"], &weapon["mastery"]]))),
+        ("AC", armor_class(armor).or(shown(&fields["armor_class"]))),
+        ("Strength", first(&[&armor["strength_minimum"], &armor["strength_requirement"]])),
+        ("Stealth", stealth.then(|| "Disadvantage".into())),
+        ("Weight", measured(&fields["mass"]).filter(|mass| !mass.starts_with("0 "))),
+        ("Cost", price),
+    ];
+    // Splat's own words for how it keeps and counts an item are no facts of the book.
+    const KNOWN: [&str; 11] = [
+        "damage", "armor_class", "price", "mass", "category", "rarity", "weapon_category",
+        "properties_text", "mastery", "stackable", "properties",
+    ];
+    let more = item.iter().filter_map(|(key, value)| {
+        let key = key.as_str().filter(|key| !KNOWN.contains(key))?;
+        let scalar = !value.is_mapping() && !value.is_sequence();
+        scalar.then(|| Some((key.replace('_', " "), shown(value)?)))?
+    });
+    let facts = facts.into_iter();
+    let facts = facts.filter_map(|(label, value)| Some((label.to_owned(), value?)));
     Some(ItemSummary {
         identity,
-        facts,
-        details: details.collect(),
+        facts: facts.chain(more).collect(),
+        from_book: false,
+    })
+}
+
+/// `2 lb`, `10 gp`. A value in another form keeps its own words.
+fn measured(value: &Value) -> Option<String> {
+    let amount = value.get("value").and_then(shown);
+    let unit = value.get("unit").and_then(shown);
+    match amount.zip(unit) {
+        Some((amount, unit)) => Some(format!("{amount} {unit}")),
+        None => shown(value),
+    }
+}
+
+fn damage(item: &Value) -> Option<String> {
+    let weapon = &item["weapon"];
+    let typed = |dice: String, kind: &Value| match shown(kind) {
+        Some(kind) => format!("{dice} {}", presentation::book_case(&kind)),
+        None => dice,
+    };
+    for value in [&item["damage"], &weapon["damage"]] {
+        match shown(&value["expression"]) {
+            Some(dice) => return Some(typed(dice, &value["type"])),
+            None if !blank(value) => return shown(value),
+            None => {}
+        }
+    }
+    let mut dice = shown(&weapon["damage_dice"]).or(shown(&weapon["damage_fixed"]))?;
+    let bonus = weapon["damage_modifier"].as_i64().unwrap_or_default();
+    if bonus != 0 && !dice.contains(['+', '-', '\u{2212}']) {
+        let sign = if bonus < 0 { '\u{2212}' } else { '+' };
+        dice.push_str(&format!(" {sign} {}", bonus.abs()));
+    }
+    Some(typed(dice, &weapon["damage_type"]))
+}
+
+/// `14 + Dex (max 2)` for armor, and `+2` for a shield.
+fn armor_class(armor: &Value) -> Option<String> {
+    let number = |keys: &[&str]| keys.iter().find_map(|key| armor[*key].as_i64());
+    let bonus = armor["contribution"] == "bonus";
+    let imported = number(&["value"]);
+    if let Some(bonus) = number(&["ac_bonus", "shield_bonus"]).or(imported.filter(|_| bonus)) {
+        return Some(crate::design::signed(bonus));
+    }
+    let base = number(&["base_ac"]).or(imported)?;
+    let most = number(&["dexterity_modifier_max", "dexterity_cap"]);
+    Some(match most {
+        Some(0) => base.to_string(),
+        Some(most) => format!("{base} + Dex (max {most})"),
+        None if armor["add_dexterity_modifier"] == true => format!("{base} + Dex"),
+        None => base.to_string(),
     })
 }
 
@@ -136,6 +234,20 @@ pub fn blank(value: &Value) -> bool {
         Value::Mapping(values) => values.values().all(blank),
         _ => false,
     }
+}
+
+/// `Level 2 Evocation`, or the part of it that the note has.
+pub fn spell_identity(casting: &Value) -> String {
+    if let Some((_, kind)) = super::spell_kind(casting) {
+        return kind;
+    }
+    let rows = splat::content::spell::casting_rows(casting).into_iter();
+    let words = rows.filter_map(|(label, value)| match label {
+        "Level" if value.parse::<u32>().is_ok() => Some(format!("Level {value}")),
+        "Level" | "School" => Some(value).filter(|value| !value.is_empty()),
+        _ => None,
+    });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 pub fn spell_facts(spell: &Value) -> Vec<(String, String)> {
@@ -191,7 +303,8 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
                 (label, words.to_owned())
             }
             "Duration" | "Range" | "Components" => (label, value),
-            "Level" | "School" | "Concentration" if card => (label, value),
+            "Level" | "School" if card => (label, value),
+            "Concentration" if card && value == "Yes" => (label, value),
             _ => continue,
         };
         facts.push((label.to_owned(), value));
@@ -201,24 +314,17 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
     facts
 }
 
-pub(crate) fn spell_search(entry: &Entry) -> String {
-    let Some(casting) = entry
-        .fields
-        .get("splat_spell")
-        .filter(|_| entry.kind == "spell")
-    else {
-        return String::new();
+/// The facts of a spell or an item in the words of its reader, for the search.
+pub(crate) fn facts_search(entry: &Entry) -> String {
+    let (identity, facts) = match entry.fields.get("splat_spell") {
+        Some(casting) if entry.kind == "spell" => (spell_identity(casting), spell_facts(casting)),
+        _ => match item_summary(entry).filter(|_| entry.kind == "item") {
+            Some(item) => (item.identity, item.facts),
+            None => return String::new(),
+        },
     };
-    let mut words = match super::spell_kind(casting) {
-        Some((_, kind)) => kind,
-        None => casting_rows(splat::content::spell::casting_rows(casting), true)
-            .into_iter()
-            .filter(|(label, _)| matches!(label.as_str(), "Level" | "School"))
-            .map(|(label, value)| format!("{label}: {value}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    };
-    for (label, value) in spell_facts(casting) {
+    let mut words = identity;
+    for (label, value) in facts {
         words.push_str(&format!("\n{label}: {value}"));
     }
     words.push('\n');

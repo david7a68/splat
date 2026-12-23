@@ -1058,7 +1058,7 @@ fn title_line(
     let row = kit::flex_row()
         .items_start()
         .gap(theme::XS)
-        .child(row.children(actions))
+        .child(kit::button::flush_row(row.children(actions)))
         .children(menu.map(|menu| div().flex_none().child(menu)));
     kit::v_flex()
         .w_full()

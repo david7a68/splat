@@ -104,7 +104,9 @@ fn facts(
             .find(|(label, _)| label == name)
             .map(|(_, value)| value.clone())
     };
-    facts.extend(fact("Casting time"));
+    // The trigger of a reaction is a sentence. It is in the card and in the entry.
+    let time = fact("Casting time");
+    facts.extend(time.map(|time| time.split(", ").next().unwrap_or_default().to_owned()));
     let range = fact("Range");
     let has_area = range.as_deref().is_some_and(|range| range.contains('('));
     facts.extend(range);

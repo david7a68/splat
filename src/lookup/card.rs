@@ -235,8 +235,7 @@ impl Facts {
 }
 
 fn shown(value: Option<&Value>) -> Option<String> {
-    let value = value.filter(|value| !crate::library::reader::blank(value))?;
-    Some(crate::library::reader::display_value(value))
+    crate::library::reader::shown(value?)
 }
 
 fn stat(entry: &splat::content::Entry, name: &str) -> Option<String> {

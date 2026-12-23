@@ -263,7 +263,7 @@ pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElemen
                 .into_any_element();
         }
         if let Some(spell) = &card.spell {
-            let facts = kit::spell::facts(spell, |_| None);
+            let facts = kit::spell::facts(spell);
             let words = room.preview(&spell.description);
             return column.child(facts).child(words).into_any_element();
         }

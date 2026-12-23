@@ -525,6 +525,11 @@ pub fn flush_line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     action_line(actions.into_iter().map(Button::flush))
 }
 
+/// `flush_line` for quiet controls that are not all buttons: the first starts at the text edge.
+pub fn flush_row(row: gpui::Div) -> gpui::Div {
+    row.ml(-S)
+}
+
 pub fn inline_line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
     wrapping_row()
         .gap(S)

@@ -19,8 +19,8 @@ pub(super) enum Part {
     Identity(SharedString),
     Facts(Vec<(String, String)>),
     Heading(SharedString),
+    Help(SharedString),
     Prose(SharedString),
-    Spell(reader::SpellDisplay),
     Sections(SharedString),
     Rules(Prose),
 }
@@ -29,7 +29,6 @@ impl Part {
     fn prose(&self) -> Option<&str> {
         match self {
             Self::Prose(text) | Self::Sections(text) => Some(text),
-            Self::Spell(spell) => Some(&spell.description),
             _ => None,
         }
     }
@@ -101,10 +100,6 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> LibraryWidt
     for to in splits.into_iter().chain([length]) {
         let text = words[from..to].trim_end().to_owned();
         columns.push(match &parts[at] {
-            Part::Spell(spell) if from == 0 => Part::Spell(reader::SpellDisplay {
-                description: text.into(),
-                ..spell.clone()
-            }),
             Part::Sections(_) => Part::Sections(text.into()),
             _ => Part::Prose(text.into()),
         });
@@ -152,23 +147,32 @@ pub(super) fn plan(
         .map(|body| presentation::reading_sections(body, ""));
     let sections = clean.as_deref().unwrap_or(sections);
     if let Some(entry) = entry {
-        if let Some(summary) = reader::item_summary_parts(entry) {
-            if !summary.identity.is_empty() {
-                parts.push(Part::Identity(summary.identity.into()));
+        let casting = entry.fields.get("splat_spell");
+        let head = match reader::item_summary(entry) {
+            Some(item) => Some((item.identity, item.facts, item.from_book)),
+            None => casting.map(|casting| {
+                let identity = reader::spell_identity(casting);
+                (identity, reader::spell_facts(casting), false)
+            }),
+        };
+        if let Some((identity, facts, from_book)) = head {
+            if !identity.is_empty() {
+                parts.push(Part::Identity(identity.into()));
             }
-            parts.push(Part::Facts(summary.facts));
-            parts.push(Part::Facts(summary.details));
+            parts.push(Part::Facts(facts));
+            if from_book {
+                let words = "The sheet has fewer facts. The rest are from the rule book.";
+                parts.push(Part::Help(words.into()));
+            }
         }
         let (facts, completion) = reader::preparation_parts(entry);
         parts.push(Part::Facts(facts));
         parts.extend(completion.map(|mode| Part::Facts(vec![("Completion".into(), mode)])));
     }
-    let mut spell = entry
-        .and_then(Entry::spell)
-        .map(|spell| Part::Spell(reader::SpellDisplay::new(&spell, builtin)));
-    if !sections.iter().any(|s| is_description(&s.title)) {
-        parts.extend(spell.take());
-    }
+    let mut description = entry.and_then(Entry::spell).map(|spell| {
+        let words = reader::SpellDisplay::new(&spell, builtin).description;
+        Part::Prose(SharedString::from(words))
+    });
     let mut run = String::new();
     let flush = |parts: &mut Vec<Part>, run: &mut String| {
         if !run.is_empty() {
@@ -177,10 +181,10 @@ pub(super) fn plan(
     };
     for section in sections {
         if is_description(&section.title)
-            && let Some(display) = spell.take()
+            && let Some(words) = description.take()
         {
             flush(&mut parts, &mut run);
-            parts.push(display);
+            parts.push(words);
             continue;
         }
         let source = section.title == "Source text";
@@ -222,7 +226,10 @@ pub(super) fn draw(
     for part in parts {
         match part {
             Part::NextColumn => splits.push(out.items.len()),
-            Part::Identity(words) => out.push(identity(words.clone())),
+            Part::Identity(words) => {
+                let mark = out.fact_mark(|| words.to_string());
+                out.push(identity(words.clone()).relative().children(mark));
+            }
             Part::Facts(rows) if rows.is_empty() => {}
             Part::Facts(rows) => {
                 let rows: Vec<_> = rows
@@ -235,18 +242,8 @@ pub(super) fn draw(
                 super::combat::section(out, title);
                 out.section_heading(title.clone(), at_top && out.items.len() == start);
             }
+            Part::Help(words) => out.push(super::parts::help(words.clone())),
             Part::Prose(text) => out.prose(text),
-            Part::Spell(spell) => {
-                let id = out.next_id("spell");
-                let (facts, document) =
-                    kit::spell::parts(id, spell, |words| out.fact_mark(|| words.to_owned()));
-                if !spell.facts.is_empty() {
-                    out.push(facts.pb(S));
-                }
-                if !spell.description.is_empty() {
-                    out.items.push(out.document_of(document));
-                }
-            }
             Part::Sections(text) => out.sections(text),
             Part::Rules(prose) => draw_prose(out, prose, &mut spells),
         }

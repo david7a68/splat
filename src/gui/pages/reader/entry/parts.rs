@@ -99,5 +99,10 @@ pub fn stat_detail(
 pub(super) fn fact(out: &mut super::Out<'_>, label: &str, value: impl Into<SharedString>) -> Div {
     let value = value.into();
     let mark = out.fact_mark(|| format!("{label} {value}"));
-    detail(label, value, out.window).relative().children(mark)
+    let color = match label {
+        "Classes" => colors().muted,
+        _ => colors().text,
+    };
+    let row = stat_detail(label, value, color, out.window);
+    row.relative().children(mark)
 }

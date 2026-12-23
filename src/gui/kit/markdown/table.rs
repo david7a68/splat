@@ -168,6 +168,8 @@ pub(super) struct Laid {
     heights: Vec<Pixels>,
     pub scrolls: bool,
     slot: Pixels,
+    /// The table has no headings, so its first row is the one after them.
+    headless: bool,
 }
 
 fn role(row: usize) -> Type {
@@ -266,6 +268,9 @@ pub(super) fn lay_out(
     };
     let heights = (0..table.rows.len()).map(height).collect();
     let width = sum(&widths) + gaps;
+    let headless = !edit
+        && table.rolls.is_none()
+        && (0..count).all(|column| table.text(0, column).trim().is_empty());
     Laid {
         grid,
         width,
@@ -273,6 +278,7 @@ pub(super) fn lay_out(
         heights,
         scrolls: width > available,
         slot,
+        headless,
     }
 }
 
@@ -448,15 +454,18 @@ pub(super) fn draw(
             .border_color(c.hairline)
             .when(matched(row), |line| line.bg(c.selected))
     };
-    let rows = 0..table.rows.len();
+    let rows = usize::from(laid.headless)..table.rows.len();
     // The scroll bar has its own room below the last row.
     let when = |on: bool, size: Pixels| if on { size } else { px(0.0) };
     let bar = when(laid.scrolls, SCROLL_BAR_WIDTH + XS);
     let body = if laid.scrolls {
         let room = bar + when(editing.is_some(), MIN_TARGET);
         let mut half = |columns: Range<usize>| {
-            let header = row(0, columns.clone()).into_any_element();
-            let rows = rows.clone().skip(1).map(|at| row(at, columns.clone()));
+            let header = match laid.headless {
+                true => div().into_any_element(),
+                false => row(0, columns.clone()).into_any_element(),
+            };
+            let rows = (1..rows.end).map(|at| row(at, columns.clone()));
             let rows = v_flex()
                 .children(rows.collect::<Vec<_>>())
                 .into_any_element();
