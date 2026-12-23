@@ -335,7 +335,7 @@ fn apostrophe_values(front: &str) -> Vec<Range<usize>> {
                 }
                 (Some(_), _) => {}
                 (None, '#') if before.is_whitespace() => break,
-                (None, '\'' | '"') if starts => open = Some((c, at + i)),
+                (None, '\'' | '"') if starts => (open, word) = (Some((c, at + i)), i),
                 (None, '[' | '{') if starts => depth += 1,
                 (None, ']' | '}') if depth > 0 => (depth, starts) = (depth - 1, false),
                 (None, ',') if depth > 0 => starts = true,

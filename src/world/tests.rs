@@ -1487,7 +1487,8 @@ fn a_rename_takes_the_facts_that_lead_to_the_note_and_leaves_a_link_with_two_ans
 #[test]
 fn a_rename_follows_the_fact_that_splat_wrote_for_a_name_with_an_apostrophe() {
     let night = "Sessions/12.md";
-    let met = "---\nsession_id: x\nnpc: '[[Smith''s Rest]]'\n---\nRain.\n";
+    let met = "---\nsession_id: x\nnpc: '[[Smith''s Rest]]'\nvisits:\n  - \"on\": Monday\n    \
+               place: '[[Smith''s Rest]]'\n---\nRain.\n";
     let mut desk = Desk::hob(&[&NEAR[..], &[(night, met)]].concat());
     let session = desk.index.at_path(night).unwrap();
     assert_eq!(desk.index.items[session].note_role(), Some(Role::Session));

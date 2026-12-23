@@ -960,9 +960,11 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         "Road.md",
         road.replacen("---\n", "---\nby: '[[Smith''s Oath]]'\n", 1),
     );
+    bench.write("Ash.md", rule("Smith's Oath"));
     bench.watch();
     let loaded = bench.library.loaded.as_ref().unwrap();
     assert_eq!(loaded.linking("Smith's Oath").len(), 1);
+    assert_eq!(loaded.users_of(bench.at("Ash.md")).links, ["Road"]);
 }
 
 #[test]
