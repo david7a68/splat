@@ -63,6 +63,39 @@ to them, and to no stricter bar.
   both versions, name the file. C: it needs two faults at once, a race of milliseconds, or input that no
   DM types. Write no code and no test for it, and remove such code when you find it.
 
+## Risk-based defect triage
+
+Use the shared `defect-triage` skill when ranking UX findings or reviewing product faults.
+Apply the classes below first. Use a DM's preparation or play session as the work period.
+State the mode and cutoff. Combine reports of the same effect on the same task. Keep separate
+ratings for different effects of a shared control.
+
+- **A** always blocks. Protect the DM’s words even if the fault is rare or predates the change.
+- **B** covers wrong results and friction the DM can encounter. In a review apply the cutoff
+  to faults the change introduces, makes worse or claims to fix. Report unrelated existing
+  faults separately. In an audit include existing faults across the requested workflows.
+- **C** stays out of triage. Follow [Data integrity](#data-integrity).
+
+If the skill is unavailable, multiply **occurrence × damage × recovery difficulty**.
+Block an affected change at **≤4 in normal development (default) and ≤8 in polish**.
+Any zero blocks, even minor friction every session.
+
+| Score | Occurrence | Damage | Recovery difficulty |
+| ---: | --- | --- | --- |
+| 0 | Every session | Loss of the DM’s work | Recovery is impossible |
+| 1 | Often | Significant error, wrong target or blocked task | Hard to notice or correct |
+| 2 | Sometimes | Interrupts the task or forces a workaround | Takes several steps |
+| 4 | Rare | Minor inconvenience or visual flaw | An obvious retry or Undo suffices, or no action is needed |
+
+Reproduce the fault or trace it in the source. Record the factors, product, reason and decision.
+Keep uncertainty out of the arithmetic. State any uncertain assumption and plausible alternative
+score. Only when the alternative changes the decision does the lead need an independent rating
+of the disputed factor. Record why the lead chose the final rating.
+
+Track deferred faults in issues with the steps and the effect on the DM. Prioritize a score
+of 8 for polish, plan improvements at 16 and keep 32 and 64 in the backlog. The cutoff does
+not waive a task requirement or a required check.
+
 ## What Splat is built for
 
 Use these to decide what a design must cover and what a review may ask for.
