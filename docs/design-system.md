@@ -914,14 +914,17 @@ with earlier ones under **N older results**. A refusal belongs to the open objec
 other actions, such as `Update N links`. Closing a message leaves its step available from the keyboard.
 
 **Undo.** The button says `Undo`. Its name and hint give the full action, such as `Undo delete Ash Wolf`.
-A button takes back its own change. If it takes back an earlier swap, Ctrl+Z reverses the button press.
-A step that fails leaves the key order.
+A button takes back its own change. For a swap, Ctrl+Z reverses the button press. Its name includes
+the action the button took back. A scene task also names its scene. Check that one scene and one
+task still match before changing the note. A step that fails leaves the key order.
 Keep the reason with the result and its Undo until dismissed. Check the object, dependencies and drafts
 before writing. Keep later words. An action with no Undo asks first.
 
 **Ctrl+Z** takes back the latest action across all pages. **Ctrl+Shift+Z** puts it back. A new action
 ends Redo. If its page or panel is hidden, the first press names the action and page. Press again
-to act. A plan shows the steps of its own session. Other input cancels this choice. Holding the key
+to act. Inventory counts and package changes wait for a reply. From another page the key says where
+to undo them. The next press goes to the older change. A plan shows the steps of its own session.
+Other input cancels this choice. Holding the key
 acts once. A text field, note editor or Find field keeps its own keys. On Run, a running fight
 has both keys to itself. In setup, after the fight and from the strip, its steps take their place
 among all changes. The strip shows only the turn it can undo. A dialog takes neither key.

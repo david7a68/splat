@@ -14,6 +14,29 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 impl Shell {
+    pub(crate) fn add_day_to_undo(&mut self) -> String {
+        self.update_app(|app| {
+            let event = app.timeline.add(crate::timeline::Kind::Day, None);
+            app.timeline
+                .record_added(&event, None, &app.encounters.saved_runs());
+            event
+        })
+    }
+
+    #[track_caller]
+    pub(crate) fn skip_hidden_write(&mut self, event: &str, page: &str) {
+        let back = self.page();
+        self.click("id:nav-Timeline");
+        self.press("ctrl-z");
+        self.expect_contains(&format!("Go to {page} to undo."));
+        assert!(self.read_app(|app| app.timeline.position(event).is_some()));
+        self.press("ctrl-z");
+        assert!(self.read_app(|app| app.timeline.position(event).is_none()
+            && !app.campaign_content.applying()
+            && !app.party.reader.inventory.writing()));
+        self.click(back.name());
+    }
+
     pub(crate) fn expect_primary(&mut self, label: &str) {
         self.settle();
         let primaries: Vec<_> = kit::probe::names()

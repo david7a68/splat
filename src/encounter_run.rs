@@ -3854,6 +3854,174 @@ mod tests {
     }
 
     #[test]
+    fn keys_and_buttons_name_the_change_they_move() {
+        use crate::design::{Acts, ResultOrder, acts};
+        #[derive(Default)]
+        struct Page {
+            acts: Acts<Self>,
+            value: bool,
+            waiting: Option<ResultOrder>,
+        }
+        impl Page {
+            fn finish(&mut self) {
+                if let Some(id) = self.waiting.take() {
+                    for redo in [false, true] {
+                        assert_ne!(self.acts.next(redo).map(|a| a.0), Some(id));
+                    }
+                    self.value = !self.value;
+                    assert!(self.acts.answered(id, None));
+                }
+            }
+        }
+        enum Change {
+            Swap,
+            Once,
+            Fight(Command),
+            Late,
+        }
+        use Change::*;
+        let loot = Command::Loot(vec![loot::LootRoll {
+            place: loot::place("encounter", 1),
+            owner: "Ambush".into(),
+            roll: gems("gems", None, "Ruby"),
+            times: 1,
+        }]);
+        for (kind, name) in [
+            (Swap, "set"),
+            (Once, "remove"),
+            (Fight(Command::Next), "next turn"),
+            (Fight(Command::Damage(1, 5)), "5 damage to Guard 2"),
+            (Fight(loot), "loot roll on gems"),
+            (Late, "count"),
+        ] {
+            let mut run = started();
+            if matches!(kind, Fight(Command::Loot(_))) {
+                run.play(Command::End("Won".into()));
+            }
+            run.steps.clear();
+            let mut page = Page::default();
+            let mut other = Page::default();
+            let button = format!("Undo: {name}");
+            let apply = |run: &mut Run, page: &mut Page| {
+                if let Fight(command) = &kind {
+                    run.play(command.clone());
+                    return;
+                }
+                page.value = true;
+                if matches!(kind, Once) {
+                    page.acts.done(name, name, &button, |p| {
+                        p.value = false;
+                        Ok(())
+                    });
+                } else {
+                    let id = ResultOrder::step();
+                    let late = matches!(kind, Late);
+                    page.acts.swap_at(id, name, name, &button, move |p| {
+                        if late {
+                            p.acts.wait(id);
+                            p.waiting = Some(id);
+                        } else {
+                            p.value = !p.value;
+                        }
+                        Ok(())
+                    });
+                }
+            };
+            let state = |run: &Run, page: &Page| (json(run), page.value);
+            let before = state(&run, &page);
+            apply(&mut run, &mut page);
+            let after = state(&run, &page);
+            assert_ne!(before, after, "{name}");
+            // Compare the two pages in exactly the order the key sees them.
+            let key =
+                |run: &mut Run, page: &mut Page, other: &mut Page, redo, expected: Option<&str>| {
+                    let here = match kind {
+                        Fight(_) => run.next_action(redo),
+                        _ => page.acts.next(redo).map(|(id, words, _)| (id, words)),
+                    };
+                    let there = other
+                        .acts
+                        .next(redo)
+                        .map(|(id, words, _)| (id, words, true));
+                    let choices = here
+                        .map(|(id, words)| (id, words, false))
+                        .into_iter()
+                        .chain(there);
+                    let next = ResultOrder::pick(choices, redo, |s| s.0);
+                    assert_eq!(next.map(|s| s.1), expected, "{name}, redo {redo}");
+                    if let Some((id, _, away)) = next {
+                        let why = if away {
+                            acts::travel(other, |p| &mut p.acts, id, true)
+                        } else if matches!(kind, Fight(_)) {
+                            run.take_action(id)
+                        } else {
+                            acts::travel(page, |p| &mut p.acts, id, true)
+                        };
+                        assert_eq!(why, None, "{name}");
+                        page.finish();
+                    }
+                };
+            key(&mut run, &mut page, &mut other, false, Some(name));
+            assert_eq!(state(&run, &page), before, "{name}");
+            let once = matches!(kind, Once);
+            key(
+                &mut run,
+                &mut page,
+                &mut other,
+                true,
+                (!once).then_some(name),
+            );
+            if once {
+                assert_eq!(state(&run, &page), before);
+                apply(&mut run, &mut page);
+            }
+            assert_eq!(state(&run, &page), after, "{name}");
+
+            for branch in [false, true] {
+                other.value = true;
+                other.acts.swap("day", "day", "Undo day", |p| {
+                    p.value = !p.value;
+                    Ok(())
+                });
+                if matches!(kind, Fight(_)) {
+                    assert_eq!(run.undo_label(), button);
+                    run.undo_button();
+                } else {
+                    let act = page.acts.of(name).unwrap();
+                    assert_eq!(act.undo.as_ref(), Some(&button));
+                    let id = act.id;
+                    assert_eq!(acts::undo(&mut page, |p| &mut p.acts, id), None);
+                    page.finish();
+                }
+                assert_eq!(state(&run, &page), before, "{name}");
+                assert!(other.value);
+                if branch {
+                    apply(&mut run, &mut page);
+                    assert_eq!(state(&run, &page), after, "{name}");
+                    key(&mut run, &mut page, &mut other, false, Some(name));
+                    assert_eq!(state(&run, &page), before, "{name}");
+                    assert!(other.value);
+                }
+                if !once {
+                    key(&mut run, &mut page, &mut other, false, Some(&button));
+                    assert_eq!(state(&run, &page), after, "{name}");
+                    assert!(other.value);
+                }
+                key(&mut run, &mut page, &mut other, false, Some("day"));
+                assert!(!other.value);
+                assert_eq!(
+                    &state(&run, &page),
+                    if once { &before } else { &after },
+                    "{name}"
+                );
+                if once && !branch {
+                    apply(&mut run, &mut page);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn loot_rolls_after_the_end_and_keeps_each_lines_results_apart() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = run();

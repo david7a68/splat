@@ -419,8 +419,7 @@ fn the_starter_grid_is_ready_to_write() {
     shell.press("ctrl-z");
     shell.expect_session_words(note, "the tick is the latest step");
     shell.press("ctrl-shift-z");
-    let undo = "Undo task “Warn the clerk.” in “At the pier”";
-    shell.click(undo);
+    shell.click_starting("Undo task");
     shell.expect_session_words(note, "and its Undo");
     let other = "## At sea\n\n- [x] Warn the clerk.\n";
     let both = format!("{note}\n\n{other}");
@@ -432,9 +431,10 @@ fn the_starter_grid_is_ready_to_write() {
     ] {
         let words = changed.clone();
         shell.update_and_notify(move |root| root.app.sessions.gv_note_set(&words));
-        shell.click(undo);
+        shell.click_starting("Undo task");
         shell.expect_session_words(&changed, "a different scene or two tasks leave both alone");
     }
+    shell.expect_unclipped("Undo task “Warn the clerk.” in “At the pier”");
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(note));
     shell.press("ctrl-shift-j");
     shell.type_text(" Late.");

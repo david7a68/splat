@@ -1836,6 +1836,7 @@ fn shared_inventory_changes() {
     );
     shell.click("Filter party inventory");
     shell.click("id:inventory-row-11");
+    let day = shell.add_day_to_undo();
     shell.replace_in("Hempen rope count in Loose items", "4");
     shell.press("enter");
     count_goes(&mut shell, "Set Hempen rope in Loose items to 4.");
@@ -1843,6 +1844,13 @@ fn shared_inventory_changes() {
     shell.click("Refresh party");
     shell.settle();
     assert_eq!(shell.read_app(first), 4);
+    shell.update_app(|app| app.party.reader.inventory.error = Some("Lost connection.".into()));
+    shell.skip_hidden_write(&day, "Party");
+    assert_eq!(shell.read_app(first), 4);
+    shell.press("ctrl-z");
+    shell.expect_contains("Refresh the party to check the inventory.");
+    assert!(!shell.read_app(|app| app.party.reader.inventory.writing()));
+    shell.update_app(|app| app.party.reader.inventory.error = None);
     shell.click("Undo set Hempen rope");
     count_goes(&mut shell, "Set Hempen rope in Loose items to 5.");
     assert_eq!(shell.read_app(first), 5, "Undo puts the count back");

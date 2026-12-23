@@ -785,6 +785,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
         "the strip can undo a turn"
     );
     shell.press("ctrl-shift-z ctrl-shift-z");
+    let day = shell.add_day_to_undo();
     shell.click("id:run-strip-undo");
     assert_eq!(turn(&mut shell).unwrap(), current);
     shell.press("ctrl-z");
@@ -792,6 +793,7 @@ fn the_strip_runs_the_fight_from_other_pages() {
     assert_eq!(turn(&mut shell).unwrap(), current);
     shell.press("ctrl-z");
     assert_ne!(turn(&mut shell).unwrap(), current);
+    assert!(shell.read_app(|app| app.timeline.position(&day).is_some()));
     shell.click("id:run-strip-undo");
     assert!(shell.read_run(|run| !run.rows()[at].conditions.is_empty()));
     connected(&mut shell);
