@@ -774,12 +774,10 @@ impl Board {
 
     fn record(&mut self, act: FileAct, (did, verb): (&str, &str), object: &str) {
         self.receipt = Receipt::watch(&self.path);
-        let more = match (verb, object) {
-            ("add", "card") => " Undo keeps the note.",
-            ("create", _) if act.files().len() == 2 => {
-                " Undo restores the text card and removes the note."
-            }
-            _ => "",
+        let more = if (verb, object) == ("add", "card") {
+            " Undo keeps the note."
+        } else {
+            ""
         };
         self.wrote = Some(Wrote {
             act: Arc::new(act),
@@ -871,7 +869,7 @@ impl Board {
             Some(self.bytes.clone()),
             layout,
             ("Created", "create"),
-            file,
+            crate::world::files::path_and_stem(file).1,
             Some(note),
         )
     }

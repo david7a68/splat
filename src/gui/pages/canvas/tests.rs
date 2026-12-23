@@ -695,7 +695,13 @@ fn obsidian_canvas_layout() {
                 serde_json::from_str::<serde_json::Value>(&read(shell, BOARD)).unwrap(),
                 expected
             );
-            shell.expect_unclipped("Canvas card Midnight");
+            let midnight = shell.expect_unclipped("Canvas card Midnight");
+            let words = shell.expect_text(Query::from("The tide turns at midnight."));
+            assert!(
+                midnight.contains(&words.center()),
+                "the converted card still shows its words"
+            );
+            shell.expect_words("Created Midnight.");
             shell.capture_step("world-canvas-text__converted");
             shell.press("ctrl-z");
             assert_eq!(read(shell, BOARD), original);

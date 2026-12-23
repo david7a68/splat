@@ -1233,8 +1233,19 @@ fn render_card(
         let inset = inset
             .min(((rect.size.width - theme::MIN_TARGET) / 2. - theme::FOCUS_WIDTH).max(px(0.)));
         frame = frame.px(inset).child(header);
-        if rect.size.height >= Density::Read.control() + Type::Small.line_px() + S {
-            frame = frame.children(kind.map(|name| kit::secondary_text(name).truncate()));
+        let mut room = rect.size.height - theme::FOCUS_WIDTH * 2. - Density::Read.control() - XS;
+        if let Some(name) = kind
+            && room >= Type::Small.line_px()
+        {
+            frame = frame.child(kit::secondary_text(name).truncate());
+            room -= Type::Small.line_px() + XS;
+        }
+        let width = rect.size.width - (inset + theme::FOCUS_WIDTH) * 2.;
+        if let Some(at) = drawn.note
+            && width >= geometry::minimum()
+            && room >= Type::Prose.line_px()
+        {
+            frame = frame.child(super::note::preview(root, at, (width, room), None, window));
         }
         let frame = frame.children(reveal.then(shown));
         return kit::target(frame, format!("Canvas card {}", drawn.title)).into_any_element();

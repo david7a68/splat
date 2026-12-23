@@ -2093,7 +2093,8 @@ and **Done** or Escape returns to the title. The card owns its place and its arr
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
 **JSON Canvas.** Draw each item at its saved position and size. If the fields leave fewer
-than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
+than four lines for the editor, or a file card is narrow, show its title and type, then as many
+whole lines of the note as fit. Enter opens the note in World.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
 their contents. Keep web links, pictures, other files and references to part of a note at every zoom. They have no note
