@@ -404,7 +404,9 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
         ruled: rest == Rest::BOTH[0],
         ..Control::new(party_label(root, rest), "", ask(rest, Who::Party, key))
     });
-    let open: RowAct = Rc::new(move |root, _, cx| party::open_member(root, member.clone(), cx));
+    let open: RowAct = Rc::new(move |root, _, cx| {
+        party::open_member(root, member.clone(), cx);
+    });
     RowContent {
         hover: Some(hover),
         asides: asides.unwrap_or_default(),

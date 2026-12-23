@@ -49,6 +49,7 @@ impl Host for super::SplatRoot {
 #[derive(Default)]
 pub(crate) struct Gallery {
     page: usize,
+    return_to_controls: bool,
     layouts: layouts::Samples,
     receipt: Option<gpui::SharedString>,
     pub name: String,
@@ -146,6 +147,8 @@ impl<V: Host> kit::PickerSource<V> for Fights {
         keys.iter()
             .copied()
             .map(|key| {
+                // These fights have a path detail. For a folder or number that is
+                // part of the title, use Detail::Suffix so a long title cannot hide it.
                 let (words, detail) = fight(key);
                 kit::PickerRow {
                     key,
@@ -241,7 +244,10 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
     gallery
         .dialog_origin
         .show((), gallery.dialog, &page, window, cx);
+    kit::pane_step::settle(&page, window, cx);
     let page = root.gallery().page;
+    // For a long list shown in a picker, keep this scope and register tabs::menu_row
+    // with the count, chosen index and same handler. Canvas does this at narrow widths.
     let tabs = kit::Segmented::new("g-pages", ["Controls", "List and editor"], page).on_select(
         kit::on_edit(cx, |root, at: &usize| root.gallery_mut().page = *at),
     );
@@ -273,8 +279,9 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
     }
     let header = header.draw(root.room(window, cx), window, cx);
     let body = if page == 0 {
-        controls(root.gallery(), window, cx)
+        controls(root.gallery_mut(), window, cx)
     } else {
+        root.gallery_mut().return_to_controls = true;
         layouts::editor(root, cx)
     };
     kit::tabs::scope(v_flex().size_full(), "g-pages")
@@ -287,11 +294,21 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .child(div().flex_1().min_h_0().child(body))
 }
 
-fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
+fn controls<V: Host>(
+    gallery: &mut Gallery,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let row = || wrapping_row().gap(theme::S);
 
+    let start = kit::focus::own_stop(&"g-primary".into(), window, cx);
+    if std::mem::take(&mut gallery.return_to_controls) {
+        kit::focus::restore_if_visible(&start, window, cx);
+    }
     let buttons = kit::button::inline_line([
-        kit::Button::primary("g-primary", "Start fight").on_click(press(cx, "Start fight")),
+        kit::Button::primary("g-primary", "Start fight")
+            .track(&start)
+            .on_click(press(cx, "Start fight")),
         kit::Button::secondary("g-key", "Save")
             .key("Ctrl+S")
             .on_click(press(cx, "Save")),
@@ -411,6 +428,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     };
     let choices = row()
         .child(
+            // A popup blocks pane steps. For actions that stay beside a selection,
+            // use menu::floating_bar instead, as on a canvas.
             kit::MenuButton::new(
                 "g-menu",
                 kit::Button::quiet("g-menu-button", "Packages").icon(icons::DOWN),
@@ -542,6 +561,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .child(kit::body_text(
                     "“Ash Exposure” in the Ashen Marches package has unsaved changes.",
                 ))
+                .lead(kit::Button::quiet("g-compare", "Compare").on_click(close("Compare")))
                 .action(
                     kit::Button::destructive("g-discard", "Close and lose changes")
                         .on_click(close("Discard")),

@@ -301,6 +301,20 @@ impl<W: ?Sized> Acts<W> {
         }
     }
 
+    /// More words for the newest line, if that is the result of `object`.
+    pub fn add_words(&mut self, object: &str, words: &str) -> bool {
+        let newest = self.newest_first().next();
+        let newest = newest.filter(|act| act.object == object && !act.dismissed);
+        let Some(id) = newest.map(|act| act.id) else {
+            return false;
+        };
+        let mut acts = self.here.iter_mut();
+        if let Some(act) = acts.find(|act| act.id == id && !act.words.ends_with(words)) {
+            act.words = format!("{} {words}", act.words);
+        }
+        true
+    }
+
     /// Take the button off the result of `object`.
     pub fn withdraw(&mut self, object: &str, label: &str) {
         if let Some(act) = self.here.iter_mut().find(|act| act.object == object) {

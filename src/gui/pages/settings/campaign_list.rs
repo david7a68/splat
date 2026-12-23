@@ -248,13 +248,19 @@ pub(crate) fn campaign_form(
         }));
     let reason = locked.or(c.form_reason_words());
     let form_owner = c.import_id().unwrap_or(&owner);
-    let mut form = kit::v_flex()
-        .id(ElementId::Name(
-            format!("campaign-form-{form_owner}").into(),
-        ))
-        .w_full()
-        .max_w(FORM_WIDTH)
-        .pt(XS);
+    let scope = editing.map(|_| super::super::save::scope(CampaignDetails));
+    let mut form = if !c.all().is_empty() || c.import_open() {
+        let leave = kit::on_act(cx, |root| root.app.campaigns.leave_form());
+        kit::pane_step::form(scope.unwrap_or_default(), leave)
+    } else {
+        kit::v_flex()
+    }
+    .id(ElementId::Name(
+        format!("campaign-form-{form_owner}").into(),
+    ))
+    .w_full()
+    .max_w(FORM_WIDTH)
+    .pt(XS);
     let mut actions = None;
     if editing.is_some() {
         let state = crate::design::Save {
@@ -267,10 +273,7 @@ pub(crate) fn campaign_form(
             .on_save(kit::clicked(cx, commit))
             .on_discard(kit::clicked(cx, |r| r.app.campaigns.discard_details()))
             .on_cancel(kit::clicked(cx, |r| r.app.campaigns.cancel_form()));
-        form = form
-            .key_context(super::super::save::scope(CampaignDetails))
-            .child(save)
-            .child(kit::gap(S));
+        form = form.child(save).child(kit::gap(S));
     } else {
         let action = c.add_action();
         let remote = c.import_id().map(str::to_owned);

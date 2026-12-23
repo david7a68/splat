@@ -5,9 +5,10 @@
 )]
 use super::facts::Fact;
 use super::*;
-use crate::content_workspace::{CampaignDocument, Catalogue, note_id, patch_fields};
+use crate::content_workspace::{CampaignDocument, Catalogue, CopySource, note_id, patch_fields};
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::Drafts;
+use splat_content_ui::copy_dialog::{CopyDialog, destinations};
 use splat_content_ui::persistence::Campaign;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -125,6 +126,32 @@ impl Bench {
         let draft = format!("{}\n{words}\n", self.library.draft_text());
         self.library.edit_draft(&draft);
         draft
+    }
+
+    fn source(&self, path: &str) -> CopySource {
+        let text = self.read(path);
+        CopySource {
+            entry: Entry::parse(path, &text).unwrap(),
+            text,
+            root: Some(self.module.path.clone()),
+            campaign: None,
+        }
+    }
+
+    /// Copy the entry into the open campaign, as the dialog does.
+    fn copy(&mut self, source: CopySource, name: &str) {
+        let mut dialog = CopyDialog::new(source, &self.campaigns, &self.ctx);
+        name.clone_into(&mut dialog.name);
+        dialog.destination = Some((true, self.campaign.id));
+        let places = destinations(&self.campaigns);
+        while dialog.prepare(&places).is_some() {
+            std::thread::yield_now();
+        }
+        let copied = dialog.create(&self.campaigns).expect("the copy");
+        let root = copied.root.clone();
+        let campaign = self.campaigns.active_id();
+        self.library.copy_made(copied, campaign);
+        self.library.refresh_destination(&root);
     }
 
     fn undos(&self) -> Vec<&str> {
@@ -528,7 +555,7 @@ fn a_link_or_the_history_opens_beside_a_draft() {
     let routes: [fn(&mut Bench, usize, &Place); 3] = [
         |b, _, place| assert!(!b.library.open_place(place)),
         |b, at, _| _ = b.library.open_link(at),
-        |b, at, _| b.library.press(at),
+        |b, at, _| _ = b.library.press(at),
     ];
     for route in routes {
         route(&mut bench, ash, &place);
@@ -538,10 +565,216 @@ fn a_link_or_the_history_opens_beside_a_draft() {
         assert_eq!(peek, Some(id), "the entry opens in Lookup");
         bench.library.take_peek();
     }
-    bench.library.edit_copy(id);
+    bench.library.edit_copy(id, Some(bench.campaign.id));
     bench.frame();
     assert_eq!(bench.library.draft_text(), draft);
     assert!(bench.refusal().is_some());
+}
+
+#[test]
+fn an_entry_that_the_list_did_not_open_follows_one_rule() {
+    fn new_cedar(b: &mut Bench) {
+        b.library.open_new_entry();
+        b.library.edit_new_entry(|form| {
+            form.set_kind("spell");
+            form.name = "Cedar".into();
+        });
+    }
+    // A way, its act and its result. An entry with a result opens in the editor.
+    type Way = (&'static str, fn(&mut Bench), Option<&'static str>);
+    let ways: [Way; 4] = [
+        (
+            "Create entry",
+            |b| {
+                new_cedar(b);
+                b.library.create_entry(&b.campaigns);
+            },
+            Some("Created “Cedar”."),
+        ),
+        (
+            "Copy",
+            |b| b.copy(b.source("Ash.md"), "Cedar"),
+            Some("Copied “Cedar” to Marches/Spells."),
+        ),
+        (
+            "Open it",
+            |b| {
+                new_cedar(b);
+                b.library.open_taken(&b.campaigns);
+                assert!(b.library.entry_draft(), "the form waits as a draft");
+            },
+            None,
+        ),
+        (
+            "A link",
+            |b| {
+                let at = b.at("Spells/Cedar.md");
+                b.library.open_link(at);
+            },
+            None,
+        ),
+    ];
+    let mut third = Filter::default();
+    third.toggle(Facet::SpellLevel, "3");
+    let widened = "Splat changed the list to everything on this computer, to show";
+    for (way, act, result) in ways {
+        for state in [
+            "another kind",
+            "a search",
+            "a filter",
+            "a filter left in its kind",
+            "another source",
+            "a draft",
+        ] {
+            let case = format!("{way}, {state}");
+            let mut bench = Bench::new(&[]);
+            bench.write("Ash.md", note_text("Ash", "spell", None));
+            bench.watch();
+            let file = bench.campaign.path.join("Spells/Cedar.md");
+            if result.is_none() {
+                fs::create_dir(file.parent().unwrap()).unwrap();
+                fs::write(&file, note_text("Cedar", "spell", None)).unwrap();
+                bench.library.reload(&bench.ctx, &bench.campaigns);
+                bench.frame();
+            }
+            let before = bench.files();
+            bench.library.choose_section(Section::Items);
+            match state {
+                "a search" => bench.library.set_search("ash"),
+                "a filter" | "a filter left in its kind" => {
+                    bench.library.choose_section(Section::Spells);
+                    bench.library.set_filter(third.clone());
+                    if state != "a filter" {
+                        bench.library.choose_section(Section::Items);
+                    }
+                }
+                "another source" => bench.library.choose_scope(Scope::Builtin),
+                "a draft" => drop(bench.draft("Ash.md", "My words.")),
+                _ => {}
+            }
+            bench.frame();
+            let (view, draft) = (
+                bench.library.view.clone(),
+                bench.library.draft_text().to_owned(),
+            );
+            act(&mut bench);
+            bench.frame();
+            let newest = bench.library.acts.newest_first().next();
+            let newest = newest.map(|act| {
+                let offers: Vec<_> = act.offers.iter().map(|(label, _)| label.clone()).collect();
+                (act.words.clone(), act.undo.is_some(), offers)
+            });
+            let result = result.map(|words| (words.to_owned(), true));
+            let offers = match way {
+                "Copy" if state != "a draft" => vec!["Show the original".to_owned()],
+                _ => Vec::new(),
+            };
+            if state == "a draft" {
+                assert_eq!(bench.library.draft_text(), draft, "{case}");
+                let peek = bench.library.peek_id().is_some();
+                assert_eq!(peek, result.is_none(), "{case}: Lookup");
+                assert_eq!(bench.files() == before, way != "Copy", "{case}");
+                // The form has the reason, so the page says nothing more.
+                let result = result.filter(|_| way != "Create entry");
+                if way == "Create entry" {
+                    let why = bench.library.create_blocked(&bench.campaigns);
+                    assert_eq!(why.as_deref(), Some("Save or discard “Ash” first."));
+                }
+                let result = result.map(|(words, undo)| (words, undo, offers));
+                assert_eq!(newest, result, "{case}");
+                continue;
+            }
+            let edits = result.is_some();
+            let shown = match (result, state == "another source") {
+                (Some((words, undo)), true) => Some((format!("{words} {widened} it."), undo)),
+                (None, true) => Some((format!("{widened} Cedar."), false)),
+                (result, false) => result,
+            };
+            let shown = shown.map(|(words, undo)| (words, undo, offers));
+            assert_eq!(newest, shown, "{case}: the line that the page shows");
+            assert_eq!(bench.library.open_file(), Some(file), "{case}");
+            assert_eq!(bench.library.source, edits, "{case}");
+            assert_eq!(bench.library.focus.is_some(), edits, "{case}: the keyboard");
+            let now = &bench.library.view;
+            match state {
+                "a search" | "a filter" => {
+                    assert_eq!(*now, view, "{case}");
+                    assert_eq!(bench.library.outside(), Some("Cedar"), "{case}");
+                }
+                _ => {
+                    assert_eq!(now.section, Section::Spells, "{case}");
+                    assert!(bench.library.selected_row().is_some(), "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_later_act_ends_the_copy_that_waits_for_its_load() {
+    type Act = fn(&mut Bench);
+    let acts: [(&str, Act, &str); 8] = [
+        (
+            "a row",
+            |b| {
+                b.library.press(b.at("Birch.md"));
+            },
+            "Birch",
+        ),
+        ("the original", Bench::press_offer, "Ash"),
+        ("a search", |b| b.library.set_search("birch"), "Birch"),
+        (
+            "Open campaign entries",
+            |b| b.library.show_campaign_entries(),
+            "",
+        ),
+        ("New entry", |b| b.library.open_new_entry(), "Ash"),
+        (
+            "Manage packages",
+            |b| b.library.toggle_package_form(),
+            "Ash",
+        ),
+        (
+            "another campaign",
+            |b| {
+                let path = b.dir.path().join("other");
+                let other = Campaign::local(Uuid::new_v4(), "Other", path);
+                fs::create_dir(&other.path).unwrap();
+                CampaignDocument::save_metadata(&other, None).unwrap();
+                b.campaigns.open_for_test(&other);
+            },
+            "",
+        ),
+        (
+            "Undo",
+            |b| assert_eq!(b.undo("Undo copy Cedar to Marches/Rules"), None),
+            "Ash",
+        ),
+    ];
+    for (act, press, open) in acts {
+        let mut bench = Bench::new(&["Ash", "Birch"]);
+        bench.library.choose_scope(Scope::All);
+        bench.open("Ash.md");
+        bench.copy(bench.source("Ash.md"), "Cedar");
+        bench.library.begin(&bench.ctx, &mut bench.campaigns);
+        assert!(bench.library.loading(), "{act}");
+        press(&mut bench);
+        let form = bench.library.form;
+        bench.frame();
+        let name = bench.library.open_name();
+        assert_eq!(name.unwrap_or_default(), open, "{act}");
+        assert_eq!(bench.library.form, form, "{act}");
+        assert!(!bench.library.source, "{act}: it opens to read");
+        assert_eq!(bench.refusal(), None, "{act}");
+    }
+
+    // After a restart the DM can make a copy before the Library was on screen.
+    let mut bench = Bench::new(&["Ash"]);
+    bench.library = Library::default();
+    bench.copy(bench.source("Ash.md"), "Cedar");
+    bench.frame();
+    assert_eq!(bench.library.open_name(), Some("Cedar"));
+    assert_eq!(bench.undos(), ["Undo copy Cedar to Marches/Rules"]);
 }
 
 #[test]

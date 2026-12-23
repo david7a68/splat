@@ -298,16 +298,21 @@ encounter, you can add it to the plan.
    enable the note under **House rules in play** and save.
 3. Press Ctrl+T to open **Trackers**. Press it again to return to your
    reference or close the panel if it was closed before. Splat remembers
-   your place in Trackers. Ctrl+K takes you to the Lookup search.
+   your place in Trackers. When a notice is due, Trackers opens at the top.
+   Ctrl+K takes you to the Lookup search.
 
 If the tracker data block contains a YAML comment, the form names the file.
 Select **Open note** to make changes there. Splat leaves the whole block
 alone, even on Undo. You can still change counts and use the buttons.
 
 Use the quick actions to change a tracker. To set a value directly, select the
-value, type the number and press Enter. A tracker with `per` has one line
-per name. A value that crosses a mark raises a **Due** notice. Review the
-suggested rolls and changes. For a table with several names, Trackers shows
+value, type the number and press Enter or leave the field. Escape cancels.
+You can switch programs and come back to finish typing.
+An action that asks for an amount waits for Enter. A tracker with `per` has
+one line per name. A value that crosses a mark raises a **Due** notice.
+If you cannot see it, select **Show** at the top to clear the filter
+and go to the notice. Review the suggested rolls and changes.
+For a table with several names, Trackers shows
 who rolls next and how many rolls you made. Select **Done** to apply the checked
 changes or **Dismiss** from the menu to skip them. Undo restores your choices.
 See an [example house-rule note](design/world-examples/heralds-tournament.md).
@@ -325,7 +330,8 @@ result in Trackers or on the DM screen to record it as a Major event. You
 can edit the result in the event's Notes. Use **Undo** on a result to reverse
 that action while Splat is open. If later changes depend on it, select
 **Review delete…** to see them, then **Cancel** or **Delete together**. To remove
-an older action, open the tracker's history in its house-rule note.
+an older action, open the tracker's history in its house-rule note. Press
+Escape to return to the tracker.
 
 ## Prepare and award loot
 

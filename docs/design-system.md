@@ -193,18 +193,32 @@ Keep Ctrl+K, Ctrl+T and Ctrl+J visible in all states. Mark the open panel with t
 fill and an accent bar. A muted bar and pencil identify waiting Notes under Lookup or Trackers.
 Ctrl+J and the rail resume the selection in waiting Notes. Before a campaign opens, the rail
 and F1 explain that Ctrl+J leads to campaign setup. Trackers points to the visible form first.
-On Session, the Notes hint identifies the current session or explains what to do first. A pointer press on a page moves focus into it.
-Enter or Space on a page item keeps focus in the rail. Ctrl+Alt+1 through Ctrl+Alt+8 follow
-the page order. Ctrl+, opens Settings and moves the keyboard to the page, as these shortcuts do.
+On Session, the Notes hint identifies the current session or explains what to do first. Ctrl+Alt+1 through Ctrl+Alt+8 follow
+the page order. Ctrl+, opens Settings. Choosing a page in the rail by click, Enter or Space
+works like its shortcut. A successful switch of campaign in the rail also gives the page the keyboard.
+Return to the last control still on that page. On a first visit, start
+at the open row in the list, the document in reading mode, the first tile or the selected tab.
+When a fault replaces the page content, the home is the action of the fault that changes no file.
+Clicking empty space keeps the keyboard in place. The fight’s command area takes the
+fight keys. With Notes open, choosing a page still gives that page the keyboard. Click the
+empty page area to leave the current field and send words and Ctrl+S to the note. An input
+method keeps the keyboard while it composes text.
+
+A disclosure keeps the keyboard. Close a menu, panel or form to go back to the opener.
+In a form, Escape clears a filled search or closes a picker first. Escape again leaves the form
+from any control.
+Keep the caret and scroll position. Give a new object the keyboard. On removal, use the
+next row, then the previous one, then the main control of the empty list. Bring a row
+outside the view back into view.
 
 Ctrl+N presses the main act of the page. In a page header, that is the framed button: `Add package…`
 on Packages, `Add campaign…` in Settings. One act of a page has the key (`kit::new_key`). Its hint shows
 the key and F1 names the act. When the act is blocked, the key moves the keyboard to its button, which
 shows the reason. A page without a main act has no Ctrl+N. On Session, World, Library, Party and
 Encounters the key opens the New form. In Templates it starts a template. In Groups it starts a group.
-In World it starts a note. On Timeline it opens the menu of event kinds. Ctrl+E switches between
-`Read` and `Source` in the open Library entry. Keep a built-in entry read-only. These page
-shortcuts leave side panels and open menus or dialogs alone.
+In World it starts a note, as `Note…` in the `New` menu does, and on a canvas it adds one. On Timeline it
+opens the menu of event kinds. Ctrl+E switches between `Read` and `Source` in the open Library entry. Keep a
+built-in entry read-only. These page shortcuts leave side panels and open menus or dialogs alone.
 
 `Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard on its scroll
 area. Show the focused editor’s keys first, then the page’s own keys, `On every page`,
@@ -272,15 +286,19 @@ Read the part's doc comment and its callers. See
 | Say what an act did, with its Undo | [`kit::acts`](../src/gui/kit/acts.rs) draws the refusal, the newest result and the older ones of an `Acts` store | Register checked changes with `Acts::swap` and the store in `kit::undo_key`. A button and the key move the same step. See [Messages and results](#messages-and-results) |
 | Save a draft | [`SaveBar`](../src/gui/kit/acts.rs) draws the state, Discard or Cancel, and Save | Fill a `design::Save`. See [The save row](#the-save-row) |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/message.rs) orders the actions and asks before a write that has no Undo. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns changed lines, scrolls to the selected group and copies either side. Use `file_first` for Encounters | Supply the draft and the disk text, the risk of each choice and the checked writes |
-| Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing. After `stands_for(control)` it prefers the control whose place the form took, unless the DM was writing before | Identify the owner, the page and when the detour is open |
+| Choose where to start or continue | [`pane_step::home`, `home_action` and `request`](../src/gui/kit/pane_step.rs) give a new control priority over a return, then use the page’s first choice | Give the page’s focus handle, its action to focus an editor, or the unique ID of a new control for this draw |
+| Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing. After `stands_for(control)` it prefers the control whose place the form took, unless the DM was writing before | Identify the owner, the page and when the detour is open. Give `pane_step::form` the action for Escape after the inner control has finished |
 | Change a value where the DM reads it | [`Button::value`](../src/gui/kit/button.rs) shows words in the text colour and opens a field or a menu in their place. [`Picker::on_value`](../src/gui/kit/picker.rs) keeps a link and opens the choices under it from a small button | Draw the field at the height of the value, and close it when the keyboard leaves |
 | Find and edit a passage | [`FindBar`](../src/gui/kit/find.rs) owns the query, the options, navigation, Edit match and Replace | Which documents share the same `FindHandle` |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name. [`Copied`](../src/gui/kit/copied.rs) writes the text or the file and times the confirmation | Supply the owner and the text or file |
 | Adjust column width | [`EdgeColumn`](../src/gui/kit/edge.rs) and [`ListDetail`](../src/gui/kit/panes.rs) support drag, arrows, Home and double-click. They keep the automatic width until the edge moves | Supply a column, its natural width and its range |
+| Switch pages with tabs or a picker | [Tabs](../src/gui/kit/tabs.rs) keeps Ctrl+Tab and Ctrl+Shift+Tab in the same scope with either control | Give the row its choices, current index and action |
+| Keep actions beside a selection | [Floating bar](../src/gui/kit/menu.rs) has the same frame as a popup and keeps pane and tab keys active | Place the bar and supply its actions |
 | Offer choices from a button, a status or an icon | [`MenuButton`](../src/gui/kit/menu.rs) shows a scroll bar for a long list and brings the focused choice into view | Give stable keys, labels and any identifying details |
 | Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
 | Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
 | Add a result from a list | [`Button::row_add`](../src/gui/kit/button.rs) keeps a quiet plus and Add visible on every row | Name the target and handle the press |
+| Restore a visible control | [`focus::restore_if_visible`](../src/gui/kit/focus.rs) gives a Tab stop the keyboard only when the whole control is in view | Set the fallback focus and request the stop for one frame |
 | Focus a collapsible section | [`Section::focus`](../src/gui/kit/section.rs) reveals its heading and gives it the keyboard | Request focus for one frame. Choose whether the section opens |
 | Jump by letters | [`focus::type_ahead`](../src/gui/kit/focus.rs) goes to the row that starts with the letters typed within a second (`pr` for Prone). One letter again and again cycles through its rows. A choice, a move or another list starts a new word. It consumes unmatched letters and digits | Supply each row’s words and focus handle |
 | Record a physical roll | [`field::roll`](../src/gui/kit/field.rs) names the field and `field::roll_label` changes Roll to Use roll when filled | Supply the table or check, range, typed result and press |
@@ -316,8 +334,8 @@ Read the part's doc comment and its callers. See
 | Choose and inspect an entry | `Keys::toggle_on_space` gives Space to the box and leaves Enter and click to the row | What to tick and what to open |
 | Align a pinned save row | [`FormLayout::groups_width`](../src/gui/kit/panes/forms.rs) gives the header and groups the same width | Which form owns the row |
 | Fold a branch in a measured list | [`ListPlaces::splice`](../src/gui/kit/list_place.rs) updates the list and its saved position together | Supply the range of rows to remove and the number to insert |
-| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position | Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
-| Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision, exclusions and optional action preview |
+| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position | Name the open object with `start_at` on every draw. Use `suggest` for a ranked default, lazy `RowIds` for large searches and `set_active` to reveal a row. Pass the total to `opens_as_it_moves` to navigate beyond a preview |
+| Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision, exclusions and optional action preview. Use `Detail::Suffix` to keep a distinguishing folder or number visible |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice including any unavailable place, and destination |
 | Offer another way to create from the same search | [`create_alternate`](../src/gui/kit/picker.rs) of a `Picker` or a `Hosted` adds a choice after Create | Label and action for the typed words |
 | Keep a hint clear of a control | [`tooltip::anchored`](../src/gui/kit/tooltip.rs) handles placement and wrapping | When to show the hint |
@@ -396,7 +414,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Headings (`text`) | `group_heading(title, count, first)`, `text::group_label(words, count)`, `label(words, count)`, `heading(Type, title, first)`, `ruled_heading(title, first)`, `text::stat_heading(title)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals. `heading` takes the rank: `Section`, `Heading` for a panel or `Display` for an object’s name |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `exact_width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The widest line before wrapping |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)`, `Button::value(id, words)`, `Button::row_add(id)`, `Button::primary_when(bool, id, label)`, `Button::history(id, step, name)`, then `.icon(glyph)`, `.icon_after(glyph)`, `.name(words)`, `.hint(words)`, `.blocked(Option<reason>)`, `.selected(bool)`, `.copied(bool)`, `.key(words)`, `.key_when(words, shown)`, `.reserve_label(words)`, `.fit()`, `.compact()`, `.small()`, `.in_line()`, `.full_width()`, `.density(Density)`, `.focus_handle(&FocusHandle)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise it is the first primary that the page draws. Other candidates use a secondary border. A primary's key matches the colour of its words. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. A test finds it by its words, its `.name`, or `id:<id>` (`button::element_name`) |
-| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
+| Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)`, `create_actions(cancel, create, path)`, `create_or(cancel, create, path, instead)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. `create_actions` shows the new file's path or the reason that blocks Create. See [Buttons and actions](#buttons-and-actions) |
 | Icon button | `IconButton::new(id, glyph, name)`, `IconButton::overflow(id, name)`, `IconButton::more(id, subject)`, then the methods of `Button` | `×`, a view toggle, `⋯`; never an action that needs words. A blocked icon shows its reason on hover and keyboard focus, as a text button does. Use `more` for a row’s `⋯` and `overflow` for a named group. Reserve `IconButton::SIZE` |
 | Clipboard (`copied`) | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy |
 | File link (`file`) | `OpenFile::Show(path)` or `OpenFile::Edit(path)`, then `.link(id)`, `.footer_link(id, shown)` or `.menu_item()` | Open a file in its usual app or in Obsidian. The window checks the file when the DM presses the link |
@@ -409,20 +427,20 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.selection(cx)`, `.select(range, cx)`, `.focus(window, cx)`, `.bounds_at(byte, cx)` | An editor state that the page keeps, to read and place the caret and to write at it. `show_words` keeps the field's Undo history. `bounds_at` places a layer at a character |
 | Number (`stepper`) | `Stepper::new(id, name, value, range)`, then `.on_enter_or_leave(f)` or `.review(rejected, f)`; `.well(px).step(n).change().signed().beside().blocked(Option<reason>).on_escape(f)`; `stepper::well_for(window, digits)`, `stepper::digits(n)` | A change from the page replaces a valid number. The DM has `Decrease <name>`, a well to type in, `Increase <name>`. See [Editable numbers](#editable-numbers) |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).mixed(bool).name(words).hint(words).blocked(..).focus_handle(&FocusHandle).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. `mixed` draws a dash and reports a mixed state. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
-| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. A small exclusive choice gets no scope, because it heads nothing |
+| Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().width(px).on_select(\|&usize, window, cx\|)`, `tabs::scope(element, row_id)`, `scope_with(element, "Context", row_id)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill. Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. Tab stops once, on the chosen segment. When the choice changes, the keyboard goes to the segment that is chosen now, also when a narrow header draws the row as a drop-down. There, Left and Right choose the segment before or after and wrap. Ctrl+Tab and Ctrl+Shift+Tab step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page the scope. If a picker replaces the tabs, use `Segmented::in_menu` or register `tabs::menu_row` by count for a long list. A small exclusive choice gets no scope, because it heads nothing |
 | Menu (`menu`) | `MenuButton::new(id, Button)`, `::icon(id, IconButton)`, `::more(menu_id, trigger_id, subject)`, `::link(id, Link)`, `::status(id, StatusLink)`, then `.heading(words).item(MenuItem).items_when_open(f).match_width().in_field(TextField)`; `MenuItem::new(label)` or `::keyed(id, label)`, then `.icon(..).checked(bool).detail(words).key(words).rule_before().heading_before(words).blocked(Option<reason>).destructive().removal().on_click(f)` | `MenuItem::detail` is one muted `Small` line under the words that says what the choice is, read as part of its name; a blocked reason takes its place. `removal` puts the item last. `items_when_open` makes items from data only while the menu is open. `match_width` makes the menu at least as wide as its button. See [Menus, drop-downs and choices](#menus-drop-downs-and-choices) |
 | Popover (`menu`) | `MenuButton::popover(id, Button, content)`, `MenuButton::details(id, StatusLink, make)` | Content in a raised layer under a button or a status. As it opens, its first Tab stop takes the keyboard. `menu::starts_at(&focus, window, cx)` names another stop. Down and Up move between its Tab stops and wrap; with no other stop, they scroll it by a line. Page Up, Page Down, Home and End scroll it. A text field and a key list keep their own keys. Escape closes it and gives the keyboard back to its button |
 | Drop-down (`menu`) | `Dropdown::new(id, name, words, chosen)` or `Dropdown::keyed(id, name, rows, chosen)`, then `.placeholder(..).blocked(Option<reason>).blocked_choice(key, reason).group_at(n).command(MenuItem).trigger_label(key, label).one_line().small().width(px).density(..).focus(bool).on_select(\|&key, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings). Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs: the value, the keyboard and the press follow the key. Give equal package and campaign names distinct folder labels. A list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices come from data (`dropdown-from-data`): a new one is a reviewed raise that says what its list grows with. `small()` is only for the rail's campaign switcher |
 | Menu that code opens (`menu`) | `menu::open_popup(id, window, cx)`, then draw `LayerMenu::new(id).top(element).item(MenuItem)` or `menu::layer_for(&id, content, window, cx)` while `menu::is_open(&id, window, cx)`; `.at(point)` for a menu at the pointer; `menu::any_open`, `menu::close_open_popup` | A row's right-click menu, or a question after a roll. It has the kit's keys, outside press and Escape. `top` is a line over the choices |
-| Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. See [Pickers](#pickers) |
+| Raised layer (`menu`, `layer`) | `raised()`; `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::in_window(menu)`, `layer::column_menu(menu, columns)`, `layer::room_start(px)` / `room_end()` | `raised` is the surface of every layer over the page: the fill, the hairline, the corners and the large shadow. Use `menu::floating_bar()` for a toolbar that leaves F6 and Ctrl+Tab active. A layer stays between the sides of its pane; `in_window` lets it use the window. A part that owns a room other than `Pane` and `EdgeColumn` puts `room_start` and `room_end` around its children |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).focus(bool).title().on_value(shown, button).search_name(..).initial_search(words).clear(words).removal(Option<words>).create(verb).create_alternate(label, action).density(..).width(px).choices_width(px).wide_rows(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\| Answer)`; `on_search_pick` also gives the typed words; the source is a `PickerSource<V>` or a `picker::Indexed`; `picker::open(id, window, cx)` opens it from a menu item | Choose one object from a list that can grow with the campaign. `Detail::Suffix` keeps a folder or number beside a cut name. Cut a long suffix at its start. See [Pickers](#pickers) |
 | Choices beside a field (`picker`) | `Hosted::new(id, name, (source, view), create, on_pick, cx)`, then `.stacked()`, `.compact()`, `.wrap_arrows(cx)`, `.create_alternate(..)`, `.set_words(words, cx)`, `.field(name, focus, cx)`, `.list(cx)` | The list of a picker without its frame |
 | World type and place (`world_type`) | `world_type::menu_for(id, Action::{Field, Choose, Change, Create}, window, cx, pick)`, `world_type::place(id, Place, index, source, cx, pick)` | The same descriptions in World, Lookup and canvas. `Another type` searches the campaign types and takes a new one. Creation shows the folder and any campaign template. Keep an unavailable parent visible by name until the DM clears or replaces it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").facts(..).beside(element).below(element).search_actions(element, count).counts_help(words).on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, one row of challenge ratings), a chip for each chosen value, and Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `search_actions` puts a page's search choices in the same menu, and the button counts them with the chosen facts. The caller keeps the filter |
 | Section (`section`) | `Section::new(id, title, open).blocked(..).warning().focus(bool).on_toggle(\|&bool, window, cx\|).children_when_open(\|window, cx\| ..).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. `children_when_open` makes a costly body only while it is open. See [Sections](#sections) |
 | Quiet section (`section`) | `QuietSection::new(id, title)`, a `Section` | A caret and muted `Small` words, closed at first, that open what most readers skip (Technical details), at a page's end |
 | Fold heading (`fold`) | `FoldHeading::new(id, name, open).small().blocked(..).on_toggle(\|&bool, window, cx\|).child(..)` | The heading of a part that a page folds itself. Every fold heading has one height. Left closes it and Right opens it |
-| Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
+| Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(button).lead(button).wide(px).review_height(px).initial_focus(&handle).on_save(f).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. The kit leaves `L` before a destructive action, last. `lead` is a quiet action at the start of the line that can come and go: the others keep their places. The title and actions stay visible while long content scrolls. Keep platform dialogs native. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
 | Message (`message`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element).dismiss(control)`; for a changed file `.copy_draft(id, draft).draft_choices(keep, discard, DraftRisk, choose)` | `whole`: the words are a fitted form; the whole words are its name and hover. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. `after` is for the reason an action is blocked. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `searching()`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max)`, `hp::readout_in_slot(hp, max, slot)`, `hp::bar(hp, max, temp, width)`, `hp::word(hp, max)`, `hp::temp(temp)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)`, `hp::current_type(hp, max)`, `hp::emphasize(HpState)` | `readout_in_slot` takes the measured width of the maximum. The run uses the same `emphasize` rule at its own scale. Colour is never the only sign |
@@ -433,19 +451,19 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 | Spell (`spell`) | `spell::parts(id, spell, mark)` for a reader, `spell::compact(id, spell, above, fight)` for a card, combat panel or character sheet, `spell::facts(spell, mark)` for the facts alone | The same labelled facts go above the description. Below them, `compact` puts school, components and classes on a muted line. In a fight, components stay with the casting facts, and school and classes come after the rules. Label the printed level of an upcast spell just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().steady().selected(bool).unsaved(bool).bind(&keys, at, view).object(..).drags(..).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)`, `list::two_lines(title, detail)`, `list::title(words, selected, terms)`, `list::detail(words, line)`; `selected_look(element)`, `selected_mark()`, `unsaved_mark(id)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `steady` draws the focus ring inside the edge. `list::detail` draws the sign of a fault before its words |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, then `.show(width, depth, row)`, `.compact(row, depth)` or `.inset(depth)`; `tree_heading(title, count, first, fold)` | Use it with `Keys::tree(node, set_open)`. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scroll bar; the row receives the width left after the indent, arrow and gap. Siblings share one column, leaves included |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)`, then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The list shows its active row when it takes the keyboard. Every list of a page, and a long list with a search. See [Key lists](#key-lists) |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut KeyList, \|root, row, window, cx\| ..)` (the last one returns `false` when the page refused the pressed row), then `.rows(index, commands)` or `.indexed(index)`, `.toggle_on_space(f)`, `.start_at(id)`, `.opens_as_it_moves(total, f)`, `.tree(node, set_open)`, `.menus_on(\|id\| bool)`, `.no_menus()`; `RowCommand::keyed(RowAction, words, act)` or `::menu(words, act)`; draw with `.field(search_field, cx)` and `.list(..)`, `.fill(..)`, `.column(..)`, `.strip(..)` or `.measured(..)` | A link in a row takes the press with any modifiers. Ctrl+click on the row itself only opens beside. The active row follows a newly opened object and comes into view when the keyboard returns. A press, a key or an action that names a row takes priority. Use `KeyList::loading` for a list that is still loading. Every list of a page, and a long list with a search. A list can be a `strip` at one width and a `fill` at another. See [Key lists](#key-lists) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)`, `placed_rows(..)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. Use `uniform_column` when every row has one height and `measured_column` when rows have their own; `splice` the `ListState` when the rows change |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey, &handle, count, \|row\| Some(RowKey::of(&id)))` | The row at a list's top, kept by the window for each list, campaign and view ([Lists and rows](#lists-and-rows)). Use `measured(&key, &state, rebuilt, ids)` for a measured list. It reads the order only on a rebuild |
 | Key table (`key_table`) | `key_table::actions! { pub(super) Action, KEYS { Next [Chord::Ctrl("enter")] => "Next turn", } }` or `KeyRow::new(action, chords, words)`; `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| .., cx)` for GPUI actions; `Section::new(heading, KEYS)`, `::in_mode(heading, when, KEYS)` or `::in_field(heading, when, KEYS)` for the Keys panel | Keys as tables: each row is an action, its chords and its words. A key exists only as a row: the dispatch and the Keys panel read the same rows. The design lint refuses a `KeyBinding` made elsewhere (`key-by-hand`). `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections. A test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`). The app's Escape and Ctrl+Z rows give the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash |
 | Panes (`panes`) | `Pane::new(id)`, `Pane::form(id)` or `Pane::editor(id, header, body)`, then `.header(..).find(&handle, placeholder).footer(element).messages(lines).child(..)`; `.fit()`, `.fixed()`, `.scroll(&ScrollHandle)`, `.scroll_ruled(&ScrollHandle)`, `.note_column()`, `.inset()`, `.flush()`; `ListDetail::new(id, EdgeColumn, list).detail(reader)` | Task columns with splitters, and messages in the footer. `.fit()` is for a form above a separate reader. `.fixed()` is for a body that owns its scroll. `.note_column()` is for an editor that fills the width its neighbours leave. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, then `.groups(first, second)`, `.groups_width()` for a fixed save row, `.with_instructions(fields, instructions)`; `FormLayout::pair(first, second)` | Use groups for a single scroll and pairs for related fields |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `EdgeColumn::list(ColumnId, natural, min..max)`, `.width(room, cx)`, `.render(room, content, window, cx)` | A side column with a splitter on its inner edge. It follows the window until the edge moves, then keeps the DM's width after a restart. A saved column is the harness target `column <key>`. See [Columns and side panels](#columns-and-side-panels) |
-| Pane steps (`pane_step`) | `pane_step::stop(name, element)`, `Detour::show(owner, open, page, window, cx)` | F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return |
+| Pane steps (`pane_step`) | `pane_step::home(handle, window, cx)`, `home_action(act, window, cx)`, `request(id, window, cx)`, `neighbor(at, count)`, `stop(name, element)`, `Detour::show(owner, open, page, window, cx)`, `form(context, leave)` | After a search field or picker takes its own Escape, the next Escape leaves the inline form. F6 and Shift+F6 go through every `Pane`, every column of `ListDetail` and `EdgeColumn` and every `PaneStop` surface, in the Tab order of their first stops. F6 gives back the control it left in a pane while that is still a Tab stop, else the pane's first stop, never a splitter. It waits while a raised layer shows. Call `Detour::show` on each draw, before the form takes focus; when the form closes, the keyboard goes back to its control. A changed owner ends the return. Call `home` for the list or document each draw. Use `home_action` when the page must choose which editor gets the keyboard. Otherwise `Segmented` offers its selected tab. Only a button or field with the requested ID takes the keyboard on this draw |
 | Page header (`title`) | `Header::new(name).tabs(Segmented).count(Option<words>).status(Option<StatusLink or MenuButton>).quiet(act).main(act).more(item)`, then `.draw(room, window, cx)` with the page's width; `.title(control, width)` when the name is a control | One line, one height and one rule on every page. The main act gets the frame and Ctrl+N. `page_header(..)` and `title::reload(..)` serve the pages whose header still wraps. `title::header_line(heading, actions)` serves Session and Templates: one line, and the heading is cut first. See [Page headers](#page-headers) |
 | New key (`new_key`) | `Button::new_key(window, cx)`, `MenuButton::new_key(window, cx)`, `new_key::claim(words, press, window, cx)` | The one act of Ctrl+N. The first claim in a frame has the key, and its words stand in F1. `Header::main` claims it for you. Claim it yourself only for an act outside a header. Call it while the page is built |
 | Scroll (`scroll`) | `scroll_column(id, content)`, then `.fit()`, `.reading()`, `.ruled(bool)`, `.tracked(&ScrollHandle)`; `scroll::sideways(id, content)` | Use `.fit().reading()` under a fixed heading for a short passage that can grow. The column keeps its bar's lane whether or not the bar shows, so nothing moves when the bar comes. The bar shows whenever the content runs past the column |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it. See [Motion and scrolling](#motion-and-scrolling) |
-| Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)` | The one way to make a Tab stop: it draws the ring and brings the control into view |
+| Focus (`focus`) | `focus::tab_stop(element, &FocusHandle, Ring, window, cx)`, `focus::own_stop(&id, window, cx)`, `focus::type_ahead(..)`, `focus::restore_if_visible(&FocusHandle, window, cx)` | A Tab stop draws the ring and brings the control into view. Restore a visible stop to keep the scroll position. |
 | Undo (`undo_key`) | `kit::acts`, `kit::undo_button(button, press)` | Each button takes back its named step. Both keys compare the next steps in the store table. See [Messages and results](#messages-and-results) |
 | Drag (`drag`) | `drag::source(element, Option<(Entry, Ghost)>)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)`, `drag::target_with_feedback(element, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter |
 | Find (`find`) | `Pane::find(&handle, placeholder)` or `FindBar::new(id, &handle)`, with `Markdown::find` or `NoteEditor::find` | Share a `FindHandle` across the documents of one pane. The bar offers Match case and Whole word, and wraps in a narrow pane. In editable text it also offers Edit match and Replace, and says how many matches it skipped. After the last match of one document, Replace goes on to the next document |
@@ -577,7 +595,9 @@ layer. `Hosted` is the same list beside a field that the page owns.
   active row, and the layer closes.
 - The page answers a pick with an `Answer`. `Took` clears the search. `Deferred` keeps it while the
   page finishes the choice. `Refused(reason)` keeps the search and shows the reason.
-- Two objects with one name show what tells them apart: their folder, or a number from `place_label`.
+- Two objects with one name show what tells them apart: their folder or a number from `place_label`.
+  Use `picker::Detail::Suffix` for a folder or number that belongs to the name. Keep it after the name even
+  when the name is cut. Use `PickerRow::title` for the full words in search and the accessible name.
 - `choices_width(width)` gives a wider list with the detail below the name. `wide_rows(width)` gives each object
   one line and the list the free height. There `PickerSource::sides` puts short facts at the right edge and
   names a group of rows in a column at the left, beside its first row. Use no heading line between rows: it
@@ -762,7 +782,8 @@ rule keep their place when the DM changes the page or opens a side panel.
 For a new session, template, World note or Library entry, put the fields first.
 End with `kit::button::create_actions`. Give it the file path or the reason to wait. It shows
 `Will create …` or the reason above the actions, and blocks Create for the same reason. It cuts a long
-path at its start and shows the whole path on hover.
+path at its start and shows the whole path on hover. When the DM can do something else about the reason (`Open
+it`, `Return to editor`), use `create_or`: the button follows the reason.
 Put quiet `Cancel` or `Discard` before `Create <thing>`. In a focused creation form,
 Ctrl+S follows the same checks as Create. A single-line name also takes Enter.
 Do not submit a form from a different pane or save an entry behind a form.
@@ -808,7 +829,7 @@ save row in place through the first write so that it stays in reach on long form
   action wider than a whole row takes a row of its own and cuts its words there.
 - A group heading belongs to its first row and stays whole with it. It has no space above it where it
   starts its column.
-- In Trackers, keep the Due heading with the first notice. Separate notices with a hairline.
+- In Trackers, keep the Due heading with the notices. Separate notices with a hairline.
 - A list item's mark (a bullet, a number, a task's box) stands in its own column. Each level is one step,
   and a wrapped line starts at the words' left edge, never under the mark.
 - A table row has fixed cell widths and a hairline, for Markdown tables and sheets. It has no stripes. Its
@@ -843,15 +864,19 @@ shows them. A page keeps no second active row or scroll for such a list.
 - From the list's search field, Up, Down and Enter move and open as in the list, and only the Menu key
   and Ctrl+Enter reach the row's commands. The other keys edit the words.
 - The active row follows its object. When rows move after a fold or a sync, the keyboard stays on the
-  object and the list does not scroll. When the object goes, no row is active. Only a new search, a key,
-  an explicit open or the arrival of the keyboard scrolls to a row. A row with no object, such as a heading,
-  is not a stop.
-- When a list takes the keyboard, its active row comes into view. The wheel, a narrower pane or a save can
-  have moved it away. A row that is whole in view does not move. A key also shows the row that it acts on.
-  The frame of the list does this (`KeyList::enter`), so a page adds nothing.
-- `.start_at(id)` puts the first step at the open object. `.opens_as_it_moves(total, f)` opens each row
-  that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source restores
-  the chosen row from new results. A resize that changes the column count keeps the active row in view.
+  object and the list does not scroll. If it goes, take the next object or the last one left.
+  A row with no object, such as a heading, is not a stop.
+- When the keyboard comes to a list, or another action opens a different object, the open object becomes
+  active if the list includes it. Otherwise the active row stays. A press or key in the list, a move, an insertion or an Undo that
+  names a row takes priority. The list brings the active row into view. A row already in view stays put.
+- The row with the ring takes Enter and Delete. A press and an arrow put the ring on their row, and the mark stays on
+  the open object. The page's `act` answers `false` when it refuses the pressed row (another form keeps its unsaved
+  values, or the file cannot be read). On refusal the open object gets the ring and comes into view if the list shows it.
+  Otherwise the ring stays on the pressed row. A press on the open object is no refusal, also with unsaved values.
+- `.start_at(id)` names the open object: the keyboard enters the list there, and a refused press goes back there.
+  Give it the object that the pane shows, from the condition that the pane uses. `.opens_as_it_moves(total, f)`
+  opens each row that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source
+  restores the chosen row from new results. A resize that changes the column count keeps the active row in view.
 - `Keys::rows` gives every object a menu, `.menus_on(|id| ..)` only some, and `.no_menus()` none.
   Use `indexed` when the list has no commands. One target decides which rows have the button and which
   object receives the command.
@@ -906,7 +931,7 @@ A link to an object, and a row of a search result, shows a card with the object'
   Give each splitter an accessible name (`Resize Lookup column`) and show its keys on hover. A column keeps
   the page's room (`page_keeps`).
 - Lookup, Trackers and Notes use one saved splitter width. A menu or dialog takes Escape
-  first. Give the active field on the page its own Escape before closing a side panel.
+  first. Give the active field and then its form Escape before closing a side panel.
   In the reader of a note, Escape ends the edit that has the keyboard (the text, the Log line), then closes the
   form around it, then the panel. Ctrl+S saves the text there, or saves and closes the form. Both keys ask
   `keyboard` in `src/gui/pages/world/reader.rs` where the keyboard is.
@@ -1122,6 +1147,8 @@ buttons step through the places the DM visited in this window.
   entry, event, sheet or inventory, or its Campaign, Settings or Encounters tab. The window records the place
   that it shows, so every way to move counts. Scrolling, moving the caret and a preview do not. One search in
   the Library is one visit while the DM types.
+- A place in Party has the current member, and whether the DM opened the sheet. Back opens no sheet that the DM
+  did not open: beside Lookup it brings back the list. When the member left the party, both are gone.
 - A step opens its place as a link does. Unsaved work stays, and its page says why it holds. A place whose
   item is gone is skipped with no message. In World, a session and Templates, the keyboard goes back to the
   field or the text that had it there, with the caret after the words of a field.
@@ -1448,11 +1475,12 @@ table.
 
 ## The catalogue
 
-Library is one catalogue of built-in, package and campaign entries. Use `kit::page_header`, with the count
-of the scope beside the title when it is not zero and the page is at least `READER_MEASURE` wide. Then come
-`New entry…`, `Manage packages…`, the files to fix and `Reload from disk`. With no campaign open, say what
-the page is for, which actions need a campaign, and give one quiet action: `Add campaign`, or `Open a
-campaign`, which opens the rail's switcher.
+Library is one catalogue of built-in, package and campaign entries. Its [header](#page-headers) has the
+count of the scope, the files to fix, `New entry…` as the main act, and `Manage packages…` in `⋯`. When Library
+cannot read its entries, the message has `Try again`. With no campaign open, a package is the next step, so
+`Manage packages…` stands beside `New entry…` as a quiet act. Only the campaign decides its place, never an
+edit. The page then says what it is for and which actions need a campaign, and gives one quiet action:
+`Add campaign`, or `Open a campaign`, which opens the rail's switcher.
 
 **Scope and sections.** Library opens on `This campaign can use`. `Made for this campaign`, `Everything on
 this computer` or one package changes the list, never the active campaign. The menu gives each choice its
@@ -1507,11 +1535,22 @@ kind keeps its order until Splat closes. A new order shows the start of the list
 active one. An entry that the DM opened stays open, and one that the list opened gives way to the new first
 entry. A search has its own order, the best match first, and no headings.
 
-A link, `Open in Library` or `Edit the copy` selects the entry's section, clears Search and widens the scope
-when the scope hides the entry (`The list now has everything on this computer, to show <name>.`). An entry
-that the filters hide is named above the matches (`“<name>” is outside these results.`) and is not in their
-count. Back and Forward put back the file, the scope, the section with its order, the filters, the search and
-the place in the list.
+**An entry that the list did not open.** A link, `Open in Library`, `Create entry`, a copy, `Show the original`
+and `Open it` follow one rule. A new entry and a copy open in Markdown with the keyboard in the editor. The
+others open to read.
+
+| The page | The entry |
+| --- | --- |
+| No search and no filter | Opens, and the list goes to its section. A filter that this section kept and that hides the entry is cleared |
+| A scope that hides it | The same. The list widens: `Splat changed the list to everything on this computer, to show <name>.` The result of a new entry or a copy says it in the same line (`to show it`), so its Undo stays in view |
+| A search or a filter | Opens. The list stays, and says `“<name>” is outside these results.` when it does not hold it |
+| An unsaved draft | The draft stays in the editor. A link opens in Lookup, a copy is only made, and Create waits |
+
+A copy waits to open while the Library reads its files again. When the DM opens another entry, a form or
+another campaign, asks for other rows or undoes the copy in that time, the copy stays closed.
+
+Back and Forward put back the file, the scope, the section with its order, the filters, the search and the
+place in the list.
 
 **Files to fix.** The header's `<N> files need fixing` opens a menu with a link to each problem, five on a
 page with `Page <N>`, no wider than `READER_MEASURE`. A file counts once, however many faults it has, and a
@@ -1559,12 +1598,16 @@ my draft again` and red `Close entry and lose draft`. The result of the second n
 the deleted note and offers `Undo close <name>`.
 
 **New entry.** The form has Entry name, Kind, Destination and Folder, then `Will create <path>` or why it
-cannot. It opens with the keyboard in Entry name. The folder starts as the kind's own, and another kind
-changes only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for
-a package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
-When a draft blocks the form, name its entry and offer `Return to editor`. Discard names the new entry and
-leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's reader, and widen only a
-filter that hides the entry. A new creature starts in its empty Armor Class cell.
+cannot. It opens with the keyboard in Entry name. The kind starts as the section's (`Item` in Items), and as
+Creature in a section with no kind of its own. The folder starts as the kind's own, and another kind changes
+only that default. Suggest the folders before the DM types. `Choose for this campaign` starts on for a
+package, and its help says what it saves. When the campaign takes the whole package, say so in its place.
+Create waits while the name is wrong or its file is there: `<path> is already there.` That covers a file that
+the Library does not list. For an entry, `Open it` opens it and keeps the form as a draft. The keyboard goes to
+the entry's row, or to the search when the list does not hold it. The form alone says why it waits: Enter adds
+no line to the page. When a draft blocks the form, name its entry and offer `Return to editor`. Discard names
+the new entry and leaves an Undo. Show `Created “<name>”.` with `Undo create <name>` in the entry's reader. A
+new creature starts in its empty Armor Class cell.
 
 **Manage packages.** `Add folder` registers a folder. A folder with the id of a registered package is a
 copy: say so, ask for a new name, and offer `Register as a new package`. Its result offers `Use the copy in
@@ -1637,9 +1680,11 @@ one row names it with `Show`. Name and places scroll above Save, reroll and Disc
 
 **Trackers** is a view of Lookup, never a third panel. Ctrl+T shows it, and Ctrl+T again shows what Lookup
 held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` always go to the search with its words
-selected, also from inside Lookup. Escape and Close close the panel; a tile stays open. Ctrl+K in a note edits a
-link ([Links in a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
-that control is gone, and the setup action when no tracker is in play.
+selected, also from inside Lookup. Escape closes the innermost menu or field first, then the panel.
+Close closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in a note](#links-in-a-note)).
+Ctrl+T restores the last tracker control and scroll position. When a notice is due, clear the search
+and start at the top. Focus the search when the last control is gone or outside that view, and the setup action when no
+tracker is in play.
 
 `Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
 action shows all its lines, else only the lines that match. The order is `Due`, `Pinned`, `More trackers`,
@@ -1659,8 +1704,12 @@ With notes but none in play, also offer `Campaign → Rules and runs`.
 When `Campaign.md` or `Trackers.md` cannot be read, name the file, show no tracker and offer `Try again` and
 `Show file` for the second.
 
-**Due notices.** A notice is due when its value reaches its mark. When the value falls back and no roll,
-`Done` or `Dismiss` names the notice, it ends (`<name> is no longer due.`), and Undo brings it back. Start
+**Due notices.** A notice is due when its value reaches its mark. Keep the count with the notices.
+Name the first notice whose first line is out of view, including one hidden by a search.
+Use the title row or the search row so the list keeps its height. `Show` clears the search and
+goes to the start of the named notice.
+When the value falls back and no roll, `Done` or `Dismiss` names the notice, it ends
+(`<name> is no longer due.`), and Undo brings it back. Start
 with the notice's words. Each table has its own `Roll <heading>` button and a field for a roll at the table,
 with its results below. Two tables with one heading add their place and dice (`Roll Encounters (2, 1d8)`). A
 table with names rolls for the next one and says how many are done; after the last, the button is blocked
@@ -1677,8 +1726,12 @@ the notice that can act.
 opens its field with the number selected, at the same width and height. A tracker with `per` has a line for
 each name, `L` under its heading. Actions stand below the line. An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists the
-effects of an action that changes more than its own line. Enter applies the number and Escape cancels. A
-wrong number stays in the field with a warning. Leaving the field closes it only when nothing was typed.
+effects of an action that changes more than its own line. Enter applies the number and Escape cancels.
+Leaving a changed value, including closing Trackers, applies it once. On a click, apply it when the
+button comes up, before the action runs. Switching programs keeps the field open. An unchanged number
+closes the field without a write, even if the spelling changed. An action with a typed amount waits for
+Enter. Keep a wrong number or a refused write with its reason until the DM edits or cancels.
+If the field goes away first, name the value, tracker and reason in the results. Never retry on close.
 
 When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
 keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
@@ -1692,28 +1745,37 @@ waits: the DM presses again. When a later change needs the act, Undo is refused,
 `Review delete…`.
 
 **A tracker's history.** The clock icon, `History of <tracker>`, opens the house rule note in Lookup at that
-history, and Back returns to the button. Under the note's words, each tracker and day mark in play has a
-fold, `<name> history <N>`, with its start value and one row for each entry: its session where that changes,
+history. Back or Escape returns to the button in the panel or Lookup tile, even with Notes open.
+If the tile has nothing left to close, Escape closes Notes. Under the note's words,
+each tracker and day mark in play has a fold, `<name> history <N>`, with its start value and one row
+for each entry: its session where that changes,
 its words, the value it left, and a menu with `Delete tracker change`. The note's problems stand first.
 Build only the rows in view. A deletion takes the rest of its press and the entries of a notice that it
 raised. When it takes more than its own entry, ask first: name each change and its session, then `Cancel`
 and `Delete together`. The result names what went with it and has an Undo.
 
-**Copies.** `Copy to…` opens a dialog with Destination, Copy name (selected) and Folder, and says what it
-will write. It checks what the entry needs. A copy to a package takes the campaign's own entries along that
-it links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review files and
-fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the name, say
-what a name link will do. A destination that changed since the review is refused, and a failed check offers
-`Try again`.
+**Copies.** `Copy to…` opens a dialog with Destination, Copy name (selected) and Folder, and says what it will
+write. The folder starts as the kind's own, as for a new entry, and holds each entry that the copy takes
+along. It checks what the entry needs. A copy to a package takes the campaign's own entries along that it
+links to (`Also copies <entry>, because <source> links to it.`) and points the links at the copies. `Review
+files and fields` shows each file. The button says `Copy`, or `Copy <N> entries`. When another entry has the
+name, say what a name link will do. When a file has the name in that folder, say so: the next word is the
+second try. `Try again` is for a check or a write that failed. A destination that changed since the review is
+refused.
 
-Escape or `Keep draft` keeps the fields on this computer, and the drafts menu lists each kept copy by its
-source and destination. `Discard draft` offers `Undo discard`. To open one again checks it again and never
-submits it.
+`Cancel` and `Copy` stand at the right end and stay in place while the DM types, while the review waits and
+when Splat refuses a name: the dialog keeps the room of the warning and of the last review, and the button
+keeps its words. A review with other lines can change both. Once a field differs, `Clear changes` is at the
+left end, and `Undo clear` takes its place. Escape or `Cancel` keeps changed fields on this computer and says
+so (`Your copy of “<name>” is not made yet.`). The drafts menu lists each kept copy by its source and
+destination. To open one again checks it again, with the words that the original has now, and never submits
+it.
 
-The result names the copies and the folder. It offers `Edit the copy`, `Copy again to…` and, for a creature
-while an encounter or group is open, `Add to <name>` as the primary button. A copy in another campaign names
-the campaign to open. When the campaign's choice could not be saved, the copy stays and the result says
-where to choose it. Undo waits while a roster uses the creature.
+A copy closes the dialog and opens in the editor. The page has the one result: it names the copies and the
+folder, with Undo, and `Show the original` while the Library has it. For a copy in another campaign the
+original stays open, and the result names the campaign to open. When the campaign's choice could not be saved,
+the copy stays and the result says where to choose it. Undo opens the original again. It waits while a roster
+uses the creature.
 
 A package entry with a link that only this campaign can follow says so, and offers `Copy <name> to
 <package>`: one press copies that entry and links it. The Undo removes the copy and puts the link back.
@@ -1897,8 +1959,9 @@ changes the view. While the index loads, say `Loading notes…`. An empty World 
 
 Show **New** once, in the empty state or in the header. Its menu lists `Note…`, `NPC…`, `Location…`,
 `Organization…`, `Event…`, `Storyline…` and `Generate NPC`. The ellipsis marks a choice that asks for a name.
-Beside it, `N notes need fixing` opens a menu of notes with a fault. `N notes cannot be read` opens the one
-file, or a menu of their paths.
+`Note…` shows Ctrl+N. The [header](#page-headers) puts the views directly after the title, then the count of
+notes, so the views keep their place when the count changes. After the count, `N notes need fixing` opens a
+menu of notes with a fault. `N notes cannot be read` opens the one file, or a menu of their paths.
 
 - **Outline** groups notes by **Places** or **Types**. Places nests each note under its current place. A press
   on the arrow folds the branch and a press on the rest of the row opens the note. The arrow keeps its own 24 px
@@ -1936,7 +1999,12 @@ Folder groups show the path with a `/` after it, and notes directly in the campa
 **Canvases** takes the space of both World columns. The Session page shows the same canvases in its **Canvas**
 panel, with the same cards, selection, position, edits and Undo. A canvas works before the first session.
 
-Put the canvas names and **New canvas** in one row. The canvas menu has **Rename canvas…**, **Reload canvases**
+With no canvases, centre an example and **New canvas**. Offer Reload if the folder could not be read.
+Centre the first hint on an empty board. Put the canvas names and **New canvas** in one row.
+Use tabs while they fit, then a picker at most 280 px wide. When Ctrl+Tab or Ctrl+Shift+Tab reaches
+a missing board, leave the keyboard on the picker. Put a name error just under the name
+field, which is at most 240 px wide. Say which name is taken or which character cannot be used.
+The canvas menu has **Rename canvas…**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
 is open.
 
@@ -1954,9 +2022,12 @@ A World note's menu names the canvas in **Add to canvas**, and **Choose canvas�
 When the canvas has the note, go to its card.
 
 **Cards.** Use the raised card surface with a quiet edge, and keep the accent outline for selection. Show the
-title, the type, the Place and the prose. One click selects the card. A double-click edits it at the words
-under the pointer. Enter on the title gives the keyboard to the editor, and **Done** or Escape returns to the
-title. The card owns its place and its arrows. World owns the words. **Open in World** opens that exact file,
+title, the type, the Place and the prose. Show a quiet **Set place** only on selection for an empty Place.
+Show the full name on hover when cut. After a drop on the title, wait for the pointer to leave first.
+Leave the shortcuts in **Keys** (F1). One click selects the card.
+A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
+and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words.
+**Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
 **JSON Canvas.** Draw each item at its saved position and size. If the fields leave fewer
@@ -2013,7 +2084,11 @@ even if the arrow has gone.
 **Cancel** discards those words. Escape without a field clears the selection.
 
 **Move around.** Keep one position and zoom per open board, shared by World and Session. Only a pan, zoom
-or deliberate jump moves the view. **Cards**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
+or deliberate jump moves the view. **Find a card**, a link, Ctrl+Alt+arrows and Back or Forward go to a card.
+List each card's name and type on one line. Use World's folder names to tell equal names apart.
+Keep paths searchable. In both the list and the arrow target picker, call blank groups **Unnamed group**
+and blank cards **Empty card**. List the cards from top to bottom, then left to right on each row.
+Number equal names in this order before filtering. Keep the folder and number visible after a cut name.
 Opening the other page goes to the selected card with the least movement needed.
 When the selected title is out of view, the return button in the bar goes back to it. Reserve its
 space so the other actions stay still. Show a newly added
@@ -3292,8 +3367,10 @@ blocks the acts that would write it.
 
 Ctrl+J opens the notes of the session in play beside any page, at **What happened**, and puts the caret there.
 The panel shows the note from that heading to its end; it is a view of the same draft as on the Session page.
-Words typed while no control has the keyboard go into the open panel. On the Session page, Ctrl+J goes to that
-section in the draft, and Alt+Left goes back.
+Press empty space on the page to type or paste in the open panel. A shortcut that leaves the keyboard
+there keeps that choice. Ctrl+S then saves the note. Pressing a control or selectable text, changing pages
+or moving the keyboard away ends the choice. On the Session page, Ctrl+J goes to that section in the draft,
+and Alt+Left goes back.
 
 Its title line has the note's name, date and **Close**. The save state, **Sections** and **Source** stand at its
 foot, with the results of the acts on that note. When no session is current, the panel offers **Resume session**
@@ -3394,8 +3471,9 @@ write names its target and changes the newest valid layout; a target that is gon
 - **Play.** Tiles act. The DM can pin a reference, also beside a tile that gives it half of its place, add or
   remove a tab, and add a Current section tile from the band. An empty tile offers `Remove empty tile`. A tile
   with content is moved, resized and removed in Arrange.
-- **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Then the tile that had the
-  keyboard last has it, else the first title in view, or `Arrange` in a grid with no tiles. It works without a
+- **Arrange.** `Arrange` starts it; `Done`, Enter on a tile and Escape end it. Return to the tile last
+  used in Arrange. Otherwise keep the last tile from Play if its title is in view, then the first title in view,
+  or `Arrange` in a grid with no tiles. It works without a
   session. Tiles show their content without live controls, links or editors, and Play's selection and scroll stay
   as they were. A tile has a hairline frame outside its text edge, so its title keeps its place in both modes.
   The title line ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in
@@ -3464,6 +3542,7 @@ write names its target and changes the newest valid layout; a target that is gon
   panes. While Alt is down in Play, the first nine tiles show their numbers; Alt+1 to Alt+9 go to tile N. A
   typed character belongs to the field that has the keyboard. The tables in `src/gui/pages/screen/keys.rs` hold
   the page's keys, and the Keys panel (F1) lists them under `On the DM screen`, `In a tile` and `In Arrange`.
+  F6 enters a new tile at the tile itself. Shift+F10 and the Menu key open its tab actions there.
   With the tile itself focused, Up, Down, Page Up, Page Down, Home and End scroll it.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile builds
   only the rows in view.
@@ -3688,6 +3767,11 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - The ribbon has one keyboard stop. Left and Right move, Home and End reach the ends, and Enter opens the member
   (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
   screen brings the card into view.
+- Below 720 px, for example beside Lookup, the members are a list (`Keys::fill`). Each is one row: who at the left,
+  and the card's numbers at the right. Up and Down move.
+- **One member is current** (`Party::current`): the one that is open, or was open last. It has the mark, the keys and
+  **Find member** start at it, and a wide page opens it by itself. When it leaves the party, its neighbour becomes current.
+  The form of a new character has no mark.
 - **Find member** searches name, class and conditions. It shows only when the page can hide a member: the ribbon
   has more cards than fit, or the page is below 720 px.
 - HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. The
@@ -3700,8 +3784,10 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   retry time after a failure. The state gives the connection, `Last read …` and the HP source in a fixed width, so
   a background read moves no control.
 - An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
-  the last character of each campaign again on this computer.
-- Below 720 px the open sheet, form or inventory takes the ribbon's place, with `Party` as the way back.
+  the last character of each campaign again on this computer. A linked character that the saved copy lacks
+  keeps its place until the roster comes and says who left.
+- Below 720 px the open sheet, form or inventory takes the list's place, with `Party` as the way back to
+  the list, never to another of them. The list then has the keyboard.
 - The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
   edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
   character note that Splat cannot read, and each result with its Undo.
@@ -3787,9 +3873,9 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ### Party inventory
 
-- **Party inventory** stands at the ribbon's right end while the campaign is linked and connected. It opens
-  beside the sheet when both fit, in place of the checks at a middle width, and in place of the sheet below 720
-  px. Escape and the button close it; the list keeps its filter, scroll and fold.
+- **Party inventory** stands at the ribbon's right end, or above the list below 720 px, while the campaign is
+  linked and connected. It opens beside the sheet when both fit, in place of the checks at a middle width, and in
+  place of the list below 720 px. Escape and the button close it; the inventory keeps its filter, scroll and fold.
 - The pane starts with its title and what the party carries (`88 stacks · 4 containers`), or `Add item` and the
   container that takes it. The search and `Add item…` follow on one line, at every size.
 - The list groups the stacks under **Loose items** and each container, with the count at the right. Left and

@@ -189,12 +189,15 @@ fn sections_list(
         stops.len(),
         |root: &mut SplatRoot| &mut root.pages.library.sections,
         move |root: &mut SplatRoot, row, _, cx| {
+            cx.notify();
             match stops.get(row) {
                 Some(Some(None)) => root.app.library.open_about(),
-                Some(Some(Some(section))) => root.app.library.choose_section(*section),
-                _ => return,
+                Some(Some(Some(section))) => {
+                    root.app.library.choose_section(*section);
+                    true
+                }
+                _ => false,
             }
-            cx.notify();
         },
     )
     .start_at(open)
@@ -365,6 +368,7 @@ impl Columns {
 fn search_field(
     root: &SplatRoot,
     keys: &kit::Keys<SplatRoot>,
+    focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement + use<> {
     let field = kit::TextField::search_for(
@@ -379,6 +383,7 @@ fn search_field(
         },
     )
     .tight()
+    .focus(focus)
     .clearable("library-search-clear", "Clear");
     let find = cx.listener(|root, _: &kit::find::Find, window, cx| {
         let asked = root.pages.library.find_after_open.take();
@@ -442,10 +447,15 @@ pub(super) fn entries_column(
     let count = root.app.library.found().map_or(0, |found| found.len());
     let reveal = root.app.library.take_reveal();
     let keys = entry_keys(root, count, reveal.as_ref());
+    let to_list = std::mem::take(&mut root.pages.library.to_list);
+    let to_search = to_list && root.app.library.selected_row().is_none();
+    if to_list && !to_search {
+        root.pages.library.keys.focus(window, cx);
+    }
     let mut column = kit::v_flex()
         .size_full()
         .when(compact, |column| column.child(browse_controls(root, cx)))
-        .child(search_field(root, &keys, cx));
+        .child(search_field(root, &keys, to_search, cx));
     if compact && root.app.library.about().is_some() {
         column = column.child(sections_list(root, false, window, cx));
     }
@@ -594,6 +604,7 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         root.pages.library.keys.reset();
     }
     let lead = library.leading_row().filter(|row| *row < count);
+    let open = library.selected_row();
     let keys = kit::Keys::new(
         count,
         10,
@@ -601,14 +612,16 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
         |root: &mut SplatRoot, row, window, cx| {
             let library = &mut root.app.library;
             let Some(at) = library.found().and_then(|found| found.note(row)) else {
-                return;
+                return false;
             };
-            library.press(at);
+            let taken = library.press(at);
             let pressed = !library.dirty() && !root.pages.library.keys.focused(window);
             root.pages.library.find_after_open = pressed.then(|| super::reading(root)).flatten();
             cx.notify();
+            taken
         },
     )
+    .start_at(open.and_then(|row| library.rows()?.id(row)))
     .rows(
         |root: &mut SplatRoot| Rc::new(EntryIds(root.app.library.rows())),
         entry_commands,
@@ -618,6 +631,10 @@ fn entry_keys(root: &mut SplatRoot, count: usize, reveal: Option<&Reveal>) -> ki
     let leads = active.is_none() || root.pages.library.keys.suggested();
     if reveal == Some(&Reveal::Start) && count > 0 {
         keys.track_active(root, 0);
+    } else if reveal.is_some()
+        && let Some(row) = open
+    {
+        keys.track_active(root, row);
     } else if changed || leads && (answered || active != lead) {
         keys.suggest(root, lead, answered);
     }

@@ -24,9 +24,16 @@ pub struct Asking {
     pub(super) note: uuid::Uuid,
     pub asked: Asked,
     pub typed: String,
-    pub(super) original: String,
-    pub invalid: bool,
+    pub(super) original: Option<i64>,
+    pub(super) state: InputState,
     pub(super) from: AskedIn,
+}
+
+pub(super) enum InputState {
+    Editing,
+    Releasing,
+    Invalid,
+    Refused(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +43,18 @@ pub enum Asked {
 }
 
 impl Asking {
+    pub fn warning(&self) -> Option<&str> {
+        match &self.state {
+            InputState::Invalid => Some("Type a whole number. Enter applies it. Escape cancels."),
+            InputState::Refused(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    pub fn releasing(&self) -> bool {
+        matches!(self.state, InputState::Releasing)
+    }
+
     pub(super) fn still_shown(&self, rules: &Rules) -> bool {
         if self.asked.owner(rules) != Some(self.note) {
             return false;

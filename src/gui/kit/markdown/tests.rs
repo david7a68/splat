@@ -9,8 +9,6 @@ use std::collections::HashMap;
 
 thread_local! {
     pub(crate) static PREPARES: Cell<usize> = const { Cell::new(0) };
-    /// The boxes painted for the selection.
-    pub(crate) static TINTED: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
     /// The matches painted, and whether each is the current one.
     pub(crate) static FOUND: RefCell<Vec<(Bounds<Pixels>, bool)>> = const { RefCell::new(Vec::new()) };
     pub(crate) static LAST_PLACED: RefCell<Option<PlacedReport>> = const { RefCell::new(None) };

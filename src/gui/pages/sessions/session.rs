@@ -45,6 +45,7 @@ fn toggle_events(root: &mut SplatRoot, width: Pixels) {
         sessions.gv_hide_panel();
     }
     sessions.toggle_agenda();
+    root.pages.sessions.plan.opens = root.app.sessions.agenda_open();
 }
 
 pub(super) fn render(
@@ -549,7 +550,11 @@ pub(crate) fn navigate(
         SessionKey::Draft => kit::picker::open(super::header::PICKER, window, cx),
         SessionKey::Events => {
             toggle_events(root, root.page_width(window, cx));
-            if !root.app.sessions.agenda_open() {
+            if root.app.sessions.agenda_open() {
+                let group = root.app.encounters.group_open_in_plan();
+                root.app.encounters.focus_name |= root.app.sessions.gv_editing_group_here(group);
+                kit::pane_step::request("plan-add-fight-button".into(), window, cx);
+            } else {
                 root.app.sessions.gv_focus_words();
                 if let Some(note) = super::note::handle(root, NoteView::Page) {
                     note.show_caret(window, cx);

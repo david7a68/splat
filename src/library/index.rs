@@ -496,9 +496,12 @@ impl LibraryIndex {
     }
 
     fn accepts(&self, at: usize, parsed: &Query, filter: &Filter) -> bool {
+        self.passes(at, filter) && parsed.accepts_facts(self.facets[at].as_ref())
+    }
+
+    pub fn passes(&self, at: usize, filter: &Filter) -> bool {
         let facets = self.facets[at].as_ref();
-        let kept = filter.is_empty() || facets.is_some_and(|facets| filter.matches(facets));
-        kept && parsed.accepts_facts(facets)
+        filter.is_empty() || facets.is_some_and(|facets| filter.matches(facets))
     }
 
     /// The lists of the facts that the filter and the words ask for.

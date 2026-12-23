@@ -532,6 +532,7 @@ impl Element for PlacedRows {
             let settled = self.heights.borrow().settled_above(usize::MAX);
             landing.painted(self.draw.doc.note(), complete, settled, window, cx);
         }
+        self.draw.grounds.clear();
         let mut elements = Vec::new();
         let mut placement = Placement {
             top,
@@ -591,6 +592,7 @@ impl Element for PlacedRows {
     ) {
         let (doc, c) = (&self.draw.doc, colors());
         let presses = self.draw.presses.as_ref();
+        self.draw.grounds.paint(window);
         if let Some((presses, marks)) = presses.zip(self.marks.as_ref()) {
             let clip = window.content_mask().bounds;
             let mut mark = |at: usize, bounds: Bounds<Pixels>| {
@@ -607,11 +609,25 @@ impl Element for PlacedRows {
                 input.tint(&marks.found, clip, cx, mark);
             }
         }
+        if let Some((presses, bytes)) = presses.zip(doc.passage.as_ref()) {
+            let clip = window.content_mask().bounds;
+            let input = doc.find_input.as_ref();
+            // A passage in the open cell marks its words, and not the row around them.
+            let in_cell = input.is_some_and(|input| input.has_in_cell(bytes));
+            let mut marks = match in_cell {
+                true => Vec::new(),
+                false => presses.tint(&doc.source, bytes, window),
+            };
+            if let Some(input) = input {
+                input.passage(bytes, clip, cx, |part| marks.push(part));
+            }
+            for bounds in marks {
+                window.paint_quad(fill(bounds, c.found_current));
+            }
+        }
         if let Some(presses) = presses {
             for range in &self.selection {
                 for bounds in presses.tint(&doc.source, range, window) {
-                    #[cfg(test)]
-                    super::TINTED.with_borrow_mut(|tinted| tinted.push(bounds));
                     window.paint_quad(fill(bounds, c.selection));
                 }
             }

@@ -165,6 +165,7 @@ pub struct Options {
     managed: Option<Managed>,
     find: Option<FindHandle>,
     find_input: Option<found::Input>,
+    passage: Option<Range<usize>>,
     replace: Option<Replacer>,
     /// The notes around this embed's words, the outermost first; this note too once prepared.
     chain: Vec<Uuid>,
@@ -277,16 +278,6 @@ impl SourceProbe {
 
     pub fn row_beside(&self, edge: Pixels, down: bool, skip: Range<usize>) -> Option<DrawnRow> {
         self.ask(|presses| presses.row_beside(edge, down, skip))
-    }
-
-    pub(crate) fn tint(
-        &self,
-        source: &str,
-        range: Range<usize>,
-        window: &Window,
-    ) -> Vec<Bounds<Pixels>> {
-        self.ask(|presses| Some(presses.tint(source, &range, window)))
-            .unwrap_or_default()
     }
 }
 
@@ -485,6 +476,12 @@ impl Markdown {
 
     pub(crate) fn find_input(mut self, input: Option<found::Input>) -> Self {
         self.find_input = input;
+        self
+    }
+
+    /// Bytes that show the mark of a match for a moment, because the DM came here for them.
+    pub(crate) fn passage(mut self, bytes: Option<Range<usize>>) -> Self {
+        self.passage = bytes;
         self
     }
 }
@@ -1069,6 +1066,7 @@ impl RenderOnce for Markdown {
             rows: rows.clone(),
             source,
             doc: self,
+            grounds: Default::default(),
         });
         let doc = &draw.doc;
         let art = doc.ctx.as_ref().and_then(crate::art::generation);

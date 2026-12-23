@@ -63,6 +63,16 @@ impl Section {
         }
     }
 
+    /// The kind of a new entry that the DM makes from this section.
+    pub fn new_kind(self) -> &'static str {
+        match self {
+            Self::Spells => "spell",
+            Self::Items => "item",
+            Self::Rules | Self::Glossary => "rule",
+            _ => "creature",
+        }
+    }
+
     pub fn for_entry(entry: &Entry) -> Self {
         Self::for_kind(category(entry))
     }

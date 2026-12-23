@@ -428,6 +428,7 @@ impl NoteEditor {
             .jump_in(&editor.scroll)
             .find(find)
             .find_input(editor.find_input())
+            .passage(editor.passage(cx))
             .replace(find::Replacer {
                 editor: state.entity_id(),
                 edit: Rc::new(move |at, window, cx| {
@@ -497,13 +498,12 @@ impl NoteEditor {
         cx: &mut App,
     ) -> Div {
         let editor = state.read(cx);
-        let context = if editor.picker.open.is_some() {
-            "NoteEditor LinkPicker"
+        let mut context = field::input_context(NOTE_EDITOR, editor.input.read(cx).is_composing());
+        if editor.picker.open.is_some() {
+            context.add("LinkPicker");
         } else if editor.escape_armed {
-            "NoteEditor NoteEscaped"
-        } else {
-            NOTE_EDITOR
-        };
+            context.add("NoteEscaped");
+        }
         let (padding, right) = (state.clone(), state.clone());
         let (search, replace) = (find.clone(), find.clone());
         let (reading, editing) = (NoteHandle(state.clone()), NoteHandle(state.clone()));
@@ -732,7 +732,6 @@ impl RenderOnce for NoteEditor {
         let editor = state.read(cx);
         let hints = menu.is_none().then(|| editor.link_hints(cx));
         let hint = (focused && menu.is_none()).then(|| caret_hint(editor, window, cx));
-        let passage = state.clone();
         let content = div()
             .id(self.part("drop"))
             .relative()
@@ -743,9 +742,6 @@ impl RenderOnce for NoteEditor {
             .cursor_text()
             .on_drag_move(holds(&state, Dropped::Files))
             .on_drag_move(holds(&state, Dropped::Entry))
-            .child(super::on_paint(move |_, window, cx| {
-                passage.read(cx).paint_passage(window, cx);
-            }))
             .child(column)
             .children(hints.into_iter().flatten())
             .children(hint.flatten())
@@ -828,10 +824,9 @@ impl RenderOnce for NoteEditor {
             Height::Rows(rows) => frame.h(line * rows as f32 + S).flex_none(),
         };
         let frame = frame.items_start().w_full().child(column);
-        // The controls above the text are no part of the note, nor of its keys. The frame says that
-        // the DM types in it, so its context goes too: Ctrl+Z on a row is for the row.
+        // The controls above the text are no part of the note, nor of its keys.
         let mut frame = match one_page {
-            true => frame.key_context(gpui::KeyContext::default()),
+            true => frame,
             false => self.keyed(frame, &state, &find, at_rest, window, cx),
         };
         if self.search_bar {

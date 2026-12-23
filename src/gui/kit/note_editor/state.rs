@@ -366,33 +366,10 @@ impl NoteState {
         self.passage = Some((target(&self.model), bytes, until));
     }
 
-    pub(super) fn paint_passage(&self, window: &mut Window, cx: &App) {
-        let Some((kept, bytes, until)) = &self.passage else {
-            return;
-        };
-        if cx.background_executor().now() >= *until || *kept != target(&self.model) {
-            return;
-        }
-        let color = colors().found_current;
-        let open =
-            |input: &found::Input| input.range.start < bytes.end && bytes.start < input.range.end;
-        let Some(mut input) = self.find_input().filter(open) else {
-            for bounds in self.probe.tint(self.model.source(), bytes.clone(), window) {
-                window.paint_quad(gpui::fill(bounds, color));
-            }
-            return;
-        };
-        input.cell = None;
-        let range = bytes.start.max(input.range.start)..bytes.end.min(input.range.end);
-        let hit = found::Match {
-            block: 0,
-            anchor: range.start,
-            place: found::Place::Source(range),
-            source: None,
-        };
-        input.tint(&[hit], window.content_mask().bounds, cx, |_, bounds| {
-            window.paint_quad(gpui::fill(bounds, color));
-        });
+    pub(super) fn passage(&self, cx: &App) -> Option<Range<usize>> {
+        let (kept, bytes, until) = self.passage.as_ref()?;
+        let shows = cx.background_executor().now() < *until && *kept == target(&self.model);
+        shows.then(|| bytes.clone())
     }
 
     pub(super) fn owns_keys(&self, window: &Window, cx: &App) -> bool {

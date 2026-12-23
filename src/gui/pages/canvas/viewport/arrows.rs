@@ -673,7 +673,7 @@ pub(super) fn bar(
                 .find(clear)
         })?;
     let origin = best.origin - view.origin;
-    let bar = kit::menu::raised()
+    let bar = kit::menu::floating_bar()
         .absolute()
         .left(origin.x)
         .top(origin.y)

@@ -17,12 +17,13 @@ use crate::gui::theme::{
 };
 use crate::markdown_view::LinkTarget;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, FontStyle,
-    FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, Point, SharedString,
-    StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div, img,
-    prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
+    FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
+    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle,
+    Window, div, fill, img, prelude::*, px,
 };
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher, Hash};
 use std::ops::Range;
 use std::rc::Rc;
@@ -41,6 +42,37 @@ pub(super) struct Draw {
     pub prose_measure: Option<Pixels>,
     pub table_width: Option<Pixels>,
     pub reader: crate::state_context::Key,
+    pub grounds: Grounds,
+}
+
+/// What stands behind the words of a document. `Placed` paints every ground before the marks of Find
+/// and of the selection, so a ground never covers a mark. A row gives its ground here, not with `bg`.
+#[derive(Clone, Default)]
+pub(super) struct Grounds(Rc<RefCell<Vec<Ground>>>);
+
+type Ground = (ContentMask<Pixels>, PaintQuad);
+
+impl Grounds {
+    pub fn add(&self, bounds: Bounds<Pixels>, color: Hsla, radius: Pixels, window: &Window) {
+        let quad = fill(bounds, color).corner_radii(radius);
+        self.0.borrow_mut().push((window.content_mask(), quad));
+    }
+
+    /// The ground of the box that has this child.
+    pub fn under(&self, color: Hsla, radius: Pixels) -> impl IntoElement + use<> {
+        let grounds = self.clone();
+        kit::on_prepaint(move |bounds, window, _| grounds.add(bounds, color, radius, window))
+    }
+
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    pub fn paint(&self, window: &mut Window) {
+        for (mask, quad) in self.0.take() {
+            window.with_content_mask(Some(mask), |window| window.paint_quad(quad));
+        }
+    }
 }
 
 pub(super) fn hash(value: impl Hash) -> u64 {
@@ -72,11 +104,6 @@ fn inset(quote: Quote) -> Pixels {
     }
 }
 
-/// The box of a code block.
-fn code_box(body: Div) -> Div {
-    body.rounded(RADIUS_CONTROL).bg(colors().well).px(S)
-}
-
 pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
     let run = |(range, look): &(Range<usize>, parse::Look)| {
         let (family, weight) = match look.icon {
@@ -91,7 +118,7 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
             len: range.len(),
             font: crate::gui::theme::font(family, weight, style),
             color: look.color,
-            background_color: look.fill,
+            background_color: None,
             underline: look.underline.then_some(UnderlineStyle {
                 thickness: HAIRLINE_WIDTH,
                 color: Some(look.color),
@@ -107,6 +134,12 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
 }
 
 impl Draw {
+    /// The box of a code block.
+    fn code_box(&self, body: Div) -> Div {
+        let ground = self.grounds.under(colors().well, RADIUS_CONTROL);
+        body.relative().px(S).child(ground)
+    }
+
     fn link_stops(&self) -> bool {
         self.doc.in_row || self.doc.column.is_some()
     }
@@ -199,7 +232,7 @@ impl Draw {
                 .relative()
                 .border_l(px(2.0))
                 .border_color(color)
-                .when_some(ground, |row, ground| row.bg(ground))
+                .children(ground.map(|ground| self.grounds.under(ground, Pixels::ZERO)))
                 .pl(inset(*quote) - px(2.0))
                 .pt(over)
                 .when_some(icon, |row, icon| {
@@ -283,14 +316,15 @@ impl Draw {
                     !written && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
                 self.measured(v_flex())
                     .child(match p.code_block {
-                        true => code_box(
-                            div()
-                                .w_full()
-                                .flex_grow(1.0)
-                                .when(!written, |body| body.py(S)),
-                        )
-                        .child(self.paragraph(at, p, window, cx))
-                        .into_any_element(),
+                        true => self
+                            .code_box(
+                                div()
+                                    .w_full()
+                                    .flex_grow(1.0)
+                                    .when(!written, |body| body.py(S)),
+                            )
+                            .child(self.paragraph(at, p, window, cx))
+                            .into_any_element(),
                         false => self.paragraph(at, p, window, cx),
                     })
                     .when(spaced, |body| {
@@ -678,6 +712,10 @@ impl Draw {
         let shown = SharedString::from(text.clone());
         let styled = StyledText::new(shown.clone()).with_runs(runs(looks));
         let mut part = select::Label::new(shown.clone(), styled, Some((at, 0)));
+        let fills = looks
+            .iter()
+            .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
+        part.fills = (fills.collect(), self.grounds.clone());
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -1015,7 +1053,7 @@ impl Draw {
                     return open(div().pt(p.before).pb(p.after).child(area));
                 }
                 Block::Paragraph(p) if p.code_block => {
-                    return open(code_box(div()).child(area));
+                    return open(self.code_box(div()).child(area));
                 }
                 _ => {}
             }

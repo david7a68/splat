@@ -7,7 +7,7 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 use splat_campaign::changes::Receipt;
-use splat_campaign::file_batch::{Change, FileAct};
+use splat_campaign::file_batch::{Change, FileAct, Refusal};
 use splat_content::file_fault::FileFault;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -505,15 +505,34 @@ impl Board {
         if name.is_empty() {
             return Err("Type a canvas name.".into());
         }
-        if crate::session_notes::file_safe(name) != name || name.chars().any(char::is_control) {
-            return Err("Choose a canvas name that can be a file name.".into());
+        if let Some(c) = name
+            .chars()
+            .find(|&c| crate::session_notes::FORBIDDEN_IN_FILE.contains(c))
+        {
+            return Err(format!("{c} cannot be in a name."));
+        }
+        if crate::session_notes::file_safe(name) != name {
+            return Err("Use one space between words.".into());
+        }
+        if name.chars().any(char::is_control) {
+            return Err("A control character cannot be in a name.".into());
         }
         Ok(name)
     }
 
+    fn name_error(path: &Path, name: &str, why: String) -> String {
+        if why == Refusal::Exists.words(path) {
+            format!("You already have a canvas named {name}.")
+        } else {
+            why
+        }
+    }
+
     pub fn create(root: &Path, name: &str) -> Result<Self, String> {
         let mut board = Self::empty(root, Self::valid_name(name)?)?;
-        board.save(None, Layout::default(), ("Created", "create"), "canvas")?;
+        board
+            .save(None, Layout::default(), ("Created", "create"), "canvas")
+            .map_err(|why| Self::name_error(&board.path, &board.name, why))?;
         Ok(board)
     }
 
@@ -634,7 +653,8 @@ impl Board {
             before: None,
             after: Some(self.bytes.clone()),
         };
-        let act = FileAct::write(vec![made, self.removal()])?;
+        let act = FileAct::write(vec![made, self.removal()])
+            .map_err(|why| Self::name_error(&to, name, why))?;
         self.name = name.to_owned();
         self.path = to;
         self.record(act, ("Renamed", "rename"), &format!("“{name}”"));
