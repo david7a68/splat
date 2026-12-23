@@ -1759,6 +1759,19 @@ fn pasted_text_survives_sync_and_restart() {
     }
 }
 
+fn move_campaign(shell: &mut Shell) -> std::path::PathBuf {
+    let campaign = shell.campaign();
+    let away = campaign.path.with_extension("away");
+    shell.click("Settings");
+    splat_campaign::file_batch::move_new(&campaign.path, &away).unwrap();
+    shell.click(&format!("id:campaign-edit-{}", campaign.id));
+    crate::hermetic::closed::next_folder(away.clone());
+    shell.click(&format!("id:campaign-browse-{}", campaign.id));
+    shell.click("Save details");
+    assert_eq!(shell.campaign().path, away);
+    away
+}
+
 #[test]
 fn a_text_draft_follows_a_moved_campaign() {
     for move_first in [true, false] {
@@ -1768,13 +1781,7 @@ fn a_text_draft_follows_a_moved_campaign() {
         let outside = format!("{}\n", read(&mut shell, BOARD));
         for relocate in [move_first, !move_first] {
             if relocate {
-                shell.click("Settings");
-                splat_campaign::file_batch::move_new(&campaign.path, &away).unwrap();
-                shell.click(&format!("id:campaign-edit-{}", campaign.id));
-                crate::hermetic::closed::next_folder(away.clone());
-                shell.click(&format!("id:campaign-browse-{}", campaign.id));
-                shell.click("Save details");
-                assert_eq!(shell.campaign().path, away);
+                move_campaign(&mut shell);
                 shell.click_through(&["World", "Canvases"]);
             } else {
                 shell.click("Card Mara Venn");
@@ -3092,6 +3099,12 @@ fn a_canvas_is_renamed_and_removed_with_undo() {
     Board::create(&shell.campaign().path, "Outer harbour").unwrap();
     shell.click("World");
     shell.expect_unclipped("More actions for Outer harbour");
+    shell.choose_menu("More actions for Outer harbour", "Remove canvas");
+    let old = shell.campaign().path;
+    let moved = move_campaign(&mut shell);
+    shell.press("ctrl-z ctrl-z");
+    assert!(!old.exists(), "Undo recreated the old campaign folder");
+    assert!(!moved.join("Canvases/Outer harbour.canvas").exists());
 }
 
 #[test]

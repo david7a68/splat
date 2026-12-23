@@ -1277,20 +1277,21 @@ pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) ->
     shown(root) && note::save_key(root, window, cx)
 }
 
+fn owner(app: &crate::Splat) -> Option<Owner> {
+    let campaign = app.campaigns.campaign(app.campaigns.active_id()?)?;
+    Some((campaign.id, campaign.path.clone()))
+}
+
 pub(super) fn visit(root: &mut SplatRoot) {
-    let owner = root.app.campaigns.active_campaign().map(|c| (c.id, c.path));
     let state = &mut root.pages.canvas;
-    state.visit(owner);
+    state.visit(owner(&root.app));
     state.refresh(false);
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     let visible = shown(root);
     let state = &mut root.pages.canvas;
-    if state
-        .active_id()
-        .is_some_and(|id| Some(id) != root.app.campaigns.active_id())
-    {
+    if state.owner.is_some() && state.owner != owner(&root.app) {
         state.visit(None);
     }
     if visible {
