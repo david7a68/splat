@@ -1616,10 +1616,14 @@ fn presses_while_a_search_runs(shell: &mut Shell) {
         assert_eq!(open(shell), best, "Enter ends with the campaign");
     }
     // The DM clears the search, so the groups come back. The late answer opens nothing.
+    shell.click("id:library-search");
+    shell.press("enter");
+    assert_eq!(open(shell), fireball(), "the entry of `Recent`");
     ask(shell, "goblin warrior", "fireball");
     let goblin = |chosen| ("Goblin Warrior".to_owned(), chosen);
     shell.press("enter");
     shell.replace_in("id:library-search", "");
+    assert_eq!(shell.library_search(), "");
     shell.expect_words("Recent");
     answer(shell);
     assert_eq!(open(shell), goblin(false), "Enter ends with the search");

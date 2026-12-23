@@ -1550,6 +1550,7 @@ fn a_rows_changes_are_edited_in_its_form() {
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Set to"));
     shell.replace_in("AC: value", "");
+    assert_eq!(ac(&mut shell), None, "an empty value waits");
     shell.type_text("1");
     shell.type_text("6");
     assert_eq!(
