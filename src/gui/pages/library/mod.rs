@@ -39,7 +39,8 @@ pub struct State {
     /// Ctrl+F in the search field goes on in this entry.
     find_after_open: Option<Reading>,
     entry_keys: Option<kit::Keys<SplatRoot>>,
-    query: Option<Query>,
+    /// What the list shows, and whether its search still reads the text.
+    query: Option<(Query, bool)>,
     folders: Option<(FolderKey, Vec<String>)>,
     editor: Option<(String, kit::EditorHandle)>,
 }

@@ -634,8 +634,8 @@ layer. `Hosted` is the same list beside a field that the page owns.
   ends the pending break.
 - A list filter says `Find <thing>…`. Library and Lookup say `Search <scope>…`. A search
   (`TextField::search_for`) reserves room for Clear even when empty. Clear and Escape empty it and keep
-  the keyboard in it. The next Escape closes the picker or panel. In Lookup, Clear also closes the
-  result, and Escape belongs to the panel (`on_clear`). A disabled field has no Clear.
+  the keyboard in it. The next Escape closes the picker or panel. In Lookup, Escape belongs to the
+  panel and leaves the words (`keeps_on_escape`). An empty or disabled field has no Clear.
 - When fewer words can help, `design::no_matches` says `No <things> match. Try fewer words.`
   When a scope or filter can hide a match, offer to search more widely or remove the filter.
 - Tab and Shift+Tab leave a `TextEditor` and type nothing. With `indent(true)` they indent and outdent,
@@ -1398,12 +1398,23 @@ never counted as one. Its mark is the error icon for a manifest that cannot be r
 for a deleted manifest or another problem. A choice of section closes an About with no draft. With a draft
 open, the row says `Save or discard the open draft to read the package details.`
 
-**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the
-words. The heading is `Search results` with a search, `Matches` with filters alone. When only close names
-match, say so (`matching::CLOSE_NAMES`). Creatures, spells, items and All kinds each keep their own filter.
-A search starts with the filter of the list and keeps its own changes. The menu's counts are for all the
-entries of the selected sources; `LibraryIndex::choices` works them out once for each change. With no match,
-offer `Search all sources`, or `Search all kinds` when the scope is already all sources, and keep the words.
+**Search and filters.** `Search name or text…` searches the chosen section, and another section keeps the words.
+New words close an About and open their best match, also when only close names match. Here and in Lookup, a
+space at an end or a capital letter makes no new words. The open entry is the active row: Enter goes to it, and
+Down goes on from it. A draft keeps the reader, and the best match is then the active row
+(`Library::leading_row`). An entry that the DM opened stays while the DM changes the section or the filters and
+the list holds it. A change outside Splat never moves the reader to a better match. The heading is `Results`
+with a search, `Matches` with filters alone. When only close names match, say so (`matching::CLOSE_NAMES`).
+Creatures, spells, items and All kinds each keep their own filter. A search starts with the filter of the list
+and keeps its own changes. The menu's counts are for all the entries of the selected sources;
+`LibraryIndex::choices` works them out once for each change.
+
+A search in one kind counts the matches of the other kinds beside the heading (`<N> more in other kinds`). With
+no match here, say `No matches in <kind>.` with `<N> matches in other kinds` below it. When no kind of these
+sources has one, count the other sources in the same way (`Found::hidden`). The count comes from the lists and
+the index, and ranks no hidden entry that has the words together. One press shows them and keeps the words and
+the filters. The sources change only when they hide the matches.
+
 A scope with no entry gives one primary `New entry…`. Enter in Search opens the row, and Ctrl+F then opens
 Find in that entry.
 
@@ -1512,18 +1523,25 @@ Search, so that its row can still be dragged. An open note that an edit took out
 `Outside these results`. The row menu has `Copy link` and `Add to <name>` for the open encounter or group. A
 drop and the copy both check the file and the heading again.
 
-With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
-open, fold them into `Recent (<N>)`. `Clear` empties the search, and `Clear entry` takes the open entry off
-the screen; Back returns to it. Another campaign starts Lookup again.
+The words stay until the DM changes them. A link leaves them with `Show <N> results`, and Enter in the search
+then opens the best match. `Clear` empties the search and leaves the open entry.
 
-**The reader.** Back and Forward put back the search, its result and the place in the text. Their hints name
-the keys only while Lookup has the keyboard. A link that matches several notes asks, and Back, Cancel or
-Escape return to its source. On Session, `Keep Lookup open` keeps the panel while the DM changes sections.
-The title line has `Open in World`, `Open in Library`, `Open this session` or `Open on the timeline`; the
-button takes its own line at the text edge when the title line has no room. The jump keeps the heading or
-the found passage. While a Library draft blocks it, say why above the entry. A session note or an event
-lists up to three lines under `Found here`, and a press goes to that line. World notes that cannot be read
-are one line with `Show`.
+With no words, list under `Recent` the last five entries and notes that Lookup showed. While an entry is
+open, fold them into `Recent (<N>)`. Another campaign starts Lookup again.
+
+**The keyboard** stays in Lookup while it is open. When the control with the keyboard goes away, what replaces it
+takes the keyboard (`pages::lookup::keeps_lost_focus`): the results after `Show all <N>`, the reader after a
+link, the name after `Generate NPC`, else the search. So no key runs a command of the page behind. Escape in
+Lookup closes Lookup first, also beside an open Library form.
+
+**The reader.** Back and Forward put back the words that stood beside the entry, its row when those words found
+it, and the place in the text. Their hints name the keys only while Lookup has the keyboard. A link that matches
+several notes asks, and Back, Cancel or Escape return to its source. On Session, `Keep Lookup open` keeps the
+panel while the DM changes sections. The title line has `Open in World`, `Open in Library`, `Open this session`
+or `Open on the timeline`; the button takes its own line at the text edge when the title line has no room. The
+jump keeps the heading or the found passage. While a Library draft blocks it, say why above the entry. A session
+note or an event lists up to three lines under `Found here`, and a press goes to that line. World notes that
+cannot be read are one line with `Show`.
 
 **New notes.** With a campaign open and no note of the exact name, offer `New NPC`, `New location` and a
 menu of every type, with `Plain note`, under the name. When other notes match, fold these under `Create a
@@ -1535,9 +1553,9 @@ or discards it, also through a restart ([Keeping a draft](#keeping-a-draft)). Wh
 one row names it with `Show`. Name and places scroll above Save, reroll and Discard.
 
 **Trackers** is a view of Lookup, never a third panel. Ctrl+T shows it, and Ctrl+T again shows what Lookup
-held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` go to the search with its words
-selected; Ctrl+K inside Lookup closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in
-a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
+held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` always go to the search with its words
+selected, also from inside Lookup. Escape and Close close the panel; a tile stays open. Ctrl+K in a note edits a
+link ([Links in a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
 that control is gone, and the setup action when no tracker is in play.
 
 `Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
@@ -2129,7 +2147,8 @@ Splat cannot read stays under In progress with its file, and History names it on
 same name, each shows its folder or file everywhere it is named.
 
 The search finds encounters, groups and fights by name. It opens the first tab with a match when the open tab
-has none. Clear returns to the tab where the search began, unless the DM chose a tab in the meantime.
+has none. New words choose the first match, so the pane shows it and Enter acts on it. Clear returns to the
+tab where the search began, unless the DM chose a tab in the meantime, and to the row that the DM chose last.
 
 A click selects a row, and the row holds buttons for Start and Edit. The arrows move from file to file, past
 headings and unread files. Enter resumes a paused fight, returns to the open one, edits an encounter or a group,
@@ -3203,7 +3222,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 - Ctrl+K and the rail's `Lookup` select its tab and focus the search with its words selected. Ctrl+T switches to
   Trackers and back. When the grid has no Lookup tile, they open the side panel.
 - A link in another tile opens here and brings the tab into view. Back goes through later passages and then to
-  the source tab.
+  the source tab. When both tabs share a tile, the linked entry has the keyboard, so Ctrl+F finds in it.
 - The tile has no Close. A short tile shows one result above its reader, and `Show all` expands the list.
 
 ### Placing a reference

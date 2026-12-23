@@ -130,7 +130,8 @@ impl Column {
             _ => None,
         };
         let run = |at: &usize| matches!(kind(*at), Some(RowKind::Run { .. }));
-        let first = shown.clone().find(|at| !run(at)).or(shown.next());
+        let open = |at: &usize| searched || !run(at);
+        let first = shown.clone().find(open).or(shown.next());
         let index = Rc::new(kit::RowIndex::new(lines.iter().map(id)));
         let list = gpui::ListState::new(lines.len(), gpui::ListAlignment::Top, px(400.0));
         Self {
@@ -353,7 +354,8 @@ fn ledger_body(
     }
     let column = state.column.as_ref().expect("made above");
     let section = column.section;
-    if was.is_none_or(|(old, ..)| old != section) {
+    let searched = was.is_some() && typed && !words.trim().is_empty();
+    if !searched && was.is_none_or(|(old, _, typed)| typed || old != section) {
         let chosen = state.chosen[section as usize].clone();
         wanted = wanted.or(chosen);
     }
@@ -372,9 +374,11 @@ fn ledger_body(
     let keys = keys(count);
     if let Some(at) = to {
         keys.set_active(root, at);
-    } else if keys.active(root).is_none()
-        && let Some(at) = first
-    {
+    } else if searched {
+        // New words choose their first match, for Enter and for the pane beside the list.
+        root.pages.encounters.list.keys.reset();
+        keys.suggest(root, first, true);
+    } else if let Some(at) = first.filter(|_| keys.active(root).is_none()) {
         keys.set_active(root, at);
     }
     let room = root.pages.encounters.room.get();
@@ -411,7 +415,10 @@ fn ledger_body(
         .as_ref()
         .zip(row)
         .map(|(ledger, at)| &ledger.rows[at]);
-    state.chosen[section as usize] = row.map(|row| row.id.clone());
+    // The DM's own choice comes back after the search.
+    if !state.keys.suggested() {
+        state.chosen[section as usize] = row.map(|row| row.id.clone());
+    }
     let details = details::pane(root, row, window, cx);
     let details = kit::target(div().size_full().child(details), "Selected encounter pane");
     let paused = paused.map(|(count, first)| {

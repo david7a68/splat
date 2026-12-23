@@ -109,8 +109,8 @@ devenv shell -- cargo run --locked -p splat-content-ui --bin dump-creatures -- a
 
 ### Red runs
 
-A red run proves a changed assertion can detect its fault. Commit the working source.
-Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
+A PR needs no red runs. Use one when you want to know if a test catches one certain fault.
+Commit the working source. Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
 edit. Run one Rust test under the usual build lease. With offload use
 `offload.sh slot -- scripts/red_run.py …` so the command can use this checkout's Git data.
 
