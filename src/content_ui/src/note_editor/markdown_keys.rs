@@ -2,11 +2,12 @@
 //! the selection. The editor makes the edit only where the Reader agrees (`reader`).
 use super::history::Edit;
 use super::projection::Marks as Inline;
-use super::reader::{EMPHASIS, STRONG};
+use super::reader::{EMPHASIS, STRONG, applied, read, same};
 use super::{
     Selection, callout::callout, common, floor_boundary, is_block, line_end, line_start, parse,
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
+use std::collections::HashMap;
 use std::iter::successors;
 use std::ops::Range;
 
@@ -231,6 +232,13 @@ struct Node {
     parent: Option<usize>,
 }
 
+/// The number of an item: its place, the one in the file and the one that the note shows.
+struct Number {
+    digits: Range<usize>,
+    number: u64,
+    shown: u64,
+}
+
 struct Marks {
     end: usize,
     lead: String,
@@ -368,9 +376,29 @@ impl<'a> Reading<'a> {
     fn next_number(&self, i: usize) -> Option<(Range<usize>, String)> {
         let items = self.items_of(self.nodes[i].parent?);
         let next = items.iter().position(|&item| item == i)? + 1;
-        let (first, ..) = self.number(items[0])?;
-        let (_, digits, _) = self.number(*items.get(next)?)?;
-        Some((digits, first.saturating_add(next as u64).to_string()))
+        let start = self.nodes[*items.get(next)?].start;
+        let mut numbers = self.numbers().into_iter();
+        let next = numbers.find(|next| next.digits.start == start)?;
+        Some((next.digits, next.shown.to_string()))
+    }
+
+    /// The items that have a number, in their order.
+    fn numbers(&self) -> Vec<Number> {
+        let mut lists = HashMap::new();
+        let items = self.nodes.iter().enumerate();
+        let items = items.filter(|(_, node)| node.kind == ITEM);
+        let numbers = items.filter_map(|(i, node)| {
+            let (number, digits, _) = self.number(i)?;
+            let next = lists.entry(node.parent).or_insert(number);
+            let shown = *next;
+            *next = next.saturating_add(1);
+            Some(Number {
+                digits,
+                number,
+                shown,
+            })
+        });
+        numbers.collect()
     }
 
     fn line_marks(&self, line: Range<usize>) -> Option<(usize, Marks)> {
@@ -643,6 +671,46 @@ fn unquote(reading: &Reading, i: usize) -> Option<(Rewrite, Declared)> {
     let made = plain_lines(words, lines, &words[start..node.start], &text);
     let inside = node.start..node.end;
     Some((made, Declared::QuoteGone { inside, mark }))
+}
+
+/// The edit with the numbers that the note shows: an item whose number was right in the file has the
+/// right one again. Another number is the DM's own.
+pub(super) fn numbered(words: &str, edit: Edit) -> Edit {
+    let after = applied(words, &edit);
+    let from = edit.range.start;
+    // A key makes or takes only the first item from there on: the others keep their order.
+    let items = |words: &str| {
+        let mut items = Reading::of(words).numbers();
+        items.retain(|item| item.digits.start >= from);
+        items.into_iter().rev()
+    };
+    let wrong: Vec<_> = items(words)
+        .zip(items(&after))
+        .filter(|(old, new)| old.number == old.shown && new.number != new.shown)
+        .map(|(_, new)| (new.digits, new.shown.to_string()))
+        .collect();
+    let Some((last, _)) = wrong.first() else {
+        return edit;
+    };
+    let tail = after.len() - last.end.max(from + edit.text.len());
+    let (mut whole, mut selection) = (after.clone(), edit.after);
+    for (digits, number) in wrong {
+        whole.replace_range(digits.clone(), &number);
+        selection = selection.map(|at| match at < digits.end {
+            true => at,
+            false => at - digits.len() + number.len(),
+        });
+    }
+    // A wider number can put the lines under an item outside it.
+    if !same(&read(&after), &read(&whole), None) {
+        return edit;
+    }
+    Edit {
+        range: from..words.len() - tail,
+        text: whole[from..whole.len() - tail].to_owned(),
+        after: selection,
+        ..edit
+    }
 }
 
 /// Takes the task box from the item of the line. Without one, a nested item goes one level out.

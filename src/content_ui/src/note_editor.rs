@@ -1161,7 +1161,16 @@ impl NoteModel {
         let edit = &proposal.edit.range;
         let cuts = |block: Range<usize>| block.start < edit.end && edit.start < block.end;
         let cuts_managed = self.managed_blocks().any(cuts);
-        (!cuts_managed && reader::accepts(&self.source, &proposal)).then_some(proposal)
+        if cuts_managed || !reader::accepts(&self.source, &proposal) {
+            return None;
+        }
+        if !matches!(
+            key,
+            markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
+        ) {
+            proposal.edit = markdown_keys::numbered(&self.source, proposal.edit);
+        }
+        Some(proposal)
     }
 
     /// `Some(None)`: the key waits for the words typed next, or an item has no level to go to.
@@ -1237,10 +1246,11 @@ impl NoteModel {
         let range = prefix..self.source.len() - suffix;
         let text = new[prefix..new.len() - suffix].to_owned();
         let after = Selection::caret(letter + to_caret.len());
-        Some(Edit {
+        let edit = Edit {
             joining: Joining::NewThought,
             ..Edit::alone(range, text, before, after)
-        })
+        };
+        Some(markdown_keys::numbered(&self.source, edit))
     }
 
     pub fn in_list_item(&self) -> bool {
