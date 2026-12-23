@@ -259,6 +259,9 @@ where
 pub enum Detail {
     Words(SharedString),
     Path(SharedString),
+    /// The folder of a file whose name another file has, and then its facts. The end of the folder
+    /// stays visible.
+    PathThen(SharedString, SharedString),
     /// The suffix distinguishes equal titles. Keep it visible when the title is cut.
     Suffix(SharedString, Option<SharedString>),
 }
@@ -268,11 +271,18 @@ impl Detail {
         Some(match self {
             Self::Suffix(_, words) => words.clone()?,
             Self::Words(detail) => detail.clone(),
-            Self::Path(path) => match crate::design::layout::picker_folder(path, words) {
-                Some(folder) => SharedString::from(folder.to_owned()),
-                None => path.clone(),
-            },
+            Self::Path(path) => Self::folder(path, words),
+            Self::PathThen(path, facts) => {
+                format!("{} · {facts}", Self::folder(path, words)).into()
+            }
         })
+    }
+
+    fn folder(path: &SharedString, words: &str) -> SharedString {
+        match crate::design::layout::picker_folder(path, words) {
+            Some(folder) => SharedString::from(folder.to_owned()),
+            None => path.clone(),
+        }
     }
 }
 
@@ -954,6 +964,15 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     super::text::one_line(Type::Small, c.muted, shown.clone())
                 }
                 Detail::Path(_) => super::text::path_line(Type::Small, c.muted, shown.clone()),
+                Detail::PathThen(path, facts) => {
+                    let folder = Detail::folder(&path, &words);
+                    let folder = super::text::path_line(Type::Small, c.muted, folder);
+                    let facts = format!(" · {facts}");
+                    let facts = super::text::one_line(Type::Small, c.muted, facts);
+                    flex_row()
+                        .child(folder.flex_none().max_w(gpui::relative(0.6)))
+                        .child(facts.min_w_0())
+                }
             };
             Some((shown, line.min_w_0()))
         });

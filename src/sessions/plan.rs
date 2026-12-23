@@ -7,7 +7,7 @@ use super::{
 use crate::{
     design::memo::Revision,
     encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
-    encounters::PlanFight,
+    encounters::{DraftFight, PlanFight},
     lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
@@ -19,9 +19,10 @@ use crate::{
     world::SceneSession,
 };
 use splat::content::links::same_name;
-use splat_content::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow};
+use splat_content::matching::choices::{ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::requests::{Ask, SceneLog};
+use splat_session_records::difficulty::{Difficulty, Summary};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
@@ -78,14 +79,7 @@ impl AddNames {
         };
         let fights = plan.fights.iter().map(|f| item(f.id, &f.name, &f.path));
         let groups = plan.groups.iter().map(|g| item(g.id, &g.name, &g.path));
-        // The menu is narrow, so the rating leaves out its limit and the creatures have the room.
-        let fight = |fight: &PlanFight| {
-            let rating = fight.difficulty.rating.as_ref();
-            let rating = rating.map(|rating| rating.form(false));
-            let parts = [rating.unwrap_or_default(), fight.summary.text()];
-            let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-            parts.join(" · ")
-        };
+        let fight = |fight: &PlanFight| about_fight("", &fight.difficulty, &fight.summary);
         let about = [
             plan.fights.iter().map(fight).collect(),
             plan.groups.iter().map(|group| group.summary()).collect(),
@@ -96,6 +90,16 @@ impl AddNames {
             about,
         }
     }
+}
+
+/// What the DM chooses a fight by. The menu is narrow, so the rating leaves out its limit and the
+/// creatures have the room.
+fn about_fight(state: &str, difficulty: &Difficulty, summary: &Summary) -> String {
+    let rating = difficulty.rating.as_ref();
+    let rating = rating.map(|rating| rating.form(false));
+    let parts = [state.to_owned(), rating.unwrap_or_default(), summary.text()];
+    let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(" · ")
 }
 
 /// The link to the picked file, if a reader of the plan would find that file by it.
@@ -1074,17 +1078,16 @@ impl Sessions {
         Some((names.revision, &names.lists[list]))
     }
 
-    /// Row `at` of the list of an open Add menu, with the words of its second line: the folder
-    /// when another file has the name, whether the open plan has it, and its creatures.
-    pub fn name_to_add(&self, list: usize, at: usize) -> Option<(ChoiceRow<AddFile>, String)> {
+    /// Row `at` of the list of an open Add menu, with its facts: whether the open plan has it, and
+    /// its creatures. A draft of the fight gives the facts, as it does in the plan.
+    pub fn name_to_add(
+        &self,
+        list: usize,
+        at: usize,
+        draft: impl Fn(Uuid) -> Option<DraftFight>,
+    ) -> Option<(ChoiceRow<AddFile>, String)> {
         let names = self.add_names.as_ref()?;
         let row = names.lists[list].get(names.lists[list].key_at(at)?)?;
-        let folder = row.detail.as_ref().and_then(|detail| match detail {
-            ChoiceDetail::File(path) => {
-                Some(crate::design::layout::picker_folder(path, &row.words).unwrap_or(path))
-            }
-            ChoiceDetail::Place(_) => None,
-        });
         let is_it = |row: &Row| match (&row.what, list) {
             (What::Fight(fight, _), 0) => *fight == at,
             (What::Group(group), 1) => *group == at,
@@ -1092,11 +1095,10 @@ impl Sessions {
         };
         let rows = self.selected.and_then(|open| self.reads.rows.get(&open));
         let planned = rows.is_some_and(|(_, rows)| rows.list.iter().any(is_it));
-        let parts = [
-            folder,
-            planned.then_some("In the plan"),
-            Some(names.about[list][at].as_str()),
-        ];
+        let draft = (list == 0).then(|| draft(row.key.id)).flatten();
+        let draft = draft.map(|draft| about_fight("Draft", &draft.difficulty, &draft.summary));
+        let about = draft.as_ref().unwrap_or(&names.about[list][at]);
+        let parts = [planned.then_some("In the plan"), Some(about.as_str())];
         let parts = parts.into_iter().flatten().filter(|part| !part.is_empty());
         let words = parts.collect::<Vec<_>>().join(" · ");
         Some((row, words))

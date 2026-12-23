@@ -417,13 +417,17 @@ impl AddMenu {
 }
 
 fn add_row(root: &SplatRoot, list: usize, at: usize) -> kit::picker::PickerRow<AddFile> {
-    let row = root.app.sessions.name_to_add(list, at);
-    let (row, about) = row.expect("a row of the list");
-    kit::picker::PickerRow {
-        key: row.key,
-        words: row.words.into(),
-        detail: (!about.is_empty()).then(|| kit::picker::Detail::Words(about.into())),
-    }
+    use kit::picker::{Detail, PickerRow};
+    let draft = |id| root.app.encounters.draft_fight(id);
+    let row = root.app.sessions.name_to_add(list, at, draft);
+    let (row, facts) = row.expect("a row of the list");
+    let row = PickerRow::choice(row, None, Detail::Path);
+    let detail = match row.detail {
+        path if facts.is_empty() => path,
+        Some(Detail::Path(path)) => Some(Detail::PathThen(path, facts.into())),
+        _ => Some(Detail::Words(facts.into())),
+    };
+    PickerRow { detail, ..row }
 }
 
 impl gpui::RenderOnce for AddMenu {

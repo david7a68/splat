@@ -545,12 +545,13 @@ impl Encounters {
         Ok(())
     }
 
-    /// Takes back the file of an act that made it. The file stays while it has other work.
+    /// Takes back the file of an act that made it, or puts it there again. The file stays while it
+    /// has other work.
     fn unmake(
         &mut self,
         id: Uuid,
         name: &str,
-        undo: impl FnOnce() -> Result<(), String>,
+        step: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
         let open = self.open.id() == Some(id);
         if self.has_draft(id) {
@@ -559,7 +560,7 @@ impl Encounters {
         if self.saved_runs().any_of(id) {
             return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
         }
-        undo()?;
+        step()?;
         if open {
             self.leave();
         }
@@ -583,15 +584,15 @@ impl Encounters {
         if let Some(fault) = made.fault(snapshot) {
             return Err(fault.words);
         }
-        let act = made.save(&campaign, snapshot)?;
+        let mut act = made.save(&campaign, snapshot)?;
         snapshot.put_saved(&made)?;
         self.asks.push(Ask::CampaignWritten);
         let (id, name) = (made.id, name.to_owned());
-        self.acts.done(
+        self.acts.swap(
             format!("note:{id}"),
             format!("Made the encounter “{name}”."),
             format!("Undo create {name}"),
-            move |world| world.unmake(id, &name, || act.undo()),
+            move |world| world.unmake(id, &name, || act.swap()),
         );
         splat_session_records::encounters::file_link(&made.path, &made.name)
     }

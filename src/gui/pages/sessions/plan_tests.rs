@@ -517,6 +517,11 @@ fn plan_add_reveals_its_row() {
         "Draft · XP 800 · Low (",
         ") · 4 × Ember Cultist"
     ));
+    // The menu says the same as the plan and Start.
+    shell.click("Add a fight");
+    let same = "In the plan · Draft · XP 800 · Low · 4 × Ember Cultist";
+    shell.target_starting(&*format!("Shrine of Cinders · {same}"));
+    shell.press("escape");
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
@@ -1351,7 +1356,8 @@ fn plan_add_menu_layout() {
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             let note = shell.expect_unclipped("Note text");
             shell.expect_unclipped("Find or name a fight");
-            let name = shell.target_starting("Fight 2 · ");
+            // The last row in view is whole.
+            let name = shell.target_starting("Fight 5 · ");
             let row = shell.expect_unclipped(&name);
             let menu = clear(shell, super::super::NoteView::Page, row);
             let add = shell.expect_unclipped("Add a fight");
@@ -1416,7 +1422,8 @@ fn plan_fight_picker_search() {
         let rows = ROWS_GIVEN.get();
         shell.update(|_, _, cx| cx.notify());
         assert_eq!(SEARCHES.get(), start + 1, "one search for one open");
-        assert!(ROWS_GIVEN.get() - rows <= 6 * (crate::gui::kit::picker::PAGE + 1));
+        let rows = ROWS_GIVEN.get() - rows;
+        assert!((1..=6 * (crate::gui::kit::picker::PAGE + 1)).contains(&rows));
     };
     open(shell);
     // A row says what the fight holds, and Enter on a new name makes a fight in the plan.
@@ -1439,12 +1446,29 @@ fn plan_fight_picker_search() {
     let named = "An encounter or a group is named ash gate.";
     assert!(shell.has_text(|text| text.starts_with(named)));
     shell.press("escape escape");
-    // The first Undo takes the line, and the next one the file.
+    // The first Undo takes the line, and the next one the file. Redo puts both back in turn.
+    let planned = saved(shell);
+    let words = fs::read_to_string(&made).unwrap();
     shell.press("ctrl-z");
     assert_eq!(saved(shell), start);
     assert!(made.is_file());
     shell.press("ctrl-z ctrl-z");
     assert!(!made.exists());
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert_eq!(fs::read_to_string(&made).unwrap(), words);
+    assert_eq!(saved(shell), start);
+    shell.press("ctrl-shift-z");
+    assert_eq!(saved(shell), planned);
+    shell.expect_unclipped("Edit encounter Ash Gate");
+    // Edit opens a new fight also before the campaign is read again.
+    shell.update_app(|app| app.encounters.hold_reads = true);
+    shell.type_in(menu, "Ash Keep");
+    shell.press("enter");
+    shell.click("Edit encounter Ash Keep");
+    let edited = shell.read_app(|app| app.encounters.draft_name());
+    assert_eq!(edited.as_deref(), Some("Ash Keep"));
+    shell.update_app(|app| app.encounters.hold_reads = false);
+    shell.click("Back to session");
     more_fights(shell);
     open(shell);
     shell.press("down tab end");
@@ -1478,11 +1502,22 @@ fn plan_fight_picker_search() {
     // Two files of one name are two rows. A pick that no link can name is refused in the menu.
     let north = |words: &str| fight_copy(words, "Bridge Ambush");
     let old = |words: &str| words.replace("Bridge Ambush", "Old Bridge");
-    let files: [FightFile<'_>; 2] = [
+    let toll = |words: &str| fight_copy(words, "Toll House");
+    let roads = "The Emberfall Marches/Roads and rivers";
+    let files: [FightFile<'_>; 4] = [
         ("North/Bridge Ambush.md".into(), &north),
         ("Old Bridge.md".into(), &old),
+        (format!("{roads}/North bank/Toll House.md"), &toll),
+        (format!("{roads}/South bank/Toll House.md"), &toll),
     ];
     add_fights(shell, &files);
+    // Long folders keep the end that tells them apart.
+    shell.type_in(menu, "toll house");
+    for bank in ["North bank", "South bank"] {
+        assert!(shell.has_text(|text| text.starts_with('…') && text.ends_with(bank)));
+    }
+    shell.capture("session-plan__09-long-folders__1200x800");
+    shell.press("escape escape");
     shell.type_in(menu, "bridge ambush");
     shell.expect_bounds("Bridge Ambush · Encounters", "the first file");
     shell.capture("session-plan__03-two-fights-of-one-name__1200x800");
@@ -1551,7 +1586,8 @@ fn plan_group_assembly() {
     expect_fights(shell);
     shell.click("id:plan-add-group-button");
     let watch = format!("{} · ", crate::fixtures::GROUP_WATCH);
-    shell.target_starting(&*watch);
+    let watch = shell.target_starting(&*watch);
+    shell.expect_unclipped(&watch);
     shell.capture("session-plan__06-group-menu__1200x800");
     shell.click("New group");
     assert!(is_open(shell) && shell.page() == Page::Sessions);
