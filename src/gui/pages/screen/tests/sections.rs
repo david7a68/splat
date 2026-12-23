@@ -215,6 +215,15 @@ fn notes_on_the_screen_go_to_its_log_and_back() {
     shell.press("ctrl-j");
     shell.type_text("Rook");
     assert_eq!(shell.lookup_query(), "Rook", "the search has the keyboard");
+    // Trackers in the same tile: the field that had the keyboard, and not the search of Lookup.
+    shell.press("ctrl-t");
+    shell.click("Find a tracker");
+    shell.press("ctrl-j");
+    shell.expect_tab_of("log", "What happened", "the log over Trackers");
+    shell.press("ctrl-j");
+    shell.expect_focus("Find a tracker");
+    shell.type_text("Moon");
+    assert_eq!(shell.lookup_query(), "Rook", "no letter goes to Lookup");
     write_screen(&mut shell, tiles);
 
     let panel = |shell: &mut Shell, says: bool, why: &str| {

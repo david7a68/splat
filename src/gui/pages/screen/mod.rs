@@ -74,6 +74,8 @@ pub struct State {
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
     lookup_return: Option<(TabKey, (uuid::Uuid, u64))>,
+    /// The tile with the keyboard gives it to this control in the next frame.
+    returns: Option<(FocusHandle, kit::pane_step::Origin)>,
     pub(crate) loaded: Option<Loaded>,
     pub(crate) dots: Vec<FocusHandle>,
     pub(crate) hovered_dot: Option<usize>,
@@ -909,6 +911,9 @@ fn grid(
             .arrange(rows, results);
     }
     let row_height = fit_rows(root, &shown.grid, window, cx).px();
+    if let Some((tile, control)) = root.pages.screen.returns.take() {
+        control.resume(&tile, window, cx);
+    }
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
     if let Some((first, _)) = order.first() {
