@@ -67,7 +67,7 @@ pub use forms::{CloseWork, Form, FormField};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::ListModel;
-pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
+pub use note::{EmbedFrom, NOTE_WAITS, NotePreview, NotePreviews, PreviewContent};
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
@@ -242,8 +242,6 @@ pub struct Sessions {
     /// Play that waited in a session that the DM deleted. The Undo of the delete takes it back,
     /// and play of another session ends it.
     deleted_play: Option<play::Resume>,
-    /// The Undo of End play put the session back in play.
-    back_in_play: bool,
     reopened_run: Option<play::ReopenedRun>,
     pub party_bar: Option<bool>,
     pub party_hidden: bool,

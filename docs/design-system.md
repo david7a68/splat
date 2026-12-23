@@ -3174,14 +3174,15 @@ one session that every tile reads:
   Under 1,000 px of page width, `⋯` also has **Notes**, the paused fight and the **End play** of a session that
   waits. It then shows in play too. Under 640 px, beside a panel, the bar leaves out the date.
 - When play cannot start, a line under the bar says why, with **Open Session**. A section that the note lost has a
-  line there too.
+  line there too. A note that is gone has no words in the tiles.
 - A section that the DM takes before play is a look: play starts with it. The Undo of **End play** goes back to the
   section where play ended.
-- **Open note**, **Open Session** and the plan go to the note of the session in the bar, in place of what the Session
-  page showed. A form with words stays a draft.
-- A fight that starts here before play puts the session of the bar in play first. Splat reads the folder again at the
-  press. The page of the fight says `Play of “…” started.` When play cannot start, the fight does not start, and the
-  result says why.
+- **Open note**, **Open Session** and the plan go to the session in the bar, in place of what the Session page
+  showed. A form with words stays a draft. While another note waits for a choice, **Open note** says so and stays.
+- The Fights tile, the bar, `⋯` and **Start fight** in Lookup start a fight by one act (`screen::start_fight`). Before
+  play it takes the session of the bar in play, at the section of the bar, and the page of the fight says
+  `Play of “…” started.` Splat reads the folder again at the press. When play or the fight cannot start, nothing
+  changes, and the result says why.
 - `Resume fight · <name>` is for one paused fight. `Paused fights (N)` opens the choice in Encounters. Resume runs
   the same checks as the plan and says why it refuses.
 - A file that Splat cannot read shows its fault under the bar, in the place of the grid.

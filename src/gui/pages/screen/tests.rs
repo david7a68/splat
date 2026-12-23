@@ -366,6 +366,19 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
     })
 }
 
+/// Tab from the tile of the key `tile` to its control `name`.
+fn tab_to(shell: &mut Shell, tile: &str, name: &str) {
+    shell.press(tile);
+    for _ in 0..8 {
+        shell.press("tab");
+        let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
+        if focused.is_some() && focused == shell.bounds(name) {
+            return;
+        }
+    }
+    panic!("Tab does not reach {name:?}");
+}
+
 /// Whether tile `id` itself has the keyboard, not a row or a control in it.
 fn tile_has_keyboard(shell: &mut Shell, id: &str) -> bool {
     shell.read_root_window(|root, window, _| {

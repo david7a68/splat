@@ -1066,7 +1066,13 @@ fn title_line(
                 None => button.opens_form(),
             }
         };
-        let press = on_note(cx, host, id, |reader, _| reader.press_fight());
+        let press = super::act(cx, move |root, _, _, _, _| {
+            let reader = host.reader(root);
+            let shown = reader.showing() == Some(id);
+            if let Some(fight) = shown.then(|| reader.press_fight()).flatten() {
+                crate::gui::pages::screen::fight_with(root, &fight);
+            }
+        });
         actions.push(button.on_click(press).into_any_element());
     }
     actions.extend(pin.flatten());

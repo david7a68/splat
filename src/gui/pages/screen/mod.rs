@@ -1,11 +1,14 @@
 //! The DM screen page: tiles on a grid of 12 columns, the band under them, and their keys.
 use crate::encounter_run::RunTarget;
-use crate::encounters::ListAction;
+use crate::encounters::{Encounters, ListAction};
+use crate::gui::pages::sessions::planner;
 use crate::gui::theme::{self, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
+use crate::persistence::Campaign;
 use crate::rests::AskedIn;
 use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey, Tile, TileKey};
 use crate::screen::{Title, View, resolved::Resolved};
+use crate::world::StartFight;
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
@@ -618,22 +621,23 @@ fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
 /// The bar over the grid. Arrange takes its height, so no tile moves when it begins.
 fn play_bar(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let page = root.page_width(window, cx);
-    let bar = super::sessions::planner::play_bar(root, page, cx);
+    let bar = planner::play_bar(root, page, cx);
     let height = root.pages.screen.play_height.clone();
     let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
     let bar = div().relative().flex_none().child(bar);
     bar.child(measure.absolute().size_full()).into_any_element()
 }
 
-/// A fight starts from this page. The session that the page shows goes in play first, and the
-/// page that opens says so.
-fn start_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
-    let play = root.app.sessions.play_for_fight()?;
-    let opened = root.app.fight_from_screen(act);
-    let Some(started) = play else {
-        return opened;
+/// The one way from this page to a fight. The session that the page shows goes in play with it,
+/// and the page that opens says so. A refusal changes nothing.
+fn start_fight(
+    root: &mut SplatRoot,
+    open: impl FnOnce(&mut Encounters, &Campaign),
+) -> Result<(), String> {
+    let Some((session, started)) = root.app.fight_on_screen(open)? else {
+        return Ok(());
     };
-    opened.map_err(|why| format!("{started} {why}"))?;
+    planner::began(root, session);
     let page = match root.app.page {
         crate::Page::Screen => crate::Page::Run,
         page => page,
@@ -643,6 +647,19 @@ fn start_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
         chose: Some(started),
     });
     Ok(())
+}
+
+fn listed_fight(root: &mut SplatRoot, act: ListAction) -> Result<(), String> {
+    start_fight(root, |page, active| page.list_act(act, active))
+}
+
+/// A fight that nobody planned, from a reader on any page.
+pub(crate) fn fight_with(root: &mut SplatRoot, fight: &StartFight) {
+    if root.app.page != crate::Page::Screen {
+        return root.app.start_fight_with(fight);
+    }
+    let started = start_fight(root, |page, active| page.start_fight_with(fight, active));
+    taken(root, started);
 }
 
 /// The paused fight, or the list of them: its words, why it waits, and what a press does.
@@ -678,7 +695,7 @@ impl Paused {
     ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
         cx.listener(move |root, _, _, cx| match &target {
             Some(target) => {
-                let started = start_fight(root, ListAction::Resume(target.clone()));
+                let started = listed_fight(root, ListAction::Resume(target.clone()));
                 taken(root, started);
                 cx.notify();
             }

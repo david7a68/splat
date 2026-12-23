@@ -991,7 +991,6 @@ impl Splat {
                     self.page = Page::Run;
                 }
             }
-            Ask::StartFight(fight) => self.start_fight_with(&fight),
             Ask::AddToFight(add) => {
                 if let Some(index) = self.lookup.index()
                     && let Some(why) = self.add_from_reader(&index, &add)
@@ -1277,10 +1276,18 @@ impl Splat {
         }
     }
 
-    /// A fight from the DM screen. The page that asked says why it did not start.
-    pub(crate) fn fight_from_screen(&mut self, act: encounters::ListAction) -> Result<(), String> {
-        let opened = self.fight_opened(|page, open| page.list_act(act, open));
-        opened.map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))
+    /// A fight from the DM screen. The session of the screen goes in play with it, or neither
+    /// starts and the error says why. The answer is the play that started.
+    pub(crate) fn fight_on_screen(
+        &mut self,
+        open: impl FnOnce(&mut encounters::Encounters, &persistence::Campaign),
+    ) -> Result<Option<(Uuid, String)>, String> {
+        let play = self.sessions.play_with_fight()?;
+        self.fight_opened(open)
+            .map_err(|why| why.unwrap_or_else(|| "The fight did not start.".to_owned()))?;
+        // An encounter that waits for the DM opens its editor, not a fight.
+        let play = play.filter(|_| self.encounters.go_to_run.is_some());
+        Ok(play.map(|play| self.sessions.fight_plays(play)))
     }
 
     /// `Err`: the fight did not open, with the reason where there is one.

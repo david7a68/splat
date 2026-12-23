@@ -35,6 +35,9 @@ pub(super) struct WaitingWords {
     words: String,
 }
 
+pub const NOTE_WAITS: &str =
+    "The note open in Session has unsaved changes. Choose what to keep first.";
+
 pub(super) enum NoteLine {
     Play,
     Created(BodyRevision),
@@ -217,17 +220,19 @@ impl Sessions {
     }
 
     /// Go from the DM screen to a session's note, in place of what the Session page showed. A form
-    /// with words stays a draft.
-    pub fn gv_go_to_note(&mut self, session: Uuid) -> bool {
-        if self.gv_note_of(session).is_some() && !self.draft_held() {
+    /// with words stays a draft. The page of a session whose file is gone says so. The error says
+    /// why the page still has another note.
+    pub fn gv_go_to_note(&mut self, session: Uuid) -> Result<(), &'static str> {
+        if !self.draft_held() {
             self.open(session);
         }
-        self.selected == Some(session) && self.draft.is_some()
+        let here = self.selected == Some(session);
+        here.then_some(()).ok_or(NOTE_WAITS)
     }
 
-    pub fn gv_go_to_shown(&mut self) -> bool {
+    pub fn gv_go_to_shown(&mut self) -> Result<(), &'static str> {
         let shown = self.on_screen().session();
-        shown.is_some_and(|session| self.gv_go_to_note(session))
+        self.gv_go_to_note(shown.ok_or(super::play::NO_FILE)?)
     }
 
     pub fn gv_composing(&mut self, session: Option<Uuid>) {

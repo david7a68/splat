@@ -85,14 +85,18 @@ impl State {
     /// last play, else the section that is open in Prep, else the first one.
     fn shown_section(&self, sessions: &sessions::page::Sessions, model: &Outline) -> Option<Scene> {
         let of = |scene: &&Scene| scene.session == model.session;
-        let preview = self.preview.as_ref().filter(|_| !sessions.back_in_play());
+        let playing = sessions.live_place();
+        let place = playing.or(sessions.resume_offer());
+        let place = place.filter(|place| place.session == model.session);
+        let section = place.and_then(|place| place.section.as_ref());
+        // Play that came back to its own section (Undo of End play) does not take a later look.
+        let begun = playing.is_some() && section.is_some();
+        let preview = self.preview.as_ref().filter(|_| !begun);
         let taken = preview.filter(of).or(self.live.as_ref().filter(of));
         if let Some(taken) = taken {
             return Some(taken.clone());
         }
-        let place = sessions.live_place().or(sessions.resume_offer());
-        let section = place.filter(|place| place.session == model.session);
-        if let Some(section) = section.and_then(|place| place.section.as_ref()) {
+        if let Some(section) = section {
             return Some(model.resumed_scene(section));
         }
         let any = !model.headings.as_slice().is_empty();
@@ -375,7 +379,10 @@ fn started(
 ) {
     cx.notify();
     match played {
-        Ok(()) => root.pages.sessions.planner.prep = Some(id),
+        Ok(()) => {
+            root.pages.sessions.planner.prep = Some(id);
+            began(root, id);
+        }
         Err(why) => {
             root.app.sessions.acts.refuse(why);
             if !root.app.sessions.notes_open {
@@ -747,6 +754,17 @@ fn follow_section(
     (model, at)
 }
 
+/// The DM started play from the DM screen, so it starts at the section that the screen shows. The
+/// place is saved here: a fight can close Splat before that screen draws again.
+pub(crate) fn began(root: &mut SplatRoot, session: Uuid) {
+    let (state, sessions) = (&mut root.pages.sessions.planner, &mut root.app.sessions);
+    let look = state.preview.take_if(|look| look.session == session);
+    state.live = look.or(state.live.take());
+    if let Some(note) = sessions.gv_shown_snapshot(session) {
+        follow_section(state, sessions, &note, session);
+    }
+}
+
 fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
     let played = root.app.sessions.resume_play(offer);
     let resumed = played.is_ok();
@@ -1070,7 +1088,8 @@ fn play_line(
 
 /// The Session page, at the note of the session on the DM screen.
 pub(crate) fn show_session(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    root.app.sessions.gv_go_to_shown();
+    // While another note waits for a choice, that page has the choice.
+    let _ = root.app.sessions.gv_go_to_shown();
     root.show_page(crate::Page::Sessions, cx);
 }
 

@@ -61,6 +61,10 @@ pub enum PlayQuestion {
 
 /// The result of End play. It ends when play starts again.
 const PLAY: &str = "play";
+pub(super) const NO_FILE: &str = "Splat cannot find this note.";
+
+/// The session that goes in play with a fight, checked by `play_with_fight`.
+pub struct FightPlays(Resume);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
@@ -95,7 +99,6 @@ impl Sessions {
         let Some(campaign) = &self.campaign else {
             return;
         };
-        self.back_in_play = false;
         let next = choice.as_ref().map(|place| place.session);
         let last = match choice {
             Some(resume) => {
@@ -127,15 +130,17 @@ impl Sessions {
         if self.explicit_play() == Some(session) {
             return;
         }
-        let section = self
-            .resume_offer()
-            .filter(|place| place.session == session)
-            .and_then(|place| place.section.clone());
-        self.choose(Some(Resume {
+        self.choose(Some(self.start_of(session, label)));
+    }
+
+    /// Play of a session goes on where it waits.
+    fn start_of(&self, session: Uuid, label: String) -> Resume {
+        let waits = self.resume_offer().filter(|place| place.session == session);
+        Resume {
             session,
             label,
-            section,
-        }));
+            section: waits.and_then(|place| place.section.clone()),
+        }
     }
 
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
@@ -298,7 +303,7 @@ impl Sessions {
     /// Why Splat cannot tell which file is the note of this session.
     fn note_blocked(&mut self, session: Uuid) -> Option<&'static str> {
         let Some(note) = self.gv_note_of(session) else {
-            return Some("Splat cannot find this note.");
+            return Some(NO_FILE);
         };
         if !note.also.is_empty() {
             return Some("Two files claim this session. Choose one on the Session page first.");
@@ -331,24 +336,29 @@ impl Sessions {
         })
     }
 
-    /// A fight starts on the DM screen: the session that the screen shows goes in play first. The
-    /// answer says so, or why neither starts. Play needs no open note here, so words that wait in
-    /// another note do not stop the fight.
-    pub fn play_for_fight(&mut self) -> Result<Option<String>, String> {
+    /// A fight on the DM screen takes the session of the screen in play with it. This only asks:
+    /// the error says why neither starts, and `None` that no play starts. Play needs no open note
+    /// here, so words that wait in another note do not stop the fight.
+    pub fn play_with_fight(&mut self) -> Result<Option<FightPlays>, String> {
         let OnScreen::Next(id) = self.on_screen() else {
             return Ok(None);
         };
         // An open form keeps the folder unread, and a sync can change it at any time.
         self.refresh();
         let blocked = self.play_blocked(Some(id));
-        if let Some(why) = blocked.or_else(|| self.note_blocked(id)) {
-            return Err(format!("The fight did not start. {why}"));
-        }
-        if !self.switch_play(id) {
-            return Err("The fight did not start. Splat could not play this session.".to_owned());
-        }
-        let label = self.label_of(id).unwrap_or_default();
-        Ok(Some(format!("Play of “{label}” started.")))
+        let blocked = blocked.or_else(|| self.note_blocked(id));
+        let ready = blocked.map_or_else(|| self.label_of(id).ok_or(NO_FILE), Err);
+        let label = ready.map_err(|why| format!("The fight did not start. {why}"))?;
+        Ok(Some(FightPlays(self.start_of(id, label))))
+    }
+
+    /// The fight is open, and nothing can stop its session now. The answer is that session, and
+    /// the words that play started.
+    pub fn fight_plays(&mut self, FightPlays(place): FightPlays) -> (Uuid, String) {
+        let started = format!("Play of “{}” started.", place.label);
+        let session = place.session;
+        self.choose(Some(place));
+        (session, started)
     }
 
     fn play_at(&mut self, place: &Resume) -> Result<(), String> {
@@ -401,20 +411,11 @@ impl Sessions {
                 self.select(self.opens_with());
             }
             let words = format!("Play of “{label}” ended.");
-            let undo = move |sessions: &mut Self| {
-                sessions.play_at(&place)?;
-                sessions.back_in_play = true;
-                Ok(())
-            };
+            let undo = move |sessions: &mut Self| sessions.play_at(&place);
             self.acts.done(PLAY, words, "Resume play", undo);
             self.acts.owned_by(super::files::EACH_PAGE);
         }
         true
-    }
-
-    /// Play goes on from where it ended, whatever the DM looked at since.
-    pub fn back_in_play(&self) -> bool {
-        self.back_in_play
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {

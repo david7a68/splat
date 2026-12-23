@@ -10,7 +10,8 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::NoteFile;
 use crate::lookup::card::Destination;
 use crate::screen::{Kind, Section, TabKey, Target, Tile, TileKey};
-use crate::sessions::{HeadingKey, Headings, page::play::OnScreen};
+use crate::sessions::page::{NOTE_WAITS, play::OnScreen};
+use crate::sessions::{HeadingKey, Headings};
 use crate::world::texts::{Place, TextState};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
@@ -281,16 +282,15 @@ fn writing(
 }
 
 const PLAY_FIRST: &str = "Play this session to write here.";
-const NOTE_WAITS: &str = "The note open in Session has unsaved changes. Choose what to keep first.";
 const LOOKUP_ONLY: &str = "This section is read-only. Open the note in Lookup.";
 
-/// The note of the session on the screen. Only play opens it: to open it changes Prep's selection
-/// and ends its Undo.
-fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
+/// The session whose note the tiles read, and why they cannot write in it. Only play opens the
+/// note: to open it changes Prep's selection and ends its Undo.
+fn session_here(root: &mut SplatRoot) -> Option<(Uuid, Option<&'static str>)> {
     let arranging = root.pages.screen.arranging;
     let sessions = &mut root.app.sessions;
-    let (session, read_only) = match sessions.on_screen() {
-        OnScreen::Nothing => return Err(Stop::NoSession),
+    Some(match sessions.on_screen() {
+        OnScreen::Nothing => return None,
         OnScreen::Next(next) => (next, Some(PLAY_FIRST)),
         OnScreen::Playing(playing) if arranging => (playing, None),
         OnScreen::Playing(playing) => match sessions.gv_open_played() {
@@ -298,11 +298,17 @@ fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
             Some(open) => (open, None),
             None => (playing, Some(NOTE_WAITS)),
         },
-    };
-    let words = match sessions.gv_selected() == Some(session) {
-        true => sessions.gv_note_snapshot(),
-        false => sessions.gv_shown_snapshot(session),
-    };
+    })
+}
+
+/// The note of the session on the screen.
+fn this_session(root: &mut SplatRoot) -> Result<Source, Stop> {
+    let (session, read_only) = session_here(root).ok_or(Stop::NoSession)?;
+    let sessions = &mut root.app.sessions;
+    // The words of an open draft in conflict show too, with the way to the choice.
+    let open = sessions.gv_selected() == Some(session);
+    let draft = sessions.gv_note_snapshot().filter(|_| open);
+    let words = draft.or_else(|| sessions.gv_shown_snapshot(session));
     let words = words.ok_or_else(|| not_opened(root, session))?;
     Ok(Source {
         read_only,
@@ -557,32 +563,53 @@ fn reader(
     text.find(&room.state().find).section(body, &scroll, open)
 }
 
+/// The error says why the note does not change. Words that changed under the press draw again
+/// first, and the DM presses again.
 fn tick_scene(
     root: &mut SplatRoot,
     session: Uuid,
     revision: BodyRevision,
     act: kit::markdown::TaskAct,
     cx: &mut Context<SplatRoot>,
-) -> Option<()> {
-    let sessions = &mut root.app.sessions;
-    let seen = sessions.gv_shown_snapshot(session)?;
-    let open = sessions.gv_open_played() == Some(session) && !sessions.gv_conflict();
-    if seen.revision != revision || !open {
-        return None;
+) -> Result<(), &'static str> {
+    let seen = root.app.sessions.gv_shown_snapshot(session);
+    if let Some((_, Some(why))) = session_here(root) {
+        return Err(why);
     }
+    let sessions = &root.app.sessions;
+    let open = sessions.gv_selected() == Some(session) && !sessions.gv_conflict();
+    let seen = seen.filter(|seen| open && seen.revision == revision);
     // Opening the note for this edit makes a new revision of the same words.
-    let now = sessions.gv_note_snapshot()?;
-    if now.revision != revision && now.words != seen.words {
-        return None;
-    }
+    let now = sessions.gv_note_snapshot().zip(seen);
+    let now = now.filter(|(now, seen)| now.revision == revision || now.words == seen.words);
+    let Some((now, _)) = now else {
+        return Ok(());
+    };
     let edit = Edit::task(act.at(), !act.done());
-    let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx)?;
-    if answer.now.revision != now.revision {
-        root.app
-            .sessions
-            .ticked_scene(session, act.at(), &now, &answer.now);
+    let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx);
+    if let Some(answer) = answer.filter(|answer| answer.now.revision != now.revision) {
+        let sessions = &mut root.app.sessions;
+        sessions.ticked_scene(session, act.at(), &now, &answer.now);
     }
-    Some(())
+    Ok(())
+}
+
+/// A press on a task in a tile that reads: `act` changes the note, or says why it cannot.
+fn on_task(
+    room: &Room,
+    prose: kit::TileProse,
+    act: impl Fn(
+        &mut SplatRoot,
+        kit::markdown::TaskAct,
+        &mut Context<SplatRoot>,
+    ) -> Result<(), &'static str>
+    + 'static,
+) -> kit::TileProse {
+    let press = room.on(move |root, task: &kit::markdown::TaskAct, _, cx| {
+        let done = act(root, *task, cx).map_err(str::to_owned);
+        super::super::taken(root, done);
+    });
+    prose.on_task_press(move |task, window, cx| press(&task, window, cx))
 }
 
 pub(super) fn current_scene(room: &mut Room) -> View {
@@ -602,13 +629,9 @@ pub(super) fn current_scene(room: &mut Room) -> View {
     {
         prose = prose.note(note.label(), file);
     }
-    let tick = room.on(move |root, act: &kit::markdown::TaskAct, _, cx| {
-        match root.app.sessions.on_screen() {
-            OnScreen::Playing(_) => _ = tick_scene(root, session, revision, *act, cx),
-            _ => root.app.screen.acts.refuse(PLAY_FIRST),
-        }
+    let prose = on_task(room, prose, move |root, act, cx| {
+        tick_scene(root, session, revision, act, cx)
     });
-    let prose = prose.on_task_press(move |act, window, cx| tick(&act, window, cx));
     let text = reader(room, Reading::Live(section.scene), prose, section.body);
     let title = kit::text::one_line(Type::Strong, theme::colors().text, section.label.clone());
     let name = format!("Current scene · {}", section.label);
@@ -677,6 +700,9 @@ pub(super) fn view(room: &mut Room, section: &Section) -> View {
             };
             if let Some((name, file)) = named {
                 prose = prose.note(name, file);
+            }
+            if let Some(why) = source.read_only {
+                prose = on_task(room, prose, move |_, _, _| Err(why));
             }
             let reading = Reading::Pin(source.note, heading);
             View::body(Body::Content(reader(room, reading, prose, range)))
@@ -794,12 +820,14 @@ fn open_note(
         if let Some((session, source)) = session {
             let (found, _) = found(root, &from, &section.heading, &source, cx);
             let sessions = &mut root.app.sessions;
-            if sessions.gv_go_to_note(session)
-                && let Found::Words(range) = found
-            {
+            let opened = sessions.gv_go_to_note(session);
+            if let (Ok(()), Found::Words(range)) = (opened, found) {
                 sessions.gv_show_in_note(range.start);
             }
-            root.show_page(crate::Page::Sessions, cx);
+            let opened = opened.map_err(str::to_owned);
+            if super::super::taken(root, opened).is_some() {
+                root.show_page(crate::Page::Sessions, cx);
+            }
         } else if let Target::Note(path) = &section.target
             && let Some(index) = root.app.lookup.index()
             && let Some(at) = index.at_path(path)

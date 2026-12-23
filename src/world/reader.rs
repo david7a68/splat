@@ -1846,21 +1846,20 @@ impl Reader {
         }
     }
 
-    pub fn press_fight(&mut self) {
-        let Some((_, index, at)) = self.shown() else {
-            return;
-        };
+    /// Adds what is shown to the open fight. The answer is the fight to start when none is open.
+    pub fn press_fight(&mut self) -> Option<StartFight> {
+        let (_, index, at) = self.shown()?;
         let item = &index.items[at];
-        let Some(fight) = self.title_facts(item, &index).fight else {
-            return;
-        };
+        let fight = self.title_facts(item, &index).fight?;
         if self.sides.is_none() {
-            self.asks.push(Ask::StartFight(fight));
-        } else if let Some(add) = fight.addition(item.entry.id) {
+            return Some(fight);
+        }
+        if let Some(add) = fight.addition(item.entry.id) {
             self.asks.push(Ask::AddToFight(add));
         } else {
             self.adding = Some(self.new_join(item, &index));
         }
+        None
     }
 
     fn new_join(&self, item: &Item, index: &ContentIndex) -> Adding {

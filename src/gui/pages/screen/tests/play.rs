@@ -2,6 +2,7 @@
 use super::*;
 use crate::encounter_run::Command;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
+use crate::gui::pages::trackers::tests::expect_focus;
 use crate::lookup::Place;
 
 #[test]
@@ -175,7 +176,7 @@ fn a_paused_fight_resumes_from_the_screen() {
     new_session_on_page(&mut shell, "The ferry");
     shell.update_app(|app| app.sessions.gv_note_set("## Watch\n\nKeep the lantern.\n"));
     let session = shell.selected_session();
-    shell.click("DM screen");
+    shell.click_through(&["Play session", "End play", "DM screen"]);
     let path = shell.read_app(|app| app.encounters.paused_run().unwrap().path.clone());
     let bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
@@ -183,17 +184,16 @@ fn a_paused_fight_resumes_from_the_screen() {
     shell.click("More actions for this session");
     let resume = shell.target_starting("Resume fight · ");
     shell.click(&*resume);
-    assert_eq!(shell.explicit_play(), session, "play starts first");
-    shell.expect_painted(
-        "Play of “Session 1: The ferry” started. Splat",
-        "both results",
-    );
+    assert_eq!(shell.explicit_play(), None, "no fight, no play");
     assert_eq!(
         shell.page(),
         Page::Screen,
         "the refusal shows where the DM asked"
     );
     shell.expect_painted("Splat cannot find", "the missing file is explained");
+    shell.click_through(&["Session", "Resume play"]);
+    assert_eq!(shell.explicit_play(), session, "End play keeps its Undo");
+    shell.click("End play");
     fs::write(&path, bytes).unwrap();
     shell.update_app(|app| {
         let active = app.campaigns.active_campaign().unwrap();
@@ -423,6 +423,35 @@ fn keys_move_between_tiles_and_grids() {
     shell.click("DM screen");
     shell.press("alt-2 enter");
     assert_eq!(shell.page(), Page::Run, "Enter on the fight");
+
+    // Before play the bar and its menu have a way by keys too, and the keyboard is never lost.
+    let mut shell = at("screen-keys-planned", SIZES[0]);
+    planned_harbour(&mut shell, "The harbour", "At the pier");
+    let session = shell.selected_session();
+    shell.click("DM screen");
+    write_screen(&mut shell, TWO_GRIDS);
+    shell.press("alt-1 shift-f6");
+    assert_eq!(pane(&mut shell).as_deref(), Some("screen-page"));
+    let more = "More actions for this session";
+    expect_focus(&mut shell, "Prep");
+    for name in ["id:play-current", "Play session", more] {
+        shell.press("tab");
+        expect_focus(&mut shell, name);
+    }
+    shell.press("enter escape");
+    expect_focus(&mut shell, more);
+    shell.press("enter end enter");
+    assert!(shell.notes_open(), "Notes is the last act of the menu");
+    shell.press("ctrl-j");
+    assert!(!shell.notes_open());
+    expect_focus(&mut shell, more);
+    shell.press("shift-tab shift-tab enter end enter");
+    expect_focus(&mut shell, "id:play-current");
+    shell.press("tab enter");
+    let now = (shell.page(), shell.explicit_play());
+    assert_eq!(now, (Page::Screen, session), "Enter plays the session");
+    shell.press("alt-1");
+    shell.expect_tile_focus("party", "and the keys of the page go on");
 }
 
 /// Lookup beside the grid takes room from it. Focus shows a tile that is out of view.
@@ -486,6 +515,8 @@ fn starter_grid_layout() {
         let before = places(shell);
         // The Notes panel leaves the least room for the page.
         shell.press("ctrl-j");
+        assert!(shell.notes_open());
+        shell.expect_unclipped("Close Notes");
         let beside = places(shell);
         shell.click("Play session");
         assert_eq!(shell.explicit_play(), shell.selected_session());
