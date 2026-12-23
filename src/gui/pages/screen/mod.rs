@@ -69,6 +69,8 @@ struct Pinned {
 #[derive(Default)]
 pub struct State {
     placement: Option<placement::Picker>,
+    /// The tile that had the keyboard last.
+    last: Option<TileKey>,
     pinned: Option<Pinned>,
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
@@ -889,6 +891,20 @@ fn tile_layout<T>(
     (laid, height)
 }
 
+/// The control with the keyboard went, such as the Undo of a result, or the DM came back to the
+/// page: the tile that had the keyboard last has it again, so its keys go on.
+pub(crate) fn last_tile(root: &SplatRoot) -> Option<FocusHandle> {
+    if root.app.page != crate::Page::Screen {
+        return None;
+    }
+    let screen = &root.pages.screen;
+    let last = screen.last.as_ref()?;
+    let shown = shown(root)?;
+    let here = shown.tiles().iter().any(|(key, _)| key == last);
+    let tile = screen.tile_if(last).filter(|_| here)?;
+    Some(tile.focus.clone())
+}
+
 fn grid(
     root: &mut SplatRoot,
     shown: ShownGrid,
@@ -934,6 +950,10 @@ fn grid(
         let state = root.pages.screen.tile_if(key);
         state.is_some_and(|state| state.focus.contains_focused(window, cx))
     });
+    if let Some((key, _)) = focused.filter(|(key, _)| root.pages.screen.last.as_ref() != Some(key))
+    {
+        root.pages.screen.last = Some(key.clone());
+    }
     let focused = focused.map(|(_, tile)| tile.id.clone());
     let panel_open = root.side_width(window, cx).is_some();
     let grid = root.pages.screen.grid(&shown.grid.id);

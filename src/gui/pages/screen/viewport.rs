@@ -395,7 +395,8 @@ impl<'a> Scene<'a> {
 
 /// Buttons and notices stay in view while a part of their tile does.
 pub(super) fn least_part(kind: Option<&Kind>, column: f32) -> Option<f32> {
-    let kind = kind.filter(|kind| matches!(kind, Kind::QuickActions(_) | Kind::Due))?;
+    let acts = |kind: &&Kind| matches!(kind, Kind::QuickActions(_) | Kind::Due | Kind::Trackers);
+    let kind = kind.filter(acts)?;
     Some(f32::from(kind.spec().least.cols) * (column + GAP) - GAP)
 }
 

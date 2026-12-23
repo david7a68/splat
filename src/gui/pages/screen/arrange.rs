@@ -11,7 +11,7 @@ use gpui::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-pub(super) fn addable() -> [Kind; 9] {
+pub(super) fn addable() -> [Kind; 10] {
     [
         Kind::Section(screen::Section::log()),
         Kind::Party,
@@ -19,6 +19,7 @@ pub(super) fn addable() -> [Kind; 9] {
         Kind::Run,
         Kind::QuickActions(Vec::new()),
         Kind::Due,
+        Kind::Trackers,
         Kind::CurrentScene,
         Kind::Rolls,
         Kind::Lookup,

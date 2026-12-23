@@ -11,6 +11,7 @@ pub enum Kind {
     Run,
     QuickActions(Vec<ActionRef>),
     Due,
+    Trackers,
     Rolls,
     CurrentScene,
     Section(Section),
@@ -131,11 +132,12 @@ const ENTRY_ABOUT: &str = "An entry you pin, to read in the tile.";
 pub const ENTRY: Spec = spec("Entry", ENTRY_ABOUT, (3, 2), (4, 6));
 pub const ENTRY_LEAST: Span = ENTRY.least;
 
-const PLAIN: [(&str, Kind); 7] = [
+const PLAIN: [(&str, Kind); 8] = [
     ("party", Kind::Party),
     ("encounters", Kind::Encounters),
     ("run", Kind::Run),
     ("due", Kind::Due),
+    ("trackers", Kind::Trackers),
     ("rolls", Kind::Rolls),
     ("current-scene", Kind::CurrentScene),
     ("lookup", Kind::Lookup),
@@ -166,6 +168,10 @@ impl Kind {
                 spec("Quick actions", about, (2, 1), (3, 2))
             }
             Self::Due => spec("Due", "Tracker notices that are due now.", (3, 2), (3, 3)),
+            Self::Trackers => {
+                let about = "Each tracker\u{2019}s value and goal, with its actions.";
+                spec("Trackers", about, (3, 2), (4, 4))
+            }
             Self::Rolls => spec(
                 "Rolls",
                 "Recent dice rolls from D&D Beyond.",

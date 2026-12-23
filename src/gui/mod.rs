@@ -227,7 +227,8 @@ impl SplatRoot {
             let keeps = kit::pane_step::back(window, cx)
                 .or_else(|| pages::lookup::keeps_lost_focus(root, window, cx))
                 .or_else(|| pages::canvas::board_focus(root))
-                .or_else(|| window.focus_lost_restore_target(cx));
+                .or_else(|| window.focus_lost_restore_target(cx))
+                .or_else(|| pages::screen::last_tile(root));
             let to = keeps.unwrap_or_else(|| root.focus.clone());
             kit::menu::take_lost_focus(&to, window, cx);
         });

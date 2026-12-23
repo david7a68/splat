@@ -3974,7 +3974,7 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   reminders, and who of those that take turns is at 0 HP or bloodied. The strip above the page gives the round and turn. Enter or a press
   opens the Run page. Without a fight, offer `Open Encounters`.
 
-### Quick-action tile and Due tile
+### Quick-action, Trackers and Due tiles
 
 - **Quick actions** shows the tracker actions chosen in its settings, nine at most, one for each digit. The form
   has a checkbox for each action in play and, beside it, the key order with Move up and Move down. The digits 1
@@ -3984,14 +3984,21 @@ Each kind has a least span, where a resize stops, and a default span for a new t
   its place and digit as muted words with `(not in play)`. Add the tracker's name when two chosen actions have
   one label. When the file names more than nine, show the first nine, say
   `This tile shows nine. 3 more are chosen.`, and keep the rest in the file.
+- When an amount field closes, the tile has the keyboard, so the next digit presses the next button. When the
+  control with the keyboard goes (the Undo of a result), or the DM comes back to the page, the tile that had the
+  keyboard last has it again (`screen::last_tile`).
+- **Trackers** shows every tracker in play, the pinned ones first: the name, which opens Trackers, the value with
+  its goal in one column at the end, a link to what is due, and the actions with the same buttons and amount
+  field as Quick actions. The actions stand in the line when every line has the room, else under it.
 - **Due** lists the notices that are due, each with as many lines as it needs and the room allows. The row and
-  its link open the notice in Trackers. `Done` applies the checked changes and stands only while the row shows
-  all of them; otherwise the button is `Review`, which opens Trackers. `Dismiss` (Delete) ends the notice
+  its link open the notice in Trackers. `Done` applies the checked changes and stands only while no roll waits
+  and the row shows all of the changes; otherwise the button is `Review`, which opens Trackers. The row says
+  `2 rolls to make` while rolls wait. `Dismiss` (Delete) ends the notice
   without changes. A grouped notice also has its series in the menu.
 - Say `Day notices paused` or `Some notices may be missing` with a link to Trackers when the clock or a rule
   cannot be read, and keep the notices that work. With nothing due, say `Nothing is due`.
-- Trackers owns the result of both tiles, and the page's footer shows it with its Undo. When the trackers' file
-  cannot be read, both tiles point to Trackers for the repair.
+- Trackers owns the result of the three tiles, and the page's footer shows it with its Undo. When the trackers'
+  file cannot be read, they point to Trackers for the repair.
 
 ## Party
 
