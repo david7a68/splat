@@ -3500,6 +3500,29 @@ fn find_reads_the_title_and_the_values_of_a_note() {
         shell.expect_no_target("Find count", words);
     }
     assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(aboleth));
+    // Replace that the DM opened in a note stays out of the creature, and so do its keys.
+    look_up(&mut shell, "Captain Pell");
+    shell.in_window(|window, cx| find.focus_reader(window, cx));
+    shell.press("ctrl-h");
+    shell.expect_target("Replace with", "a note takes changes");
+    shell.press("alt-left");
+    assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(aboleth));
+    shell.press("ctrl-f");
+    shell.type_text("grappled");
+    shell.expect_no_target("Replace with", "Aboleth");
+    let counts = |shell: &mut Shell| {
+        let all = shell.visible_words();
+        all.filter(|text| text.starts_with("1 of ") || text.starts_with("Replaced"))
+            .collect::<Vec<_>>()
+    };
+    let before = counts(&mut shell);
+    assert_eq!(before.len(), 1, "{before:?}");
+    shell.press("ctrl-alt-enter");
+    assert_eq!(
+        counts(&mut shell),
+        before,
+        "the hidden Replace says nothing"
+    );
 }
 
 #[test]

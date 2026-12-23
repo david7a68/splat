@@ -1420,13 +1420,29 @@ fn find_and_replace_in_the_note() {
         "The ferry waits. The **barge** sinks.\n\n- One ferry",
         "The barge waits. The **barge** sinks.\n\n- One barge",
     ];
-    for (words, act, count, after) in [
-        ("ferry", "Replace", "2 of 3", second),
-        ("ferry", "Replace all", "2 of 3", all),
-        ("ferry", "escape", "2 of 3", same),
-        ("zebra", "Replace", "No matches", same),
-        ("zebra", "Replace all", "No matches", same),
-        ("zebra", "escape", "No matches", same),
+    // A match over a mark is skipped. Its place is the start of its row, before the first cell.
+    let [row, first] = ["gate watch", "barge"]
+        .map(|cell| format!("Road.\n\n| A | B |\n|---|---|\n| {cell} | **gate** watch |"));
+    let (row, first) = (&*row, &*first);
+    let skipped = "Replaced 0. Skipped 1. Edit in Source.";
+    let rest = "Replaced 1. Skipped 1. Edit in Source.";
+    for (same, words, act, count, said, after) in [
+        (same, "ferry", "Replace", "2 of 3", "Replaced 1.", second),
+        (same, "ferry", "Replace all", "2 of 3", "Replaced 3.", all),
+        (same, "ferry", "escape", "2 of 3", "", same),
+        (row, "gate watch", "Replace", "2 of 2", skipped, row),
+        (row, "gate watch", "Replace all", "2 of 2", rest, first),
+        (row, "gate watch", "escape", "2 of 2", "", row),
+        (same, "zebra", "Replace", "No matches", "No matches", same),
+        (
+            same,
+            "zebra",
+            "Replace all",
+            "No matches",
+            "No matches",
+            same,
+        ),
+        (same, "zebra", "escape", "No matches", "", same),
     ] {
         bench.set(&format!("‸{same}"));
         bench.press("ctrl-f");
@@ -1438,6 +1454,11 @@ fn find_and_replace_in_the_note() {
         }
         if act != "escape" {
             bench.replace_in("Replace with", "barge");
+            bench.click(act);
+            assert!(bench.shows_text(said), "{words}, {act}: {said}");
+        }
+        // The skipped match was the last one: one more press changes nothing.
+        if said == skipped {
             bench.click(act);
         }
         bench.press("escape");

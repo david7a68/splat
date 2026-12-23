@@ -938,11 +938,7 @@ impl Shell {
 
     /// Asks Find for words that a reader draws. The first match is the current one.
     pub(crate) fn finds(&mut self, find: &kit::find::FindHandle, words: &str) -> bool {
-        // What the DM types: no icon, no hair space, and a plain space.
-        let typed = |letter: &char| !matches!(letter, '\u{200a}' | '\u{e000}'..='\u{f8ff}');
-        let words: String = words.chars().filter(typed).collect();
-        let words = words.replace('\u{a0}', " ");
-        self.in_window(|window, cx| find.excerpt(words.trim(), 0, window, cx));
+        self.in_window(|window, cx| find.excerpt(&typed(words), 0, window, cx));
         self.settle();
         find.current().is_some()
     }
@@ -954,7 +950,48 @@ impl Shell {
         parts.reduce(|all, part| all.union(&part))
     }
 
-    /// The texts that Find does not have, or whose match is not whole in view.
+    /// What is wrong with the marks of the current match. They are over all of `words`: each text
+    /// has one, from the start of the first text to the end of the last one.
+    fn marks_miss(&mut self, words: &str) -> Option<String> {
+        let mut texts = self.texts();
+        let mut marks = kit::probe::find_all("Current match");
+        texts.retain(|(_, at)| marks.iter().any(|mark| mark.intersects(at)));
+        let place = |at: &Bounds<Pixels>| (at.top().as_f32() as i32, at.left().as_f32() as i32);
+        texts.sort_by_key(|(_, at)| place(at));
+        marks.sort_by_key(place);
+        let shown: Vec<_> = texts.iter().map(|(text, _)| typed(text)).collect();
+        let (shown, words) = (shown.join(" ").to_lowercase(), typed(words).to_lowercase());
+        if shown != words {
+            // The words can be in a longer text.
+            return (!shown.contains(&words)).then(|| format!("the marks are over {shown:?}"));
+        }
+        // A line of text is at least 14 px high, and the frame of a label is up to 4 px higher.
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(5.);
+        let ((lead, first), (_, last)) = (texts.first()?, texts.last()?);
+        let (from, to) = (marks.first()?, marks.last()?);
+        let icon = lead.starts_with(|letter| ('\u{e000}'..='\u{f8ff}').contains(&letter));
+        let starts = icon || near(from.left(), first.left());
+        let starts = starts && near(from.top(), first.top());
+        // The last label of a line has its mark to its last letter. It can have more room than words.
+        let label = typed(&texts.last()?.0);
+        use super::theme::Type;
+        let sizes = [
+            Type::Small,
+            Type::Body,
+            Type::Strong,
+            Type::StatLabel,
+            Type::Stat,
+        ];
+        let widths =
+            self.in_window(|window, _| sizes.map(|size| kit::measure::width(window, size, &label)));
+        let one_line = texts.len() > 1 && to.size.height < px(30.);
+        let ends = !one_line || widths.iter().any(|width| near(to.size.width, *width));
+        let ends = ends && near(to.bottom(), last.bottom());
+        (texts.len() != marks.len() || !starts || !ends)
+            .then(|| format!("the marks {marks:?} are not over {texts:?}"))
+    }
+
+    /// The texts that Find does not have, or whose match is not whole in view and marked.
     pub(crate) fn not_found(
         &mut self,
         find: &kit::find::FindHandle,
@@ -971,6 +1008,8 @@ impl Shell {
             if !at.is_some_and(|at| at.intersect(&view) == at) {
                 lost.push(format!("{at:?} is not in {view:?}: {words}"));
             }
+            let missed = self.marks_miss(words);
+            lost.extend(missed.map(|missed| format!("{words}: {missed}")));
         }
         lost
     }
@@ -1595,6 +1634,13 @@ thread_local! {
 
 pub(crate) fn drew_frame() {
     FRAMES.set(FRAMES.get() + 1);
+}
+
+/// The words as the DM types them: no icon, no hair space, and a plain space.
+fn typed(shown: &str) -> String {
+    let drawn = |letter: &char| matches!(letter, '\u{200a}' | '\u{e000}'..='\u{f8ff}');
+    let words: String = shown.chars().filter(|letter| !drawn(letter)).collect();
+    words.replace('\u{a0}', " ").trim().to_owned()
 }
 
 type Wait = fn(&mut crate::Splat);
