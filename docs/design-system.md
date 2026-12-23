@@ -2040,10 +2040,20 @@ The canvas menu has **Rename canvas…**, **Reload canvases**
 and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
 is open.
 
+**Text cards.** Double-click empty space, press T or paste plain text with Ctrl+V on the board.
+Right-click empty space or press Shift+F10 on the board for **Add text** and **Add note here…**.
+Double-click a text card, press Enter or choose **Edit text**. **Done** or Escape closes the editor.
+Ctrl+Z edits the words there. On the board it reverses one visit, including all automatic saves.
+An empty new card leaves no file change. Keep a local draft for unsaved words. Compare it with the file
+before replacing outside changes. After a restart, let the DM choose what to keep.
+
+A new text card has the width of a note card. At each visit, fit its height to the lines up to 280 px
+if the saved height is within 2 px of that fit. Keep a different saved size. Scroll long text.
+
 **Add a note.** **Add note** becomes **Cancel** while the picker is open. Put it in free space to the
 right of the selected card, then below it, then as close to the middle of the view as possible. If the view
 is full, pan to show the picker. Cancel reverses that pan until the DM pans or zooms. The new card takes
-the picker's place. A double-click on empty space chooses that point instead. Keep the picker inside the
+the picker's place. With the picker open, double-click empty space to place it there. Keep the picker inside the
 view and use the accent outline only when it stands at the chosen point. Mark a note that is
 already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
 presses Down. An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
@@ -2058,7 +2068,7 @@ title, the type, the Place and the prose. Show a quiet **Set place** only on sel
 Show the full name on hover when cut. After a drop on the title, wait for the pointer to leave first.
 Leave the shortcuts in **Keys** (F1). One click selects the card.
 A double-click edits it at the words under the pointer. Enter on the title gives the keyboard to the editor,
-and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words.
+and **Done** or Escape returns to the title. The card owns its place and its arrows. World owns the words of each note.
 **Open in World** opens that exact file,
 and Back returns to the card. Show **Insert link** only beside the session draft.
 
@@ -2066,21 +2076,21 @@ and Back returns to the card. Show **Insert link** only beside the session draft
 than four lines for the editor, or a file card is narrow, show its title and open it in World on Enter.
 Keep all note and arrow actions in the menu at every size, including **Reconnect** for a missing
 note and **Insert link** beside a session draft. Larger cards also show shortcuts. Draw groups behind
-their contents. Keep text, web links, pictures, other files and references to part of a note at every zoom. They have no note
+their contents. Keep web links, pictures, other files and references to part of a note at every zoom. They have no note
 editor, Reconnect or removal action. Pictures and group backgrounds use exact campaign paths. Use the
 colours in the file. Add note leaves space for all these items. Ctrl+Alt+arrows work on every item.
 Tab into long text to use the reading keys.
 
-Drag a note card to move it. While editing, drag its title. Pan past the outer cards by dragging empty
+Drag a note or text card to move it. While editing, drag its title. Pan past the outer cards by dragging empty
 space. Holding a card within 40 px of an edge scrolls the board. Shift+click adds or removes a card
-from the selection. Shift+drag on empty space selects the note cards the box touches. Ctrl+A selects all
-note cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
+from the selection. Shift+drag on empty space selects the note and text cards the box touches. Ctrl+A selects all
+note and text cards. A drag, an arrow key or Delete acts on the whole selection with one Undo. Save a move on
 release and cancel on Escape or a release outside the canvas.
 Tab visits each card and then the arrows that leave it. Press Space to select a focused card. Delete, A and movement
 keys require the selected title to have the keyboard. Arrows move the card. Shift+arrows move it five
 steps. A draws an arrow and Delete removes the card. Ctrl+Alt+arrows go to the next card. Shift+F10
 opens the menu. Holding an arrow key previews the move and releasing it saves the move.
-The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
+The note card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
 file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
 Clear the selection and give the keyboard to the board. A second Delete does nothing. Give the card name or
 the number of cards and count the arrows in the result. Show only the last result for each canvas.

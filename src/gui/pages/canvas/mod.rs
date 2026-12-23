@@ -6,6 +6,7 @@ mod note;
 mod properties;
 #[cfg(test)]
 mod tests;
+mod text;
 mod viewport;
 pub(crate) use viewport::{key_section, zoom_key};
 
@@ -32,6 +33,7 @@ type Owner = (Uuid, PathBuf);
 
 #[derive(Default)]
 pub(crate) struct Workspace {
+    text: text::Drafts,
     open: HashMap<String, Tab>,
     current: Option<String>,
     pub(crate) acts: Acts<State>,
@@ -147,7 +149,7 @@ impl Tab {
         let Some(selection) = &self.selection else {
             return false;
         };
-        let missing = |id: &String| !self.board.card(id).is_some_and(canvas::Card::note);
+        let missing = |id: &String| !self.board.card(id).is_some_and(canvas::Card::editable);
         match &selection.mode {
             Selected::Arrow(ends) => ends.edge(&self.board, &selection.id).is_none(),
             Selected::Cards(ids) if !ids.is_empty() => {
@@ -180,6 +182,7 @@ impl Tab {
 enum Mode {
     #[default]
     Browse,
+    Text(Box<text::Visit>),
     Search(Placement),
     Target,
     Destination {
@@ -360,6 +363,7 @@ impl State {
     }
 
     fn resume_label(&mut self, requested: Option<Form>) {
+        self.finish_text();
         let Some(tab) = self.tab_mut() else { return };
         let labels = &mut tab.labels;
         labels.retain(Form::unfinished);
@@ -400,6 +404,7 @@ impl State {
         if self.owner == owner {
             return;
         }
+        self.finish_text();
         let mut parked = std::mem::take(&mut self.parked);
         if let Some(previous) = self.owner.take() {
             self.active.acts.clear();
@@ -456,6 +461,7 @@ impl State {
     }
 
     fn reset(&mut self) {
+        self.finish_text();
         self.viewport().cancel_nudge();
         self.set_editor(None);
         self.mode = Mode::Browse;
@@ -497,6 +503,7 @@ impl State {
     }
 
     fn reload(&mut self) {
+        self.finish_text();
         let Some((_, folder)) = &self.owner else {
             return;
         };
@@ -524,6 +531,7 @@ impl State {
             return;
         };
         let name = tab.board.name().to_owned();
+        self.active.text.rename(old, &name);
         self.active.open.insert(name.clone(), tab);
         let mut names = std::mem::take(&mut self.names);
         names.retain(|other| other != old);
@@ -588,6 +596,7 @@ impl State {
 
     /// Change the canvas on screen. A file that changed outside refuses, and is read again.
     fn change<T>(&mut self, write: impl FnOnce(&mut Board) -> Result<T, String>) -> Option<T> {
+        self.finish_text();
         match write(&mut self.tab_mut()?.board) {
             Ok(did) => {
                 self.error = None;
@@ -688,7 +697,7 @@ impl State {
 
     fn mark(&mut self, mut ids: HashSet<String>, preferred: Option<&str>) {
         let Some(tab) = self.tab_mut() else { return };
-        ids.retain(|id| tab.board.card(id).is_some_and(canvas::Card::note));
+        ids.retain(|id| tab.board.card(id).is_some_and(canvas::Card::editable));
         let first = tab
             .board
             .cards()
@@ -889,6 +898,14 @@ fn error(root: &mut SplatRoot, reason: String) {
 
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
+    if let Mode::Text(v) = &state.mode
+        && v.card.words.is_empty()
+        && let Some(pan) = &v.pan
+        && state.tab().is_some_and(|tab| tab.view.place() == pan.to)
+    {
+        let by = pan.by;
+        state.viewport().pan(gpui::Point::default() - by);
+    }
     if let Some((_, by)) = state.proposal() {
         state.viewport().pan(gpui::Point::default() - by);
     }
@@ -914,8 +931,10 @@ fn discard_form(root: &mut SplatRoot) {
 }
 
 pub(crate) fn takes_escape(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-    matches!(root.pages.canvas.mode, Mode::Target | Mode::Label)
-        && board_focus(root).is_some_and(|f| f.contains_focused(window, cx))
+    matches!(
+        root.pages.canvas.mode,
+        Mode::Target | Mode::Label | Mode::Text(_)
+    ) && board_focus(root).is_some_and(|f| f.contains_focused(window, cx))
 }
 
 fn connect_mode(root: &SplatRoot) -> bool {
@@ -1229,7 +1248,13 @@ pub(crate) fn board_focus(root: &SplatRoot) -> Option<gpui::FocusHandle> {
     root.pages.canvas.board_focus.clone()
 }
 
-pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    if matches!(root.pages.canvas.mode, Mode::Text(_))
+        && board_focus(root).is_some_and(|f| f.contains_focused(window, cx))
+    {
+        root.pages.canvas.save_text();
+        return true;
+    }
     shown(root) && note::save_key(root, window, cx)
 }
 
@@ -1250,6 +1275,11 @@ pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
         .is_some_and(|id| Some(id) != root.app.campaigns.active_id())
     {
         state.visit(None);
+    }
+    if visible {
+        state.poll_text(&root.ctx);
+    } else {
+        state.finish_text();
     }
     if !visible {
         state.follow = Default::default();
@@ -1325,7 +1355,9 @@ pub(super) fn render(
     let scope = kit::PaneStop::new("campaign-canvas");
     let controls = controls::render(root, width, window, cx);
     let mut panel = kit::v_flex().size_full().gap(theme::XS).child(controls);
-    if board(root).is_some() {
+    if let Some(review) = text::review(root, cx) {
+        panel = panel.child(review);
+    } else if board(root).is_some() {
         panel = panel.child(viewport::render(root, window, cx));
     }
     let panel = panel

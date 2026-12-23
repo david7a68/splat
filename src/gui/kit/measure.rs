@@ -64,6 +64,17 @@ pub(crate) fn runs_width(window: &Window, size: Pixels, words: &str, runs: &[Tex
         .fold(px(0.0), Pixels::max)
 }
 
+/// The number of lines of `words`, wrapped in `room`.
+pub(crate) fn plain_lines(window: &Window, ty: Type, words: &str, room: Pixels) -> usize {
+    let run = TextRun {
+        len: words.len(),
+        font: ty.font(),
+        color: colors().text,
+        ..Default::default()
+    };
+    lines(words, ty, &[run], room, window)
+}
+
 pub(crate) fn lines(
     text: &str,
     role: Type,

@@ -109,6 +109,16 @@ fn pan(shell: &mut Shell, x: f32, y: f32) {
     shell.scroll(at, gpui::ScrollDelta::Pixels(point(px(x), px(y))), alt);
 }
 
+fn add_note_here(shell: &mut Shell, at: gpui::Point<gpui::Pixels>) {
+    shell.pointer_batch(Vec::from(pointer::click(
+        at,
+        gpui::MouseButton::Right,
+        Default::default(),
+        1,
+    )));
+    shell.click(Query::menu("Add note here…"));
+}
+
 fn pick_card(shell: &mut Shell, name: &str) {
     shell.click("Find a card");
     shell.insert_text(name);
@@ -166,7 +176,13 @@ fn canvas_layout() {
             shell.expect_unclipped(Query::menu("Copy note file"));
             shell.expect_unclipped(Query::menu("Remove from canvas"));
             shell.capture_step("world-canvas__card-menu");
-            shell.press("escape");
+            shell.press("escape t");
+            shell.expect_unclipped("Text card editor");
+            shell.insert_text("The ferry leaves at midnight.\nWho knows the signal?");
+            shell.expect_unclipped("Done");
+            shell.capture_step("world-canvas-text__write");
+            shell.press("ctrl-a backspace escape");
+            shell.click("Card Mara Venn");
             shell.click("Find a card");
             shell.capture_step("world-canvas-30__find");
             let choice = shell.expect_unclipped("Iron Factors · Faction");
@@ -1243,7 +1259,7 @@ fn new_notes_start_in_their_world_template() {
 
 #[test]
 fn a_double_click_places_a_card() {
-    for act in ["escape", "resize", "pan"] {
+    for act in ["escape", "resize", "pan", "replace"] {
         let width = if act == "resize" { 1920. } else { 1200. };
         let mut shell = world(&format!("canvas-linked-{act}"), width, 800.);
         let view =
@@ -1252,7 +1268,15 @@ fn a_double_click_places_a_card() {
         shell.reload_index(None);
         let original = read(&mut shell, BOARD);
         let start = view(&mut shell);
-        shell.right_click("Card Mara Venn");
+        if act == "replace" {
+            shell.click("Add note");
+            assert_ne!(view(&mut shell), start);
+        }
+        shell.right_click(if act == "replace" {
+            "Card The council vote"
+        } else {
+            "Card Mara Venn"
+        });
         shell.click("Add linked note…");
         let proposed = view(&mut shell);
         let before = shell.expect_unclipped("New card position");
@@ -1349,29 +1373,6 @@ fn a_double_click_places_a_card() {
             _ => {}
         }
     }
-    let mut shell = world("canvas-scratch", 1920., 1080.);
-    let original = read(&mut shell, BOARD);
-    let empty = shell.expect_unclipped("Card Old quay").origin + point(px(624.), px(10.));
-    shell.click_at_count(empty, 2);
-    shell.expect_unclipped("Text card editor");
-    shell.press("escape");
-    assert_eq!(read(&mut shell, BOARD), original);
-    shell.click_at_count(empty, 2);
-    let mut words = String::new();
-    for part in ["What if", " the captain lied?"] {
-        shell.insert_text(part);
-        words.push_str(part);
-        shell.wait(SECOND * 2);
-        let saved = board(&mut shell);
-        assert_eq!(saved.cards().len(), 10);
-        assert_eq!(saved.cards().last().unwrap().caption(), words);
-    }
-    let complete = read(&mut shell, BOARD);
-    shell.press("escape ctrl-z");
-    assert_eq!(read(&mut shell, BOARD), original, "one visit is one Undo");
-    shell.press("ctrl-shift-z");
-    assert_eq!(read(&mut shell, BOARD), complete);
-
     let mut shell = world("world-canvas-place", 1200., 800.);
     board(&mut shell).move_card("witness", -64, -100).unwrap();
     shell.focus_window_again();
@@ -1382,7 +1383,7 @@ fn a_double_click_places_a_card() {
     let beside_quay = |shell: &mut Shell| {
         let quay = shell.expect_unclipped("Card Old quay").origin;
         let at = quay - point(S + FOCUS_WIDTH, XS + FOCUS_WIDTH) + point(px(624.), px(0.));
-        shell.click_at_count(at, 2);
+        add_note_here(shell, at);
         assert_eq!(shell.expect_unclipped("Card Old quay").origin, quay);
     };
     beside_quay(&mut shell);
@@ -1438,6 +1439,91 @@ fn a_double_click_places_a_card() {
     shell.choose_menu("Create by type", "Location");
     let (file, _, text) = last_card(&mut shell);
     assert!(file.contains("The sandbank") && text.contains("Old quay]]'"));
+
+    let mut shell = world("canvas-scratch", 1920., 1080.);
+    let original = read(&mut shell, BOARD);
+    let empty = shell.expect_unclipped("Card Old quay").origin + point(px(624.), px(10.));
+    shell.click_at_count(empty, 2);
+    shell.expect_unclipped("Text card editor");
+    shell.press("escape");
+    assert_eq!(read(&mut shell, BOARD), original);
+    shell.click_at_count(empty, 2);
+    let mut words = String::new();
+    for part in ["What if", " the captain lied?"] {
+        shell.insert_text(part);
+        words.push_str(part);
+        shell.advance_clock(SECOND * 2);
+        shell.settle();
+        let saved = board(&mut shell);
+        assert_eq!(saved.cards().len(), 10);
+        assert_eq!(saved.cards().last().unwrap().caption(), words);
+    }
+    let complete = read(&mut shell, BOARD);
+    shell.press("escape");
+    let saved = board(&mut shell);
+    let card = saved.cards().last().unwrap();
+    let id = &card.id;
+    let size = card.height;
+    shell.press("enter");
+    shell.expect_unclipped("Text card editor");
+    shell.insert_text(&"\nMore".repeat(7));
+    shell.press("escape");
+    assert!(board(&mut shell).card(id).unwrap().height > size);
+    shell.press("ctrl-z");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        complete,
+        "Undo restores the words and size"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), original, "one visit is one Undo");
+    shell.press("ctrl-shift-z");
+    assert_eq!(read(&mut shell, BOARD), complete);
+}
+
+#[test]
+fn pasted_text_survives_sync_and_restart() {
+    let mut shell = world("canvas-text-sync", 1200., 800.);
+    let original = read(&mut shell, BOARD);
+    shell.click("Card Mara Venn");
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("The harbour".into()))
+    });
+    shell.press("ctrl-v");
+    shell.expect_unclipped("Text card editor");
+    shell.press("ctrl-end");
+    shell.insert_text(" at dawn");
+    shell.press("ctrl-z");
+    shell.expect_target("Text card editor", "Undo belongs to the field");
+    shell.press("ctrl-shift-z escape");
+    let after = read(&mut shell, BOARD);
+    assert!(after.contains("The harbour at dawn"));
+    let card = "Canvas item The harbour at dawn";
+    shell.right_click(card);
+    shell.click(Query::menu("Edit text"));
+    shell.press("ctrl-a");
+    shell.insert_text("Sunset");
+    let outside = after.replace("The harbour at dawn", "High tide");
+    write(&mut shell, BOARD, &outside);
+    shell.advance_clock(SECOND * 2);
+    shell.settle();
+    shell.expect_unclipped("Use draft");
+    shell.click("Copy draft");
+    shell.expect_clipboard("Sunset", "the local words stay");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart("canvas-text-sync", crate::gui::harness::Exit::Crash);
+    shell.open_draft("Text card · Low water · Sunset");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    shell.click("Use draft");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        after.replace("The harbour at dawn", "Sunset")
+    );
+    shell.press("ctrl-z");
+    assert_eq!(read(&mut shell, BOARD), outside);
+    assert_ne!(original, outside);
 }
 
 #[test]
@@ -2421,13 +2507,13 @@ fn zoom_keeps_the_pointer_and_the_file_coordinates() {
     shell.press("ctrl-z");
     assert_eq!(quay(&mut shell), fit);
     let at = fit.origin + point(fit.size.width + px(8.), px(0.));
-    shell.click_at_count(at, 2);
+    add_note_here(&mut shell, at);
     let picker = shell
         .expect_unclipped("New card position")
         .dilate(HAIRLINE_WIDTH);
     assert!(
         (picker.origin - at).magnitude() <= 1.,
-        "the picker opens at the double click"
+        "the picker opens at the chosen point"
     );
     shell.insert_text("Setting");
     shell.press("enter");

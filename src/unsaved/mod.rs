@@ -173,6 +173,7 @@ impl Splat {
         self.sessions.recover(drafts);
         self.timeline.recover(drafts);
         self.world_page.recover(drafts, &campaign);
+        pages.canvas.recover_text(drafts, &campaign);
         pages.world.recover_threads(drafts, campaign.id);
         self.lookup.recover(drafts);
         pages.editor_drafts.recover(drafts);

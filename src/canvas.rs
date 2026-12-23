@@ -537,7 +537,10 @@ impl TextCard {
         }
         let id = &self.id;
         let words = &self.words;
-        if self.at.is_some() && words.is_empty() {
+        if self.at.is_some()
+            && words.is_empty()
+            && (self.wrote.is_some() || board.card(id).is_none())
+        {
             if let Some(first) = &self.wrote {
                 first.act.undo()?;
                 self.wrote = None;
@@ -566,9 +569,7 @@ impl TextCard {
                 board.change(("Edited", "edit"), "text card", |doc| {
                     item(&mut doc.nodes, id).edit(|node| {
                         node["text"] = json!(words);
-                        if self.at.is_some() {
-                            node["height"] = height.into();
-                        }
+                        node["height"] = height.into();
                     });
                 })?;
             }
@@ -1067,10 +1068,10 @@ mod tests {
         );
         board.refresh().unwrap();
         let mut edit = TextCard::open(&board, "map").unwrap();
-        edit.save(&mut board, (276, 144)).unwrap();
+        edit.save(&mut board, (80, 64)).unwrap();
         assert_eq!(fs::read(&board.path).unwrap(), before.as_bytes());
         edit.words.push_str("\nAt low tide");
-        edit.save(&mut board, (276, 144)).unwrap();
+        edit.save(&mut board, (80, 64)).unwrap();
         let text = board.card("map").unwrap();
         assert_eq!((text.width, text.height), (80, 64));
         assert!(board.reconnect("map", "Other.md", None).is_err());
