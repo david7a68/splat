@@ -175,6 +175,28 @@ fn delete(t: &mut Trackers, entry: &Entry) -> String {
 
 #[test]
 fn a_race_runs_between_fights() {
+    // An unrelated press still anchors Keyring in the file, but it cannot supply Old Guard's turn.
+    let mut turns = race();
+    let t = &mut turns.trackers;
+    press(t, "race_clock", None, "Cistern or Sands");
+    let bell = t.due_rows[0].clone();
+    roll_on(t, &bell, 0, true, &turns.timeline);
+    assert!(said(t).contains("for Old Guard:"));
+    press(t, "favor", None, "Crowd loves it");
+    let bell = t.due_rows[0].clone();
+    roll_on(t, &bell, 0, true, &turns.timeline);
+    assert!(said(t).contains("for Keyring:"));
+    assert_eq!(undo_act(t, "Rival Track roll"), None);
+    let mut outside = t.ledger.clone();
+    outside.changes.remove(1);
+    let changed = outside.render(&turns.file()).unwrap();
+    turns.write_file(&changed);
+    assert_eq!(
+        redo_act(&mut turns.trackers).as_deref(),
+        Some(LEDGER_CHANGED)
+    );
+    assert_eq!(turns.file(), changed);
+
     let mut race = race();
     let t = &mut race.trackers;
     let good = |tracker: &Tracker| tracker.def.is_ok();
@@ -550,6 +572,24 @@ fn a_definition_must_fit_its_trackers() {
 
 #[test]
 fn each_write_path_of_the_ledger_holds() {
+    let mut comments = race();
+    press(&mut comments.trackers, "race_clock", None, "Enter room");
+    let saved = comments.file();
+    let comment = |text: &str| text.replace("changes:", "# Check this with the players\nchanges:");
+    let commented = comment(&saved);
+    assert_ne!(commented, saved);
+    comments.write_file(&commented);
+    let why = undo_act(&mut comments.trackers, "Enter room").unwrap();
+    assert!(why.contains("comment"), "{why}");
+    assert_eq!(comments.file(), commented);
+    comments.write_file(&saved);
+    assert_eq!(undo_act(&mut comments.trackers, "Enter room"), None);
+    let commented = comment(&comments.file());
+    comments.write_file(&commented);
+    let why = redo_act(&mut comments.trackers).unwrap();
+    assert!(why.contains("comment"), "{why}");
+    assert_eq!(comments.file(), commented);
+
     let mut race = race();
     press(&mut race.trackers, "race_clock", None, "Enter room");
     assert_eq!(undo_act(&mut race.trackers, "Enter room"), None);
@@ -769,7 +809,13 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     assert!(t.acts.of("favor/").is_none(), "its result ends with it");
     assert_eq!(undo_delete(t, "Enter room"), None);
     assert_eq!(t.ledger, kept, "A is back whole, and B stays out");
-    delete(t, &second);
+    let redo = t.deleted.next(true).unwrap().id;
+    assert_eq!(acts::undo(t, |t| &mut t.deleted, redo), None);
+    assert_eq!(
+        t.ledger.changes,
+        [first.clone()],
+        "Redo deletes the same three entries"
+    );
     assert_eq!(undo_delete(t, "Crowd loves it"), None);
     assert_eq!(t.ledger.changes, [first, favor]);
 

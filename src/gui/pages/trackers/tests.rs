@@ -698,6 +698,17 @@ fn quick_actions_amounts_and_values() {
     press_in_view(&mut shell, "Crowd loves it");
     shell.click("Add to Timeline");
     assert_eq!(events(&mut shell), count + 1);
+    let event = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.timeline
+                .events()
+                .iter()
+                .find(|event| event.title == "Crowd loves it")
+                .cloned()
+                .unwrap()
+        })
+    };
+    let added = event(&mut shell);
     shell.expect_focus(Query::under("lookup-panel", "Show event"));
     let undo_add = || Query::under("lookup-panel", "Undo add Crowd loves it");
     shell.expect_no_target("Add to Timeline", "the event is there");
@@ -707,6 +718,7 @@ fn quick_actions_amounts_and_values() {
         (count + 1, 0)
     );
     shell.expect_contains("stays on the Timeline.");
+    assert_eq!(event(&mut shell), added);
     shell.capture("trackers__undo-keeps-event__1200x800");
     shell.press("ctrl-shift-z");
     assert_eq!(
@@ -714,6 +726,7 @@ fn quick_actions_amounts_and_values() {
         (count + 1, 1)
     );
     shell.expect_no_target("Add to Timeline", "Redo must not offer a second event");
+    assert_eq!(event(&mut shell), added);
     // The Timeline page takes the event away, brings it back, and takes it away again.
     for there in [false, true, false] {
         shell.update_and_notify(|root| {

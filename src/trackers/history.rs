@@ -244,7 +244,7 @@ impl Trackers {
         &mut self,
         entries: &[Entry],
         removed: &mut Option<Removed>,
-        press: Option<&str>,
+        press: Option<&super::Made>,
     ) -> Result<(), String> {
         let own = ids(entries);
         if let Some(Removed(placed)) = removed {
@@ -257,9 +257,15 @@ impl Trackers {
                 if let Some(later) = touched_later(&next, entries, press.is_some()) {
                     return Err(depends_on(&label(rules, ledger, from_ref(later))));
                 }
-                if let Some(words) = press {
+                if let Some(press) = press {
+                    if press.notice.is_some()
+                        && super::replay(rules, ledger, today).notice_press(rules, entries)?
+                            != press.notice
+                    {
+                        return Err(super::LEDGER_CHANGED.into());
+                    }
                     let state = super::replay(rules, &next, today);
-                    if result_words(rules, &next, &state, entries) != words {
+                    if result_words(rules, &next, &state, entries) != press.words {
                         return Err(super::LEDGER_CHANGED.into());
                     }
                 }

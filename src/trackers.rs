@@ -110,6 +110,7 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
 /// An act of the DM, as its result shows it.
 pub struct Made {
     id: ResultOrder,
+    notice: Option<NoticePress>,
     object: String,
     entries: Vec<Entry>,
     label: String,
@@ -464,9 +465,14 @@ impl Trackers {
             self.follow_clock(now);
         }
         let (session, next_id) = (self.played, self.next_id.unwrap_or(Uuid::new_v4));
+        let mut notice = None;
         let done = self.commit(|rules, ledger, today| match (&seen, today) {
             (Today::Day(seen), Today::Day(now)) if seen != now => Err(DAY_CHANGED.into()),
-            _ => act.build(rules, ledger, today, session, next_id),
+            _ => {
+                let (op, due) = act.build(rules, ledger, today, session, next_id)?;
+                notice = due;
+                Ok(op)
+            }
         });
         let entries = match done {
             Ok(Op::Append(entries)) => entries,
@@ -478,6 +484,7 @@ impl Trackers {
         let line = head(&entries).and_then(|entry| entry.change()?.instance.clone());
         let title = line.map_or_else(|| label.clone(), |line| format!("{label}: {line}"));
         let made = Rc::new(Made {
+            notice,
             id: ResultOrder::step(),
             object,
             entries,
@@ -491,8 +498,7 @@ impl Trackers {
         let undo = format!("Undo: {}", made.label);
         self.acts
             .swap_at(made.id, &made.object, &made.words, undo, move |trackers| {
-                if let Err(why) =
-                    trackers.swap_entries(&press.entries, &mut removed, Some(&press.words))
+                if let Err(why) = trackers.swap_entries(&press.entries, &mut removed, Some(&press))
                 {
                     if removed.is_none() {
                         trackers.refused_undo(&press, &why);

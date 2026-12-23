@@ -1,7 +1,7 @@
 //! House rule notes, and the replay of their tracker ledger.
 pub mod ledger;
 mod record;
-pub use record::{Act, ActionRef, find_quick, roll_range};
+pub use record::{Act, ActionRef, NoticePress, find_quick, roll_range};
 
 use crate::content::Entry as Note;
 use crate::loot::Sources;

@@ -449,6 +449,28 @@ fn the_due_tile_is_the_trackers_due_list() {
     for id in ["due", "quick"] {
         shell.expect_tile_text(id, "Open Trackers (Ctrl+T) to mend it.", "the repair");
     }
+
+    let mut shell = race("screen-due-redo", SIZES[1]);
+    bell_proposes_favor(&mut shell);
+    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+    // The first Bell has a different press immediately before Done. Editing the clock
+    // can take this Bell away without moving that press.
+    shell.click(CISTERN);
+    shell.press("ctrl-t");
+    shell.click("Crowd loves it");
+    shell.press("ctrl-t");
+    let before = favor(&mut shell);
+    click_in(&mut shell, "due", "Done: Bell");
+    assert_eq!(favor(&mut shell), before + 1);
+    shell.click("Undo: Bell done");
+    let saved = fs::read_to_string(&ledger).unwrap();
+    let changed = saved.replacen("add: 20", "add: 10", 1);
+    assert_ne!(changed, saved);
+    fs::write(&ledger, &changed).unwrap();
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Trackers.md changed.");
+    assert_eq!(favor(&mut shell), before);
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), changed);
 }
 
 #[test]
