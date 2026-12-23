@@ -534,14 +534,7 @@ impl Book {
                 self.acts.changed(id);
             }
         }
-        // A session link made before the clock renumbered a day uses its written heading.
         self.link_titles.clear();
-        for (id, &day) in &self.days_written {
-            if let Some(at) = self.position(id) {
-                self.link_titles
-                    .insert(id.clone(), reference_label(&self.events[at], day));
-            }
-        }
         self.follow_link_titles();
         if let Some(draft) = self.draft.take() {
             self.resume(draft);

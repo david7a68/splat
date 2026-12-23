@@ -2887,8 +2887,9 @@ order. While filters hide the next event, the act waits and says so. A delete ke
 lists the notes that link the event. Each act on an event has one result with an Undo. It acts only while the
 event, or for a move the order, is as the act left it.
 
-**Rename.** After a new title or a change from a written day number, the form offers to update the links
-that show the old label. Links with the DM’s own words stay as written.
+**Rename.** After a new title, the form offers to update links that show the old label. A link to a day
+with the right title but a different day number gets the same offer, even after a restart. Links with the
+DM’s own words stay as written.
 
 **The file.** The page saves by itself ([Keeping a draft](#keeping-a-draft)). A file that changed on disk under
 unsaved events is a conflict, also when another event changed: Splat merges nothing, and the DM chooses the disk

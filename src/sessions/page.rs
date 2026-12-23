@@ -1483,10 +1483,9 @@ mod tests {
         assert!(says(&sessions, "No links changed."));
         assert_eq!(read(), [before[0].clone(), outside]);
 
-        // An older clock skipped the arrival day. A save for another reason fixes its
-        // heading, but the former link remains available until the DM updates it.
-        let (mut sessions, mut book) = opened(&other);
-        book.add(Kind::Day, None);
+        // The next save fixes the heading. The link still needs an offer after a restart.
+        let (sessions, mut book) = opened(&other);
+        let first = book.add(Kind::Day, None);
         let road = book.add(Kind::Travel, None);
         book.edit_event(&road, |event| event.duration = "1 day".into());
         let day = book.add(Kind::Day, None);
@@ -1496,14 +1495,16 @@ mod tests {
             .unwrap()
             .replace("## Day 2", "## Day 3");
         fs::write(path, story).unwrap();
-        let links = format!("[[Timeline#^{day}|Day 3]] and [[Timeline#^{day}|Arrival]].");
+        let links = format!(
+            "[[Timeline#^{day}|Day 3]] and [[Timeline#^{day}|Arrival]] and [[Timeline#^{first}|Day 3]]."
+        );
         let note = note_in(sessions.folder.as_deref().unwrap(), 2, "", &links);
         let read = || fs::read_to_string(&note.path).unwrap();
         let before = read();
-        sessions.refresh();
         book.reload();
         book.add(Kind::Event, None);
         book.save();
+        let (mut sessions, mut book) = opened(&other);
         let offer = sessions.event_link_offer(&book, &day);
         assert_eq!(
             offer.map(|offer| offer.label).as_deref(),
@@ -1512,7 +1513,7 @@ mod tests {
         sessions.update_event_links(&book, &day);
         assert_eq!(
             read(),
-            before.replace("|Day 3]]", "|Day 2]]"),
+            before.replacen("|Day 3]]", "|Day 2]]", 1),
             "only the old day link"
         );
         let refused = undo(&mut sessions, label);
@@ -1521,6 +1522,22 @@ mod tests {
             (None, before),
             "restore the written day link"
         );
+
+        sessions.select(Some(note.id));
+        book.edit_event(&first, |event| event.title = "The ford".into());
+        for (id, words, changes) in [
+            (&day, "Day 3", true),
+            (&day, "Day 2", false),
+            (&first, "Day 3: The ford", true),
+            (&first, "Day 3: Old name", false),
+            (&first, "Day 1", true), // the title just changed
+            (&day, "the third day", false),
+            (&road, "Day 3", false),
+        ] {
+            sessions.gv_note_set(&format!("[[Timeline#^{id}|{words}]]"));
+            let offered = sessions.event_link_offer(&book, id).is_some();
+            assert_eq!(offered, changes, "day link {words}");
+        }
     }
 
     pub(super) fn bridge_fight(run: Uuid) -> timeline::RunFact {
