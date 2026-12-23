@@ -160,7 +160,11 @@ fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let grid = &shown.grid;
         let before = root.pages.screen.grid(&grid.id).active.take();
         let now = viewport::Scene::of(root, grid, window, cx).now;
-        let shows = |tile: &&&Tile| now.part(&tile.id) > 0;
+        let (worked, added) = worked.unzip();
+        let shows = |tile: &&&Tile| {
+            let added = added == Some(true) && Some(&tile.id) == worked.as_ref();
+            now.stays_for(&tile.id, added)
+        };
         let tiles = grid.reading_order();
         let of = |id: Option<&String>| tiles.iter().find(|tile| Some(&tile.id) == id);
         let tile = of(worked.as_ref())
@@ -171,7 +175,6 @@ fn done(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         Some((shown.key(&tile.id), shows(&tile)))
     });
     match tile {
-        // The view that came back stays while it has a part of the tile.
         Some((key, true)) => {
             tabs::focus(root, &key, window, cx);
             kit::focus::restored(&root.pages.screen.tile(&key, cx).focus, window, cx);

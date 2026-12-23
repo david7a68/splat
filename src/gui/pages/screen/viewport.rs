@@ -22,6 +22,8 @@ pub(super) struct GridState {
 pub(super) struct Visit {
     pub(super) rows: u32,
     pub(super) results: f32,
+    /// The tiles that Arrange added, or added a tab to.
+    pub(super) added: Vec<String>,
     scroll: Point<Pixels>,
     active: Option<String>,
 }
@@ -33,18 +35,19 @@ impl GridState {
         self.visit.get_or_insert_with(|| Visit {
             rows,
             results,
+            added: Vec::new(),
             scroll: self.scroll.offset(),
             active: self.active.take(),
         });
     }
 
-    /// Answers the tile that had the keyboard last in Arrange.
-    pub(super) fn end_arrange(&mut self) -> Option<String> {
+    /// Answers the tile that had the keyboard last in Arrange, and if this visit added it.
+    pub(super) fn end_arrange(&mut self) -> Option<(String, bool)> {
         let visit = self.visit.take()?;
         self.scroll.set_offset(visit.scroll);
         let last = self.active.take();
         self.active = last.clone().or(visit.active);
-        last
+        last.map(|last| (last.clone(), visit.added.contains(&last)))
     }
 
     pub(super) fn left_origin(&self) -> bool {
@@ -292,6 +295,15 @@ impl Drawn {
         self.rect(tile).is_some_and(|rect| self.holds(title(rect)))
     }
 
+    /// The view from before Arrange stays while it shows a part of the tile. A tile that Arrange
+    /// added shows its title too.
+    pub(super) fn stays_for(&self, tile: &str, added: bool) -> bool {
+        match added {
+            true => self.titled(tile),
+            false => self.part(tile) > 0,
+        }
+    }
+
     /// The whole pixels of the tile that are in the view.
     pub(super) fn part(&self, tile: &str) -> i64 {
         let along = |start: f32, length: f32, room: f32| {
@@ -346,14 +358,21 @@ impl<'a> Scene<'a> {
         self.fronts.get(&*tile.id).map(|tab| &tab.kind)
     }
 
-    /// The height of a row of `grid` with the results of now: a line of results comes and goes.
+    /// The height of a row of `grid` that lasts. The act can add or end a line of results, but that
+    /// line stays for some seconds or until the next act: `Cost` does not count it.
     pub(super) fn row(&self, grid: &Grid) -> f32 {
         let results = self.room.results(self.lines);
         self.room.row(grid.end_row(), results).px()
     }
 
+    /// The first row that starts in the view.
+    pub(super) fn first_row(&self) -> u32 {
+        let above = -f32::from(self.now.scroll.y + XS);
+        (above / (self.row(self.grid) + GAP)).ceil() as u32
+    }
+
     /// The page with `grid` on it, moved to show the tile `new` with its last tab in front. After
-    /// Arrange, the view from before it stays while it has a part of the tile.
+    /// Arrange, the view from before it can stay.
     pub(super) fn draw(&self, grid: &Grid, lines: usize, new: Option<&str>) -> Drawn {
         let tiles = grid.tiles.iter().map(|tile| {
             let front = match new {
@@ -366,7 +385,7 @@ impl<'a> Scene<'a> {
         let draw = |reveal| self.room.draw(&tiles, lines, self.from, reveal);
         if self.arranging {
             let still = draw(None);
-            if new.is_none_or(|new| still.part(new) > 0) {
+            if new.is_none_or(|new| still.stays_for(new, true)) {
                 return still;
             }
         }

@@ -43,7 +43,7 @@ impl Side {
 pub(super) struct Zone {
     tile: Option<String>,
     pub(super) side: Side,
-    place: Place,
+    pub(super) place: Place,
     keep: Option<Place>,
 }
 
@@ -67,6 +67,15 @@ impl Zone {
             _ => return None,
         };
         Some(tab.id.clone())
+    }
+
+    pub(super) fn free(place: Place) -> Self {
+        Self {
+            tile: None,
+            side: Side::Free,
+            place,
+            keep: None,
+        }
     }
 
     fn new_tab(&self, kind: Option<Kind>) -> New {
@@ -130,33 +139,29 @@ pub(super) fn zones(scene: &Scene, kind: Option<&Kind>) -> Vec<Zone> {
             }
         }
     }
+    // A free place goes up until it is at the top of the view, the end of a tile or the top of the
+    // grid. The view is first, then the places across its top edge, the lowest first: a place hides
+    // the later ones that it overlaps.
+    let view = (0..least.rows).filter_map(|up| scene.first_row().checked_sub(up));
     let mut starts: Vec<_> = grid.tiles.iter().map(|tile| tile.place.end_row()).collect();
     starts.push(0);
     starts.sort_unstable();
     starts.dedup();
+    let spans = (least.cols..=default.cols)
+        .flat_map(|cols| (least.rows..=default.rows).map(move |rows| Span { cols, rows }));
     let mut free: Vec<Zone> = Vec::new();
-    for row in starts {
+    for row in view.chain(starts) {
         for col in 0..=screen::COLUMNS - least.cols {
-            let fits = |cols, rows| {
-                let place = Place::new(col, row, Span { cols, rows })?;
-                let clear = free.iter().all(|other| !other.place.overlaps(place));
-                (clear && grid.is_free(place, None)).then_some(Zone {
-                    tile: None,
-                    side: Side::Free,
-                    place,
-                    keep: None,
-                })
-            };
-            // The usual width as far as the cells are free, then the best height.
-            let wide =
-                (least.cols..=default.cols).take_while(|cols| fits(*cols, least.rows).is_some());
-            let Some(cols) = wide.last() else {
-                continue;
-            };
-            let heights = (least.rows..=default.rows).map_while(|rows| fits(cols, rows));
-            let mut heights: Vec<_> = heights.collect();
-            let at = best(scene, &heights, kind);
-            free.push(heights.swap_remove(at));
+            let places = spans.clone().filter_map(|span| Place::new(col, row, span));
+            let places = places.filter(|place| {
+                let clear = free.iter().all(|other| !other.place.overlaps(*place));
+                clear && grid.is_free(*place, None)
+            });
+            let mut places: Vec<_> = places.map(Zone::free).collect();
+            if !places.is_empty() {
+                let at = best(scene, &places, kind);
+                free.push(places.swap_remove(at));
+            }
         }
     }
     out.extend(free);
@@ -173,6 +178,7 @@ pub(super) struct Outcome {
 
 /// Make the act on a copy of the grid. A place that the write would refuse has no outcome. A tab in
 /// front of Lookup opens it beside the page, which is not in the result: `Cost` has that place last.
+/// A tile for the Lookup beside the page closes it there, which is not in the result either.
 pub(super) fn outcome(scene: &Scene, zone: &Zone, kind: Option<&Kind>) -> Option<Outcome> {
     let new = zone.new_tab(kind.cloned());
     let tile = new.tile().to_owned();

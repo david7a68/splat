@@ -137,6 +137,13 @@ fn a_paused_fight_resumes_from_the_screen() {
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 }
 
+/// One row of tiles, with free room below.
+pub(super) const THREE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+    { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "party" }] },
+    { "id": "fights", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "encounters" }] },
+    { "id": "clues", "col": 8, "row": 0, "cols": 4, "rows": 4, "tabs": [
+        { "id": "view", "kind": "section", "heading": "Clues" }] } ] } ] }"#;
+
 #[test]
 fn the_scene_tab_follows_play_and_keeps_its_place() {
     const LAYOUT: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
@@ -194,11 +201,6 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     file.expect_bytes(NO_LOOKUP.as_bytes(), "the exact file is back");
 
     // Three tiles that fill the window: one gives two of its rows, and the others keep their size.
-    const THREE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
-        { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "party" }] },
-        { "id": "fights", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "encounters" }] },
-        { "id": "clues", "col": 8, "row": 0, "cols": 4, "rows": 4, "tabs": [
-            { "id": "view", "kind": "section", "heading": "Clues" }] } ] } ] }"#;
     let mut shell = at("screen-scene-three", crate::gui::WINDOW_SIZE);
     harbour(&mut shell);
     write_screen(&mut shell, THREE);

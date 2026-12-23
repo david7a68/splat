@@ -144,6 +144,22 @@ fn arrange_holds_the_rows_and_gives_the_view_back() {
     assert_eq!(tile_box(&mut shell, "party").top(), top + between.y);
     shell.expect_tile_focus("clues", "the tile that had it in play");
 
+    // The view from before shows a strip of the new tile. It moves to show the title.
+    for ends in ["Done", "escape"] {
+        write_screen(&mut shell, super::play::THREE);
+        shell.click("Arrange");
+        shell.choose_menu("Add tile", "Lookup");
+        match ends {
+            "Done" => shell.click(ends),
+            _ => shell.press(ends),
+        }
+        assert!(!arranging(&mut shell), "{ends}");
+        let new = focused_tile(&mut shell).expect("the new tile");
+        let (seen, scrolls) = super::placement::in_view(&mut shell);
+        let titled = seen.iter().any(|(tile, _)| *tile == new);
+        assert!(scrolls && titled, "{ends}: {new} in {seen:?}");
+    }
+
     // A title is in view although no whole row of its tile is.
     write_screen(&mut shell, FAR);
     shell.update_and_notify(|root| {

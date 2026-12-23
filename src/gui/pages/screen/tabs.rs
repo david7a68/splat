@@ -86,15 +86,18 @@ pub(super) fn put(
         grid: grid.to_owned(),
         tile: new.tile().to_owned(),
     };
-    let New::Tab { tab, .. } = &new else {
+    if let New::Tab { tab, .. } = &new {
+        let tab = tab.id.clone();
+        let before = super::current_tab(root, &key).map(|tab| tab.tab);
+        let shows = Some((key.clone(), before));
+        root.app.screen.add(grid, new, shows)?;
+        super::select_tab(root, &key, Some(tab), window, cx);
+    } else {
         root.app.screen.add(grid, new, None)?;
-        return Ok(key);
-    };
-    let tab = tab.id.clone();
-    let before = super::current_tab(root, &key).map(|tab| tab.tab);
-    let shows = Some((key.clone(), before));
-    root.app.screen.add(grid, new, shows)?;
-    super::select_tab(root, &key, Some(tab), window, cx);
+    }
+    if let Some(visit) = &mut root.pages.screen.grid(grid).visit {
+        visit.added.push(key.tile.clone());
+    }
     Ok(key)
 }
 

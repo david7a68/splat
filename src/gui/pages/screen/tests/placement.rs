@@ -1,9 +1,9 @@
 //! `Pin to DM screen`: the map of places, from any page.
 use super::super::arrange;
-use super::super::placement::{Outcome, Side, best, outcome, zones};
+use super::super::placement::{Outcome, Side, Zone, best, outcome, zones};
 use super::super::viewport::{Drawn, Scene};
 use super::*;
-use crate::screen::{Rect, Section, Target};
+use crate::screen::{Place, Rect, Section, Target};
 use serde_json::{Value, json};
 
 const FILE: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
@@ -179,7 +179,7 @@ const WATCHED: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","til
 
 /// The tiles that the DM sees, each with its shown tab, and if the grid scrolls. A tile is in view
 /// whole. In a grid that scrolls, its title is.
-fn in_view(shell: &mut Shell) -> (Vec<(String, String)>, bool) {
+pub(super) fn in_view(shell: &mut Shell) -> (Vec<(String, String)>, bool) {
     let (tiles, area, scrolls) = shell.update(|root, _, _| {
         let Some(View::Grid(shown)) = super::super::view(root) else {
             panic!("a grid")
@@ -229,13 +229,19 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         tile_of("fights", (0, 2, 8, 8), &["encounters"]),
         tile_of("lookup", (8, 0, 4, 10), &["lookup"]),
     ]);
-    let (named, over) = (Some(&*named), Some(&*over));
+    // Scrolled to the party, with free room beside it.
+    let middle = layout(&[
+        tile_of("party", (0, 4, 4, 3), &["party"]),
+        tile_of("fight", (0, 7, 4, 2), &["run"]),
+        tile_of("lookup", (8, 0, 4, 9), &["lookup"]),
+    ]);
+    let (named, over, middle) = (Some(&*named), Some(&*over), Some(&*middle));
     // In the starter: beside the list of fights, beside the log, then a tab on the first pin.
     let beside: &[At] = &[(0, 5, 4, 2), (4, 5, 4, 2), (0, 5, 4, 2)];
     let below: &[At] = &[(0, 7, 4, 5), (4, 7, 4, 5)];
     // The pins, then `Due` from Add tile: free room, a part of a tile, height from each tile, or
     // a tab on the list of fights when no more rows fit.
-    let cases: [(&str, Option<&str>, _, &[At], At); 14] = [
+    let cases: [(&str, Option<&str>, _, &[At], At); 15] = [
         ("minimum", None, least, beside, (0, 3, 4, 2)),
         ("narrow", None, SIZES[0], beside, (0, 7, 3, 2)),
         ("compact", None, usual, beside, (0, 7, 3, 2)),
@@ -250,6 +256,7 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         ("chosen", tall, least, &[(3, 0, 3, 8)], (9, 0, 3, 8)),
         ("named", named, usual, beside, (0, 7, 3, 2)),
         ("over", over, least, &[(4, 0, 4, 2)], (4, 2, 4, 8)),
+        ("middle", middle, least, &[(4, 4, 4, 4)], (4, 6, 4, 2)),
     ];
     let mut pins = Vec::new();
     for (name, file, size, places, due) in cases {
@@ -261,13 +268,18 @@ fn a_new_tile_is_seen_and_puts_nothing_out_of_view() {
         match name {
             "scrolled" => shell.press("alt-3"),
             "chosen" | "over" => shell.update_app(|app| app.screen_kept.row_height = Some(112)),
+            "middle" => shell.update_and_notify(|root| {
+                root.app.screen_kept.row_height = Some(112);
+                let to = gpui::point(px(0.), px(-512.));
+                root.pages.screen.grid("table").scroll.set_offset(to);
+            }),
             // The strip of a fight takes room too.
             "fight" | "watched" | "full" => playing(&mut shell),
             _ => {}
         }
         let look = |shell: &mut Shell, how: &str| {
             let (tiles, scrolls) = in_view(shell);
-            let long = file == tall || file == over;
+            let long = [tall, over, middle].contains(&file);
             assert_eq!(scrolls, long, "{name}, {how}: a scroll bar");
             tiles
         };
@@ -385,7 +397,8 @@ fn random_layout(random: &mut impl FnMut(u32) -> u32) -> String {
 }
 
 /// The result that the app expects of a new tab in place `at`, or in the one that it chooses. No
-/// other place hides less: a covered tile that the DM watches, then the titles that go.
+/// other place, and no free cells of the grid, hide less: a covered tile that the DM watches, then
+/// the titles that go and a covered tab that is no pin.
 fn expected(shell: &mut Shell, kind: &Kind, at: Option<u32>) -> (usize, Outcome) {
     shell.update(|root, window, cx| {
         let grid = root.app.screen.screen().unwrap().grid("table").unwrap();
@@ -399,8 +412,12 @@ fn expected(shell: &mut Shell, kind: &Kind, at: Option<u32>) -> (usize, Outcome)
             tiles.map(|(id, _)| id.clone()).collect::<Vec<_>>()
         };
         let before = titles(&scene.now);
-        let hides = |at: usize| {
-            let (zone, result) = (&zones[at], outcome(&scene, &zones[at], kind)?);
+        let is_pin = |kind: &Kind| match kind {
+            Kind::Section(section) => section.heading != "What Happened",
+            _ => false,
+        };
+        let hides = |zone: &Zone| {
+            let result = outcome(&scene, zone, kind)?;
             let after = titles(&result.after);
             let gone = before.iter().chain([&result.tile]);
             let gone = gone.filter(|id| !after.contains(id)).count();
@@ -412,11 +429,25 @@ fn expected(shell: &mut Shell, kind: &Kind, at: Option<u32>) -> (usize, Outcome)
                     _ => false,
                 })
             });
-            Some((watched, gone))
+            let front = tile.and_then(|tile| scene.front(tile));
+            let covers = front.is_some_and(|front| !is_pin(front) || !kind.is_some_and(is_pin));
+            Some((watched, gone + usize::from(covers)))
         };
         let chosen = best(&scene, &zones, kind);
-        let least = (0..zones.len()).filter_map(hides).min();
-        assert!(hides(chosen) <= least, "{chosen}: {:?}", hides(chosen));
+        let cells = (0..=grid.end_row()).flat_map(|row| (0..12).map(move |col| (col, row)));
+        let least = kind.map(|kind| kind.spec().least).expect("a kind");
+        let free = cells.filter_map(|(col, row)| Place::new(col, row, least));
+        let free = free.filter(|place| grid.is_free(*place, None));
+        let all = zones.iter().cloned().chain(free.map(Zone::free));
+        let hidden = hides(&zones[chosen]).expect("a place for it");
+        for zone in all {
+            let less = hides(&zone).is_some_and(|other| other < hidden);
+            assert!(
+                !less,
+                "{hidden:?} of {:?}, not {:?}",
+                zones[chosen].place, zone.place
+            );
+        }
         // Lookup opens beside the page when a tab covers it. That place is never chosen.
         let covers_lookup = |at: usize| {
             let zone = &zones[at];
@@ -425,10 +456,9 @@ fn expected(shell: &mut Shell, kind: &Kind, at: Option<u32>) -> (usize, Outcome)
         };
         let at = at.map(|at| at as usize % zones.len());
         let at = at.filter(|at| !covers_lookup(*at)).unwrap_or(chosen);
-        (
-            at,
-            outcome(&scene, &zones[at], kind).expect("a place for it"),
-        )
+        let result = outcome(&scene, &zones[at], kind).expect("a place for it");
+        assert!(titles(&result.after).contains(&result.tile), "its title");
+        (at, result)
     })
 }
 
@@ -513,7 +543,12 @@ fn the_expected_result_of_a_place_is_what_the_page_draws() {
                 let before = ids_of(&mut shell);
                 let (at, result) = expected(&mut shell, &kind, zone);
                 open(&mut shell, Target::ThisSession, heading);
-                shell.update(|root, _, _| root.pages.screen.placement.as_mut().unwrap().at = at);
+                // The first pin goes where the map has it.
+                if zone.is_some() {
+                    shell.update(|root, _, _| {
+                        root.pages.screen.placement.as_mut().unwrap().at = at;
+                    });
+                }
                 shell.press("enter");
                 draws(&mut shell, &result, &before, &why(heading));
             }
@@ -526,9 +561,14 @@ fn the_expected_result_of_a_place_is_what_the_page_draws() {
                     .set_offset(Default::default());
             });
             let before = ids_of(&mut shell);
-            let (_, result) = expected(&mut shell, &Kind::Rolls, None);
+            // A tile for the Lookup in the panel closes the panel: the page then gets wider.
+            let kind = match shell.read_app(|app| app.lookup.place()) {
+                crate::lookup::Place::Closed => Kind::Lookup,
+                _ => Kind::Rolls,
+            };
+            let (_, result) = expected(&mut shell, &kind, None);
             shell.update(|root, window, cx| {
-                arrange::add(root, "table", Some(Kind::Rolls), window, cx);
+                arrange::add(root, "table", Some(kind), window, cx);
             });
             shell.settle();
             shell.click("Done");
