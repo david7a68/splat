@@ -246,12 +246,13 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
                 *state.form_error() = None;
             }
         }))
-        .on_enter(kit::on_act(cx, submit))
-        .on_escape(kit::on_act(cx, super::cancel));
+        .on_enter(kit::on_act(cx, submit));
     let back = cancel("canvas-cancel", cx);
     let ok = kit::Button::primary("canvas-submit", commit).compact();
     let ok = ok.on_click(kit::clicked(cx, submit));
-    let form = kit::v_flex().gap(XS).flex_none();
+    let form = kit::pane_step::form(Default::default(), kit::on_act(cx, super::cancel))
+        .gap(XS)
+        .flex_none();
     let form = if let Mode::Form(name) = &root.pages.canvas.mode {
         let error = name.name_error.clone().map(Into::into);
         let input = div().w_full().max_w(px(240.)).child(input);

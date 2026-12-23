@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) use by_hand::{escape_new, save_key};
+pub(crate) use by_hand::save_key;
 pub(crate) use inventory::escape;
 pub(crate) use rest::lines as rest_lines;
 

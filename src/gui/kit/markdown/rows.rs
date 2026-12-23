@@ -1,4 +1,5 @@
 //! A document's rows: the blocks that start on one line, drawn as one element.
+use super::page::Quote;
 use super::parse::Block;
 use super::source::BlockSource;
 use std::ops::Range;
@@ -8,17 +9,19 @@ pub(super) struct Row {
     pub blocks: Range<usize>,
     /// Its source, in whole lines. The rows' starts never go down.
     pub source: Range<usize>,
-    pub quotes: usize,
+    pub quotes: Vec<Quote>,
+    /// It is the first row of the innermost quote.
+    pub titled: bool,
 }
 
 pub(super) fn rows(blocks: &[Block], sources: &[Option<BlockSource>]) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
-    let mut quotes = 0_usize;
+    let mut quotes = Vec::new();
     let mut open = false;
     for (at, (block, source)) in blocks.iter().zip(sources).enumerate() {
         match block {
-            Block::QuoteStart => quotes += 1,
-            Block::QuoteEnd => quotes = quotes.saturating_sub(1),
+            Block::QuoteStart(quote) => quotes.push(*quote),
+            Block::QuoteEnd => drop(quotes.pop()),
             _ => {
                 let source = source.as_ref().map(|source| source.range.clone());
                 let end = rows.last().map_or(0, |row| row.source.end);
@@ -30,7 +33,8 @@ pub(super) fn rows(blocks: &[Block], sources: &[Option<BlockSource>]) -> Vec<Row
                     _ => rows.push(Row {
                         blocks: at..at + 1,
                         source: source.unwrap_or(end..end),
-                        quotes,
+                        quotes: quotes.clone(),
+                        titled: at > 0 && matches!(blocks[at - 1], Block::QuoteStart(_)),
                     }),
                 }
                 open = true;

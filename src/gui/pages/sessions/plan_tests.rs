@@ -113,7 +113,7 @@ fn the_note_shows_its_plan() {
     fs::write(&keep, words).unwrap();
     shell.reload_index(None);
     new_session_on_page(shell, "The Crossing");
-    let men = "and the men at the ford ".repeat(48);
+    let men = "and the men at the ford ".repeat(30);
     let plan = format!(
         "- [ ] Ask [[{VARRA}]] about the toll {men}\n- [ ] Pay the ferryman\n- [ ] Take the [[Ashfall Keep#Cellar|stairs]] down\n"
     );
@@ -217,6 +217,7 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     let added = timeline_events(&mut shell).last().unwrap().id.clone();
     let row = shell.expect_bounds(&format!("id:plan-row-{added}"), "the new row");
+    shell.expect_focus(&format!("id:plan-row-{added}"));
     let undo = shell.expect_unclipped("Undo add Long rest");
     let strip = shell.expect_unclipped("Add a fight");
     assert!(strip.bottom() <= row.top() && row.bottom() <= undo.top());
@@ -228,15 +229,22 @@ fn plan_add_reveals_its_row() {
     shell.click_through(&["Add a fight", "Shrine of Cinders"]);
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
-    assert!(shell.has_text(|words| words.starts_with("5 party · ")));
+    assert!(shell.has_text(|words| words.starts_with("XP 400 · Low (")));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(3)));
     shell.click("Back to session");
-    shell.expect_contains("Draft · 5 party · 4 × Ember Cultist · XP 800");
+    let row = |shell: &mut Shell, start: &str, end: &str| {
+        shell.has_text(|words| words.starts_with(start) && words.ends_with(end))
+    };
+    assert!(row(
+        &mut shell,
+        "Draft · XP 800 · Low (",
+        ") · 4 × Ember Cultist"
+    ));
     shell.click_through(&["More actions for Shrine of Cinders", "Edit encounter"]);
     shell.update_and_notify(|root| root.app.encounters.set_count("actor_cultist_1", &Ok(1)));
     shell.click("Back to session");
-    assert!(shell.has_text(|words| words.starts_with("5 party · 2 × Ember Cultist · XP 400")));
+    assert!(row(&mut shell, "XP 400 · Low (", ") · 2 × Ember Cultist"));
     let note = shell.expect_unclipped("Note text");
     let rules = probe::find_all("Plan row rule");
     assert!(!rules.is_empty() && rules.iter().all(|rule| rule.right() == note.right()));
@@ -346,11 +354,13 @@ const DUSK: &str = "- [[Shrine of Cinders]]\n  - at dusk\n";
 const BRIDGE: &str = "- [[Bridge Ambush]], then [[Rival Team]]\n";
 const MOVE_DUSK: &str = "Undo move Shrine of Cinders";
 
-fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
-    let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
-    let handle = focus.clone();
-    shell.update(move |_, window, cx| focus.focus(window, cx));
-    handle
+fn focus_row(shell: &mut Shell, row: &RowId, link: usize) -> gpui::FocusHandle {
+    let title = format!("id:plan-row-{}", row.key(link));
+    shell.scroll_into_view(&title);
+    shell.click(&title);
+    shell.press("space");
+    shell.expect_focus(&title);
+    shell.read_window(|window, cx| window.focused(cx).unwrap())
 }
 
 /// The rows change their order by keys, by the menu and by a drag. A move writes only the lines
@@ -382,7 +392,23 @@ fn plan_rows_change_their_order() {
 
     // Of two rows with one name the focused one moves, whole, and the keyboard stays on it. Its
     // Undo stays through a move in another note, and gives the keyboard back.
-    let handle = focus_row(shell, &dusk);
+    let bridge = RowId::Item {
+        words: BRIDGE.trim_end().into(),
+        nth: 0,
+    };
+    let earlier = order([GOBLINS, BRIDGE, DAWN, DUSK]);
+    focus_row(shell, &bridge, 1);
+    for (key, expected) in [
+        ("alt-up", &earlier),
+        ("ctrl-z", &start),
+        ("ctrl-shift-z", &earlier),
+        ("ctrl-z", &start),
+    ] {
+        shell.press(key);
+        assert_eq!(&read(), expected);
+        shell.expect_focus(&format!("id:plan-row-{}", bridge.key(1)));
+    }
+    let handle = focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     assert_eq!(read(), order([GOBLINS, DAWN, DUSK, BRIDGE]));
     assert!(shell.update(move |_, window, _| handle.is_focused(window)));
@@ -405,11 +431,10 @@ fn plan_rows_change_their_order() {
         (read(), fs::read_to_string(other_path).unwrap()),
         (start.clone(), other)
     );
-    let back = shell.read(|root| root.pages.sessions.plan.row_focus[&dusk].clone());
-    assert!(shell.update(move |_, window, _| back.is_focused(window)));
+    shell.expect_focus(&format!("id:plan-row-{}", dusk.key(0)));
 
     // The button names the latest change. The keyboard reaches both moves.
-    focus_row(shell, &dusk);
+    focus_row(shell, &dusk, 0);
     shell.press("alt-up");
     shell.click_through(&["More actions for Goblin Wave", "Move down"]);
     shell.expect_no_target(MOVE_DUSK, "one result for one note");
@@ -428,12 +453,16 @@ fn plan_rows_change_their_order() {
         shell.press(key);
         assert_eq!(&read(), file);
         assert_eq!(note_words(shell), crate::sessions::body_of(file));
-        let focus = shell.read(|root| root.pages.sessions.plan.row_focus[row].clone());
-        assert!(shell.update(move |_, window, _| focus.is_focused(window)));
+        shell.expect_focus(&format!("id:plan-row-{}", row.key(0)));
     }
     shell.click("Undo move Goblin Wave");
     assert_eq!(read(), moved);
     shell.click_through(&["More actions for Goblin Wave", "Remove from plan"]);
+    let dawn = RowId::Item {
+        words: DAWN.trim_end().into(),
+        nth: 0,
+    };
+    shell.expect_focus(&format!("id:plan-row-{}", dawn.key(0)));
     let without = moved.replacen(GOBLINS, "", 1);
     assert_eq!(read(), without);
     // Ctrl+Z in the note, an act on the Timeline and another page leave the Undo of a removal.
@@ -461,7 +490,7 @@ fn plan_rows_change_their_order() {
     // again`. Its Undo keeps words typed after the move.
     for later in ["switch", "retry", "typed"] {
         fail_writes(shell, true);
-        focus_row(shell, &dusk);
+        focus_row(shell, &dusk, 0);
         shell.press("alt-up");
         assert_eq!(read(), start, "{later}");
         fail_writes(shell, false);
@@ -556,10 +585,33 @@ fn plan_events_move_in_the_timeline() {
     shell.click("Undo move Inn");
     assert_eq!(titles(shell), "Inn Road River");
 
-    focus_row(shell, &RowId::Event(river.clone()));
+    // The link follows the Undo before the first visit to Timeline.
+    shell.click(&format!("id:plan-row-{river}"));
+    shell.click(&format!("id:plan-event-timeline-{river}"));
+    assert_eq!(
+        shell.read_app(|app| app.timeline_page.selected.clone()),
+        Some(river.clone())
+    );
+    shell.press("delete");
+    assert_eq!(titles(shell), "Inn Road", "Delete takes the linked event");
+    shell.click("Undo delete River");
+    shell.click("id:nav-Session");
+
+    // The two pages draw the same event field. Each visit keeps its own keyboard.
+    if !shell.has_target("Title") {
+        shell.click(&format!("id:plan-row-{river}"));
+    }
+    shell.click_through(&["Title", "id:nav-Timeline"]);
+    if !shell.has_target("Title") {
+        shell.click(&format!("id:timeline-row-{river}"));
+    }
+    shell.click_through(&["Title", "id:nav-Session"]);
+    shell.expect_focus("Title");
+
+    focus_row(shell, &RowId::Event(river.clone()), 0);
     shell.press("alt-up");
     assert_eq!(titles(shell), "River Inn Road");
-    shell.click_through(&["Timeline", &format!("id:timeline-row-{inn}")]);
+    shell.click_through(&["id:nav-Timeline", &format!("id:timeline-row-{inn}")]);
     shell.type_in("Where", "South bank");
     shell.click("Undo move River");
     assert_eq!(titles(shell), "Inn Road River");
@@ -694,10 +746,22 @@ fn plan_scene_field() {
         assert_eq!(shell.expect_unclipped(action).center().y, line, "{action}");
     }
     shell.capture("session-plan-scene__00-created-narrow__960x640");
-    // The plan opens with the keyboard on Fight.
+    // The disclosure keeps the keyboard through both moves.
+    shell.press("space");
+    shell.expect_no_target("Add a fight", "Space closes Events");
+    shell.press("space tab");
+    shell.expect_focus("Add a fight");
     shell.press("enter");
     shell.expect_bounds("New encounter", "the Fight menu");
     shell.press("escape");
+    shell.click("Add a scene");
+    shell.press("escape");
+    shell.expect_focus("Add a scene");
+    shell.click_through(&["Add a scene", "Link a note"]);
+    shell.press("escape");
+    shell.expect_unclipped("Link a note");
+    shell.press("escape");
+    shell.expect_focus("Add a scene");
     // The end of this plan is out of view.
     set_plan_text(shell, &"- [ ] Check the wards\n".repeat(30));
 
@@ -1164,7 +1228,16 @@ fn plan_group_assembly() {
     shell.click("Add to Ash Pack");
     let members = shell.read_app(|app| app.encounters.group_members().map(|m| m.len()));
     assert_eq!(members, Some(2));
-    shell.press("escape escape");
+    // Add gives the group search the keyboard. A second Escape would leave the group.
+    shell.expect_unclipped("Clear creature search");
+    shell.press("escape");
+    assert!(
+        is_open(shell),
+        "Escape clears the search before leaving the group"
+    );
+    shell.expect_no_target("Clear creature search", "the group search is empty");
+    shell.click("Close Lookup");
+    assert!(!shell.lookup_open());
     // Ctrl+S in another session does not write the hidden group.
     new_session(shell, "At the gate");
     let other = note_words(shell);
@@ -1698,7 +1771,7 @@ fn planner_and_play_keep_different_places() {
                 let tiles = &app.screen.screen().unwrap().grids[0].tiles;
                 let mut found = tiles
                     .iter()
-                    .filter(|tile| tile.title().words() == "Current section");
+                    .filter(|tile| tile.title() == "Current section");
                 found.next().map(|tile| tile.place)
             })
         };

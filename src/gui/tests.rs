@@ -266,8 +266,34 @@ fn the_rail_and_the_tabs_change_the_page() {
             shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)),
             "{word} gives its page the keyboard"
         );
+        if page == Page::Encounters {
+            let at = |shell: &mut Shell| {
+                shell.read(|root| root.pages.encounters.list.keys.active(usize::MAX).unwrap())
+            };
+            let before = at(&mut shell);
+            shell.press("up");
+            assert!(at(&mut shell) < before);
+            shell.press("down");
+            assert_eq!(at(&mut shell), before);
+            shell.expect_unclipped("Keyboard row");
+            shell.capture("gpui-rail__02-encounter-keys__1200x800");
+            shell.press("enter");
+            assert_eq!(
+                shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+                Some("Shrine of Cinders")
+            );
+            shell.click("Back to encounters");
+        }
         shell.press("ctrl-,");
         assert_eq!(shell.page(), Page::Settings);
+        if at == 0 {
+            shell.press("right");
+            assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
+            shell.press("ctrl-alt-4 ctrl-,");
+            shell.expect_focus("Recording and processing");
+            shell.press("left");
+            assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
+        }
         shell.press(&format!("ctrl-alt-{}", at + 1));
         assert_eq!(shell.page(), page, "keys follow rail order");
     }
@@ -289,9 +315,18 @@ fn the_rail_and_the_tabs_change_the_page() {
     shell.expect_words("Sample row 1");
     shell.click_through(&["Scrolling speed", "8×"]);
     let eight = crate::touchpad::TouchpadSpeed::Eight;
-    assert!(shell.read_app(|app| app.touchpad_speed) == eight);
+    for via in ["rail", "ctrl-,", "alt-left", "back"] {
+        shell.click("Timeline");
+        match via {
+            "rail" => shell.click("Settings"),
+            "back" => shell.click("id:nav-back"),
+            key => shell.press(key),
+        }
+        shell.expect_focus("Scrolling speed");
+        assert!(shell.read_app(|app| app.touchpad_speed) == eight);
+    }
     // The speed is a choice in the page, not a row of tabs.
-    shell.press("tab ctrl-shift-tab");
+    shell.press("ctrl-shift-tab");
     assert!(tab(&mut shell) == SettingsTab::Recording);
     shell.click("Campaigns and account");
     shell.press("tab ctrl-tab ctrl-tab");
@@ -347,7 +382,7 @@ fn the_rail_shows_every_fault_and_draft() {
         shell.type_in("Name", "Taryn");
         shell.click("Library");
         super::pages::library::tests::loaded(&mut shell);
-        shell.click("Manage packages…");
+        super::pages::library::tests::manage_packages(&mut shell);
         shell.type_in("Package folder", "Sources/Weather");
         shell.press("escape");
         shell.update_and_notify(|root| {
@@ -595,13 +630,17 @@ fn the_global_keys_open_and_close_panels() {
 fn the_pages_share_one_header() {
     let place = Cell::new(None);
     let starts = RefCell::new(HashMap::new());
-    // `first` are the first words of the content.
+    // `first` are the first words of the content, or the `id:` of its first control.
     let header = |shell: &mut Shell, page: &str, first: &str| {
         let header = shell.expect_unclipped("Page header");
         let rule = shell.expect_unclipped("Page header rule");
         let here = (header.top(), rule.top(), rule.bottom(), header.bottom());
         assert_eq!(place.replace(Some(here)).unwrap_or(here), here, "{page}");
-        let start = shell.expect_text(first.into()).top();
+        let start = match first.starts_with("id:") {
+            true => shell.expect_unclipped(first),
+            false => shell.expect_text(first.into()),
+        };
+        let start = start.top();
         assert!(start >= header.bottom(), "{page}: {start} in {header:?}");
         let mut starts = starts.borrow_mut();
         assert_eq!(*starts.entry(page.to_owned()).or_insert(start), start);
@@ -615,6 +654,8 @@ fn the_pages_share_one_header() {
             for (page, first) in [
                 (Page::Timeline, "Nothing on the timeline yet"),
                 (Page::Settings, "Campaigns"),
+                (Page::World, "No world notes yet"),
+                (Page::Library, "id:library-scope"),
                 (Page::Campaign, "No changes"),
             ] {
                 shell.show_page(page);
@@ -931,7 +972,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.type_in("Name", "Taryn");
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
-    shell.click("Manage packages…");
+    super::pages::library::tests::manage_packages(&mut shell);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
     shell.capture("gpui-switcher__03-two-drafts__960x1080");
@@ -964,6 +1005,7 @@ fn each_campaign_keeps_its_own_drafts() {
     shell.click("Session");
     assert_eq!(switch(&mut shell, EMBERFALL), emberfall);
     assert!(!shell.read_app(|app| app.sessions.gv_new_template_open()));
+    assert!(shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)));
 
     // A sync can make the last save before a switch fail: the campaign and both texts stay.
     super::pages::sessions::tests::new_session(&mut shell, "Camp");
@@ -1318,11 +1360,33 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(shell.encounter_dirty() && shell.library_dirty());
     shell.press("escape ctrl-s");
     assert!(!shell.encounter_dirty() && shell.library_dirty());
-    // A rail item keeps the keyboard, and Ctrl+S saves the page it opened.
+    // Ctrl+S saves the page chosen in the rail.
     shell.click("Library");
     shell.press("ctrl-s");
     super::pages::library::tests::loaded(&mut shell);
     assert!(!shell.library_dirty());
+
+    use super::pages::sessions::tests::{Corner, page_blank, play_new_session, session_file};
+    shell.update_app(play_new_session);
+    shell.click("Encounters");
+    shell.click_through(&["id:roster-menu:actor_wolf_1-button", "Move up"]);
+    assert!(shell.encounter_dirty());
+    shell.press("ctrl-j ctrl-end");
+    shell.type_text("The ford.");
+    let path = session_file(&mut shell);
+    let saved = || {
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("The ford.")
+    };
+    assert!(!saved());
+    let blank = page_blank(&mut shell, Corner::BottomLeft);
+    shell.click_at(blank);
+    shell.press("ctrl-s");
+    assert!(
+        saved() && shell.encounter_dirty(),
+        "only the pinned note saves"
+    );
 }
 
 /// A menu follows the item under the keyboard by its key, and goes with its trigger or item.
@@ -1491,6 +1555,7 @@ fn dialogs() {
     assert_eq!(destination(&mut shell).unwrap(), first);
     shell.press("escape");
     assert!(destination(&mut shell).is_none());
+    shell.expect_focus("Copy to…");
     // A button that waits is drawn without its border.
     let places =
         |shell: &mut Shell| ["Cancel", "Copy"].map(|name| shell.expect_unclipped(name).center());

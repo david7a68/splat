@@ -1,27 +1,29 @@
 //! Draws a document's rows: paragraphs, headings, quotes, lists, links, figures and embeds.
+use super::page::Quote;
 use super::parse::{Block, Control, Embedded, FoldMark, FoldOf, Mode, Paragraph, Words};
 use super::rows::Row;
 use super::source::Look;
 use super::{
     DrawnTask, Hole, Markdown, Prepared, TaskAct, fold_name, placed, section_fold_name, select,
 };
-use super::{FOCUSED, SECTION_RULE_GAP, SectionLook, child, parse, rows, source, table, viewer};
+use super::{FOCUSED, child, parse, rows, source, table, viewer};
 use super::{follow, task_name, words};
 use crate::gui::icons;
 use crate::gui::kit::focus::{self, Ring};
-use crate::gui::kit::{self, flex_row, fold, link_card, roll_link, v_flex, wrapping_row};
+use crate::gui::kit::{self, flex_row, fold, link_card, measure, roll_link, v_flex, wrapping_row};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S,
-    Type, TypeExt, TypeFace, XL, XS, colors,
+    Type, TypeExt, TypeFace, XL, XS, XXL, colors,
 };
 use crate::markdown_view::LinkTarget;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FocusHandle, FontStyle,
-    FontWeight, IntoElement, ObjectFit, ParentElement, Pixels, Point, SharedString,
-    StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle, Window, div, img,
-    prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity, FocusHandle,
+    FontStyle, FontWeight, Hsla, IntoElement, ObjectFit, PaintQuad, ParentElement, Pixels, Point,
+    SharedString, StrikethroughStyle, Styled, StyledImage, StyledText, TextRun, UnderlineStyle,
+    Window, div, fill, img, prelude::*, px,
 };
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher, Hash};
 use std::ops::Range;
 use std::rc::Rc;
@@ -40,6 +42,37 @@ pub(super) struct Draw {
     pub prose_measure: Option<Pixels>,
     pub table_width: Option<Pixels>,
     pub reader: crate::state_context::Key,
+    pub grounds: Grounds,
+}
+
+/// What stands behind the words of a document. `Placed` paints every ground before the marks of Find
+/// and of the selection, so a ground never covers a mark. A row gives its ground here, not with `bg`.
+#[derive(Clone, Default)]
+pub(super) struct Grounds(Rc<RefCell<Vec<Ground>>>);
+
+type Ground = (ContentMask<Pixels>, PaintQuad);
+
+impl Grounds {
+    pub fn add(&self, bounds: Bounds<Pixels>, color: Hsla, radius: Pixels, window: &Window) {
+        let quad = fill(bounds, color).corner_radii(radius);
+        self.0.borrow_mut().push((window.content_mask(), quad));
+    }
+
+    /// The ground of the box that has this child.
+    pub fn under(&self, color: Hsla, radius: Pixels) -> impl IntoElement + use<> {
+        let grounds = self.clone();
+        kit::on_prepaint(move |bounds, window, _| grounds.add(bounds, color, radius, window))
+    }
+
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    pub fn paint(&self, window: &mut Window) {
+        for (mask, quad) in self.0.take() {
+            window.with_content_mask(Some(mask), |window| window.paint_quad(quad));
+        }
+    }
 }
 
 pub(super) fn hash(value: impl Hash) -> u64 {
@@ -64,20 +97,11 @@ pub(super) fn pressed(
     }
 }
 
-fn quoted(inner: AnyElement, quotes: usize) -> AnyElement {
-    (0..quotes).fold(inner, |inner, _| {
-        v_flex()
-            .border_l(px(2.0))
-            .border_color(colors().rule)
-            .pl(L - px(2.0))
-            .child(inner)
-            .into_any_element()
-    })
-}
-
-fn section_rule() -> impl IntoElement {
-    let rule = kit::rule().absolute().top_full().left_0();
-    rule.mt(SECTION_RULE_GAP)
+fn inset(quote: Quote) -> Pixels {
+    match quote.icon() {
+        Some(_) => XXL,
+        None => L,
+    }
 }
 
 pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
@@ -94,7 +118,7 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
             len: range.len(),
             font: crate::gui::theme::font(family, weight, style),
             color: look.color,
-            background_color: look.fill,
+            background_color: None,
             underline: look.underline.then_some(UnderlineStyle {
                 thickness: HAIRLINE_WIDTH,
                 color: Some(look.color),
@@ -110,6 +134,12 @@ pub(super) fn runs(looks: &[(Range<usize>, parse::Look)]) -> Vec<TextRun> {
 }
 
 impl Draw {
+    /// The box of a code block.
+    fn code_box(&self, body: Div) -> Div {
+        let ground = self.grounds.under(colors().well, RADIUS_CONTROL);
+        body.relative().px(S).child(ground)
+    }
+
     fn link_stops(&self) -> bool {
         self.doc.in_row || self.doc.column.is_some()
     }
@@ -160,7 +190,6 @@ impl Draw {
                 let task = doc.on_task_press.is_some() && p.task_source.is_some();
                 task || p.fold.is_some() || linked(&p.links)
             }
-            Block::Section { fold, .. } => fold.is_some(),
             Block::Figures(..) => doc.column.is_some(),
             Block::Table(table) => {
                 matches!(table.rolls, Some(Ok(_)))
@@ -172,11 +201,49 @@ impl Draw {
         self.blocks[row.blocks.clone()].iter().any(stops)
     }
 
-    fn heading_row(&self, row: &Row) -> bool {
-        let heading = |block: &Block| matches!(block, Block::Heading(_));
-        self.doc.heading_folds.is_some()
-            && row.quotes == 0
-            && self.blocks[row.blocks.clone()].iter().any(heading)
+    /// The width that a table or a picture can take. In a quote it ends with the words.
+    fn room(&self, at: usize) -> Option<Pixels> {
+        let (width, row) = (self.table_width?, rows::row_of(&self.rows, at));
+        let quotes = &self.rows[row].quotes;
+        let measure = self.prose_measure.filter(|_| !quotes.is_empty());
+        let insets = quotes.iter().map(|quote| inset(*quote));
+        Some(
+            insets.fold(width.min(measure.unwrap_or(width)), |width, inset| {
+                width - inset
+            }),
+        )
+    }
+
+    /// A row in its quotes, which end with the words. The icon of a callout hangs beside the title.
+    fn quoted(&self, inner: AnyElement, row: &Row) -> AnyElement {
+        if row.quotes.is_empty() {
+            return inner;
+        }
+        let mut titled = row.titled;
+        let quoted = row.quotes.iter().rev().fold(inner, |inner, quote| {
+            let (color, ground) = quote.colors();
+            let icon = quote.icon().filter(|_| std::mem::take(&mut titled));
+            // The words of the last row have the same space under them.
+            let over = match icon.is_some() && self.doc.view.is_reader() {
+                true => self.spacing,
+                false => Pixels::ZERO,
+            };
+            v_flex()
+                .relative()
+                .border_l(px(2.0))
+                .border_color(color)
+                .children(ground.map(|ground| self.grounds.under(ground, Pixels::ZERO)))
+                .pl(inset(*quote) - px(2.0))
+                .pt(over)
+                .when_some(icon, |row, icon| {
+                    let icon = div().icon_font(Type::Body).text_color(color).child(icon);
+                    let line = flex_row().items_center().h(Type::Prose.line_px());
+                    row.child(line.absolute().top(over).left(S - px(2.0)).child(icon))
+                })
+                .child(inner)
+                .into_any_element()
+        });
+        self.measured(v_flex()).child(quoted).into_any_element()
     }
 
     fn measured(&self, element: Div) -> Div {
@@ -189,15 +256,14 @@ impl Draw {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let heading_row = self.heading_row(row);
         let blocks = row.blocks.clone();
-        let blocks = blocks.filter_map(|at| self.block(at, heading_row, window, cx));
+        let blocks = blocks.filter_map(|at| self.block(at, window, cx));
         let elements: Vec<AnyElement> = blocks.collect();
         if elements.is_empty() {
             return None;
         }
         let inner = v_flex().children(elements).into_any_element();
-        Some(quoted(inner, row.quotes))
+        Some(self.quoted(inner, row))
     }
 
     /// The mark of a table that shows its roll controls takes no room of its own.
@@ -206,17 +272,11 @@ impl Draw {
         let at = if mark(at) { at } else { at.wrapping_sub(1) };
         self.doc.on_table.is_some()
             && mark(at)
-            && matches!(self.blocks.get(at + 1), Some(Block::Blank))
+            && matches!(self.blocks.get(at + 1), Some(Block::Blank(_)))
             && matches!(self.blocks.get(at + 2), Some(Block::Table(_)))
     }
 
-    fn block(
-        self: &Rc<Self>,
-        at: usize,
-        heading_row: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
+    fn block(self: &Rc<Self>, at: usize, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let block = &self.blocks[at];
         let source = self.source[at].as_ref();
         let lines = source.map_or(1, |source| source.lines.len().max(1));
@@ -225,8 +285,9 @@ impl Draw {
         let muted = |words: String| div().w_full().h(line).child(kit::secondary_text(words));
         Some(match block {
             Block::Gap(gap) => kit::gap(*gap).into_any_element(),
-            Block::Blank | Block::Managed(_) if self.roll_mark(at) => return None,
-            Block::Blank | Block::Hidden { comment: false } => {
+            Block::Blank(_) | Block::Managed(_) if self.roll_mark(at) => return None,
+            Block::Blank(height) => self.source_block(at, div().w_full().h(*height)),
+            Block::Hidden { comment: false } => {
                 self.source_block(at, div().w_full().h(line * lines as f32))
             }
             Block::Hidden { comment: true } => {
@@ -241,13 +302,10 @@ impl Draw {
             }
             Block::Rule { heading } => {
                 let tile = self.doc.mode == Mode::Tile && !heading;
-                let rule = match *heading && self.doc.unruled {
-                    true => div().h(HAIRLINE_WIDTH).into_any_element(),
-                    false => kit::rule().into_any_element(),
-                };
                 let row = self.measured(div().w_full());
                 let row = row.pb(if tile { S } else { self.spacing });
-                row.child(self.source_block(at, rule)).into_any_element()
+                let rule = self.source_block(at, kit::rule());
+                row.child(rule).into_any_element()
             }
             // A comment on many lines draws as one.
             Block::Paragraph(p) if lines > 1 && p.words.text.trim() == parse::COMMENT_MARK => {
@@ -257,54 +315,40 @@ impl Draw {
                 let spaced =
                     !written && (self.doc.mode != Mode::Dense || at + 1 != self.blocks.len());
                 self.measured(v_flex())
-                    .when(p.code_block, |body| {
-                        body.rounded(RADIUS_CONTROL)
-                            .border_l(HAIRLINE_WIDTH)
-                            .border_r(HAIRLINE_WIDTH)
-                            .border_color(colors().rule)
-                            .px(S)
+                    .child(match p.code_block {
+                        true => self
+                            .code_box(
+                                div()
+                                    .w_full()
+                                    .flex_grow(1.0)
+                                    .when(!written, |body| body.py(S)),
+                            )
+                            .child(self.paragraph(at, p, window, cx))
+                            .into_any_element(),
+                        false => self.paragraph(at, p, window, cx),
                     })
-                    .child(self.paragraph(at, p, heading_row, window, cx))
                     .when(spaced, |body| {
                         body.pb(self.spacing).child(kit::gap(p.after))
                     })
-                    .when(written, |body| body.min_h(p.words.line * lines as f32))
-                    .when(p.section_rule && !self.doc.unruled, |body| {
-                        body.relative().child(section_rule())
+                    .when(written, |body| {
+                        let words = p.words.line * lines as f32;
+                        let body = body.min_h(p.before + words + p.after);
+                        body.pt(p.before).pb(p.after)
                     })
                     .into_any_element()
             }
-            Block::Section {
-                title,
-                look,
-                first,
-                fold,
-            } => {
-                let heading = if *look == SectionLook::Entry && !self.doc.unruled {
-                    kit::ruled_heading(title.clone(), *first).into_any_element()
-                } else {
-                    let top = *first || fold.is_some();
-                    kit::heading(Type::Section, title.to_owned(), top).into_any_element()
+            Block::Section { title, first } => {
+                let heading = match self.doc.mode == Mode::Tile {
+                    true => kit::heading(Type::Section, title.to_owned(), *first),
+                    false => kit::ruled_heading(title.clone(), *first),
                 };
-                let heading = match fold {
-                    Some(fold) => {
-                        let title = (title.as_str(), Type::Section.line_px());
-                        self.folding(title, fold, heading, window, cx)
-                    }
-                    None if heading_row => fold::title(heading, None),
-                    None => heading,
-                };
-                let row = self
-                    .measured(div().w_full().relative())
-                    .when(fold.is_some() && !first, |row| row.pt(XL))
-                    .child(select::labels(at))
-                    .child(heading);
-                self.source_block(at, row)
+                let row = self.measured(div().w_full().relative());
+                self.source_block(at, row.child(select::labels(at)).child(heading))
             }
             Block::Figures(figures, caption) => {
                 self.source_block(at, self.figures(at, figures, caption, window, cx))
             }
-            Block::Table(table) => match self.table_width {
+            Block::Table(table) => match self.room(at) {
                 Some(width) => {
                     let laid = self.laid_table(at, table, width, window, cx);
                     self.table(at, table, &laid, None, window, cx)
@@ -324,7 +368,7 @@ impl Draw {
                     .child(self.source_block(at, element))
                     .into_any_element()
             }
-            Block::QuoteStart | Block::QuoteEnd | Block::Heading(_) | Block::Anchor(_) => {
+            Block::QuoteStart(_) | Block::QuoteEnd | Block::Heading(_) | Block::Anchor(_) => {
                 return None;
             }
         })
@@ -337,7 +381,9 @@ impl Draw {
         };
         let range = block.range.clone();
         let (lines, look) = match &self.blocks[at] {
-            Block::Blank | Block::Hidden { comment: false } => (block.lines.clone(), Look::Blank),
+            Block::Blank(_) | Block::Hidden { comment: false } => {
+                (block.lines.clone(), Look::Blank)
+            }
             Block::Rule { .. } => (block.lines.clone(), Look::Whole),
             Block::Fields(_) => (Vec::new(), Look::Whole),
             _ => (vec![block.range.start], Look::Whole),
@@ -444,15 +490,19 @@ impl Draw {
             .into_any_element()
     }
 
+    /// The fold arrow stands after the title of a section and before the title of a callout. The
+    /// arrow of an open section shows under the pointer, with the keyboard and while the DM
+    /// writes the heading (`writing`).
     fn folding(
         &self,
-        (title, line): (&str, Pixels),
-        mark: &FoldMark,
+        (p, mark): (&Paragraph, &FoldMark),
         words: AnyElement,
+        writing: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let c = colors();
+        let (title, line) = (p.words.text.as_str(), p.words.line);
         let folds = self.doc.heading_folds.as_ref();
         let (heading, name, open) = match mark.key {
             FoldOf::Heading(line) => {
@@ -501,12 +551,31 @@ impl Draw {
         let control = source::control(control, self.presses.as_ref());
         let control = focus::tab_stop(control, &focus, Ring::Border, window, cx);
         let mut control = kit::expanded(control, &name, open);
-        if focus.is_focused(window) {
+        let focused = focus.is_focused(window);
+        if focused {
             control = kit::target(control, format!("{FOCUSED}{name}"));
         }
         let control = kit::target(control, name);
         if heading {
-            return fold::title(words, Some((line, control.into_any_element())));
+            const TITLE: &str = "fold-title";
+            let end = measure::runs_width(window, p.size, title, &runs(&p.words.looks));
+            let room = self.prose_measure.into_iter().chain(self.table_width);
+            let end = room.fold(end, |end, room| end.min(room - MIN_TARGET));
+            let place = div().absolute().left(end).top((line - MIN_TARGET) / 2.0);
+            let control = control.when(open && !focused && !writing, |control| {
+                // Tab still finds it.
+                control
+                    .opacity(0.0)
+                    .group_hover(TITLE, |style| style.opacity(1.0))
+            });
+            return div()
+                .group(TITLE)
+                .relative()
+                .w_full()
+                .pr(MIN_TARGET)
+                .child(words)
+                .child(place.child(control))
+                .into_any_element();
         }
         flex_row()
             .items_start()
@@ -519,17 +588,12 @@ impl Draw {
         self: &Rc<Self>,
         at: usize,
         paragraph: &Paragraph,
-        heading_row: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let words = self.words(at, paragraph, window, cx);
         let words = match &paragraph.fold {
-            Some(fold) => {
-                let title = (paragraph.words.text.as_str(), paragraph.words.line);
-                self.folding(title, fold, words, window, cx)
-            }
-            None if heading_row && paragraph.depth == 0 => fold::title(words, None),
+            Some(fold) => self.folding((paragraph, fold), words, false, window, cx),
             None => words,
         };
         if paragraph.lead.is_none() && paragraph.depth == 0 {
@@ -648,6 +712,10 @@ impl Draw {
         let shown = SharedString::from(text.clone());
         let styled = StyledText::new(shown.clone()).with_runs(runs(looks));
         let mut part = select::Label::new(shown.clone(), styled, Some((at, 0)));
+        let fills = looks
+            .iter()
+            .filter_map(|(range, look)| Some((range.clone(), look.fill?)));
+        part.fills = (fills.collect(), self.grounds.clone());
         if let Some((recorder, source)) = recording {
             part.source = Some((recorder, source.range.clone(), map.clone()));
         }
@@ -833,29 +901,40 @@ impl Draw {
             "" => "Image".to_owned(),
             caption => caption.to_owned(),
         };
-        let mut column = v_flex().gap(XS).pb(XS);
+        // It takes the room of the pane, also past the measure of the words.
+        const TALLEST: Pixels = px(520.0);
+        const FIRST_FRAME: usize = 0;
+        let row = rows::row_of(&self.rows, at);
+        let room = self.room(at).unwrap_or(READER_MEASURE);
+        let mut column = v_flex().items_start().gap(S).pb(S);
         for parse::Figure { path, control } in figures {
             // A row keeps no height until its image is there.
             let resource = gpui::Resource::Path(path.as_path().into());
             let image = window.use_asset::<gpui::ImgResourceLoader>(&resource, cx);
             if image.is_none() {
-                let row = rows::row_of(&self.rows, at);
                 self.kept.read(cx).heights.borrow_mut().loading(row);
             }
+            let shown = image.and_then(Result::ok).map(|image| {
+                let size = image.size(FIRST_FRAME).map(|side| px(side.0 as f32));
+                size.map(|side| side * (room / size.width).min(TALLEST / size.height).min(1.0))
+            });
             let focus = self.focus("figure", *control, path, window, cx);
             let (kept, opener) = (self.kept.clone(), focus.clone());
-            let shown = (path.clone(), name.clone());
-            let image = img(path.clone()).max_w_full().max_h(px(520.0));
+            let opened = (path.clone(), name.clone());
+            let image = img(path.clone()).max_w_full().max_h(TALLEST);
+            let image = image.when_some(shown, |image, size| image.w(size.width).h(size.height));
             let figure = div()
                 .id(self.part(format!("figure-{control}-{}", self.version)))
                 .max_w_full()
+                .min_w(MIN_TARGET)
+                .min_h(MIN_TARGET)
                 .rounded(RADIUS_CONTROL)
                 .relative()
                 .cursor_pointer()
                 .role(gpui::Role::Button)
                 .aria_label(SharedString::from(format!("{name}, open full size")))
                 .on_click(pressed(move |window, cx| {
-                    let (path, name) = shown.clone();
+                    let (path, name) = opened.clone();
                     let open = viewer::Viewing::open(path, name, opener.clone(), window, cx);
                     kept.update(cx, |kept, _| kept.viewing = Some(open));
                     window.refresh();
@@ -883,10 +962,16 @@ impl Draw {
             nested,
         } = hole;
         let mut covered = rows::in_range(&self.rows, &range);
-        // An open item starts at its words; the row draws its mark.
-        let item = covered.start.checked_sub(1).and_then(|row| {
-            let starts = |at: &usize| matches!(&self.blocks[*at], Block::Paragraph(p) if p.words_at == Some(range.start));
-            Some((row, self.rows[row].blocks.clone().find(starts)?))
+        // An open item starts at its words, and the row draws its mark. The other words of an item
+        // have its depth too.
+        let (above, first) = (covered.start.checked_sub(1), covered.clone().next());
+        let item = above.into_iter().chain(first).find_map(|row| {
+            let opens = |at: &usize| match &self.blocks[*at] {
+                Block::Paragraph(p) if row < covered.start => p.words_at == Some(range.start),
+                Block::Paragraph(p) => p.lead.is_none() && p.depth > 0,
+                _ => false,
+            };
+            Some((row, self.rows[row].blocks.clone().find(opens)?))
         });
         if let Some((row, at)) = item
             && let Block::Paragraph(p) = &self.blocks[at]
@@ -898,26 +983,46 @@ impl Draw {
             }
             element = self.marked(at, &p, false, element, window, cx);
         }
-        let area = div().id(self.part("hole")).w_full().child(element);
-        let area = source::control(area, self.presses.as_ref()).into_any_element();
         let row = self.rows.get(covered.start);
         let blocks = row.map_or(0..0, |row| row.blocks.clone());
         let clamp = |row: usize| row.clamp(drawn.start, drawn.end);
         let covered = clamp(covered.start)..clamp(covered.end);
-        let quotes = self.rows.get(covered.start).map_or(0, |row| row.quotes);
+        let empty = |at: usize| match &self.blocks[at] {
+            Block::Blank(height) if covered.len() == 1 => {
+                let lines = self.source[at].as_ref().map_or(1, |line| line.lines.len());
+                Some((*height, Type::Prose.line_px() * lines as f32))
+            }
+            _ => None,
+        };
+        let area = div().id(self.part("hole")).w_full();
+        let area = match blocks.clone().find_map(empty) {
+            // An open empty line keeps its height, and its text area can stand over the rows
+            // beside it.
+            Some((height, lines)) => {
+                let over = div().absolute().top((height - lines) / 2.0).w_full();
+                area.relative().h(height).child(over.child(element))
+            }
+            None => area.child(element),
+        };
+        let area = source::control(area, self.presses.as_ref()).into_any_element();
         let place = |element: AnyElement| placed::HoleRow {
             covered: covered.clone(),
             element: v_flex()
                 .w_full()
-                .child(quoted(element, quotes))
+                .child(match self.rows.get(covered.start) {
+                    Some(row) => self.quoted(element, row),
+                    None => element,
+                })
                 .into_any_element(),
         };
+        // The measure is for the whole row, also for the mark before the words.
+        let open = |row: Div| place(self.measured(row.w_full()).into_any_element());
         let editor = self.doc.table_editor.as_ref();
         if let Some((editor, cell)) = editor.and_then(|editor| Some((editor, editor.active?)))
-            && let Some(width) = self.table_width
+            && self.table_width.is_some()
         {
             for at in blocks.clone() {
-                let Block::Table(table) = &self.blocks[at] else {
+                let (Block::Table(table), Some(width)) = (&self.blocks[at], self.room(at)) else {
                     continue;
                 };
                 let laid = self.laid_table(at, table, width, window, cx);
@@ -940,27 +1045,28 @@ impl Draw {
                 }
             });
         }
-        // One open heading keeps its fold control and its rule.
-        if covered.len() == 1 {
-            for at in blocks {
-                if let Block::Paragraph(p) = &self.blocks[at]
-                    && let Some(fold) = &p.fold
-                    && fold.key == FoldOf::Heading(range.start)
-                {
-                    let title = (p.words.text.as_str(), p.words.line);
-                    let heading = self.folding(title, fold, area, window, cx);
-                    let rule = p.section_rule && !self.doc.unruled;
-                    let row = self.measured(div().w_full().relative()).child(heading);
-                    let row = row.when(rule, |row| row.child(section_rule()));
-                    return place(row.into_any_element());
+        if covered.len() != 1 {
+            return open(div().child(area));
+        }
+        // An open heading keeps its arrow and the space around it, and an open code block its box.
+        for at in blocks {
+            match &self.blocks[at] {
+                Block::Paragraph(p) if p.heading.is_some() => {
+                    let area = match &p.fold {
+                        Some(fold) if fold.key == FoldOf::Heading(range.start) => {
+                            self.folding((p, fold), area, true, window, cx)
+                        }
+                        _ => area,
+                    };
+                    return open(div().pt(p.before).pb(p.after).child(area));
                 }
+                Block::Paragraph(p) if p.code_block => {
+                    return open(self.code_box(div()).child(area));
+                }
+                _ => {}
             }
         }
-        let first = self.rows.get(covered.start).filter(|_| !covered.is_empty());
-        if first.is_some_and(|row| self.heading_row(row)) {
-            return place(fold::title(area, None));
-        }
-        place(area)
+        open(div().child(area))
     }
 
     fn fields(&self, at: usize, rows: &[Vec<String>]) -> impl IntoElement {

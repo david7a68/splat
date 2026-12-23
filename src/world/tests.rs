@@ -897,6 +897,10 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.show(HOB);
     desk.reader.discard_log();
     desk.hold();
+    // An editor saved the same words with other line endings.
+    let endings = |words: &str| words.replace('\n', "\r\n");
+    desk.put(HOB, &endings(&linked));
+    desk.put(ford, &endings(&made));
     let object = object(desk.campaign().id, desk.item(HOB).entry.id, "");
     let id = desk.reader.acts.of(&object).unwrap().id;
     design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
@@ -953,6 +957,7 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     };
     undo(&mut lookup);
     assert_eq!((desk.exists(ford), desk.exists(ferry)), (true, false));
+    desk.put(ford, &endings(&desk.read(ford)));
     undo(&mut desk.reader);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, both));
 }
@@ -1352,6 +1357,10 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
         .discard(campaign, desk.item("Paths.md").entry.id)
         .unwrap();
     desk.put(quay, r#"{"title":"From sync"}"#);
+    // Other line endings are no other words, in the renamed note and in a note that links to it.
+    for path in [new, "Paths.md"] {
+        desk.put(path, &desk.read(path).replace('\n', "\r\n"));
+    }
     desk.undo_file().unwrap();
     let kept = desk.files.acts.newest_first().next().unwrap();
     assert!(kept.words.contains("Quay.canvas"), "{}", kept.words);
@@ -1497,7 +1506,7 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
     desk.put(path, &(written.clone() + "From Obsidian.\n"));
     assert!(desk.undo_file().is_err());
     assert!(desk.read(path).ends_with("From Obsidian.\n"));
-    desk.put(path, &written);
+    desk.put(path, &written.replace('\n', "\r\n"));
     desk.undo_file().unwrap();
     assert!(!desk.exists(path));
 

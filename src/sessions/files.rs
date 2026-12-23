@@ -19,9 +19,7 @@ impl Left {
     fn live(&self, draft: &Draft) -> bool {
         match self {
             Self::Dropped => draft.dropped.is_some(),
-            Self::Overwrote(write) => {
-                !draft.unsaved() && draft.file_text() == Some(write.written())
-            }
+            Self::Overwrote(write) => draft.as_left_by(write),
         }
     }
 

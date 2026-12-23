@@ -479,10 +479,7 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             fault.headline_naming("this file"),
             fault.recovery_with_try_again()
         );
-        let again = |root: &mut SplatRoot| {
-            root.app.library.reload(&root.ctx, &root.app.campaigns);
-        };
-        let again = quiet_choice("library-repair", "Try again", None, again, cx);
+        let again = super::try_again("library-repair", cx);
         let message = kit::Message::new(kit::Tone::Error, words).action(again);
         return Some(message.into_any_element());
     }

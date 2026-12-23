@@ -187,12 +187,9 @@ pub fn starts_at(control: &FocusHandle, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The focused element left the window. A field that this frame drew anew takes the keyboard back.
-/// Else an open layer keeps it, else the page has it.
+/// The focused element left the window. A visible layer keeps the keyboard.
+/// Otherwise use the page's return target.
 pub fn take_lost_focus(page: &FocusHandle, window: &mut Window, cx: &mut App) {
-    if let Some(take) = super::field::names(window, cx).anew.take() {
-        return take(window, cx);
-    }
     let layer = open(window, cx).filter(|popup| popup.drawn);
     let to = layer.and_then(|popup| popup.frame_focus.clone());
     window.focus(&to.unwrap_or_else(|| page.clone()), cx);
@@ -210,7 +207,8 @@ pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     let old = std::mem::take(popup);
-    if let Some(opener) = old.opener.filter(|_| window.last_input_was_keyboard()) {
+    if let Some(opener) = old.opener.filter(|opener| opener.is_rendered(window)) {
+        super::focus::restored(&opener, window, cx);
         window.focus(&opener, cx);
     }
     window.refresh();

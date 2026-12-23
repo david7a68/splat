@@ -514,11 +514,11 @@ impl Out<'_> {
         let at_top = self.items.is_empty();
         let id = self.next_id("sections");
         let note = self.text.entry.as_ref().is_some_and(|e| e.kind == "world");
-        let markdown = kit::Markdown::new(id, text.clone())
-            .when(note, |reader| {
-                reader.read_note().spelling(Default::default())
-            })
-            .sections(kit::markdown::SectionLook::Entry, at_top);
+        let markdown = kit::Markdown::new(id, text.clone());
+        let markdown = match note {
+            true => markdown.read_note().spelling(Default::default()),
+            false => markdown.sections(at_top),
+        };
         let markdown = self.document_of(markdown);
         self.items.push(markdown);
     }

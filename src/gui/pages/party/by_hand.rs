@@ -1,9 +1,7 @@
 //! The form of a party member made by hand.
 use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
-};
+use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
 use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
 
 pub(super) fn add(root: &mut SplatRoot) {
@@ -18,23 +16,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         root.app.party.by_hand.save();
         cx.notify();
     }
-}
-
-/// Escape leaves the form of a new character that has no words yet.
-pub(crate) fn escape_new(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    let form = root.app.party.by_hand.form.as_ref();
-    let empty = form.is_some_and(|form| form.id().is_none() && !form.dirty());
-    let here = root.app.page == crate::Page::Party && !root.pages.party.reviewing;
-    let leaves = empty && here && root.focus.contains_focused(window, cx);
-    if leaves {
-        root.app.party.by_hand.cancel();
-        cx.notify();
-    }
-    leaves
 }
 
 fn named(part: &str, key: &str) -> ElementId {
@@ -105,6 +86,11 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         )))
         .size_full()
         .max_w(theme::READER_MEASURE);
+    if new {
+        let leave = kit::on_act(cx, |root| root.app.party.by_hand.cancel());
+        let form = kit::pane_step::form(Default::default(), leave);
+        return Some(form.size_full().child(column).into_any_element());
+    }
     Some(column.into_any_element())
 }
 

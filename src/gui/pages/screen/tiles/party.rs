@@ -53,7 +53,8 @@ impl Columns {
 
 fn state_width(row: &Measured, words: bool) -> f32 {
     let word = if words { row.full_word } else { row.icon_word };
-    row.temp.map_or(0.0, |width| XS_F + width) + word.map_or(0.0, |width| S_F + width)
+    let temp = row.temp(words);
+    temp.map_or(0.0, |width| XS_F + width) + word.map_or(0.0, |width| S_F + width)
 }
 
 /// What one row leaves out, because it has no room for it.
@@ -74,6 +75,10 @@ struct Layout {
 }
 
 impl Layout {
+    fn height(&self, players: usize) -> Pixels {
+        Density::Scan.row() * self.lines * players as f32
+    }
+
     /// `height` leaves room for the foot, which goes when `body` shows every player without it.
     fn new(
         rows: &[Measured],
@@ -205,30 +210,21 @@ pub(super) fn view(room: &mut Room) -> View {
         f32::from(button.density(Density::Read).width(window)) + XS_F
     });
     let buttons = buttons.iter().sum::<f32>();
-    let labels: &[&str] = match on_sheets {
-        true => &["Rest party"],
-        false => &["Rest party in Splat only", "Rest in Splat", "Local rest"],
-    };
-    let label = labels.iter().copied().find(|label| {
-        kit::measure::width(window, Type::Small, label) + XS + px(buttons) <= room.width
-    });
-    let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
+    let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
+    let foot_height = Density::Read.control() + S;
     let body = room.body_height;
     let above = body - foot_height;
-    let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
     let [with_foot, without] = [above, body].map(|height| {
         let size = (room.content_width(), height, body);
         Layout::new(&measured, size, rests.then_some(buttons))
     });
-    // The foot goes when it costs passive Perception, or when every player then shows.
-    let layout = match with_foot.step.shown == 0 && without.step.shown > 0 {
-        true => without,
-        false => with_foot,
-    };
-    let height = Density::Scan.row() * layout.lines;
-    let all = height * glances.len() as f32;
-    let label = label.filter(|_| all <= above || all > body);
-    let foot = label.map(|label| foot(room, label));
+    // The players come first, then passive Perception: the menus of the tile and of each row have
+    // the rests too.
+    let kept = with_foot.step.shown > 0 || without.step.shown == 0;
+    let kept = kept && with_foot.height(glances.len()) <= above;
+    let foot = if kept { foot(room) } else { None };
+    let layout = if foot.is_some() { with_foot } else { without };
+    let height = layout.height(1);
     let items = |_: &Room| {
         let glances = glances.iter();
         glances.map(|glance| (glance.id.clone(), height)).collect()
@@ -277,26 +273,43 @@ pub(crate) fn rest_menu(
     menu
 }
 
-fn foot(room: &mut Room, label: &'static str) -> AnyElement {
+/// Under the last player. A tile too narrow for the words has the rests in its menus only.
+fn foot(room: &mut Room) -> Option<AnyElement> {
     let blocked = room.root.app.tile_rest_blocker(&Who::Party);
+    let on_sheets = room.root.app.rest_on_sheets(&Who::Party);
     let buttons = Rest::BOTH.map(|rest| {
         let act = ask(rest, Who::Party, &room.key);
         let part = match rest {
             Rest::Short => "party-short",
             Rest::Long => "party-long",
         };
-        let name = party_label(room.root, rest);
-        kit::Button::quiet(room.id(part), "")
+        let whole = party_label(room.root, rest);
+        let (words, hint) = match on_sheets {
+            true => (format!("{}…", rest.title()), whole.clone()),
+            false => (rest.title().to_owned(), format!("{whole} · Splat only")),
+        };
+        kit::Button::quiet(room.id(part), words)
             .icon(rest.icon())
-            .name(name.clone())
-            .hint(name)
+            .name(whole)
+            .hint(hint)
             .density(Density::Read)
             .blocked(blocked.clone())
             .on_click(room.on(move |root, _, window, cx| act(root, window, cx)))
     });
-    let label = kit::text(Type::Small, theme::colors().muted, label);
-    let line = kit::h_flex().gap(XS).child(div().mr(XS).child(label));
-    line.children(buttons).into_any_element()
+    let widths = buttons.iter().map(|button| button.width(room.window) + S);
+    let fits = widths.fold(px(0.), |sum, width| sum + width) <= room.width;
+    fits.then(|| kit::button::flush_line(buttons).into_any_element())
+}
+
+/// Whether a tile of this size shows each player.
+pub(in super::super) fn fits(
+    root: &mut SplatRoot,
+    (width, height): (Pixels, Pixels),
+    window: &Window,
+) -> bool {
+    let (glances, measured) = party::measured(root, window);
+    let size = (width - theme::SCROLL_BAR_WIDTH, height, height);
+    Layout::new(&measured, size, None).height(glances.len()) <= height
 }
 
 fn party_tiles(root: &mut SplatRoot) -> Vec<TabKey> {
@@ -510,7 +523,7 @@ fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyEl
         (None, None) if fits(source.short) => (source.short.to_owned(), plain(source.short.into())),
         _ => return None,
     };
-    let status = div().id("screen-party-source").ml(S).child(label);
+    let status = div().id("screen-party-source").child(label);
     let status = status.with_tooltip(source.word.clone());
     Some(kit::target(status, words).into_any_element())
 }
