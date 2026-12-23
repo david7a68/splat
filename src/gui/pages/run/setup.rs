@@ -382,7 +382,10 @@ fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
     also(known, crate::design::reader::human_label(&p.side));
     let hp = splat_party::combat_sync::fraction(number(p.hp()), number(p.max_hp));
     also(true, format!("HP {hp}"));
-    also(p.temporary_hp > 0, format!("+{} temp", p.temporary_hp));
+    also(
+        p.temporary_hp > 0,
+        crate::design::temp_hp_text(p.temporary_hp),
+    );
     also(true, format!("AC {}", number(p.armor_class)));
     let perception = roster::perception(p);
     also(perception.is_some(), format!("PP {}", number(perception)));

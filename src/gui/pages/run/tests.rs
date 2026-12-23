@@ -552,6 +552,8 @@ fn a_changed_run_file_is_kept_at_every_close() {
         text
     };
     change(&mut shell, &path);
+    let trace = format!("\u{2212}1 HP for {HERO}");
+    shell.expect_unclipped(Query::under("run-roster", &trace));
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
     // The folder went: nothing is written, and the fight stays open with the reason.
     shell.click("Pause fight");

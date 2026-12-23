@@ -103,8 +103,7 @@ pub(super) fn render(
         Some(Act::TempHp),
         cx,
     )
-    .name("Replace temporary HP")
-    .when(!narrow, |button| button.icon(icons::TEMP_HP));
+    .name("Replace temporary HP");
     let name = |ty| {
         let line = kit::text::one_line(ty, c.accent, title.clone());
         let line = super::cut("run-panel-title", line, title.clone());
@@ -167,7 +166,7 @@ pub(super) fn render(
                 run.page.wants_side_closed = true;
             }
         }));
-    let life = super::roster::life(run, index, theme::RUN_REGULAR);
+    let life = super::roster::life(run, index, theme::RUN_REGULAR, None);
     let heading = kit::h_flex()
         .gap(theme::S)
         .child(name(Type::Title))
