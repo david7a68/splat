@@ -2622,6 +2622,46 @@ fn selected_cards_move_and_leave_together() {
 }
 
 #[test]
+fn a_failed_canvas_search_needs_an_explicit_create() {
+    let mut shell = world("canvas-failed-read", 1200., 800.);
+    shell.type_in("Add note", "Beacon");
+    shell.expect_contains("Press Enter to create");
+    let original = read(&mut shell, BOARD);
+    let campaign = shell.campaign();
+    let manifest = read(&mut shell, "Campaign.md").replace(
+        &campaign.id.to_string(),
+        &stable_id("Adventure/Campaign.md").to_string(),
+    );
+    write(&mut shell, "Adventure/Campaign.md", &manifest);
+    let other = "Adventure/Notes/Beacon.md";
+    let note = format!(
+        "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Beacon\n---\n",
+        stable_id(other)
+    );
+    write(&mut shell, other, &note);
+    shell.update_app(|app| app.lookup.check_files());
+    assert!(shell.read_app(|app| {
+        app.lookup
+            .error
+            .as_deref()
+            .is_some_and(|why| why.contains("different ID"))
+    }));
+    shell.press("enter");
+    assert_eq!(
+        read(&mut shell, BOARD),
+        original,
+        "a failed read cannot prove that Beacon is new"
+    );
+    assert!(!campaign.path.join("Notes/Beacon.md").exists());
+    shell.expect_contains("Splat could not read the newest files");
+    shell.expect_contains("different ID");
+    shell.click("Create note");
+    assert!(campaign.path.join("Notes/Beacon.md").is_file());
+    assert_eq!(last_card(&mut shell).0, "Notes/Beacon.md");
+    assert_eq!(read(&mut shell, other), note);
+}
+
+#[test]
 fn the_pointer_moves_a_card_and_the_view() {
     let mut shell = Shell::sized("world-canvas-first", Seed::Campaign, 1920., 1080.);
     shell.click_through(&["World", "Canvases", "New canvas"]);

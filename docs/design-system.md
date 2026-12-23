@@ -2103,7 +2103,9 @@ is full, pan to show the picker. Cancel reverses that pan until the DM pans or z
 the picker's place. With the picker open, double-click empty space to place it there. Keep the picker inside the
 view and use the accent outline only when it stands at the chosen point. Mark a note that is
 already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
-presses Down. With no matches, Enter creates a plain note for a valid unfiltered name once the index is current. An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
+presses Down. With no matches, Enter creates a plain note for a valid unfiltered name once the index is current.
+If the latest read failed, the empty search says why. Choose **Create note** to create it anyway.
+An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
 a name in the field, offer **Create note** for a plain note and a menu of World types, with the same place
 picker as the World form. In World, Ctrl+N opens **Add note**, or **New canvas** when there is none.
 

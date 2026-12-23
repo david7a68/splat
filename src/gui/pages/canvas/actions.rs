@@ -6,7 +6,7 @@ use crate::gui::pages::filters;
 use crate::gui::pages::sessions::note::visible_editor;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::lookup::{ContentIndex, filters::Query};
+use crate::lookup::{ContentIndex, IndexRead, filters::Query};
 use crate::world::{self, WorldType};
 use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -73,7 +73,9 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
         return;
     };
     let placement = placement.clone();
-    if root.app.lookup.index_pending() || state.search().query.revision() != matches.query {
+    if matches!(root.app.lookup.index_read(), IndexRead::Reading)
+        || state.search().query.revision() != matches.query
+    {
         return;
     }
     if let Some(from) = placement.pull()
@@ -168,10 +170,14 @@ pub(super) fn render(
     let create = if let Some(title) = creation_title(root) {
         let path = world::new_entry_path(Some(&index), &title, &WorldType::NONE);
         let problem = world::entry_path_problem(&index, &path);
-        if empty && problem.is_none() && !root.app.lookup.index_pending() {
+        // Only a current index can tell us that Enter has no match to place.
+        if empty && problem.is_none() && matches!(root.app.lookup.index_read(), IndexRead::Current)
+        {
             let generation = index.generation();
             field = field.on_enter(kit::on_window_act(cx, move |root, window, cx| {
-                make(root, query, generation, &WorldType::NONE, window, cx);
+                if matches!(root.app.lookup.index_read(), IndexRead::Current) {
+                    make(root, query, generation, &WorldType::NONE, window, cx);
+                }
                 cx.notify();
             }));
         }
@@ -182,10 +188,12 @@ pub(super) fn render(
     };
     let host = filters::Host::Canvas;
     let field = filters::search(host, field, (!empty).then_some(&keys), width, window, cx);
-    let hint = if root.app.lookup.index_pending() {
+    let hint = if matches!(root.app.lookup.index_read(), IndexRead::Reading) {
         Some("Reading notes…".to_owned())
-    } else if !matches.rows.is_empty() {
+    } else if !empty {
         (!name.is_empty() && !clear).then(|| "Press Down to choose, then Enter.".to_owned())
+    } else if let IndexRead::Failed(why) = root.app.lookup.index_read() {
+        Some(format!("Splat could not read the newest files. {why}"))
     } else if !words.trim().is_empty() {
         Some(match &create {
             Some((_, Some(why))) => why.clone(),
@@ -272,7 +280,7 @@ fn make(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Answer {
-    if root.app.lookup.index_pending()
+    if matches!(root.app.lookup.index_read(), IndexRead::Reading)
         || root
             .app
             .lookup
