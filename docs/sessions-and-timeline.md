@@ -99,7 +99,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Open **Lookup** on the right with **Ctrl+K**. Select **Play session** to open the
   **DM screen**. **Return to play** takes you back to the same live section
   even if you opened another draft.
-- Select **Plan** above the draft to see the session’s plan. It stays open
+- Write the plan in the note, under **Plan for tonight** or a heading of your own such as
+  `## Prep`.
+- Select **Plan** above the draft to see its rows and the session’s events. It stays open
   when you change sessions. With an event open, choose **More note space**
   to make room for writing, or **More plan space** to restore the split.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
@@ -192,12 +194,7 @@ where to drop it. A drop keeps selected words. A paste replaces them.
 Use **Sections** to check the word count or jump to a section. Choosing an
 empty section from **Sections** or **Outline** puts the caret below
 its heading. Splat adds any missing blank lines around your first words
-when you type. To rename a heading, click its words. In play, sections with no
-words hide once the note has words. Choose one from **Sections** to write in it or use
-**Source** to see them all.
-
-If the open **Plan** shows every line under **Plan for tonight**, the
-editor hides that section. Use **Source** to edit the plan lines.
+when you type. To rename a heading, click its words.
 
 A vertical line marks the extent of an embedded passage. **Read only** means
 you cannot change that text here. Select the name after **From** to open

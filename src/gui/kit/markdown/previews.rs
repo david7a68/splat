@@ -13,9 +13,6 @@ pub(crate) struct Preview {
 }
 
 pub(crate) enum PreviewContent {
-    Hidden,
-    EmptySection,
-    Summary(SharedString),
     Warning(SharedString),
     Embed {
         file: NoteFile,
@@ -28,7 +25,6 @@ pub(crate) enum PreviewContent {
 pub(crate) struct Previews {
     revision: BodyRevision,
     items: Revised<Arc<[Preview]>>,
-    input: Option<usize>,
     /// The words before it are in the page's own header.
     pub(crate) body_start: usize,
 }
@@ -38,7 +34,6 @@ impl PartialEq for Previews {
         self.revision == other.revision
             && self.body_start == other.body_start
             && self.items.revision() == other.items.revision()
-            && (self.input == other.input || self.open_section() == other.open_section())
     }
 }
 
@@ -47,7 +42,6 @@ impl Previews {
         Self {
             revision,
             items,
-            input: None,
             body_start: 0,
         }
     }
@@ -57,23 +51,8 @@ impl Previews {
         self
     }
 
-    pub(super) fn with_input(mut self, start: Option<usize>, len: usize) -> Self {
-        self.input = start.map(|at| at.min(len.saturating_sub(1)));
-        self
-    }
-
-    fn open_section(&self) -> Option<usize> {
-        let at = self.input?;
-        let next = self.items.partition_point(|item| item.range.end <= at);
-        let item = self.items.get(next)?;
-        (item.range.contains(&at) && matches!(item.content, PreviewContent::EmptySection))
-            .then_some(item.range.start)
-    }
-
-    pub(super) fn items(&self) -> impl Iterator<Item = &Preview> {
-        let open = self.open_section();
-        let items = self.items.iter();
-        items.filter(move |item| Some(item.range.start) != open)
+    pub(super) fn items(&self) -> &[Preview] {
+        &self.items
     }
 }
 

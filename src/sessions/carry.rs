@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
 const RECAP: &str = "Recap of last time";
-use crate::sessions::{PLAN, WHAT_HAPPENED};
+use crate::sessions::{WHAT_HAPPENED, plan_heading};
 const PARTS: [&str; 3] = ["recap", "plan", "threads"];
 
 pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
@@ -211,7 +211,7 @@ impl Offer {
         };
         let offer = Self {
             recap,
-            plan: fresh("plan", PLAN, &source.plan),
+            plan: fresh("plan", &plan_heading(&found), &source.plan),
             threads: fresh("threads", threads_heading(&found), &source.threads),
         };
         (!offer.listed().is_empty()).then_some(offer)
@@ -257,11 +257,12 @@ fn carry(text: &str, source: &Source) -> Result<(String, String), ActFault> {
         let tail = if old.end < body.len() { "\n" } else { "" };
         body.replace_range(old, tail);
     }
-    let threads = threads_heading(&headings(&body));
+    let found = headings(&body);
+    let (plan, threads) = (plan_heading(&found), threads_heading(&found));
     let mut parts = carried(text).carried_parts;
     for (part, heading, block) in [
         (PARTS[0], RECAP, recap),
-        (PARTS[1], PLAN, offer.plan.join("\n")),
+        (PARTS[1], &*plan, offer.plan.join("\n")),
         (PARTS[2], threads, offer.threads.join("\n")),
     ] {
         if holds_open_code(&block) {
@@ -391,19 +392,12 @@ pub(super) struct Previews {
 struct ReadKey {
     revision: splat_content_ui::note_editor::history::BodyRevision,
     embeds: EmbedKey,
-    fights: design::memo::Revision,
-    beside: bool,
-    events: usize,
-    playing: bool,
 }
 
 impl Sessions {
     pub fn note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
-        plan: &Plan<'_>,
-        beside: bool,
-        events: usize,
     ) -> Option<NotePreviews> {
         let embed_key = (
             self.selected,
@@ -413,10 +407,6 @@ impl Sessions {
         let key = ReadKey {
             revision: self.draft.as_ref()?.body.revision(),
             embeds: embed_key,
-            fights: plan.fights_revision,
-            beside,
-            events,
-            playing: self.selected.is_some() && self.explicit_play() == self.selected,
         };
         if let Some((seen, items)) = &self.previews.read
             && *seen == key
@@ -434,26 +424,6 @@ impl Sessions {
         let mut show = |range, content| items.push(NotePreview { range, content });
         if start > 0 && start < body.len() {
             show(0..start, PreviewContent::Header);
-        }
-        let scenes = super::plan::scene_lines(&found, &plan.targets);
-        let compact = super::compact_plan(&found, &plan.targets, &scenes, events, beside)
-            .filter(|(range, _)| range.start >= start);
-        let written = |range| super::has_written_text(&found, range);
-        let rest = compact
-            .as_ref()
-            .map_or(start..start, |(range, _)| range.clone());
-        if key.playing && (written(start..rest.start) || written(rest.end..body.len())) {
-            for range in crate::sessions::empty_sections(&found) {
-                if range.start >= start {
-                    show(range, PreviewContent::EmptySection);
-                }
-            }
-        }
-        if let Some((range, summary)) = compact {
-            show(
-                range,
-                summary.map_or(PreviewContent::Hidden, PreviewContent::Summary),
-            );
         }
         let previous = self.previews.embeds.as_ref();
         let previous = previous.filter(|(seen, _)| *seen == embed_key);
@@ -478,7 +448,6 @@ impl Sessions {
                 }
             }
         }
-        items.sort_by_key(|preview| preview.range.start);
         let items = NotePreviews::new(Arc::from(items));
         self.previews = Previews {
             read: Some((key, items.clone())),
@@ -697,13 +666,11 @@ mod tests {
         page.refresh();
         page.select(Some(tonight.id));
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
-            let previews = with_plan(&[], |plan| page.note_previews(Some(index), plan, true, 0));
+            let previews = page.note_previews(Some(index));
             let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
             for preview in previews.unwrap().iter().rev() {
                 let words = match &preview.content {
-                    PreviewContent::Summary(words) | PreviewContent::Warning(words) => {
-                        format!("{words}\n")
-                    }
+                    PreviewContent::Warning(words) => format!("{words}\n"),
                     PreviewContent::Embed { label, words, .. } => format!("{label}\n{words}\n"),
                     _ => String::new(),
                 };
@@ -748,9 +715,6 @@ mod tests {
         let shown = read(&mut page, &index);
         assert!(shown.contains("Gate cannot be read now, so its embed shows nothing."));
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), text);
-        // A plan that stands beside the note is hidden in it. A place to write stays.
-        page.gv_note_set("## Plan for tonight\n\n- [ ] Find the ferryman.\n\n## What happened\n\n");
-        assert_eq!(read(&mut page, &index), "## What happened\n\n");
     }
 
     #[test]
@@ -836,11 +800,14 @@ mod tests {
         assert!(text.contains("## Recap of last time\n\nMy own words.\n\n## Plan"));
         assert_eq!(text.matches("about the ropes").count(), 1);
         assert!(words.ends_with("2 plan lines and 2 open threads. Your recap was kept."));
-        // A plan heading of another level takes the lines too.
-        let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
-        let (written, _) = carry(&lower, &source).unwrap();
-        let in_plan = units(&headings(body_of(&written)), PLAN);
-        assert!(source.plan.iter().all(|line| in_plan.contains(line)));
+        // So it is under a plan heading of another level, or with the DM's own name.
+        for heading in ["### Plan for tonight\n", "## Prep\n"] {
+            let own = own.replace("## Plan for tonight\n", heading);
+            let (written, _) = carry(&own, &source).unwrap();
+            let found = headings(body_of(&written));
+            let lines = units(&found, &plan_heading(&found));
+            assert_eq!(lines.len(), source.plan.len(), "{heading} {lines:?}");
+        }
     }
 
     #[test]

@@ -59,7 +59,8 @@ fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
     };
     let at = first.line.start;
     words.insert_str(at, &format!("{line}\n"));
-    crate::sessions::inserted_in(&words, crate::sessions::PLAN, at..at + line.len())?;
+    let plan = crate::sessions::plan_heading(&crate::sessions::headings(body));
+    crate::sessions::inserted_in(&words, &plan, at..at + line.len())?;
     Ok(words)
 }
 

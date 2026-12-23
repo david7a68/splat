@@ -74,12 +74,8 @@ pub use plan::{
     fight_words, in_party_order,
 };
 pub use plan_order::{Item, RowId};
-#[cfg(test)]
-pub(super) use recap::compact_plan_for_reading;
 pub use recap::{Comparison, LastTimeView};
-use recap::{
-    compact_plan, excerpt_source, has_written_text, recorded_events, words_to_read, written_prose,
-};
+use recap::{excerpt_source, recorded_events, words_to_read, written_prose};
 pub use recordings::{
     Live, Notice, ProcessBlock, Reading, RecordRequest, clock, processing_llm,
     recording_destination,

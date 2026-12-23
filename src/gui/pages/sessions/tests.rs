@@ -264,7 +264,6 @@ fn plain_evening_states() {
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     expect_fights(&mut shell);
-    shell.expect_contains("2 scenes and 1 event, in the plan");
     shell.capture("plain-evening__01-session-tonight__1200x800");
     shell.click_through(&["Plan", "Road to the ford"]);
     let before = shell.expect_unclipped("Note text");
@@ -274,7 +273,10 @@ fn plain_evening_states() {
     assert!(shell.expect_unclipped("Note text").size.height > before.size.height);
     shell.click("More plan space");
     assert_eq!(shell.expect_unclipped("Note text"), before);
-    shell.click_through(&["Road to the ford", "Shrine of Cinders"]);
+    shell.click_through(&[
+        "Road to the ford",
+        "id:plan-row-- [[Shrine of Cinders]]-0-0",
+    ]);
     shell.capture("plain-evening__03-session-tonight: planned fight open__1200x800");
     // A played fight shows how it ended, and reads its file once.
     let last = shell.read_app(|app| {

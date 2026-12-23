@@ -15,9 +15,6 @@ pub struct NotePreview {
 #[derive(Clone, Debug)]
 pub enum PreviewContent {
     Header,
-    Hidden,
-    EmptySection,
-    Summary(String),
     Warning(String),
     Embed {
         from: EmbedFrom,

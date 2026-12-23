@@ -1,7 +1,6 @@
 //! The session's note saves a moment after the DM stops and at Ctrl+S. If the file
 //! changes on disk, show the draft beside the file (`grouped_draft_comparison`).
 use super::NoteView;
-use super::with_plan;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme, theme::TypeFace as _};
 use crate::requests::Ask;
@@ -409,10 +408,7 @@ struct PreviewRows {
 
 fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     let index = root.app.lookup.index();
-    let items = with_plan(root, |sessions, _, book, plan| {
-        let events = book.shape().of_session(sessions.gv_selected()).len();
-        sessions.note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
-    })??;
+    let items = root.app.sessions.note_previews(index.as_deref())?;
     let kept = &mut root.pages.sessions.note.previews;
     Some(kept.get_or(items.revision(), || {
         use kit::markdown::PreviewContent as Show;
@@ -428,9 +424,6 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
                             body_start = item.range.end;
                             return None;
                         }
-                        PreviewContent::Hidden => Show::Hidden,
-                        PreviewContent::EmptySection => Show::EmptySection,
-                        PreviewContent::Summary(line) => Show::Summary(line.clone().into()),
                         PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
                         PreviewContent::Embed {
                             file,

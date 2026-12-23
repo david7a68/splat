@@ -338,18 +338,6 @@ pub(super) fn take_played(
     done.map(|done| *done -= 1).is_none()
 }
 
-/// The scenes' whole lines, as the note holds them.
-pub(super) fn scene_lines(found: &Headings<'_>, targets: &Targets) -> Vec<String> {
-    let entries = plan_entries_in(found).into_iter();
-    let scenes = entries.filter(|entry| !entry.is_fight_line(targets));
-    scenes
-        .filter_map(|entry| match entry.line {
-            PlanLine::Task(task) => Some(task.line),
-            PlanLine::Links(_) => None,
-        })
-        .collect()
-}
-
 impl Rows {
     pub(super) fn read(
         note: &Words<'_, '_>,
