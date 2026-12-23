@@ -529,6 +529,8 @@ fn quick_actions_amounts_and_values() {
     shell.press("ctrl-t");
     shell.click("Events");
     shell.capture("trackers__02-trackers-beside-the-plan__1200x800");
+    let enter = shell.expect_unclipped("Enter room");
+    shell.hint_at(enter.center(), "Elapsed race time +10");
     shell.click("Enter room");
     assert_eq!(value(&mut shell, "race_clock", None), 10);
     shell.press("ctrl-t");
@@ -1115,6 +1117,9 @@ fn tracker_panel_layout() {
         Seed::Campaign,
         |shell| {
             race_in_play(shell);
+            shell.press("ctrl-t");
+            shell.capture_step("trackers__teams");
+            shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();
             let (before, rest) = note.split_once("> trackers:\n").unwrap();

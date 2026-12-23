@@ -776,6 +776,36 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
     assert_eq!(event(&mut shell, &day).notes, notes);
 }
 
+#[test]
+fn journey_form_layout() {
+    let sizes = crate::gui::harness::layouts("journey-form", Seed::Campaign, |shell| {
+        add_road(shell);
+        shell.click("id:nav-Timeline");
+        shell.capture_step("timeline-days__empty");
+        shell.update_and_notify(|root| {
+            let book = &mut root.app.timeline;
+            book.add(Kind::Day, None);
+            let id = book.add(Kind::Travel, None);
+            book.edit_event(&id, |event| {
+                event.title = "Across the salt flats".into();
+                event.duration = "3 days".into();
+            });
+            book.save();
+        });
+        let id = &events(shell)[1].id;
+        shell.click(&row(id));
+        let table = format!("id:timeline-checks-{id}-table-button");
+        shell.scroll_into_view(&table);
+        shell.choose_menu(&table, "On the road");
+        shell.capture_layout("journey-form");
+        let all = shell.expect_bounds("Roll all 3", "three days");
+        let width = shell.expect_bounds("Title", "the form").size.width;
+        (all.size.width, width, shell.whole_rows("timeline-checks-"))
+    });
+    assert!(sizes.compact.0 < sizes.compact.1, "Roll all fits its words");
+    assert!(sizes.compact.1 < sizes.desktop.1);
+}
+
 /// The checks of a journey work in the plan and in the Timeline.
 #[test]
 fn a_journeys_checks() {
@@ -815,6 +845,7 @@ fn a_journeys_checks() {
             event(&mut shell, &journey).checks_table.as_deref(),
             Some("road")
         );
+        assert!(!shell.shows_text("Changing tables keeps earlier rolls."));
         shell.type_in("Enter a roll for Day 1", "16");
         shell.type_in("Enter a roll for Day 2", "25");
         shell.click("Roll empty rows (1)");
@@ -829,6 +860,7 @@ fn a_journeys_checks() {
         shell.click("Use roll for Day 1");
         let first = event(&mut shell, &journey).checks[0].clone();
         assert!(first.words.starts_with("16 · [[Bridge Ambush]]"));
+        shell.expect_words("Changing tables keeps earlier rolls.");
         shell.capture(&format!("travel-checks__{host}__1200x800"));
         shell.click("Clear the check for Day 1");
         assert_eq!(checks(&mut shell), [Some(48)]);
@@ -1220,10 +1252,14 @@ fn moving_and_adding_follow_the_event_on_disk() {
                 shell.hold_and_move(bounds.center(), to);
                 shell.expect_target("Insertion line", "the drag is active");
                 shell.release(to);
+                assert!(list_focused(&mut shell));
+                assert_eq!(shell.read(|root| root.pages.timeline.list.active(5)), Some(at));
             }
             "picker" => {
                 shell.click_through(&[&name, "Place this event after"]);
+                shell.expect_unclipped("Find an event");
                 shell.press("enter");
+                shell.expect_no_target("Find an event", "Enter closes the picker");
             }
             "filtered-down" => {
                 shell.click("Major events");
