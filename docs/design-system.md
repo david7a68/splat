@@ -196,8 +196,8 @@ Enter or Space on a page item keeps focus in the rail. Ctrl+Alt+1 through Ctrl+A
 the page order. Ctrl+, opens Settings and moves the keyboard to the page, as these shortcuts do.
 
 Ctrl+N opens the New form for Session, World, Library, Party and Encounters. In Templates it starts
-a template. In Groups it starts a group. In World it starts a note. On Timeline it moves the
-keyboard to the Add controls so the DM can choose an event. Ctrl+E switches between
+a template. In Groups it starts a group. In World it starts a note. On Timeline it opens the menu
+of event kinds. Ctrl+E switches between
 `Read` and `Source` in the open Library entry. Keep a built-in entry read-only. These page
 shortcuts leave side panels and open menus or dialogs alone.
 
@@ -3131,13 +3131,23 @@ A press opens Trackers at the notice or the upcoming mark.
 **Header and filters.** The header gives the count and the campaign's clock (`Now: Day 2, 14:00`). Below stand a
 filter by kind, a search that fills the space and a filter that shows the short session name.
 The search reads titles, places, notes, results and checks;
-`day 3` finds one day. When an event outside the filters is added or opened from another page, the list shows it
-too.
+`day 3` finds one day. Keep a new event or one opened from another page visible until a filter changes.
+Reserve room for the count of events outside the filters so the fields stay in place as the DM types.
 
 **Adding.** Each kind has its own add button: day, travel, fight, short rest, long rest and major event.
 **Record fight** only writes the event; fights are planned in Sessions. **Add to** names the session that takes
-new events. A choice there holds until the DM leaves the page and does not change play. A new event opens with
-the focus on its title. Enter in Title, How long or Where takes the keyboard to the open row, or to the
+new events. A session filter sets this destination until the filter clears. A choice in **Add to** lasts until
+the DM leaves Timeline. Play stays in its own session.
+
+To insert an event, point at the spine between two rows, use **Add event after…** in the row menu or press
+Ctrl+Enter. Keep the plus to the left of the icons. Draw a line to the end of the longer row. A drag of 4 px
+shows the same line. Scroll at the edges and cancel on Escape. Insert immediately after the row, even when
+the next event is hidden. Check that the same two events still surround the gap in the file. The session
+filter comes first, then the row’s session, then **Add to** for a toolbar entry. Show the destination in
+the menu. A moved event keeps its session. Keep the list in place when the new row fits. A new event opens
+at its title. Undo of an insertion keeps another selection. If the inserted row was open or active,
+the next visible row or the last one left takes the keyboard.
+Enter in Title, How long or Where takes the keyboard to the open row, or to the
 event menu when the list is hidden. Choosing a place returns the keyboard to Where.
 
 **The form.** Title, kind, length, start and end, notes, place, session, and the event that it comes after. Days
@@ -3157,7 +3167,10 @@ the file that Splat does not know come last.
 **Clock.** Each event starts when the one before it ends. A day heading gives the day only. The header,
 list, form and **Events** show a time of day once a length gives one. **Start Day N** names the day at the end of
 the chosen session. When a length ends at midnight, the heading marks that day. Press again to start the next
-one. The clock skips events before the first day and offers to add or move a day there. Day numbers in the
+one. If events precede the first day, offer one repair above the list. With events and no day, ask once
+where Day 1 starts, **Before the first event** by default or **Here**. **Here** means after the chosen
+row, or after the last event from the toolbar or the plan. Check the chosen gap against the order
+when the menu opened. Day numbers in the
 file that differ from the clock have a warning on each row and one message for the file.
 
 **Encounter checks.** A journey rolls for encounters on a table that a World note marks with **Add to roll
