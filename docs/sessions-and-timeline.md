@@ -392,7 +392,8 @@ you and leaves the clock in place. A fight with no length leaves the clock in pl
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
   A link with a path, such as `[[./Ferry]]`, starts from the folder of the
-  Timeline file. `![[Ferry]]` shows the words of the note in the event.
+  Timeline file when that folder is in the campaign. `![[Ferry]]` shows the
+  words of the note in the event.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a

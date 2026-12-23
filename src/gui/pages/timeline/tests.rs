@@ -860,6 +860,18 @@ fn event_notes_link_to_events_and_make_notes() {
         assert!(shell.shows_text(words), "{link} in Lookup");
         shell.click("Close Lookup");
     }
+    shell.click(&row(&day));
+    shell.click(NOTES);
+    shell.press("ctrl-home");
+    shell.insert_text("[scow](./Barge.md) at dusk.\n");
+    shell.click(&row(&rest));
+    let at = shell.scroll_into_view(Query::under(format!("timeline-note-{day}"), "scow"));
+    for press in [MouseInput::Down, MouseInput::Up] {
+        shell.mouse(press, at, Default::default());
+    }
+    let shown = shell.shows_text("The Barge by the river.");
+    assert!(shown, "a Markdown link in the row, with no other link");
+    shell.click("Close Lookup");
     shell.click(&row(&rest));
     shell.click(NOTES);
     shell.press("ctrl-end");
