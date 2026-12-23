@@ -1,12 +1,12 @@
 //! The pointer in a note: a press places the caret, a drag selects, more clicks take a word or a
 //! paragraph, and a file or an entry drops at the caret drawn for it.
 use super::field;
-use super::state::{Ed, NoteState};
+use super::state::{Ed, Goal, NoteState};
 use crate::gui::theme::{Type, TypeFace as _};
 use gpui::{App, Bounds, Context, MouseDownEvent, Pixels, Point, point, px, size};
 use gpui_base::input::{SelectionUnitKind as Unit, line_range_at, word_range_at};
 use gpui_component::input::TextareaState;
-use splat_content_ui::note_editor::{NoteByte, NoteModel, Selection, Stamped};
+use splat_content_ui::note_editor::{NoteByte, NoteModel, Selection, Stamped, Toward};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -32,11 +32,10 @@ pub(super) struct Held {
     clicks: usize,
 }
 
-/// Where a press landed: on the note's words, below them, or on a control drawn in them.
+/// Where a press landed: on the note, or on a control drawn in it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Press {
     At,
-    End,
     Control,
 }
 
@@ -89,6 +88,11 @@ impl NoteState {
         let heights = self.open_heights(cx);
         let area = self.input.read(cx).input_bounds();
         heights.is_some_and(|open| open.contains(&position.y)) && area.contains(&position)
+    }
+
+    /// The height has a row of the note, or the free place below the last one.
+    pub(super) fn beside_rows(&self, y: Pixels) -> bool {
+        self.drop_area.top() <= y && y < self.drop_area.bottom()
     }
 
     fn hit(&self, at: usize) -> Hit {
@@ -199,8 +203,8 @@ impl NoteState {
 impl Ed<'_, '_> {
     pub(super) fn pointer_down(&mut self, press: Press, event: &MouseDownEvent) {
         let origin = event.position;
-        let twice = |held: Held| press == Press::Control && held.origin == origin;
-        if matches!(self.pointer, Pointer::Pressed(held) if twice(held)) {
+        // The innermost part that a press is on takes it.
+        if matches!(self.pointer, Pointer::Pressed(held) if held.origin == origin) {
             return;
         }
         if self.model.holding() {
@@ -219,12 +223,11 @@ impl Ed<'_, '_> {
         let again = again.filter(|(at, _)| !field::past_slop(*at, place));
         let again = again.and_then(|(_, at)| self.model.read(&at).copied());
         let clicks = again.map_or(1, |_| event.click_count);
-        let hit = match (again, press) {
-            (Some(at), _) => Some(self.hit(at.get())),
-            (None, Press::End) => Some(self.hit(self.model.source().len())),
-            (None, _) => self.pointed(origin, self.cx),
+        let hit = match again {
+            Some(at) => Some(self.hit(at.get())),
+            None => self.pointed(origin, self.cx),
         };
-        let Some(mut hit) = hit else { return };
+        let mut hit = hit.unwrap_or_else(|| self.hit(self.model.source().len()));
         if press != Press::Control {
             self.settle();
         }
@@ -284,13 +287,13 @@ impl Ed<'_, '_> {
         let origin = held.origin - self.origin;
         self.last_click = Some((origin, held.hit.at));
         let place = held.clicks == 1 && !held.shift;
-        let cell = self.probe.cell(held.origin);
-        let in_input = self.in_open_area(held.origin, self.cx);
-        // A press on a table's row beside its cells is for the row's own controls.
-        let row = place && !in_input && cell.is_none() && self.probe.on_cell_row(held.origin);
-        if held.press == Press::Control || (held.press == Press::At && row) {
+        if held.press == Press::Control {
             return;
         }
+        let in_input = self.in_open_area(held.origin, self.cx);
+        let open = self.model.active_cell();
+        let open = open.map(|_| self.input.read(self.cx).input_bounds());
+        let cell = self.probe.cell_beside(held.origin, open);
         let cell = cell.and_then(|(cell, at)| Some((self.now_cell(cell)?, self.now(at)?)));
         let pointer = (held.clicks == 1).then_some(held.hit);
         let clicked = self.dm_at(pointer, |model| {
@@ -342,11 +345,40 @@ impl Ed<'_, '_> {
         self.s.probe.let_go(self.cx);
     }
 
-    /// Each painted frame: where the note is, the caret of a drop, and the scroll of a drag past
-    /// the column's edge.
+    /// Puts the caret at a point of the page that Page Up or Page Down gave, as a click does.
+    fn turn_page(&mut self) {
+        let Some(at) = self
+            .turned
+            .take()
+            .and_then(|at| self.model.read(&at).copied())
+        else {
+            return;
+        };
+        let press = MouseDownEvent {
+            position: at,
+            click_count: 1,
+            ..Default::default()
+        };
+        self.pointer_down(Press::At, &press);
+        self.pointer_up(at);
+        self.last_click = None;
+        if let Some(now) = self.model.selection() {
+            let (x, back) = (at.x, (now.head, Toward::End));
+            let at = self.model.stamp(Some(now));
+            self.goal = Some(Goal { x, at, back });
+        }
+    }
+
+    /// Each painted frame: where the note is, the caret of a drop or of a new page, and the
+    /// scroll of a drag past the column's edge.
     pub(super) fn painted_frame(&mut self, bounds: Bounds<Pixels>) {
         self.origin = bounds.origin;
         self.drop_area = bounds.intersect(&self.window.content_mask().bounds);
+        if self.turned.is_some() {
+            self.cx.defer_in(self.window, |s, window, cx| {
+                Ed { s, window, cx }.turn_page();
+            });
+        }
         if let Some(held) = self.held_drop.as_ref().filter(|_| self.holds_drop())
             && let Some((_, caret)) = self.drop_target(held.at, self.cx)
         {

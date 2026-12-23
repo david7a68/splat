@@ -1071,7 +1071,7 @@ an input is not a key.
   - Enter goes to the next match and Shift+Enter to the previous one. The count says `3 of 12` or `No
     matches`. **Find options** holds **Match case** and **Whole word**, for Find and Replace. Its button
     is marked while one is on.
-  - **Edit match** (Ctrl+Enter) closes Find and puts the caret at the match.
+  - **Edit match** (Ctrl+Enter) closes Find and selects the match in the note.
   - Find searches the words that the document shows, also in a closed callout, a folded section, an
     embedded note, a closed quiet section, and a closed spell or item of a character. The match opens its
     part, and the part closes when Find goes on, or when the DM closes it. In a World note and a party
@@ -1079,7 +1079,9 @@ an input is not a key.
     searches the Markdown. The current match keeps its place when the words before it change. All of
     it comes into view: a third of the way down in a note, and by the shortest scroll in a reader of
     facts. There a label and its value are one text for Find.
-  - Escape closes the bar and gives the keyboard back. The bar keeps its words for the next time.
+  - Escape closes the bar. When Find opened from a note, it selects the match there, as Ctrl+Enter does.
+    With no match, a match that is read only, or Find opened from another control, the keyboard goes back to
+    where it was. The bar keeps its words for the next time.
   - With the keyboard on no text, Ctrl+F opens the bar of the text the DM last pressed in, else the search
     field of that part of the window. While a raised layer is open, it acts only in the layer.
 - **Replace** (Ctrl+H) adds a second row for text that the DM can edit: `Replace with`, `Replace` and
@@ -3134,10 +3136,19 @@ An empty note says `Nothing written yet. Type [[ to link a note, or / for comman
 **Source.** Ctrl+E switches the focused editor between formatted text and Markdown and keeps the caret, the
 selection and the scroll position. Source has no previews; it uses the Reader's type with faint marks.
 
+**The next letter goes in where the DM looks.**
+
+- A press beside a row goes to the row at its height: left of it to its start, right of it to its end, beside a
+  table to the nearest cell. That counts in the frame of the editor and in the margin of the page left of it. A press below
+  the last line goes to the end of the note. A control that is drawn in the note keeps its own press.
+- The title lines that the page shows in its own head are only in Source. In formatted text no caret goes above
+  the first line that shows. A note with no line below its title shows the title.
+
 **Keys.** The caret moves through the note as through one text.
 
 - Up and Down go to the row that is drawn above or below and keep the x of the first key. Page Up and Page Down
-  scroll and leave the caret. Ctrl+Home, Ctrl+End and Ctrl+A act on the whole note.
+  move the caret with the page, at the same height of the window and in its column. The wheel and the scroll bar
+  leave the caret. Ctrl+Home, Ctrl+End and Ctrl+A act on all that shows.
 - Formatted text has no place in front of the mark of an item: Home, Shift+Home and the arrows stop at its first
   letter. In Source, Home goes in front of the mark.
 - Enter in a list or a quote starts the next item with the same marks: the next number, an empty task box. On a

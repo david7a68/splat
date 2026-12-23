@@ -92,6 +92,8 @@ pub struct NoteState {
     /// Where the last click was in the note's content, and its byte.
     pub(super) last_click: Option<(Point<Pixels>, Stamped<NoteByte>)>,
     pub(super) goal: Option<Goal>,
+    /// Where Page Up or Page Down puts the caret once the page is drawn at its new place.
+    pub(super) turned: Option<Stamped<Point<Pixels>>>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) probe: SourceProbe,
     /// The empty line that waits for words. The last frame before a press gives it.
@@ -232,6 +234,7 @@ impl NoteState {
             pointer: Pointer::Idle,
             last_click: None,
             goal: None,
+            turned: None,
             painted: None,
             probe: SourceProbe::default(),
             writing: None,
@@ -852,6 +855,11 @@ impl Ed<'_, '_> {
             self.program(|model| model.set_managed(given.host.managed));
         }
         self.follow(&given.snapshot);
+        let previews = given.visual.previews.as_ref();
+        let header = previews.map_or(0, |items| items.body_start);
+        if self.model.header() != header {
+            self.program(|model| model.hide_header(header));
+        }
         self.links_given(given.note_links.clone());
         given.note_links.resume_name(&given.snapshot, &mut |place| {
             self.resume_name(&given.snapshot.words, place)

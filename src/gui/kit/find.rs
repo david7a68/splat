@@ -30,7 +30,7 @@ super::key_table::actions!(pub BarKey, KEYS {
     Next [Chord::Plain("enter")] => "The next match",
     Previous [Chord::Shift("enter")] => "The match before",
     Edit [Chord::Ctrl("enter")] => "Edit the current match in the note",
-    Close [Chord::Plain("escape")] => "Close the bar; the keyboard goes back to the words",
+    Close [Chord::Plain("escape")] => "Close the bar and select the current match in the note",
     ReplaceAll [Chord::CtrlAlt("enter")] => "Replace every editable match",
 });
 
@@ -70,7 +70,7 @@ pub(super) type Query = Rc<Revised<Needle>>;
 pub(super) type Found = Rc<Revised<Vec<Match>>>;
 
 pub type Replace = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
-pub type EditAt = Rc<dyn Fn(usize, &mut Window, &mut App) -> bool>;
+pub type EditAt = Rc<dyn Fn(Range<usize>, &mut Window, &mut App) -> bool>;
 
 #[derive(Clone)]
 pub struct Replacer {
@@ -178,6 +178,8 @@ struct State {
     reveal: bool,
     take_keyboard: bool,
     back: Option<FocusHandle>,
+    /// `back` is a note, so closing the bar selects the match there.
+    from_note: bool,
     reader: Option<FocusHandle>,
     source: Option<(Revision, Found)>,
     shown: Vec<Part>,
@@ -392,7 +394,7 @@ impl FindHandle {
         let editable = self.editable(window, cx);
         let mut state = self.state();
         if !bar_has_keyboard(window) {
-            state.back = window.focused(cx);
+            (state.back, state.from_note) = (window.focused(cx), false);
         }
         state.editable = editable;
         if !state.open {
@@ -409,7 +411,7 @@ impl FindHandle {
     }
 
     pub fn close(&self, window: &mut Window, cx: &mut App) {
-        if !self.is_open() {
+        if !self.is_open() || (self.state().from_note && self.edit_match(window, cx)) {
             return;
         }
         self.leave();
@@ -456,6 +458,7 @@ impl FindHandle {
             return cx.propagate();
         }
         self.show(replace, window, cx);
+        self.state().from_note = true;
         if let Some((editor, range, words)) = editor.find_selection(cx) {
             let mut state = self.state();
             let options = state.options;
@@ -470,21 +473,25 @@ impl FindHandle {
         }
     }
 
-    fn edit_target(&self) -> Option<(EditAt, usize)> {
+    fn edit_target(&self) -> Option<(EditAt, Range<usize>)> {
         let state = self.state();
         let (part, found) = state.at_current()?;
         let exact = !matches!(found.place, Place::Whole | Place::Cell { .. });
         let edit = part.replace.as_ref()?.edit.clone();
-        (exact || found.source.is_some()).then_some((edit, found.start))
+        let start = found.start;
+        let place = found.source.clone().or(exact.then_some(start..start));
+        Some((edit, place?))
     }
 
-    fn edit_match(&self, window: &mut Window, cx: &mut App) {
-        if let Some((edit, start)) = self.edit_target()
-            && edit(start, window, cx)
-        {
+    /// Selects the current match in the note and closes the bar. `false`: no match can be edited.
+    fn edit_match(&self, window: &mut Window, cx: &mut App) -> bool {
+        let target = self.edit_target();
+        let selected = target.is_some_and(|(edit, found)| edit(found, window, cx));
+        if selected {
             self.leave();
             window.refresh();
         }
+        selected
     }
 
     fn replacement(&self, window: &mut Window) -> Option<(Query, String)> {
@@ -1132,7 +1139,9 @@ impl FindBar {
                 .key("Ctrl+Enter")
                 .rule_before()
                 .blocked(none.then_some("Find a match in editable text."));
-            vec![edit.on_click(move |_, window, cx| handle.edit_match(window, cx))]
+            vec![edit.on_click(move |_, window, cx| {
+                handle.edit_match(window, cx);
+            })]
         })
     }
 }
@@ -1227,7 +1236,7 @@ impl RenderOnce for FindBar {
             }))
             .on_action(move |Press(key), window, cx| match key {
                 BarKey::Next | BarKey::Previous => pressed.go(*key == BarKey::Next, window),
-                BarKey::Edit => pressed.edit_match(window, cx),
+                BarKey::Edit => _ = pressed.edit_match(window, cx),
                 BarKey::Close => pressed.close(window, cx),
                 BarKey::ReplaceAll => pressed.replace(true, window, cx),
             })

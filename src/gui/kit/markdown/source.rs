@@ -273,6 +273,16 @@ pub(super) struct Editable {
     pub map: Rc<Map>,
 }
 
+impl Editable {
+    fn at(&self, position: Point<Pixels>) -> (Cell, usize, Point<Pixels>) {
+        let (shown, left) = Line::closest(&self.layout, &self.words, position);
+        let at = self.map.at(shown, left).unwrap_or(self.start);
+        let caret = self.layout.position_for_index(shown);
+        let caret = caret.unwrap_or(self.layout.bounds().origin);
+        (self.cell, at, caret)
+    }
+}
+
 /// A block, a row and a column.
 type CellPlace = (usize, usize, usize);
 
@@ -393,18 +403,35 @@ impl Presses {
         links.iter().find(hit).map(|(bounds, at, _)| (*at, *bounds))
     }
 
-    pub fn on_cell_row(&self, position: Point<Pixels>) -> bool {
-        let line = self.source_at_point(position);
-        line.is_some_and(|line| self.editable.borrow().iter().any(|cell| cell.line == line))
-    }
-
     pub fn cell_at(&self, position: Point<Pixels>) -> Option<(Cell, usize, Point<Pixels>)> {
         let cells = self.editable.borrow();
         let hit = cells.iter().find(|hit| hit.visible.contains(&position))?;
-        let (shown, left) = Line::closest(&hit.layout, &hit.words, position);
-        let at = hit.map.at(shown, left).unwrap_or(hit.start);
-        let caret = hit.layout.position_for_index(shown);
-        Some((hit.cell, at, caret.unwrap_or(hit.layout.bounds().origin)))
+        Some(hit.at(position))
+    }
+
+    /// The nearest cell of the table row at this height. `None`: `open` is nearer.
+    pub fn cell_beside(
+        &self,
+        position: Point<Pixels>,
+        open: Option<Bounds<Pixels>>,
+    ) -> Option<(Cell, usize)> {
+        let line = self.source_at_point(position)?;
+        let away = |bounds: &Bounds<Pixels>| {
+            let (left, right) = (bounds.left() - position.x, position.x - bounds.right());
+            f32::from(left.max(right).max(px(0.0)))
+        };
+        let cells = self.editable.borrow();
+        let row = cells
+            .iter()
+            .filter(|hit| hit.line == line && !hit.visible.is_empty());
+        let near = row.min_by(|a, b| away(&a.visible).total_cmp(&away(&b.visible)))?;
+        if open.is_some_and(|open| away(&open) < away(&near.visible)) {
+            return None;
+        }
+        let Bounds { origin, .. } = near.visible;
+        let last = near.visible.bottom_right() - point(px(0.5), px(0.5));
+        let (cell, at, _) = near.at(position.max(&origin).min(&last));
+        Some((cell, at))
     }
 
     pub fn excerpt_top(&self, at: usize) -> Option<Pixels> {

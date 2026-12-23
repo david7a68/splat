@@ -1053,6 +1053,14 @@ fn the_pointer_places_selects_and_drags() {
     let words = "Ash and elm grow here.\n\n- [ ] Pay the ferryman\n- Oats and hay\n\n> The river is high.\n\nLast words.";
     bench.load(words);
     assert!(!bench.focused());
+    // The first press in a note, left of its words, is on the row there.
+    let oats = bench.of("Oats");
+    let left = bench.expect_bounds("Note editor", "the frame").left() + px(3.);
+    let y = bench.at(oats).y;
+    bench.click_at(point(left, y));
+    assert_eq!(bench.selection(), oats..oats);
+    let mut bench = Bench::new("note-pointer-drag");
+    bench.load(words);
     // Letters typed in a drag, from a note at rest or beside an open block, replace all of it.
     let (from, high) = (bench.of("and elm"), bench.of("high"));
     for (open, letter) in [("", "Q"), ("elm", "Q"), ("Last", "Q"), ("elm", "か")] {
@@ -1083,8 +1091,27 @@ fn the_pointer_places_selects_and_drags() {
         bench.press("ctrl-z");
     }
     bench.expect_words(words);
-    // Below the last block: the end of the note.
+    // A press beside a row goes to the row: left of it to its start, right of it to its end.
     let frame = bench.expect_bounds("Note editor", "the frame");
+    for row in [
+        "Ash and elm grow here.",
+        "Pay the ferryman",
+        "Oats and hay",
+        "The river is high.",
+        "Last words.",
+    ] {
+        let start = bench.of(row);
+        let y = bench.at(start).y;
+        for (x, at) in [
+            (frame.left() + px(3.), start),
+            (frame.right() - px(3.), start + row.len()),
+        ] {
+            bench.click_word("Last");
+            bench.click_at(point(x, y));
+            assert_eq!(bench.selection(), at..at, "beside {row:?} at {x}");
+        }
+    }
+    // Below the last block: the end of the note.
     bench.click_at(point(frame.center().x, frame.bottom() - px(20.)));
     assert_eq!(bench.selection(), words.len()..words.len());
     // Two presses select the word, three the paragraph, Shift extends.
@@ -1203,14 +1230,29 @@ fn the_caret_stays_in_view() {
     assert!(!in_view(&mut bench));
     bench.press("right");
     assert!(in_view(&mut bench));
-    // PageUp and PageDown scroll and leave the caret.
-    let caret = bench.selection();
+    // PageUp and PageDown take the caret with the page, in its column.
     let offset = |bench: &mut Bench| bench.inspect(|cx| bench.note.scroll(cx).offset().y);
-    let before = offset(&mut bench);
+    let caret = |bench: &mut Bench| {
+        let drawn = bench.inspect(|cx| bench.note.caret_bounds(cx));
+        drawn.expect("the caret is drawn").center()
+    };
+    let (from, before, was) = (bench.selection(), offset(&mut bench), caret(&mut bench));
     bench.press("pageup");
     assert!(offset(&mut bench) - before > px(400.));
+    let away = caret(&mut bench) - was;
+    assert!(away.x.abs() < px(8.) && away.y.abs() < px(24.), "{away:?}");
+    assert!(bench.selection().end < from.start);
     bench.press("pagedown");
-    assert_eq!((offset(&mut bench), bench.selection()), (before, caret));
+    assert_eq!((offset(&mut bench), bench.selection()), (before, from));
+    // At the ends of the note, the caret goes on alone to the first and the last line.
+    for (key, line) in [("pageup", 0), ("pagedown", long.rfind("Line").unwrap())] {
+        for _ in 0..60 {
+            bench.press(key);
+        }
+        let now = bench.selection().start;
+        assert!((line..line + 24).contains(&now), "{key}: {now} for {line}");
+        assert!(in_view(&mut bench));
+    }
     // The app's write, words from the file, and an Undo by the app leave what is in view.
     let writes: [fn(&mut Draft, &str); 3] = [
         |draft, words| assert!(draft.own_words(words, None)),
@@ -1704,6 +1746,38 @@ fn find_and_replace_in_the_note() {
     let end = bench.of("The end");
     let end = bench.at(end);
     bench.release(end);
+    // Escape closes the bar on the match: the next letter goes in there.
+    for (words, find, after) in [
+        (
+            "Elm. The ferry.\n\n- One oar‸",
+            "ferry",
+            "Elm. The «ferry».\n\n- One oar",
+        ),
+        (
+            "Elm‸\n\n| Post | Bell |\n| --- | --- |\n| Gate | **Old** oak |",
+            "oak",
+            "Elm\n\n| Post | Bell |\n| --- | --- |\n| Gate | **Old** «oak» |",
+        ),
+        ("Elm‸ and oak", "ash", "Elm‸ and oak"),
+        ("Elm‸ and oak", "", "Elm‸ and oak"),
+    ] {
+        for close in ["escape", "ctrl-enter"] {
+            bench.set(words);
+            bench.press("ctrl-f");
+            bench.replace_in("Find", find);
+            bench.press(close);
+            if after.contains('«') || close == "escape" {
+                bench.expect(after);
+                assert!(bench.focused(), "{close} from {find:?}");
+                bench.type_text("Q");
+                let (before, rest) = after.split_once(['«', '‸']).unwrap();
+                let rest = rest.split_once('»').map_or(rest, |(_, rest)| rest);
+                bench.expect_words(&format!("{before}Q{rest}"));
+            } else {
+                bench.press("escape");
+            }
+        }
+    }
 }
 
 /// Where `gate watch` shows, as this test reads the raw note: its first letter, or the start of the link
@@ -2410,6 +2484,23 @@ fn tables_by_the_mouse() {
     bench.press("ctrl-b");
     bench.expect_words(&words.replace("gate | Bell", "**gate** | Bell"));
     bench.press("ctrl-z");
+    // A press beside the table goes to the nearest cell of the row.
+    for (row, open, left, right) in [
+        ("First", false, (1, 0), (1, 2)),
+        ("Second", true, (2, 0), (2, 2)),
+        ("First", true, (1, 0), (1, 2)),
+    ] {
+        let y = bench.cell_at(row).y;
+        let frame = bench.expect_bounds("Note editor", "the frame");
+        for (x, cell) in [
+            (frame.left() + px(3.), left),
+            (frame.right() - px(3.), right),
+        ] {
+            bench.click_at(if open { gate } else { dawn });
+            bench.click_at(point(x, y));
+            assert_eq!(bench.cell(), Some(cell), "{row}");
+        }
+    }
     // The menu of a cell: each act is one step.
     for (action, gone, stays) in [
         ("Delete row", "First", "Second"),

@@ -954,6 +954,34 @@ fn the_seat_widens_and_settles() {
     assert_eq!(open(&model), "Feed");
 }
 
+/// The title lines that the page shows in its own head are only in Source.
+#[test]
+fn the_caret_stays_below_a_hidden_title() {
+    let body = "# Session 8: Dusk\n\n2026-01-02\n\nThe bell.\n\nDawn.";
+    let (start, len) = (body.find("The").unwrap(), body.len());
+    let mut model = NoteModel::new(body);
+    model.hide_header(start);
+    let selected = |model: &NoteModel| model.selection().unwrap().range();
+    model.set_selection(Selection::caret(3));
+    assert_eq!(selected(&model), start..start);
+    assert!(!model.widen(Toward::Start));
+    model.set_selection(model.select(0..len, false));
+    assert_eq!(selected(&model), start..len);
+    model.toggle_source();
+    model.set_selection(Selection::caret(3));
+    assert_eq!(selected(&model), 3..3);
+    model.toggle_source();
+    assert_eq!(selected(&model), start..start);
+    // With no line below it, the title shows: a letter never goes into words that are out of view.
+    for (body, first) in [("# Dusk", 0), ("# Dusk\n", 7), ("# Dusk\n\n", 7)] {
+        let mut model = NoteModel::new(body);
+        model.hide_header(body.len());
+        assert_eq!(model.window().start().get(), first, "{body:?}");
+        model.move_to_edge(Toward::End);
+        assert_eq!(selected(&model), body.len()..body.len());
+    }
+}
+
 #[test]
 fn a_task_box_changes_one_byte() {
     let source = "- [ ] Feed the horses\n- [X] Pay the toll\n\nNot [ ] a task.\n";

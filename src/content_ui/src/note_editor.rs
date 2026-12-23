@@ -490,6 +490,8 @@ pub struct NoteModel {
     split: Split,
     open: Option<Open>,
     part: Option<Part>,
+    /// The end of the title lines that the page shows in its own head. Only Source has them.
+    header: usize,
     revision: Revision,
     last_change: Option<Change>,
     since: Since,
@@ -515,6 +517,24 @@ impl NoteModel {
         });
         self.find_part();
         self
+    }
+
+    pub fn header(&self) -> usize {
+        self.header
+    }
+
+    /// The formatted note starts at the block at `end`. A caret or a selection before it goes
+    /// there.
+    pub fn hide_header(&mut self, end: usize) {
+        self.header = end;
+        self.resettle();
+    }
+
+    fn header_end(&self) -> usize {
+        if self.source_view || self.part.is_some() {
+            return 0;
+        }
+        self.owner(self.header).text.start
     }
 
     fn find_part(&mut self) {
@@ -838,7 +858,7 @@ impl NoteModel {
     }
 
     fn in_words(&self, at: usize) -> usize {
-        let at = floor_boundary(&self.source, at);
+        let at = floor_boundary(&self.source, at).max(self.header_end());
         at.min(self.owner(at).text.end)
     }
 
@@ -899,7 +919,7 @@ impl NoteModel {
 
     fn resettle(&mut self) {
         if let Some(selection) = self.selection() {
-            self.go(selection);
+            self.go(selection.map(|at| self.in_words(at)));
         }
     }
 
@@ -942,7 +962,7 @@ impl NoteModel {
     }
 
     pub fn window(&self) -> Window {
-        let mut shown = 0..self.source.len();
+        let mut shown = self.header_end()..self.source.len();
         if let Some(part) = &self.part {
             shown = part.range.clone();
             let bounded = matches!(part.rule, PartRule::Bounded(_));

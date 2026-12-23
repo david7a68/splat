@@ -233,8 +233,12 @@ impl SourceProbe {
         Some((cell, at))
     }
 
-    pub(crate) fn on_cell_row(&self, position: gpui::Point<Pixels>) -> bool {
-        self.ask(|presses| Some(presses.on_cell_row(position))) == Some(true)
+    pub(crate) fn cell_beside(
+        &self,
+        position: gpui::Point<Pixels>,
+        open: Option<gpui::Bounds<Pixels>>,
+    ) -> Option<(Cell, usize)> {
+        self.ask(|presses| presses.cell_beside(position, open))
     }
 
     pub(crate) fn cell_caret(
