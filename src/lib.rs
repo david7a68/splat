@@ -934,7 +934,14 @@ impl Splat {
             Some(library::Peek::File(file)) => self.open_library_file(&file),
             None => {}
         }
-        let written = self.sessions.take_index_change();
+        let mut written = self.sessions.take_index_change();
+        let characters = self.party.by_hand.take_changed();
+        if let Some(campaign) = self.campaign_id() {
+            self.lookup.files_changed |= !characters.is_empty();
+            for path in characters {
+                written.add(lookup::Changed::note(campaign, &path));
+            }
+        }
         if written != lookup::Changed::Nothing {
             self.lookup.files_written(written);
             ctx.request_repaint();

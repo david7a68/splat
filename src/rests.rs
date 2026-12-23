@@ -202,7 +202,7 @@ impl Rests {
 }
 
 impl crate::Splat {
-    fn campaign_id(&self) -> Option<Uuid> {
+    pub(crate) fn campaign_id(&self) -> Option<Uuid> {
         Some(self.campaigns.active_campaign()?.id)
     }
 
