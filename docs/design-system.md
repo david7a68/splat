@@ -2776,7 +2776,7 @@ and its reason.
 | `on its turn` | A reminder on each turn |
 | `3 uses` | Uses that the DM spends |
 | `recharge 6`, `recharge 5–6` | A recharge on a d6 |
-| `at 20` | A reminder when the turn passes that count |
+| `at 20` | A reminder when the turn passes that count. It is the first of the turn's reminders until the next turn (`State::said`) |
 | `, start of turn`, `, end of Mara’s turn` | The turn that moves the rounds, uses or recharge. With no time it covers one turn |
 
 The round keeps the count that it reached (`State::count`). It only falls in a round, so each count is said one
