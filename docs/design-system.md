@@ -2048,9 +2048,10 @@ a menu with **Add another…** and `Remove <name>` for each link. An open menu k
 the file changes the order. A write to a list keeps the raw text of the other
 links, and refuses when the list changed since the DM saw it. One plan (`Creation` in `src/world/creation.rs`) says what
 **Create** does: the file, the link, or the reason for no note. The search, the form and the write read it. It refuses a
-place loop and a name that a note has as its name or alias. When a link of the value finds no note and its target
-is the new one, Splat makes the note and keeps the words of that link. Else the value, its Log line and the new
-note have one Undo.
+place loop, also through a link that finds the new note, and a name that a note has as its name or alias. The
+search then offers no **Create by type…**. When a link of the value finds no note and its target is the new one,
+Splat makes the note and keeps the words of that link. Else the value, its Log line and the new note have one
+Undo. In both cases a later change of the note with the link ends the Undo.
 
 `part_of` is **Member of** on an NPC and **Part of** on other notes, also in the Log and in results. An
 organization shows **Add member** also with an empty list. It writes the NPC's Member of, and the result shows

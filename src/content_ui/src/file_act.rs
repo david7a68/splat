@@ -6,7 +6,7 @@ use crate::note_editor::BlockKind;
 use indexmap::IndexMap;
 use splat_content::content::{Entry, below_key, line_key};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +36,17 @@ pub struct WriteUndo(Arc<FileAct<String, String>>);
 impl WriteUndo {
     pub fn of(wrote: &Wrote) -> Option<Self> {
         Some(Self(Arc::new(wrote.0.replacement()?)))
+    }
+
+    /// For an act that leaves this file as it is. Its Undo needs the same words there.
+    pub fn unchanged(path: PathBuf, words: String) -> Self {
+        let (before, after) = (words.clone(), words);
+        let file = file_batch::Change {
+            path,
+            before,
+            after,
+        };
+        Self(Arc::new(FileAct::completed(vec![file])))
     }
 
     pub fn act(&self) -> &FileAct<String, String> {

@@ -2085,7 +2085,9 @@ fn typed_names(
         shell.type_text(name);
         let starts = ["“", "A link cannot", "No choices match"];
         let line = |words: &String| {
-            starts.iter().any(|start| words.starts_with(start)) || words.contains("already exists")
+            let ends = ["already exists", "has this name already"];
+            starts.iter().any(|start| words.starts_with(start))
+                || ends.iter().any(|end| words.contains(end))
         };
         let lines: Vec<_> = shell.visible_words().filter(line).collect();
         let row = |words: &str| Query::child(id.clone(), "list", words).starting();
@@ -2134,6 +2136,9 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     const HAND: Says = Line("“Gilded Hand” is not a location. Its type is Organization.");
     const PLAIN: Says = Line("“Warehouse” has no type. Give it a type in World first.");
     const SELF: Says = Line("“Rook” is this note.");
+    const TAKEN: Says = Line(
+        "Organizations/Gilded Hand.md has this name already. Choose that note, or change the name.",
+    );
     const PLACE: &[(&str, Says)] = &[
         (
             "Harbor Gate",
@@ -2170,6 +2175,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         ("écho HARBOR", Shows("Écho Harbor")),
         ("Long Marsh", Shows("Long Marsh")),
         ("Gilded Hand", HAND),
+        ("Elsewhere/Palm", TAKEN),
         ("gilded hand", HAND),
         ("Palm", HAND),
         ("Warehouse", PLAIN),
@@ -2233,6 +2239,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         ),
         ("Gilded Hand", Line("“Gilded Hand” is linked here already.")),
         ("palm", Line("“Gilded Hand” is linked here already.")),
+        ("Elsewhere/Palm", TAKEN),
         ("emberfall", Shows("Emberfall")),
         ("Warehouse", PLAIN),
         ("Rook", SELF),
@@ -2349,7 +2356,7 @@ fn a_typed_name_has_one_answer_in_each_picker() {
         assert_eq!(read_note(&file), original, "{label}");
         assert!(base.join(made).exists(), "{made}");
         shell.expect_contains(&format!("Created “{name}”. Saved in {made}."));
-        shell.expect_no_target(&format!("{name} · Not found"), "the value has its note");
+        shell.expect_bounds(Query::link(name), "the value leads to its note");
         shell.press("enter");
         match label {
             "Place" => shell.expect_bounds("Find a location", "the keyboard is on Change Place"),
@@ -2386,7 +2393,11 @@ fn world_escape_closes_a_picker() {
     );
     shell.world_entry("Locations/North/Gate House.md", "location", "");
     shell.world_entry("Locations/South/Gate House.md", "location", "");
-    shell.world_entry("Locations/Salt Pan.md", "location", "");
+    let salt_pan = |shell: &mut Shell, folder: &str, kind: &str, alias: &str| {
+        let fields = format!("splat_type: {kind}\naliases: [{alias}]");
+        shell.flat_note(&format!("{folder}/Salt Pan.md"), &fields, "");
+    };
+    salt_pan(&mut shell, "Locations", "location", "Pan Wharf");
     let path = shell.campaign().path.join("NPCs/Rook.md");
     shell.open_note(rook);
     shell.show_note(rook);
@@ -2394,7 +2405,7 @@ fn world_escape_closes_a_picker() {
     // The second one can come from a sync while the first one is marked.
     let original = read_note(&path);
     shell.type_in("Change Place", "salt");
-    shell.world_entry("Regions/Salt Pan.md", "region", "");
+    salt_pan(&mut shell, "Regions", "region", "Pan District");
     shell.reload_index(Some(rook));
     shell.press("enter");
     assert_eq!(read_note(&path), original, "the mark went with the sync");

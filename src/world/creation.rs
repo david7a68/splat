@@ -33,8 +33,9 @@ impl Creation {
         index: &ContentIndex,
         (note, key): (Uuid, &str),
         title: &str,
-        FieldCreation { name, kind, place }: &FieldCreation,
+        new: &FieldCreation,
     ) -> Result<Self, String> {
+        let FieldCreation { name, kind, place } = new;
         let asks_place = field_creation(key).is_some_and(|new| new.kind() == WorldType::LOCATION);
         if asks_place && !can_be_place(kind) {
             return Err(format!(
@@ -43,7 +44,7 @@ impl Creation {
             ));
         }
         if let Some(place) = *place {
-            if key == "in" && place_loops(index, note, place) {
+            if place_loops(index, (note, key), new, place) {
                 return Err("This would create a place loop. Choose another place.".into());
             }
             SuggestedPlace::picked(index, place).ok_or(PLACE_CHANGED)?;
@@ -79,14 +80,27 @@ pub(super) fn held<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
     })
 }
 
-/// Whether `note` would be in itself, when it goes into a new note in `place`.
-pub fn place_loops(index: &ContentIndex, note: Uuid, place: Uuid) -> bool {
-    let mut above = Some(place);
-    while let Some(id) = above {
-        if id == note || index.in_place_loop(id) {
+/// Whether the new note would be in itself, when it goes into `place`. `note` goes into it for the
+/// value `in`, and so does each note with a link that will lead to it.
+pub fn place_loops(
+    index: &ContentIndex,
+    (note, key): (Uuid, &str),
+    new: &FieldCreation,
+    place: Uuid,
+) -> bool {
+    let path = new_entry_path(Some(index), &new.name, &new.kind);
+    let title = entry_title(&new.name);
+    let mut above = index.position(place);
+    while let Some(at) = above {
+        let entry = &index.items[at].entry;
+        let mut into = held(entry, "in").iter();
+        if (key == "in" && entry.id == note)
+            || index.in_place_loop(entry.id)
+            || into.any(|link| index.will_lead_to(link, &path, title))
+        {
             return true;
         }
-        above = index.place_of(id).map(|at| index.items[at].entry.id);
+        above = index.place_of(entry.id);
     }
     false
 }

@@ -258,7 +258,7 @@ impl Written {
         Ok(Change {
             campaign,
             path: path.to_owned(),
-            undo: Some(self.undo.ok_or("Nothing changed.")?),
+            undo: self.undo.ok_or("Nothing changed.")?,
             word,
             label,
             created: Vec::new(),
@@ -693,7 +693,7 @@ impl Texts {
         store.writes += 1;
         Ok(Change {
             campaign: campaign.id,
-            undo: Some(undo),
+            undo,
             word: super::edit::saved(&name, &path),
             label: format!("Undo change to {name}"),
             path,

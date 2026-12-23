@@ -256,14 +256,15 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
                 first && index.unique_first(groups, words)
             }
         };
-        // Nor is one with the same name, in the other part.
+        // Nor is one with the same title or alias, in the other part.
         let same = found.ranked.first().is_some_and(|first| {
             let item = &index.items[*first];
-            let name = item.matched_alias(words).unwrap_or(&item.entry.name);
-            let named = index.notes_named(name);
-            named
-                .iter()
-                .any(|at| at != first && found.ranked.contains(at))
+            let names = [Some(&*item.entry.name), item.matched_alias(words)];
+            let mut named = names
+                .into_iter()
+                .flatten()
+                .flat_map(|n| index.notes_named(n));
+            named.any(|at| at != *first && found.ranked.contains(&at))
         });
         (clear && !same && !matches!(found.named, Named::Note(_))).then_some(0)
     }
@@ -272,10 +273,11 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
         found.as_ref()?.second_part
     }
 
-    fn allow_create(&self, _: &SplatRoot, found: &Option<Matches>, words: &str) -> bool {
+    fn allow_create(&self, root: &SplatRoot, found: &Option<Matches>, words: &str) -> bool {
         let free = |found: &Matches| found.named == Named::Nothing;
         let free = found.as_ref().is_some_and(free);
-        free && !crate::lookup::filters::Query::parse(words).filtered()
+        let taken = || matches!(self.creation(root, words), Some(Creation::Taken(_)));
+        free && !crate::lookup::filters::Query::parse(words).filtered() && !taken()
     }
 
     fn unusable(
@@ -290,8 +292,9 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             Named::Row => return None,
             Named::Note(at) => self.why_not(&index, at),
             Named::Nothing => {
-                let plan = self.creation(root, name).filter(|_| creates)?;
-                plan.made(&index).err()?
+                let plan = self.creation(root, name);
+                let plan = plan.filter(|plan| creates || matches!(plan, Creation::Taken(_)));
+                plan?.made(&index).err()?
             }
         };
         Some(why.into())

@@ -842,6 +842,20 @@ fn create_has_one_plan_for_each_held_value_name_and_folder() {
             assert_eq!(desk.reader.acts.refusal(), Some(why.as_str()));
             assert_eq!(desk.read(HOB), original);
         }
+        // Gate waits for the ferry, so a pier in Gate cannot hold it.
+        let place = |link: &str| format!("splat_type: location\nsplat_in: '[[{link}]]'");
+        let gate = typed(6, "Gate", &place("Night Ferry|the ferry"), "");
+        desk.put("Locations/Gate.md", &gate);
+        desk.put("Locations/Pier.md", &typed(7, "Pier", &place("Gate"), ""));
+        desk.load();
+        let pier = desk.item("Locations/Pier.md").entry.id;
+        for (name, loops) in [("Night Ferry", true), ("Old Quay", false)] {
+            let new = FieldCreation::of(key, name, Some(pier)).unwrap();
+            let plan = Creation::of(&desk.index, hob, key, &new);
+            let why = "This would create a place loop. Choose another place.";
+            let refused = plan == Creation::Refused(why.into());
+            assert_eq!(refused, loops, "{key} {held:?}, {name}: {plan:?}");
+        }
     }
 }
 
@@ -882,7 +896,7 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     desk.reader.discard_log();
     desk.hold();
     let object = object(desk.campaign().id, desk.item(HOB).entry.id, "");
-    let id = desk.reader.acts.of(object).unwrap().id;
+    let id = desk.reader.acts.of(&object).unwrap().id;
     design::acts::undo(&mut desk.reader, |reader| &mut reader.acts, id);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (false, hob()));
 
@@ -905,17 +919,19 @@ fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
         assert_eq!(now, ("From a sync.\n".into(), before));
         fs::remove_file(desk.dir.path().join(ford)).unwrap();
     }
-    // The link finds the new note as it stands, so the Undo takes back only that note. Words that
-    // the DM wrote after it stay.
+    // The link finds the new note as it stands. Later words in its note end the Undo, as they do
+    // when Splat wrote the link: they can use the new note too.
     desk.put(HOB, &lost);
     desk.load();
     make(&mut desk);
     assert_eq!((desk.exists(ford), desk.read(HOB)), (true, lost.clone()));
-    let later = lost + "Fishes at dawn.\n";
+    let later = lost + "Meet at [[Old Ford]].\n";
     desk.put(HOB, &later);
+    assert!(desk.undo().is_err(), "before Splat reads the later words");
+    assert!(desk.reader.acts.of(&object).is_some());
     desk.load();
-    desk.undo().unwrap();
-    assert_eq!((desk.exists(ford), desk.read(HOB)), (false, later));
+    assert!(desk.reader.acts.of(&object).is_none(), "the Undo is gone");
+    assert_eq!((desk.exists(ford), desk.read(HOB)), (true, later));
 }
 
 #[test]

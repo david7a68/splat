@@ -24,19 +24,21 @@ pub(super) fn creation(
     let (_, index) = super::super::world(root)?;
     let id = |place: world::SuggestedPlace| place.id(&index);
     let near = |note| world::SuggestedPlace::of(&index, note).and_then(id);
-    let mut place = match host {
+    let place = match host {
         Host::World => {
             let place = root.app.world_page.place_for_new(&index, Some(source));
             place.and_then(id)
         }
         Host::Lookup => near(source),
     };
+    let mut new = FieldCreation::of(key, name, place)?;
     // A place in this note cannot hold its new place. The place that this note is in can.
-    if key == "in" && place.is_some_and(|place| world::place_loops(&index, source, place)) {
+    let loops = |place| world::place_loops(&index, (source, key), &new, place);
+    if place.is_some_and(loops) {
         let above = index.place_of(source).map(|at| index.items[at].entry.id);
-        place = above.and_then(near);
+        new.place = above.and_then(near).filter(|place| !loops(*place));
     }
-    FieldCreation::of(key, name, place)
+    Some(new)
 }
 
 /// Changes the open form of the value `key`.

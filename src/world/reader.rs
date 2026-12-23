@@ -17,13 +17,12 @@ pub enum Nav {
     Show(Uuid),
 }
 
-/// A written change of one note, with the notes made for its links. With no `undo`, only those
-/// notes are new.
+/// A written change of one note, with the notes made for its links.
 #[derive(Clone)]
 pub struct Change {
     pub campaign: Uuid,
     pub path: String,
-    pub undo: Option<WriteUndo>,
+    pub undo: WriteUndo,
     pub word: String,
     pub label: String,
     pub created: Vec<MadeNote>,
@@ -41,9 +40,7 @@ impl Change {
         for made in &self.created {
             made_unchanged(&campaign.path, made)?;
         }
-        if let Some(undo) = &self.undo {
-            texts.undo_write(campaign, &self.path, undo)?;
-        }
+        texts.undo_write(campaign, &self.path, &self.undo)?;
         for made in &self.created {
             made.act.undo()?;
             texts.file_written(&campaign.path.join(&made.relative));
@@ -53,8 +50,8 @@ impl Change {
 
     /// The note's id as the change left it and as its Undo puts it back.
     fn ids(&self) -> Option<(Uuid, Uuid)> {
-        let (id, undo) = (|text| texts::file_id(&self.path, text), self.undo.as_ref()?);
-        Some((id(undo.written())?, id(undo.replaced())?))
+        let id = |text| texts::file_id(&self.path, text);
+        Some((id(self.undo.written())?, id(self.undo.replaced())?))
     }
 }
 
@@ -677,12 +674,9 @@ impl Reader {
         let object = object(campaign.id, note, "");
         self.changed_files(&change);
         self.elsewhere.retain(|(other, _)| *other != object);
-        if change.created.is_empty()
-            && change.ids() == Some((note, note))
-            && let Some(mut undo) = change.undo.clone()
-        {
+        if change.created.is_empty() && change.ids() == Some((note, note)) {
             self.watch.forget(&object);
-            let path = change.path;
+            let (path, mut undo) = (change.path, change.undo);
             self.acts
                 .swap(&object, change.word, change.label, move |reader| {
                     let campaign = reader.campaign.as_ref().ok_or(NOT_SHOWN)?;
@@ -704,9 +698,7 @@ impl Reader {
             .created
             .iter()
             .map(|made| (path(&made.relative), made.text()));
-        let host = change.undo.as_ref();
-        let host = host.map(|undo| (path(&change.path), undo.written()));
-        let files = host.into_iter().chain(made);
+        let files = std::iter::once((path(&change.path), change.undo.written())).chain(made);
         self.watch.keep(
             &object,
             files.map(|(path, text)| (path, Some(text.to_owned()))),
@@ -721,13 +713,11 @@ impl Reader {
                     let index = reader.index.as_ref().ok_or(NOT_SHOWN)?;
                     let fresh = files::fresh(&reader.texts, index)?;
                     for made in &change.created {
-                        // The words that go back named no note before.
-                        let host = (change.path.as_str(), "");
                         Target::made(made, &fresh)?.unused(
                             &campaign,
                             &fresh,
                             &reader.texts,
-                            Some(host),
+                            Some(&change.path),
                             None,
                         )?;
                     }
@@ -1142,7 +1132,7 @@ impl Reader {
         let change = Change {
             campaign: campaign.id,
             path: entry.path.clone(),
-            undo: None,
+            undo: WriteUndo::unchanged(campaign.path.join(&entry.path), now),
             word: format!("Created “{}”. Saved in {}.", made.name, made.relative),
             label: format!("Undo create {}", made.name),
             created: vec![made],
