@@ -1698,7 +1698,8 @@ the notice that can act.
 
 **Values and actions.** The value button has `Numeral`, `/ goal` and the edit icon. Enter, Space or a press
 opens its field with the number selected, at the same width and height. A tracker with `per` has a line for
-each name, `L` under its heading. Fit its actions between the name and the value, wrapping when necessary.
+each name, `S` under its heading. Fit its actions between the name and the value, wrapping when necessary.
+Keep room for a signed five-digit value. Omit the Enter hint in this shorter field.
 A tracker with one value keeps its actions below it. An action that asks for an amount ends with
 `…` and keeps the width of its name and field, so no other action moves when it opens. The hint lists all effects.
 Show a fixed change beside the label when the label has no number and the action changes only this line. Enter applies the number and Escape cancels.

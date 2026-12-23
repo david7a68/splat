@@ -1159,13 +1159,20 @@ fn tracker_panel_layout() {
             let take = shell.expect_bounds("Take seal: Old Guard", "the team action");
             let value = shell.expect_bounds("Set value: Seals · Old Guard", "the team value");
             let next = shell.expect_bounds("Take seal: Keyring", "the next team");
+            let lose = shell.expect_bounds("Lose seal: Old Guard", "the other action");
+            let (_, name) = shell
+                .unique_text(|text, b| text == "Old Guard" && b.top() < next.top())
+                .expect("team name");
             assert_eq!(take.center().y, value.center().y);
-            if shell.read(|root| root.pages.trackers.hold.scroll.bounds().size.width) >= px(400.) {
-                assert!(
-                    next.top() - take.top() < take.size.height * 2.,
-                    "{take:?} {next:?}"
-                );
-            }
+            assert_eq!(take.center().y, lose.center().y);
+            assert!(
+                name.center().y >= take.top() && name.center().y <= take.bottom(),
+                "{name:?} {take:?}"
+            );
+            assert!(
+                next.top() - take.top() < take.size.height * 2.,
+                "{take:?} {next:?}"
+            );
             shell.press("ctrl-t");
             let path = shell.campaign().path.join("Tournament.md");
             let note = fs::read_to_string(path).unwrap();

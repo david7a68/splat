@@ -115,16 +115,16 @@ pub(crate) fn quick_button(button: kit::Button, width: Option<Pixels>) -> AnyEle
 }
 
 fn number_slot(window: &Window, field: kit::TextField, width: Pixels, focus: bool) -> gpui::Div {
+    let field = if width >= measure::amount_width(window) {
+        field.trailing(kit::secondary_text("Enter"))
+    } else {
+        field
+    };
     div()
         .flex_none()
         .w(width)
         .h(CONTROL_HEIGHT)
-        .child(
-            field
-                .trailing(kit::secondary_text("Enter"))
-                .tight()
-                .width(width),
-        )
+        .child(field.tight().width(width))
         .children(
             (focus && window.last_input_was_keyboard())
                 .then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
@@ -961,9 +961,8 @@ impl View<'_> {
                     .child(actions.min_w_0())
                     .child(value);
                 kit::wrapping_row()
-                    .pl(L)
-                    .gap_x(S)
-                    .gap_y(XS)
+                    .pl(S)
+                    .gap(XS)
                     .pb(XS)
                     .child(name.flex_grow(1.0))
                     .child(controls)
@@ -1000,7 +999,11 @@ impl View<'_> {
             tracker: key.to_owned(),
             line: line.map(str::to_owned),
         };
-        let width = measure::amount_width(window);
+        let width = if line.is_some() {
+            measure::width(window, Type::Body, "-00000").ceil() + M
+        } else {
+            measure::amount_width(window)
+        };
         let asking = self.asking;
         if let Some(ask) =
             asking.filter(|ask| matches!(&ask.asked, Asked::Value(line) if *line == this))
@@ -1080,21 +1083,20 @@ impl View<'_> {
             }
             let focus = self.state.stop(&id, window, cx);
             let hint = format!("{label} · {}", action.effects);
-            let button = kit::Button::secondary(id, label)
+            let button = if line.is_empty() {
+                kit::Button::secondary(id, label).density(Density::Read)
+            } else {
+                kit::Button::quiet(id, label).small().compact()
+            };
+            let button = button
                 .suffix(action.suffix)
                 .hint(hint)
                 .track(&focus)
                 .name(reference.button_words(action.asks))
-                .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {
                     root.pages.trackers.hold.pressed.set(true);
                     root.app.trackers.press_quick(&reference, &HERE)
                 }));
-            let button = if line.is_empty() {
-                button
-            } else {
-                button.compact().density(Density::Scan)
-            };
             quick_button(button, width)
         };
         actions.into_iter().map(one).collect()

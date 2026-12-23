@@ -252,7 +252,7 @@ impl Button {
         let suffix = self
             .suffix
             .as_ref()
-            .map(|words| S + width(window, Type::Small, words));
+            .map(|words| XS + width(window, Type::Small, words));
         let key = self.key.as_ref();
         let key = key.map(|(key, _)| S + width(window, Type::Small, key));
         let after = self.icon_after;
@@ -462,14 +462,15 @@ impl RenderOnce for Button {
             button.child(words.child(label))
         };
         button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
-        let suffix = self.suffix.take().map(|words| (words, true));
-        for (key, visible) in suffix.into_iter().chain(self.key.take()) {
+        let suffix = self.suffix.take().map(|words| (words, true, XS));
+        let key = self.key.take().map(|(key, visible)| (key, visible, S));
+        for (key, visible, gap) in suffix.into_iter().chain(key) {
             let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {
                 c.faint
             };
-            let shown = div().pl(S).ty(Type::Small).text_color(ink);
+            let shown = div().pl(gap).ty(Type::Small).text_color(ink);
             #[cfg(test)]
             let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
             // The hint is no part of a text that the DM selects.

@@ -196,27 +196,24 @@ pub(crate) fn form(
     let boxes = root.app.trackers.quick_actions.iter().map(|action| {
         let words = action.reference.button_words(action.asks);
         let words = format!("{words} · {}", action.tracker);
-        (
-            action.reference.clone(),
-            words,
-            Some(action.effects.clone()),
-        )
+        let choice = match action.effects.strip_prefix(&action.tracker) {
+            Some(effect) if effect.starts_with(' ') => format!("{words}{effect}"),
+            _ => format!("{words} · {}", action.effects),
+        };
+        (action.reference.clone(), words, choice)
     });
     let gone = chosen
         .iter()
         .filter(|chosen| resolve(root, chosen).is_none());
     let gone = gone.map(|gone| {
-        (
-            gone.clone(),
-            format!("{} (not in play)", gone.words()),
-            None,
-        )
+        let words = format!("{} (not in play)", gone.words());
+        (gone.clone(), words.clone(), words)
     });
-    let boxes: Vec<(ActionRef, String, Option<String>)> = boxes.chain(gone).collect();
+    let boxes: Vec<_> = boxes.chain(gone).collect();
     let list = || kit::v_flex().gap(XS);
     let mut choices = list().child(kit::group_heading("Actions", 0, false));
     let mut keys = list().child(kit::group_heading("Key order", 0, false));
-    for (action, words, effect) in &boxes {
+    for (action, words, label) in &boxes {
         let at = chosen.iter().position(|chosen| chosen == action);
         let toggled = action.clone();
         let toggle = change(cx, move |chosen| {
@@ -231,12 +228,11 @@ pub(crate) fn form(
             None => (chosen.len() >= QUICK_MOST).then_some(QUICK_FULL),
         };
         let id = ElementId::Name(format!("screen-settings-{}", id_part(action)).into());
-        let choice = kit::Checkbox::new(id, words.clone(), at.is_some())
+        let choice = kit::Checkbox::new(id, label.clone(), at.is_some())
+            .name(words.clone())
             .blocked(waits)
             .on_click(toggle);
-        choices = choices
-            .child(choice)
-            .children(effect.clone().map(kit::secondary_text));
+        choices = choices.child(choice);
     }
     for (at, action) in chosen.iter().enumerate() {
         let Some((_, words, _)) = boxes.iter().find(|(other, ..)| other == action) else {
