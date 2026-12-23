@@ -2708,6 +2708,7 @@ fn browse_loot_sources() {
             shell.click("Back to participants");
             let key = shell.roster_lines().pop().unwrap().key;
             shell.click(&format!("id:roster-edit:{key}"));
+            shell.click_starting("More changes");
             shell.click(&format!("id:loot-items:{key}"));
             shell.scroll_into_view("Loot items");
             shell.capture_layout("creature-item-browser");

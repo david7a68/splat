@@ -307,15 +307,26 @@ fn head(
     let head = match layout {
         Layout::Beside(_) => {
             let toolbar = toolbar.child(name.w(READER_MEASURE)).child(actions);
-            kit::v_flex().pb(S).child(toolbar)
+            kit::v_flex().pb(S).child(toolbar).child(reason)
         }
-        Layout::Stacked(width) | Layout::Tabs(width) => kit::v_flex()
-            .gap(XS)
-            .pb(XS)
-            .child(toolbar.child(actions))
-            .child(name.max_w(width.max(PANEL_MIN_WIDTH))),
+        Layout::Stacked(width) | Layout::Tabs(width) => {
+            let width = if matches!(layout, Layout::Tabs(_)) {
+                width / 2.
+            } else {
+                width
+            };
+            let title = kit::h_flex()
+                .gap(S)
+                .child(name.w(width).flex_none())
+                .child(reason.flex_1().min_w_0());
+            kit::v_flex()
+                .gap(XS)
+                .pb(XS)
+                .child(toolbar.child(actions))
+                .child(title)
+        }
     };
-    head.child(reason).children(help.map(kit::help))
+    head.children(help.map(kit::help))
 }
 
 fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> Div {

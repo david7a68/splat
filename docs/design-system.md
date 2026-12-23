@@ -1229,7 +1229,8 @@ right.
   change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only
   a hint. Where the fields stand directly below, `steady(true)` keeps the room of that line.
   For a full header, `reason_line(action)` returns the bar and a separate line with room for a button.
-  Put the line below the whole header. Hover over a shortened reason to read it in full.
+  Put it next to the name when the name has its own row, or below the header. Hover over a
+  shortened reason to read it in full.
 - `Cannot save yet` shows only for a draft with changes.
 - With no changes, a form that closes shows `Cancel` in the place of `Discard`. When the file has changed, there is
   no Discard: the DM chooses a version.
@@ -2628,7 +2629,7 @@ row: the state, Discard, Save, then Start or Resume. A press that also saves say
 blocks Start. An ended fight closes first and stays in History. While an encounter's own fight is open, Save
 updates the text in that fight, and the help says that roster changes wait for the next fight.
 
-A line under the header keeps its height. It says why Save must wait, with a button that leads to the row (`Show the row` or
+A line in the header keeps its height. It says why Save must wait, with a button that leads to the row (`Show the row` or
 `Choose replacement`). Typed words that are not finished, such as a loot description, an effect or a side name,
 hold Save and come back after a restart. A pending loot description leaves the state at `Unsaved`. Encounter, group and creature have one form for an outside change: it
 names the differences, offers the source text of both, and waits for the choice. A creature draft has its own
