@@ -44,9 +44,9 @@ enum Flat {
 impl Flat {
     fn id(&self) -> Option<SharedString> {
         match self {
-            Self::Check(_, title, _) => Some(format!("check:{title}").into()),
+            Self::Check(_, title, _) => Some(check_id(title)),
             Self::Note { id, .. } => Some(id.to_string().into()),
-            Self::File { path, .. } => Some(format!("file:{path}").into()),
+            Self::File { path, .. } => Some(file_id(path)),
             _ => None,
         }
     }
@@ -126,6 +126,14 @@ impl kit::RowIds for Rows {
     fn row_of(&self, id: &str) -> Option<usize> {
         self.ids.row_of(id)
     }
+}
+
+fn check_id(title: &str) -> SharedString {
+    format!("check:{title}").into()
+}
+
+fn file_id(path: &str) -> SharedString {
+    format!("file:{path}").into()
 }
 
 #[derive(PartialEq)]
@@ -418,6 +426,15 @@ pub(super) fn render(
     } else {
         filter_bar
     };
+    let check = || {
+        page.check_rows()
+            .into_iter()
+            .find(|row| row.0 == page.view())
+    };
+    let open = match page.open_repair() {
+        Some(repair) => Some(file_id(&repair.path)),
+        None => open.map_or_else(|| Some(check_id(check()?.1)), |id| Some(id.into())),
+    };
     let mut keys = keys(count).start_at(open);
     if page.tree_shown() {
         keys = keys.tree(tree_node, |root, at, open| {
@@ -616,8 +633,9 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             let rows = root.pages.world.list.rows.clone();
             let (Some(flat), Some((campaign, index))) = (rows.all.get(at), super::world(root))
             else {
-                return;
+                return false;
             };
+            cx.notify();
             let page = &mut root.app.world_page;
             match flat {
                 Flat::Check(view, ..) => page.open_view(*view),
@@ -628,10 +646,10 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     });
                     page.open_passage(*id, target);
                 }
-                Flat::File { path, .. } => page.press_repair(&campaign, path),
-                _ => return,
+                Flat::File { path, .. } => return page.press_repair(&campaign, path),
+                _ => return false,
             }
-            cx.notify();
+            true
         },
     )
     .rows(

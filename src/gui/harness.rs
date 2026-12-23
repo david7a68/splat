@@ -1465,7 +1465,7 @@ impl Shell {
         let edge = point(bounds.left(), bounds.center().y);
         assert!(
             self.has_ink(picture, edge, color),
-            "no focus color at the edge of {target} ({bounds:?})"
+            "this color is not at the edge of {target} ({bounds:?})"
         );
     }
 

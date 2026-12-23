@@ -142,6 +142,7 @@ pub(super) fn render(
         move |root, row, _, cx| {
             pick(root, &picked, row);
             cx.notify();
+            true
         },
     )
     .indexed(move |_| paths.clone());

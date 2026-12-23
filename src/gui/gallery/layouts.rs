@@ -44,6 +44,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
             let samples = &mut root.gallery_mut().layouts;
             samples.selected = samples.matches[at];
             cx.notify();
+            true
         },
     );
     let search = kit::TextField::search_for(
