@@ -2,7 +2,7 @@
 mod geometry;
 
 use super::{Mode, Placement};
-use crate::canvas::{Board, Card};
+use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::{Chord, key_table};
@@ -58,6 +58,15 @@ struct Motion {
 }
 
 impl State {
+    #[cfg(test)]
+    pub(super) fn examined(&self) -> usize {
+        let view = Bounds::new(
+            Point::default() - self.scroll.offset(),
+            self.scroll.bounds().size,
+        );
+        self.layout.as_ref().unwrap().candidates(view).len()
+    }
+
     pub(super) fn width(&self) -> Pixels {
         self.scroll.bounds().size.width
     }
@@ -129,8 +138,7 @@ impl State {
 fn neighbour(board: &Board, id: &str, direction: &str) -> Option<String> {
     let centre = |card: &Card| {
         let twice = |at: i32, size: i32| i64::from(at) * 2 + i64::from(size);
-        let (width, height) = (card.width.max(CARD_WIDTH), card.height.max(CARD_HEIGHT));
-        (twice(card.x, width), twice(card.y, height))
+        (twice(card.x, card.width), twice(card.y, card.height))
     };
     let (x, y) = centre(board.card(id)?);
     let others = board.cards().iter().filter(|card| card.id != id);
@@ -154,12 +162,11 @@ fn neighbour(board: &Board, id: &str, direction: &str) -> Option<String> {
 pub(super) fn next_position(board: &Board, room: Pixels) -> (i32, i32) {
     let step = CARD_WIDTH + GAP;
     let columns = ((f32::from(room - S * 2.) as i32 + GAP) / step).max(1);
-    let end = |at: i32, size: i32, least: i32| at.saturating_add(size.max(least) + GAP);
+    let end = |at: i32, size: i32| at.saturating_add(size).saturating_add(GAP);
     let bottom = |x: i32| {
         let cards = board.cards().iter();
-        let over =
-            cards.filter(|card| card.x < x + step && end(card.x, card.width, CARD_WIDTH) > x);
-        let ends = over.map(|card| end(card.y, card.height, CARD_HEIGHT));
+        let over = cards.filter(|card| card.x < x + step && end(card.x, card.width) > x);
+        let ends = over.map(|card| end(card.y, card.height));
         ends.max().unwrap_or(0)
     };
     let places = (0..columns).map(|column| (column * step, bottom(column * step)));
@@ -193,7 +200,7 @@ key_table::actions! {
 pub(crate) fn key_section() -> key_table::Section {
     let place = "the card title has the keyboard";
     key_table::Section::in_mode("On a canvas card", place, CARD_KEYS).note(
-        "Enter edits the note or reconnects a missing note. Escape returns to its title or cancels a move. Drag empty space to pan.",
+        "Enter edits the note, opens a short card in World or reconnects a missing note. Tab into long text to scroll it. Escape returns to the title or cancels a move. Drag empty space to pan.",
     )
 }
 
@@ -202,7 +209,7 @@ fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
     key_table::find(CARD_KEYS, key, held, held.secondary(cx))
 }
 
-fn header_key(
+fn card_key_down(
     root: &mut SplatRoot,
     drag: &Drag,
     event: &gpui::KeyDownEvent,
@@ -216,6 +223,13 @@ fn header_key(
     }
     let action = card_key(event, cx).filter(|action| !matches!(action, CardKey::Menu));
     let Some(action) = action else { return false };
+    if !matches!(action, CardKey::Neighbour)
+        && !super::board(root)
+            .and_then(|board| board.card(id))
+            .is_some_and(Card::note)
+    {
+        return false;
+    }
     let busy = super::connect_mode(root) || cx.has_active_drag();
     let steps = match action {
         _ if busy => return true,
@@ -278,6 +292,18 @@ fn header_key(
     true
 }
 
+fn card_keys(
+    key: Drag,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root, event, window, cx| {
+        if card_key_down(root, &key, event, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    })
+}
+
 fn key_release(
     root: &mut SplatRoot,
     event: &gpui::KeyUpEvent,
@@ -308,6 +334,7 @@ struct Drawn<'a> {
     note: Option<usize>,
     chosen: bool,
     editing: bool,
+    compact: bool,
 }
 
 fn header(
@@ -345,18 +372,22 @@ fn header(
     let hint = if connecting {
         Some(format!("Draw arrow to {title}"))
     } else {
-        let enter = drawn.note.map_or("opens Reconnect", |_| "edits");
+        let enter = match drawn.note {
+            None => "opens Reconnect",
+            Some(_) if drawn.compact => "opens in World",
+            Some(_) => "edits",
+        };
         (!still).then(|| format!(
             "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter {enter}. Right-click or Shift+F10 for more."
         ))
     };
+    let open_note = owner.clone().filter(|_| drawn.compact);
     let (pressed, click) = (focus.clone(), id.clone());
     let at = point(px(drawn.card.x as f32), px(drawn.card.y as f32));
     let drag = Drag {
         revision,
         id: id.clone(),
     };
-    let key = drag.clone();
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
         window.focus(&pressed, cx);
         let state = root.pages.canvas.viewport();
@@ -367,18 +398,14 @@ fn header(
             if matches!(key.button, gpui::KeyboardButton::Enter));
         if !enter || super::connect_mode(root) && super::selected(root) == Some(&click) {
             press_card(root, &click, window, cx);
+        } else if let Some(owner) = open_note.as_ref().filter(|_| !super::connect_mode(root)) {
+            owner.open(root, window, cx);
         } else if super::resolved(root, &click).is_some() {
             super::edit_card(root, &click, None);
         } else {
             super::reconnect(root, &click);
         }
         cx.notify();
-    });
-    let keys = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
-        if header_key(root, &key, event, window, cx) {
-            cx.stop_propagation();
-            cx.notify();
-        }
     });
     let hover = cx.listener(|root, hovered: &bool, _, cx| {
         if !hovered && root.pages.canvas.viewport().quiet.take().is_some() {
@@ -399,7 +426,7 @@ fn header(
         .child(kit::text::one_line(Type::Strong, c.text, words).min_w_0())
         .on_mouse_down(MouseButton::Left, press)
         .on_click(click)
-        .on_key_down(keys)
+        .on_key_down(card_keys(drag.clone(), cx))
         .on_hover(hover);
     let handle = match hint {
         Some(hint) => handle.with_tooltip(hint),
@@ -415,32 +442,72 @@ fn header(
         handle = kit::drag::in_place(handle.cursor_grab(), drag, moved);
     }
     let bar = kit::h_flex().w_full().flex_none().gap(XS).child(handle);
-    if connecting {
+    if connecting || drawn.card.width < 160 || drawn.note.is_none() {
         return bar.into_any_element();
     }
-    let done = drawn.editing.then(|| {
-        kit::Button::quiet(named("done", id), "Done")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, super::cancel))
-    });
-    let session = root.app.sessions.gv_selected_note();
-    let session = session.filter(|_| owner.is_some() && super::beside_draft(root));
-    let insert = session.map(|session| {
-        let name = format!("Insert link to {title}");
-        kit::IconButton::new(named("insert", id), icons::LINK, name)
-            .hint(format!("Insert {title} in {}", session.label()))
-            .on_click(super::actions::insert_link(root, id, cx))
-    });
-    let open = owner.map(|owner| {
-        let name = format!("Open {title} in World");
-        kit::IconButton::new(named("open", id), icons::OPEN_OUT, name.clone())
-            .hint(format!("{name}. Alt+Left returns to the canvas."))
-            .on_click(cx.listener(move |root, _, window, cx| owner.open(root, window, cx)))
-    });
-    bar.children(done)
-        .children(open)
-        .children(insert)
+    let actions = note_actions(root, drawn, revision, cx);
+    bar.children(actions.into_iter().map(|(_, button)| button))
         .into_any_element()
+}
+
+/// Every note action has a menu entry. A roomy card also shows its shortcut.
+fn note_actions(
+    root: &SplatRoot,
+    drawn: &Drawn<'_>,
+    revision: Revision,
+    cx: &Context<SplatRoot>,
+) -> Vec<(kit::MenuItem, AnyElement)> {
+    let (id, title) = (&drawn.card.id, &drawn.title);
+    let Some(owner) = super::Subject::current(root, id) else {
+        let click = || {
+            let card = id.clone();
+            seen(cx, revision, move |root| super::reconnect(root, &card))
+        };
+        let button = kit::Button::secondary(named("reconnect", id), "Reconnect")
+            .density(Density::Read)
+            .on_click(click());
+        return vec![(
+            kit::MenuItem::new("Reconnect").on_click(click()),
+            button.into_any_element(),
+        )];
+    };
+    let mut actions = Vec::new();
+    if drawn.editing {
+        let click = || kit::clicked(cx, super::cancel);
+        let button = kit::Button::quiet(named("done", id), "Done")
+            .density(Density::Read)
+            .on_click(click());
+        actions.push((
+            kit::MenuItem::new("Done").on_click(click()),
+            button.into_any_element(),
+        ));
+    }
+    let click = || {
+        let owner = owner.clone();
+        cx.listener(move |root, _, window, cx| owner.open(root, window, cx))
+    };
+    let name = format!("Open {title} in World");
+    let button = kit::IconButton::new(named("open", id), icons::OPEN_OUT, name.clone())
+        .hint(format!("{name}. Alt+Left returns to the canvas."))
+        .on_click(click());
+    let open = kit::MenuItem::new("Open in World")
+        .icon(icons::OPEN_OUT)
+        .on_click(click());
+    actions.push((open, button.into_any_element()));
+    if super::beside_draft(root)
+        && let Some(session) = root.app.sessions.gv_selected_note()
+    {
+        let click = || super::actions::insert_link(root, id, cx);
+        let name = format!("Insert link to {title}");
+        let button = kit::IconButton::new(named("insert", id), icons::LINK, name)
+            .hint(format!("Insert {title} in {}", session.label()))
+            .on_click(click());
+        let insert = kit::MenuItem::new("Insert link")
+            .icon(icons::LINK)
+            .on_click(click());
+        actions.push((insert, button.into_any_element()));
+    }
+    actions
 }
 
 fn press_card(root: &mut SplatRoot, id: &str, window: &mut Window, cx: &mut gpui::App) {
@@ -464,6 +531,37 @@ fn seen(
     })
 }
 
+fn arrow_actions(
+    root: &SplatRoot,
+    edge: &Edge,
+) -> (
+    String,
+    impl Fn(&mut SplatRoot) + use<>,
+    impl Fn(&mut SplatRoot) + use<>,
+) {
+    let target = super::title(root, &edge.to);
+    let words = match edge.label.as_str() {
+        "" => target,
+        label => format!("{label} · {target}"),
+    };
+    let (label, removed) = (edge.clone(), edge.clone());
+    let edit = move |root: &mut SplatRoot| {
+        let field = super::Field::Arrow {
+            from: label.from.clone(),
+            to: label.to.clone(),
+            edge: Some(label.id.clone()),
+        };
+        root.pages.canvas.open_form(field, label.label.clone());
+    };
+    let remove = move |root: &mut SplatRoot| {
+        super::go_to(root, &removed.from);
+        root.pages
+            .canvas
+            .change(|board| board.remove_edge(&removed.id));
+    };
+    (words, edit, remove)
+}
+
 fn outgoing(
     root: &SplatRoot,
     layout: &geometry::Layout,
@@ -478,11 +576,7 @@ fn outgoing(
     let revision = layout.revision;
     for edge in layout.outgoing(board, id).cloned() {
         count += 1;
-        let target = super::title(root, &edge.to);
-        let words = match edge.label.as_str() {
-            "" => target,
-            label => format!("{label} · {target}"),
-        };
+        let (words, edit, remove) = arrow_actions(root, &edge);
         let show = edge.clone();
         let show = seen(cx, revision, move |root| {
             super::jump(root, Some(&show.from), &show.to);
@@ -492,26 +586,12 @@ fn outgoing(
             .cut()
             .hint(format!("Show card · {words}"))
             .on_click(show);
-        let (label, removed) = (edge.clone(), edge.clone());
-        let edit = seen(cx, revision, move |root| {
-            let field = super::Field::Arrow {
-                from: label.from.clone(),
-                to: label.to.clone(),
-                edge: Some(label.id.clone()),
-            };
-            root.pages.canvas.open_form(field, label.label.clone());
-        });
         let name = format!("Edit label · {words}");
         let button = kit::IconButton::new(named("label", &edge.id), icons::EDIT, name);
-        let edit = button.on_click(edit);
-        let remove = seen(cx, revision, move |root| {
-            super::go_to(root, &removed.from);
-            let canvas = &mut root.pages.canvas;
-            canvas.change(|board| board.remove_edge(&removed.id));
-        });
+        let edit = button.on_click(seen(cx, revision, edit));
         let name = format!("Remove arrow · {words}");
         let button = kit::IconButton::new(named("remove-edge", &edge.id), icons::CLOSE, name);
-        let remove = button.on_click(remove);
+        let remove = button.on_click(seen(cx, revision, remove));
         let arrow = kit::icon(icons::phosphor::ARROW_RIGHT, Type::Body, colors().accent);
         let row = kit::h_flex().w_full().gap(XS).child(arrow);
         let link = div().min_w_0().flex_1().child(link);
@@ -559,11 +639,19 @@ fn overview_card(
     };
     let tip = focus.is_focused(window).then(tip);
     let (to, revision) = (id.clone(), layout.revision);
+    let frame = if height < Type::Small.line_px() * 2. + XS * 2. + theme::FOCUS_WIDTH * 2. {
+        frame
+            .px(XS)
+            .justify_center()
+            .child(kit::text::one_line(Type::Small, c.text, title.clone()))
+    } else {
+        frame
+            .p(if roomy { S } else { XS })
+            .child(kit::text::lines(ty, c.text, title.clone(), 3))
+    };
     let jump = frame
-        .p(if roomy { S } else { XS })
         .cursor_pointer()
         .hover(|style| style.bg(c.hover))
-        .child(kit::text::lines(ty, c.text, title.clone(), 3))
         .with_tooltip(hint)
         .on_click(seen(cx, revision, move |root| super::jump(root, None, &to)))
         .children(tip)
@@ -575,12 +663,13 @@ fn overview_card(
 fn with_menu(
     root: &mut SplatRoot,
     frame: Stateful<Div>,
-    id: &str,
+    drawn: &Drawn<'_>,
     layout: &geometry::Layout,
     origin: Point<Pixels>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Stateful<Div> {
+    let id = &drawn.card.id;
     let menu = named(&format!("menu-{:?}", layout.revision), id);
     let (pointer, keys) = (menu.clone(), menu.clone());
     let press = cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
@@ -598,21 +687,137 @@ fn with_menu(
     });
     let open = kit::menu::is_open(&menu, window, cx).then(|| {
         let at = root.pages.canvas.viewport().menu_at;
-        super::controls::card_menu(root, menu, id, layout.revision, cx).at(at)
+        let revision = layout.revision;
+        let actions = note_actions(root, drawn, revision, cx)
+            .into_iter()
+            .map(|(item, _)| item);
+        let arrows = super::board(root)
+            .into_iter()
+            .flat_map(|board| layout.outgoing(board, id))
+            .flat_map(|edge| {
+                let (words, edit, remove) = arrow_actions(root, edge);
+                [
+                    kit::MenuItem::new(format!("Edit label · {words}"))
+                        .rule_before()
+                        .on_click(seen(cx, revision, edit)),
+                    kit::MenuItem::new(format!("Remove arrow · {words}"))
+                        .removal()
+                        .on_click(seen(cx, revision, remove)),
+                ]
+            });
+        super::controls::card_menu(root, menu, id, revision, actions.chain(arrows), cx).at(at)
     });
     let frame = frame.on_mouse_down(MouseButton::Right, press);
     frame.on_key_down(key).children(open)
 }
 
-fn missing_note(card: &Card, cx: &Context<SplatRoot>) -> AnyElement {
-    let id = card.id.clone();
-    let reconnect = kit::Button::secondary(named("reconnect", &id), "Reconnect")
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, move |root| super::reconnect(root, &id)));
-    let path = kit::text::path_line(Type::Small, colors().muted, card.file.clone());
-    let column = kit::v_flex().flex_1().min_h_0().gap(XS);
-    let column = column.child(kit::secondary_text("Check the note path"));
-    column.child(path).child(reconnect).into_any_element()
+fn imported(
+    root: &mut SplatRoot,
+    frame: Stateful<Div>,
+    card: &Card,
+    revision: Revision,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let id = &card.id;
+    let choosing = super::connect_mode(root) || matches!(root.pages.canvas.mode, Mode::Overview(_));
+    let image = |file: &str| {
+        let index = root.app.lookup.index()?;
+        let found = index.image(file);
+        let crate::world::ImageFound::Found(path) = found else {
+            return None;
+        };
+        // Markdown allows a unique suffix. JSON Canvas names a file from the campaign root.
+        let (_, folder) = root.pages.canvas.owner.as_ref()?;
+        if path.strip_prefix(folder).ok()? != std::path::Path::new(file) {
+            return None;
+        }
+        let path = path.to_owned();
+        Some(
+            if choosing || matches!(card.content, Content::Group { .. }) {
+                kit::markdown::picture(path, gpui::ObjectFit::Contain).into_any_element()
+            } else {
+                kit::markdown::framed_image(named("image", id), path, file.to_owned())
+                    .into_any_element()
+            },
+        )
+    };
+    let frame = match &card.content {
+        Content::Group { label, background } => {
+            let mut group = frame.bg(colors().well.alpha(0.3));
+            if let Some(preview) = background.as_deref().and_then(image) {
+                group = group.child(div().absolute().inset_0().child(preview));
+            }
+            let caption = if choosing {
+                kit::text::one_line(Type::Small, colors().text, label.clone()).px(XS)
+            } else {
+                kit::text::one_line(Type::Strong, colors().text, label.clone())
+                    .px(S)
+                    .py(XS)
+            };
+            group.child(caption)
+        }
+        Content::Image => match image(&card.file) {
+            Some(preview) => frame.child(preview),
+            None => frame.p(S).child(kit::secondary_text(format!(
+                "Image not found: {}",
+                card.file
+            ))),
+        },
+        Content::Link(url) if !choosing && splat_content_ui::note_editor::web_link(url) => {
+            let url = url.clone();
+            let link = kit::Link::new(named("url", id), url.clone())
+                .wrap()
+                .on_click(move |_, _, cx| cx.open_url(&url));
+            frame.p(S).child(link)
+        }
+        Content::Text(text) if !choosing => {
+            let words = kit::body_text(text.clone());
+            #[cfg(test)]
+            let words = kit::target(words, format!("Canvas text {id}"));
+            frame
+                .p(S)
+                .child(kit::scroll_column(named("text", id), words).reading())
+        }
+        _ => frame.px(XS).justify_center().child(kit::text::one_line(
+            Type::Small,
+            colors().text,
+            card.caption().to_owned(),
+        )),
+    };
+    let key = Drag {
+        revision,
+        id: id.clone(),
+    };
+    let frame = frame.on_key_down(card_keys(key, cx));
+    let handle = named("import", id);
+    let focus = if choosing {
+        kit::focus::own_stop(&handle, window, cx)
+    } else {
+        kit::focus::own_handle(&handle, window, cx)
+    };
+    let state = root.pages.canvas.viewport();
+    if state
+        .keyboard
+        .take_if(|at| matches!(at, Focus::Card(card) if card == id))
+        .is_some()
+    {
+        window.focus(&focus, cx);
+    }
+    let frame = if choosing {
+        let to = id.clone();
+        let jump = kit::clicked(cx, move |root| super::jump(root, None, &to));
+        let frame = frame.cursor_pointer().on_click(jump);
+        kit::named_target(
+            frame,
+            gpui::Role::Button,
+            format!("Show card {}", card.caption()),
+        )
+    } else {
+        frame
+    };
+    let frame = kit::focus::tab_stop(frame, &focus, kit::focus::Ring::Edge, window, cx);
+    kit::target(frame, format!("Canvas item {}", card.caption())).into_any_element()
 }
 
 fn render_card(
@@ -624,12 +829,13 @@ fn render_card(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = &card.id;
-    let drawn = Drawn {
+    let mut drawn = Drawn {
         card,
         title: super::title(root, id),
         note: super::resolved(root, id),
         chosen: super::selected(root) == Some(id.as_str()),
         editing: super::editing(root, id),
+        compact: false,
     };
     let mode = |root: &SplatRoot, new: bool| match root.pages.canvas.editor() {
         Some(super::note::State::New) => new,
@@ -640,6 +846,7 @@ fn render_card(
     let connecting = super::connect_mode(root);
     let rect = layout.rect(card);
     let c = colors();
+    let tint = card.color().map(theme::color);
     let mut frame = kit::v_flex()
         .id(named("card", id))
         .absolute()
@@ -648,19 +855,48 @@ fn render_card(
         .w(rect.size.width)
         .h(rect.size.height)
         .overflow_hidden()
-        .occlude()
         .gap(XS)
         .bg(c.raised)
         .rounded(theme::RADIUS_LAYER)
         .border(theme::FOCUS_WIDTH)
-        .border_color(if drawn.chosen { c.accent } else { c.hairline });
+        .border_color(if drawn.chosen {
+            c.accent
+        } else {
+            tint.unwrap_or(c.hairline)
+        });
+    if !matches!(card.content, Content::Group { .. }) {
+        frame = frame.occlude();
+    }
     let shown = || kit::reveal::reveal(kit::reveal::Align::Least);
-    if !connecting {
-        frame = with_menu(root, frame, id, layout, rect.origin, window, cx);
+    if !card.note() {
+        return imported(
+            root,
+            frame.children(reveal.then(shown)),
+            card,
+            layout.revision,
+            window,
+            cx,
+        );
     }
     if matches!(layout.view, geometry::View::Overview(_)) {
+        drawn.compact = true;
         let frame = frame.children(reveal.then(shown));
+        let frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
         return overview_card(root, frame, &drawn, layout, window, cx);
+    }
+    let (arrows, arrows_height) = outgoing(root, layout, id, cx);
+    let kind = super::note::card_type(root, id);
+    let (fields, above) = super::properties::render(root, id, kind, drawn.chosen, cx);
+    let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
+    let around = (XS + theme::FOCUS_WIDTH) * 2. + Density::Read.control() + XS;
+    let height = rect.size.height - around - above - arrows_height;
+    drawn.compact = card.width < 160 || height < Type::Prose.line_px() * 4.;
+    if drawn.compact && drawn.editing {
+        super::cancel(root);
+        drawn.editing = false;
+    }
+    if !connecting {
+        frame = with_menu(root, frame, &drawn, layout, rect.origin, window, cx);
     }
     if drawn.chosen {
         let group = kit::focus::own_handle(&named("card", id), window, cx);
@@ -668,14 +904,12 @@ fn render_card(
     }
     let header = header(root, &drawn, layout.revision, window, cx);
     frame = frame.px(S).py(XS).child(header);
-    let (arrows, arrows_height) = outgoing(root, layout, id, cx);
+    if drawn.compact {
+        let frame = frame.children(reveal.then(shown));
+        return kit::target(frame, format!("Canvas card {}", drawn.title)).into_any_element();
+    }
     let body = if let Some(at) = drawn.note {
-        let kind = super::note::card_type(root, id);
-        let (fields, above) = super::properties::render(root, id, kind, drawn.chosen, cx);
         frame = frame.children(fields);
-        let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
-        let around = (XS + theme::FOCUS_WIDTH) * 2. + Density::Read.control() + XS;
-        let height = rect.size.height - around - above - arrows_height;
         let mut hits = kit::markdown::CardHits::default();
         let note = super::note::render(root, id, at, (width, height), &mut hits, window, cx);
         let body = div()
@@ -696,7 +930,16 @@ fn render_card(
             kit::target(body, format!("Edit {}", drawn.title)).into_any_element()
         }
     } else {
-        missing_note(card, cx)
+        let path = kit::text::path_line(Type::Small, colors().muted, card.file.clone());
+        let actions = note_actions(root, &drawn, layout.revision, cx);
+        kit::v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap(XS)
+            .child(kit::secondary_text("Check the note path"))
+            .child(path)
+            .children(actions.into_iter().map(|(_, button)| button))
+            .into_any_element()
     };
     frame = frame.child(body);
     if connecting {
@@ -815,7 +1058,7 @@ pub(super) fn render(
     };
     let projection = match overview {
         true => geometry::View::Overview(room),
-        false => geometry::View::Reading((room.width - S * 2.).max(px(180.))),
+        false => geometry::View::Reading,
     };
     let layout = previous
         .filter(|layout| layout.revision == board.revision() && layout.view == projection)
@@ -856,12 +1099,16 @@ pub(super) fn render(
         .w(layout.extent.width)
         .h(layout.extent.height)
         .child(background(scroll.clone(), hand, layout.clone(), cx))
-        .child(arrows)
         .children(empty.then(|| kit::secondary_text(start).m(theme::L)));
-    for card in cards {
+    let is_group = |card: &&Card| matches!(card.content, Content::Group { .. });
+    let mut draw = |card: &Card| {
         let reveal = reveal.as_ref() == Some(&card.id);
-        plane = plane.child(render_card(root, &card, &layout, reveal, window, cx));
-    }
+        render_card(root, card, &layout, reveal, window, cx)
+    };
+    plane = plane
+        .children(cards.iter().filter(is_group).map(&mut draw))
+        .child(arrows)
+        .children(cards.iter().filter(|card| !is_group(card)).map(draw));
     let help = "Alt+wheel pans vertically. Alt+Shift+wheel pans horizontally.";
     let plane = kit::scroll::plane("canvas-scroll", &scroll, &gesture, true, help, S, plane);
     let scroll = scroll.clone();

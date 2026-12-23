@@ -201,6 +201,215 @@ fn canvas_layout() {
 }
 
 #[test]
+fn obsidian_canvas_layout() {
+    let views = layout(
+        "world-canvas-obsidian",
+        Seed::World,
+        |shell| {
+            let map = image::RgbImage::from_fn(240, 160, |x, y| {
+                let river = 120.0 + 36.0 * (y as f32 / 32.0).sin();
+                let bank = (x as f32 - river).abs();
+                image::Rgb(if bank < 10.0 {
+                    [87u8, 133, 157]
+                } else if bank < 14.0 {
+                    [220, 191, 139]
+                } else {
+                    [109, 132, 97]
+                })
+            });
+            let folder = shell.campaign().path;
+            map.save(folder.join("River.png")).unwrap();
+            fs::create_dir_all(folder.join("Old")).unwrap();
+            map.save(folder.join("Old/Canal.png")).unwrap();
+            let mut nodes = vec![
+                json!({"id":"bank","type":"group","label":"North bank","color":"4","x":0,"y":0,"width":680,"height":360}),
+                json!({"id":"tide","type":"text","text":"The tide turns at midnight.","color":"#db9d6a","x":20,"y":48,"width":260,"height":90}),
+                json!({"id":"map","type":"file","file":"River.png","x":400,"y":48,"width":240,"height":160}),
+                json!({"id":"url","type":"link","url":"https://example.org/river","x":20,"y":168,"width":260,"height":64}),
+                json!({"id":"here","type":"file","file":"Setting.md","x":20,"y":268,"width":250,"height":60}),
+                json!({"id":"there","type":"file","file":"Powers/Verori.md","x":360,"y":268,"width":250,"height":60}),
+            ];
+            for (text, x, y) in [
+                ("South bank", 0, 660),
+                ("The ford", 1120, 0),
+                ("A ruined mill", 0, 1200),
+                ("A path east", 2050, 0),
+            ] {
+                nodes.push(json!({"id":text, "type":"text","text":text,"x":x,"y":y,"width":200,"height":80}));
+            }
+            let edges = json!([
+                {"id":"cross","fromNode":"here","toNode":"there"},
+                {"id":"read","fromNode":"tide","toNode":"map"}
+            ]);
+            write(
+                shell,
+                BOARD,
+                &json!({"nodes":nodes,"edges":edges}).to_string(),
+            );
+            shell.reload_index(None);
+            shell.click_through(&["World", "Canvases"]);
+            shell.wait(SECOND);
+        },
+        |shell| {
+            let area = shell.expect_unclipped("Canvas area");
+            let note = shell
+                .expect_unclipped("Canvas card Setting")
+                .dilate(FOCUS_WIDTH);
+            assert!(
+                note.size == gpui::size(px(250.), px(60.))
+                    && shell.has_text(|text| text.contains("The tide turns at midnight."))
+                    && shell.has_text(|text| text.contains("North bank"))
+                    && shell.bounds("River.png").is_some()
+                    && shell.bounds("https://example.org/river").is_some(),
+                "the imported items and the small file card share the board at their own sizes: {note:?}"
+            );
+            let count = whole_targets("Canvas item ", area);
+            shell.click("Overview");
+            shell.capture_step("world-canvas-obsidian__overview");
+            if shell.size() == gpui::size(px(960.), px(640.)) {
+                shell.click("Overview");
+                shell.click("Card Setting");
+                shell.press("shift-f10");
+                shell.capture("world-canvas-obsidian__compact-menu__960x640");
+                assert!(
+                    shell.has_target("Edit label · Verori")
+                        && shell.has_target("Remove arrow · Verori"),
+                    "a short card keeps both arrow actions in its menu"
+                );
+                shell.press("escape");
+                let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+                let nodes = &mut doc["nodes"];
+                nodes[0]["background"] = json!("Canal.png");
+                nodes[1]["text"] = json!(format!(
+                    "{}The ferry leaves.",
+                    "Wait for the tide.\n".repeat(12)
+                ));
+                nodes[2]["file"] = json!("Canal.png");
+                nodes[4]["height"] = json!(160);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                assert!(
+                    shell.has_text(|text| text.contains("Image not found: Canal.png"))
+                        && !shell.has_target("Canal.png"),
+                    "a picture in another folder cannot replace a missing picture"
+                );
+                shell.click("Card Setting");
+                shell.press("ctrl-alt-up ctrl-alt-up");
+                assert_eq!(
+                    selected(shell).as_deref(),
+                    Some("tide"),
+                    "navigation continues through a web card"
+                );
+                let before = shell.expect_bounds("Canvas text tide", "the full passage");
+                shell.press("tab end");
+                let after = shell.expect_bounds("Canvas text tide", "the full passage");
+                let text = shell.expect_unclipped("Canvas item Wait for the tide.");
+                shell.capture("world-canvas-obsidian__reading__960x640");
+                assert!(
+                    before.bottom() > text.bottom()
+                        && after.bottom() <= text.bottom()
+                        && after.bottom() > text.top(),
+                    "the reading keys reveal the end of the imported text: {before:?} {after:?} {text:?}"
+                );
+                shell.click("Card Setting");
+                shell.press("enter");
+                assert!(
+                    shell.has_target("More actions for Setting")
+                        && !shell.has_target("Canvas note text"),
+                    "when the arrow takes the editor space Enter opens World"
+                );
+                shell.press("alt-left");
+                doc["edges"].as_array_mut().unwrap().remove(0);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                shell.click("Card Setting");
+                shell.press("enter");
+                assert!(
+                    shell.has_target("Canvas note text"),
+                    "without the arrow the same card fits the editor"
+                );
+                shell.press("escape");
+                let examined = |shell: &mut Shell| {
+                    shell.read(|root| root.pages.canvas.tab().unwrap().view.examined())
+                };
+                doc["nodes"][0]["width"] = json!(50000);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                let before = examined(shell);
+                for i in 0..100 {
+                    doc["nodes"].as_array_mut().unwrap().push(json!({
+                        "id":format!("far{i}"), "type":"text", "text":"Far away", "x": 4000+300*i,
+                        "y":0, "width":200, "height":80
+                    }));
+                }
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                assert!(
+                    before > 1
+                        && before == examined(shell)
+                        && shell.read(|root| super::board(root).unwrap().cards().len()) == 110,
+                    "a large group does not add distant cards to the view search: {before} {}",
+                    examined(shell)
+                );
+            }
+            count
+        },
+    );
+    assert!(
+        views.minimum < views.narrow
+            && views.narrow < views.desktop
+            && views.desktop < views.tall
+            && views.tall < views.full_4k,
+        "extra height and width each reveal more imported cards: {views:?}"
+    );
+}
+
+#[test]
+fn note_actions_at_both_card_sizes() {
+    let mut shell = world("canvas-note-actions", 960., 640.);
+    let mut doc: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+    for session in [false, true] {
+        if session {
+            new_session_on_page(&mut shell, "The last ferry");
+            shell.choose_menu("Left panel view", "Canvas");
+        }
+        for (width, height) in [(276, 280), (140, 60)] {
+            for (file, title) in [(MARA, "Card Mara Venn"), ("Gone.md", "Card Gone.md")] {
+                let present = file == MARA;
+                let node = &mut doc["nodes"][0];
+                node["width"] = json!(width);
+                node["height"] = json!(height);
+                node["file"] = json!(file);
+                write(&mut shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                shell.right_click(title);
+                if session && width == 140 {
+                    shell.capture(if present {
+                        "session-canvas__insert-menu__960x640"
+                    } else {
+                        "session-canvas__reconnect-menu__960x640"
+                    });
+                }
+                let has = |name| Query::menu(name).starting().is_some();
+                assert!(
+                    has("Open in World") == present
+                        && has("Insert link") == (session && present)
+                        && has("Reconnect") != present
+                        && has("Remove from canvas")
+                        && has("Edit label · Goes home?")
+                        && has("Remove arrow · Goes home?")
+                        && shell.has_target("Copy note")
+                        && shell.has_target("Copy note link")
+                        && shell.has_target("Copy note file"),
+                    "the card menu keeps every action: session {session}, width {width}, {file}"
+                );
+                shell.press("escape");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_session_draft_beside_the_canvas() {
     let mut shell = Shell::sized("session-canvas-prep", Seed::Campaign, 1920., 1080.);
     new_session_on_page(&mut shell, "The crossing");
@@ -485,7 +694,11 @@ fn canvas_selection_keyboard_and_file() {
     let mut removed: serde_json::Value = serde_json::from_str(&original).unwrap();
     removed["nodes"].as_array_mut().unwrap().remove(0);
     removed["edges"] = json!([]);
-    let removed = serde_json::to_string_pretty(&removed).unwrap() + "\n";
+    // The fixture writes each node on one line. Removal preserves those bytes.
+    let removed = format!(
+        "{{\n  \"edges\": [],\n  \"nodes\": {}\n}}\n",
+        removed["nodes"]
+    );
     let focused = |shell: &mut Shell| {
         if shell.read_root_window(|root, window, cx| {
             visible_editor(root).is_some_and(|editor| editor.focused(window, cx))

@@ -520,6 +520,9 @@ fn resolved(root: &SplatRoot, id: &str) -> Option<usize> {
 }
 
 fn resolve(app: &crate::Splat, card: &canvas::Card) -> Option<usize> {
+    if !card.note() {
+        return None;
+    }
     let index = app.lookup.index()?;
     let at = index.campaign_file(app.campaigns.active_id()?, &card.file)?;
     let item = &index.items[at];
@@ -529,7 +532,7 @@ fn resolve(app: &crate::Splat, card: &canvas::Card) -> Option<usize> {
 
 fn card_title(app: &crate::Splat, card: &canvas::Card) -> String {
     let name = resolve(app, card).and_then(|at| Some(app.lookup.index()?.shown_name(at)));
-    name.unwrap_or_else(|| card.file.clone())
+    name.unwrap_or_else(|| card.caption().to_owned())
 }
 
 fn title(root: &SplatRoot, id: &str) -> String {

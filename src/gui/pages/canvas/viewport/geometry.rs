@@ -1,8 +1,8 @@
 //! Where the cards of a canvas lie on its scrolling plane. The file has signed places: the plane
-//! starts at the first card. An index in cells as large as the largest card finds the cards of a
+//! starts at the first card. An index in cells as large as the largest non-group card finds the cards of a
 //! view, which reach only into the next cell.
 use super::{CARD_HEIGHT, CARD_WIDTH};
-use crate::canvas::{Board, Card, Edge};
+use crate::canvas::{Board, Card, Content, Edge};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, S};
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
@@ -18,24 +18,20 @@ pub(super) struct Layout {
     shift: Point<Pixels>,
     cell: Size<Pixels>,
     cards: HashMap<(i32, i32), Vec<usize>>,
+    groups: Vec<usize>,
     edges: HashMap<String, Vec<usize>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum View {
-    Reading(Pixels),
+    Reading,
     Overview(Size<Pixels>),
 }
 
-fn bounds(card: &Card, view: View) -> Rect {
-    let mut width = px(card.width.max(CARD_WIDTH) as f32);
-    if let View::Reading(limit) = view {
-        width = width.min(limit);
-    }
-    let height = px(card.height.max(CARD_HEIGHT) as f32);
+fn bounds(card: &Card) -> Rect {
     Bounds::new(
         point(px(card.x as f32), px(card.y as f32)),
-        size(width, height),
+        size(px(card.width as f32), px(card.height as f32)),
     )
 }
 
@@ -45,15 +41,17 @@ impl Layout {
             .cards()
             .first()
             .filter(|_| matches!(view, View::Overview(_)));
-        let mut spread = first.map(|card| bounds(card, view)).unwrap_or_default();
+        let mut spread = first.map(bounds).unwrap_or_default();
         let mut cell = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
         for card in board.cards() {
-            let rect = bounds(card, view);
+            let rect = bounds(card);
             spread = spread.union(&rect);
-            cell = cell.max(&rect.size);
+            if !matches!(card.content, Content::Group { .. }) {
+                cell = cell.max(&rect.size);
+            }
         }
         let scale = match view {
-            View::Reading(_) => 1.,
+            View::Reading => 1.,
             View::Overview(room) => ((room.width - S * 2.) / spread.size.width)
                 .min((room.height - S * 2.) / spread.size.height)
                 .clamp(0.25, 0.60),
@@ -68,9 +66,14 @@ impl Layout {
             shift: point(S, S) - spread.origin * scale,
             cell: scaled(cell),
             cards: HashMap::new(),
+            groups: Vec::new(),
             edges: HashMap::new(),
         };
         for (at, card) in board.cards().iter().enumerate() {
+            if matches!(card.content, Content::Group { .. }) {
+                layout.groups.push(at);
+                continue;
+            }
             let cell = layout.cell_of(layout.rect(card).origin);
             layout.cards.entry(cell).or_default().push(at);
         }
@@ -90,8 +93,11 @@ impl Layout {
     }
 
     pub fn rect(&self, card: &Card) -> Rect {
-        let rect = bounds(card, self.view);
-        let of = size(rect.size.width * self.scale, rect.size.height * self.scale);
+        let rect = bounds(card);
+        let mut of = size(rect.size.width * self.scale, rect.size.height * self.scale);
+        if matches!(self.view, View::Overview(_)) {
+            of = of.max(&size(theme::MIN_TARGET, theme::MIN_TARGET));
+        }
         Rect::new(rect.origin * self.scale + self.shift, of)
     }
 
@@ -135,6 +141,21 @@ impl Layout {
         rect
     }
 
+    pub fn candidates(&self, view: Rect) -> Vec<usize> {
+        let (x, y) = self.cell_of(view.origin);
+        let (right, bottom) = self.cell_of(view.bottom_right());
+        let cells = (y - 1..=bottom).flat_map(|row| (x - 1..=right).map(move |col| (col, row)));
+        let mut order = self.groups.clone();
+        order.extend(
+            cells
+                .filter_map(|cell| self.cards.get(&cell))
+                .flatten()
+                .copied(),
+        );
+        order[self.groups.len()..].sort_unstable();
+        order
+    }
+
     pub fn visible(
         &self,
         board: &Board,
@@ -142,14 +163,7 @@ impl Layout {
         front: Option<&str>,
         moving: Option<&Card>,
     ) -> (Vec<Card>, Vec<(Rect, Rect)>) {
-        let (x, y) = self.cell_of(view.origin);
-        let (right, bottom) = self.cell_of(view.bottom_right());
-        let cells = (y - 1..=bottom).flat_map(|row| (x - 1..=right).map(move |col| (col, row)));
-        let mut order: Vec<_> = cells
-            .filter_map(|cell| self.cards.get(&cell))
-            .flatten()
-            .collect();
-        order.sort_unstable();
+        let order = self.candidates(view);
         let front = moving.map(|card| card.id.as_str()).or(front);
         let card_at = |id: &str| {
             moving
@@ -158,7 +172,7 @@ impl Layout {
         };
         let cards: Vec<_> = order
             .into_iter()
-            .map(|at| &board.cards()[*at])
+            .map(|at| &board.cards()[at])
             .filter(|card| front != Some(&card.id) && self.rect(card).intersects(&view))
             .chain(front.and_then(card_at))
             .cloned()
