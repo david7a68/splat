@@ -2278,7 +2278,7 @@ mod tests {
     fn a_removed_creature_leaves_the_fight_and_undo_brings_all_of_it_back() {
         type Case = (&'static str, bool, fn(&mut Run), usize, [usize; 2], usize);
         let cases: [Case; 8] = [
-            ("in Setup", false, |_| {}, 1, [0, 2], 0),
+            ("in Setup", false, |_| {}, 1, [0, 2], 2),
             ("another one", true, |_| {}, 1, [0, 2], 0),
             ("the one on turn", true, |_| {}, 0, [1, 2], 1),
             (
@@ -2353,6 +2353,10 @@ mod tests {
             };
             run.play(Command::Remove(row));
             gone(&run);
+            assert_eq!(
+                run.page.selected, current,
+                "the turn or the next row, {case}"
+            );
             assert_eq!(run.log_len(), log + 1, "one line, {case}");
             let label = format!("Undo: remove Guard {} from the fight", row + 1);
             assert_eq!(run.undo_label(), label, "{case}");

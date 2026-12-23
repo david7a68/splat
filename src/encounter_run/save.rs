@@ -478,7 +478,8 @@ impl Run {
         Some(format!("{what} for {} first.", p.shown_name()))
     }
 
-    /// The keyboard goes to the row `keyboard` when its own row left.
+    /// The keyboard goes to the row `keyboard` when its own row left. When the chosen row left,
+    /// the creature that has the turn is chosen.
     pub(super) fn forget_removed_participants(&mut self, keyboard: usize) {
         let here: BTreeSet<usize> = self.state.order.iter().copied().collect();
         let keys: BTreeSet<String> = self.state.here().map(|(_, p)| p.key.clone()).collect();
@@ -495,7 +496,7 @@ impl Run {
         self.waiting.take_if(|cast| gone(cast));
         if gone(&self.cast_now()) {
             self.end_action();
-            self.page.select_row(self.state.order[self.state.cursor]);
+            self.page.select_row(self.current().unwrap_or(keyboard));
         } else if !here.contains(&self.key_row()) {
             self.set_key_row(keyboard);
         }

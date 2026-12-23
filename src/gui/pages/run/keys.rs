@@ -160,13 +160,16 @@ fn take_key(
         return;
     }
     let menu = action == RunKey::RowMenu && !matches!(place, Place::Other { .. }) && !run.ended();
-    if menu && let Some(p) = run.rows().get(run.key_row()) {
+    if menu {
+        let mut rows = stack.iter().rev();
+        if let Some(row) = rows.find_map(|context| context.get(super::setup::ROW_KEY)) {
+            run.page.keyboard_row = Some(row.to_string());
+        }
+        let key = &run.rows()[run.key_row()].key;
         let id = if run.state().phase == Phase::Setup {
-            let mut rows = stack.iter().rev();
-            let row = rows.find_map(|context| context.get(super::setup::ROW_KEY));
-            super::setup::row_menu_id(row.map_or(&p.key, |row| row))
+            super::setup::row_menu_id(key)
         } else {
-            super::roster::row_menu_id(&p.key)
+            super::roster::row_menu_id(key)
         };
         kit::menu::open_popup(id, window, cx);
     } else if !take(run, action, key, place, free) {

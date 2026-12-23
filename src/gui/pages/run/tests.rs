@@ -773,6 +773,20 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.press("ctrl-z");
     shell.expect_bounds(&here, "Undo brings the row back");
     shell.expect_bounds(&format!("PARTICIPANTS {count}"), "with its place");
+    // Shift+F10 again opens the menu of the next row, not of the chosen one.
+    let order = |shell: &mut Shell| shell.read_run(|run| run.state().order.clone());
+    let all = order(&mut shell);
+    let at = shell.read_run(|run| all.iter().position(|row| run.rows()[*row].name == npc));
+    let mut left = all.clone();
+    shell.click(&format!("Initiative for {npc}"));
+    shell.press("tab");
+    for step in 0..2 {
+        shell.press("shift-f10 end enter");
+        left.remove(at.unwrap().min(left.len() - 1));
+        assert_eq!(order(&mut shell), left, "removal {step}");
+    }
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(order(&mut shell), all);
     shell.right_click(&npc);
     shell.click(&format!("Initiative score ({score})"));
     assert_eq!(row(&mut shell, &npc).initiative, Some(score));

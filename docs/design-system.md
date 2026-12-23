@@ -2472,7 +2472,8 @@ heading. Then
   and an effect that it gave to another row stays. Refuse it only for a thing that would be lost: a number,
   words or a sheet change that waits for the row (`Run::still_waits`). The reason names the thing and what ends
   it: `Apply or clear 7 damage for Wolf 3 first.` The turn goes only to a row that can take one, so the fight also
-  keeps the last one that can. The keyboard goes to the next row.
+  keeps the last one that can. The keyboard goes to the next row. When the chosen row leaves during a fight, the
+  creature that has the turn is chosen.
 
 **Setup.** Each row has the name, `Roll` for an NPC, the initiative field, the two arrows for a tie, the place,
 `Here` and the menu on one line. The second line gives the tag, side, HP, AC, PP and states, and `Shared roll`
