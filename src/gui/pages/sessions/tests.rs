@@ -770,10 +770,14 @@ fn notebook_layout() {
                     assert!(story.right() < split.left() && pin.right() < split.left());
                 }
             }
-            let cue = "Takes new events";
-            let needs = shell.read_window(|window, _| measure::width(window, Type::Small, cue));
-            let shown = shell.text_bounds(|line| line == cue).unwrap().size.width;
-            assert!(shown + px(1.) >= needs, "the date leaves room for the cue");
+            let stage = "Planned";
+            let needs = shell.read_window(|window, _| measure::width(window, Type::Small, stage));
+            let row = format!("id:session-row-{}", shell.selected_session().unwrap());
+            let row = shell.expect_unclipped(&*row);
+            let mut texts = shell.texts().into_iter();
+            let shown = texts.find(|(line, at)| line == stage && row.contains(&at.center()));
+            let shown = shown.expect("the row says where it stands").1.size.width;
+            assert!(shown + px(1.) >= needs, "the date leaves room for the word");
             shell.click("Events");
             capture(shell, "events");
             let row = shell.expect_unclipped("Add a scene").center().y;
@@ -811,6 +815,11 @@ fn notebook_layout() {
                 assert!(text.height < crossing(shell).height, "one line less");
                 (previous.size.width, text.width)
             });
+            shell.click_through(&["Play session", "Prep"]);
+            for name in ["End play", "Return to play", "Record"] {
+                shell.expect_unclipped(name);
+            }
+            capture(shell, "in-play");
             (draft.size, reference)
         },
     );
@@ -1455,6 +1464,32 @@ fn session_delete_and_undo() {
     assert_eq!(read(&second), mill_bytes, "the second press takes the rest");
     std::fs::remove_file(&copy).unwrap();
     shell.refresh_sessions();
+    // Play that waits goes with its note and comes back with it, until another session is played.
+    let restart = |mut shell: Shell, id: uuid::Uuid| {
+        shell.open_session(Some(id));
+        shell.click_through(&["Play session", "Prep"]);
+        shell.reopen("session-delete")
+    };
+    let mut shell = restart(shell, mill.id);
+    set_test_trash(TestTrash {
+        data: Some(shell.home().join(".data")),
+        top: None,
+    });
+    delete(&mut shell, mill.id, "Delete session");
+    shell.expect_no_target("Resume session", "the DM deleted it");
+    shell.press("ctrl-z");
+    assert_eq!(shell.selected_session(), Some(mill.id));
+    shell.expect_unclipped("Resume session");
+    // A key never deletes a note.
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    assert!(mill.path.exists() && shell.has_target("Resume session"));
+    delete(&mut shell, mill.id, "Delete session");
+    shell.open_session(Some(ford.id));
+    shell.click_through(&["Play session", "DM screen", "End play", "1 older result"]);
+    shell.click(undo_mill);
+    assert_eq!(shell.selected_session(), Some(mill.id));
+    shell.expect_no_target("Resume session", "another session was played");
     // A disk with no Trash asks first.
     let data = Some(shell.home().join(".data"));
     set_test_trash(TestTrash::default());
@@ -2636,9 +2671,60 @@ fn resume_play_waits_for_the_dm() {
     shell.expect_contains("The boat.");
     shell.click("Prep");
     new_session(&mut shell, "The landing");
-    let saved = fs::read_to_string(&path).unwrap();
+    let landing = shell.selected_session();
+    let other = session_file(&mut shell);
     let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    // The session in play opens. Another session says which one it takes play from.
+    shell.click("id:nav-Session");
+    assert_eq!(shell.selected_session(), harbor);
+    shell.expect_words("In play");
+    shell.expect_unclipped(resume);
+    shell.capture("resume-play__02-session-page__1200x800");
+    shell.open_session(landing);
+    shell.click("Play session");
+    let asks = "Harbor” is still in play. Play this session instead?";
+    shell.expect_contains(asks);
+    shell.capture("resume-play__03-another-session__1200x800");
+    shell.press("escape");
+    // Notes never open another session while play waits.
+    shell.click("Timeline");
+    shell.press("ctrl-j");
+    shell.expect_contains("Last played “Session 1: Harbor” at “Ferry”.");
+    assert_eq!(shell.explicit_play(), None);
+    shell.capture("resume-play__04-notes-panel__1200x800");
+    shell.click(resume);
+    assert_eq!(
+        (shell.page(), shell.explicit_play()),
+        (Page::Timeline, harbor)
+    );
+    shell.type_text("Rope.");
+    shell.update_app(|app| app.sessions.flush());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("Rope.") && !fs::read_to_string(&other).unwrap().contains("Rope."));
+    // Both answers of the question.
+    let mut shell = shell.reopen(name);
+    for (answer, takes) in [("resume", harbor), ("play", landing)] {
+        shell.click("id:nav-Session");
+        shell.open_session(landing);
+        shell.click("Play session");
+        shell.expect_contains(asks);
+        shell.click(&*format!("id:play-question-{answer}"));
+        assert_eq!((shell.page(), shell.explicit_play()), (Page::Screen, takes));
+        shell = shell.reopen(name);
+    }
+    shell.click("id:nav-Session");
+    shell.open_session(harbor);
+    shell.click_through(&["Play session", "id:play-question-play"]);
+    let mut shell = shell.reopen(name);
     shell.click("DM screen");
+    shell.click_through(&[resume, "id:play-current", "Ferry"]);
+    let mut shell = shell.reopen(name);
+    shell.click("DM screen");
+    shell.expect_no_target(
+        "Play Session 2: The landing",
+        "one act goes on with the evening",
+    );
+    assert_eq!(shell.explicit_play(), None);
     assert_ne!(shell.read_app(|app| app.sessions.current()), harbor);
     assert!(!has_words(&mut shell, "The boat."));
     shell.capture("resume-play__01-offer__1200x800");
@@ -2673,9 +2759,194 @@ fn resume_play_waits_for_the_dm() {
     shell.expect_contains("Two files claim this session");
     shell.click(resume);
     assert_eq!(shell.explicit_play(), None);
-    shell.click("Dismiss");
+    shell.click("End play");
     let mut shell = shell.reopen(name);
-    shell.expect_no_target(resume, "Dismiss forgets the offer");
+    shell.expect_no_target(resume, "End play ends the offer");
+}
+
+/// After a restart each way in shows one session, whatever else was open: play that waits, then a
+/// rename that was left open, then the newest. The next words go to its file, or to no file.
+#[test]
+fn each_way_in_shows_the_session_that_waits() {
+    use std::fs;
+    let (resume, ended) = ("Resume session", "Play of “Session 1: Harbor” ended.");
+    let ways = ["DM screen", "Ctrl+J", "id:nav-Session"];
+    let states = [
+        "nothing waits",
+        "nothing waits, an old rename",
+        "waits",
+        "an open rename",
+        "a new session",
+        "Templates",
+        "the file is gone",
+    ];
+    for (state, way) in states
+        .into_iter()
+        .flat_map(|state| ways.map(|way| (state, way)))
+    {
+        println!("{state}: {way}");
+        let at = states.iter().position(|other| *other == state).unwrap();
+        let name = format!("resume-ways-{at}");
+        let mut shell = Shell::new(&name, Seed::Campaign);
+        new_session_on_page(&mut shell, "Harbor");
+        let harbor = shell.selected_session();
+        let path = session_file(&mut shell);
+        new_session(&mut shell, "Mill");
+        let mill = shell.selected_session();
+        let other = session_file(&mut shell);
+        shell.open_session(harbor);
+        shell.click_through(&["Play session", "Prep"]);
+        let waits = !state.starts_with("nothing waits");
+        if !waits {
+            shell.click_through(&["DM screen", "End play"]);
+        }
+        let old = state == "nothing waits, an old rename";
+        shell.open_session(if old { harbor } else { mill });
+        match state {
+            "an open rename" | "nothing waits, an old rename" => shell.click("Rename session"),
+            "a new session" | "the file is gone" => shell.click("New session"),
+            _ => {}
+        }
+        let form = shell.read_app(|app| app.sessions.form.is_some());
+        if form {
+            shell.type_text("The ferry burns");
+        }
+        shell.update_and_notify(|root| root.checkpoint());
+        let away = path.with_extension("away");
+        let gone = state == "the file is gone";
+        if gone {
+            fs::rename(&path, &away).unwrap();
+            fs::remove_file(&other).unwrap();
+        }
+        let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
+        let (shown, file) = match waits || old {
+            true => (harbor, &path),
+            false => (mill, &other),
+        };
+        if state == "Templates" {
+            shell.click_through(&["id:nav-Session", "Templates"]);
+        }
+        if way == "Ctrl+J" {
+            shell.click("Timeline");
+            shell.press("ctrl-j");
+        } else {
+            shell.click(way);
+        }
+        if state == "Templates" && way == "id:nav-Session" {
+            shell.click("Sessions");
+        }
+        if way == "DM screen" && !waits {
+            let play = if old {
+                "Play Session 1: Harbor"
+            } else {
+                "Play Session 2: Mill"
+            };
+            shell.expect_unclipped(play);
+        } else {
+            assert_eq!(shell.selected_session(), shown);
+        }
+        assert_eq!(shell.has_target(resume), waits);
+        let says = shell.has_text(|words| words.contains("Splat cannot find this note."));
+        assert_eq!(says, gone);
+        if gone || state == "an open rename" {
+            let view = ["screen", "notes-panel", "session-page"];
+            let view = view[ways.iter().position(|other| *other == way).unwrap()];
+            shell.capture(&format!("resume-ways__{at}-{view}__1200x800"));
+        }
+        // The words that the DM types next.
+        if waits && !gone {
+            shell.click(resume);
+        }
+        match (way, waits) {
+            ("Ctrl+J", _) => {}
+            ("id:nav-Session", false) => shell.click("Note text"),
+            _ => shell.press("ctrl-j"),
+        }
+        shell.type_text("Rope.");
+        shell.update_app(|app| app.sessions.flush());
+        for note in [&path, &other, &away] {
+            let words = fs::read_to_string(note).unwrap_or_default();
+            assert_eq!(words.contains("Rope."), !gone && note == file, "{note:?}");
+        }
+        if ["an open rename", "a new session"].contains(&state) {
+            shell.click_through(&["id:nav-Session", "Continue editing"]);
+        }
+        if form && !gone {
+            let form = shell.session_form();
+            assert_eq!(form.title, "The ferry burns");
+            let owner = if old { harbor } else { mill };
+            assert_eq!(form.owner(), owner.filter(|_| state != "a new session"));
+        }
+        if gone && way == "id:nav-Session" {
+            // The result shows in each view of the page. Then the file comes back.
+            shell.click_through(&["Templates", "DM screen", "End play"]);
+            shell.expect_words(ended);
+            shell.click("Sessions");
+            shell.expect_words(ended);
+            shell.press("ctrl-n");
+            shell.expect_unclipped("Session title");
+            shell.expect_words(ended);
+            shell.capture("resume-ways__6-ended-new-session__1200x800");
+            fs::rename(&away, &path).unwrap();
+            shell.press("escape");
+            shell.refresh_sessions();
+            shell.click("Resume play");
+            assert_eq!(shell.explicit_play(), harbor);
+        }
+    }
+}
+
+/// `Resume session` and the Undo of `End play` give the same answer, and the page shows it, also
+/// when Templates was open.
+#[test]
+fn a_resume_that_does_nothing_says_why() {
+    use std::fs;
+    let name = "resume-refused";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    new_session_on_page(&mut shell, "Harbor");
+    let path = session_file(&mut shell);
+    shell.click_through(&["Play session", "Prep"]);
+    let mut shell = shell.reopen(name);
+    let refused = |shell: &mut Shell, act: &str, why: &str| {
+        shell.click(act);
+        assert_eq!(shell.explicit_play(), None, "{act}");
+        assert_eq!(shell.page(), Page::Sessions, "{act}");
+        shell.expect_contains(why);
+    };
+    // The file moves under the open form.
+    shell.click_through(&["id:nav-Session", "Rename session"]);
+    shell.type_text("Pier");
+    let moved = path.with_file_name("Moved.md");
+    fs::rename(&path, &moved).unwrap();
+    shell.click_through(&["Templates", "DM screen"]);
+    let why = "The file of this session moved. Close its form";
+    refused(&mut shell, "Resume session", why);
+    shell.capture("resume-refused__01-moved__1200x800");
+    shell.click("Cancel");
+    // Two files claim the session, and Splat has not read the folder since.
+    let twin = path.with_file_name("Twin.md");
+    let two = "Two files claim this session";
+    for act in ["Resume session", "Resume play"] {
+        shell.refresh_sessions();
+        if act == "Resume play" {
+            shell.click_through(&["DM screen", "End play"]);
+        } else {
+            shell.click_through(&["Templates", "DM screen"]);
+        }
+        fs::copy(&moved, &twin).unwrap();
+        refused(&mut shell, act, two);
+        fs::remove_file(&twin).unwrap();
+    }
+    shell.refresh_sessions();
+    shell.click("Resume play");
+    let played = shell.explicit_play();
+    assert!(played.is_some());
+    shell.click_through(&["DM screen", "End play"]);
+    shell.press("ctrl-z");
+    assert_eq!(shell.explicit_play(), played, "the key resumes play too");
+    shell.press("ctrl-shift-z");
+    shell.expect_contains("Nothing more to redo.");
+    assert_eq!(shell.explicit_play(), played, "only a press ends play");
 }
 
 /// The offer to resume belongs to its campaign. A fight and a live recording keep their session.
@@ -2694,6 +2965,7 @@ fn resume_play_respects_the_fight_and_the_recording() {
     };
     new_session_on_page(&mut shell, "Ferry");
     let ferry = shell.selected_session();
+    set_note(&mut shell, "# Session 1: Ferry\n\n## Dock\n");
     shell.click_through(&["Play session", "Prep"]);
     new_session(&mut shell, "Station");
     let station = shell.selected_session();
@@ -2706,7 +2978,11 @@ fn resume_play_respects_the_fight_and_the_recording() {
     campaign(&mut shell, second);
     shell.expect_no_target("Resume session", "the other campaign has no offer");
     campaign(&mut shell, first);
-    assert!(shell.has_text(|line| line.contains("Last played") && line.contains("Ferry")));
+    let words = "Last played “Session 1: Ferry”.";
+    assert!(
+        shell.has_text(|line| line.ends_with(words)),
+        "the title is said once"
+    );
     shell.open_session(station);
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record", "Start recording"]);

@@ -123,8 +123,8 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 let id = shell.world_entry(path, "faction", "");
                 shell.reload_index(Some(id));
                 shell.update_and_notify(|root| root.app.world_page.press_note(id));
-                shell.click("Change Status");
-                shell.type_text("Docked");
+                shell.choose_menu("Add field", "Relationships");
+                shell.type_text("Docks by");
             }
             shell.update_app(|app| {
                 app.world_page

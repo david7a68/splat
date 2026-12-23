@@ -46,6 +46,8 @@ pub struct Button {
     small: bool,
     full_width: bool,
     fit: bool,
+    /// The label is a value: it is read as text, and it wraps.
+    value: bool,
     mark: Option<gpui::AnyElement>,
 }
 
@@ -72,6 +74,7 @@ impl Button {
             small: false,
             full_width: false,
             fit: false,
+            value: false,
             mark: None,
         }
     }
@@ -124,6 +127,17 @@ impl Button {
         Self::make(Kind::Quiet, id, label)
     }
 
+    /// A value in its text, which a press changes in its place. Its words start at the edge.
+    pub fn value(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        Self {
+            value: true,
+            fit: true,
+            compact: true,
+            start: Start::Flush,
+            ..Self::quiet(id, words)
+        }
+    }
+
     pub fn row_add(id: impl Into<ElementId>) -> Self {
         Self::quiet(id, "Add")
             .icon(crate::gui::icons::ADD)
@@ -174,7 +188,7 @@ impl Button {
         self
     }
 
-    fn flush(mut self) -> Self {
+    pub fn flush(mut self) -> Self {
         if self.is_quiet() && !self.full_width {
             self.start = Start::Flush;
         }
@@ -359,7 +373,7 @@ impl RenderOnce for Button {
             Kind::Quiet => (clear, None, c.muted),
             Kind::Destructive => (clear, Some(c.destructive), c.destructive),
         };
-        let quiet = self.is_quiet();
+        let (quiet, value) = (self.is_quiet(), self.value);
         let padding = if !self.outside_border() && edge.is_some() {
             self.padding() - HAIRLINE_WIDTH
         } else {
@@ -372,14 +386,18 @@ impl RenderOnce for Button {
             .id(self.press.id.clone())
             .flex_none()
             .when(self.fit, |button| button.flex_shrink(1.0))
-            .h(self.height)
+            .min_h(self.height)
+            .when(!value, |button| button.h(self.height).whitespace_nowrap())
             .min_w(self.height)
             .ml(-self.hang())
             .rounded(RADIUS_CONTROL)
             .bg(fill)
             .ty(self.font())
-            .text_color(if quiet && focused { c.text } else { words })
-            .whitespace_nowrap()
+            .text_color(if value || quiet && focused {
+                c.text
+            } else {
+                words
+            })
             .when_some(edge, |button, edge| {
                 button.border(HAIRLINE_WIDTH).border_color(edge)
             })
@@ -402,7 +420,13 @@ impl RenderOnce for Button {
             };
             let label = super::markdown::select::label(self.label.clone());
             let button = button.pl(start).pr(padding).overflow_hidden();
-            button.child(div().min_w_0().truncate().child(label))
+            let words = div().min_w_0().when(!value, |words| words.truncate());
+            #[cfg(test)]
+            let words = match value {
+                true => super::shown_text(words, &self.label),
+                false => words,
+            };
+            button.child(words.child(label))
         };
         button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
         if let Some((key, visible)) = self.key.take() {
@@ -439,7 +463,7 @@ impl RenderOnce for Button {
         if self.glyph {
             hint.get_or_insert_with(|| name.clone());
         } else {
-            if self.fit && enabled && hint.is_none() {
+            if self.fit && !value && enabled && hint.is_none() {
                 // The button can cut its label.
                 button = button.tooltip(tip(self.label.clone()));
             }

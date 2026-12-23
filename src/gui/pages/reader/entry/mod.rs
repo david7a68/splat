@@ -68,7 +68,6 @@ pub struct EntryView {
     words: (Revision, Revision),
     make: Option<Box<dyn FnOnce() -> EntryText>>,
     links: Arc<dyn Links>,
-    empty_value_block: bool,
     values: Option<RunValues>,
     combat: Option<combat::Card>,
     related: Option<AnyElement>,
@@ -153,7 +152,6 @@ impl EntryView {
             words,
             make: Some(Box::new(make)),
             links,
-            empty_value_block: false,
             values: None,
             combat: None,
             related: None,
@@ -203,11 +201,6 @@ impl EntryView {
 
     pub fn library(mut self) -> Self {
         self.layout = Layout::Library;
-        self
-    }
-
-    pub fn empty_value_block(mut self, empty: bool) -> Self {
-        self.empty_value_block = empty;
         self
     }
 
@@ -328,7 +321,7 @@ impl EntryView {
         };
         out.flags();
         let flagged = !out.items.is_empty();
-        let lead_gap = flagged || (!out.view.empty_value_block && out.view.layout != Layout::Tile);
+        let lead_gap = flagged || out.view.layout != Layout::Tile;
         if lead_gap && (caller.is_some() || text.summary.is_some() || !text.stat_head) {
             out.push(kit::gap(L));
         }
@@ -795,7 +788,7 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
             colors().text,
             title.to_owned(),
         )))
-        .child(parts::help(words.join(" · ")));
+        .children((!subtitle.is_empty()).then(|| parts::help(words.join(" · "))));
     kit::flex_row()
         .items_start()
         .gap(M)

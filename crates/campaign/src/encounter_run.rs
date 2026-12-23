@@ -493,8 +493,6 @@ pub struct State {
     pub random: Random,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub loot: BTreeMap<String, Vec<Found>>,
-    #[serde(skip)]
-    pub roll_results: BTreeMap<usize, String>,
 }
 
 impl State {

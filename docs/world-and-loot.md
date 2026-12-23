@@ -66,23 +66,27 @@
 - A warning above the text tells you if the file or campaign folder is read only.
   Keep typing in your local draft. Make the file or folder writable and press
   Ctrl+S. **Text saved to file** confirms the write.
-- Change a typed entry where you read it. Use the plus buttons for common
-  fields. On an NPC you can add a place, group, status, stat block or home
-  base. Select **Add field** for other fields and **Change** to edit a value.
+- The line under the title shows the type and the values of an entry. Press a
+  value to change it there. **Status**, **Priority** and **Visibility** open a
+  menu of the usual words. Choose **Other…** to type your own, or **Clear value**
+  to remove it. To change a link, press the small button after it. The link
+  itself opens the note.
+- Select **Add field** at the end of the line for a value that the entry does
+  not have yet: a place, a group, a status, a stat block or a home base.
   Choosing a result saves that field. **Create location** or **Create organization**
   saves the link and creates the note at the path shown. **Create by type…**
   keeps the name so you can choose another type, check the template and set
   a place. **Create and link** saves both changes. **Undo** reverses them together.
-- To fill several values, choose **Add field → Edit text fields**. Press Enter
-  to save and move to the next open field. Ctrl+S saves the field you are
-  typing in. Escape closes an unchanged field and keeps unfinished words.
-- Each text field saves after two seconds without typing or ten seconds from
-  the first change, whichever comes first. The note text saves independently.
-  During play, **Status** stays in a local draft until you press Enter or
-  Ctrl+S or select **Save status**. This adds one Log line. **Undo** restores
-  the old Status and removes that line. Choose relationships and visibility
-  yourself. After a restart, check each restored field and press Enter to
-  save it. Editing a field restarts its timer except for Status during play.
+- To fill several values, choose **Add field → Edit text fields**. Use Tab to
+  go to the next field. Press Enter or select **Done** to close them.
+- A field saves when you press Enter, Escape or Ctrl+S, and when you go to
+  another place. While you type, it also saves after two seconds without
+  typing or ten seconds from the first change. The note text saves separately.
+  During play, the timer does not save **Status**, because a new status adds
+  one Log line. **Undo** restores the old status and removes that line.
+- Words that Splat cannot save stay in the field. Splat shows the reason with
+  **Discard** and **Save**. After a crash, check each restored field and
+  select **Save**.
 - If the file changes while you write, keep typing in the local draft.
   On a card or a screen tile, select **Choose in Lookup** to review your work.
   **Compare changes** shows the two versions below the editor.
@@ -186,15 +190,15 @@ Set a link on one entry. For example, select Mara as the **Leader** of the
 City Watch. Open Mara to see the City Watch under **Relationships**.
 Change or remove the link on the City Watch page. For a new guild, choose
 **Organization**. On a guild or an existing faction, choose **Add member**
-and select an NPC. Splat adds the guild to that person’s **Part of** list.
+and select an NPC. Splat adds the guild to that person’s **Member of** list.
 You can undo the change from the guild. For a relationship with your own words,
 select **Add field** → **Relationships** and enter `Mentor of [[Mara]]`.
 You can follow the link from either page.
 
 New notes use the headings above unless you supply a template. A template or
 plain note keeps any status and dates you set. Giving an existing note a type
-also keeps the text you already wrote. In World or Lookup, open **Change type**
-under the text of a typed note and choose the type. The same file
+also keeps the text you already wrote. In World or Lookup, open the menu with
+the type under the title and choose another type. The same file
 keeps all its values, even those the new type hides. Use **Undo** to restore
 the previous type or return to a plain note.
 
@@ -238,7 +242,7 @@ Creating a World event leaves the play Timeline unchanged.
   Edit any field, check the path and select **Save NPC** to write the note.
   Enter in any field or Ctrl+S also saves the NPC. If another note has the name, the card stays.
   Change the name and save again.
-- Use **+ Stat block** to give an NPC combat stats. An NPC
+- Choose **Add field → Stat block** to give an NPC combat stats. An NPC
   with a stat block can join the open fight through **Add to fight**. Splat
   uses the NPC's name and leaves the encounter template in place.
 

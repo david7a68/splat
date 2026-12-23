@@ -21,7 +21,7 @@ use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use splat_content_ui::requests::Ask;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -94,9 +94,23 @@ pub fn time_warning(event: &Event) -> Option<String> {
     event.time_not_read().then(words)
 }
 
-pub const LENGTH_HELP: &str =
-    "A number and a unit move the clock, such as 4 hours, 1 day or half a day.";
-pub const TIME_REPAIR: &str = "Write a number and a unit, such as 4 hours, 1 day or half a day.";
+pub const TIME_REPAIR: &str = "Try 3h or 2 days.";
+
+pub fn duration_words(minutes: u64) -> String {
+    if minutes == 0 {
+        return "0 minutes".into();
+    }
+    [
+        count((minutes / DAY) as usize, "day", "days"),
+        count((minutes % DAY / HOUR) as usize, "hour", "hours"),
+        count((minutes % HOUR) as usize, "minute", "minutes"),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 pub const REST_RESTORES_WORDS: &str = "Everyone starts the next fight at full HP in Splat.";
 
 /// `restores`: the saved fights that the rest did not change, when the event is a rest that restores.
@@ -305,6 +319,7 @@ pub struct Shape {
     session_ends: HashMap<Uuid, (usize, Option<Moment>)>,
     at: HashMap<String, usize>,
     sessions: HashMap<Option<Uuid>, Vec<usize>>,
+    fought: HashSet<Option<Uuid>>,
     runs: HashMap<Uuid, Vec<usize>>,
     markers: HashMap<String, usize>,
 }
@@ -331,6 +346,9 @@ impl Shape {
             if let Some(run) = event.run {
                 shape.runs.entry(run).or_default().push(at);
             }
+            if event.run.is_some() || event.kind == Kind::Encounter {
+                shape.fought.extend(event.sessions());
+            }
             if !event.marker.is_empty() {
                 shape.markers.entry(event.marker.clone()).or_insert(at);
             }
@@ -351,6 +369,11 @@ impl Shape {
 
     pub fn of_session(&self, session: Option<Uuid>) -> &[usize] {
         self.sessions.get(&session).map_or(&[], Vec::as_slice)
+    }
+
+    /// An event of the session is a fight, also one that the DM recorded by hand.
+    pub fn fought(&self, session: Uuid) -> bool {
+        self.fought.contains(&Some(session))
     }
 }
 
@@ -1665,10 +1688,19 @@ mod tests {
 
     #[test]
     fn a_conflict_keeps_both_versions_until_the_dm_chooses() {
+        // Notes update the row. A new length also changes the clock.
+        check_conflict("The bell rings.", "");
+        check_conflict("", "about 3h");
+    }
+
+    fn check_conflict(notes: &str, length: &str) {
         let campaign = Campaign::new(Some(STORY));
         let mut book = campaign.book();
         let disk = campaign.replace("**Mill**", "**Windmill**");
-        book.edit_event("t-ferry", |event| event.notes = "The bell rings.".into());
+        book.edit_event("t-ferry", |event| {
+            event.notes = notes.into();
+            event.duration = length.into();
+        });
         book.save();
         assert!(book.conflict(), "a change of another event asks too");
         assert_eq!(campaign.read(), disk);
@@ -1678,6 +1710,12 @@ mod tests {
         let mut drafts = Drafts::new(Some(Uuid::from_u128(7)));
         restart(&campaign, &mut book, &mut drafts);
         assert!(book.conflict(), "a restart finds the draft");
+        let check = |book: &Book| {
+            let ferry = get(book, "t-ferry");
+            assert_eq!(ferry.notes, notes);
+            assert_eq!(ferry.duration, length);
+        };
+        check(&book);
         assert_eq!(book.compared().unwrap(), (draft.clone(), shown.clone()));
         let later = campaign.replace("**Windmill**", "**Old mill**");
         book.overwrite(&draft, &shown);
@@ -1698,6 +1736,7 @@ mod tests {
         book.overwrite(&draft, &shown);
         assert_eq!(campaign.read(), *draft);
         assert!(!book.unsaved());
+        check(&campaign.book());
     }
 
     #[test]
@@ -2049,24 +2088,123 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_sums_whole_parts_in_any_order() {
+        let parts = [
+            ("1d", DAY),
+            ("two days", 2 * DAY),
+            ("half an hour", 30),
+            ("an hour and a half", 90),
+            ("1.5 hr", 90),
+            ("one and a half days", 2160),
+            ("3h", 180),
+            ("fifteen minutes", 15),
+            ("20 min", 20),
+        ];
+        let joins = [" ", " and ", ",", ", and "];
+        let mut seed = 42_u64;
+        let mut pick = |n| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 32) as usize % n
+        };
+        for _ in 0..1000 {
+            let mut text = String::new();
+            let mut expected = 0;
+            for _ in 0..=pick(6) {
+                if !text.is_empty() {
+                    text.push_str(joins[pick(joins.len())]);
+                }
+                let (part, minutes) = parts[pick(parts.len())];
+                text.push_str(part);
+                expected += minutes;
+            }
+            let text = text.replace(' ', [" ", "   ", "\t"][pick(3)]);
+            let text: String = text
+                .chars()
+                .map(|c| [c, c.to_ascii_uppercase()][pick(2)])
+                .collect();
+            assert_eq!(read_duration(&text), Some(expected), "{text}");
+            assert_eq!(read_duration(&format!("{text} and")), None, "{text}");
+        }
+    }
+
+    #[test]
     fn the_clock_reads_lengths_and_numbers_days() {
-        for (words, minutes) in [
-            ("8 hours", Some(480)),
-            ("An hour", Some(60)),
-            ("1.5 hours", Some(90)),
-            ("2 weeks", Some(14 * DAY)),
-            ("1 month", Some(30 * DAY)),
-            ("1 year", Some(360 * DAY)),
-            ("half a day", Some(720)),
-            ("Half an hour", Some(30)),
-            ("a few hours", None),
-            ("", None),
-            ("3", None),
-            ("-1 day", None),
-            ("3 days and a bit", None),
-            ("half a day more", None),
+        // The first three are all the lengths in the campaign seeds.
+        for (words, previous, newly_read) in [
+            ("", None, None),
+            ("10 minutes", Some(10), None),
+            ("half a day", Some(720), None),
+            ("8 hours", Some(480), None),
+            ("An hour", Some(60), None),
+            ("1.5 hours", Some(90), None),
+            ("1.5 days", Some(2160), None),
+            ("a week", Some(7 * DAY), None),
+            ("2 weeks", Some(14 * DAY), None),
+            ("1 month", Some(30 * DAY), None),
+            ("1 year", Some(360 * DAY), None),
+            ("Half an hour", Some(30), None),
+            ("3h", None, Some(180)),
+            ("90 min", None, Some(90)),
+            ("three hours", None, Some(180)),
+            ("about 3 hours", None, Some(180)),
+            ("around 2h", None, Some(120)),
+            ("roughly a day", None, Some(DAY)),
+            ("~3h", None, Some(180)),
+            ("one minute", None, Some(1)),
+            ("two minutes", None, Some(2)),
+            ("four minutes", None, Some(4)),
+            ("five minutes", None, Some(5)),
+            ("six minutes", None, Some(6)),
+            ("seven minutes", None, Some(7)),
+            ("eight minutes", None, Some(8)),
+            ("nine minutes", None, Some(9)),
+            ("ten minutes", None, Some(10)),
+            ("eleven minutes", None, Some(11)),
+            ("twelve hrs", None, Some(720)),
+            ("fifteen minutes", None, Some(15)),
+            ("twenty minutes", None, Some(20)),
+            ("thirty minutes", None, Some(30)),
+            ("forty minutes", None, Some(40)),
+            ("fifty minutes", None, Some(50)),
+            ("sixty minutes", None, Some(60)),
+            ("ninety minutes", None, Some(90)),
+            ("one and a half days", None, Some(2160)),
+            ("an hour and a half", None, Some(90)),
+            ("overnight", None, Some(480)),
+            (" All  NIGHT. ", None, Some(480)),
+            ("2 days and 4 hours", None, Some(2 * DAY + 4 * HOUR)),
+            ("1d, 4hr", None, Some(DAY + 240)),
+            ("1D,2hr, and half an hour", None, Some(DAY + 150)),
+            ("0 min", None, Some(0)),
+            ("0.4 min and 0.4 min", None, Some(1)),
+            ("2 hours 3 hours", None, Some(300)),
+            ("4 hours 2 days", None, Some(2 * DAY + 240)),
+            ("a tenday", None, None),
+            ("2-3 days", None, None),
+            ("2 to 3 days", None, None),
+            ("1,5 days", None, None),
+            ("3 miles", None, None),
+            ("2 days and", None, None),
+            ("3h of travel", None, None),
+            ("2h,", None, None),
+            ("-1h", None, None),
+            ("2h and -1h", None, None),
+            ("4294967295 minutes and 1 min", None, None),
+            ("a few hours", None, None),
+            ("3", None, None),
+            ("-1 day", None, None),
+            ("3 days and a bit", None, None),
+            ("half a day more", None, None),
         ] {
+            let minutes = previous.or(newly_read);
             assert_eq!(read_duration(words), minutes, "{words}");
+            let journey = event(Kind::Travel, words);
+            assert_eq!(journey.minutes(), minutes.unwrap_or(0), "{words}");
+            assert_eq!(
+                journey.time_not_read(),
+                !words.is_empty() && minutes.is_none(),
+                "{words}"
+            );
         }
         use Kind::{Day, Encounter, LongRest, ShortRest, Travel};
         for (events, days, now) in [

@@ -75,6 +75,7 @@ pub struct State {
     embedded: Vec<AnyElement>,
     result_scroll: ScrollHandle,
     play_height: std::rc::Rc<std::cell::Cell<Pixels>>,
+    measured: std::rc::Rc<viewport::Measured>,
     pub(crate) arranging: bool,
     pub(crate) form: Option<settings::Form>,
     pub(crate) arrange: arrange::State,
@@ -89,6 +90,10 @@ impl State {
 
     fn grid(&mut self, id: &str) -> &mut viewport::GridState {
         self.loaded().grids.entry(id.to_owned()).or_default()
+    }
+
+    fn grid_if(&self, id: &str) -> Option<&viewport::GridState> {
+        self.loaded.as_ref()?.grids.get(id)
     }
 
     pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
@@ -431,18 +436,16 @@ fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
-fn fit_rows(root: &SplatRoot, grid: Option<&Grid>, window: &Window) -> RowHeight {
-    let kept = &root.app.screen_kept;
-    if kept.row_height.is_some() {
-        return kept.row_height();
-    }
-    let room = window.viewport_size().height - Density::Read.row() * 4. - S * 2.;
-    let cell = |rows: u32| f32::from((room + L) / rows as f32 - L) as i64;
-    let occupied = grid.map_or(0, Grid::end_row);
-    if occupied == 0 || grid.is_some_and(Grid::has_starter_layout) {
-        RowHeight::new(cell(screen::STARTER_ROWS))
-    } else {
-        RowHeight::new(cell(occupied.max(12)).max(kept.row_height().get().into()))
+/// The height of the rows in play. Arrange holds it still.
+fn fit_rows(root: &SplatRoot, grid: &Grid, window: &Window, cx: &gpui::App) -> RowHeight {
+    let room = viewport::Room::of(root, window, cx);
+    let visit = root.pages.screen.grid_if(&grid.id);
+    match visit.and_then(|grid| grid.visit.as_ref()) {
+        Some(visit) => room.row(visit.rows, visit.results),
+        None => {
+            let lines = root.app.screen.acts.newest_first().count();
+            room.row(grid.end_row(), room.results(lines))
+        }
     }
 }
 
@@ -578,7 +581,8 @@ pub(crate) fn render(
     results.extend(encounter_result(root, cx));
     results.extend(tiles::party::results(root, cx));
     embed(root, results);
-    let results = footer(root, cx);
+    let results = footer(root, window, cx);
+    let measured = (drawn && !root.pages.screen.arranging).then(|| measure_page(root));
     let dialog = drawn.then(|| settings::dialog(root, window, cx)).flatten();
     let top = if drawn && root.pages.screen.arranging {
         arrange::guidance(root, cx)
@@ -611,17 +615,33 @@ pub(crate) fn render(
         .size_full()
         .children(top)
         .children(temporary)
-        .child(div().flex_1().min_h_0().child(body))
-        .children(results)
+        .child(
+            kit::v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(div().flex_1().min_h_0().child(body))
+                .children(results)
+                .children(measured),
+        )
         .children(band)
         .children(dialog)
         .into_any_element()
 }
 
+fn measure_page(root: &SplatRoot) -> impl IntoElement + use<> {
+    let measured = root.pages.screen.measured.clone();
+    let strip = super::run::strip_height(root).unwrap_or_default();
+    kit::on_prepaint(move |bounds, window, _| {
+        let page = window.viewport_size().height - strip - bounds.size.height + S - XS;
+        viewport::note(&measured.page, Some(page), window);
+    })
+}
+
 /// The play controls. Their room stays when they go, so no target moves under the pointer.
+/// With no grid, the page itself offers to resume.
 fn play_bar(root: &mut SplatRoot, empty: bool, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let height = root.pages.screen.play_height.clone();
-    if let Some(bar) = super::sessions::planner::play_bar(root, cx) {
+    if !empty && let Some(bar) = super::sessions::planner::play_bar(root, cx) {
         let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
         let bar = div().relative().flex_none().child(bar);
         return Some(bar.child(measure.absolute().size_full()).into_any_element());
@@ -673,25 +693,37 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let fault = root.app.screen.screen().err().cloned();
     let waits = fault.is_some().then_some(ARRANGE_WAITS);
     let locked = root.app.sessions.gv_locked();
-    let prepared = root.app.sessions.gv_list_playing();
-    let prepared = prepared.and_then(|id| {
+    let (last, waits_for, offer) = match super::sessions::planner::resume_offer(root, true, cx) {
+        Some((words, blocked, [resume, end])) => (Some(words), blocked, vec![resume, end]),
+        None => (None, None, Vec::new()),
+    };
+    let prepared = root.app.sessions.gv_opens_with();
+    let prepared = prepared.filter(|_| last.is_none()).and_then(|id| {
         let note = root.app.sessions.gv_note_of(id)?;
         Some((id, note.label(), note.date.clone()))
     });
-    let resume = resume_button(root, prepared.is_none(), cx);
-    let rule = match (&prepared, &resume) {
-        (Some((_, name, date)), Some(_)) => format!(
+    let resume = match last {
+        Some(_) => None,
+        None => resume_button(root, prepared.is_none(), cx),
+    };
+    let first = resume.is_none() && prepared.is_none() && last.is_none();
+    let title = match last {
+        Some(_) => "The last session is still in play",
+        None => "No session is being played",
+    };
+    let rule = match (last, &prepared, &resume) {
+        (Some(last), ..) => last,
+        (None, Some((_, name, date)), Some(_)) => format!(
             "“{name}” is dated {date}. A fight resumed here records events in this session."
         ),
-        (Some((_, name, date)), None) => {
+        (None, Some((_, name, date)), None) => {
             format!("“{name}” is dated {date}. Play it now or start a new session.")
         }
-        (None, Some(_)) => {
+        (None, None, Some(_)) => {
             format!("{NOT_PLAYED_RULE} A fight resumed here has no session for its events.")
         }
-        (None, None) => NOT_PLAYED_RULE.to_owned(),
+        (None, None, None) => NOT_PLAYED_RULE.to_owned(),
     };
-    let first = resume.is_none() && prepared.is_none();
     let play = prepared.map(|(id, name, _)| {
         kit::Button::primary("screen-play", format!("Play session · {name}"))
             .fit()
@@ -719,16 +751,17 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             cx.notify();
         }));
     let arrange = kit::Button::secondary("screen-empty-state-arrange", "Arrange")
+        .track(&arrange::button_focus(root, cx))
         .name("Arrange the DM screen")
         .blocked(waits)
         .on_click(cx.listener(|root, _, window, cx| arrange::set(root, true, window, cx)));
-    let steps = play.into_iter().chain(resume).chain([new, grid, arrange]);
+    let steps = offer.into_iter().chain(play).chain(resume);
+    let steps = steps.chain([new, grid, arrange]);
     let steps = kit::empty::steps(steps.collect::<Vec<_>>());
     let steps = kit::v_flex()
         .gap(S)
         .child(steps)
-        .children(waits.map(kit::secondary_text));
-    let title = "No session is being played";
+        .children(waits_for.or(waits).map(kit::secondary_text));
     let page = crate::Page::Screen;
     let empty = super::page_empty(page, icons::SCREEN, title, Some(&rule), steps);
     let fault = fault.map(|fault| fault_message(root, &fault));
@@ -837,12 +870,30 @@ pub(crate) fn pin_footer(
     )
 }
 
-fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn footer(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let mut lines = screen_acts(root, cx);
     lines.append(&mut root.pages.screen.embedded);
+    let measured = root.pages.screen.measured.clone();
+    let playing = !root.pages.screen.arranging;
+    let others = move |height: Pixels, window: &Window| {
+        if playing {
+            viewport::note(&measured.results, height, window);
+        }
+    };
     if lines.is_empty() {
+        others(px(0.), window);
         return None;
     }
+    let own = viewport::own_results(root.app.screen.acts.newest_first().count());
+    // The measure is inside the border.
+    let own = own + S;
+    let measure = kit::on_prepaint(move |bounds, window, _| {
+        others(bounds.size.height - own, window);
+    });
     let content = kit::scroll_column(
         "screen-result-scroll",
         kit::v_flex().gap(S).pt(S).px(XS).children(lines),
@@ -851,8 +902,9 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     .tracked(&root.pages.screen.result_scroll);
     let name = "DM screen results";
     let footer = kit::v_flex()
+        .relative()
         .flex_none()
-        .max_h((Density::Read.control() + S) * 4. + S * 2.)
+        .max_h(viewport::most_results())
         .mx(-XS)
         .pb(S)
         .border_t(theme::HAIRLINE_WIDTH)
@@ -860,7 +912,8 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         .id("screen-results")
         .role(gpui::Role::Group)
         .aria_label(name)
-        .child(content);
+        .child(content)
+        .child(measure);
     Some(kit::target(footer, name).into_any_element())
 }
 
@@ -887,7 +940,16 @@ fn grid(
     let width = room_width(root, window, cx);
     let grid_width = width.max(px(screen::MIN_GRID_WIDTH));
     let arranging = root.pages.screen.arranging;
-    let row_height = fit_rows(root, Some(&shown.grid), window).px();
+    if arranging {
+        let room = viewport::Room::of(root, window, cx);
+        let results = room.results(root.app.screen.acts.newest_first().count());
+        let rows = shown.grid.end_row();
+        root.pages
+            .screen
+            .grid(&shown.grid.id)
+            .arrange(rows, results);
+    }
+    let row_height = fit_rows(root, &shown.grid, window, cx).px();
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
     let mut headings = HashMap::new();
@@ -924,12 +986,9 @@ fn grid(
     let mut tiles = Vec::with_capacity(laid.len());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
         let revealed = reveal.as_ref() == Some(&tile.id);
-        // Beside a panel, buttons and notices stay in view while a part of their tile does.
         let kind = selected(root, key, tile).map(|tab| &tab.kind);
-        let least = kind
-            .filter(|_| panel_open && !arranging && !revealed)
-            .filter(|kind| matches!(kind, Kind::QuickActions(_) | Kind::Due))
-            .map(|kind| f32::from(kind.spec().least.cols) * (gauge.column + GAP) - GAP);
+        let kind = kind.filter(|_| !arranging && !revealed);
+        let least = viewport::least_part(kind, gauge.column);
         let reading = viewport::reading_area(rect, width, handle.offset().x, least);
         let rect = if arranging { rect } else { reading };
         let slot = tile::Slot {
@@ -960,7 +1019,7 @@ fn grid(
     let content = if arranging || root.app.screen.temporary() {
         content
     } else {
-        placement::drop_area(root, &shown, content, height.max(row_height), window, cx)
+        placement::drop_area(root, &shown, content, height.max(row_height), cx)
     };
     let padded = div()
         .w(grid_width + XS + L)

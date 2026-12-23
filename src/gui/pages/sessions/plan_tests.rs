@@ -725,6 +725,7 @@ fn travel_checks_in_the_plan() {
     shell.click("Roll for encounters");
     shell.type_text("2");
     assert_eq!(event(&mut shell).duration, "2");
+    shell.expect_contains("Try 3h or 2 days.");
     let mut shell = shell.reopen("travel-checks-plan");
     shell.click_through(&["Session", "Events", "Travel"]);
     let table = |shell: &mut Shell| shell.read(|root| event_of(root, &journey).checks_table);
@@ -738,9 +739,10 @@ fn travel_checks_in_the_plan() {
     shell.click_through(&choose);
     shell.click("How long");
     shell.press("end");
-    shell.type_text(" days");
+    shell.type_text("d");
     shell.press("enter");
-    assert_eq!(event(&mut shell).duration, "2 days");
+    assert_eq!(event(&mut shell).duration, "2d");
+    shell.expect_contains("= 2 days · Day 1 to Day 3, 00:00");
     let roll = format!("id:plan-checks-{journey}-roll-0");
     shell.click(&roll);
     assert_eq!(event(&mut shell).checks.len(), 1);
@@ -953,8 +955,7 @@ fn plan_add_menu_layout() {
             shell.click("Remove from plan");
             let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
             let after = shell.expect_unclipped("Note text");
-            assert!(undo.bottom() <= after.top());
-            assert!(after.top() <= main.top() + crate::gui::theme::S);
+            assert!(after.bottom() <= undo.top() && after.top() <= main.top());
             main.size
         },
     );

@@ -132,15 +132,17 @@ in that order. Until you play a fight or record, select **Carry over** to bring
 forward the recap link, unplayed plan lines and open threads. It brings all of them or, with a
 reason, none. The result has an Undo.
 
-The **Playing** label marks the active session. Quick notes, automatic World
-Log entries, party rests, recordings and fights use this session. You can open and prepare
+A word after the title says where a session stands: **Planned**, **In play** or
+**Played**. Quick notes, automatic World
+Log entries, party rests, recordings and fights use the session in play. You can open and prepare
 another session at the same time. **Return to play** takes you back to your game.
 To change sessions, choose **Switch play to this session** in the other
 session’s menu. If two notes share a number, Splat names both files.
 
 Play continues between fights and after you stop recording. Select **End play**
-in the play bar to finish. When you reopen Splat, choose **Resume session** to use the same
-session again or **Dismiss** to forget the offer.
+on the Session page or in the play bar to finish. If Splat closes during play, it opens
+that session again. Choose **Resume session** to go on or **End play** to finish.
+**Play session** asks first when you already played a session with a past date.
 
 ### Starting HP and rests
 
@@ -354,9 +356,10 @@ an event with a length. The button names the day it will start. After a
 one-day journey from Day 1, choose **Start Day 2** to mark the arrival.
 Choose **Start Day 3** to go on to the next day.
 A long rest adds 8 hours and a short rest adds 1 hour by default.
-Use a duration such as `3 days` or `an hour` to set another length. An unreadable
-length shows a warning and leaves the clock in place. A fight leaves the clock
-in place too.
+Type a length such as `3h`, `ninety minutes`, `an hour and a half` or `2 days and 4 hours`.
+Splat shows the time it counts under **How long** and saves your words. It counts
+`overnight` and `all night` as 8 hours. If it cannot read the whole length, it warns
+you and leaves the clock in place. A fight with no length leaves the clock in place too.
 
 - Open an event in **Events** to edit **Title** and **Notes**, or follow
   **Timeline** to edit **How long** and **Where**. A new event there starts closed

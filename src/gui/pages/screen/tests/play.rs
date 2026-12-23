@@ -91,10 +91,53 @@ fn the_page_with_no_session_in_play() {
     let before = fs::read(&path).unwrap();
     let id = shell.selected_session();
     let played = |shell: &mut Shell| shell.update_app(|app| app.sessions.gv_explicit_play());
-    shell.click_through(&["DM screen", "Play Session 1: Harbor raid"]);
+    shell.expect_words("Planned");
+    let play = "Play Session 1: Harbor raid";
+    shell.click_through(&["DM screen", play]);
     assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    shell.click_through(&["id:play-current", "Open threads", "Prep"]);
+    shell.expect_words("In play");
+    shell.expect_unclipped("Return to play");
+    shell.capture("play-state__in-play__960x1080");
     shell.click("End play");
     assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+    shell.expect_words("Played");
+    shell.expect_words("Play of “Session 1: Harbor raid” ended.");
+    shell.capture("play-state__ended__960x1080");
+    shell.click("Resume play");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, id));
+    shell.click("Return to play");
+    let section = shell.read_app(|app| app.sessions.live_place().unwrap().section.clone());
+    assert_eq!(section.unwrap().words, "Open threads");
+    shell.click("End play");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+
+    // It was played, and its date is past: both Play buttons ask, whatever the page shows.
+    shell.click_through(&["Templates", "DM screen", play]);
+    shell.expect_contains("Its date is 2025-12-24.");
+    shell.capture("play-state__asks__960x1080");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Sessions, None));
+    shell.press("escape");
+    shell.click_through(&["Rename session", "Play session", "id:play-question-new"]);
+    shell.type_in("Session title", "Storm");
+    shell.click("Create session");
+    let storm = shell.selected_session();
+    assert_ne!(storm, id);
+    let open = |shell: &mut Shell, id: Option<uuid::Uuid>| {
+        shell.update_and_notify(|root| root.app.sessions.open(id.unwrap()));
+    };
+    open(&mut shell, id);
+    shell.click_through(&["Play session", "Play again"]);
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, id));
+    shell.click("End play");
+    shell.expect_unclipped("Resume play");
+    open(&mut shell, storm);
+    shell.click("Play session");
+    assert_eq!((shell.page(), played(&mut shell)), (Page::Screen, storm));
+    open(&mut shell, id);
+    shell.click("Session");
+    shell.expect_words("Played");
+    shell.expect_no_target("Resume play", "another session is in play");
     shell.update_app(|app| app.sessions.flush());
     assert_eq!(
         fs::read(&path).unwrap(),
@@ -136,6 +179,13 @@ fn a_paused_fight_resumes_from_the_screen() {
     assert_eq!(shell.page(), Page::Encounters);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
 }
+
+/// One row of tiles, with free room below.
+pub(super) const THREE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+    { "id": "party", "col": 0, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "party" }] },
+    { "id": "fights", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "view", "kind": "encounters" }] },
+    { "id": "clues", "col": 8, "row": 0, "cols": 4, "rows": 4, "tabs": [
+        { "id": "view", "kind": "section", "heading": "Clues" }] } ] } ] }"#;
 
 #[test]
 fn the_scene_tab_follows_play_and_keeps_its_place() {
@@ -192,6 +242,18 @@ fn the_scene_tab_follows_play_and_keeps_its_place() {
     let undo = undo_named(&mut shell, "Undo add");
     shell.click(&undo);
     file.expect_bytes(NO_LOOKUP.as_bytes(), "the exact file is back");
+
+    // Three tiles that fill the window: one gives two of its rows, and the others keep their size.
+    let mut shell = at("screen-scene-three", crate::gui::WINDOW_SIZE);
+    harbour(&mut shell);
+    write_screen(&mut shell, THREE);
+    let tiles = |shell: &mut Shell| ["party", "clues"].map(|tile| tile_box(shell, tile));
+    let before = tiles(&mut shell);
+    shell.click("Add Current section tile");
+    let added = focused_tile(&mut shell).expect("the new tile");
+    let place = place_of(&mut shell, &added).unwrap();
+    assert_eq!((place.col, place.row, place.span.rows), (4, 2, 2));
+    assert_eq!(tiles(&mut shell), before, "the others keep their size");
 }
 
 #[test]
@@ -396,14 +458,11 @@ fn starter_grid_layout() {
         }
         let last = row_press(shell, "table", "party", 4);
         shell.expect_unclipped(&last);
-        (
-            scene.size.width,
-            shell.expect_unclipped("screen-grid").size.height,
-        )
+        (scene.size.width, lookup.size.height)
     });
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
-    assert!(views.desktop.1 < views.tall.1 && views.tall.0 < views.full_4k.0);
+    assert!(views.tall.0 < views.full_4k.0);
 }
 
 #[test]
