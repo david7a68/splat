@@ -1257,6 +1257,13 @@ impl Splat {
         }
     }
 
+    /// Makes an encounter with only a name, and adds it to the open plan.
+    pub(crate) fn plan_new_fight(&mut self, name: &str) -> Result<(), String> {
+        let link = self.encounters.make_named(name)?;
+        let added = self.sessions.add_link_to_plan(&link);
+        added.map_err(|why| format!("“{name}” is in Encounters, but not in the plan. {why}"))
+    }
+
     fn edit_plan_group(&mut self, id: Uuid) {
         let session = self.sessions.gv_selected();
         self.sessions.group_session = session;

@@ -4,11 +4,10 @@ use super::{
     OpenFight, Plan, Sessions,
     plan_order::{Item, RowId, item_span},
 };
-#[cfg(test)]
-use crate::encounters::PlanFight;
 use crate::{
     design::memo::Revision,
     encounter_run::{DeletedRun, FightSummary, RunTarget, SavedRunInfo},
+    encounters::PlanFight,
     lookup::{ContentIndex, card::Destination},
     resolved::Resolved,
     saved_runs::SavedRuns,
@@ -20,7 +19,7 @@ use crate::{
     world::SceneSession,
 };
 use splat::content::links::same_name;
-use splat_content::matching::choices::ChoiceList;
+use splat_content::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow};
 use splat_content_ui::note_editor::history::Snapshot;
 use splat_content_ui::requests::{Ask, SceneLog};
 use std::{
@@ -61,10 +60,11 @@ pub struct AddFile {
     pub path: Arc<str>,
 }
 
-/// The fights and the groups that the Add menus list.
+/// The fights and the groups that the Add menus list, and what the DM chooses each by.
 pub struct AddNames {
     pub revision: Revision,
     pub lists: [ChoiceList<AddFile>; 2],
+    about: [Vec<String>; 2],
 }
 
 impl AddNames {
@@ -78,9 +78,19 @@ impl AddNames {
         };
         let fights = plan.fights.iter().map(|f| item(f.id, &f.name, &f.path));
         let groups = plan.groups.iter().map(|g| item(g.id, &g.name, &g.path));
+        let fight = |fight: &PlanFight| {
+            let mut words = String::new();
+            let _ = roster_words(&mut words, &fight.summary, &fight.difficulty);
+            words
+        };
+        let about = [
+            plan.fights.iter().map(fight).collect(),
+            plan.groups.iter().map(|group| group.summary()).collect(),
+        ];
         Self {
             revision: plan.fights_revision,
             lists: [ChoiceList::new(fights), ChoiceList::new(groups)],
+            about,
         }
     }
 }
@@ -423,6 +433,28 @@ pub struct PlannedFight<'a> {
     pub saved: Option<&'a SavedRunInfo>,
 }
 
+/// Adds the difficulty and the creatures to `words`, and gives the parts to make strong. The
+/// difficulty is before the creatures, so a narrow row cuts them first.
+fn roster_words(
+    words: &mut String,
+    summary: &crate::difficulty::Summary,
+    difficulty: &crate::difficulty::Difficulty,
+) -> Vec<Range<usize>> {
+    let mut strong = Vec::new();
+    for (part, is_word) in difficulty.parts().iter().flatten() {
+        if *is_word {
+            strong.push(words.len()..words.len() + part.len());
+        }
+        words.push_str(part);
+    }
+    if !words.is_empty() && !words.ends_with(" · ") {
+        words.push_str(" · ");
+    }
+    words.push_str(&summary.text());
+    words.truncate(words.trim_end_matches(" · ").len());
+    strong
+}
+
 /// The roster is the one that Start will use. Resume keeps its own state. The open run belongs to
 /// one line: the first of its encounter, or none when the run has its event.
 pub fn planned_fight<'a>(
@@ -456,20 +488,9 @@ pub fn planned_fight<'a>(
             Some(draft) => (&draft.summary, &draft.difficulty),
             None => (&fight.summary, &fight.difficulty),
         };
-        // The difficulty is before the creatures, so a narrow row cuts them first.
         let day = day.filter(|day| !day.is_empty());
         words.extend(day.into_iter().flat_map(|day| [day, " · "]));
-        for (part, is_word) in difficulty.parts().iter().flatten() {
-            if *is_word {
-                strong.push(words.len()..words.len() + part.len());
-            }
-            words.push_str(part);
-        }
-        if !words.is_empty() && !words.ends_with(" · ") {
-            words.push_str(" · ");
-        }
-        words.push_str(&summary.text());
-        words.truncate(words.trim_end_matches(" · ").len());
+        strong = roster_words(&mut words, summary, difficulty);
     }
     let (name, members) = match draft {
         Some(draft) => (draft.name, Cow::Owned(draft.summary.members)),
@@ -1059,6 +1080,35 @@ impl Sessions {
     pub fn names_to_add(&self, list: usize) -> Option<(Revision, &ChoiceList<AddFile>)> {
         let names = self.add_names.as_ref()?;
         Some((names.revision, &names.lists[list]))
+    }
+
+    /// Row `at` of the list of an open Add menu, with the words of its second line: the folder
+    /// when another file has the name, whether the open plan has it, and its creatures.
+    pub fn name_to_add(&self, list: usize, at: usize) -> Option<(ChoiceRow<AddFile>, String)> {
+        let names = self.add_names.as_ref()?;
+        let row = names.lists[list].get(names.lists[list].key_at(at)?)?;
+        let folder = row.detail.as_ref().and_then(|detail| match detail {
+            ChoiceDetail::File(path) => {
+                Some(crate::design::layout::picker_folder(path, &row.words).unwrap_or(path))
+            }
+            ChoiceDetail::Place(_) => None,
+        });
+        let is_it = |row: &Row| match (&row.what, list) {
+            (What::Fight(fight, _), 0) => *fight == at,
+            (What::Group(group), 1) => *group == at,
+            _ => false,
+        };
+        let rows = self.selected.and_then(|open| self.reads.rows.get(&open));
+        let planned = rows.is_some_and(|(_, rows)| rows.list.iter().any(is_it));
+        let parts = [
+            folder,
+            planned.then_some("In the plan"),
+            Some(names.about[list][at].as_str()),
+        ];
+        let parts: Vec<_> = parts.into_iter().flatten().collect();
+        let parts = parts.into_iter().filter(|part| !part.is_empty());
+        let words = parts.collect::<Vec<_>>().join(" · ");
+        Some((row, words))
     }
 
     pub fn add_names(&mut self, plan: &Plan<'_>) -> &Arc<AddNames> {

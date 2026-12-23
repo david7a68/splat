@@ -2074,13 +2074,22 @@ fn the_link_picker() {
     bench.expect_contains("Ash Tower");
     assert!(made.is_file());
     bench.click("Dismiss");
-    // Create by type asks for the place, and makes the note there.
+    // The row after Create makes an NPC, with one more press of an arrow.
+    bench.set("Met ‸");
+    bench.type_text("[[Edda Voss");
+    bench.expect_unclipped("Create location “Edda Voss” · Locations/Edda Voss.md");
+    bench.capture("note-editor__08-new-name__1200x800");
+    bench.press("down enter");
+    bench.expect("Met [[Edda Voss]]‸");
+    let npc = bench.campaign().path.join("NPCs/Edda Voss.md");
+    let words = std::fs::read_to_string(&npc).unwrap();
+    assert!(words.contains("splat_type: npc"), "{words}");
+    // Create by type asks for the place, and makes the note there. Its first type is active.
     bench.set("Met ‸");
     bench.type_text("[[Reed Fort");
     bench.click("Create by type…");
     bench.capture("note-editor__07-types__1200x800");
-    bench.type_text("location");
-    bench.press("enter");
+    bench.press("down enter");
     bench.expect("Met [[Reed Fort]]‸");
     assert!(
         bench

@@ -1,5 +1,5 @@
 //! The link picker: `[[`, `/` and Ctrl+K at the caret, and what a pick writes into the note.
-use super::choices::{LinkKey, LinkView, Mode, Rows};
+use super::choices::{FIRST_KINDS, LinkKey, LinkView, Mode, Rows};
 use super::commands::{
     Command, command_owner, commands, link_words, name_command, saved_command, starts_command,
     table_command,
@@ -636,6 +636,15 @@ impl Ed<'_, '_> {
                     open.view.update(self.cx, |view, _| view.subject = title);
                 }
             }
+            Pick::Row(LinkKey::Make(kind)) => {
+                self.links_make(Made::Entry {
+                    kind,
+                    name: query.name.to_owned(),
+                    shown,
+                    place: None,
+                    summary: String::new(),
+                });
+            }
             Pick::Row(LinkKey::Type(kind)) => {
                 let name = open.view.read(self.cx).subject.trim().to_owned();
                 self.links_make(Made::Entry {
@@ -1044,7 +1053,7 @@ fn links_list(
             picker.update(window, cx, |ed| ed.links_pick(pick, &words));
         });
     };
-    let types = act.clone();
+    let other = act.clone();
     let list = Hosted::new(
         id,
         name,
@@ -1058,9 +1067,17 @@ fn links_list(
     );
     match mode {
         Mode::Commands(_) => list.compact().wrap_arrows(cx),
-        Mode::Notes => list.create_alternate("Create by type…", move |_, words, window, cx| {
-            types(Pick::Row(LinkKey::ChooseType), words, window, cx);
-        }),
+        Mode::Notes => {
+            let list = FIRST_KINDS.iter().fold(list, |list, definition| {
+                let (make, kind) = (other.clone(), definition.kind());
+                list.create_kind(definition.command, move |_, words, window, cx| {
+                    make(Pick::Row(LinkKey::Make(kind.clone())), words, window, cx);
+                })
+            });
+            list.create_alternate("Create by type…", move |_, words, window, cx| {
+                other(Pick::Row(LinkKey::ChooseType), words, window, cx);
+            })
+        }
         Mode::Types | Mode::Create(_) => list.stacked(),
     }
 }
