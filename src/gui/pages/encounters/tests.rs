@@ -2107,7 +2107,15 @@ fn an_encounters_own_groups() {
     }
     shell.click_through(&["id:encounter-sync", "Start fight"]);
     assert_eq!(shell.page(), Page::Run);
-    assert!(shell.read_run(|run| run.state().participants.iter().any(|p| p.row_key() == hero)));
+    shell.read_run(|run| {
+        let player = run
+            .state()
+            .participants
+            .iter()
+            .find(|p| p.row_key() == hero)
+            .unwrap();
+        assert_eq!((player.hp(), player.temporary_hp), (Some(58), 5));
+    });
 
     let mut shell = Shell::new("encounter-owned-groups", Seed::OwnedGroups);
     ready(&mut shell);
@@ -3026,7 +3034,52 @@ fn a_changed_file_shows_the_draft_beside_it() {
     }
     shell.capture("encounter-conflict__04-kept-both__1200x800");
 
-    // With sync on the draft still owns the unfinished numbers of surviving rows.
+    // The unfinished effect and its member stay together through a change of count.
+    let mut shell = Shell::new("group-outside-count", Seed::Groups);
+    ready(&mut shell);
+    open_group(&mut shell, "Rival");
+    let path = shell.note("Encounter Groups/Rival Team.md");
+    let captain = shell.read_app(|app| {
+        app.encounters.open.group.as_ref().unwrap().rows[0]
+            .key
+            .clone()
+    });
+    shell.click(&format!("id:roster-edit:{captain}"));
+    shell.click_starting("More changes");
+    shell.type_in("Other effect", "A silver mark");
+    shell.click("id:group-back");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let outside = original.replacen("| 1 |", "| 4 |", 1);
+    assert_ne!(outside, original);
+    splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
+    shell.click("Resume Rival Team");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
+    assert_eq!(
+        shell
+            .read_app(|app| app.encounters.typed(&captain, "effect").map(str::to_owned))
+            .as_deref(),
+        Some("A silver mark")
+    );
+    assert_eq!(shell.group_members().unwrap()[0].1, 1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    shell.click("Other effect");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("A silver mark", "the member kept the unfinished effect");
+    // The Changes cell accepts a hyphenated condition.
+    shell.replace_in("Other effect", "Silver-mark");
+    shell.press("enter");
+    shell.click("Save group");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let file =
+        splat_content::content::Entry::parse("Encounter Groups/Rival Team.md", &saved).unwrap();
+    let member = &file.fields["splat_encounter_group"]["members"][0];
+    assert_eq!(member["count"], 1, "{saved}");
+    assert_eq!(
+        member["overrides"]["conditions"][1], "Silver-mark",
+        "{saved}"
+    );
+
+    // Overwrite also takes a roster with unfinished numbers hidden by sync.
     let mut shell = Shell::new("encounter-outside-roster", Seed::OwnedGroups);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
@@ -3041,11 +3094,12 @@ fn a_changed_file_shows_the_draft_beside_it() {
     shell.click("id:encounter-sync");
     shell.update_app(|app| {
         for (key, words) in [(gone, "9-"), (kept, "6-")] {
+            app.encounters.set_starting(key, "hp", Some(&Ok(9)));
             app.encounters
                 .set_starting(key, "hp", Some(&Err(words.into())));
         }
     });
-    shell.click("id:encounter-sync");
+    shell.click_through(&["id:encounter-sync", "Save encounter"]);
     shell.replace_in("Read-aloud and notes", "The gate is open.");
     let file = std::fs::read_to_string(&path).unwrap();
     let slot = format!("slot={gone} ");
@@ -3055,16 +3109,26 @@ fn a_changed_file_shows_the_draft_beside_it() {
         .collect();
     assert_ne!(outside, file);
     splat_campaign::file_batch::outside::write(&path, outside.as_bytes()).unwrap();
-    shell.click_through(&["Save encounter", "Overwrite with my draft", "Replace file"]);
+    shell.click("Save encounter");
+    shell.expect_contains("Overwrite takes the roster, notes from your draft");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
     shell.read_app(|app| {
         let page = &app.encounters;
-        assert!(page.row(gone).is_none());
-        assert_eq!(page.typed(gone, "hp"), None);
+        assert!(page.row(gone).is_some());
+        assert_eq!(page.typed(gone, "hp"), Some("9-"));
         assert_eq!(page.typed(kept, "hp"), Some("6-"));
         assert!(page.start_button().unwrap().blocked().is_none());
     });
     let saved = std::fs::read_to_string(path).unwrap();
-    assert!(saved.contains("The gate is open.") && !saved.contains(&slot));
+    assert!(saved.contains("The gate is open.") && saved.contains(&slot));
+    shell.click_through(&[
+        "id:encounter-sync",
+        "id:roster-party",
+        &format!("id:roster-edit:{gone}"),
+    ]);
+    shell.click(&format!("id:roster-number:hp:{gone}-well"));
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("9-", "the restored player’s starting HP can be corrected");
 }
 
 #[test]

@@ -1226,6 +1226,23 @@ fn undo_puts_back_only_what_its_act_left() {
     assert!(desk.undo("Undo add Guard").is_some());
     assert_eq!(desk.page.typed(&copy, "count"), Some("3d"));
 
+    // A slot can contain the separator between a row key and its field.
+    let mut desk = Desk::arena();
+    desk.draft().rows[0].key = "guard".into();
+    desk.draft().rows[1].key = "guard:captain".into();
+    desk.page
+        .type_in("guard:captain", "effect", Some("A silver mark".into()));
+    desk.page.remove_row("guard");
+    assert_eq!(
+        desk.page.typed("guard:captain", "effect"),
+        Some("A silver mark")
+    );
+    assert_eq!(desk.undo("Undo remove Scout"), None);
+    assert_eq!(
+        desk.page.typed("guard:captain", "effect"),
+        Some("A silver mark")
+    );
+
     // Undo of a discard brings back a removal. A roll made in between stays off the other row.
     let mut desk = Desk::arena();
     let [scout, guard] = [0, 1].map(|at| desk.keys()[at].clone());

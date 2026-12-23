@@ -2322,7 +2322,8 @@ conditions and effects, the note, the loot and, in a roster, side, initiative gr
 decides the HP of a player while the encounter syncs. The form says so.
 
 A clean encounter or group follows changes to its file in place. Copy gives the original draft. Under the
-summary, name the parts that Overwrite takes from the draft. It keeps the other parts from the file.
+summary, name the parts that Overwrite takes from the draft. An unfinished field on a row counts as an edit
+to the roster or group members. Overwrite keeps those rows with their words and the other parts from the file.
 If Splat cannot separate Loot from notes safely, keep both versions and explain why.
 Check the file again on each attempt. Show a newer version for a fresh choice or name the file and the
 reason for a failure. After saving, show what the file holds.

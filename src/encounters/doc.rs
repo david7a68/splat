@@ -621,8 +621,12 @@ impl<M: Kind> Doc<M> {
         Some(view)
     }
 
+    /// Overwrite takes the rows and their unfinished fields together.
     fn rows_changed(&self) -> bool {
         self.now.rows != self.saved.rows
+            || self
+                .typed_fields(None)
+                .any(|(key, field)| field != ROLL && self.row(key).is_some())
     }
 
     fn notes_changed(&self) -> bool {
@@ -689,10 +693,6 @@ impl<M: Kind> Doc<M> {
             fresh.now.rows = std::mem::take(&mut self.now.rows);
         } else {
             fresh.follow_rows(&self.now.rows);
-            self.typed.retain(|name, _| {
-                name.rsplit_once(':')
-                    .is_some_and(|(key, _)| fresh.owns_input(key))
-            });
         }
         fresh.now.more.take_edits(&self.saved.more, &self.now.more);
         take_edit(&mut fresh.now.name, &self.saved.name, &self.now.name);

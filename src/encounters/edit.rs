@@ -338,11 +338,12 @@ impl Encounters {
             .map(|(at, row)| (Place::of(&before, at), row.clone()))
             .collect();
         // Half-typed words go and come back with their row.
-        let keys = was.iter().map(|(_, row)| &row.key);
-        let gone = keys.filter(|key| index(&made, key).is_none());
-        let gone: Vec<_> = gone.map(|key| format!("{key}:")).collect();
-        let lost = |name: &String| gone.iter().any(|key| name.starts_with(key));
-        let half: Typed = typed.extract_if(.., |name, _| lost(name)).collect();
+        let gone = |key: &str| index(&before, key).is_some() && index(rows, key).is_none();
+        let half: Typed = typed
+            .extract_if(.., |name, _| {
+                name.rsplit_once(':').is_some_and(|(key, _)| gone(key))
+            })
+            .collect();
         let brought = self.include_sides(from);
         self.close_lost_row();
         self.row_done(table, object, words, label, move |world| {
