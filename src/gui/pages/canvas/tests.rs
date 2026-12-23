@@ -659,7 +659,7 @@ fn obsidian_canvas_layout() {
             shell.click("Discard draft");
             shell.click("Undo discard text");
             shell.click("Review text");
-            shell.click("Copy draft");
+            shell.click("Copy my draft");
             shell.expect_clipboard("Midday", "Undo of discard restores the edited card");
             shell.click("Discard draft");
             shell.click("Fit");
@@ -1559,7 +1559,7 @@ fn pasted_text_survives_sync_and_restart() {
     shell.advance_clock(SECOND * 2);
     shell.settle();
     shell.expect_unclipped("Use draft");
-    shell.click("Copy draft");
+    shell.click("Copy my draft");
     shell.expect_clipboard("Sunset", "the local words stay");
     assert_eq!(read(&mut shell, BOARD), outside);
     shell.update_and_notify(crate::gui::SplatRoot::checkpoint);
