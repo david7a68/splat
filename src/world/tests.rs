@@ -891,6 +891,8 @@ fn canvas_undo_only_adds_missing_items() {
         ("remove cd", "a", "a c d dc"),
         ("rename", "b", "b c d cd dc"),
         ("sync", "a", "a c d cd dc"),
+        ("again", "a", "a c d cd dc"),
+        ("live arrow", "b", "b c d cd dc ab"),
         ("text", "a", "a c d t cd dc"),
     ] {
         let mut desk = Desk::hob(&[(MAP, &all.to_string())]);
@@ -909,13 +911,19 @@ fn canvas_undo_only_adds_missing_items() {
                 renamed["file"] = "NPCs/Rook.md".into();
                 expected.insert(renamed);
             }
-            "sync" | "text" => {
+            "sync" | "again" | "text" => {
                 let mut now: Value = serde_json::from_str(&desk.read(MAP)).unwrap();
                 let mut new = json!({"type":"text","id":"t","text":"Tide","x":0,"y":0,"width":60,"height":40});
-                if between == "sync" {
+                if between != "text" {
                     expected.remove(&cards[0]);
                     new = cards[0].clone();
                     new["x"] = 99.into();
+                    // The arrow comes back too, with a label from the other computer.
+                    let mut arrow = arrows[1].clone();
+                    arrow["label"] = "tide".into();
+                    expected.remove(&arrows[1]);
+                    expected.insert(arrow.clone());
+                    now["edges"].as_array_mut().unwrap().push(arrow);
                 }
                 expected.insert(new.clone());
                 now["nodes"].as_array_mut().unwrap().push(new);
@@ -924,7 +932,15 @@ fn canvas_undo_only_adds_missing_items() {
             _ => {}
         }
         board.refresh().unwrap();
+        if between == "again" {
+            board.remove_card("a").unwrap();
+        }
         board.remove_card("b").unwrap();
+        if between == "live arrow" {
+            let mut now: Value = serde_json::from_str(&desk.read(MAP)).unwrap();
+            now["edges"].as_array_mut().unwrap().push(arrows[1].clone());
+            desk.put(MAP, &now.to_string());
+        }
         let before = desk.read(MAP);
         let restored = board.restore(first);
         let read = || items(&serde_json::from_str(&desk.read(MAP)).unwrap());
@@ -939,9 +955,9 @@ fn canvas_undo_only_adds_missing_items() {
             outcome && read() == part,
             "no other live item changed: {between}"
         );
-        board.restore(if first == "a" { "b" } else { "a" }).unwrap();
+        let last = board.restore(if first == "a" { "b" } else { "a" });
         assert!(
-            read() == expected,
+            last.is_ok() && read() == expected,
             "after all Undos the same items and arrows are there: {between}"
         );
     }

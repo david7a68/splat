@@ -267,7 +267,7 @@ impl Layout {
 #[derive(Default)]
 struct Missing {
     nodes: HashMap<String, (usize, Value)>,
-    arrows: Vec<(usize, Value)>,
+    arrows: HashMap<String, (usize, Value)>,
 }
 
 pub struct Wrote {
@@ -543,7 +543,7 @@ impl Board {
         let mut arrows = Vec::new();
         for (at, arrow) in std::mem::take(&mut doc.edges).into_iter().enumerate() {
             if arrow["fromNode"] == id || arrow["toNode"] == id {
-                arrows.push((at, arrow));
+                arrows.push((arrow["id"].as_str().unwrap().to_owned(), (at, arrow)));
             } else {
                 doc.edges.push(arrow);
             }
@@ -568,24 +568,32 @@ impl Board {
             .ok_or("This card is no longer available.")?;
         doc.nodes.insert((*at).min(doc.nodes.len()), node.clone());
 
-        // Merge the ready arrows in one pass. Keep every live arrow, including one restored by sync.
         let ids: HashSet<_> = doc.nodes.iter().map(|n| &n["id"]).collect();
+        let mut ready: Vec<_> = self
+            .missing
+            .arrows
+            .iter()
+            .filter(|(_, (_, edge))| {
+                ids.contains(&edge["fromNode"]) && ids.contains(&edge["toNode"])
+            })
+            .collect();
+        ready.sort_unstable_by_key(|(_, (at, _))| *at);
         let mut live = std::mem::take(&mut doc.edges).into_iter();
-        let mut seen: HashSet<_> = live.as_slice().iter().map(|e| e["id"].clone()).collect();
-        let mut waiting = Vec::new();
-        for (at, edge) in &self.missing.arrows {
-            if !ids.contains(&edge["fromNode"]) || !ids.contains(&edge["toNode"]) {
-                waiting.push((*at, edge.clone()));
-            } else if seen.insert(edge["id"].clone()) {
+        let seen: HashSet<_> = live.as_slice().iter().map(|e| e["id"].clone()).collect();
+        for (_, (at, edge)) in &ready {
+            if !seen.contains(&edge["id"]) {
                 doc.edges
                     .extend(live.by_ref().take(at.saturating_sub(doc.edges.len())));
                 doc.edges.push(edge.clone());
             }
         }
         doc.edges.extend(live);
+        let returned: Vec<_> = ready.into_iter().map(|(id, _)| id.clone()).collect();
         self.install(Some(self.bytes.clone()), Layout::of(doc)?)?;
         self.missing.nodes.remove(id);
-        self.missing.arrows = waiting;
+        for id in returned {
+            self.missing.arrows.remove(&id);
+        }
         Ok(())
     }
 
