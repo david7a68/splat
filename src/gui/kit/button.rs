@@ -28,7 +28,7 @@ enum Start {
 
 #[derive(IntoElement)]
 pub struct Button {
-    press: Press,
+    pub(super) press: Press,
     label: SharedString,
     /// The label is one glyph.
     glyph: bool,
@@ -181,6 +181,12 @@ impl Button {
         self.kind == Kind::Quiet
     }
 
+    /// The two looks of a page header.
+    pub(super) fn framed(mut self, framed: bool) -> Self {
+        self.kind = if framed { Kind::Secondary } else { Kind::Quiet };
+        self
+    }
+
     pub(super) fn at_text_edge(mut self) -> Self {
         if self.lead_in() > px(0.) {
             self.start = Start::Hanging;
@@ -270,6 +276,27 @@ impl Button {
             return px(0.);
         }
         self.padding() + self.icon.map_or(px(0.), |_| ICON_SLOT)
+    }
+}
+
+/// The same act as a row of a menu.
+impl From<Button> for super::MenuItem {
+    fn from(button: Button) -> Self {
+        let Press { id, name, hint, .. } = button.press;
+        let label = if button.glyph { &name } else { &button.label };
+        let mut item = Self::keyed(id.to_string(), label.clone())
+            .accessible_name(name)
+            .blocked(button.press.blocked);
+        if let Some(hint) = hint {
+            item = item.detail(hint);
+        }
+        if let Some(on) = button.selected {
+            item = item.checked(on);
+        }
+        match button.press.on_click {
+            Some(press) => item.on_click(move |event, window, cx| press(event, window, cx)),
+            None => item,
+        }
     }
 }
 

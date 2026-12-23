@@ -18,7 +18,7 @@ use crate::world::files::Note;
 use crate::world::reader::LogView;
 use crate::world::texts::{Place, TextState, TextView};
 use crate::world::{InlineField, Nav, Passage, Reader, edit, stories};
-pub(crate) use choices::{NEEDS_TYPE, creation_place, place_choices};
+pub(crate) use choices::{creation_place, new_place_choices, place_choices};
 pub(super) use connections::{connections, needs_column};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,

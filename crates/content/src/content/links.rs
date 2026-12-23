@@ -216,7 +216,7 @@ pub fn names_of(entry: &Entry) -> Vec<String> {
     names.extend(
         super::formats::aliases(entry)
             .iter()
-            .map(|alias| fold(alias.trim())),
+            .map(|alias| fold(alias)),
     );
     names.sort_unstable();
     names.dedup();
