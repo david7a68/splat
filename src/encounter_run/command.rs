@@ -102,8 +102,7 @@ impl Run {
         if let Some(step) = &edited {
             step.travel(&mut before, false);
         }
-        let results = self.save_results(&command);
-        let cast = self.cast_for_step(&command, &results);
+        let cast = self.replaced_cast(&command);
         let damage = rolling::damage_shares(&command);
         let mut next = before.clone();
         let (label, mut line) = self.stage(&mut next, command)?;
@@ -126,10 +125,6 @@ impl Run {
             ));
         }
         next.log.push(line.clone());
-        if turn {
-            next.roll_results.clear();
-        }
-        next.roll_results.extend(results);
         next.take_damage(damage);
 
         let file = match &edited {
@@ -150,7 +145,7 @@ impl Run {
         self.unsaved = joins.is_none() || self.storage.is_none();
         let rolled = label.starts_with(RECHARGE_STEP);
         let started = before.phase == Phase::Running;
-        let cast_done = cast.as_ref().map(|cast| cast.number);
+        let replaced = cast.is_some();
         let step = Step::between(before, next.clone());
         self.install(next);
         self.undone.clear();
@@ -161,11 +156,11 @@ impl Run {
             file,
             ..step
         });
-        (self.dock.reroll, self.dock.offer) = (None, None);
+        self.dock.reroll = None;
         self.error = None;
         self.notice = (rolled || !(turns.is_empty() || arrival)).then_some(line);
-        if let Some(applied) = cast_done {
-            self.end_cast(applied);
+        if replaced {
+            self.end_cast(None);
         }
         if started && self.ended() {
             self.page.show(Panel::Log);

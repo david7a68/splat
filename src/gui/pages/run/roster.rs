@@ -213,8 +213,10 @@ pub(super) fn perception(p: &Participant) -> Option<i64> {
     })
 }
 
-pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div {
+pub(super) fn life(run: &Run, index: usize, scale: RunScale) -> gpui::Div {
     let c = colors();
+    let p = &run.rows()[index];
+    let current = run.current() == Some(index);
     let state = hp_state(p.hp(), p.max_hp);
     let hp_type = if current || kit::hp::emphasize(state) {
         Type::NumeralLarge
@@ -245,7 +247,19 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
                 )
                 .when(p.temporary_hp > 0, |line| {
                     line.child(kit::hp::temp(p.temporary_hp).ml(theme::XS))
-                }),
+                })
+                .children(run.hp_change(index).map(|change| {
+                    let color = match change < 0 {
+                        true => c.result.error,
+                        false => c.result.success,
+                    };
+                    let words = crate::design::signed(change);
+                    let text = kit::text(Type::Numeral, color, words.clone())
+                        .text_size(px(scale.hp * 0.8))
+                        .line_height(px(scale.hp))
+                        .ml(theme::S);
+                    kit::target(text, format!("{words} HP for {}", p.shown_name()))
+                })),
         )
         .child(bar)
 }
@@ -627,9 +641,7 @@ fn read_rule(
     if let Some(run) = root.app.encounters.run_mut() {
         if let Some(rule) = condition_rule(run, name) {
             let _ = root.app.open_entry_file(&rule);
-            if let Some(handle) = &root.pages.lookup.panel_focus {
-                window.focus(handle, cx);
-            }
+            crate::gui::pages::lookup::focus_reader(root, window, cx);
         } else {
             run.conditions_for(index);
         }
@@ -825,11 +837,8 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
 fn badge(run: &Run, index: usize, words: String) -> impl IntoElement {
     let p = &run.rows()[index];
     let line = kit::text::one_line(Type::Small, colors().accent, words.clone());
-    let (name, hover) = match run.row_badge_detail(index) {
-        Some(detail) => (detail.clone(), format!("{words}\n{detail}")),
-        None => (format!("{} · {words}", p.shown_name()), words),
-    };
-    let badge = super::cut(named(format!("run-row-roll-{}", p.key)), line, hover);
+    let name = format!("{} · {words}", p.shown_name());
+    let badge = super::cut(named(format!("run-row-roll-{}", p.key)), line, words);
     kit::named_target(badge, gpui::Role::Label, name)
 }
 
@@ -898,7 +907,7 @@ fn row(
             div()
                 .w(px(plan.hp))
                 .flex_none()
-                .child(life(p, scale, current)),
+                .child(life(run, index, scale)),
         );
 
     let result = row_result(run, index);
@@ -953,7 +962,7 @@ fn row(
     if live {
         let words = if run.save_caster().is_some() && run.is_target(index) {
             "Click to take it out of the targets."
-        } else if run.armed().is_some() {
+        } else if run.aims(index) {
             "Click to use the armed action on it. Shift+click: advantage. Ctrl+click: disadvantage."
         } else {
             "Ctrl+click adds it to the targets, or takes it back."
@@ -995,8 +1004,12 @@ fn row(
     }
     let menu_id = row_menu_id(&p.key);
     let opener = menu_id.clone();
+    let pointer = match run.aims(index) {
+        true => gpui::CursorStyle::Crosshair,
+        false => gpui::CursorStyle::PointingHand,
+    };
     let row = row
-        .cursor_pointer()
+        .cursor(pointer)
         .aria_selected(selected)
         .on_click(on_row(cx, p, |root, index, window, cx| {
             let keys = window.modifiers();

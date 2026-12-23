@@ -2,6 +2,8 @@
 use crate::state_context::StateContext;
 #[path = "encounter_run/ad_hoc.rs"]
 pub mod ad_hoc;
+#[path = "encounter_run/attack.rs"]
+pub mod attack;
 #[path = "encounter_run/dock.rs"]
 pub mod dock;
 pub use splat_campaign::encounter_run::effect;

@@ -2517,21 +2517,34 @@ save it added.
 Rolls in a fight are one state (`Dock` in `src/encounter_run/rolling.rs`): the armed action, each target's save,
 share and badge, and Amount.
 
-**Arm and aim.** Press an action's name, or Ctrl+1 to Ctrl+9, to arm it. A press on an underlined number rolls
-only that number. Click a target to attack it, with Shift for advantage and Ctrl for disadvantage. Escape,
-`Stop` or another action ends it. So do a conflict review and an Undo that removes one of its rows, and the
-notice says so. A party member's own attack shows `Player rolls · type the damage`, with `Roll for them`.
+**Arm and aim.** Press an action's name, or Ctrl+1 to Ctrl+9, to arm it for one attack. A press on an
+underlined number rolls only that number. Each row then shows the chance to hit it, and the pointer over it is a
+cross. Click a target to attack it, with Shift for advantage and Ctrl for disadvantage. Escape, `Stop` or
+another action ends it. So do a conflict review and an Undo that removes one of its rows, and the notice says so.
+A party member's own attack asks for the damage, with `Roll for them`.
 
-**An attack.** Show the roll against AC and the damage as a plain comparison (`17 vs AC 13 · 10 damage`), with
-no hit or miss verdict. A total that meets a known AC and a natural 20 fill Amount. In doubt the badge says
-`if it hits, 10 damage`, and `10 damage if it hits` (`I`) puts it in Amount. The offer ends with the next step,
-roll, target or edit. Enter does not attack the same target again; Shift+F10 can.
+**An attack.** The verdict is the largest text of the panel, so that the DM can read it from a metre away, and
+the total and the damage stand beside it: `Hit · 17 vs AC 13 · 10 damage`. It takes the place of the action's
+help and moves nothing. A natural 20 always hits and a natural 1 always misses, and it says so in place of the
+total. With no known AC, the total is the largest text and there is no verdict. A hit, and a total with no
+verdict, put the damage in Amount. `Make it a miss` (`M`) and `Make it a hit` (`I`) are the DM's ruling: one
+press changes the verdict and takes the damage away or gives it back.
+
+**One key goes on.** Enter does the next step: it rolls against the keyboard's row, rolls a save's damage,
+applies the damage, and ends a miss. The button that does the same shows `Enter`. When the attack is applied or
+missed, its action is no longer armed, so a click only shows a creature and no key deals the damage twice.
+`Bite again` arms it for the next attack of a Multiattack, and the keyboard starts at the same target.
+
+**After the damage.** The row and the panel show the change (`−10`) beside the new HP until the next step or
+Undo. No roll and no save result stays beside a number that it did not make.
 
 **A save.** Click each target, the caster too. A creature with a modifier rolls at once. A player or a creature
 without one shows `Save needed`, and the row's menu records the result. A made save takes half or nothing by the
 spell's rule. `Roll damage` rolls once for all targets, and `Reroll damage` keeps the marks. Each row shows its
-own share, and Enter applies them all. Damage waits while a target still needs a save. Undo of that step arms
-the save again as it stood.
+own share, and Enter applies them all. Damage waits while a target still needs a save.
+
+**Undo of the damage** gives an attack or a save back as it stood before the step: its rolls, its targets, the
+number in Amount, and a spell that has not started.
 
 **Defences.** When the target's stat block names the damage type, the row's menu offers the changed number
 (`Use 6 in Amount`, or `Use 6 for this target` in a save). When words limit the defence, the menu gives both

@@ -363,7 +363,6 @@ impl Run {
         let step = Step::between(before, self.state.clone());
         self.undone.clear();
         self.push_step(Step { label, ..step });
-        self.dock.offer = None;
     }
 
     /// End the steps that touched these rows. A step ends as a whole, and so does an older one

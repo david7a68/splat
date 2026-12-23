@@ -1,0 +1,203 @@
+//! One attack: its target, its roll, whether it hits, and what Enter does next.
+use super::rolling::damage_of;
+use super::{FocusTarget, Run};
+use crate::rolls::{self, ArmedAction, Mode, Outcome};
+
+/// One press of an action makes one attack. A save stays at `Aim` until its damage is applied.
+#[derive(Clone, Debug, Default)]
+pub(super) enum Stage {
+    /// A click on a row makes it the target.
+    #[default]
+    Aim,
+    Rolled(Strike),
+    /// Its damage is applied, or it has none. The panel keeps the card and the target.
+    Done,
+}
+
+/// The attack on one row, from its roll until its damage is applied.
+#[derive(Clone, Debug, Default)]
+pub struct Strike {
+    pub(super) row: usize,
+    /// How the DM clicked the row, for a player's attack that Splat rolls later.
+    pub(super) mode: Option<Mode>,
+    /// None: Splat does not know the armor class, or the player rolls.
+    pub hit: Option<bool>,
+    /// What the verdict comes from. None: the player rolls.
+    pub total: Option<String>,
+    pub detail: String,
+    pub(super) damage: Option<i64>,
+    pub(super) kinds: Vec<(i64, Option<String>)>,
+    /// The number that it deals, in Amount or waiting on its row.
+    pub(super) number: Option<u64>,
+}
+
+impl Strike {
+    /// The verdict, then the total that it comes from.
+    pub fn words(&self) -> Vec<&str> {
+        let verdict = self.hit.map(|hit| if hit { "Hit" } else { "Miss" });
+        verdict.into_iter().chain(self.total.as_deref()).collect()
+    }
+
+    /// The DM types its damage: Splat did not roll it.
+    pub fn typed(&self) -> bool {
+        self.total.is_none() && self.hit != Some(false)
+    }
+}
+
+/// What Enter does. The button that does the same shows the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Enter {
+    Apply,
+    Target(usize),
+    RollDamage,
+    /// The attack deals nothing.
+    Pass,
+}
+
+impl Run {
+    pub fn strike(&self) -> Option<&Strike> {
+        match &self.armed()?.stage {
+            Stage::Rolled(strike) => Some(strike),
+            _ => None,
+        }
+    }
+
+    fn strike_mut(&mut self) -> Option<&mut Strike> {
+        match &mut self.dock.armed.as_mut()?.stage {
+            Stage::Rolled(strike) => Some(strike),
+            _ => None,
+        }
+    }
+
+    /// The chance to reroll a die goes with the roll that was on screen.
+    pub(super) fn set_stage(&mut self, stage: Stage) {
+        if let Some(armed) = &mut self.dock.armed {
+            (armed.stage, self.dock.reroll) = (stage, None);
+        }
+    }
+
+    /// Another row ends an attack that is rolled or done.
+    pub(super) fn leave_strike(&mut self, row: usize) {
+        self.dock.armed.take_if(|armed| match &armed.stage {
+            Stage::Aim => false,
+            Stage::Rolled(strike) => strike.row != row,
+            Stage::Done => true,
+        });
+    }
+
+    /// Whether a click on the row makes it a target of the armed action.
+    pub fn aims(&self, row: usize) -> bool {
+        self.armed()
+            .is_some_and(|armed| armed.aims() && armed.can_target(row))
+    }
+
+    /// The attack goes to `row`. What an earlier roll of it gave the row goes.
+    pub(super) fn show_attack(&mut self, row: usize, outcome: &Outcome) {
+        let old = self.strike().filter(|strike| strike.row == row);
+        self.end_number(old.and_then(|strike| strike.number));
+        self.aim(row);
+        let armor = self.rows()[row].armor_class;
+        let first = outcome.first.as_ref();
+        // A natural 20 or 1 decides alone, whatever the total is.
+        let total = first.map(|first| match (first.natural_words(), armor) {
+            (Some(natural), _) => natural.to_owned(),
+            (None, Some(armor)) => format!("{} vs AC {armor}", first.total),
+            (None, None) => format!("{} to hit", first.total),
+        });
+        let hit = first.and_then(|first| match first.natural {
+            Some(20) => Some(true),
+            Some(1) => Some(false),
+            _ => armor.map(|armor| first.total >= armor),
+        });
+        let parts = rolls::plain::outcome_parts(outcome).into_iter();
+        let hovers = parts.filter_map(|part| Some(format!("{}: {}", part.words, part.hover?)));
+        let damage = outcome.damage.as_ref();
+        let dealt = damage.map(|damage| damage.total.max(0));
+        self.set_stage(Stage::Rolled(Strike {
+            row,
+            hit,
+            total,
+            detail: hovers.collect::<Vec<_>>().join("\n"),
+            damage: dealt,
+            kinds: damage.map_or_else(Vec::new, |damage| damage.by_kind.clone()),
+            ..Strike::default()
+        }));
+        if hit != Some(false) {
+            self.deal(dealt);
+        }
+    }
+
+    /// The attack deals this number, and no more the one before.
+    pub(super) fn deal(&mut self, damage: Option<i64>) {
+        self.end_number(self.strike().and_then(|strike| strike.number));
+        let number = damage.map(|damage| self.begin_number(damage.to_string(), false));
+        self.dock.refused = None;
+        if let Some(strike) = self.strike_mut() {
+            strike.number = number;
+        }
+    }
+
+    /// The DM says if the attack hits. Its damage comes or goes with the verdict.
+    pub fn make_it(&mut self, hit: bool) {
+        let Some(strike) = self.strike().filter(|strike| strike.hit != Some(hit)) else {
+            return;
+        };
+        let damage = strike.damage.filter(|_| hit);
+        let held = self.held().map(|number| number.id);
+        if !hit {
+            self.end_number(held);
+        }
+        if !hit || held.is_none() {
+            self.deal(damage);
+        }
+        if let Some(strike) = self.strike_mut() {
+            strike.hit = Some(hit);
+        }
+        self.page.focus = Some(FocusTarget::Amount);
+    }
+
+    pub fn enter_does(&self) -> Option<Enter> {
+        if !self.amount().is_empty() {
+            return Some(Enter::Apply);
+        }
+        let armed = self.armed()?;
+        if let Some(strike) = self.strike() {
+            return (!strike.typed()).then_some(Enter::Pass);
+        }
+        if armed.saves() && !self.targets().is_empty() {
+            let rolls = !damage_of(&armed.link).is_empty() && !self.rolled_damage();
+            return rolls.then_some(Enter::RollDamage);
+        }
+        let row = self.key_row();
+        (row != armed.actor).then_some(Enter::Target(row))
+    }
+
+    pub fn enter(&mut self) {
+        match self.enter_does() {
+            Some(Enter::Apply) => self.use_amount(None),
+            Some(Enter::Target(row)) => {
+                self.target(row, None);
+            }
+            Some(Enter::RollDamage) => self.armed_action(ArmedAction::RollDamage),
+            Some(Enter::Pass) => self.set_stage(Stage::Done),
+            None => {}
+        }
+    }
+
+    /// The action that is done, for the next attack of a Multiattack: its words, and its
+    /// number on the card.
+    pub fn again(&self) -> Option<(String, Option<usize>)> {
+        let armed = self.dock.armed.as_ref().filter(|armed| armed.done())?;
+        let mut chips = self.chips(armed.actor).into_iter().take(9);
+        let at = chips.position(|chip| armed.is_from(&chip));
+        let words = format!("{} again", rolls::link_label(&armed.link));
+        Some((words, at.map(|at| at + 1)))
+    }
+
+    pub fn repeat(&mut self) {
+        if let Some(armed) = self.dock.armed.clone().filter(|armed| armed.done()) {
+            let (actor, occurrence) = (armed.actor, armed.occurrence);
+            self.arm(actor, armed.link, occurrence, Mode::Normal, false);
+        }
+    }
+}

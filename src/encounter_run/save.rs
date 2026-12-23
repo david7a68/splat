@@ -291,8 +291,11 @@ impl Run {
         if self.steps.len() == UNDO_LIMIT {
             self.steps.remove(0);
         }
-        step.id = self.next_step;
-        self.next_step += 1;
+        // A step that Redo brings back is the same step.
+        if step.id == 0 {
+            self.next_step += 1;
+            step.id = self.next_step;
+        }
         self.added.clear();
         self.steps.push(step);
         self.dm_steps += 1;
@@ -335,14 +338,15 @@ impl Run {
         let turn = step.label == NEXT_STEP;
         let there = Step { file, ..step };
         self.notice = None;
-        self.dock.offer = None;
         self.waiting = None;
         if forward {
             self.numbers.retain(|it| !there.numbers.contains(it));
             self.undone.pop();
-            let cast = there.cast.as_ref().map(|cast| cast.number);
+            let cast = there.cast.clone();
             self.push_step(there);
-            if let Some(applied) = cast {
+            if let Some(cast) = cast {
+                let applied = cast.number;
+                self.resume_cast(cast);
                 self.end_cast(applied);
             }
         } else {

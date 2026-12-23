@@ -138,6 +138,11 @@ impl Run {
         self.held().map_or("", |number| &number.words)
     }
 
+    /// What the number in Amount does: `14 damage`.
+    pub fn pending_words(&self) -> Option<String> {
+        self.held().map(|number| amount_words(&number.words))
+    }
+
     pub fn amount_typed(&self) -> bool {
         self.held().is_some_and(|number| number.typed)
     }
@@ -351,11 +356,7 @@ impl Run {
     pub(super) fn settle_numbers(&mut self, mut numbers: Vec<Number>, share: Share) {
         numbers.retain(|number| self.numbers.contains(number));
         if share != Share::Zero && !numbers.is_empty() {
-            // The action on screen goes on: this step is not its step.
-            let (held, offer) = (self.dock.held.take(), self.dock.offer.take());
-            let done = self.apply_numbers(&numbers, None, share);
-            (self.dock.held, self.dock.offer) = (held, offer);
-            if let Err(reason) = done {
+            if let Err(reason) = self.apply_numbers(&numbers, None, share) {
                 self.error = Some(reason);
                 return;
             }
@@ -427,29 +428,39 @@ impl Run {
         if !words.trim().is_empty() {
             self.begin_number(words, true);
         }
-        (self.dock.refused, self.dock.offer) = (None, None);
+        self.dock.refused = None;
     }
 
     pub fn use_amount(&mut self, press: Option<Act>) {
         let Some(number) = self.held().cloned() else {
             return;
         };
-        if let Err(reason) = self.spend_amount(press) {
-            self.dock.refused = Some((number.words, reason));
-            self.page.focus = Some(FocusTarget::Amount);
-            return;
-        }
-        // Undo arms a save again, with its number.
-        if let Some(step) = self.steps.last_mut().filter(|step| step.cast.is_some()) {
-            step.numbers = vec![number.clone()];
-        }
+        let cast = self.cast_now();
+        let target = self.page.selected;
+        let deals = self.armed().is_some_and(|armed| armed.can_target(target));
+        let act = match self.spend_amount(press) {
+            Ok(act) => act,
+            Err(reason) => {
+                self.dock.refused = Some((number.words, reason));
+                self.page.focus = Some(FocusTarget::Amount);
+                return;
+            }
+        };
         self.dock.refused = None;
-        self.end_number(Some(number.id));
+        // Its damage ends the armed action. Undo gives the action back, with its number.
+        if deals && act == Act::Damage {
+            self.end_cast(Some(number.id));
+            if let Some(step) = self.steps.last_mut() {
+                (step.cast, step.numbers) = (Some(cast), vec![number]);
+            }
+        } else {
+            self.end_number(Some(number.id));
+        }
         self.clear_targets();
         self.follow_with_keyboard();
     }
 
-    fn spend_amount(&mut self, press: Option<Act>) -> Result<(), String> {
+    fn spend_amount(&mut self, press: Option<Act>) -> Result<Act, String> {
         let (act, _) = Amount::read(self.amount())?.act(press)?;
         if self.targets().is_empty() {
             return Err("Choose a target first.".into());
@@ -457,7 +468,8 @@ impl Run {
         if let Some(reason) = self.pending_save().filter(|_| act == Act::Damage) {
             return Err(reason);
         }
-        self.apply_numbers(&self.amount_shares(press), press, Share::Full)
+        self.apply_numbers(&self.amount_shares(press), press, Share::Full)?;
+        Ok(act)
     }
 
     pub fn amount_refusal(&self) -> Option<&str> {
@@ -612,14 +624,6 @@ mod tests {
         assert_eq!(run.amount_shares(None)[0].words, "4");
         run.toggle_target(0);
         assert!(run.takes_half(1) && !run.takes_half(0) && run.amount() == "9");
-        // An offer belongs to its own row.
-        run.edit_amount(String::new());
-        run.select(0);
-        run.offer_for_test(6);
-        run.take_hit_offer();
-        assert_eq!(run.amount(), "6");
-        run.select(2);
-        assert_eq!(run.amount(), "");
     }
 
     /// A second hit stays a second hit, with its own save, and one step applies both.
