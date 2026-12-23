@@ -72,9 +72,10 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
         }))
         .discard_words("Discard creature changes")
         .on_discard(close(cx));
-    let done = (!changed).then(|| {
-        kit::Button::quiet("creature-done", "Done")
-            .name("Done with this creature")
+    let back = (!changed).then(|| {
+        kit::Button::quiet("creature-done", "Participants")
+            .icon(icons::HISTORY_BACK)
+            .name("Back to participants")
             .density(Density::Read)
             .on_click(close(cx))
     });
@@ -82,7 +83,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
     let title = kit::h_flex()
         .min_h(Density::Read.control())
         .child(div().flex_1().child(title))
-        .children(done);
+        .children(back);
     let key = form.path.clone();
     let mut pane = kit::Pane::new(name_id(format!("creature-pane:{key}")))
         .flush()
@@ -224,7 +225,7 @@ pub(super) fn disk(
         .child(choices);
     if !disk.differences.is_empty() {
         let c = colors();
-        let title = kit::text::group_label("Changes to your draft", 0);
+        let title = kit::text::group_label("What differs", 0);
         let row = |(label, words): &(String, String)| {
             let label = kit::text(Type::Strong, c.text, label.clone());
             let words = kit::text(Type::Body, c.text, words.clone());
