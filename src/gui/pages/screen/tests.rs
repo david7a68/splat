@@ -379,7 +379,7 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
 /// Tab from the tile of the key `tile` to its control `name`.
 fn tab_to(shell: &mut Shell, tile: &str, name: &str) {
     shell.press(tile);
-    for _ in 0..8 {
+    for _ in 0..32 {
         shell.press("tab");
         let focused = crate::gui::kit::probe::focused().map(|(at, _)| at);
         if focused.is_some() && focused == shell.bounds(name) {

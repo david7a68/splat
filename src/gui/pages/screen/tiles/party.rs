@@ -293,12 +293,17 @@ fn foot(room: &mut Room) -> Option<AnyElement> {
             .name(whole)
             .hint(hint)
             .density(Density::Read)
+            .flush()
             .blocked(blocked.clone())
-            .on_click(room.on(move |root, _, window, cx| act(root, window, cx)))
+            .on_click(room.on(move |root, press: &gpui::ClickEvent, window, cx| {
+                // A double click is one rest.
+                if press.click_count() == 1 {
+                    act(root, window, cx);
+                }
+            }))
     });
-    let widths = buttons.iter().map(|button| button.width(room.window) + S);
-    let fits = widths.fold(px(0.), |sum, width| sum + width) <= room.width;
-    fits.then(|| kit::button::flush_line(buttons).into_any_element())
+    let [short, long] = buttons.each_ref().map(|button| button.width(room.window));
+    (short + S + long <= room.width).then(|| kit::button::flush_line(buttons).into_any_element())
 }
 
 /// Whether a tile of this size shows each player.
