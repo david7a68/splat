@@ -363,8 +363,8 @@ An entry kept as a tab of a tile on the DM screen until the DM closes it.
 _Avoid_: Bookmark, favourite.
 
 **Session plan**:
-The fights, groups and scenes a session's note lists under its plan, with what has happened so far. The note
-holds the plan, so that Obsidian sees it too.
+The scenes, fights and groups under the plan heading of a session's note, as the DM wrote them. The note holds
+the plan, so that Obsidian sees it too.
 
 **Rewards**:
 What the party received in a fight: its loot results and, where the notes use XP, its XP, as one block in the
@@ -388,7 +388,7 @@ from. A long rest the DM counts for starting HP starts everyone at full instead.
 sheet took from Party or the DM screen replaces that player's value until a later fight.
 
 **Party rest**:
-A short or long rest the DM takes in play, from the DM screen or the plan of the session being played.
+A short or long rest the DM takes in play, from the DM screen or **Events** of the session being played.
 It adds a Timeline event and a long rest counts for starting HP. With a connection it asks before
 sending the rest once to each eligible sheet on D&D Beyond. A rest for one player goes to that sheet
 only. Planning a rest adds a scene reminder. Recording a rest adds a historical event, with a separate

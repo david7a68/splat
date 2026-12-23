@@ -1,7 +1,7 @@
 //! Read-only content that a page shows in place of whole blocks of an editable note.
 use crate::design::memo::Revised;
-use crate::lookup::NoteFile;
-use gpui::{App, SharedString, Window};
+use crate::lookup::{NoteFile, card::Destination};
+use gpui::{AnyElement, App, FocusHandle, Pixels, SharedString, Window};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::ops::Range;
 use std::rc::Rc;
@@ -13,9 +13,6 @@ pub(crate) struct Preview {
 }
 
 pub(crate) enum PreviewContent {
-    Hidden,
-    EmptySection,
-    Summary(SharedString),
     Warning(SharedString),
     Embed {
         file: NoteFile,
@@ -28,7 +25,6 @@ pub(crate) enum PreviewContent {
 pub(crate) struct Previews {
     revision: BodyRevision,
     items: Revised<Arc<[Preview]>>,
-    input: Option<usize>,
     /// The words before it are in the page's own header.
     pub(crate) body_start: usize,
 }
@@ -38,7 +34,6 @@ impl PartialEq for Previews {
         self.revision == other.revision
             && self.body_start == other.body_start
             && self.items.revision() == other.items.revision()
-            && (self.input == other.input || self.open_section() == other.open_section())
     }
 }
 
@@ -47,7 +42,6 @@ impl Previews {
         Self {
             revision,
             items,
-            input: None,
             body_start: 0,
         }
     }
@@ -57,32 +51,39 @@ impl Previews {
         self
     }
 
-    pub(super) fn with_input(mut self, start: Option<usize>, len: usize) -> Self {
-        self.input = start.map(|at| at.min(len.saturating_sub(1)));
-        self
-    }
-
-    fn open_section(&self) -> Option<usize> {
-        let at = self.input?;
-        let next = self.items.partition_point(|item| item.range.end <= at);
-        let item = self.items.get(next)?;
-        (item.range.contains(&at) && matches!(item.content, PreviewContent::EmptySection))
-            .then_some(item.range.start)
-    }
-
-    pub(super) fn items(&self) -> impl Iterator<Item = &Preview> {
-        let open = self.open_section();
-        let items = self.items.iter();
-        items.filter(move |item| Some(item.range.start) != open)
+    pub(super) fn items(&self) -> &[Preview] {
+        &self.items
     }
 }
 
 pub(crate) type OnEmbed = Rc<dyn Fn(&NoteFile, &mut Window, &mut App)>;
 pub(crate) type EditEmbed = Rc<dyn Fn(Range<usize>, &mut Window, &mut App)>;
+/// A task as the note shows it.
+pub(crate) struct DrawnTask<'a> {
+    /// The start of its line in the note.
+    pub start: usize,
+    pub done: bool,
+    /// The DM's words, with no mark that Splat drew.
+    pub words: &'a str,
+    /// The place of each link in `words`, and where a press on it goes.
+    pub links: Vec<(Range<usize>, Destination)>,
+    /// The keyboard stop for a control at its end.
+    pub focus: FocusHandle,
+}
+
+/// What the page puts at the end of a task's first line.
+pub(crate) enum AtEnd {
+    Control(AnyElement),
+    /// Free space of this width. It belongs to the line: a press there moves the caret.
+    Room(Pixels),
+}
+
+pub(crate) type TaskEnd = Rc<dyn Fn(&DrawnTask, &mut Window, &mut App) -> Option<AtEnd>>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Visual {
     pub previews: Option<Previews>,
+    pub task_end: Option<TaskEnd>,
     pub on_embed: Option<OnEmbed>,
     pub edit_embed: Option<EditEmbed>,
     pub on_destination: Option<super::OnNote>,

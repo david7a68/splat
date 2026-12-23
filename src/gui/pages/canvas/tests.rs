@@ -2,7 +2,7 @@
 use crate::canvas::Board;
 use crate::fixtures::Seed;
 use crate::gui::harness::{MouseInput, Shell, layout, pointer};
-use crate::gui::kit::probe::{Query, whole_targets, whole_targets_where};
+use crate::gui::kit::probe::{self, Query, whole_targets, whole_targets_where};
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
 };
@@ -201,6 +201,215 @@ fn canvas_layout() {
 }
 
 #[test]
+fn obsidian_canvas_layout() {
+    let views = layout(
+        "world-canvas-obsidian",
+        Seed::World,
+        |shell| {
+            let map = image::RgbImage::from_fn(240, 160, |x, y| {
+                let river = 120.0 + 36.0 * (y as f32 / 32.0).sin();
+                let bank = (x as f32 - river).abs();
+                image::Rgb(if bank < 10.0 {
+                    [87u8, 133, 157]
+                } else if bank < 14.0 {
+                    [220, 191, 139]
+                } else {
+                    [109, 132, 97]
+                })
+            });
+            let folder = shell.campaign().path;
+            map.save(folder.join("River.png")).unwrap();
+            fs::create_dir_all(folder.join("Old")).unwrap();
+            map.save(folder.join("Old/Canal.png")).unwrap();
+            let mut nodes = vec![
+                json!({"id":"bank","type":"group","label":"North bank","color":"4","x":0,"y":0,"width":680,"height":360}),
+                json!({"id":"tide","type":"text","text":"The tide turns at midnight.","color":"#db9d6a","x":20,"y":48,"width":260,"height":90}),
+                json!({"id":"map","type":"file","file":"River.png","x":400,"y":48,"width":240,"height":160}),
+                json!({"id":"url","type":"link","url":"https://example.org/river","x":20,"y":168,"width":260,"height":64}),
+                json!({"id":"here","type":"file","file":"Setting.md","x":20,"y":268,"width":250,"height":60}),
+                json!({"id":"there","type":"file","file":"Powers/Verori.md","x":360,"y":268,"width":250,"height":60}),
+            ];
+            for (text, x, y) in [
+                ("South bank", 0, 660),
+                ("The ford", 1120, 0),
+                ("A ruined mill", 0, 1200),
+                ("A path east", 2050, 0),
+            ] {
+                nodes.push(json!({"id":text, "type":"text","text":text,"x":x,"y":y,"width":200,"height":80}));
+            }
+            let edges = json!([
+                {"id":"cross","fromNode":"here","toNode":"there"},
+                {"id":"read","fromNode":"tide","toNode":"map"}
+            ]);
+            write(
+                shell,
+                BOARD,
+                &json!({"nodes":nodes,"edges":edges}).to_string(),
+            );
+            shell.reload_index(None);
+            shell.click_through(&["World", "Canvases"]);
+            shell.wait(SECOND);
+        },
+        |shell| {
+            let area = shell.expect_unclipped("Canvas area");
+            let note = shell
+                .expect_unclipped("Canvas card Setting")
+                .dilate(FOCUS_WIDTH);
+            assert!(
+                note.size == gpui::size(px(250.), px(60.))
+                    && shell.has_text(|text| text.contains("The tide turns at midnight."))
+                    && shell.has_text(|text| text.contains("North bank"))
+                    && shell.bounds("River.png").is_some()
+                    && shell.bounds("https://example.org/river").is_some(),
+                "the imported items and the small file card share the board at their own sizes: {note:?}"
+            );
+            let count = whole_targets("Canvas item ", area);
+            shell.click("Overview");
+            shell.capture_step("world-canvas-obsidian__overview");
+            if shell.size() == gpui::size(px(960.), px(640.)) {
+                shell.click("Overview");
+                shell.click("Card Setting");
+                shell.press("shift-f10");
+                shell.capture("world-canvas-obsidian__compact-menu__960x640");
+                assert!(
+                    shell.has_target("Edit label · Verori")
+                        && shell.has_target("Remove arrow · Verori"),
+                    "a short card keeps both arrow actions in its menu"
+                );
+                shell.press("escape");
+                let mut doc: serde_json::Value = serde_json::from_str(&read(shell, BOARD)).unwrap();
+                let nodes = &mut doc["nodes"];
+                nodes[0]["background"] = json!("Canal.png");
+                nodes[1]["text"] = json!(format!(
+                    "{}The ferry leaves.",
+                    "Wait for the tide.\n".repeat(12)
+                ));
+                nodes[2]["file"] = json!("Canal.png");
+                nodes[4]["height"] = json!(160);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                assert!(
+                    shell.has_text(|text| text.contains("Image not found: Canal.png"))
+                        && !shell.has_target("Canal.png"),
+                    "a picture in another folder cannot replace a missing picture"
+                );
+                shell.click("Card Setting");
+                shell.press("ctrl-alt-up ctrl-alt-up");
+                assert_eq!(
+                    selected(shell).as_deref(),
+                    Some("tide"),
+                    "navigation continues through a web card"
+                );
+                let before = shell.expect_bounds("Canvas text tide", "the full passage");
+                shell.press("tab end");
+                let after = shell.expect_bounds("Canvas text tide", "the full passage");
+                let text = shell.expect_unclipped("Canvas item Wait for the tide.");
+                shell.capture("world-canvas-obsidian__reading__960x640");
+                assert!(
+                    before.bottom() > text.bottom()
+                        && after.bottom() <= text.bottom()
+                        && after.bottom() > text.top(),
+                    "the reading keys reveal the end of the imported text: {before:?} {after:?} {text:?}"
+                );
+                shell.click("Card Setting");
+                shell.press("enter");
+                assert!(
+                    shell.has_target("More actions for Setting")
+                        && !shell.has_target("Canvas note text"),
+                    "when the arrow takes the editor space Enter opens World"
+                );
+                shell.press("alt-left");
+                doc["edges"].as_array_mut().unwrap().remove(0);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                shell.click("Card Setting");
+                shell.press("enter");
+                assert!(
+                    shell.has_target("Canvas note text"),
+                    "without the arrow the same card fits the editor"
+                );
+                shell.press("escape");
+                let examined = |shell: &mut Shell| {
+                    shell.read(|root| root.pages.canvas.tab().unwrap().view.examined())
+                };
+                doc["nodes"][0]["width"] = json!(50000);
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                let before = examined(shell);
+                for i in 0..100 {
+                    doc["nodes"].as_array_mut().unwrap().push(json!({
+                        "id":format!("far{i}"), "type":"text", "text":"Far away", "x": 4000+300*i,
+                        "y":0, "width":200, "height":80
+                    }));
+                }
+                write(shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                assert!(
+                    before > 1
+                        && before == examined(shell)
+                        && shell.read(|root| super::board(root).unwrap().cards().len()) == 110,
+                    "a large group does not add distant cards to the view search: {before} {}",
+                    examined(shell)
+                );
+            }
+            count
+        },
+    );
+    assert!(
+        views.minimum < views.narrow
+            && views.narrow < views.desktop
+            && views.desktop < views.tall
+            && views.tall < views.full_4k,
+        "extra height and width each reveal more imported cards: {views:?}"
+    );
+}
+
+#[test]
+fn note_actions_at_both_card_sizes() {
+    let mut shell = world("canvas-note-actions", 960., 640.);
+    let mut doc: serde_json::Value = serde_json::from_str(&read(&mut shell, BOARD)).unwrap();
+    for session in [false, true] {
+        if session {
+            new_session_on_page(&mut shell, "The last ferry");
+            shell.choose_menu("Left panel view", "Canvas");
+        }
+        for (width, height) in [(276, 280), (140, 60)] {
+            for (file, title) in [(MARA, "Card Mara Venn"), ("Gone.md", "Card Gone.md")] {
+                let present = file == MARA;
+                let node = &mut doc["nodes"][0];
+                node["width"] = json!(width);
+                node["height"] = json!(height);
+                node["file"] = json!(file);
+                write(&mut shell, BOARD, &doc.to_string());
+                shell.focus_window_again();
+                shell.right_click(title);
+                if session && width == 140 {
+                    shell.capture(if present {
+                        "session-canvas__insert-menu__960x640"
+                    } else {
+                        "session-canvas__reconnect-menu__960x640"
+                    });
+                }
+                let has = |name| Query::menu(name).starting().is_some();
+                assert!(
+                    has("Open in World") == present
+                        && has("Insert link") == (session && present)
+                        && has("Reconnect") != present
+                        && has("Remove from canvas")
+                        && has("Edit label · Goes home?")
+                        && has("Remove arrow · Goes home?")
+                        && shell.has_target("Copy note")
+                        && shell.has_target("Copy note link")
+                        && shell.has_target("Copy note file"),
+                    "the card menu keeps every action: session {session}, width {width}, {file}"
+                );
+                shell.press("escape");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_session_draft_beside_the_canvas() {
     let mut shell = Shell::sized("session-canvas-prep", Seed::Campaign, 1920., 1080.);
     new_session_on_page(&mut shell, "The crossing");
@@ -255,9 +464,20 @@ fn a_session_draft_beside_the_canvas() {
     assert_eq!(read(&mut shell, BOARD), original, "one Undo for the move");
     shell.press("right");
     assert_eq!(board(&mut shell).card("mara").unwrap().x, 16);
+    shell.press("enter ctrl-end");
+    shell.type_text(" At dusk.");
+    let edited = edited.replace("Nell has the ledger.", "Nell has the ledger. At dusk.");
     shell.type_in("Change Place", "Fallow Reach");
     shell.press("enter");
+    let closed = !shell.has_target("Canvas note text");
+    shell.press("enter");
+    let reopened = shell.has_target("Canvas note text");
+    shell.press("ctrl-s escape");
     let home = read(&mut shell, MARA);
+    assert!(
+        closed && reopened && !shell.has_target("Canvas note text") && home.contains("At dusk."),
+        "after Place, Enter reopens the draft and Escape closes it: {closed} {reopened} {home}"
+    );
     assert!(home.contains("Fallow Reach]]'\nsplat_home: "));
 
     // Neither Undo belongs to another campaign with a canvas of the same name.
@@ -281,7 +501,11 @@ fn a_session_draft_beside_the_canvas() {
     assert_eq!(read(&mut shell, BOARD), original);
     assert_eq!(read(&mut shell, MARA), home, "Place stays");
     shell.click("Undo change to Place");
-    assert_eq!(read(&mut shell, MARA), edited);
+    assert_eq!(
+        read(&mut shell, MARA),
+        edited,
+        "Undo Place keeps the edited prose"
+    );
 }
 
 #[test]
@@ -461,6 +685,111 @@ fn a_double_click_places_a_card() {
 }
 
 #[test]
+fn canvas_selection_keyboard_and_file() {
+    use crate::gui::pages::sessions::note::visible_editor;
+    let mut shell = world("canvas-selection", 1920., 1080.);
+    new_session_on_page(&mut shell, "The crossing");
+    shell.choose_menu("Left panel view", "Canvas");
+    let original = read(&mut shell, BOARD);
+    let mut removed: serde_json::Value = serde_json::from_str(&original).unwrap();
+    removed["nodes"].as_array_mut().unwrap().remove(0);
+    removed["edges"] = json!([]);
+    // The fixture writes each node on one line. Removal preserves those bytes.
+    let removed = format!(
+        "{{\n  \"edges\": [],\n  \"nodes\": {}\n}}\n",
+        removed["nodes"]
+    );
+    let focused = |shell: &mut Shell| {
+        if shell.read_root_window(|root, window, cx| {
+            visible_editor(root).is_some_and(|editor| editor.focused(window, cx))
+        }) {
+            return "draft";
+        }
+        for (title, place) in [
+            ("Canvas area", "board"),
+            ("Card Mara Venn", "chosen"),
+            ("Card Fallow Reach", "other"),
+        ] {
+            if let Some(bounds) = shell.bounds(title)
+                && probe::focused().is_some_and(|(at, _)| at == bounds)
+            {
+                return place;
+            }
+        }
+        "elsewhere"
+    };
+    let mut errors = Vec::new();
+    for place in ["chosen", "other", "board", "draft"] {
+        for act in ["delete", "escape", "click", "wobble", "refresh", "pan"] {
+            shell.click("Card Mara Venn");
+            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(9.));
+            if matches!(place, "other" | "board") {
+                // At the left limit a pan puts the keyboard on the board without scrolling.
+                shell.drag(gap, gap + point(px(12.), px(0.)));
+                if place == "other" {
+                    shell.press("tab");
+                }
+            } else if place == "draft" {
+                shell.click("Note text");
+            }
+            assert_eq!(
+                (selected(&mut shell).as_deref(), focused(&mut shell)),
+                (Some("mara"), place),
+                "setup for {act}"
+            );
+            let (selection, keyboard, file) = match act {
+                "click" | "wobble" => {
+                    let dx = if act == "click" { 0. } else { 1. };
+                    shell.drag(gap, gap + point(px(dx), px(0.)));
+                    (None, "board", &original)
+                }
+                "pan" => {
+                    shell.drag(gap, gap - point(px(12.), px(0.)));
+                    (Some("mara"), "board", &original)
+                }
+                "refresh" => {
+                    write(&mut shell, BOARD, &removed);
+                    shell.focus_window_again();
+                    (
+                        None,
+                        if place == "chosen" { "board" } else { place },
+                        &removed,
+                    )
+                }
+                key => {
+                    shell.press(key);
+                    match (key, place) {
+                        ("delete", "chosen") => (None, "board", &removed),
+                        ("escape", "chosen" | "other" | "board") => (None, "board", &original),
+                        _ => (Some("mara"), place, &original),
+                    }
+                }
+            };
+            let got = selected(&mut shell);
+            let focus = focused(&mut shell);
+            let saved = read(&mut shell, BOARD);
+            if got.as_deref() != selection || focus != keyboard || saved != *file {
+                errors.push(format!(
+                    "{place} / {act}: selection {got:?}, keyboard {focus}, file matches {}",
+                    saved == *file
+                ));
+            }
+            if saved != original {
+                write(&mut shell, BOARD, &original);
+                shell.focus_window_again();
+            }
+            if act == "pan" {
+                shell.drag(gap - point(px(12.), px(0.)), gap);
+            }
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "selection, keyboard and canvas file: {errors:#?}"
+    );
+}
+
+#[test]
 fn cards_and_arrows_by_key_and_menu() {
     let mut shell = world("world-canvas-navigation", 1200., 800.);
     let mut outside = board(&mut shell);
@@ -492,10 +821,65 @@ fn cards_and_arrows_by_key_and_menu() {
         shell.press(keys);
         let removed = board(&mut shell);
         assert!(removed.card("mara").is_none() && removed.edges().is_empty());
-        assert_eq!(selected(&mut shell).as_deref(), Some("reach"));
+        shell.press("delete");
+        assert!(
+            selected(&mut shell).is_none()
+                && board(&mut shell).card("reach").is_some()
+                && probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Canvas area")),
+            "a second Delete leaves the board unselected and the next card safe"
+        );
         assert_eq!(read(&mut shell, MARA), note);
+        if keys == "delete" {
+            shell.capture("world-canvas__removed__1200x800");
+        }
+        assert!(
+            shell.has_text(|text| text.contains("Removed “Mara Venn” and 2 arrows.")),
+            "the result names the card and counts the arrows"
+        );
         shell.press("ctrl-z");
-        assert_eq!(read(&mut shell, BOARD), original);
+        assert_eq!(
+            read(&mut shell, BOARD),
+            original,
+            "Undo restores the whole canvas"
+        );
+        if keys == "delete" {
+            shell.capture("world-canvas__restored__1200x800");
+        }
+    }
+    shell.click("Card Mara Venn");
+    shell.press("enter ctrl-end");
+    shell.type_text(" The lantern.");
+    let title = shell.expect_unclipped("Card Mara Venn");
+    for _ in 0..8 {
+        shell.press("shift-tab");
+        if probe::focused().is_some_and(|(at, _)| at == title) {
+            break;
+        }
+    }
+    let on_title = probe::focused().is_some_and(|(at, _)| at == title);
+    shell.press("escape");
+    let cleared = selected(&mut shell).is_none()
+        && !shell.has_target("Canvas note text")
+        && probe::focused().is_some_and(|(at, _)| Some(at) == probe::find("Canvas area"));
+    shell.right_click("Card Mara Venn");
+    shell.click("Copy note");
+    let copied = shell.clipboard_text().unwrap();
+    assert!(
+        on_title && cleared && copied.trim_end().ends_with("The lantern."),
+        "Escape on the title closes its editor and focuses the board, keeping the draft"
+    );
+    for blank in [true, false] {
+        shell.click("Card Mara Venn");
+        if blank {
+            let gap = shell.expect_unclipped("Card Mara Venn").origin + point(px(286.), px(0.));
+            shell.click_at(gap);
+        } else {
+            shell.press("escape");
+        }
+        assert!(
+            selected(&mut shell).is_none(),
+            "clear the selection, blank click = {blank}"
+        );
     }
     shell.click("Card Mara Venn");
     for (link, id) in [

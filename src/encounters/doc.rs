@@ -93,11 +93,7 @@ impl Row {
     }
 
     pub fn number(&self) -> u64 {
-        self.count.brings(if self.side.is_empty() {
-            ""
-        } else {
-            self.side_now("")
-        })
+        self.count.get()
     }
 
     pub(super) fn id_in(&self, catalogue: &Catalogue) -> Option<Uuid> {
@@ -140,7 +136,7 @@ impl Row {
     /// Whether another of `id` can count up this row instead of a new one.
     pub(super) fn takes_one_more(&self, id: Uuid, catalogue: &Catalogue) -> bool {
         self.plain()
-            && self.count.brings("") < content::encounter_group::MAX_COUNT
+            && self.number() < content::encounter_group::MAX_COUNT
             && self.id_in(catalogue) == Some(id)
     }
 }

@@ -35,7 +35,7 @@ impl Item {
         Self { at, text }
     }
 
-    pub fn nested_lines(&self) -> usize {
+    fn nested_lines(&self) -> usize {
         self.text.matches('\n').count()
     }
 
@@ -140,7 +140,7 @@ impl Sessions {
     ) -> Result<RowId, String> {
         let items = rows.list.iter();
         let mut items: Vec<_> = items
-            .filter_map(|row| row.id.as_ref().zip(row.item.as_ref()))
+            .filter_map(|row| Some((row.id.as_ref()?, &row.item)))
             .collect();
         items.dedup_by_key(|(_, item)| item.at);
         let place = |id| items.iter().position(|(other, _)| *other == id);

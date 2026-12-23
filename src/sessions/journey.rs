@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     saved_runs::SavedRuns,
-    sessions::{ActFault, NotShown, insert_in_plan},
+    sessions::{ActFault, NotShown, insert_in_plan, inserted_in, plan_section, said_of_plan},
     timeline::{self, Book, checks},
 };
 use std::sync::Arc;
@@ -59,7 +59,7 @@ fn plan_first(body: &str, line: &str, rows: &Rows) -> Result<String, NotShown> {
     };
     let at = first.line.start;
     words.insert_str(at, &format!("{line}\n"));
-    crate::sessions::inserted_in(&words, crate::sessions::PLAN, at..at + line.len())?;
+    inserted_in(&words, plan_section, at..at + line.len())?;
     Ok(words)
 }
 
@@ -168,6 +168,8 @@ impl Sessions {
         let note = note.filter(|note| self.gv_note_of(*note).is_some());
         let note = note.ok_or("Plan line not added. This journey’s session note is gone.")?;
         let line = plan_line(book, journey, chosen);
+        let name = &chosen.name;
+        let mut said = String::new();
         let mut there = false;
         let written = self.write_note(note, |body| {
             let rows = read(body, note, book.events(), files);
@@ -175,16 +177,16 @@ impl Sessions {
             if there {
                 return Err(ActFault::LineChanged);
             }
+            said = said_of_plan(body, format!("Added “{name}” to the plan."));
             Ok(plan_first(body, &line, &rows)?)
         });
         if there {
             return Ok(());
         }
         let undo = written.map_err(|fault| format!("Plan line not added. {}", fault.words()))?;
-        let name = &chosen.name;
         self.acts.done(
             road_key(journey),
-            format!("Added “{name}” to the plan."),
+            said,
             format!("Undo add {name}"),
             move |sessions| sessions.undo_write(note, &undo),
         );

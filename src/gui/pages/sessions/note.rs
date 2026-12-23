@@ -1,17 +1,16 @@
 //! The session's note saves a moment after the DM stops and at Ctrl+S. If the file
 //! changes on disk, show the draft beside the file (`grouped_draft_comparison`).
 use super::NoteView;
-use super::with_plan;
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::gui::{SplatRoot, kit, theme, theme::TypeFace as _};
-use crate::requests::Ask;
-use crate::sessions::page::{EmbedFrom, PreviewContent};
+use crate::gui::{SplatRoot, icons, kit, theme, theme::TypeFace as _};
+use crate::requests::{Ask, SceneLog};
+use crate::sessions::page::{EmbedFrom, PreviewContent, scene_logs};
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Window, div,
 };
 use splat_content_ui::note_editor::history::Snapshot;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -292,6 +291,8 @@ pub(super) fn render(
         super::super::world::repair_link(root, source, &handle, window, cx);
     }
     let revision = now.revision;
+    let logs = session.filter(|_| !in_panel);
+    let logs = logs.and_then(|session| log_ends(root, session, &id, cx));
     let editor = kit::NoteEditor::new(
         id,
         now,
@@ -305,6 +306,7 @@ pub(super) fn render(
     .typed_here(typed_here)
     .fill()
     .document(from.clone())
+    .task_end(logs)
     .on_note_link(follow_link(from, cx))
     .on_edit(move |edit, base, window, cx| {
         if typed_here {
@@ -373,6 +375,58 @@ pub(super) fn render(
     (drawn, Some(handle))
 }
 
+/// `Add to Log` at the end of each done task that links a World entry. A task that is not done
+/// keeps the room for it, so a tick wraps no words again.
+fn log_ends(
+    root: &mut SplatRoot,
+    session: Uuid,
+    editor: &ElementId,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::markdown::TaskEnd> {
+    let index = root.app.lookup.index()?;
+    let session = root.app.sessions.scene_session(session)?;
+    let editor = editor.clone();
+    let log = Rc::new(kit::on_edit(cx, |root: &mut SplatRoot, log: &SceneLog| {
+        root.app.sessions.asks.push(Ask::SceneLog(log.clone()));
+    }));
+    Some(Rc::new(move |task, window, _| {
+        use kit::markdown::AtEnd;
+        let mut logs = scene_logs(task.words, &task.links, &session, &index);
+        if logs.is_empty() {
+            return None;
+        }
+        let to = logs.iter().map(|log| log.entry.to_string());
+        let to = to.collect::<Vec<_>>().join("-");
+        let id = format!("{editor}-log-{}-{}-{to}", task.start, task.words);
+        let button = kit::Button::quiet(ElementId::Name(id.clone().into()), "Add to Log")
+            .in_line()
+            .name(format!("Add to Log: {}", task.words.trim_end()))
+            .track(&task.focus);
+        let one = logs.len() == 1;
+        let button = if one {
+            button
+        } else {
+            button.icon_after(icons::DOWN)
+        };
+        if !task.done {
+            return Some(AtEnd::Room(button.width(window)));
+        }
+        let press = |to: SceneLog| {
+            let log = log.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| log(&to, window, cx)
+        };
+        if one {
+            let button = button.on_click(press(logs.remove(0)));
+            return Some(AtEnd::Control(button.into_any_element()));
+        }
+        let menu = kit::MenuButton::new(ElementId::Name(format!("{id}-entries").into()), button);
+        let menu = logs.into_iter().fold(menu, |menu, log| {
+            menu.item(kit::MenuItem::new(log.name.clone()).on_click(press(log)))
+        });
+        Some(AtEnd::Control(menu.into_any_element()))
+    }))
+}
+
 pub(crate) fn follow_link(
     from: Option<crate::lookup::NoteFile>,
     cx: &mut Context<SplatRoot>,
@@ -409,10 +463,7 @@ struct PreviewRows {
 
 fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     let index = root.app.lookup.index();
-    let items = with_plan(root, |sessions, _, book, plan| {
-        let events = book.shape().of_session(sessions.gv_selected()).len();
-        sessions.note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
-    })??;
+    let items = root.app.sessions.note_previews(index.as_deref())?;
     let kept = &mut root.pages.sessions.note.previews;
     Some(kept.get_or(items.revision(), || {
         use kit::markdown::PreviewContent as Show;
@@ -428,9 +479,6 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
                             body_start = item.range.end;
                             return None;
                         }
-                        PreviewContent::Hidden => Show::Hidden,
-                        PreviewContent::EmptySection => Show::EmptySection,
-                        PreviewContent::Summary(line) => Show::Summary(line.clone().into()),
                         PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
                         PreviewContent::Embed {
                             file,

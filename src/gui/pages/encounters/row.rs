@@ -170,7 +170,6 @@ pub(super) fn row(
     let text = kit::target(text, format!("Drag row {}", at + 1));
 
     let counted = line.can_repeat || line.count > 1 || table != Table::Roster;
-    let counted = counted && !(table == Table::Roster && line.party);
     let stepper = counted.then(|| {
         let most = match table {
             Table::Roster if !line.can_repeat => line.count,

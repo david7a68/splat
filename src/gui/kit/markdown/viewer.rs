@@ -114,7 +114,7 @@ impl Lens {
 
 pub(crate) const FULL_SIZE: &str = "Full-size image";
 
-fn picture(path: PathBuf, fit: ObjectFit) -> Img {
+pub(crate) fn picture(path: PathBuf, fit: ObjectFit) -> Img {
     let failed = || kit::secondary_text("Cannot read image.").into_any_element();
     img(path).size_full().object_fit(fit).with_fallback(failed)
 }
@@ -266,26 +266,33 @@ pub(super) fn viewer(
 }
 
 pub fn image_preview(id: ElementId, path: PathBuf, name: String, size: Pixels) -> impl IntoElement {
-    Preview(id, path, name, size)
+    Preview(id, path, name, Some(size))
+}
+
+/// A picture whose frame, including its aspect ratio, comes from the document.
+pub(crate) fn framed_image(id: ElementId, path: PathBuf, name: String) -> impl IntoElement {
+    Preview(id, path, name, None)
 }
 
 #[derive(IntoElement)]
-struct Preview(ElementId, PathBuf, String, Pixels);
+struct Preview(ElementId, PathBuf, String, Option<Pixels>);
 
 impl RenderOnce for Preview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self(id, path, name, size) = self;
         let focus = kit::focus::own_stop(&id, window, cx);
         let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Viewing>);
-        let preview = div()
+        let (frame, fit) = match size {
+            Some(side) => (div().size(side).max_w_full(), ObjectFit::ScaleDown),
+            None => (div().size_full(), ObjectFit::Contain),
+        };
+        let preview = frame
             .id(id.clone())
             .relative()
-            .size(size)
-            .max_w_full()
             .cursor_pointer()
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(format!("{name}, open full size")))
-            .child(picture(path.clone(), ObjectFit::ScaleDown));
+            .child(picture(path.clone(), fit));
         let open = kept.read(cx).clone();
         let open = open.filter(|open| open.path == path && open.has_focus(window, cx));
         if open.is_none() {

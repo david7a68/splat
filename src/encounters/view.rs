@@ -31,7 +31,7 @@ impl Encounters {
     /// Where the open editor’s Back goes, in a word and in full, and the draft that holds it.
     pub fn back_to(&self) -> (&'static str, &'static str, Option<Unsaved>) {
         let (word, name) = match (self.open.group.is_some(), self.open.from_session.is_some()) {
-            (true, _) if self.open.in_plan => ("Plan", "Back to the plan"),
+            (true, _) if self.open.in_plan => ("Events", "Back to events"),
             (false, true) => ("Session", "Back to session"),
             _ => ("Encounters", "Back to encounters"),
         };

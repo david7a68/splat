@@ -57,13 +57,24 @@ pub(crate) struct State {
     blank: viewport::State,
 }
 
+struct Selection {
+    id: String,
+    editor: Option<note::State>,
+}
+
+impl Selection {
+    fn new(id: String) -> Self {
+        Self { id, editor: None }
+    }
+}
+
 struct Tab {
     /// The first revision names this tab through a rename and its Undo.
     opened: Revision,
     board: Board,
     /// The layout that its last act left. The result ends when the layout changes again.
     acted: Option<Revision>,
-    selection: Option<String>,
+    selection: Option<Selection>,
     unreadable: bool,
     view: viewport::State,
     search: actions::State,
@@ -86,6 +97,15 @@ impl Tab {
         format!("{:?}", self.opened)
     }
 
+    fn selected(&self) -> Option<&str> {
+        Some(&self.selection.as_ref()?.id)
+    }
+
+    fn selection_gone(&self) -> bool {
+        self.selected()
+            .is_some_and(|id| self.board.card(id).is_none())
+    }
+
     fn refresh(&mut self, outside: bool) -> Option<String> {
         let read = if outside {
             self.board.refresh()
@@ -98,9 +118,10 @@ impl Tab {
             return None;
         }
         self.unreadable = read.is_err();
-        let gone = |id: &String| self.board.card(id).is_none();
-        if self.selection.as_ref().is_some_and(gone) {
-            self.selection = None;
+        if self.selection_gone()
+            && let Some(card) = self.selection.take()
+        {
+            self.view.removed(card.id);
         }
         read.err()
     }
@@ -110,7 +131,6 @@ impl Tab {
 enum Mode {
     #[default]
     Browse,
-    Editing(note::State),
     /// A search or an overview has its own view, so the reading place stays.
     Search(Placement, Box<viewport::State>),
     Overview(Box<viewport::State>),
@@ -217,8 +237,19 @@ impl State {
         self.active.open.get_mut(self.active.current.as_ref()?)
     }
 
+    fn editor(&self) -> Option<&note::State> {
+        self.tab()?.selection.as_ref()?.editor.as_ref()
+    }
+
+    fn set_editor(&mut self, editor: Option<note::State>) {
+        if let Some(card) = self.tab_mut().and_then(|tab| tab.selection.as_mut()) {
+            card.editor = editor;
+        }
+    }
+
     fn reset(&mut self) {
         self.reading().cancel_nudge();
+        self.set_editor(None);
         self.mode = Mode::Browse;
         self.error = None;
     }
@@ -285,6 +316,18 @@ impl State {
         names.push(name.clone());
         self.set_names(names);
         self.switch(Some(name));
+        self.resume();
+    }
+
+    fn resume(&mut self) {
+        self.reset();
+        if let Some(tab) = self.tab_mut() {
+            let card = tab.selected().and_then(|id| tab.board.card(id));
+            match card {
+                Some(card) if tab.view.title_visible(card) => tab.view.resume(&card.id),
+                _ => tab.view.focus_board(),
+            }
+        }
     }
 
     #[cfg(test)]
@@ -338,15 +381,11 @@ impl State {
         let Some(tab) = self.tab_mut() else {
             return Ok(());
         };
-        let selected = tab.selection.clone();
-        let next = selected.as_ref();
-        let next = next.and_then(|id| viewport::neighbour(&tab.board, id, None));
         let fault = tab.board.put_back(&path).err();
-        let gone = selected.is_some_and(|id| tab.board.card(&id).is_none());
         if tab.board.name() != name {
             self.renamed(&name);
-        } else if gone {
-            self.select(next);
+        } else if tab.selection_gone() {
+            self.select(None);
         } else {
             self.reset();
         }
@@ -359,9 +398,9 @@ impl State {
         let Some(tab) = self.tab_mut() else { return };
         match &next {
             Some(id) => tab.view.return_to(id),
-            None => tab.view.focus_add(),
+            None => tab.view.focus_board(),
         }
-        tab.selection = next;
+        tab.selection = next.map(Selection::new);
     }
 
     fn remove_board(&mut self) -> Result<(), String> {
@@ -410,7 +449,7 @@ impl State {
                 self.set_names(names);
                 self.active.open.insert(name.clone(), Tab::new(board));
                 self.switch(Some(name));
-                self.reading().focus_add();
+                self.reading().focus_board();
                 self.wrote();
                 return Ok(note);
             }
@@ -454,11 +493,8 @@ impl State {
         if !outside && !changed && error.is_none() && unreadable == tab.unreadable {
             return false;
         }
-        if selected && tab.selection.is_none() {
-            tab.view.focus_add();
-            if matches!(self.mode, Mode::Editing(_) | Mode::Target) {
-                self.reset();
-            }
+        if selected && tab.selection.is_none() && matches!(self.mode, Mode::Target) {
+            self.reset();
         }
         let previous = std::mem::replace(&mut self.read_error, error);
         changed || previous != self.read_error
@@ -474,7 +510,7 @@ fn at_revision(root: &SplatRoot, revision: Revision) -> bool {
 }
 
 fn selected(root: &SplatRoot) -> Option<&str> {
-    root.pages.canvas.tab()?.selection.as_deref()
+    root.pages.canvas.tab()?.selected()
 }
 
 /// Never resolve a card by its title. Two files can share a name, and another note can take
@@ -484,6 +520,9 @@ fn resolved(root: &SplatRoot, id: &str) -> Option<usize> {
 }
 
 fn resolve(app: &crate::Splat, card: &canvas::Card) -> Option<usize> {
+    if !card.note() {
+        return None;
+    }
     let index = app.lookup.index()?;
     let at = index.campaign_file(app.campaigns.active_id()?, &card.file)?;
     let item = &index.items[at];
@@ -493,7 +532,7 @@ fn resolve(app: &crate::Splat, card: &canvas::Card) -> Option<usize> {
 
 fn card_title(app: &crate::Splat, card: &canvas::Card) -> String {
     let name = resolve(app, card).and_then(|at| Some(app.lookup.index()?.shown_name(at)));
-    name.unwrap_or_else(|| card.file.clone())
+    name.unwrap_or_else(|| card.caption().to_owned())
 }
 
 fn title(root: &SplatRoot, id: &str) -> String {
@@ -555,15 +594,11 @@ fn cancel(root: &mut SplatRoot) {
     if matches!(state.mode, Mode::Search(..)) {
         *state.search() = Default::default();
     }
-    if let Some(tab) = state.tab_mut() {
-        let card = tab.selection.as_ref().and_then(|id| tab.board.card(id));
-        match card {
-            Some(card) if !temporary => tab.view.return_to(&card.id),
-            Some(card) if tab.view.title_visible(card) => tab.view.resume(&card.id),
-            _ => tab.view.focus_add(),
-        }
+    if temporary {
+        state.resume();
+    } else {
+        state.select(state.tab().and_then(Tab::selected).map(str::to_owned));
     }
-    state.reset();
 }
 
 fn connect_mode(root: &SplatRoot) -> bool {
@@ -571,7 +606,7 @@ fn connect_mode(root: &SplatRoot) -> bool {
 }
 
 fn editing(root: &SplatRoot, id: &str) -> bool {
-    matches!(root.pages.canvas.mode, Mode::Editing(_)) && selected(root) == Some(id)
+    selected(root) == Some(id) && root.pages.canvas.editor().is_some()
 }
 
 fn choose_card(root: &mut SplatRoot, id: &str) {
@@ -581,7 +616,7 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
     let Some(tab) = state.tab_mut().filter(|tab| tab.board.card(id).is_some()) else {
         return;
     };
-    match tab.selection.clone().filter(|_| target) {
+    match tab.selected().filter(|_| target).map(str::to_owned) {
         Some(from) if from == id => {
             state.error = Some("Choose another card for this arrow.".into());
         }
@@ -594,7 +629,7 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
             state.open_form(field, String::new());
         }
         None => {
-            tab.selection = Some(id.to_owned());
+            tab.selection = Some(Selection::new(id.to_owned()));
             state.reset();
             if preview {
                 state.reading().reveal(id);
@@ -649,7 +684,7 @@ pub(crate) fn return_to(root: &mut SplatRoot, visit: CardVisit) {
             if let Some(tab) = state.tab_mut() {
                 tab.selection = None;
                 tab.view.scroll.set_offset(offset);
-                tab.view.focus_add();
+                tab.view.focus_board();
             }
         }
     }
@@ -662,7 +697,9 @@ fn edit_card(root: &mut SplatRoot, id: &str, at: Option<usize>) {
     }
     choose_card(root, id);
     if !target && selected(root) == Some(id) && resolved(root, id).is_some() {
-        root.pages.canvas.mode = Mode::Editing(note::State::Existing(at));
+        root.pages
+            .canvas
+            .set_editor(Some(note::State::Existing(at)));
     }
 }
 
@@ -914,7 +951,7 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool) {
     }
     if visible && root.places.card().is_some() {
         let tab = root.pages.canvas.tab().filter(|tab| !tab.unreadable);
-        let current = tab.map(|tab| card_visit(root, tab, tab.selection.as_deref()));
+        let current = tab.map(|tab| card_visit(root, tab, tab.selected()));
         root.places.follow_selection(current);
     }
 }
@@ -942,9 +979,17 @@ pub(super) fn render(
             let mode = &root.pages.canvas.mode;
             if event.keystroke.key == "escape"
                 && plain
-                && !matches!(mode, Mode::Browse | Mode::Editing(_) | Mode::Form(_))
+                && !matches!(mode, Mode::Form(_))
+                && !cx.has_active_drag()
             {
-                cancel(root);
+                if matches!(mode, Mode::Browse) {
+                    if selected(root).is_none() {
+                        return;
+                    }
+                    root.pages.canvas.select(None);
+                } else {
+                    cancel(root);
+                }
                 cx.stop_propagation();
                 cx.notify();
             }

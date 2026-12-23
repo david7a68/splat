@@ -54,7 +54,6 @@ fn shown(blocks: &[Block]) -> Vec<String> {
         }
         Block::Fields(rows) => format!("fields {rows:?}"),
         Block::Embed(embed) => match &embed.shown {
-            Embedded::Summary(words) => format!("summary {words}"),
             Embedded::Note { caption, words, .. } => format!("embed {caption}: {words}"),
             Embedded::Fault(words) => format!("fault {words}"),
         },
@@ -102,7 +101,6 @@ fn look(blocks: &[Block], words: &str) -> Look {
 fn blocks_keep_headings_lists_quotes_tables_and_links() {
     let (note, visual) = (Source::Note, Source::Visual);
     let tracked = Source::Tracked;
-    let row = Mode::Row { muted: false };
     for (mode, source, words, expected) in [
         // A note keeps Enter within a quote. A book can wrap its source at any word.
         (
@@ -210,7 +208,7 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
         (
             Mode::Reader,
             visual,
-            "Seen %% hidden %% seen.\n\n%%\n| A | B |\n|---|---|\n| 1 | 2 |\n%%\n\nAfter.",
+            "Seen %% [[hidden]] %% seen.\n\n%%\n| A | B |\n|---|---|\n| 1 | 2 |\n%%\n\nAfter.",
             &["Seen ⋯ seen.", "blank", "hidden", "blank", "After."],
         ),
         (
@@ -219,14 +217,13 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
             "\n\n# T\n\nWords.\n",
             &["blank", "heading T", "T", "blank", "Words.", "blank"],
         ),
-        // A dense field table is field rows, and a list row keeps its marks in its words.
+        // A dense field table is field rows.
         (
             Mode::Dense,
             tracked,
             "| Field | Value |\n|---|---|\n| hit_points | 22 |\n",
             &[r#"fields [["hit_points", "22"]]"#],
         ),
-        (row, tracked, "- one\n  - inner\n", &["• one", "  • inner"]),
         // An inventory shows its items by name, without its keys.
         (
             Mode::Reader,
