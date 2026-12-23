@@ -2326,7 +2326,8 @@ fn a_typed_name_has_one_answer_in_each_picker() {
     shell.click("Undo change to Place");
     assert_eq!(read_note(&file), original);
 
-    // A link that finds no note finds the new one. Its words stay.
+    // A link that finds no note finds the new one. Its words stay. A file that a sync put there
+    // stays too, and the keyboard stays in the search.
     for (label, name, made) in [
         ("Place", "Old Ford", "Locations/Old Ford.md"),
         ("Member of", "Night Ferry", "Organizations/Night Ferry.md"),
@@ -2337,11 +2338,24 @@ fn a_typed_name_has_one_answer_in_each_picker() {
             shell.click(Query::menu("Add another…"));
         }
         shell.type_text(name);
+        std::fs::write(base.join(made), "From a sync.\n").unwrap();
+        shell.press("enter");
+        shell.expect_contains(&format!("{made} already exists."));
+        assert_eq!(read_note(base.join(made)), "From a sync.\n");
+        std::fs::remove_file(base.join(made)).unwrap();
+        shell.press("ctrl-a");
+        shell.type_text(name);
         shell.press("enter");
         assert_eq!(read_note(&file), original, "{label}");
         assert!(base.join(made).exists(), "{made}");
         shell.expect_contains(&format!("Created “{name}”. Saved in {made}."));
         shell.expect_no_target(&format!("{name} · Not found"), "the value has its note");
+        shell.press("enter");
+        match label {
+            "Place" => shell.expect_bounds("Find a location", "the keyboard is on Change Place"),
+            _ => shell.expect_bounds(Query::menu("Add another…"), "or on Change Member of"),
+        };
+        shell.press("escape");
         shell.click(&format!("Undo create {name}"));
         assert_eq!(read_note(&file), original, "{label}: Undo");
         assert!(!base.join(made).exists(), "{made}: Undo");
