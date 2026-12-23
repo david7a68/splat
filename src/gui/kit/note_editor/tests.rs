@@ -1464,6 +1464,31 @@ fn find_and_replace_in_the_note() {
         bench.press("escape");
         bench.expect_words(after);
     }
+    // Each cell of a row comes in turn, after a change and after a skip. Words that Replace wrote do not.
+    let table = |first: &str, last: &str| {
+        format!("Road.\n\n| A | B |\n|---|---|\n| {first} | **gate** watch |\n| {last} | x |")
+    };
+    let cell = "gate watch";
+    for (with, new, count) in [
+        ("barge", "barge", "1 of 2"),
+        ("gate watch tower", "gate watch tower", "2 of 3"),
+        ("a|b", cell, "2 of 3"),
+    ] {
+        bench.set(&format!("‸{}", table(cell, cell)));
+        bench.press("ctrl-f");
+        bench.type_text(cell);
+        bench.press("ctrl-h");
+        bench.replace_in("Replace with", with);
+        bench.click("Replace");
+        bench.click("Previous match");
+        bench.click("Next match");
+        assert!(bench.shows_text(count), "after {with}: {count}");
+        for last in [cell, new] {
+            bench.click("Replace");
+            bench.expect_words(&table(new, last));
+        }
+        bench.press("escape");
+    }
     bench.set("‸The ferry waits. The **ferry** sinks.\n\n- One ferry");
     bench.press("ctrl-h");
     bench.type_text("ferry");

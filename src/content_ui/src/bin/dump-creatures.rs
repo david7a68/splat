@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|_| entry_origin(Some(entry), false) == Origin::Book)
         .unwrap_or(&item.owner);
         let references = references(entry, &index);
-        let groups: Vec<_> = groups(&entry.body)
+        let groups: Vec<_> = groups(&entry.shown_body())
             .into_iter()
             .map(|(spellcasting, lists)| {
                 let caster = caster(entry, spellcasting);

@@ -648,10 +648,9 @@ impl Reading {
     }
 }
 
-/// Quotes, tables and headings are not rules, and the lists of spells are tiles of their own. A
-/// comment is not shown, so it rolls nothing.
+/// Quotes, tables and headings are not rules, and the lists of spells are tiles of their own.
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
-    let text = &*crate::note_editor::comments::without_comments(text);
+    let text = &*splat::content::uses::without_comments(text);
     let mut chips: Vec<(usize, Chip)> = Vec::new();
     for (at, paragraph) in text.split("\n\n").map(str::trim).enumerate() {
         if paragraph.starts_with(['>', '|', '#', '<'])

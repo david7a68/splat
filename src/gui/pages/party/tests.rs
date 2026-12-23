@@ -1974,6 +1974,11 @@ fn find_knows_every_word_of_a_member() {
             assert!(texts.contains(*words), "{words} among {texts:?}");
         }
         assert_eq!(not_found(&mut shell, &texts), Vec::<String>::new(), "open");
+        // A mark over the first words of a line is not a mark over the line.
+        for words in some.iter().filter(|words| words.contains(" · ")) {
+            assert!(finds(&mut shell, words.split(" · ").next().unwrap()));
+            assert!(shell.marks_miss(words).is_some(), "{words}");
+        }
         shell.press("escape");
         for fold in &folds {
             shell.click(**fold);

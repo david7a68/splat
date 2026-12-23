@@ -1,5 +1,7 @@
 use crate::gui::theme::{Type, XS, colors};
-use gpui::{Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, Styled, div, px};
+use gpui::{
+    Action, App, IntoElement, KeyBinding, Modifiers, ParentElement, SharedString, Styled, div, px,
+};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,23 +178,31 @@ pub fn bindings<A: Copy>(
 
 #[derive(Clone, Debug, Default)]
 pub struct Section {
-    pub heading: &'static str,
+    pub heading: SharedString,
     mode: Option<&'static str>,
     field: bool,
-    lines: Vec<(&'static [Chord], &'static str)>,
+    lines: Vec<(&'static [Chord], SharedString)>,
     note: Option<&'static str>,
     orders: &'static [Chord],
 }
 
 impl Section {
     pub(crate) fn push<A>(&mut self, row: &KeyRow<A>) {
-        self.lines.push((row.chords, row.words));
+        self.push_words(row, row.words);
     }
 
-    pub fn new<A>(heading: &'static str, rows: &[KeyRow<A>]) -> Self {
+    /// The row, with what its key does here.
+    pub(crate) fn push_words<A>(&mut self, row: &KeyRow<A>, words: impl Into<SharedString>) {
+        self.lines.push((row.chords, words.into()));
+    }
+
+    pub fn new<A>(heading: impl Into<SharedString>, rows: &[KeyRow<A>]) -> Self {
         Self {
-            heading,
-            lines: rows.iter().map(|row| (row.chords, row.words)).collect(),
+            heading: heading.into(),
+            lines: rows
+                .iter()
+                .map(|row| (row.chords, row.words.into()))
+                .collect(),
             ..Default::default()
         }
     }
@@ -220,8 +230,10 @@ impl Section {
         }
     }
 
-    pub fn lines(&self) -> impl Iterator<Item = (String, &'static str)> {
-        self.lines.iter().map(|(keys, line)| (words(keys), *line))
+    pub fn lines(&self) -> impl Iterator<Item = (String, SharedString)> {
+        self.lines
+            .iter()
+            .map(|(keys, line)| (words(keys), line.clone()))
     }
 }
 
@@ -265,7 +277,7 @@ pub fn panel(sections: &[Section]) -> gpui::Div {
         .children(sections.iter().map(|section| {
             super::v_flex()
                 .gap(px(2.0))
-                .child(super::text(Type::Heading, c.text, section.heading))
+                .child(super::text(Type::Heading, c.text, section.heading.clone()))
                 .children(section.lines().map(|(keys, words)| {
                     let keys = super::text(Type::Body, c.muted, keys);
                     super::flex_row()

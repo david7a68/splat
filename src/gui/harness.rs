@@ -952,7 +952,7 @@ impl Shell {
 
     /// What is wrong with the marks of the current match. They are over all of `words`: each text
     /// has one, from the start of the first text to the end of the last one.
-    fn marks_miss(&mut self, words: &str) -> Option<String> {
+    pub(crate) fn marks_miss(&mut self, words: &str) -> Option<String> {
         let mut texts = self.texts();
         let mut marks = kit::probe::find_all("Current match");
         texts.retain(|(_, at)| marks.iter().any(|mark| mark.intersects(at)));
@@ -972,19 +972,39 @@ impl Shell {
         let icon = lead.starts_with(|letter| ('\u{e000}'..='\u{f8ff}').contains(&letter));
         let starts = icon || near(from.left(), first.left());
         let starts = starts && near(from.top(), first.top());
-        // The last label of a line has its mark to its last letter. It can have more room than words.
-        let label = typed(&texts.last()?.0);
-        use super::theme::Type;
+        // The last text has its mark to its last letter. Its box can have more room than words.
+        let label = &texts.last()?.0;
+        use super::theme::{Type, TypeFace as _};
         let sizes = [
-            Type::Small,
+            Type::Display,
+            Type::Title,
+            Type::Section,
+            Type::Heading,
             Type::Body,
             Type::Strong,
+            Type::Name,
+            Type::Small,
+            Type::Group,
+            Type::Label,
+            Type::Numeral,
+            Type::NumeralLarge,
+            Type::Round,
+            Type::Prose,
+            Type::ProseCompact,
+            Type::ProseStrong,
+            Type::ProseItalic,
             Type::StatLabel,
             Type::Stat,
+            Type::Mono,
         ];
-        let widths =
-            self.in_window(|window, _| sizes.map(|size| kit::measure::width(window, size, &label)));
-        let one_line = texts.len() > 1 && to.size.height < px(30.);
+        let widths = self.in_window(|window, _| {
+            let sizes = sizes
+                .iter()
+                .filter(|size| size.line_px() <= last.size.height);
+            let widths = sizes.map(|size| kit::measure::width(window, *size, label));
+            widths.collect::<Vec<_>>()
+        });
+        let one_line = to.size.height < px(30.) && (texts.len() > 1 || !icon);
         let ends = !one_line || widths.iter().any(|width| near(to.size.width, *width));
         let ends = ends && near(to.bottom(), last.bottom());
         (texts.len() != marks.len() || !starts || !ends)
@@ -1591,6 +1611,29 @@ impl Shell {
             self.read_app(|app| app.lookup.index().is_some() && !app.lookup.busy()),
             "the content index is ready"
         );
+    }
+
+    pub(crate) const RELOADED: &str = "Splat read the files again.";
+
+    /// Press Reload from disk in Settings. Gives the line under it.
+    #[track_caller]
+    pub(crate) fn reload_from_disk(&mut self) -> String {
+        if self.page() != crate::Page::Settings {
+            self.click("Settings");
+        }
+        self.click("id:settings-reload");
+        self.reload_line()
+    }
+
+    #[track_caller]
+    pub(crate) fn reload_line(&mut self) -> String {
+        // The next control below the line.
+        self.scroll_into_view("id:settings-keys");
+        let button = self.expect_bounds("id:settings-reload", "the command");
+        let under = |at: &Bounds<Pixels>| at.top() >= button.bottom() && at.right() > button.left();
+        let lines = self.texts().into_iter().filter(|(_, at)| under(at));
+        let line = lines.min_by_key(|(_, at)| at.top());
+        line.expect("a line under Reload from disk").0
     }
 
     /// Read the campaign again after a fixture edit.

@@ -106,6 +106,7 @@ fn the_current_match_is_kept_by_what_it_is() {
             part: Owner::Part(ElementId::Name("note".into())),
             from,
             number: 0,
+            past: 0,
             moved: true,
         })
     };

@@ -66,7 +66,8 @@ fn printed_vital(line: &str) -> Option<PrintedVital> {
 /// The printed numbers that are not those of the stat block, each with its warning.
 pub fn vital_checks(entry: &Entry) -> Vec<(PrintedVital, String)> {
     let mut checks = Vec::new();
-    let body = if has_stats(entry) { &*entry.body } else { "" };
+    let body = entry.shown_body();
+    let body = if has_stats(entry) { &*body } else { "" };
     let events = splat_content::markdown_events::offset_events(body, Options::ENABLE_TABLES);
     let paragraphs = events.filter(|(event, _)| matches!(event, Event::Start(Tag::Paragraph)));
     let lines = paragraphs.flat_map(|(_, range)| body[range].lines());
