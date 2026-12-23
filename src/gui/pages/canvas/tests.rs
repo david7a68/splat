@@ -107,7 +107,7 @@ fn pan(shell: &mut Shell, x: f32, y: f32) {
 }
 
 fn pick_card(shell: &mut Shell, name: &str) {
-    shell.click("Cards");
+    shell.click("Find a card");
     shell.insert_text(name);
     shell.press("enter");
 }
@@ -127,6 +127,8 @@ fn canvas_layout() {
             let area = shell.expect_unclipped("Canvas area");
             let titles = whole_targets("Card ", area);
             let reach = shell.expect_unclipped("Card Fallow Reach");
+            shell.expect_words("Location");
+            assert!(!shell.shows_text("Not set"));
             hover(shell, reach.center());
             shell.capture_step("world-canvas-29__title");
             shell.click("More actions for Low water");
@@ -145,7 +147,7 @@ fn canvas_layout() {
             shell.expect_unclipped(Query::menu("Remove from canvas"));
             shell.capture_step("world-canvas__card-menu");
             shell.press("escape");
-            shell.click("Cards");
+            shell.click("Find a card");
             shell.capture_step("world-canvas-30__find");
             shell.insert_text("faction");
             let field = shell.expect_unclipped("Find by name, type or file");
@@ -195,7 +197,13 @@ fn canvas_layout() {
             let name = shell.expect_unclipped("Canvas name");
             shell.capture_step("world-canvas-26__name");
             shell.press("enter");
-            shell.expect_contains("already exists");
+            let reason = shell
+                .text_bounds(|words| words.contains("already exists"))
+                .unwrap();
+            assert!(
+                reason.top() >= name.bottom()
+                    && reason.top() < name.bottom() + Type::Body.line_px()
+            );
             shell.capture_step("world-canvas-25__duplicate");
             shell.click("Cancel");
             shell.choose_menu("More actions for Low water", "Remove canvas");
@@ -1253,12 +1261,12 @@ fn the_pointer_moves_a_card_and_the_view() {
     shell.wait(SECOND);
     shell.release(to);
     assert_eq!(shell.expect_unclipped("Edit Lighthouse"), body + delta);
-    let hint = |words: &str| words.contains("Drag or use arrows");
+    let titles = |shell: &mut Shell| shell.visible_words().filter(|s| s == "Lighthouse").count();
     hover(&mut shell, to);
-    assert!(!shell.has_text(hint), "quiet until the pointer leaves");
+    assert_eq!(titles(&mut shell), 1, "quiet until the pointer leaves");
     shell.pointer_batch(vec![pointer::hover(body.center() + delta)]);
     hover(&mut shell, to);
-    assert!(shell.has_text(hint), "a new hover shows the hint");
+    assert_eq!(titles(&mut shell), 2, "a new hover shows the full title");
     // The session shows the same canvas, card and Undo.
     new_session_on_page(&mut shell, "The last ferry");
     shell.choose_menu("Left panel view", "Canvas");

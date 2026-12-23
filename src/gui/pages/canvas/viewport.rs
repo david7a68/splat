@@ -588,14 +588,7 @@ fn header(
     let mut hint = if connecting {
         Some(format!("Draw arrow to {title}"))
     } else {
-        let enter = match drawn.note {
-            None => "opens Reconnect",
-            Some(_) if drawn.compact => "opens in World",
-            Some(_) => "edits",
-        };
-        (!still).then(|| format!(
-            "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter {enter}. Right-click or Shift+F10 for more."
-        ))
+        (!still).then(|| title.clone())
     };
     if let Some(hint) = hint.as_mut()
         && let Some(board) = super::board(root)
@@ -1418,7 +1411,15 @@ pub(super) fn render(
         .min_w(layout.extent.width)
         .min_h(layout.extent.height)
         .child(background(hand, layout.clone(), cx))
-        .children(empty.then(|| kit::secondary_text(start).m(theme::L)));
+        .children(empty.then(|| {
+            kit::v_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .p(theme::L)
+                .child(kit::body_text(start))
+        }));
     let is_group = |card: &&Card| matches!(card.content, Content::Group { .. });
     let mut draw = |card: &Card| {
         let reveal = reveal == Some(&card.id);

@@ -1111,9 +1111,6 @@ pub(super) fn render(
     let mut panel = kit::v_flex().size_full().gap(theme::XS).child(controls);
     if board(root).is_some() {
         panel = panel.child(viewport::render(root, window, cx));
-    } else if root.pages.canvas.names.is_empty() {
-        let words = "Create a canvas to arrange notes and connect ideas.";
-        panel = panel.child(kit::secondary_text(words));
     }
     let panel = panel
         .children(controls::footer(root, cx))
